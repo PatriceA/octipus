@@ -1,11 +1,10 @@
 //! The agent registry, the root turn runner and the gateway hub together.
 //!
 //! `replays_the_node_recorded_root_turn` runs the turn Node recorded in
-//! `conformance/baseline/25-gateway-ws.json` (a `chat.send` of the same
-//! message against the conformance fake provider with its default script)
+//! `fixtures/root-turn-node.json` (a `chat.send` of the same message against
+//! the fake provider with `fixtures/default-script.json`)
 //! through the Rust runner and compares the gateway events, normalized as
-//! the conformance suite normalizes them. `fixtures/root-turn-node.json` is
-//! that recording, kept in step with the baseline while it exists.
+//! the recording was.
 //!
 //! The other tests cover the tool loop, cancellation, failure, the replay
 //! buffer after a turn, and the registry's cap, cascade, event buffers and
@@ -228,8 +227,7 @@ async fn replays_the_node_recorded_root_turn() {
     // swarm.node_spawned … swarm.node_completed: nine events, the agent's seven among them.
     assert_eq!(want.len(), 9);
     let script: Value = serde_json::from_str(
-        &std::fs::read_to_string(manifest().join("../../../conformance/scenarios/default.json"))
-            .unwrap(),
+        &std::fs::read_to_string(manifest().join("tests/fixtures/default-script.json")).unwrap(),
     )
     .unwrap();
     // Twice, each on a fresh hub and registry: the replay is deterministic.
@@ -254,34 +252,6 @@ async fn replays_the_node_recorded_root_turn() {
         }
         fake.finish();
     }
-}
-
-/// The fixture is the baseline's recording, while the baseline exists.
-#[test]
-fn fixture_matches_the_conformance_baseline() {
-    let path = manifest().join("../../../conformance/baseline/25-gateway-ws.json");
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return; // phase 6 removed the Node reference; the fixture stands alone.
-    };
-    let baseline: Value = serde_json::from_str(&text).unwrap();
-    let recorded = fixture();
-    let found = baseline["ws"].as_array().unwrap().iter().any(|conn| {
-        let frames = conn["frames"].as_array().unwrap();
-        let sends = frames.iter().any(|f| {
-            f["data"]["type"] == "chat.send" && f["data"]["content"] == recorded["message"]
-        });
-        let events: Vec<Value> = frames
-            .iter()
-            .filter(|f| f["data"]["type"] == "event")
-            .map(|f| f["data"]["event"].clone())
-            .collect();
-        sends && events == *recorded["events"].as_array().unwrap()
-    });
-    assert!(
-        found,
-        "fixtures/root-turn-node.json no longer matches {}",
-        path.display()
-    );
 }
 
 #[tokio::test]

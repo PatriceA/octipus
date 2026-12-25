@@ -5,8 +5,7 @@
 //!
 //! - `writes_the_node_recorded_turn_rows`: the `agents`, `agent_events`,
 //!   `swarm_nodes`, `audit_log` rows and session keys of the gateway-ws
-//!   `chat.send` turn Node recorded (`conformance/baseline/25-gateway-ws.json`,
-//!   copied to `fixtures/agent-rows-node.json`), written by the Rust registry
+//!   `chat.send` turn Node recorded (`fixtures/agent-rows-node.json`), written by the Rust registry
 //!   for the same events, equal after the conformance normalization.
 //! - `boot_reconciles_a_crashed_ledger_like_node` and
 //!   `permission_round_trip_matches_node`: rows and events equal, after
@@ -180,44 +179,6 @@ fn node_rows() -> Value {
         &std::fs::read_to_string(manifest().join("tests/fixtures/agent-rows-node.json")).unwrap(),
     )
     .unwrap()
-}
-
-#[test]
-fn fixture_matches_the_conformance_baseline() {
-    let baseline = repo_root().join("conformance/baseline/25-gateway-ws.json");
-    if !baseline.exists() {
-        return; // phase 6 removed the Node reference; the fixture stands alone.
-    }
-    let b: Value = serde_json::from_str(&std::fs::read_to_string(baseline).unwrap()).unwrap();
-    let db = &b["db"];
-    let f = node_rows();
-    let s = f["session"].as_str().unwrap();
-    let pick = |table: &str, col: &str| -> Vec<Value> {
-        let mut v: Vec<Value> = db[table]["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|r| r[col] == s && (table != "audit_log" || r["resource_type"] == "agent"))
-            .cloned()
-            .collect();
-        v.sort_by_key(Value::to_string);
-        v
-    };
-    let sorted = |v: &Value| {
-        let mut v = v.as_array().unwrap().clone();
-        v.sort_by_key(Value::to_string);
-        v
-    };
-    assert_eq!(pick("agents", "session_id"), sorted(&f["agents"]));
-    assert_eq!(
-        pick("agent_events", "session_id"),
-        sorted(&f["agent_events"])
-    );
-    assert_eq!(
-        pick("swarm_nodes", "root_session_id"),
-        sorted(&f["swarm_nodes"])
-    );
-    assert_eq!(pick("audit_log", "session_id"), sorted(&f["audit_log"]));
 }
 
 /// Node's labels for the turn's ids, read off its agent row and events.

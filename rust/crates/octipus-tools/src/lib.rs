@@ -94,7 +94,7 @@ pub use microsoft365::Microsoft365;
 pub use monitor::Monitor;
 pub use plan::Plan;
 pub use profiles::Profiles;
-pub use scheduling::Scheduling;
+pub use scheduling::{Scheduling, resume_schedule};
 pub use shell::{Shell, ShellConfig};
 pub use task_state::TaskState;
 pub use vision::Vision;

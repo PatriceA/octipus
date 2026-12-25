@@ -372,7 +372,7 @@ fn node_room_frame(kind: &str) -> Value {
         }
     }
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../conformance/baseline/40-gateway-native.json");
+        .join("tests/fixtures/node-recordings/40-gateway-native.json");
     find(
         &serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap(),
         kind,
@@ -1267,7 +1267,7 @@ async fn dark_room_frames_replay_the_node_recorded_socket() {
     }
     let recorded = {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../conformance/baseline/40-gateway-native.json");
+            .join("tests/fixtures/node-recordings/40-gateway-native.json");
         let b: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         b["ws"]
             .as_array()

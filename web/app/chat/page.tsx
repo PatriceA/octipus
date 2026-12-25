@@ -19,6 +19,7 @@ import { usePermissions } from '@/lib/permission-context';
 import FileViewer from '@/components/chat/file-viewer';
 import { SessionFiles } from '@/components/chat/session-files';
 import ChangesTab from '@/components/chat/changes-tab';
+import { selfChangesKey, useSelfChanges } from '@/components/chat/self-change-line';
 import MessageTimeline, {
   type ChatMessageData,
   type MessageMetadata,
@@ -1145,6 +1146,7 @@ export default function ChatPage() {
         const result = (payload.response ?? {}) as Record<string, any>;
         handleChatResponse({ ...result, sessionId: eventSessionId ?? result.sessionId }, { id: event.id, timestamp: event.timestamp });
         refreshDistillNudge(eventSessionId ?? result.sessionId);
+        void queryClient.invalidateQueries({ queryKey: selfChangesKey(sid) });
         if (payload.monitorWake === true && sid) void loadSessionMessages(sid, true);
         // The turn set the session's title and counts; the list isn't polled
         // as often while the gateway is live.
@@ -2119,6 +2121,7 @@ export default function ChatPage() {
     staleTime: 30_000,
   });
   const impersonating = !!me?.actorUserId;
+  const selfChanges = useSelfChanges(activeSessionId);
   const inlineUiHost = useMemo<InlineUiHost | null>(() => {
     if (!activeSessionId) return null;
     const sid = activeSessionId;
@@ -2207,6 +2210,7 @@ export default function ChatPage() {
             key={activeSessionId ?? 'new'}
             messages={messages}
             trackedAgents={trackedAgents}
+            selfChanges={selfChanges}
             isLoading={isLoading}
             companionName={companionPersona?.name || 'Octipus'}
             companionAppearance={companionPersona?.appearance}

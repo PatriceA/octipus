@@ -191,6 +191,7 @@ async fn remember(
     )
     .await
     .map_err(|e| failed(&e))?;
+    crate::self_changes::record_memory(db, &caller.user_id, &caller.session_id, &outcomes).await;
     Ok(outcomes.into_iter().next().map(|o| {
         let action = match o.action {
             JudgeAction::Add => "ADD",
@@ -342,20 +343,21 @@ async fn learn(state: &Arc<AppState>, db: &PgPool, session_id: &str) -> Result<(
     let (accepted, _) = verify_owner_quotes(db, &user_id, &candidates)
         .await
         .map_err(|e| e.to_string())?;
-    judge_and_apply(
+    let outcomes = judge_and_apply(
         db,
         &models,
         octipus_agent::prompt::SECURITY_PREAMBLE,
         accepted,
         &JudgeContext {
             fail_on_error: false,
-            user_id,
+            user_id: user_id.clone(),
             workspace_id,
             agent_scope: None,
         },
     )
     .await
     .map_err(|e| e.to_string())?;
+    crate::self_changes::record_memory(db, &user_id, session_id, &outcomes).await;
     Ok(())
 }
 

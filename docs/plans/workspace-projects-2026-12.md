@@ -92,7 +92,7 @@ Status: built. See [Project home](../WORKSPACE_DESK.md#project-home).
 - Turn the desk into two parts: the Companion conversation, and the thread list.
   On a phone they are tabs.
 - Add `GET /api/companion/threads`. Leave the `/api/sessions/desk` response
-  unchanged, since other views and conformance checks use it. Share the state
+  unchanged, since other views use it. Share the state
   logic between both.
 - Group threads as follows. The server decides the group.
 

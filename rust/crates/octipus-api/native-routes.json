@@ -3896,6 +3896,16 @@
       "group": "sessions"
     },
     {
+      "method": "GET",
+      "path": "/api/sessions/{id}/self-changes",
+      "group": "sessions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sessions/{id}/self-changes/{changeId}/undo",
+      "group": "sessions"
+    },
+    {
       "method": "POST",
       "path": "/api/sessions/{id}/distill-nudge/{messageId}",
       "group": "sessions"

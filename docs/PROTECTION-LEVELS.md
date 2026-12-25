@@ -125,8 +125,8 @@ that a level cannot be picked because there is no local model. A file marked 3
 or 4 that no local model of the user could read is refused before it is read
 and before the conversation's level rises, so the conversation can go on
 without it. With protection off the composer does not ask.
-The terminal app has no such choice yet: while protection is on, attach files in
-the web chat. Unclassified files that are processed then count
+The terminal app asks the same when you send a message with an image; Esc puts
+the message back into the input. Unclassified files that are processed then count
 as 4 if protection is enabled later.
 
 ### What happens at 3-4

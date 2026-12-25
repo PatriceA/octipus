@@ -3232,6 +3232,24 @@ CREATE TABLE public.scan_folders (
 
 
 --
+-- Name: self_changes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.self_changes (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    user_id uuid NOT NULL,
+    session_id uuid NOT NULL,
+    kind text NOT NULL,
+    summary text NOT NULL,
+    target_id text NOT NULL,
+    detail jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    undone_at timestamp with time zone,
+    CONSTRAINT self_changes_kind_check CHECK ((kind = ANY (ARRAY['memory_added'::text, 'memory_replaced'::text, 'memory_forgotten'::text, 'instruction_saved'::text, 'instruction_retired'::text, 'persona'::text, 'skill'::text])))
+);
+
+
+--
 -- Name: session_file_products; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -4947,6 +4965,14 @@ ALTER TABLE ONLY public.scan_folder_files
 
 ALTER TABLE ONLY public.scan_folders
     ADD CONSTRAINT scan_folders_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: self_changes self_changes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.self_changes
+    ADD CONSTRAINT self_changes_pkey PRIMARY KEY (id);
 
 
 --
@@ -7023,6 +7049,13 @@ CREATE INDEX scan_folders_user_idx ON public.scan_folders USING btree (user_id);
 --
 
 CREATE INDEX scan_folders_workspace_idx ON public.scan_folders USING btree (workspace_id);
+
+
+--
+-- Name: self_changes_session_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX self_changes_session_idx ON public.self_changes USING btree (session_id, created_at);
 
 
 --
@@ -9151,6 +9184,22 @@ ALTER TABLE ONLY public.scan_folders
 
 ALTER TABLE ONLY public.scan_folders
     ADD CONSTRAINT scan_folders_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE SET NULL;
+
+
+--
+-- Name: self_changes self_changes_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.self_changes
+    ADD CONSTRAINT self_changes_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: self_changes self_changes_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.self_changes
+    ADD CONSTRAINT self_changes_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
 
 --

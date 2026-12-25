@@ -93,6 +93,13 @@ Interrupted receipts are inspected rather than replayed. Unknown observations re
 
 Full requests and acceptance criteria remain available through bounded source paging. Attached document references are validated against their source scope, retained on the goal and initial action, and forwarded to project workers. Only the named source files are added to delegated file access; their directory is not implicitly opened. Protection levels and flow labels follow the source and subsequent results.
 
+## Journal of closed goals
+
+When a goal is completed or cancelled, one line is added to today's daily note
+(UTC date and time): `Companion goal completed: <title>`. The server writes it,
+not a model. A goal marked private, secret or suspicious appears as
+`(protected goal)`. Nothing is written into an archived daily note.
+
 ## Resource controls
 
 Settings expose concurrent supervised sessions, daily tokens, tokens per background turn, repair strategies and quiet hours. Direct owner-driven Companion chats inherit the normal configured agent token and iteration limits, including an unlimited token budget when configured. Reserved action and wake budgets remain enforced; unattended supervision retains its configured per-turn cap. Goal scheduling supports dependencies and an optional goal budget. Dependencies must belong to the same workspace and cannot form a cycle.

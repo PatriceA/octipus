@@ -2,8 +2,7 @@
 
 This Cargo workspace implements the Octipus backend, operator CLI and
 standalone MCP server. The [port handoff](../docs/plans/rust-port-plan.md)
-records the cutover. [Conformance tests](../conformance/README.md) use the
-frozen Node reference.
+records the cutover from Node. See [Testing](../docs/TESTING.md) for the checks.
 
 ## Layout
 

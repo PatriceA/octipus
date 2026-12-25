@@ -1,8 +1,9 @@
 """Deterministic install helper/entrypoint tests; no Docker daemon required.
 
 Run: python3 -B -m unittest discover -s rust/scripts -p install_test.py -v
-Real image/API/data preservation is checked by install-fresh.sh and
-upgrade-from-node.sh; these tests exercise failure and boundary paths.
+The real image and API are checked by install-fresh.sh, data preservation by
+rust/bin/octipus/tests/upgrade_from_node.rs; these tests exercise failure and
+boundary paths.
 """
 
 from pathlib import Path
@@ -114,92 +115,6 @@ class InstallTests(unittest.TestCase):
         self.assert_code(result, 1)
         self.assertIn("cannot inspect", result.stderr)
 
-    def check_boot_snapshot(self, before, after):
-        baseline = self.root / "before.txt"
-        booted = self.root / "after boot.txt"
-        baseline.write_text(before)
-        booted.write_text(after)
-        return self.helper(
-            "check_boot_snapshot " + shlex.quote(str(baseline))
-            + " " + shlex.quote(str(booted))
-        )
-
-    def test_boot_snapshot_allows_runtime_writes_with_same_table_names(self):
-        result = self.check_boot_snapshot(
-            "public.capabilities 42 old\npublic.kv_queue 9 old\n",
-            "public.kv_queue 10 scheduled\npublic.capabilities 42 refreshed\n",
-        )
-        self.assert_code(result, 0)
-
-    def test_boot_snapshot_rejects_row_count_decrease(self):
-        result = self.check_boot_snapshot(
-            "public.notes 1 old\npublic.kv_queue 0 empty\n",
-            "public.notes 0 empty\npublic.kv_queue 1 seeded\n",
-        )
-        self.assert_code(result, 1)
-        self.assertIn("public.notes row count decreased from 1 to 0", result.stderr)
-
-    def test_boot_snapshot_rejects_replaced_table_at_same_cardinality(self):
-        result = self.check_boot_snapshot(
-            "public.notes 1 old\npublic.kv_queue 0 empty\n",
-            "public.kv_queue 1 seeded\npublic.replacement 1 new\n",
-        )
-        self.assert_code(result, 1)
-        self.assertIn("missing table public.notes", result.stderr)
-        self.assertIn("unexpected table public.replacement", result.stderr)
-
-    def test_boot_snapshot_rejects_user_rows_rewritten_at_same_count(self):
-        result = self.check_boot_snapshot(
-            "public.notes 1 old\npublic.users 1 same\n",
-            "public.notes 1 rewritten\npublic.users 1 same\n",
-        )
-        self.assert_code(result, 1)
-        self.assertIn("public.notes rows changed by boot", result.stderr)
-        self.assertNotIn("public.users", result.stderr)
-
-    def test_boot_snapshot_rejects_rows_added_to_user_tables(self):
-        result = self.check_boot_snapshot(
-            "public.notes 1 old\n", "public.notes 2 grown\n",
-        )
-        self.assert_code(result, 1)
-        self.assertIn("public.notes rows changed by boot", result.stderr)
-
-    def test_boot_snapshot_rejects_empty_baseline(self):
-        result = self.check_boot_snapshot("", "public.notes 1 new\n")
-        self.assert_code(result, 1)
-        self.assertIn("empty baseline snapshot", result.stderr)
-
-    def check_migrate_snapshot(self, before, after, delta):
-        baseline = self.root / "before.txt"
-        migrated = self.root / "after migrate.txt"
-        baseline.write_text(before)
-        migrated.write_text(after)
-        return self.helper(
-            "check_migrate_snapshot " + shlex.quote(str(baseline))
-            + " " + shlex.quote(str(migrated)) + " " + str(delta)
-        )
-
-    def test_migrate_snapshot_without_rust_migrations_is_byte_identical(self):
-        node = "drizzle.__drizzle_migrations 214 j\npublic.notes 1 a\n"
-        self.assert_code(self.check_migrate_snapshot(node, node, 0), 0)
-        result = self.check_migrate_snapshot(node, node + "public.extra 0 e\n", 0)
-        self.assert_code(result, 1)
-        self.assertIn("unexpected table public.extra", result.stderr)
-        result = self.check_migrate_snapshot(node, node.replace("1 a", "1 b"), 0)
-        self.assert_code(result, 1)
-        self.assertIn("public.notes rows changed by migrate", result.stderr)
-
-    def test_migrate_snapshot_allows_the_rust_owned_suffix(self):
-        node = "drizzle.__drizzle_migrations 214 j\npublic.notes 1 a\n"
-        migrated = "drizzle.__drizzle_migrations 215 k\npublic.notes 1 altered\npublic.new 0 e\n"
-        self.assert_code(self.check_migrate_snapshot(node, migrated, 1), 0)
-        result = self.check_migrate_snapshot(node, migrated, 2)
-        self.assert_code(result, 1)
-        self.assertIn("journal has 215 rows, expected 214 + 2", result.stderr)
-        result = self.check_migrate_snapshot(node, migrated.replace("notes 1", "notes 0"), 1)
-        self.assert_code(result, 1)
-        self.assertIn("public.notes rows changed by migrate", result.stderr)
-
     def test_missing_cached_image_fails_before_start(self):
         self.executable("docker", 'printf "%s\\n" "$*" >> "$CALLS"\n[ "$1" != image ] || exit 1\n')
         result = self.helper("build_image", OCTIPUS_SKIP_BUILD="1")
@@ -227,17 +142,6 @@ class InstallTests(unittest.TestCase):
                 self.assert_code(result, code)
                 self.assertFalse(Path(result.stdout).exists())
                 self.assertIn("down -v --remove-orphans", self.call_lines()[-1])
-
-    def test_host_db_url_uses_custom_password(self):
-        self.executable("docker", 'case " $* " in *" port octipus-db 5432 "*) echo 0.0.0.0:54321;; esac\n')
-        result = self.helper("host_db_url", POSTGRES_PASSWORD="Custom-Pass_42")
-        self.assert_code(result, 0)
-        self.assertEqual(result.stdout, "postgresql://octipus:Custom-Pass_42@127.0.0.1:54321/octipus")
-
-    def test_host_db_url_defaults_to_compose_password(self):
-        self.executable("docker", 'case " $* " in *" port octipus-db 5432 "*) echo 0.0.0.0:54321;; esac\n')
-        result = self.helper("host_db_url")
-        self.assertEqual(result.stdout, "postgresql://octipus:octipus@127.0.0.1:54321/octipus")
 
     def test_password_needing_url_encoding_is_refused(self):
         for password in ["p@ss", "a/b", "x:y", "with space", "%41"]:

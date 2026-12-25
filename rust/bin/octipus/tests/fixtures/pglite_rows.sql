@@ -1,5 +1,5 @@
 -- Rows added to a Node-migrated PGlite directory for the import test
--- (tests/embedded.rs, fixture pglite_data.tar.xz via make-pglite-fixture.sh):
+-- (tests/embedded.rs, fixture pglite_data.tar.xz):
 -- tables with FORCE ROW LEVEL SECURITY, a vector, jsonb, arrays, timestamps,
 -- 8-byte integers beyond 2^53 with a bigserial, and non-ASCII text.
 INSERT INTO users (id, username, email, is_admin, preferences, created_at)

@@ -1,7 +1,6 @@
 //! The rows a `chat.send` turn leaves, against Node's.
 //!
-//! Runs the recorded turn of `conformance/baseline/25-gateway-ws.json`
-//! through the agent service on a throwaway Postgres migrated with the
+//! Runs the `chat.send` turn recorded from Node through the agent service on a throwaway Postgres migrated with the
 //! repository's migrations (Docker; the container is labelled
 //! `octipus-rust-test=1` and removed when the test ends) and compares the
 //! session's `messages`, `sessions`, `swarm_nodes`, `agents` and `cost_log` rows with Node's
@@ -275,8 +274,8 @@ async fn a_chat_send_turn_writes_nodes_rows() {
     .await
     .unwrap();
 
-    // The scripted provider with the conformance runs' default script.
-    let script = repo_root().join("conformance/scenarios/default.json");
+    // The scripted provider with the recording's default script.
+    let script = manifest().join("tests/fixtures/default-script.json");
     let script = std::fs::read_to_string(script).unwrap();
     let fake = FakeProvider::start(serde_json::from_str(&script).unwrap()).await;
 

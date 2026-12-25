@@ -1,9 +1,8 @@
-import { expect, FULLSTACK, test } from './fixtures/auth';
+import { expect, test } from './fixtures/auth';
 import { json } from './fixtures/api-stubs';
 import { stubGateway } from './fixtures/gateway';
 
 test('desktop activity shows live work, tool details, queue order and the request in its own session', async ({ authenticatedPage: page }) => {
-  test.skip(!!FULLSTACK, 'Drives the browser gateway fixture');
   await page.setViewportSize({ width: 1440, height: 900 });
   const gateway = await stubGateway(page);
   await page.goto('/chat?session=sess-1');
@@ -70,7 +69,6 @@ test('desktop activity shows live work, tool details, queue order and the reques
 });
 
 test('preview reviews a verified direct session outside the list and keeps an empty conversation clear', async ({ authenticatedPage: page }) => {
-  test.skip(!!FULLSTACK, 'Drives the browser gateway fixture');
   const gateway = await stubGateway(page);
   gateway.setPending({ requests: [{ requestId: 'direct-request', sessionId: 'direct-session', toolId: 'read_file', toolName: 'Read file', action: 'Inspect the draft' }] });
   await page.route('**/api/sessions', route => json(route, 200, { sessions: [] }));

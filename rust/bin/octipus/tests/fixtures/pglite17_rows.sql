@@ -1,6 +1,6 @@
 -- Rows added to a PGlite (Postgres 17) directory migrated by Octipus v0.2
--- for the legacy import test (tests/embedded.rs, fixture pglite17_data.tar.xz
--- via make-pglite17-fixture.sh): tables with row level security, a vector,
+-- for the legacy import test (tests/embedded.rs, fixture
+-- pglite17_data.tar.xz): tables with row level security, a vector,
 -- jsonb, timestamps and non-ASCII text, in v0.2's schema.
 INSERT INTO users (id, username, email, is_admin, preferences, created_at)
 VALUES ('00000000-0000-4000-8000-000000000001', 'ada', 'ada@example.test', true,

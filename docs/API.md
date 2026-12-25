@@ -360,7 +360,7 @@ listed.
 ## Research
 
 The core research endpoints (`/api/research`) are removed: deep research is
-the example plugin `plugins/research`, which a page and agents call as plugin
+the example plugin `rust/plugins/research`, which a page and agents call as plugin
 tools, and which runs through the plugin host API scopes `agent:run` and
 `documents:write` ([PLUGIN-PACKAGES.md](PLUGIN-PACKAGES.md#host-api)).
 

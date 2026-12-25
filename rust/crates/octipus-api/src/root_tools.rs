@@ -648,7 +648,13 @@ async fn remember_about_self(caller: &Caller, args: &Value) -> Value {
     if len > 280 {
         return json!({ "stored": false, "reason": "fact too long (max 280 chars)" });
     }
-    match add_persona_fact(caller, &fact).await {
+    let before = crate::self_changes::persona_row(&caller.db, &caller.user_id).await;
+    let added = add_persona_fact(caller, &fact).await;
+    if added.is_ok() {
+        let (user, session) = (&caller.user_id, &caller.session_id);
+        crate::self_changes::record_persona(&caller.db, user, session, before).await;
+    }
+    match added {
         Ok(id) => json!({ "stored": true, "persona_profile_id": id, "fact": fact }),
         Err(e) => json!({ "stored": false, "error": e }),
     }
