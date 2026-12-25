@@ -524,6 +524,49 @@ static FOOTER: LazyLock<Option<regex::Regex>> = LazyLock::new(|| {
     regex::Regex::new(r"\s*\n?Evidence: session [^\n]*\. Learning check [^\s.]+\.\s*$").ok()
 });
 
+/// A line recording what somebody decided. No prune drops one.
+const DECIDED: &str = r"\m(decided|approved|rejected)\M";
+static DECIDED_LINE: LazyLock<Option<regex::Regex>> =
+    LazyLock::new(|| regex::Regex::new(r"(?i)\b(decided|approved|rejected)\b").ok());
+const KEPT_HEADING: &str = "Decisions kept word for word:";
+
+/// A line without its list marker, for listing it again.
+fn unmarked(line: &str) -> &str {
+    let line = line.trim();
+    ["- ", "* ", "• "]
+        .iter()
+        .find_map(|marker| line.strip_prefix(marker))
+        .unwrap_or(line)
+        .trim()
+}
+
+/// A line's words: a change of case or spacing is not a change of wording.
+fn wording(line: &str) -> String {
+    let words: Vec<&str> = unmarked(line).split_whitespace().collect();
+    words.join(" ").to_lowercase()
+}
+
+/// `merged` with every decision line of `originals` in it: the ones it
+/// dropped or reworded are listed under [`KEPT_HEADING`]. Nothing is cut to
+/// make room, so such a note can pass `MAX_LESSON_CHARS`.
+fn keep_decisions(merged: &str, originals: [&str; 2]) -> String {
+    let Some(decided) = DECIDED_LINE.as_ref() else {
+        return merged.to_owned();
+    };
+    let mut present: HashSet<String> = merged.lines().map(wording).collect();
+    let originals: Vec<String> = originals.iter().map(|body| strip_footer(body)).collect();
+    let missing: Vec<&str> = originals
+        .iter()
+        .flat_map(|o| o.lines())
+        .filter(|line| decided.is_match(line) && present.insert(wording(line)))
+        .map(unmarked)
+        .collect();
+    if missing.is_empty() {
+        return merged.to_owned();
+    }
+    format!("{merged}\n\n{KEPT_HEADING}\n- {}", missing.join("\n- "))
+}
+
 /// `stripEvidenceFooter`.
 fn strip_footer(body: &str) -> String {
     let mut out = body.to_owned();
@@ -877,6 +920,19 @@ async fn absorb_lesson(
         Decision::Unchanged(None) => None,
         Decision::Merged(t, c) => Some((t.as_str(), c.as_str())),
     };
+    // The absorbed note is archived either way: its decisions, and the
+    // target's own through a rewrite, stay in what is left.
+    let base = merged.map_or_else(
+        || strip_footer(text(target, "body")),
+        |(_, content)| content.to_owned(),
+    );
+    let kept = keep_decisions(&base, [text(target, "body"), text(absorbed, "body")]);
+    let merged = if merged.is_some() || kept != base {
+        let title = merged.map_or_else(|| text(target, "title"), |(title, _)| title);
+        Some((title, kept.as_str()))
+    } else {
+        None
+    };
     let live: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT count(*) FROM notes n WHERE n.id IN ($2::uuid, $3::uuid) AND {LIVE_LESSONS}"
     )))
@@ -1071,6 +1127,7 @@ async fn consolidate_lessons(
 
 /// `expireLessonNotes(userId)`: unpinned lesson notes neither updated nor
 /// shown within `learning.lessonTtlDays` archived as `archivedBy: 'expiry'`.
+/// One that records a decision stays.
 async fn expire_lessons(state: &AppState, db: &PgPool, user: &str) -> Result<usize, Failure> {
     let ttl = learning(state, "lessonTtlDays", 90.0).await;
     if ttl <= 0.0 {
@@ -1082,6 +1139,7 @@ async fn expire_lessons(state: &AppState, db: &PgPool, user: &str) -> Result<usi
                 frontmatter = n.frontmatter || '{{\"archivedBy\":\"expiry\"}}'::jsonb
            FROM c
           WHERE {LIVE_LESSONS} AND n.pinned = false AND n.updated_at < c.cutoff
+            AND coalesce(n.frontmatter->>'lessonKind', '') <> 'decision' AND n.body !~* '{DECIDED}'
             AND NOT EXISTS (SELECT 1 FROM embeddings e WHERE e.source_id = 'note:' || n.id::text
                  AND e.user_id = $1::uuid AND e.last_accessed_at >= c.cutoff)"
     )))
@@ -1106,6 +1164,25 @@ async fn expire_lessons(state: &AppState, db: &PgPool, user: &str) -> Result<usi
 #[allow(clippy::float_cmp)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_merge_keeps_every_decision_word_for_word() {
+        let target = "Deploys.\n- We decided to deploy on Mondays.\nUse the script.";
+        let absorbed = "* The owner rejected Friday deploys.\n- we decided  to deploy on mondays.";
+        let kept = keep_decisions("Deploy on Mondays with the script.", [target, absorbed]);
+        assert_eq!(
+            kept,
+            format!(
+                "Deploy on Mondays with the script.\n\n{KEPT_HEADING}\n- We decided to deploy on Mondays.\n- The owner rejected Friday deploys."
+            )
+        );
+        // What is already there is not listed again.
+        assert_eq!(keep_decisions(&kept, [target, absorbed]), kept);
+        assert_eq!(
+            keep_decisions("Short.", ["nothing here", "still undecided"]),
+            "Short."
+        );
+    }
 
     #[test]
     fn lesson_helpers_follow_node() {
