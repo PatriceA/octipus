@@ -17,6 +17,8 @@ mod project_folder;
 mod questions;
 #[path = "agent_tools/steering.rs"]
 mod steering;
+#[path = "agent_tools/unattended.rs"]
+mod unattended;
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;

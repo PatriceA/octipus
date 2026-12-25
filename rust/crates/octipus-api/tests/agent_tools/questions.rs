@@ -158,7 +158,7 @@ async fn a_tools_question_reaches_open_clients_once() {
 }
 
 /// A `claude` that asks for its own Bash, then runs an Octipus tool.
-const ASKING_CLAUDE: &str = r#"#!/usr/bin/env python3
+pub(super) const ASKING_CLAUDE: &str = r#"#!/usr/bin/env python3
 import json, os, sys, urllib.request
 def out(**e): print(json.dumps(e), flush=True)
 sys.stdin.readline()

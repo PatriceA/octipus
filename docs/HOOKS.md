@@ -333,6 +333,15 @@ tool permissions.
 | `nextRunAt` | Computed next execution time |
 | `lastError` | Last execution error (null on success) |
 
+### A run asks nobody
+
+A hook's agent run has nobody at a client who could answer. A tool set to ASK is
+refused at once, whether it is built in, of an MCP server or of a vendor CLI, and
+the agent goes on without it. Give the run what it needs with a reviewed, scoped
+grant or an ALLOW rule. If the conversation has an execution environment whose
+background policy is "ask", the question is asked in the web and mobile apps and
+the run waits for the answer.
+
 ### A failed run tells you
 
 When a scheduled hook's action fails — an orchestrated agent turn that

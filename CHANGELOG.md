@@ -487,12 +487,19 @@ labels reflect blast radius, not contract guarantees.
   channel its conversation belongs to is denied, so the turn does not hang.
 
 - An MCP tool set to ASK asks in your own chat, as a built-in tool does; it was
-  refused with "this run has no approval channel". Background agents still
-  cannot ask.
+  refused with "this run has no approval channel".
+
+- **A scheduled or webhook run no longer waits for a permission nobody can
+  give.** When its agent used a tool set to ASK, the run hung until it was
+  stopped. The tool is now refused at once, whether it is built in, of an MCP
+  server or of a vendor CLI, and the run goes on. The same applies to evaluation
+  runs, MCP clients, `POST /v1/chat/completions` and work Companion delegates to a
+  vendor CLI. Runs that nobody attends ask only when their execution environment
+  lets background work ask.
 
 - A vendor CLI's permission question is no longer sent as an approval request
   too, which could not be answered. While a question of an Octipus tool that it
-  called is open, the CLI run's time limit waits as well.
+  called is open, the time limits of the CLI run and of that call wait as well.
 
 - **Stopping a chat drops the messages that wait in it.** `/stop`, the Stop
   button and `session.stop` stopped the running turn, but its waiting messages

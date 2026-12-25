@@ -1362,7 +1362,7 @@ enforced on completions (unscoped tokens are full-access — see
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/v1/models` | List available models: `octipus/agent` + every registry model. |
-| POST | `/v1/chat/completions` | Chat completion (streaming and non-streaming). |
+| POST | `/v1/chat/completions` | Chat completion (streaming and non-streaming). On `octipus/agent`, an action set to ASK is refused at once: the protocol cannot carry the question. |
 
 ### Model modes
 

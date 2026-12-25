@@ -249,6 +249,8 @@ struct Tools {
     /// `workspace.*` settings, for the spill's save path.
     workspace: WorkspaceConfig,
     email: bool,
+    /// Nobody can answer an ASK of this turn.
+    unattended: bool,
     /// `context.space`: the turn runs in a shared space (a room turn), so
     /// the approval route takes the space branch for its requester.
     space: Option<octipus_tools::space_route::SpaceScope>,
@@ -1288,13 +1290,14 @@ pub(crate) async fn run_shell_checked(
 /// # Errors
 /// No database, settings or vault to build the groups from.
 pub async fn executor(state: &Arc<AppState>, turn: Turn) -> Result<ToolExecutor, String> {
-    executor_with_mode(state, turn, false).await
+    executor_with_mode(state, turn, false, false).await
 }
 
 pub(crate) async fn executor_with_mode(
     state: &Arc<AppState>,
     turn: Turn,
     email: bool,
+    unattended: bool,
 ) -> Result<ToolExecutor, String> {
     let native = state
         .native
@@ -1323,7 +1326,9 @@ pub(crate) async fn executor_with_mode(
             })
         }));
     }
-    let tools = Arc::new(build_runtime(state, native, &settings, turn, email).await?);
+    let mut tools = build_runtime(state, native, &settings, turn, email).await?;
+    tools.unattended |= unattended;
+    let tools = Arc::new(tools);
     Ok(Arc::new(move |name: &str, args: Value| {
         if email && !octipus_agent::service::EMAIL_TOOLS.contains(&name) {
             return None;
@@ -1444,12 +1449,13 @@ async fn runtime_of(
         db,
         rules: Rules::from_setting(Some(&settings.permission_rules)),
         groups,
-        turn,
         segment,
         workspace: crate::routes::tools::workspace_config(&settings.service),
+        unattended: email || turn.trigger == "monitor",
         email,
         space,
         space_run,
+        turn,
     })
 }
 
@@ -2284,7 +2290,7 @@ impl Tools {
             workspace_id: t.workspace_id.clone(),
             role: t.role.clone(),
             root: t.root,
-            attended: (self.email || t.trigger == "monitor").then_some(false),
+            attended: self.unattended.then_some(false),
             trigger: t.trigger.clone(),
             metadata: stage_metadata(&agent_id),
             companion_maintenance: self.companion_maintenance().await,

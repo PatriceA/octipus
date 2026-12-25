@@ -45,11 +45,15 @@ use tokio_util::sync::CancellationToken;
 
 use crate::AppState;
 
+/// The permission tool id of a tool of the CLI itself (`cli-native:Bash`).
+const NATIVE: &str = "cli-native:";
+
 type Env = Vec<(String, String)>;
 
 /// The turn a CLI row serves: its executor, and whether it is the session's
 /// root (resumes the session's vendor conversation and stores its record).
 #[derive(Clone)]
+#[allow(clippy::struct_excessive_bools)] // independent facts of the turn
 pub(crate) struct CliTurn {
     pub(crate) executor: Option<ToolExecutor>,
     pub(crate) root: bool,
@@ -63,12 +67,15 @@ pub(crate) struct CliTurn {
     pub(crate) agent_id: Option<String>,
     pub(crate) topic: String,
     pub(crate) role: String,
-    /// `Caller::attended`: `Some(false)` for an e-mail or monitor turn;
+    /// `Caller::attended`: `Some(false)` for an unattended turn (e-mail,
+    /// monitor, hook, one-shot call);
     /// `None` is Node's fallback (only the root can be asked).
     pub(crate) attended: Option<bool>,
     /// The turn came in by e-mail (flow guard's `isEmailRun`: the channel, not
     /// unattendedness; a monitor wake is unattended but not e-mail).
     pub(crate) email: bool,
+    /// A monitor's turn: never asks, whatever its environment allows.
+    pub(crate) monitor: bool,
     /// The conversation waits for a usage limit to reset (`limit_wait`).
     pub(crate) waits_for_reset: bool,
 }
@@ -610,6 +617,7 @@ async fn agent_run(
         root,
         attended: turn.and_then(|t| t.attended),
         email: turn.is_some_and(|t| t.email),
+        monitor: turn.is_some_and(|t| t.monitor),
         history: Mutex::new(history),
         executor: turn.and_then(|t| t.executor.clone()),
         run: OnceLock::new(),
@@ -632,9 +640,10 @@ async fn agent_run(
     let waiting = Arc::downgrade(&run);
     let _ = host
         .waits
-        .set(permissions.watch_waits(&agent_id, move |wait, request| {
+        .set(permissions.watch_waits(&agent_id, move |wait| {
             if let Some(run) = waiting.upgrade() {
-                run.approval_wait_changed(wait, wait.then(|| request.to_owned()));
+                let bridged = !wait.tool_id.starts_with(NATIVE);
+                run.approval_wait_changed(wait.waiting, &wait.request_id, bridged);
             }
         }));
     if !system.is_empty() {
@@ -851,6 +860,7 @@ struct Host {
     root: bool,
     attended: Option<bool>,
     email: bool,
+    monitor: bool,
     history: Mutex<Vec<CliMessage>>,
     executor: Option<ToolExecutor>,
     run: OnceLock<Weak<CliAgentRun>>,
@@ -922,7 +932,7 @@ impl Host {
             role: self.role.clone(),
             root: self.root,
             attended: self.attended,
-            trigger: "user".into(),
+            trigger: if self.monitor { "monitor" } else { "user" }.into(),
             flow: Some(self.flow_mode().await),
             permissions: Some(Arc::clone(&self.permissions)),
             ..Caller::default()
@@ -992,7 +1002,7 @@ impl Host {
                     &self.db,
                     &self.rules,
                     &scope,
-                    &format!("cli-native:{name}"),
+                    &format!("{NATIVE}{name}"),
                     &name,
                     &input,
                     None,
@@ -1017,7 +1027,7 @@ impl Host {
             ));
         }
         let denied = "Octipus permission was denied or not granted. Do not bypass this decision.";
-        let tool_id = format!("cli-native:{name}");
+        let tool_id = format!("{NATIVE}{name}");
         // A read-only turn refuses before anyone is asked.
         if let Some(r) = octipus_tools::read_only_turn::refusal(
             &self.session_id,
@@ -1806,6 +1816,7 @@ mod tests {
             role: "coding".into(),
             attended: None,
             email: false,
+            monitor: false,
         };
         assert_eq!(turn.tree(), None);
         let _scope = crate::turn_tools::stage_scope(

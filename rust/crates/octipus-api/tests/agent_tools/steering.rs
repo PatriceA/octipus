@@ -48,7 +48,7 @@ type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 pub(super) struct Live {
-    app: Router,
+    pub(super) app: Router,
     addr: SocketAddr,
     server: Option<tokio::task::JoinHandle<()>>,
     ws: Socket,
@@ -56,12 +56,20 @@ pub(super) struct Live {
 
 impl Live {
     pub(super) async fn start(pool: &PgPool) -> Self {
-        let app = router(Arc::new(
+        Self::serve(&Self::state(pool)).await
+    }
+
+    pub(super) fn state(pool: &PgPool) -> Arc<AppState> {
+        Arc::new(
             AppState::new(None, None)
                 .unwrap()
                 .with_dark_groups(vec!["agents".into(), "chat".into(), "gateway".into()])
                 .with_native(Native::new(pool.clone(), env())),
-        ));
+        )
+    }
+
+    pub(super) async fn serve(state: &Arc<AppState>) -> Self {
+        let app = router(Arc::clone(state));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let service = app

@@ -452,6 +452,7 @@ impl KeyedProvider {
             role: "general".into(),
             attended: None,
             email: false,
+            monitor: false,
             waits_for_reset: false,
         });
         self
@@ -471,12 +472,18 @@ impl KeyedProvider {
     }
 
     /// Whether anyone can answer the CLI run's approvals (after
-    /// [`Self::with_cli_turn`]): `Some(false)` for an e-mail or monitor turn;
-    /// `email` for the one that came in by e-mail.
-    pub(crate) fn with_cli_attended(mut self, attended: Option<bool>, email: bool) -> Self {
+    /// [`Self::with_cli_turn`]): `Some(false)` for an e-mail, monitor or
+    /// other unattended turn; `email` and `monitor` for those two.
+    pub(crate) fn with_cli_attended(
+        mut self,
+        attended: Option<bool>,
+        email: bool,
+        monitor: bool,
+    ) -> Self {
         if let Some(c) = self.cli.as_mut() {
             c.attended = attended;
             c.email = email;
+            c.monitor = monitor;
         }
         self
     }
@@ -913,6 +920,8 @@ struct CompanionTurn {
     /// `companionBoundModel` (or the briefing's model): no topic lane.
     bound_model: Option<String>,
     trigger: &'static str,
+    /// [`octipus_agent::service::TurnPlan::unattended`].
+    unattended: bool,
     internal: octipus_agent::service::InternalTurn,
 }
 
@@ -939,6 +948,7 @@ impl CompanionTurn {
                 .map(|b| b.model.clone())
                 .or(bound),
             trigger: plan.trigger,
+            unattended: plan.unattended,
             internal: plan.internal.clone(),
         }
     }
@@ -1019,6 +1029,7 @@ async fn root_setup(
     companion: CompanionTurn,
 ) -> Result<TurnSetup<KeyedProvider>, String> {
     let monitor_delivery = monitor_generation.is_some();
+    let monitor = companion.trigger == "monitor";
     // A conversation waits for a usage limit. A schedule has its own next run,
     // and an API caller its own retry.
     let waits_for_reset = !group
@@ -1280,6 +1291,7 @@ async fn root_setup(
                     .map(|s| companion.internal.authority_revision.unwrap_or(s.revision)),
             },
             email,
+            companion.unattended,
         )
         .await
         .inspect_err(|err| tracing::warn!(%err, "native tool groups unavailable for this turn"))
@@ -1300,7 +1312,11 @@ async fn root_setup(
         .with_read_only_mark(ro_session.as_deref().map(ReadOnlyMark::begin))
         .with_cli_turn(executor.clone(), true)
         .with_cli_scope(None, lane, "general")
-        .with_cli_attended((email || monitor_delivery).then_some(false), email)
+        .with_cli_attended(
+            (email || monitor || companion.unattended).then_some(false),
+            email,
+            monitor,
+        )
         .with_cli_limit_wait(waits_for_reset);
     // Unattended Companion turns stay bounded (`companionControllerLimits`).
     let (mut max_iterations, mut budget) = (
