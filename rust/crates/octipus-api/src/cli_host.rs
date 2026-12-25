@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use futures_util::future::BoxFuture;
 use octipus_agent::ToolExecutor;
 use octipus_agent::agent_manager::{AgentContext, AgentEvent, AgentEventKind, AgentStatus};
+use octipus_agent::permissions::{PermissionManager, WaitWatch};
 use octipus_agent::root_turn::{
     TurnEvent, TurnEventKind, agent_event_to_gateway, turn_event_to_gateway,
 };
@@ -588,6 +589,9 @@ async fn agent_run(
         created_at: Instant::now(),
     };
     let (system, history) = split(req);
+    let permissions = state
+        .permission_manager()
+        .unwrap_or_else(|| PermissionManager::new(db.clone()));
     let host = Arc::new_cyclic(|me| Host {
         me: me.clone(),
         state: Arc::downgrade(state),
@@ -609,6 +613,8 @@ async fn agent_run(
         history: Mutex::new(history),
         executor: turn.and_then(|t| t.executor.clone()),
         run: OnceLock::new(),
+        permissions: permissions.clone(),
+        waits: OnceLock::new(),
         usage: Mutex::new(Usage::default()),
     });
     let tools = req
@@ -623,6 +629,14 @@ async fn agent_run(
         .collect();
     let run = CliAgentRun::new(worker_setup, run_setup, host.clone(), tools);
     let _ = host.run.set(Arc::downgrade(&run));
+    let waiting = Arc::downgrade(&run);
+    let _ = host
+        .waits
+        .set(permissions.watch_waits(&agent_id, move |wait, request| {
+            if let Some(run) = waiting.upgrade() {
+                run.approval_wait_changed(wait, wait.then(|| request.to_owned()));
+            }
+        }));
     if !system.is_empty() {
         run.worker().update_turn(|t| {
             t.system_messages.push(system.clone());
@@ -840,6 +854,11 @@ struct Host {
     history: Mutex<Vec<CliMessage>>,
     executor: Option<ToolExecutor>,
     run: OnceLock<Weak<CliAgentRun>>,
+    /// Where this run's questions go ([`AppState::permission_manager`]).
+    permissions: Arc<PermissionManager>,
+    /// Pauses the run's clock while one of them waits, also one a bridged
+    /// Octipus tool asked.
+    waits: OnceLock<WaitWatch>,
     usage: Mutex<Usage>,
 }
 
@@ -905,6 +924,7 @@ impl Host {
             attended: self.attended,
             trigger: "user".into(),
             flow: Some(self.flow_mode().await),
+            permissions: Some(Arc::clone(&self.permissions)),
             ..Caller::default()
         }
     }
@@ -1070,7 +1090,7 @@ impl Host {
             .await
             .map_err(|e| e.message().to_owned())?;
         let mut input = input;
-        let mut asked = None;
+        let mut resolution = None;
         let mut allowed = match routed.route {
             Route::Execute => true,
             Route::AskHuman => {
@@ -1084,35 +1104,14 @@ impl Host {
                 )
                 .await
                 .map_err(|e| e.message().to_owned())?;
-                self.publish(TurnEventKind::ApprovalRequired, json!({ "requestId": id, "toolName": format!("CLI: {name}"), "args": input, "toolId": tool_id }));
-                let run = self.run.get().and_then(Weak::upgrade);
-                if let Some(r) = &run {
-                    r.approval_wait_changed(true, Some(id.clone()));
-                }
-                let ok = octipus_tools::approval::wait(&self.db, &id).await;
-                if let Some(r) = &run {
-                    r.approval_wait_changed(false, None);
-                }
-                asked = Some(id);
+                let (ok, answer) = octipus_tools::approval::wait(&self.db, &caller, &id).await;
+                resolution = answer;
                 ok
             }
             Route::Deny | Route::Blocked => false,
         };
         if allowed && question {
             // `parseCliAnswers` over the approval's resolution.
-            let resolution: Option<String> = match &asked {
-                Some(id) => sqlx::query_scalar(
-                    "SELECT resolution FROM permission_requests
-                      WHERE id = $1::uuid AND user_id::text = $2 AND status = 'approved'",
-                )
-                .bind(id)
-                .bind(&self.user)
-                .fetch_optional(&self.db)
-                .await
-                .map_err(|e| e.to_string())?
-                .flatten(),
-                None => None,
-            };
             match octipus_agent::permissions::parse_cli_answers(
                 &Value::Object(input.clone()),
                 resolution.as_deref(),
@@ -1747,12 +1746,7 @@ impl RunHost for Host {
     /// `cancelWaits(agentId)`: the run's pending approvals expire, which
     /// releases their waiters as unapproved.
     fn cancel_waits(&self) {
-        let (db, agent) = (self.db.clone(), self.agent_id.clone());
-        tokio::spawn(async move {
-            if let Err(err) = octipus_tools::approval::cancel_waits(&db, &agent).await {
-                tracing::warn!(%err, %agent, "Could not cancel pending approvals");
-            }
-        });
+        self.permissions.cancel_waits(&self.agent_id);
     }
     fn redeliver_last(&self) -> usize {
         self.children().map_or(0, |c| c.redeliver_last())

@@ -16,9 +16,9 @@
 //! calls; every other advertised tool answers "not available on this
 //! backend yet" (c9da4a2d deviation; owner items in docs/handoffs/48067d3b.md).
 //!
-//! The host shares the gateway's hub, agent manager and turn queues when the
-//! gateway is dark in the same process, so a socket sees these agents' events
-//! and a stop reaches the messages that wait.
+//! The host shares the gateway's hub, agent manager, turn queues and permission
+//! manager when the gateway is dark in the same process, so a socket sees these
+//! agents' events and questions, and a stop reaches the messages that wait.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -27,6 +27,7 @@ use std::time::Duration;
 
 use octipus_agent::agent_manager::{AgentHandle, AgentManager, AgentStatus, SpawnOptions};
 use octipus_agent::hub::{DEFAULT_MAX_SESSIONS, Hub};
+use octipus_agent::permissions::{PermissionManager, bridge_permissions};
 use octipus_agent::persistence::AgentPersistence;
 use octipus_agent::root_turn::{RootTurnRunner, bridge_agent_events};
 use octipus_agent::service::compose::{registered_root_tools, select_lane, worker_global_tools};
@@ -1379,10 +1380,20 @@ pub(crate) async fn tools(
 type Worker = Arc<tokio::sync::Mutex<Agent<KeyedProvider>>>;
 
 /// The process's agent runtime.
+/// What the gateway and the agent runtime of one process have in common.
+pub(crate) struct Shared {
+    pub(crate) hub: Arc<Hub>,
+    pub(crate) manager: AgentManager,
+    pub(crate) turns: SessionTurns,
+    pub(crate) permissions: Arc<PermissionManager>,
+}
+
 pub(crate) struct AgentHost {
     /// Shared with the gateway's chat frames (`Dispatcher::set_chat`).
     pub(crate) service: Arc<AgentService<ComposingFactory<KeyedProvider>>>,
     pub(crate) store: Arc<dyn ChatStore>,
+    /// Where these agents' tools ask ([`AppState::permission_manager`]).
+    pub(crate) permissions: Arc<PermissionManager>,
     state: Weak<AppState>,
     db: PgPool,
     workers: Mutex<HashMap<String, Worker>>,
@@ -1821,20 +1832,28 @@ fn close_tabs_when_agents_end(manager: &AgentManager) {
 }
 
 impl AgentHost {
-    /// The runtime over `db`, on `shared` (the dark gateway's hub, agent
-    /// manager and turn queues) when there is one.
+    /// The runtime over `db`, on what it shares with the dark gateway when
+    /// there is one.
     #[allow(clippy::too_many_lines)] // the service's wiring, one builder chain
-    pub(crate) fn new(
-        state: &Arc<AppState>,
-        db: PgPool,
-        shared: Option<(Arc<Hub>, AgentManager, SessionTurns)>,
-    ) -> Arc<Self> {
-        let (hub, manager, turns) = shared.unwrap_or_else(|| {
-            (
+    pub(crate) fn new(state: &Arc<AppState>, db: PgPool, shared: Option<Shared>) -> Arc<Self> {
+        let Shared {
+            hub,
+            manager,
+            turns,
+            permissions,
+        } = shared.unwrap_or_else(|| {
+            let (hub, manager) = (
                 Hub::new(DEFAULT_MAX_SESSIONS),
                 AgentManager::new(MAX_AGENTS),
-                SessionTurns::default(),
-            )
+            );
+            let permissions = PermissionManager::new(db.clone());
+            bridge_permissions(&permissions, &hub, Some(&manager));
+            Shared {
+                hub,
+                manager,
+                turns: SessionTurns::default(),
+                permissions,
+            }
         });
         bridge_agent_events(&manager, &hub);
         close_tabs_when_agents_end(&manager);
@@ -1972,6 +1991,7 @@ impl AgentHost {
                     .with_traces(crate::trace_store::host(Arc::downgrade(state), db.clone())),
             ),
             store,
+            permissions,
             state: Arc::downgrade(state),
             db,
             workers: Mutex::default(),

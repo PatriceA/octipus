@@ -1159,6 +1159,47 @@ async fn cli_question_approval_needs_its_answers() {
     assert!(pm.deny(&denied, U1, None).await.unwrap());
 }
 
+/// A question whose call is dropped (a cancelled run) expires and is told so
+/// once; one that another process answered is told once too.
+#[tokio::test]
+async fn a_dropped_or_elsewhere_answered_question_is_told_once() {
+    let (_pg, pool) = migrated().await;
+    let pm = PermissionManager::new(pool.clone());
+    let (told, mut ended) = tokio::sync::mpsc::unbounded_channel();
+    pm.on_resolved(Arc::new(move |r| {
+        let _ = told.send((r.request_id.clone(), r.status));
+    }));
+    let waiting = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&waiting);
+    let watch = pm.watch_waits("a1", move |on, _| log.lock().unwrap().push(on));
+
+    let dropped = pm.request_approval(permission_request("a1")).await.unwrap();
+    {
+        let wait = pm.wait_for_approval(&dropped, Some("a1"), None, None);
+        tokio::pin!(wait);
+        assert!(futures_util::poll!(&mut wait).is_pending());
+    }
+    assert_eq!(ended.recv().await.unwrap(), (dropped.clone(), "expired"));
+    assert!(!pm.approve(&dropped, U1, None).await.unwrap());
+
+    let elsewhere = pm.request_approval(permission_request("a1")).await.unwrap();
+    let other = PermissionManager::new(pool.clone());
+    assert!(other.approve(&elsewhere, U1, Some("yes")).await.unwrap());
+    assert_eq!(
+        pm.wait_for_approval(&elsewhere, Some("a1"), None, None)
+            .await,
+        (true, Some("yes".into()))
+    );
+    assert_eq!(ended.recv().await.unwrap(), (elsewhere, "approved"));
+    assert_eq!(*waiting.lock().unwrap(), [true, false, true, false]);
+    drop(watch);
+    let last = pm.request_approval(permission_request("a1")).await.unwrap();
+    assert!(pm.deny(&last, U1, None).await.unwrap());
+    assert_eq!(ended.recv().await.unwrap(), (last, "denied"));
+    assert!(ended.try_recv().is_err());
+    assert_eq!(waiting.lock().unwrap().len(), 4);
+}
+
 #[tokio::test]
 async fn permission_cancel_timeout_invalid_ids_and_expiry_fail_closed() {
     use tokio_util::sync::CancellationToken;

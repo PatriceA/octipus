@@ -305,6 +305,7 @@ pub(crate) async fn scorer_host(
         environment: selected.as_ref().map(|s| s.policy.clone()),
         environment_now: tools.space.is_none().then(|| tools.environment_lookup()),
         space: tools.space.clone(),
+        permissions: state.permission_manager(),
     };
     let flow_guard = !tools.flow_mode().await.off;
     let mut ctx = tools.context(agent_id, selected).await?;
@@ -1236,6 +1237,7 @@ pub(crate) async fn run_shell_checked(
         environment: selected.as_ref().map(|s| s.policy.clone()),
         environment_now: t.space.is_none().then(|| t.environment_lookup()),
         space: t.space.clone(),
+        permissions: t.permissions(),
     };
     let mut ctx = t.context(agent_id, selected).await.map_err(fail)?;
     let scope = octipus_tools::permissions::Scope {
@@ -1783,6 +1785,11 @@ impl Tools {
         .await
     }
 
+    /// Where an ASK of this turn's tools goes.
+    fn permissions(&self) -> Option<Arc<octipus_agent::permissions::PermissionManager>> {
+        self.state.upgrade()?.permission_manager()
+    }
+
     /// The agent running the call.
     fn agent_id(&self) -> String {
         match &self.turn.agent {
@@ -2166,6 +2173,7 @@ impl Tools {
             environment: selected.as_ref().map(|s| s.policy.clone()),
             environment_now: self.space.is_none().then(|| self.environment_lookup()),
             space: self.space.clone(),
+            permissions: self.permissions(),
         };
         let ctx = self
             .context(agent_id, selected)
@@ -2284,6 +2292,7 @@ impl Tools {
             environment: selected.as_ref().map(|s| s.policy.clone()),
             environment_now: self.space.is_none().then(|| self.environment_lookup()),
             space: self.space.clone(),
+            permissions: self.permissions(),
         };
         let ctx = self.context(agent_id, selected).await?;
         if let Some(group) = group {

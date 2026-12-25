@@ -7,13 +7,17 @@
 //! routes `GET /permission-requests/pending` and
 //! `POST /permission-requests/:id/respond`, for the native route group.
 //!
-//! Requests have no deadline: a wait ends when it is answered, or when its
-//! agent is stopped ([`PermissionManager::cancel_waits`]).
+//! Every tool that asks comes through here (`octipus_tools::approval`).
+//!
+//! Requests have no deadline: a wait ends when it is answered, when its
+//! agent is stopped ([`PermissionManager::cancel_waits`]), or when the call
+//! that waits is dropped. The row is the hand-off: an answer another process
+//! wrote to it ends the wait too, and is told here like any other.
 //!
 //! Not here: the rule engine (`check`), the push notification and the
 //! recovery acknowledgement on approval.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
@@ -161,6 +165,13 @@ type Answer = oneshot::Sender<(bool, Option<String>)>;
 type Listener<T> = Arc<dyn Fn(&T) + Send + Sync>;
 type WaitListener = Arc<dyn Fn(&str, bool, &str) + Send + Sync>;
 
+/// How often a waiter reads its row, for an answer from another process.
+// ponytail: LISTEN/NOTIFY instead when many questions wait at once.
+const POLL: Duration = Duration::from_millis(200);
+
+/// Resolutions remembered so that none is told twice.
+const TOLD_CAP: usize = 1000;
+
 #[derive(Default)]
 struct State {
     /// The waiting agent's `settle`, by request id.
@@ -170,7 +181,11 @@ struct State {
     waits_by_agent: HashMap<String, HashSet<String>>,
     request_listeners: Vec<Listener<PermissionRequestEvent>>,
     resolved_listeners: Vec<Listener<PermissionResolvedEvent>>,
-    wait_listeners: Vec<WaitListener>,
+    wait_listeners: Vec<(u64, WaitListener)>,
+    next_listener: u64,
+    /// Requests whose resolution the listeners have heard: a waiter that
+    /// reads the row can see an answer just before its writer tells of it.
+    told: VecDeque<String>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -186,6 +201,46 @@ pub struct PermissionManager {
 impl std::fmt::Debug for PermissionManager {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PermissionManager").finish_non_exhaustive()
+    }
+}
+
+/// Ends its listener of an agent's wait state on drop.
+#[must_use = "dropping it ends the watch"]
+#[derive(Debug)]
+pub struct WaitWatch(Weak<PermissionManager>, u64);
+
+impl Drop for WaitWatch {
+    fn drop(&mut self) {
+        if let Some(pm) = self.0.upgrade() {
+            lock(&pm.state).wait_listeners.retain(|(n, _)| *n != self.1);
+        }
+    }
+}
+
+/// A question whose call may be dropped before it is answered (a cancelled
+/// or timed out run): nobody waits for the answer then, so it expires.
+struct Asking {
+    pm: Arc<PermissionManager>,
+    id: String,
+    done: bool,
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        if self.done {
+            return;
+        }
+        lock(&self.pm.state).prepared.remove(&self.id);
+        self.pm.settle_wait(&self.id, false, None);
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            tracing::warn!(
+                request_id = self.id,
+                "no runtime: a dropped question is left to the boot sweep"
+            );
+            return;
+        };
+        let (pm, id) = (Arc::clone(&self.pm), std::mem::take(&mut self.id));
+        rt.spawn(async move { pm.expire_request(&id).await });
     }
 }
 
@@ -215,12 +270,45 @@ impl PermissionManager {
 
     /// `onWaitStateChange`: `(agent_id, waiting, request_id)`.
     pub fn on_wait_state_change(&self, f: WaitListener) {
-        lock(&self.state).wait_listeners.push(f);
+        let _ = self.add_wait_listener(f);
+    }
+
+    fn add_wait_listener(&self, f: WaitListener) -> u64 {
+        let mut s = lock(&self.state);
+        let n = s.next_listener;
+        s.next_listener += 1;
+        s.wait_listeners.push((n, f));
+        n
+    }
+
+    /// `(waiting, request_id)` of one agent, until the watch is dropped.
+    pub fn watch_waits(
+        self: &Arc<Self>,
+        agent_id: &str,
+        f: impl Fn(bool, &str) + Send + Sync + 'static,
+    ) -> WaitWatch {
+        let agent_id = agent_id.to_owned();
+        let n = self.add_wait_listener(Arc::new(move |agent, waiting, request| {
+            if agent == agent_id {
+                f(waiting, request);
+            }
+        }));
+        WaitWatch(Arc::downgrade(self), n)
     }
 
     fn emit_resolved(&self, rows: &[Settled], status: &'static str) {
-        let listeners = lock(&self.state).resolved_listeners.clone();
         for (id, user, agent, session) in rows {
+            let listeners = {
+                let mut s = lock(&self.state);
+                if s.told.contains(id) {
+                    continue;
+                }
+                s.told.push_back(id.clone());
+                if s.told.len() > TOLD_CAP {
+                    s.told.pop_front();
+                }
+                s.resolved_listeners.clone()
+            };
             let event = PermissionResolvedEvent {
                 request_id: id.clone(),
                 user_id: user.clone(),
@@ -236,7 +324,7 @@ impl PermissionManager {
 
     fn emit_wait_state(&self, agent_id: &str, waiting: bool, request_id: &str) {
         let listeners = lock(&self.state).wait_listeners.clone();
-        for l in listeners {
+        for (_, l) in listeners {
             l(agent_id, waiting, request_id);
         }
     }
@@ -320,7 +408,10 @@ impl PermissionManager {
     /// # Errors
     /// The agent was stopped (the row, if written, is expired), or the
     /// insert failed.
-    pub async fn request_approval(&self, req: ApprovalRequest) -> Result<String, ApprovalError> {
+    pub async fn request_approval(
+        self: &Arc<Self>,
+        req: ApprovalRequest,
+    ) -> Result<String, ApprovalError> {
         let stopped = || {
             req.cancel
                 .as_ref()
@@ -344,6 +435,11 @@ impl PermissionManager {
             "toolArguments": req.args,
             "flowConsent": req.flow_consent,
         });
+        let mut asking = Asking {
+            pm: Arc::clone(self),
+            id: request_id.clone(),
+            done: false,
+        };
         sqlx::query(
             "INSERT INTO permission_requests (id, user_id, agent_id, session_id, workspace_id, skill_id, action, context)
              VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, $6, $7, $8::jsonb)",
@@ -361,6 +457,7 @@ impl PermissionManager {
         .map_err(|e| ApprovalError::Db(e.to_string()))?;
         if stopped() {
             self.expire_request(&request_id).await;
+            asking.done = true;
             return Err(ApprovalError::StoppedWhileCreating);
         }
         let rx = self.install(&request_id, Some(&req.agent_id));
@@ -380,6 +477,7 @@ impl PermissionManager {
             self.expire_request(&request_id).await;
             self.settle_wait(&request_id, false, None);
             lock(&self.state).prepared.remove(&request_id);
+            asking.done = true;
             return Err(ApprovalError::StoppedWhileCreating);
         }
         tracing::info!(request_id, user_id = %req.user_id, tool_id = %req.tool_id, action = %req.action, "Permission requested");
@@ -400,22 +498,29 @@ impl PermissionManager {
         }
         // ponytail: Node also pushes to paired phones (FCM); that arrives
         // with the native push module.
+        asking.done = true;
         Ok(request_id)
     }
 
     /// `waitForApproval`: `(approved, resolution)`. A stop of `cancel`, or
-    /// `timeout` when given, expires the request and answers unapproved.
+    /// `timeout` when given, expires the request and answers unapproved, and
+    /// so does dropping the wait.
     pub async fn wait_for_approval(
-        &self,
+        self: &Arc<Self>,
         request_id: &str,
         agent_id: Option<&str>,
         cancel: Option<&CancellationToken>,
         timeout: Option<Duration>,
     ) -> (bool, Option<String>) {
         let prepared = lock(&self.state).prepared.remove(request_id);
-        let rx = match prepared {
+        let mut rx = match prepared {
             Some(rx) => rx,
             None => self.install(request_id, agent_id),
+        };
+        let mut asking = Asking {
+            pm: Arc::clone(self),
+            id: request_id.to_owned(),
+            done: false,
         };
         let never = CancellationToken::new();
         let cancel = cancel.unwrap_or(&never);
@@ -425,19 +530,71 @@ impl PermissionManager {
                 _ => std::future::pending().await,
             }
         };
-        tokio::select! {
-            r = rx => r.unwrap_or((false, None)),
-            () = cancel.cancelled() => {
-                self.expire_request(request_id).await;
-                self.settle_wait(request_id, false, None);
-                (false, None)
+        tokio::pin!(sleep);
+        let mut poll = tokio::time::interval(POLL);
+        poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let answer = loop {
+            tokio::select! {
+                biased;
+                r = &mut rx => break r.unwrap_or((false, None)),
+                () = cancel.cancelled() => {
+                    self.expire_request(request_id).await;
+                    self.settle_wait(request_id, false, None);
+                    break (false, None);
+                }
+                () = &mut sleep => {
+                    self.expire_request(request_id).await;
+                    self.settle_wait(request_id, false, None);
+                    break (false, None);
+                }
+                _ = poll.tick() => {
+                    if let Some(answer) = self.settled_row(request_id).await {
+                        self.settle_wait(request_id, answer.0, answer.1.clone());
+                        break answer;
+                    }
+                }
             }
-            () = sleep => {
-                self.expire_request(request_id).await;
-                self.settle_wait(request_id, false, None);
-                (false, None)
+        };
+        asking.done = true;
+        answer
+    }
+
+    /// The answer the row holds, told here unless it was; `None` while it is
+    /// pending. A read failure is retried: the question still stands.
+    async fn settled_row(&self, request_id: &str) -> Option<(bool, Option<String>)> {
+        type Row = (
+            String,
+            String,
+            String,
+            Option<String>,
+            String,
+            Option<String>,
+        );
+        let row: Option<Row> = match sqlx::query_as(
+            "SELECT id::text, user_id::text, agent_id, session_id::text, status, resolution
+               FROM permission_requests WHERE id::text = $1",
+        )
+        .bind(request_id)
+        .fetch_optional(&self.pool)
+        .await
+        {
+            Ok(row) => row,
+            Err(err) => {
+                tracing::warn!(%err, request_id, "Could not read approval request; retrying");
+                return None;
             }
-        }
+        };
+        let Some((id, user, agent, session, status, resolution)) = row else {
+            return Some((false, None));
+        };
+        let status = match status.as_str() {
+            "pending" => return None,
+            "approved" => "approved",
+            "denied" => "denied",
+            _ => "expired",
+        };
+        self.emit_resolved(&[(id, user, agent, session)], status);
+        Some((status == "approved", resolution))
     }
 
     /// `cancelWaits`: release every wait of `agent_id` as unapproved and

@@ -1293,7 +1293,9 @@ Events of note for clients (`event.type`): `chat.response`, `chat.delta`,
 to every connection of the user; a chat turn that fails ends with
 `chat.response` and its `outcome`),
 `chat.message` (`injected` steer, `sideChannel` answer, or `proactive` in-app
-delivery to `webchat:<your id>`), `permission.request` / `permission.resolved`,
+delivery to `webchat:<your id>`), `permission.request` (a tool waits for your
+answer) / `permission.resolved` (`status` is `approved`, `denied` or `expired`;
+a question expires when its call is stopped), each once per request,
 `agent.approval_required` / `approval.resolved`, `document.*`,
 `model.install_progress`, `voice.speak`, `swarm.*`, `agent.*`,
 `tasks.changed` (one of your personal to-dos changed: `{taskId}`). Permission

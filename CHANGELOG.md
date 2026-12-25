@@ -464,6 +464,22 @@ labels reflect blast radius, not contract guarantees.
   conversation shows already. Other clients that send over REST and listen on the
   gateway can compare `turnId` to do the same.
 
+- **A tool that needs your permission asks at once.** The question was stored,
+  but no open client heard of it: the web app and the terminal showed it only
+  after they reconnected, and a chat channel or a phone call never asked.
+  `permission.request` now arrives when the question is stored, and
+  `permission.resolved` when it is answered, expires or its call is stopped, also
+  when another process answered. A question that cannot be posted in the chat
+  channel its conversation belongs to is denied, so the turn does not hang.
+
+- An MCP tool set to ASK asks in your own chat, as a built-in tool does; it was
+  refused with "this run has no approval channel". Background agents still
+  cannot ask.
+
+- A vendor CLI's permission question is no longer sent as an approval request
+  too, which could not be answered. While a question of an Octipus tool that it
+  called is open, the CLI run's time limit waits as well.
+
 - **Stopping a chat drops the messages that wait in it.** `/stop`, the Stop
   button and `session.stop` stopped the running turn, but its waiting messages
   still ran, because the gateway looked at a queue that no turn used. `/stop`
