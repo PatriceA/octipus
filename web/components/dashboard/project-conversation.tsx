@@ -45,7 +45,7 @@ export function ProjectConversation({ workspaceId }: { workspaceId: string }) {
     setSaving(true); setSaved(false); setError('');
     try {
       await api.post('/tasks', { title: idea.slice(0, 500), notes: idea.length > 500 ? idea : undefined, priority: 0, tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
-      setText(''); setSaved(true);
+      setText(current => current.trim() === idea ? '' : current); setSaved(true);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally { setSaving(false); }

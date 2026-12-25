@@ -39,7 +39,7 @@ test('a project opens on its conversation and its threads; the default workspace
   const list = page.getByRole('region', { name: 'Threads' });
   await expect(list.getByRole('heading', { level: 3 })).toHaveText(['Needs you2', 'Ready for review1', 'Working2', 'Paused1', 'Idle1', 'Done1']);
   await expect(list.getByRole('region', { name: 'Working' }).getByRole('listitem').filter({ hasText: 'Import the map' })).toContainText('Queued');
-  await expect(list.getByRole('link', { name: 'Roof model' })).toHaveAttribute('href', '/chat?session=session-Roof%20model');
+  await expect(list.getByRole('link', { name: 'Roof model' })).toHaveAttribute('href', '/chat?session=session-Roof+model&workspace=ws-solar');
   await expect(list.getByRole('link', { name: 'Later idea', exact: true })).toHaveAttribute('href', '/companion?goal=goal-3');
   // Done stays folded away until asked for.
   await expect(list.getByRole('link', { name: 'Old plan' })).toBeHidden();
@@ -265,6 +265,11 @@ test('a message under way stays with the workspace it was sent in', async ({ aut
   await expect(log(page)).not.toContainText('Only for the solar map');
   expect(sent).toEqual(['ws-solar']);
   expect(reads).toHaveLength(before);
+  // It was not answered, so the text waits where it was written.
+  await page.getByRole('button', { name: /Switch workspace/ }).click();
+  await page.getByRole('dialog', { name: 'Workspaces' }).getByText('Solar map', { exact: true }).click();
+  await expect(box(page)).toHaveValue('Only for the solar map');
+  await expect(page.getByRole('alert')).toContainText('No budget.');
 });
 
 test('a reviewed goal leaves its group and the keyboard stays in the list', async ({ authenticatedPage: page }) => {
