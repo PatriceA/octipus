@@ -199,3 +199,23 @@ test.describe('Today', () => {
     expect(s.posts('/notes/daily').map((b) => b.date)).not.toContain(day(late));
   });
 });
+
+test('a to-do that failed goes back to the window it was typed in', async ({ authenticatedPage: page }) => {
+  await stubGateway(page);
+  await serve(page, {});
+  await page.route(/\/api\/tasks(\?|$)/, route => route.request().method() === 'POST'
+    ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Not now"}' }) : route.fallback());
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/today');
+  await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+  await page.getByRole('button', { name: 'Open To-dos beside', exact: true }).click();
+  const lines = page.getByRole('textbox', { name: 'Add a to-do' });
+  await expect(lines).toHaveCount(2);
+  for (const [typed, other] of [[0, 1], [1, 0]]) {
+    await lines.nth(typed).fill('Buy panels');
+    await lines.nth(typed).press('Enter');
+    await expect(lines.nth(typed)).toHaveValue('Buy panels');
+    await expect(lines.nth(other)).toHaveValue('');
+    await lines.nth(typed).fill('');
+  }
+});

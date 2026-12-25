@@ -13,7 +13,8 @@ use crate::pipeline::client_ip::header;
 pub(crate) enum Resolved {
     /// Act in this workspace (`None`: the principal keeps no workspace).
     Use(Option<Workspace>),
-    /// A space the caller is not a member of: 404 on `/api` and `/v1`.
+    /// A workspace that is not there for the caller, or a space they are not
+    /// a member of: 404 on `/api` and `/v1`.
     Denied,
 }
 
@@ -60,6 +61,9 @@ pub(crate) fn is_denied_exempt(method: &Method, path: &str) -> bool {
         || path == "/api/me/workspaces"
         || (method == Method::GET
             && (path == "/api/spaces"
+                // The rest of what a picker lists.
+                || path == "/api/me/orgs"
+                || path == "/api/remote-spaces"
                 // Answers about every workspace, whichever is selected.
                 || path == "/api/me/workspaces/overview"
                 || path == "/api/me/needs-you"
@@ -191,8 +195,8 @@ pub(crate) async fn resolve(
 }
 
 /// The workspace `id` names for `user_id`, as `resolveWorkspace` reads a
-/// header: owned, a space they belong to, else their default (`None`: no
-/// default, or a space that refuses them).
+/// header: owned, a space they belong to, or their default when `id` names
+/// none. `None`: there is no such workspace for them.
 pub(crate) async fn workspace_named(
     db: &PgPool,
     user_id: &str,
@@ -200,7 +204,13 @@ pub(crate) async fn workspace_named(
 ) -> Result<Option<Workspace>, sqlx::Error> {
     Ok(match resolve_header(db, user_id, id).await? {
         Step::Use(ws) => Some(ws),
-        Step::Denied => None,
+        Step::Denied => {
+            tracing::warn!(
+                user_id,
+                "A user is no longer in the workspace their content points at"
+            );
+            None
+        }
     })
 }
 
@@ -235,8 +245,10 @@ async fn resolve_header(
     .bind(trimmed)
     .fetch_optional(db)
     .await?;
+    // Never the default instead: what is written for a workspace that is gone
+    // (deleted, handed to someone else, renamed) must not land in another.
     let Some((space_id, archived)) = space else {
-        return default_workspace(db, user_id).await;
+        return Ok(Step::Denied);
     };
     // `getMembership`: the caller is a signed-in local, active user, so
     // `mayAct` reduces to the active local account.
@@ -412,6 +424,9 @@ mod tests {
         assert!(is_denied_exempt(&Method::GET, "/api/health/live"));
         assert!(is_denied_exempt(&Method::POST, "/api/me/workspaces"));
         assert!(is_denied_exempt(&Method::GET, "/api/spaces"));
+        assert!(is_denied_exempt(&Method::GET, "/api/me/orgs"));
+        assert!(is_denied_exempt(&Method::GET, "/api/remote-spaces"));
+        assert!(!is_denied_exempt(&Method::GET, "/api/remote-spaces/x"));
         assert!(!is_denied_exempt(&Method::POST, "/api/spaces"));
         for path in [
             "/api/me/workspaces/overview",

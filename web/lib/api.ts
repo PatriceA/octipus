@@ -221,14 +221,7 @@ class ApiClient {
           }
         }
         const error = await response.json().catch(() => ({ error: 'Request failed' }));
-        // The selected workspace is a space the caller is no longer a member
-        // of (the server answers every request so). The workspace context
-        // switches to the default workspace and says why.
-        if (response.status === 404 && error.code === 'workspace_denied' && headers['X-Octipus-Workspace'] && typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent<WorkspaceDeniedDetail>(WORKSPACE_DENIED_EVENT, {
-            detail: { workspaceId: headers['X-Octipus-Workspace'] },
-          }));
-        }
+        this.checkDenied(response.status, error, headers);
         const retryHeader = response.headers.get('Retry-After');
         const seconds = Number(retryHeader ?? error.retryAfter);
         const retryAfterMs = response.status === 429
@@ -284,19 +277,39 @@ class ApiClient {
     return headers;
   }
 
+  /**
+   * The selected workspace is gone, or a space the caller is no longer a
+   * member of (the server answers every request so). The workspace context
+   * switches to the default workspace and says why.
+   */
+  private checkDenied(status: number, error: Record<string, unknown>, headers: Record<string, string>): void {
+    if (status !== 404 || error.code !== 'workspace_denied' || !headers['X-Octipus-Workspace'] || typeof window === 'undefined') return;
+    window.dispatchEvent(new CustomEvent<WorkspaceDeniedDetail>(WORKSPACE_DENIED_EVENT, {
+      detail: { workspaceId: headers['X-Octipus-Workspace'] },
+    }));
+  }
+
+  /** The JSON of a refusal, `{}` when it is none. */
+  private async refusal(res: Response, headers: Record<string, string>): Promise<Record<string, unknown>> {
+    const error = await res.json().catch(() => ({})) as Record<string, unknown>;
+    this.checkDenied(res.status, error, headers);
+    return error;
+  }
+
   /** Multipart upload. Not routed through `request` — that JSON-encodes the body. */
   async upload<T>(path: string, files: File[], field = 'files'): Promise<T> {
     const form = new FormData();
     for (const file of files) form.append(field, file);
+    const headers = this.authHeaders();
     const res = await fetch(`${getApiUrl()}${path}`, {
       method: 'POST',
-      headers: this.authHeaders(),
+      headers,
       body: form,
       credentials: 'include',
     });
     if (!res.ok) {
-      const detail = await res.text().catch(() => '');
-      throw new Error(detail || `Upload failed (${res.status})`);
+      const { error } = await this.refusal(res, headers);
+      throw new Error(typeof error === 'string' ? error : `Upload failed (${res.status})`);
     }
     return res.json() as Promise<T>;
   }
@@ -307,14 +320,15 @@ class ApiClient {
    * `ApiError`, like every other call.
    */
   async postForBlob(path: string, body: unknown): Promise<{ blob: Blob; headers: Headers }> {
+    const headers = this.authHeaders();
     const res = await fetch(`${getApiUrl()}${path}`, {
       method: 'POST',
-      headers: { ...this.authHeaders(), 'Content-Type': 'application/json' },
+      headers: { ...headers, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
       credentials: 'include',
     });
     if (!res.ok) {
-      const error = await res.json().catch(() => ({})) as Record<string, unknown>;
+      const error = await this.refusal(res, headers);
       throw new ApiError(typeof error.error === 'string' ? error.error : `HTTP ${res.status}`, res.status, 0, error);
     }
     return { blob: await res.blob(), headers: res.headers };
@@ -330,10 +344,9 @@ class ApiClient {
    * authenticated fetch is correct in both, so we don't branch on deployment.
    */
   async getBlob(path: string): Promise<Blob> {
-    const res = await fetch(`${getApiUrl()}${path}`, {
-      headers: this.authHeaders(),
-      credentials: 'include',
-    });
+    const headers = this.authHeaders();
+    const res = await fetch(`${getApiUrl()}${path}`, { headers, credentials: 'include' });
+    if (!res.ok) await this.refusal(res, headers);
     if (!res.ok) throw new Error(`Failed to load ${path} (${res.status})`);
     return res.blob();
   }
