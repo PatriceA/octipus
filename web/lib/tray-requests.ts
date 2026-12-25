@@ -16,6 +16,7 @@ import { usePermissions } from './permission-context';
 import { isDesktop } from './tauri-backend';
 import { notifyDesktop, onTrayAnswer, updateTrayRequests } from './tauri-companion';
 import { useWorkspace } from './workspace-context';
+import { sessionHref } from './workspace-links';
 
 /** Entries the menu lists; the rest are counted. */
 const LISTED = 8;
@@ -54,7 +55,7 @@ export function useTrayRequests(signedIn: boolean): void {
     const item = waiting.find((entry) => entry.id === id);
     if (action === 'open') {
       router.push(item?.goalId ? `/companion?goal=${item.goalId}`
-        : item?.sessionId ? `/chat?session=${encodeURIComponent(item.sessionId)}` : '/chat');
+        : item?.sessionId ? sessionHref(item.sessionId, item.workspaceId) : '/chat');
       return;
     }
     const allowed = action === 'approve' ? item?.canApprove : action === 'deny' && item?.canDeny;

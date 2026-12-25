@@ -58,7 +58,7 @@ test('desktop activity shows live work, tool details, queue order and the reques
 
   gateway.event('permission.request', { requestId: 'unknown-request', toolId: 'read_file', action: 'Other workspace request' }, 'unlisted-session');
   gateway.event('permission.request', { requestId: 'other-request', toolId: 'read_file', action: 'Inspect the release checklist' }, 'sess-2');
-  await expect(strip.getByRole('link', { name: 'Open request session' })).toHaveAttribute('href', '/chat?session=sess-2');
+  await expect(strip.getByRole('link', { name: 'Open request session' })).toHaveAttribute('href', '/chat?session=sess-2&workspace=ws-1');
   await expect(strip.getByText('2 sessions need a response')).toHaveCount(0);
   await strip.getByRole('link', { name: 'Open request session' }).click();
   await expect(page).toHaveURL(/session=sess-2$/);

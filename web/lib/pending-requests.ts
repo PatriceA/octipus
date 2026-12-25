@@ -17,6 +17,7 @@ export interface Waiting {
   /** Stopping needs no reading; a question has no yes or no. */
   canDeny: boolean;
   sessionId?: string;
+  workspaceId?: string;
   goalId?: string;
 }
 
@@ -51,7 +52,7 @@ export function waitingPermission(request: PermissionRequest): Waiting {
   return {
     id: request.requestId, kind: 'permission', title, detail,
     canApprove: whole && !question && !recovery, canDeny: !question,
-    sessionId: request.sessionId,
+    sessionId: request.sessionId, workspaceId: request.workspaceId,
   };
 }
 
@@ -63,7 +64,7 @@ export function waitingApproval(request: ApprovalRequest): Waiting {
   return {
     id: request.requestId, kind: 'approval', title, detail,
     canApprove: whole && gate && !request.options?.length, canDeny: gate,
-    sessionId: request.sessionId,
+    sessionId: request.sessionId, workspaceId: request.workspaceId,
   };
 }
 

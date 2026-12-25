@@ -2,9 +2,10 @@
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Bell, Check, CheckCheck, Loader2, PauseCircle, RefreshCw } from 'lucide-react';
-import Link from 'next/link';
+import Link, { type LinkProps } from 'next/link';
 import { useRef, useState } from 'react';
 import { AwayDigestCard } from '@/components/dashboard/away-digest';
+import { WorkspaceLink } from '@/components/desktop/session-link';
 import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
 import { usePageOn } from '@/lib/modules';
@@ -63,6 +64,11 @@ function linkFor(n: Notification): { href: string; label: string } | null {
   if (typeof m.taskId === 'string') return { href: `/tasks?list=all&task=${encodeURIComponent(m.taskId)}`, label: 'open to-do' };
   if (typeof m.requestId === 'string') return { href: '/chat', label: 'open chat' };
   return null;
+}
+
+/** What happened in no known workspace has a plain address. */
+function RowLink({ workspaceId, ...props }: LinkProps & { workspaceId?: string | null }) {
+  return workspaceId ? <WorkspaceLink {...props} workspaceId={workspaceId} /> : <Link {...props} />;
 }
 
 function toneFor(type: string): string {
@@ -280,7 +286,8 @@ function Activity() {
             // A remote selection still shows this installation's personal inbox.
             // Its task, run and session IDs do not address the remote workspace.
             const localDestination = activeWorkspace && activeWorkspace.kind !== 'remote'
-              && (n.type !== 'companion' || activeWorkspace.kind === 'personal');
+              && (n.type !== 'companion' || activeWorkspace.kind === 'personal' || !!n.workspaceId);
+            const elsewhere = !!n.workspaceId && !!n.workspaceName && n.workspaceId !== activeWorkspace?.id;
             const link = localDestination ? linkFor(n) : null;
             const typeLabel = TYPE_LABELS[n.type] ?? n.type.replaceAll('_', ' ');
             return (
@@ -309,9 +316,9 @@ function Activity() {
                     {link && pageOn(link.href) && (
                       // Client-side navigation keeps the mark-read request alive;
                       // a full-page <a> would tear it down mid-flight.
-                      <Link href={link.href} onClick={() => { void markRead(n.id); }} className="text-[11px] text-primary hover:underline">
-                        {link.label} →
-                      </Link>
+                      <RowLink href={link.href} workspaceId={n.workspaceId} onClick={() => { void markRead(n.id); }} className="text-[11px] text-primary hover:underline">
+                        {link.label}{elsewhere && ` in ${n.workspaceName}`} →
+                      </RowLink>
                     )}
                     {!n.read && (
                       <button onClick={() => markRead(n.id)} className="text-[11px] inline-flex items-center gap-1 text-on-surface-variant hover:text-on-surface">

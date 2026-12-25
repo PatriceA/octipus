@@ -35,6 +35,7 @@ use octipus_agent::permissions::{PermissionManager, bridge_permissions};
 use octipus_agent::service::{
     AgentService, ChatConnection, ChatSend, RootAgentFactory, SessionTurns,
 };
+use octipus_agent::session_workspace::name_workspaces;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
@@ -898,20 +899,20 @@ fn pending_snapshot(state: Weak<AppState>) -> PendingSnapshotProvider {
         Box::pin(async move {
             let state = state.upgrade().ok_or("front shut down")?;
             let db = state.db().map_err(|e| e.to_string())?.clone();
-            let rows = PermissionManager::new(db)
+            let rows = PermissionManager::new(db.clone())
                 .pending_requests(&user)
                 .await
                 .map_err(|e| e.to_string())?;
-            let approvals: Vec<_> = state
+            let mut requests: Vec<_> = rows.iter().map(pending_request).collect();
+            let mut approvals: Vec<_> = state
                 .approvals
                 .pending(Some(&user))
                 .into_iter()
                 .map(|p| p.public(crate::approvals::Audience::Snapshot))
                 .collect();
-            Ok(json!({
-                "requests": rows.iter().map(pending_request).collect::<Vec<_>>(),
-                "approvals": approvals,
-            }))
+            name_workspaces(&db, &user, &mut requests).await;
+            name_workspaces(&db, &user, &mut approvals).await;
+            Ok(json!({ "requests": requests, "approvals": approvals }))
         })
     })
 }

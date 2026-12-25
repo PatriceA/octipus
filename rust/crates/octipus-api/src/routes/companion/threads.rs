@@ -1,6 +1,9 @@
 //! `GET /api/companion/threads`: the project home's thread list. A thread is
 //! a Companion goal with its linked sessions and runs, or a personal chat of
 //! the workspace that belongs to no goal. The server decides the group.
+//!
+//! `GET /api/me/workspaces/overview` counts the same groups for every
+//! workspace at once, so all reading here takes a set of workspaces.
 
 use super::super::notifications::query_map;
 use super::super::sessions::{live_activity, pending_sessions};
@@ -14,20 +17,69 @@ use axum::extract::RawQuery;
 use chrono::Datelike;
 use octipus_agent::work_plan::{StepStatus, WorkPlanState};
 use serde::Deserialize;
+use std::collections::HashSet;
 
 const DEFAULT_LIMIT: i64 = 50;
 const MAX_LIMIT: i64 = 200;
 
 /// Runs, pipelines and sessions `s` the thread list may show: the owner's
-/// personal chats of this workspace (`$1` user, `$2` workspace), never the
+/// personal chats of these workspaces (`$1` user, `$2` workspaces), never the
 /// Companion's own conversation. A chat from before workspaces counts as the
 /// default workspace's.
-const OWN_CHAT: &str = "s.user_id = $1::uuid AND s.kind = 'chat' AND s.group_channel_id IS NULL
-    AND (s.workspace_id = $2::uuid OR (s.workspace_id IS NULL AND EXISTS (
-      SELECT 1 FROM workspaces w WHERE w.id = $2::uuid AND w.is_default)))
+pub(crate) const OWN_CHAT: &str = "s.user_id = $1::uuid AND s.kind = 'chat' AND s.group_channel_id IS NULL
+    AND (s.workspace_id = ANY($2::text[]::uuid[]) OR (s.workspace_id IS NULL AND EXISTS (
+      SELECT 1 FROM workspaces w WHERE w.id = ANY($2::text[]::uuid[]) AND w.is_default)))
     AND coalesce(s.context->'companionSupervisor', 'false'::jsonb) IN ('false'::jsonb, 'null'::jsonb)
     AND s.channel_id NOT LIKE 'companion-controller:%'
     AND NOT EXISTS (SELECT 1 FROM companion_settings c WHERE c.supervisor_session_id = s.id)";
+
+/// The workspace of an [`OWN_CHAT`].
+pub(crate) const HOME: &str = "coalesce(s.workspace_id,
+    (SELECT w.id FROM workspaces w WHERE w.id = ANY($2::text[]::uuid[]) AND w.is_default))";
+
+/// Chats and goals that may be in `needs you` or `working`: everything except
+/// what [`place`] can only call done, paused, ready for review or idle. It may
+/// let through more, never less; `$4` are the sessions with live work or an
+/// open request. A new reason in [`place`] belongs here too. `IN`, not
+/// `EXISTS`: Postgres reads both lists once either way, but takes `EXISTS` for
+/// a read per chat, and then spends a second on compiling the query (JIT).
+const MAY_COUNT_CHAT: &str = "(s.id::text = ANY($4) OR s.status = 'failed'
+    OR s.metadata #> '{workPlan,current,steps}' @> '[{\"status\":\"blocked\"}]'
+    OR s.id IN (SELECT p.session_id FROM pipelines p WHERE p.user_id = $1::uuid
+      AND p.status IN ('awaiting_approval', 'failed', 'running', 'planning'))
+    OR s.id IN (SELECT a.session_id FROM agents a WHERE a.user_id = $1
+      AND a.status IN ('failed', 'running')))";
+const MAY_COUNT_GOAL: &str = "state NOT IN ('completed', 'cancelled')";
+
+/// Which goals and chats to read.
+#[derive(Clone, Copy)]
+enum Pick {
+    /// The first so many of each.
+    First(i64),
+    /// All that may need the owner or be working.
+    Counted,
+}
+
+impl Pick {
+    fn limit(self) -> Option<i64> {
+        match self {
+            Self::First(n) => Some(n),
+            Self::Counted => None,
+        }
+    }
+    /// Whether Postgres may keep the plan. A kept plan does not know the
+    /// workspaces and converts the list of them again for every chat, which
+    /// took three times as long with 60 workspaces and 20,000 chats.
+    fn planned_once(self) -> bool {
+        matches!(self, Self::First(_))
+    }
+    fn or_all(self, filter: &'static str) -> &'static str {
+        match self {
+            Self::First(_) => "true",
+            Self::Counted => filter,
+        }
+    }
+}
 
 /// A root run `a` of the user `$1`, as the session's own turns find it; a
 /// briefing is private.
@@ -83,6 +135,7 @@ struct Run {
 #[serde(rename_all = "camelCase")]
 struct SessionRow {
     id: String,
+    workspace: String,
     title: Option<String>,
     status: String,
     updated: i64,
@@ -130,6 +183,7 @@ impl Action {
 #[serde(rename_all = "camelCase")]
 struct GoalRow {
     id: String,
+    workspace: String,
     title: String,
     state: String,
     created: i64,
@@ -350,13 +404,14 @@ fn parse<T: serde::de::DeserializeOwned>(text: &str) -> R<T> {
 /// [`place`] decides the group.
 async fn read_goals(
     tx: &mut super::Tx<'_>,
-    s: &super::Scope,
+    user: &str,
+    workspaces: &[String],
     urgent: &[String],
-    limit: i64,
+    pick: Pick,
 ) -> R<(Vec<GoalRow>, i64)> {
     let sql = format!(
         "WITH goal AS MATERIALIZED (
-           SELECT * FROM companion_goals WHERE user_id = $1::uuid AND workspace_id = $2::uuid
+           SELECT * FROM companion_goals WHERE user_id = $1::uuid AND workspace_id = ANY($2::text[]::uuid[]) AND {picked}
          ), link AS MATERIALIZED (
            SELECT l.* FROM companion_session_links l JOIN goal g ON g.id = l.goal_id
          ), run AS (
@@ -405,7 +460,7 @@ async fn read_goals(
            FROM goal g LEFT JOIN sums w ON w.goal_id = g.id
            ORDER BY place LIMIT $4
          )
-         SELECT json_build_object('id', g.id, 'title', g.title, 'state', g.state,
+         SELECT json_build_object('id', g.id, 'workspace', g.workspace_id, 'title', g.title, 'state', g.state,
              'created', {created}, 'updated', {updated}, 'reviewed', {reviewed},
              'links', coalesce((
                SELECT json_agg(json_build_object('sessionId', l.session_id, 'pipelineId', l.pipeline_id, 'active', l.active,
@@ -423,6 +478,7 @@ async fn read_goals(
            f.total
          FROM first f JOIN goal g ON g.id = f.id
          ORDER BY f.place",
+        picked = pick.or_all(MAY_COUNT_GOAL),
         created = ms("g.created_at"),
         updated = ms("g.updated_at"),
         reviewed = ms("g.reviewed_at"),
@@ -432,10 +488,11 @@ async fn read_goals(
         action_at = ms("a.updated_at"),
     );
     let found: Vec<(String, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
-        .bind(&s.user)
-        .bind(&s.ws)
+        .bind(user)
+        .bind(workspaces)
         .bind(urgent)
-        .bind(limit)
+        .bind(pick.limit())
+        .persistent(pick.planned_once())
         .fetch_all(&mut **tx)
         .await?;
     let total = found.first().map_or(0, |r| r.1);
@@ -450,10 +507,11 @@ async fn read_goals(
 /// run and its pipeline, and how many chats there are.
 async fn read_sessions(
     tx: &mut super::Tx<'_>,
-    s: &super::Scope,
+    user: &str,
+    workspaces: &[String],
     linked: &[&str],
     urgent: &[String],
-    limit: i64,
+    pick: Pick,
 ) -> R<(Vec<SessionRow>, i64)> {
     let sql = format!(
         "WITH piped AS (
@@ -462,10 +520,10 @@ async fn read_sessions(
          ), plain AS (
            SELECT s.id, count(*) OVER () AS total
            FROM sessions s LEFT JOIN piped ON piped.session_id = s.id
-           WHERE {OWN_CHAT}
+           WHERE {OWN_CHAT} AND {picked}
              AND coalesce(s.context->'companionMaintenance', 'false'::jsonb) IN ('false'::jsonb, 'null'::jsonb)
              AND NOT EXISTS (SELECT 1 FROM companion_session_links l JOIN companion_goals g ON g.id = l.goal_id
-               WHERE l.session_id = s.id AND g.user_id = $1::uuid AND g.workspace_id = $2::uuid
+               WHERE l.session_id = s.id AND g.user_id = $1::uuid AND g.workspace_id = {HOME}
                  -- A chat its goal let go is its own thread again once it is
                  -- used, or work from before that ends.
                  AND (l.active OR (s.id::text <> ALL($4) AND NOT coalesce(piped.at > l.released_at, false)
@@ -483,7 +541,7 @@ async fn read_sessions(
            WHERE p.user_id = $1::uuid AND p.session_id IN (SELECT id FROM chosen)
            ORDER BY p.session_id, {PIPELINE_FIRST}
          )
-         SELECT json_build_object('id', s.id, 'title', s.title, 'status', s.status, 'updated', {updated}, 'plain', c.plain,
+         SELECT json_build_object('id', s.id, 'workspace', {HOME}, 'title', s.title, 'status', s.status, 'updated', {updated}, 'plain', c.plain,
              'plan', s.metadata->'workPlan',
              'run', CASE WHEN r.status IS NOT NULL THEN json_build_object('status', r.status, 'started', {run_start}, 'ended', {run_end}) END,
              'pipeline', CASE WHEN p.status IS NOT NULL THEN json_build_object('status', p.status, 'started', {pipe_start}, 'ended', {pipe_end}) END)::text,
@@ -494,6 +552,7 @@ async fn read_sessions(
            WHERE a.session_id = s.id AND {ROOT_RUN} AND a.workspace_id IS NOT DISTINCT FROM s.workspace_id
            ORDER BY a.created_at DESC, a.id DESC LIMIT 1) r ON true
          WHERE {OWN_CHAT}",
+        picked = pick.or_all(MAY_COUNT_CHAT),
         updated = ms("s.updated_at"),
         run_start = ms("r.created_at"),
         run_end = ms("r.completed_at"),
@@ -501,11 +560,12 @@ async fn read_sessions(
         pipe_end = ms("p.ended_at"),
     );
     let found: Vec<(String, Option<i64>)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
-        .bind(&s.user)
-        .bind(&s.ws)
+        .bind(user)
+        .bind(workspaces)
         .bind(linked)
         .bind(urgent)
-        .bind(limit)
+        .bind(pick.limit())
+        .persistent(pick.planned_once())
         .fetch_all(&mut **tx)
         .await?;
     let total = found.iter().find_map(|r| r.1).unwrap_or(0);
@@ -553,25 +613,119 @@ pub(crate) async fn list(
     done(threads(&state, &p, raw.as_deref()).await)
 }
 
+/// What the process and the pending lists say about the user's sessions.
+struct Observed {
+    pending: HashSet<String>,
+    activity: HashMap<String, (bool, usize)>,
+    warnings: Vec<String>,
+}
+
+impl Observed {
+    async fn read(state: &AppState, db: &sqlx::PgPool, user: &str) -> Self {
+        let mut notes = vec![];
+        let pending = pending_sessions(db, user, &mut notes).await;
+        Self {
+            pending,
+            activity: live_activity(state, user),
+            warnings: notes.into_iter().map(str::to_owned).collect(),
+        }
+    }
+
+    fn sessions(&self) -> Vec<String> {
+        self.pending
+            .iter()
+            .chain(self.activity.keys())
+            .cloned()
+            .collect()
+    }
+}
+
+struct Thread {
+    workspace: String,
+    group: Group,
+    updated: i64,
+    view: Value,
+}
+
 async fn threads(state: &AppState, p: &Principal, raw: Option<&str>) -> R<Value> {
     let s = scope(p, false)?;
     let limit = limit_of(raw)?;
     let db = state.db().map_err(|_| internal("no database"))?;
-    let mut notes = vec![];
-    let pending = pending_sessions(db, &s.user, &mut notes).await;
-    let activity = live_activity(state, &s.user);
-    let mut warnings: Vec<String> = notes.into_iter().map(str::to_owned).collect();
-    let urgent: Vec<String> = pending.iter().chain(activity.keys()).cloned().collect();
-
+    let mut seen = Observed::read(state, db, &s.user).await;
     let mut tx = begin(state, &s).await?;
-    let (goals, goal_total) = read_goals(&mut tx, &s, &urgent, limit).await?;
+    let own = std::slice::from_ref(&s.ws);
+    let (mut out, total) = read(&mut tx, &s.user, own, &mut seen, Pick::First(limit)).await?;
+    tx.commit().await?;
+    out.sort_by(|a, b| a.group.cmp(&b.group).then(b.updated.cmp(&a.updated)));
+    Ok(json!({
+        "observedAt": now_iso(),
+        "threads": out.into_iter().map(|t| t.view).collect::<Vec<_>>(),
+        "total": total,
+        "limit": limit,
+        "warnings": seen.warnings,
+    }))
+}
+
+/// How many threads of a workspace need the owner, and how many are working.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Counts {
+    pub(crate) needs_you: usize,
+    pub(crate) working: usize,
+}
+
+/// The [`Counts`] of the user's own personal `workspaces`, as the thread list
+/// of each would show them without its limit, and what could not be read. A
+/// workspace without either is not in the map.
+pub(crate) async fn counts(
+    state: &AppState,
+    user: &str,
+    workspaces: &[String],
+) -> Result<(HashMap<String, Counts>, Vec<String>), Reply> {
+    let read = async {
+        let db = state.db().map_err(|_| internal("no database"))?;
+        let mut seen = Observed::read(state, db, user).await;
+        let mut tx = db.begin().await?;
+        let (threads, _) = read(&mut tx, user, workspaces, &mut seen, Pick::Counted).await?;
+        tx.commit().await?;
+        let mut counts: HashMap<String, Counts> = HashMap::new();
+        for t in threads {
+            match t.group {
+                Group::NeedsYou => counts.entry(t.workspace).or_default().needs_you += 1,
+                Group::Working => counts.entry(t.workspace).or_default().working += 1,
+                _ => {}
+            }
+        }
+        Ok((counts, seen.warnings))
+    };
+    read.await.map_err(|Stop(reply)| reply)
+}
+
+/// The picked threads of `workspaces` with their groups, unsorted, and how
+/// many goals and chats there are to pick from.
+async fn read(
+    tx: &mut super::Tx<'_>,
+    user: &str,
+    workspaces: &[String],
+    seen: &mut Observed,
+    pick: Pick,
+) -> R<(Vec<Thread>, i64)> {
+    let urgent = seen.sessions();
+    let (goals, goal_total) = read_goals(tx, user, workspaces, &urgent, pick).await?;
     let linked: Vec<&str> = goals
         .iter()
         .flat_map(|g| g.links.iter().map(|l| l.session_id.as_str()))
         .collect();
-    let (sessions, chat_total) = read_sessions(&mut tx, &s, &linked, &urgent, limit).await?;
-    tx.commit().await?;
+    let (sessions, chat_total) =
+        read_sessions(tx, user, workspaces, &linked, &urgent, pick).await?;
+    Ok((group_all(&goals, &sessions, seen), goal_total + chat_total))
+}
 
+fn group_all(goals: &[GoalRow], sessions: &[SessionRow], seen: &mut Observed) -> Vec<Thread> {
+    let Observed {
+        pending,
+        activity,
+        warnings,
+    } = seen;
     let mut work_of = |row: &SessionRow| {
         let step = |status| match WorkPlanState::from_stored(row.plan.as_ref()) {
             Ok(plan) => plan
@@ -610,13 +764,16 @@ async fn threads(state: &AppState, p: &Principal, raw: Option<&str>) -> R<Value>
         .map(|r| ((r.id.as_str(), r.plain), r))
         .collect();
 
-    let mut out: Vec<(Group, i64, Value)> = vec![];
-    for g in &goals {
+    let mut out: Vec<Thread> = vec![];
+    for g in goals {
         let mut work = vec![];
         let mut shown: Vec<Value> = vec![];
         let mut updated = g.updated;
         for link in &g.links {
-            let Some(row) = by_id.get(&(link.session_id.as_str(), false)) else {
+            let Some(row) = by_id
+                .get(&(link.session_id.as_str(), false))
+                .filter(|row| row.workspace == g.workspace)
+            else {
                 continue;
             };
             updated = updated.max(row.updated);
@@ -656,30 +813,25 @@ async fn threads(state: &AppState, p: &Principal, raw: Option<&str>) -> R<Value>
             &work,
         );
         let updated = updated.max(placed.finished.unwrap_or_default());
-        out.push((
-            placed.group,
+        out.push(Thread {
+            workspace: g.workspace.clone(),
+            group: placed.group,
             updated,
-            view("goal", &g.id, &g.title, updated, &placed, &shown),
-        ));
+            view: view("goal", &g.id, &g.title, updated, &placed, &shown),
+        });
     }
     for row in sessions.iter().filter(|r| r.plain) {
         let placed = place(None, &[work_of(row).settle()]);
         let title = title_of(row.title.as_deref());
         let own = [json!({ "id": row.id, "title": title })];
-        out.push((
-            placed.group,
-            row.updated,
-            view("chat", &row.id, title, row.updated, &placed, &own),
-        ));
+        out.push(Thread {
+            workspace: row.workspace.clone(),
+            group: placed.group,
+            updated: row.updated,
+            view: view("chat", &row.id, title, row.updated, &placed, &own),
+        });
     }
-    out.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
-    Ok(json!({
-        "observedAt": now_iso(),
-        "threads": out.into_iter().map(|t| t.2).collect::<Vec<_>>(),
-        "total": goal_total + chat_total,
-        "limit": limit,
-        "warnings": warnings,
-    }))
+    out
 }
 
 fn view(

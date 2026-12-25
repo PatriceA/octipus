@@ -36,6 +36,7 @@ pub mod root_turn;
 mod runner;
 pub mod service;
 pub mod session_compaction;
+pub mod session_workspace;
 pub mod shown_media;
 mod steering;
 pub mod swarm;
