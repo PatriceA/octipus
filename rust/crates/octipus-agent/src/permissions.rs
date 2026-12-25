@@ -263,6 +263,8 @@ struct Asking {
     pm: Arc<PermissionManager>,
     id: String,
     row: Option<Settled>,
+    /// The write of its row, while that runs.
+    write: Option<tokio::task::JoinHandle<Result<(), sqlx::Error>>>,
     done: bool,
 }
 
@@ -282,7 +284,14 @@ impl Drop for Asking {
         };
         let (pm, id) = (Arc::clone(&self.pm), std::mem::take(&mut self.id));
         let row = self.row.take();
-        rt.spawn(async move { pm.expire_request(&id, row).await });
+        let write = self.write.take();
+        rt.spawn(async move {
+            // A row still being written is not there to expire yet.
+            if let Some(write) = write {
+                let _ = write.await;
+            }
+            pm.expire_request(&id, row).await;
+        });
     }
 }
 
@@ -517,6 +526,31 @@ impl PermissionManager {
         }
     }
 
+    /// Store the row of `req`, in a task of its own: the server may still
+    /// store it when the call is dropped, and only after that can it expire
+    /// ([`Asking`]).
+    fn write_request(
+        &self,
+        request_id: &str,
+        req: &ApprovalRequest,
+        context: &Value,
+    ) -> tokio::task::JoinHandle<Result<(), sqlx::Error>> {
+        let write = sqlx::query(
+            "INSERT INTO permission_requests (id, user_id, agent_id, session_id, workspace_id, skill_id, action, context)
+             VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, $6, $7, $8::jsonb)",
+        )
+        .bind(request_id.to_owned())
+        .bind(req.user_id.clone())
+        .bind(req.agent_id.clone())
+        .bind(req.session_id.clone())
+        .bind(req.workspace_id.clone())
+        .bind(req.tool_id.clone())
+        .bind(req.action.clone())
+        .bind(context.to_string());
+        let pool = self.pool.clone();
+        tokio::spawn(async move { write.execute(&pool).await.map(drop) })
+    }
+
     /// `requestApproval`: insert the row, install the waiter before anyone
     /// hears of it (a fast answer is not lost), audit, notify listeners.
     ///
@@ -560,26 +594,20 @@ impl PermissionManager {
             pm: Arc::clone(self),
             id: request_id.clone(),
             row: Some(row.clone()),
+            write: None,
             done: false,
         };
         // Before the row, so that a stop finds the question however early.
         let rx = self.install(&request_id, Some(&req.agent_id), Some((&row, &req.tool_id)));
         lock(&self.state).prepared.insert(request_id.clone(), rx);
-        sqlx::query(
-            "INSERT INTO permission_requests (id, user_id, agent_id, session_id, workspace_id, skill_id, action, context)
-             VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, $6, $7, $8::jsonb)",
-        )
-        .bind(&request_id)
-        .bind(&req.user_id)
-        .bind(&req.agent_id)
-        .bind(&req.session_id)
-        .bind(&req.workspace_id)
-        .bind(&req.tool_id)
-        .bind(&req.action)
-        .bind(context.to_string())
-        .execute(&self.pool)
-        .await
-        .map_err(|e| ApprovalError::Db(e.to_string()))?;
+        let write = asking
+            .write
+            .insert(self.write_request(&request_id, &req, &context));
+        let written = write.await;
+        asking.write = None;
+        written
+            .map_err(|e| ApprovalError::Db(e.to_string()))?
+            .map_err(|e| ApprovalError::Db(e.to_string()))?;
         let event = PermissionRequestEvent {
             request_id: request_id.clone(),
             user_id: req.user_id.clone(),
@@ -658,6 +686,7 @@ impl PermissionManager {
             pm: Arc::clone(self),
             id: request_id.to_owned(),
             row: row.clone(),
+            write: None,
             done: false,
         };
         let cancel = cancel

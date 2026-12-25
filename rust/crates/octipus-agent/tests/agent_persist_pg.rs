@@ -1415,6 +1415,37 @@ async fn a_stop_during_the_creation_of_a_question_leaves_none_open() {
     assert!(pm.pending_requests(U1).await.unwrap().is_empty());
 }
 
+/// The call is dropped while the row is being written: the database stores it
+/// all the same, and it expires.
+#[tokio::test]
+async fn a_question_dropped_during_its_creation_expires() {
+    let (_pg, pool) = migrated().await;
+    let pm = PermissionManager::new(pool.clone());
+    let mut hold = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM users WHERE id::text = $1 FOR UPDATE")
+        .bind(U1)
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+    let asking = tokio::spawn({
+        let pm = Arc::clone(&pm);
+        async move { pm.request_approval(permission_request("a1")).await }
+    });
+    until(&pool, "SELECT count(*) > 0 FROM pg_locks WHERE NOT granted").await;
+    asking.abort();
+    assert!(asking.await.unwrap_err().is_cancelled());
+    // Time for a clean-up that does not wait for the row to miss it.
+    for _ in 0..50 {
+        sqlx::query("SELECT 1").execute(&pool).await.unwrap();
+    }
+    hold.commit().await.unwrap();
+    until(
+        &pool,
+        "SELECT count(*) = 1 FROM permission_requests WHERE status::text = 'expired'",
+    )
+    .await;
+}
+
 /// An agent that is stopped asks nothing more, although its tool passes no
 /// stop signal.
 #[tokio::test]
