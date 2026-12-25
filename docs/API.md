@@ -268,7 +268,7 @@ filesystem or shell isolation.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/notifications` | List notifications (paginated) |
+| GET | `/api/notifications` | List notifications (paginated): those of the active workspace and of none. `?workspace=all` lists every workspace's. Each has `workspaceId` and `workspaceName`, both `null` when it belongs to no workspace you can open |
 | POST | `/api/notifications/:id/read` | Mark notification as read |
 | POST | `/api/notifications/read-all` | Mark all notifications read |
 
@@ -345,6 +345,9 @@ listed.
 | `finishedAt`, `updatedAt` | The end of the last finished run, and the last change |
 
 `warnings` name what could not be read, such as pending requests.
+
+The [workspace overview](#workspace-overview) counts the same groups for every
+workspace at once.
 
 ## Documents
 
@@ -767,12 +770,28 @@ for someone else.
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/me/workspaces` | My personal workspaces (the default one is created on first access); spaces are listed under `/api/spaces` |
+| GET | `/api/me/workspaces/overview` | What waits and works in every workspace and space I can open: see [below](#workspace-overview) |
+| GET | `/api/me/sessions/:id/workspace` | Where a session is that I can open: `{ sessionId, sessionKind, workspace: { id, name, kind, isDefault } }`, `sessionKind` being `chat` or `room`. Everything else is the same `404`, whether it exists or not |
 | POST | `/api/me/workspaces` | Create one: `{slug, name, isDefault?}` (201) |
 | PATCH | `/api/me/workspaces/:id` | Rename: `{name}`; turn [full traces](OBSERVABILITY.md#full-traces) on or off for a personal workspace of mine: `{fullTrace}` (either or both). Without a [shell sandbox](OBSERVABILITY.md#full-traces) on the server, agents of other users can read the traces |
 | POST | `/api/me/workspaces/:id/default` | Make it my default workspace |
 | DELETE | `/api/me/workspaces/:id` | Delete one of my workspaces |
 | POST | `/api/me/workspaces/:id/transfer` | Give it to another user: `{recipientUserId}` or `{recipientUsername}`; its content moves with it |
 | GET | `/api/me/orgs` | My organization memberships |
+
+#### Workspace overview
+
+`GET /api/me/workspaces/overview` answers `{ workspaces, warnings }`, whichever
+workspace is active. Archived workspaces and spaces are left out.
+
+| Field | Meaning |
+|---|---|
+| `id`, `name`, `kind`, `isDefault` | `kind` is `personal` or `shared` |
+| `needsYou`, `working` | The sizes of these groups in the workspace's [threads](#companion-threads), without the `limit` of that list. `null` for a shared space: threads are personal, so nothing is known there, which is not the same as none |
+| `lastActivity` | The last change to one of your goals or chats there; in a space also to a room you can enter. `null` when there is none |
+
+`warnings` name what could not be read, as in the thread list. The counts may then
+be too low.
 
 ## Spaces
 
@@ -1275,7 +1294,10 @@ Events of note for clients (`event.type`): `chat.response`, `chat.delta`,
 delivery to `webchat:<your id>`), `permission.request` / `permission.resolved`,
 `agent.approval_required` / `approval.resolved`, `document.*`,
 `model.install_progress`, `voice.speak`, `swarm.*`, `agent.*`,
-`tasks.changed` (one of your personal to-dos changed: `{taskId}`). A refused
+`tasks.changed` (one of your personal to-dos changed: `{taskId}`). Permission
+requests and approvals carry the `workspaceId` and `workspaceName` of their
+session, also in `permission.pending`, over REST and in the data of a push
+message. Both are left out when you can no longer open that workspace. A refused
 `approval.respond` answers `error` `APPROVAL_NOT_FOUND` (unknown, someone
 else's, or already answered) or `APPROVAL_EXPIRED`.
 

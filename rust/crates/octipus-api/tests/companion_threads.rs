@@ -2,6 +2,9 @@
 //! home) against a throwaway Postgres: every group and which one wins, what
 //! is a thread, isolation of users and workspaces, and the desk's answer,
 //! which shares the reading of a session's state and must not change.
+//! `GET /api/me/workspaces/overview` counts the same groups; every list read
+//! here through `threads` is compared with it. Then which workspace a session
+//! is in, and the names that requests and notifications carry.
 //! Needs Docker; the container is removed on drop.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -17,7 +20,7 @@ use axum::http::StatusCode;
 use octipus_api::pipeline::Native;
 use octipus_api::{AppState, router};
 use octipus_core::config::Env;
-use octipus_security::tokens::session_cache_key;
+use octipus_security::tokens::{hash_api_token, session_cache_key};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -29,6 +32,7 @@ const PROJECT: &str = "aaaaaaaa-0000-4000-8000-0000000000aa";
 const BOBS: &str = "aaaaaaaa-0000-4000-8000-00000000000b";
 const SPACE: &str = "aaaaaaaa-0000-4000-8000-0000000000ff";
 const THREADS: &str = "/api/companion/threads";
+const OVERVIEW: &str = "/api/me/workspaces/overview";
 
 async fn send(
     app: &Router,
@@ -240,7 +244,34 @@ async fn setup() -> (common::Pg, PgPool, Router) {
 async fn threads(app: &Router, workspace: &str) -> Value {
     let (status, body) = send(app, "GET", THREADS, "alice", workspace, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    counts_match(app, "alice").await;
     body
+}
+
+/// What the switcher says of each workspace, by id, asked from `from`.
+async fn overview(app: &Router, who: &str, from: &str) -> Vec<Value> {
+    let (status, body) = send(app, "GET", OVERVIEW, who, from, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["workspaces"].as_array().unwrap().clone()
+}
+
+/// The overview's counts are the sizes of the groups in each workspace.
+async fn counts_match(app: &Router, who: &str) {
+    for w in overview(app, who, HOME).await {
+        if w["kind"] == "shared" {
+            continue;
+        }
+        let uri = format!("{THREADS}?limit=200");
+        let (_, body) = send(app, "GET", &uri, who, w["id"].as_str().unwrap(), None).await;
+        let all = body["threads"].as_array().unwrap();
+        assert_eq!(body["total"], all.len(), "the limit cut the list short");
+        let size = |key: &str| all.iter().filter(|t| t["group"] == key).count();
+        assert_eq!(
+            (&w["needsYou"], &w["working"]),
+            (&json!(size("needs_you")), &json!(size("working"))),
+            "{w} {body}"
+        );
+    }
 }
 
 /// `(kind, group, queued, activity)` of thread `n`; `None` when not listed.
@@ -883,4 +914,405 @@ async fn the_desk_answers_as_it_did_before_the_threads() {
         std::fs::write(file, &text).unwrap();
     }
     assert_eq!(text, std::fs::read_to_string(file).unwrap());
+}
+
+/// The same mix of threads in three workspaces of Alice, and Bob's own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // one database and what two users see of it
+async fn the_overview_counts_every_workspace_and_only_ones_own() {
+    const EMPTY: &str = "aaaaaaaa-0000-4000-8000-0000000000e0";
+    const GONE: &str = "aaaaaaaa-0000-4000-8000-0000000000e1";
+    const LEFT: &str = "aaaaaaaa-0000-4000-8000-0000000000fe";
+    const CLOSED: &str = "aaaaaaaa-0000-4000-8000-0000000000fd";
+
+    let (_pg, pool, app) = setup().await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO workspaces (id, user_id, slug, name, files_dir, kind, archived_at) VALUES
+               ('{EMPTY}', '{ALICE}', 'empty', 'Empty', 'e', 'personal', NULL),
+               ('{GONE}', '{ALICE}', 'gone', 'Gone', 'g', 'personal', now());
+             INSERT INTO workspaces (id, slug, name, files_dir, kind, archived_at) VALUES
+               ('{LEFT}', 'left', 'Bobs secret space', 'left', 'shared', NULL),
+               ('{CLOSED}', 'closed', 'Closed', 'closed', 'shared', now());
+             INSERT INTO workspace_members (workspace_id, user_id, role) VALUES
+               ('{LEFT}', '{BOB}', 'owner'), ('{CLOSED}', '{ALICE}', 'owner');"
+        ),
+    )
+    .await;
+    for (from, user, ws) in [
+        (100, ALICE, HOME),
+        (200, ALICE, PROJECT),
+        (300, ALICE, GONE),
+        (400, BOB, BOBS),
+    ] {
+        // Needs you: a decision, a blocked plan, a failed run. Working: a run,
+        // a queued instruction, a pipeline. The others: review and idle.
+        goal(&pool, from, user, ws, "needs_decision").await;
+        for n in from + 1..=from + 8 {
+            chat(&pool, n, user, ws, "active").await;
+        }
+        plan(&pool, from + 1, None, &[step("blocked", "Needs a login")]).await;
+        run(&pool, from + 2, "failed", 1).await;
+        run(&pool, from + 3, "running", 1).await;
+        goal(&pool, from + 4, user, ws, "active").await;
+        link(&pool, from + 4, from + 4, "").await;
+        action(&pool, from + 4, "queued", "", 1).await;
+        pipeline(&pool, from + 5, from + 5, "planning", 1).await;
+        // An old failure that newer work replaced.
+        run(&pool, from + 6, "failed", 1).await;
+        run(&pool, from + 6, "completed", 2).await;
+        goal(&pool, from + 7, user, ws, "active").await;
+        link(&pool, from + 7, from + 7, "").await;
+        run(&pool, from + 7, "completed", 1).await;
+    }
+    // One more in the project, one from before workspaces, and a goal at home
+    // whose session is in the project: neither list shows that one's work.
+    run(&pool, 208, "failed", 1).await;
+    run(&pool, 108, "failed", 1).await;
+    chat(&pool, 209, ALICE, PROJECT, "failed").await;
+    goal(&pool, 109, ALICE, HOME, "active").await;
+    link(&pool, 109, 209, "").await;
+    chat(&pool, 500, ALICE, SPACE, "failed").await;
+    exec(
+        &pool,
+        &format!(
+            "UPDATE sessions SET workspace_id = NULL WHERE id = '{0}';
+             UPDATE agents SET workspace_id = NULL WHERE session_id = '{0}';
+             UPDATE sessions SET updated_at = '2026-03-04T05:06:07.089Z' WHERE id = '{1}';
+             UPDATE companion_goals SET updated_at = '2026-02-03T00:00:00Z' WHERE id = '{2}'",
+            id(108),
+            id(206),
+            id(107)
+        ),
+    )
+    .await;
+
+    let entry = |id: &str, name: &str, kind: &str, default: bool, counts: [Value; 2], at: Value| {
+        let [needs_you, working] = counts;
+        json!({ "id": id, "name": name, "kind": kind, "isDefault": default,
+            "needsYou": needs_you, "working": working, "lastActivity": at })
+    };
+    let n = |a: u32, b: u32| [json!(a), json!(b)];
+    let mut want = vec![
+        entry(
+            HOME,
+            "Default",
+            "personal",
+            true,
+            n(4, 3),
+            json!("2026-02-03T00:00:00.000Z"),
+        ),
+        entry(
+            PROJECT,
+            "Project",
+            "personal",
+            false,
+            n(5, 3),
+            json!("2026-03-04T05:06:07.089Z"),
+        ),
+        entry(EMPTY, "Empty", "personal", false, n(0, 0), Value::Null),
+        // Threads are personal: unknown for a space, not none.
+        entry(
+            SPACE,
+            "Team",
+            "shared",
+            false,
+            [Value::Null, Value::Null],
+            json!("2026-01-02T00:00:00.000Z"),
+        ),
+    ];
+    let by_id = |v: &Value| v["id"].as_str().unwrap().to_owned();
+    want.sort_by_key(by_id);
+    // The same from every workspace, also from one Alice may not enter.
+    for from in [HOME, PROJECT, SPACE, LEFT] {
+        let mut got = overview(&app, "alice", from).await;
+        got.sort_by_key(by_id);
+        assert_eq!(got, want, "from {from}");
+    }
+    counts_match(&app, "alice").await;
+    counts_match(&app, "bob").await;
+    let names = |list: Vec<Value>| -> Vec<String> {
+        list.iter()
+            .map(|w| w["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(
+        names(overview(&app, "bob", BOBS).await),
+        ["Default", "Bobs secret space"]
+    );
+
+    exec(&pool, "DELETE FROM workspace_members").await;
+    let left = names(overview(&app, "alice", HOME).await);
+    assert!(!left.contains(&"Team".to_owned()), "{left:?}");
+    let (status, _) = send(&app, "GET", OVERVIEW, "nobody", HOME, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+/// A room is no sign of life for a member who may not enter it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_private_room_does_not_show_in_a_spaces_last_activity() {
+    let (_pg, pool, app) = setup().await;
+    let room = async |n: u32, visibility: &str, at: &str| {
+        exec(
+            &pool,
+            &format!(
+                "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, kind, room_visibility, title, updated_at)
+                 VALUES ('{}', '{ALICE}', '{SPACE}', 'webchat', 'r{n}', 'room', '{visibility}', 'Room {n}', '{at}')",
+                id(n)
+            ),
+        )
+        .await;
+    };
+    room(1, "space", "2026-01-01").await;
+    room(2, "private", "2026-02-01").await;
+    room(3, "private", "2026-03-01").await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ('{SPACE}', '{BOB}', 'viewer');
+             INSERT INTO room_members (session_id, user_id) VALUES ('{}', '{BOB}'), ('{}', '{ALICE}')",
+            id(2),
+            id(3)
+        ),
+    )
+    .await;
+    let last = async || {
+        let list = overview(&app, "bob", BOBS).await;
+        let space = list.iter().find(|w| w["id"] == SPACE).unwrap();
+        space["lastActivity"].as_str().unwrap()[..7].to_owned()
+    };
+    assert_eq!(last().await, "2026-02");
+    // A guest sees only the rooms named for them.
+    exec(
+        &pool,
+        &format!(
+            "UPDATE workspace_members SET role = 'guest', scope = '{{\"rooms\":[\"{}\"],\"folders\":[]}}' WHERE user_id = '{BOB}'",
+            id(1)
+        ),
+    )
+    .await;
+    assert_eq!(last().await, "2026-01");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_says_its_workspace_only_to_who_may_open_it() {
+    let (_pg, pool, app) = setup().await;
+    chat(&pool, 1, ALICE, PROJECT, "active").await;
+    chat(&pool, 2, ALICE, HOME, "active").await;
+    chat(&pool, 3, BOB, BOBS, "active").await;
+    chat(&pool, 4, ALICE, SPACE, "active").await;
+    exec(
+        &pool,
+        &format!(
+            "UPDATE sessions SET workspace_id = NULL WHERE id = '{}';
+             INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ('{SPACE}', '{BOB}', 'viewer');
+             INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, kind, room_visibility, title) VALUES
+               ('{}', '{ALICE}', '{SPACE}', 'webchat', 'r5', 'room', 'space', 'Open'),
+               ('{}', '{ALICE}', '{SPACE}', 'webchat', 'r6', 'room', 'private', 'Closed');
+             INSERT INTO room_members (session_id, user_id) VALUES ('{}', '{ALICE}')",
+            id(2), id(5), id(6), id(6)
+        ),
+    )
+    .await;
+    let ask = async |who: &str, from: &str, session: &str| {
+        let uri = format!("/api/me/sessions/{session}/workspace");
+        send(&app, "GET", &uri, who, from, None).await
+    };
+    for (who, from, n, kind, ws) in [
+        // Whichever workspace the request itself is in.
+        (
+            "alice",
+            HOME,
+            1,
+            "chat",
+            (PROJECT, "Project", "personal", false),
+        ),
+        (
+            "alice",
+            SPACE,
+            1,
+            "chat",
+            (PROJECT, "Project", "personal", false),
+        ),
+        (
+            "alice",
+            PROJECT,
+            2,
+            "chat",
+            (HOME, "Default", "personal", true),
+        ),
+        ("alice", HOME, 4, "chat", (SPACE, "Team", "shared", false)),
+        ("alice", HOME, 6, "room", (SPACE, "Team", "shared", false)),
+        ("bob", BOBS, 5, "room", (SPACE, "Team", "shared", false)),
+    ] {
+        let (status, body) = ask(who, from, &id(n)).await;
+        let (ws, name, kind_of, default) = ws;
+        assert_eq!(
+            (status, body),
+            (
+                StatusCode::OK,
+                json!({ "sessionId": id(n), "sessionKind": kind,
+                    "workspace": { "id": ws, "name": name, "kind": kind_of, "isDefault": default } })
+            ),
+            "{who} {n}"
+        );
+    }
+    let refused = (
+        StatusCode::NOT_FOUND,
+        json!({ "error": "Session not found" }),
+    );
+    for (who, session) in [
+        // Another user's, also for an administrator.
+        ("alice", id(3)),
+        ("bob", id(1)),
+        // From before workspaces, and another member's in a shared space.
+        ("bob", id(2)),
+        ("bob", id(4)),
+        // A private room of the space.
+        ("bob", id(6)),
+        ("alice", id(99)),
+        ("alice", "not-an-id".into()),
+        ("alice", "%27".into()),
+        ("alice", "%20".into()),
+        (
+            "alice",
+            format!("{{{}}}", id(1))
+                .replace('{', "%7B")
+                .replace('}', "%7D"),
+        ),
+    ] {
+        assert_eq!(ask(who, HOME, &session).await, refused, "{who} {session}");
+    }
+    // Who left the space no longer learns where its sessions are.
+    exec(&pool, "DELETE FROM workspace_members").await;
+    for (who, n) in [("bob", 5), ("alice", 4), ("alice", 6)] {
+        assert_eq!(ask(who, SPACE, &id(n)).await, refused, "{who} {n}");
+    }
+    assert_eq!(
+        ask("nobody", HOME, &id(1)).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+/// An API token reads the overview as it reads the threads, and one for
+/// chatting may still find out where its session is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn api_tokens_need_a_reading_scope() {
+    let (_pg, pool, app) = setup().await;
+    chat(&pool, 1, ALICE, PROJECT, "active").await;
+    let session = format!("/api/me/sessions/{}/workspace", id(1));
+    for (n, scope, overview, place) in [
+        ("a", "api:read", 200, 200),
+        ("b", "api:admin", 200, 200),
+        ("c", "api:chat", 403, 200),
+        ("d", "api:other", 403, 403),
+    ] {
+        let token = format!("octi_{}", n.repeat(43));
+        exec(
+            &pool,
+            &format!(
+                "INSERT INTO api_tokens (user_id, name, token_hash, prefix, scopes)
+                 VALUES ('{ALICE}', '{scope}', '{}', 'octi_{n}', '{{{scope}}}')",
+                hash_api_token(&token)
+            ),
+        )
+        .await;
+        for (uri, want) in [(OVERVIEW, overview), (&session, place)] {
+            let (status, body) = send(&app, "GET", uri, &token, HOME, None).await;
+            assert_eq!(status.as_u16(), want, "{scope} {uri} {body}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn requests_and_notifications_name_their_workspace() {
+    let (_pg, pool, app) = setup().await;
+    chat(&pool, 1, ALICE, PROJECT, "active").await;
+    chat(&pool, 2, BOB, BOBS, "active").await;
+    pipeline(&pool, 3, 1, "running", 1).await;
+    permission_request(&pool, 1).await;
+    let (status, body) = send(
+        &app,
+        "GET",
+        "/api/permission-requests/pending",
+        "alice",
+        HOME,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let request = &body["requests"][0];
+    assert_eq!(
+        (&request["workspaceId"], &request["workspaceName"]),
+        (&json!(PROJECT), &json!("Project")),
+        "{body}"
+    );
+
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO notifications (user_id, workspace_id, type, title, metadata) VALUES
+               ('{ALICE}', NULL, 'approval_required', 'asks', '{{\"sessionId\":\"{0}\"}}'),
+               ('{ALICE}', NULL, 'pipeline_complete', 'ran', '{{\"pipelineId\":\"{2}\"}}'),
+               ('{ALICE}', NULL, 'approval_required', 'foreign', '{{\"sessionId\":\"{1}\"}}'),
+               ('{ALICE}', NULL, 'budget', 'global', '{{\"sessionId\":\"x\"}}'),
+               ('{ALICE}', '{PROJECT}', 'companion', 'project', '{{}}'),
+               ('{ALICE}', '{HOME}', 'companion', 'home', '{{}}'),
+               ('{ALICE}', '{SPACE}', 'mention', 'space', '{{}}'),
+               ('{BOB}', '{BOBS}', 'companion', 'bobs', '{{}}')",
+            id(1),
+            id(2),
+            id(3)
+        ),
+    )
+    .await;
+    let inbox = async |from: &str, query: &str| {
+        let uri = format!("/api/notifications{query}");
+        let (status, body) = send(&app, "GET", &uri, "alice", from, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let mut rows: Vec<(String, Value, Value)> = body["notifications"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| {
+                let title = n["title"].as_str().unwrap().to_owned();
+                (title, n["workspaceId"].clone(), n["workspaceName"].clone())
+            })
+            .collect();
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(body["unreadCount"], rows.len());
+        rows
+    };
+    let row = |title: &str, ws: Option<(&str, &str)>| {
+        let named = ws.map_or((Value::Null, Value::Null), |(id, name)| {
+            (json!(id), json!(name))
+        });
+        (title.to_owned(), named.0, named.1)
+    };
+    let project = Some((PROJECT, "Project"));
+    let everywhere = [
+        row("asks", project),
+        row("foreign", None),
+        row("global", None),
+        row("home", Some((HOME, "Default"))),
+        row("project", project),
+        row("ran", project),
+        row("space", Some((SPACE, "Team"))),
+    ];
+    // One workspace shows its own and those of none, as before.
+    let at_home: Vec<_> = everywhere
+        .iter()
+        .filter(|r| r.0 != "project" && r.0 != "space")
+        .cloned()
+        .collect();
+    assert_eq!(inbox(HOME, "").await, at_home);
+    for from in [HOME, SPACE] {
+        assert_eq!(inbox(from, "?workspace=all").await, everywhere);
+    }
+    exec(&pool, "DELETE FROM workspace_members").await;
+    assert_eq!(inbox(HOME, "?workspace=all").await, everywhere[..6]);
+    let uri = format!("/api/notifications?workspace={PROJECT}");
+    let (status, _) = send(&app, "GET", &uri, "alice", HOME, None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }

@@ -58,7 +58,11 @@ pub(crate) fn is_denied_exempt(method: &Method, path: &str) -> bool {
     under(path, "/api/auth")
         || under(path, "/api/health")
         || path == "/api/me/workspaces"
-        || (method == Method::GET && path == "/api/spaces")
+        || (method == Method::GET
+            && (path == "/api/spaces"
+                // Answers about every workspace, whichever is selected.
+                || path == "/api/me/workspaces/overview"
+                || under(path, "/api/me/sessions")))
 }
 
 pub(crate) fn is_uuid(s: &str) -> bool {
