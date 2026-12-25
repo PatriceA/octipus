@@ -1345,3 +1345,69 @@ async fn requests_and_notifications_name_their_workspace() {
     let (status, _) = send(&app, "GET", &uri, "alice", HOME, None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+/// `?workspace=all` marks what `GET ?workspace=all` lists, and no more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn notifications_of_every_workspace_are_marked_read() {
+    const LEFT: &str = "aaaaaaaa-0000-4000-8000-0000000000fe";
+    let (_pg, pool, app) = setup().await;
+    let rows = [
+        (1, ALICE, "NULL".to_owned()),
+        (2, ALICE, format!("'{HOME}'")),
+        (3, ALICE, format!("'{PROJECT}'")),
+        (4, ALICE, format!("'{SPACE}'")),
+        (5, ALICE, format!("'{LEFT}'")),
+        (6, BOB, "NULL".to_owned()),
+        (7, BOB, format!("'{BOBS}'")),
+    ];
+    exec(
+        &pool,
+        &format!("INSERT INTO workspaces (id, slug, name, files_dir, kind) VALUES ('{LEFT}', 'left', 'Left', 'left', 'shared')"),
+    )
+    .await;
+    for (n, user, workspace) in &rows {
+        exec(
+            &pool,
+            &format!(
+                "INSERT INTO notifications (id, user_id, workspace_id, type, title) VALUES ('{}', '{user}', {workspace}, 'companion', '{n}')",
+                id(*n)
+            ),
+        )
+        .await;
+    }
+    // Which rows are read, then none again.
+    let read = async || {
+        let read: Vec<String> =
+            sqlx::query_scalar("SELECT title FROM notifications WHERE read ORDER BY title")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        exec(&pool, "UPDATE notifications SET read = false").await;
+        read.concat()
+    };
+    let post = async |uri: &str| send(&app, "POST", uri, "alice", HOME, None).await;
+    let done = |ok: bool| (StatusCode::OK, json!({ "success": ok }));
+    // Alice is an administrator: without the parameter she may mark a row of
+    // anybody by its id, as before, but not one of another workspace.
+    for (query, marked) in [("", "126"), ("?workspace=all", "1234")] {
+        let mut one_by_one = String::new();
+        for (n, ..) in &rows {
+            let uri = format!("/api/notifications/{}/read{query}", id(*n));
+            let answer = post(&uri).await;
+            let now = read().await;
+            assert_eq!(answer, done(!now.is_empty()), "{uri}");
+            one_by_one += &now;
+        }
+        assert_eq!(one_by_one, marked, "{query}");
+    }
+    for (query, marked) in [("", "12"), ("?workspace=all", "1234")] {
+        let answer = post(&format!("/api/notifications/read-all{query}")).await;
+        assert_eq!(answer, done(true));
+        assert_eq!(read().await, marked, "{query}");
+    }
+    for path in [format!("{}/read", id(1)), "read-all".to_owned()] {
+        let uri = format!("/api/notifications/{path}?workspace={PROJECT}");
+        assert_eq!(post(&uri).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(read().await, "");
+    }
+}

@@ -269,8 +269,8 @@ filesystem or shell isolation.
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/notifications` | List notifications (paginated): those of the active workspace and of none. `?workspace=all` lists every workspace's. Each has `workspaceId` and `workspaceName`, both `null` when it belongs to no workspace you can open |
-| POST | `/api/notifications/:id/read` | Mark notification as read |
-| POST | `/api/notifications/read-all` | Mark all notifications read |
+| POST | `/api/notifications/:id/read` | Mark notification as read. `?workspace=all` finds it in every workspace, as the list does |
+| POST | `/api/notifications/read-all` | Mark all notifications of the active workspace and of none read; with `?workspace=all`, those of every workspace you can open |
 
 ## Chat
 

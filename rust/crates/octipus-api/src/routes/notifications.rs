@@ -59,6 +59,26 @@ fn everywhere() -> String {
     )
 }
 
+/// The filter for the rows a request is about, and its `$2`: those of
+/// [`everywhere`] with `?workspace=all`, else those of [`own`].
+fn rows_of(
+    principal: &Principal,
+    query: &HashMap<String, String>,
+    by_id_admin: bool,
+) -> Result<(String, Option<String>), Reply> {
+    match query.get("workspace").map(String::as_str) {
+        None => {
+            let (filter, ws) = own(principal, by_id_admin);
+            Ok((filter.to_owned(), ws))
+        }
+        Some("all") => Ok((everywhere(), None)),
+        Some(_) => Err(Reply::status(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "workspace must be \"all\"; a single one is chosen with X-Octipus-Workspace" }),
+        )),
+    }
+}
+
 /// Say of each row which workspace it is about, by id and name, when `user`
 /// may open that one: its own, else that of the session, pipeline or schedule
 /// it names. Which inbox a row without a workspace shows in stays the same.
@@ -173,18 +193,9 @@ pub(crate) async fn list(
     let unread = q.get("unread").is_some_and(|u| u == "1" || u == "true");
     let prefix = q.get("type").map(|t| format!("{}%", t.replace('_', "\\_")));
     let user_id = principal.user.as_ref().map(|u| u.id.clone());
-    let (filter, ws) = match q.get("workspace").map(String::as_str) {
-        None => {
-            let (filter, ws) = own(&principal, false);
-            (filter.to_owned(), ws)
-        }
-        Some("all") => (everywhere(), None),
-        Some(_) => {
-            return Ok(Reply::status(
-                StatusCode::BAD_REQUEST,
-                json!({ "error": "workspace must be \"all\"; a single one is chosen with X-Octipus-Workspace" }),
-            ));
-        }
+    let (filter, ws) = match rows_of(&principal, &q, false) {
+        Ok(rows) => rows,
+        Err(reply) => return Ok(reply),
     };
     let rows: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT {ROW_JSON} FROM notifications n
@@ -227,7 +238,7 @@ async fn unread_count(
     .await
 }
 
-/// `POST /api/notifications/{id}/read`: `{ success }`, false for a row the
+/// `POST /api/notifications/{id}/read?workspace=all`: `{ success }`, false for a row the
 /// caller does not own (no enumeration).
 pub(crate) async fn mark_read(
     State(state): State<Arc<AppState>>,
@@ -247,7 +258,11 @@ pub(crate) async fn mark_read(
         return Ok(Reply::ok(json!({ "success": false })));
     }
     let shared = matches!(principal.workspace, Some(Workspace::Shared { .. }));
-    let (filter, ws) = own(&principal, !shared && principal.is_admin());
+    let by_id_admin = !shared && principal.is_admin();
+    let (filter, ws) = match rows_of(&principal, &query_map(uri.query()), by_id_admin) {
+        Ok(rows) => rows,
+        Err(reply) => return Ok(reply),
+    };
     let updated: Option<i32> = sqlx::query_scalar(AssertSqlSafe(format!(
         "UPDATE notifications n SET read = true WHERE n.id = $3::uuid AND {filter} RETURNING 1"
     )))
@@ -259,15 +274,19 @@ pub(crate) async fn mark_read(
     Ok(Reply::ok(json!({ "success": updated.is_some() })))
 }
 
-/// `POST /api/notifications/read-all`.
+/// `POST /api/notifications/read-all?workspace=all`.
 pub(crate) async fn mark_all_read(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
+    RawQuery(raw): RawQuery,
 ) -> Result<Reply, Failure> {
     if let Some(reply) = authenticated(&principal) {
         return Ok(reply);
     }
-    let (filter, ws) = own(&principal, false);
+    let (filter, ws) = match rows_of(&principal, &query_map(raw.as_deref()), false) {
+        Ok(rows) => rows,
+        Err(reply) => return Ok(reply),
+    };
     sqlx::query(AssertSqlSafe(format!(
         "UPDATE notifications n SET read = true WHERE {filter} AND n.read = false"
     )))
