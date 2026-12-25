@@ -104,6 +104,7 @@ The current execution reference is [Agent Architecture](AGENT-ARCHITECTURE.md).
 | [SWARM-RELIABILITY.md](SWARM-RELIABILITY.md) | Swarm receipts, scorer gates, and the crash-resume ledger. |
 | [LANE-ROLE-SKILL-ROUTING.md](LANE-ROLE-SKILL-ROUTING.md) | How a request picks a role, a model lane, and its skills. |
 | [SKILL-EXCHANGE.md](SKILL-EXCHANGE.md) | Exporting and importing skills as signed JSON bundles (or a SKILL.md): preview, trust settings, collisions; browsing static skill registries and the index format. |
+| [POLICY.md](POLICY.md) | The managed policy file: locking settings, turning off chat bots and browser tools, and `octi policy check`. |
 | [AGENT-PACKAGES.md](AGENT-PACKAGES.md) | One file with a persona, roles, skills, connectors, schedules and sample tasks: what it may hold, the warnings, and installing. |
 | [TOOL-ROUTING.md](TOOL-ROUTING.md) | How roles expose tools and resolve models for agents. |
 | [MULTI-REPO.md](MULTI-REPO.md) | Working across a suite of repos: the repo registry, dependency graph, and how agents navigate it. |

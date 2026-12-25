@@ -613,6 +613,7 @@ cmd_help() {
   echo -e "    status           Show running state and service health"
   echo -e "    doctor [--json]  Run environment health checks (what's wired, what's missing)"
   echo -e "    plugin <subcommand> ...  Plugin tooling: validate, pack, sign, verify, list, approve... (octi plugin help)"
+    echo -e "    policy check [path]      Check the managed policy file and say what it limits"
   echo -e "    logs [--web]     Tail backend logs (--web for web UI logs)"
   echo -e "    recovery         Recovery mode state, URL and token (keep the token for when you are away)"
   echo -e "    update [--dry-run] Update this installation from its existing source"
@@ -857,6 +858,7 @@ main() {
     update) exec bash "$PROJECT_DIR/scripts/update.sh" "$@" ;;
     setup|start|stop|restart|status|doctor|logs|recovery) run_backend_cli "$command" "$@" ;;
     plugin|plugins) run_backend_cli plugin "$@" ;;
+    policy) run_backend_cli policy "$@" ;;
     tui)     cmd_tui "$@" ;;
     edit)    cmd_edit "$@" ;;
     open|web|webui) cmd_open "$@" ;;
