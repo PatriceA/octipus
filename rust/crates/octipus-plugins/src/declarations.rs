@@ -2,6 +2,9 @@
 //! (Node's `src/shared/plugin-declarations.ts` `declarationItems`), and how
 //! this host holds its network (`networkStatus`, `sandbox-policy.ts`).
 
+use std::io::Read as _;
+use std::path::Path;
+
 use serde_json::{Map, Value, json};
 
 use crate::manifest::{PLUGIN_MODEL_CLI_TOOLS_APPROVAL, format_store_bytes, runtime_of};
@@ -74,6 +77,81 @@ pub struct SandboxHost {
 /// The runner a `wasm` package always has: the runtime itself is the sandbox.
 pub const WASM_RUNNER: &str = "wasmtime";
 
+/// Why a package whose server is started with Node (or Bun or Deno) is refused (D14).
+pub const NODE_SERVER_PROBLEM: &str = "Its server runs on Node.js, which Octipus does not run. Use a version built for WebAssembly (runtime \"wasm\") or Python";
+
+/// Whether `command` names a JavaScript runtime or its package runner: `node`,
+/// `/usr/bin/node`, `node22`, `npx`.
+fn is_js_runtime(command: &str) -> bool {
+    let name = command.rsplit(['/', '\\']).next().unwrap_or(command);
+    let name = name.to_ascii_lowercase();
+    let name = name.strip_suffix(".exe").unwrap_or(&name);
+    matches!(
+        name.trim_end_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-')),
+        "node"
+            | "nodejs"
+            | "npm"
+            | "npx"
+            | "corepack"
+            | "pnpm"
+            | "pnpx"
+            | "yarn"
+            | "yarnpkg"
+            | "tsx"
+            | "ts-node"
+            | "bun"
+            | "bunx"
+            | "deno"
+    )
+}
+
+/// Whether a command line starts a JavaScript runtime, itself or through `env` or `sh -c`.
+fn starts_js_runtime(command: &str, args: &[String]) -> bool {
+    let name = command.rsplit('/').next().unwrap_or(command);
+    is_js_runtime(command)
+        || match name {
+            "env" => args
+                .iter()
+                .flat_map(|a| a.split_whitespace())
+                .find(|a| !a.starts_with('-') && !a.contains('='))
+                .is_some_and(is_js_runtime),
+            "sh" | "bash" | "dash" | "zsh" | "ash" | "ksh" => args
+                .iter()
+                .skip_while(|a| !(a.starts_with('-') && a.ends_with('c')))
+                .nth(1)
+                .is_some_and(|script| {
+                    script
+                        .split(|c: char| c.is_whitespace() || ";&|()".contains(c))
+                        .any(is_js_runtime)
+                }),
+            _ => false,
+        }
+}
+
+/// [`NODE_SERVER_PROBLEM`] when the manifest's server command is a JavaScript runtime, or,
+/// given the package directory, a script of the package that asks for one in its first line.
+#[must_use]
+pub fn node_server_problem(m: &Value, dir: Option<&Path>) -> Option<&'static str> {
+    let server = m.get("server").filter(|_| runtime_of(m) == "package")?;
+    let command = server.get("command").and_then(Value::as_str)?;
+    let script = || {
+        let file = dir.filter(|_| command.contains('/') && !command.starts_with('/'))?;
+        let mut head = Vec::new();
+        std::fs::File::open(file.join(command))
+            .ok()?
+            .take(256)
+            .read_to_end(&mut head)
+            .ok()?;
+        let head = String::from_utf8_lossy(&head).into_owned();
+        let mut words = head.lines().next()?.strip_prefix("#!")?.split_whitespace();
+        let interpreter = words.next()?.to_owned();
+        let args: Vec<String> = words.map(str::to_owned).collect();
+        Some(starts_js_runtime(&interpreter, &args))
+    };
+    (starts_js_runtime(command, &strs(server, "args")) || script() == Some(true))
+        .then_some(NODE_SERVER_PROBLEM)
+}
+
 /// `pluginSandboxPlan`: `(required, runner, problem)`. A `wasm` package runs
 /// in wasmtime (`crate::wasm`), never as a process, so it needs no OS runner.
 #[must_use]
@@ -84,6 +162,9 @@ pub fn sandbox_plan(
 ) -> (bool, Option<String>, Option<String>) {
     if runtime_of(m) == "wasm" || crate::in_process::is_wasm_in_process(m) {
         return (true, Some(WASM_RUNNER.to_owned()), None);
+    }
+    if let Some(problem) = node_server_problem(m, None) {
+        return (true, None, Some(problem.to_owned()));
     }
     let marketplace =
         origin.and_then(|o| o.get("source")).and_then(Value::as_str) == Some("marketplace");
@@ -605,6 +686,56 @@ pub fn declaration_items(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn node_servers_are_told_from_others() {
+        let problem = |command: &str, args: &[&str]| {
+            let m = json!({ "server": { "command": command, "args": args } });
+            node_server_problem(&m, None).is_some()
+        };
+        for (command, args) in [
+            ("node", &["server.mjs"][..]),
+            ("/usr/local/bin/node", &[]),
+            ("nodejs", &[]),
+            ("node22", &[]),
+            ("node-20.1", &[]),
+            ("npx", &["some-server"]),
+            ("bun", &["run"]),
+            ("deno", &[]),
+            ("env", &["node", "server.mjs"]),
+            ("/usr/bin/env", &["-S", "A=1", "node"]),
+            ("sh", &["-c", "cd app && exec node server.mjs"]),
+            ("bash", &["-lc", "npx x"]),
+        ] {
+            assert!(problem(command, args), "{command} {args:?}");
+        }
+        for (command, args) in [
+            ("python3", &["server.py"][..]),
+            ("python3", &["node.py"]),
+            ("python3", &["-c", "print('node')"]),
+            ("./bin/node-exporter", &[]),
+            ("env", &["python3", "node"]),
+            ("sh", &["node.sh"]),
+            ("sh", &["-c", "python3 server.py"]),
+        ] {
+            assert!(!problem(command, args), "{command} {args:?}");
+        }
+        let wasm = json!({ "runtime": "wasm", "server": { "command": "node" } });
+        assert!(node_server_problem(&wasm, None).is_none());
+
+        let dir = tempfile::tempdir().unwrap();
+        let m = json!({ "server": { "command": "./run" } });
+        for (first, refused) in [
+            ("#!/usr/bin/env node", true),
+            ("#!/usr/bin/env -S node --x", true),
+            ("#!/usr/bin/env python3", false),
+            ("node", false),
+        ] {
+            std::fs::write(dir.path().join("run"), format!("{first}\nnode\n")).unwrap();
+            let got = node_server_problem(&m, Some(dir.path())).is_some();
+            assert_eq!(got, refused, "{first}");
+        }
+    }
 
     #[test]
     fn wildcard_and_egress_read_like_node() {

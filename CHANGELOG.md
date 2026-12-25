@@ -117,6 +117,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
+- **Plugins that need Node.js are refused.** A package whose server starts with
+  Node.js, Bun or Deno can no longer be installed. One you already have stays
+  listed with the reason, but does not start; upgrade it to a WebAssembly or
+  Python version, or uninstall it.
+
 - **A request for a workspace that is gone is refused.** When the
   `X-Octipus-Workspace` header names a workspace that was deleted, renamed (by
   slug) or handed to someone else, or one that never existed, the server answers

@@ -616,6 +616,75 @@ async fn legacy_cards_ignore_host_state_and_reject_approval_atomically() {
     drop(pg);
 }
 
+/// A package whose server needs Node is refused (D14): when it is validated and installed, and,
+/// for one installed earlier, when it is enabled and started.
+#[tokio::test]
+async fn a_node_server_is_refused_at_every_step() {
+    use octipus_plugins::declarations::NODE_SERVER_PROBLEM;
+    let pg = Pg::start();
+    let pool = migrated(&pg.url).await;
+    let workspace = tempfile::tempdir().unwrap();
+    let vault = Recorded::default();
+    let svc = PluginPackages::new(pool.clone(), config(workspace.path()), NoHost, &vault);
+
+    let source = tempfile::tempdir().unwrap();
+    let manifest = std::fs::read_to_string(echo_dir().join("octipus-plugin.json"))
+        .unwrap()
+        .replace("\"python3\"", "\"node\"")
+        .replace("server.py", "server.mjs");
+    std::fs::write(source.path().join("octipus-plugin.json"), manifest).unwrap();
+    std::fs::write(source.path().join("server.mjs"), "").unwrap();
+    let checked = svc.validate_directory(source.path()).await.unwrap();
+    assert_eq!(
+        checked.problems,
+        [format!("server.command: {NODE_SERVER_PROBLEM}")]
+    );
+    let refused = svc
+        .install_from_directory(source.path(), ACTOR, &InstallOptions::default())
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, "invalid");
+    assert!(refused.message.ends_with(NODE_SERVER_PROBLEM), "{refused}");
+    assert_eq!(svc.list_packages().await.unwrap().len(), 0);
+
+    // One an earlier Octipus installed: listed with the reason, never enabled or started.
+    svc.install_from_directory(&echo_dir(), ACTOR, &InstallOptions::default())
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE plugin_packages SET manifest = jsonb_set(manifest, '{server,command}', '\"node\"')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let view = svc.package_view("echo-plugin").await.unwrap();
+    assert_eq!(view["problem"], NODE_SERVER_PROBLEM);
+    let enable = Change {
+        enabled: Some(true),
+        ..Change::default()
+    };
+    let err = svc
+        .configure("echo-plugin", &enable, ACTOR)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "incomplete");
+    assert!(err.message.ends_with(NODE_SERVER_PROBLEM), "{err}");
+    sqlx::query("UPDATE plugin_packages SET enabled = true")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        svc.check_before_start("echo-plugin")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some(NODE_SERVER_PROBLEM)
+    );
+    svc.uninstall("echo-plugin", ACTOR).await.unwrap();
+    pool.close().await;
+    drop(pg);
+}
+
 /// A wasm package runs in wasmtime, so it enables where the host has no OS
 /// sandbox runner even though the sandbox is required.
 #[tokio::test]
