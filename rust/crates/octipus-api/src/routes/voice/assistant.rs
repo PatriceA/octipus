@@ -5,7 +5,10 @@
 //! the agent's spoken `chat.delta`s for that session are the reply. A
 //! permission or approval question is spoken and the caller's next
 //! utterance answers it: a plain yes allows, anything else refuses.
+//! Several questions are asked one after the other. When the call is over,
+//! those still open are refused, and so is every later one of its turn.
 
+use std::collections::VecDeque;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use futures_util::FutureExt as _;
@@ -77,6 +80,8 @@ struct OpenQuestion {
     permission: bool,
     request_id: String,
     line: String,
+    /// The caller was asked it: only then is what they say its answer.
+    asked: bool,
 }
 
 /// The last turn sent, settled to its text (a failed one to nothing).
@@ -85,7 +90,8 @@ type Turn = Shared<BoxFuture<'static, Option<String>>>;
 struct State {
     pending: String,
     turn: Turn,
-    open: Option<OpenQuestion>,
+    /// The open questions, oldest first: asked one after the other.
+    open: VecDeque<OpenQuestion>,
     readers: Vec<mpsc::UnboundedSender<TurnEvent>>,
     closed: bool,
 }
@@ -128,7 +134,7 @@ impl PhoneAssistant {
             state: Mutex::new(State {
                 pending: String::new(),
                 turn: settled.shared(),
-                open: None,
+                open: VecDeque::new(),
                 readers: Vec::new(),
                 closed: false,
             }),
@@ -152,8 +158,7 @@ impl PhoneAssistant {
     /// `onEvent`: the user's gateway events, filtered to this call's session.
     pub(crate) fn on_event(&self, event: &TurnEvent) {
         let mut s = self.lock();
-        if s.closed
-            || event.session_id.as_deref() != Some(&self.session_id)
+        if event.session_id.as_deref() != Some(&self.session_id)
             || event
                 .user_id
                 .as_deref()
@@ -171,31 +176,70 @@ impl PhoneAssistant {
             let spaced = RUNS
                 .as_ref()
                 .map_or_else(|| raw.clone(), |r| r.replace_all(&raw, " ").into_owned());
-            s.open = Some(OpenQuestion {
-                permission: true,
-                request_id,
-                line: phrase("askPermission", lang).replace("{tool}", &spaced),
-            });
+            self.opened(
+                &mut s,
+                OpenQuestion {
+                    permission: true,
+                    request_id,
+                    line: phrase("askPermission", lang).replace("{tool}", &spaced),
+                    asked: false,
+                },
+            );
         } else if event.kind == "agent.approval_required" && !request_id.is_empty() {
             let q = js_text(&p["question"])
                 .or_else(|| js_text(&p["summary"]))
                 .unwrap_or_default();
             let q = q.trim();
             let q = if q.is_empty() { "May I go ahead?" } else { q };
-            s.open = Some(OpenQuestion {
-                permission: false,
-                request_id,
-                line: phrase("askApproval", lang).replace("{question}", q),
-            });
+            self.opened(
+                &mut s,
+                OpenQuestion {
+                    permission: false,
+                    request_id,
+                    line: phrase("askApproval", lang).replace("{question}", q),
+                    asked: false,
+                },
+            );
         } else if matches!(
             event.kind.as_str(),
             "permission.resolved" | "approval.resolved"
-        ) && s.open.as_ref().is_some_and(|o| o.request_id == request_id)
-        {
+        ) {
             // Answered somewhere else (the web app, the mobile app).
-            s.open = None;
+            s.open.retain(|o| o.request_id != request_id);
         }
         s.readers.retain(|r| r.send(event.clone()).is_ok());
+    }
+
+    /// A question of the call's turn: queued, or refused when nobody is on
+    /// the line any more.
+    fn opened(&self, s: &mut State, mut q: OpenQuestion) {
+        if s.closed {
+            let (deps, call_id) = (Arc::clone(&self.deps), self.call_id.clone());
+            tokio::spawn(async move { answer(&*deps, &call_id, &q, false, "").await });
+            return;
+        }
+        if s.open.iter().any(|o| o.request_id == q.request_id) {
+            return;
+        }
+        // The reply that is being spoken asks it at once.
+        q.asked = s.open.is_empty();
+        s.open.push_back(q);
+    }
+
+    /// The line that asks the oldest open question.
+    fn ask(&self) -> Option<String> {
+        let mut s = self.lock();
+        let q = s.open.front_mut()?;
+        q.asked = true;
+        Some(q.line.clone())
+    }
+
+    /// The last turn sent has ended; no question of it can follow.
+    pub(crate) fn ended(&self) -> impl Future<Output = ()> + use<> {
+        let turn = self.lock().turn.clone();
+        async move {
+            turn.await;
+        }
     }
 
     /// The reply to what the caller said since the last reply, as it is
@@ -225,14 +269,30 @@ impl PhoneAssistant {
         let (reader, mut events) = mpsc::unbounded_channel();
         self.lock().readers.push(reader);
         let (follow, fresh) = self.dispatch(&said).await;
+        // The turn waits for every open question: ask the next one.
+        if let Some(line) = self.ask() {
+            let _ = tx.send(ReplyPiece::Delta(line));
+            return Ok(());
+        }
         if let Some(fresh) = fresh {
             // A fresh turn waits behind the one before it: what that one
-            // still says is not this reply.
-            tokio::select! {
-                _ = fresh => {}
-                () = tx.closed() => return Ok(()),
+            // still says is not this reply, but what it asks holds up both.
+            tokio::pin!(fresh);
+            loop {
+                tokio::select! {
+                    biased;
+                    () = tx.closed() => return Ok(()),
+                    Some(event) = events.recv() => {
+                        if is_question(&event)
+                            && let Some(line) = self.ask()
+                        {
+                            let _ = tx.send(ReplyPiece::Delta(line));
+                            return Ok(());
+                        }
+                    }
+                    _ = &mut fresh => break,
+                }
             }
-            while events.try_recv().is_ok() {}
         }
         let mut follow = follow;
         let mut result: Option<Result<String, String>> = None;
@@ -301,14 +361,12 @@ impl PhoneAssistant {
             }
             streamed.push_str(delta);
             let _ = tx.send(ReplyPiece::Delta(delta.to_owned()));
-        } else if matches!(
-            event.kind.as_str(),
-            "permission.request" | "agent.approval_required"
-        ) && let Some(open) = self.lock().open.clone()
+        } else if is_question(event)
+            && let Some(line) = self.ask()
         {
             // The turn waits on the caller: ask, and give them the line.
             let gap = if streamed.is_empty() { "" } else { "\n\n" };
-            let _ = tx.send(ReplyPiece::Delta(format!("{gap}{}", open.line)));
+            let _ = tx.send(ReplyPiece::Delta(format!("{gap}{line}")));
             return false;
         }
         true
@@ -319,12 +377,17 @@ impl PhoneAssistant {
         &self,
         said: &str,
     ) -> (BoxFuture<'static, Result<String, String>>, Option<Turn>) {
-        let question = self.lock().open.take();
+        let question = {
+            let mut s = self.lock();
+            // One the caller was not asked yet is not answered by this.
+            let asked = s.open.front().is_some_and(|q| q.asked);
+            asked.then(|| s.open.pop_front()).flatten()
+        };
         if let Some(q) = question {
-            let answer = spoken_answer(said);
+            let yes = spoken_answer(said);
             // Only a plain yes allows.
-            self.answer(&q, answer == Some(true), said).await;
-            if answer.is_some() {
+            answer(&*self.deps, &self.call_id, &q, yes == Some(true), said).await;
+            if yes.is_some() {
                 let turn = self.lock().turn.clone();
                 return (Box::pin(turn.map(|t| Ok(t.unwrap_or_default()))), None);
             }
@@ -339,34 +402,41 @@ impl PhoneAssistant {
         (Box::pin(sent), Some(before))
     }
 
-    async fn answer(&self, q: &OpenQuestion, yes: bool, said: &str) {
-        tracing::info!(callId = %self.call_id, kind = if q.permission { "permission" } else { "approval" }, allowed = yes, "Phone caller answered a question of the agent");
-        let done = if q.permission {
-            self.deps.answer_permission(q.request_id.clone(), yes).await
-        } else {
-            self.deps
-                .answer_approval(q.request_id.clone(), yes, said.to_owned())
-                .await
-        };
-        if let Err(err) = done {
-            tracing::error!(%err, callId = %self.call_id, requestId = %q.request_id, "Could not answer the agent's question");
-        }
-    }
-
-    /// The call is over: an open question is refused.
+    /// The call is over: the open questions are refused, and every one that
+    /// [`Self::on_event`] still hears of.
     pub(crate) async fn close(&self) {
-        let question = {
+        let questions = {
             let mut s = self.lock();
             if s.closed {
                 return;
             }
             s.closed = true;
             s.readers.clear();
-            s.open.take()
+            std::mem::take(&mut s.open)
         };
-        if let Some(q) = question {
-            self.answer(&q, false, "").await;
+        for q in questions {
+            answer(&*self.deps, &self.call_id, &q, false, "").await;
         }
+    }
+}
+
+fn is_question(event: &TurnEvent) -> bool {
+    matches!(
+        event.kind.as_str(),
+        "permission.request" | "agent.approval_required"
+    )
+}
+
+async fn answer(deps: &dyn AssistantDeps, call_id: &str, q: &OpenQuestion, yes: bool, said: &str) {
+    tracing::info!(callId = %call_id, kind = if q.permission { "permission" } else { "approval" }, allowed = yes, "Phone caller answered a question of the agent");
+    let id = q.request_id.clone();
+    let done = if q.permission {
+        deps.answer_permission(id, yes).await
+    } else {
+        deps.answer_approval(id, yes, said.to_owned()).await
+    };
+    if let Err(err) = done {
+        tracing::error!(%err, callId = %call_id, requestId = %q.request_id, "Could not answer the agent's question");
     }
 }
 

@@ -734,13 +734,30 @@ impl AssistantDeps for LiveDeps {
 
     fn answer_approval(
         &self,
-        _request_id: String,
-        _approve: bool,
-        _said: String,
+        request_id: String,
+        approve: bool,
+        said: String,
     ) -> futures_util::future::BoxFuture<'static, Result<(), String>> {
-        // ponytail: no Rust root-agent approvals exist yet (`ask_user` comes
-        // with tool registration, c9da4a2d), so none can be asked on a call.
-        Box::pin(async { Err("Approval request not found or already resolved".to_owned()) })
+        let state = self.state.clone();
+        let user = self.user_id.clone();
+        Box::pin(async move {
+            use crate::approvals::{Decision, Responder};
+            let state = state.upgrade().ok_or("front shut down")?;
+            let said = Some(said.as_str()).filter(|s| !s.is_empty());
+            let owner = Responder::Owner(&user);
+            match state
+                .approvals
+                .decide(&state, &request_id, owner, approve, said)
+                .await
+                .map_err(|e| e.to_string())?
+            {
+                Decision::Resolved(_) => Ok(()),
+                Decision::Refused(why) => Err(why),
+                Decision::Missing | Decision::Settled => {
+                    Err("Approval request not found or already resolved".to_owned())
+                }
+            }
+        })
     }
 }
 
@@ -886,12 +903,18 @@ impl MediaSocket {
     /// `markEnded`: the call is over; hang it up when the carrier did not stop it.
     async fn mark_ended(&mut self) {
         if let Some((a, tokens)) = self.assistant.take() {
-            if let Some(gw) = self.state.gateway() {
-                for t in tokens {
-                    gw.hub().bus().unsubscribe(t);
-                }
-            }
             a.close().await;
+            // Its turn runs on without the caller: what it still asks is
+            // refused until it ends.
+            let state = Arc::downgrade(&self.state);
+            tokio::spawn(async move {
+                a.ended().await;
+                if let Some(gw) = state.upgrade().as_ref().and_then(|s| s.gateway()) {
+                    for t in tokens {
+                        gw.hub().bus().unsubscribe(t);
+                    }
+                }
+            });
         }
         let Some(id) = &self.call_id else { return };
         let Some(call) = telephony::call(id) else {

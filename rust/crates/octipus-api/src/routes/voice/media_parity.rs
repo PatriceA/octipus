@@ -555,6 +555,8 @@ async fn phone_assistant_lifecycle_boundaries_match_node() {
                 { "heard": "yes", "reply": true }, { "close": true },
             ],
             "expected": { "log": [], "replies": [""] },
+            // Node left the turn waiting for ever; nobody can answer it now.
+            "rust": { "log": [["permission", "p1", false]], "replies": [""] },
         }),
     ]);
     let reference = crate::saved::saved("voice", "phone assistant lifecycle");
@@ -600,14 +602,114 @@ async fn phone_assistant_lifecycle_boundaries_match_node() {
             }
         }
         a.close().await;
+        let expected = case.get("rust").unwrap_or(&case["expected"]);
+        logged(&deps, expected["log"].as_array().unwrap().len()).await;
         let result = json!({ "log": deps.log.lock().unwrap().clone(), "replies": replies });
         assert_eq!(
             reference["cases"][index], case["expected"],
             "Node: {}",
             case["name"]
         );
-        assert_eq!(result, case["expected"], "Rust: {}", case["name"]);
+        assert_eq!(&result, expected, "Rust: {}", case["name"]);
     }
+}
+
+/// Waits until the assistant asked its host for `n` things.
+async fn logged(deps: &FakeDeps, n: usize) {
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while deps.log.lock().unwrap().len() < n {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the assistant did not get there");
+}
+
+async fn said(a: &Arc<PhoneAssistant>, words: &str) -> String {
+    a.heard(words);
+    heard(a.reply()).await
+}
+
+async fn heard(mut rx: tokio::sync::mpsc::UnboundedReceiver<ReplyPiece>) -> String {
+    let mut text = String::new();
+    while let Some(piece) = rx.recv().await {
+        match piece {
+            ReplyPiece::Delta(part) => text.push_str(&part),
+            ReplyPiece::Done { .. } => break,
+            ReplyPiece::Failed(error) => panic!("{error}"),
+        }
+    }
+    text
+}
+
+/// Two questions at once: each is put to the caller, one after the other, and
+/// each answer goes to the one that was asked. After the call every open one
+/// and every later one is refused.
+#[tokio::test]
+async fn the_caller_answers_one_question_after_the_other() {
+    let deps = Arc::new(FakeDeps {
+        script: json!({ "turns": { "Tidy up": { "events": [{ "waitFor": "end" }], "response": "Tidied." } } }),
+        ..FakeDeps::default()
+    });
+    let a = PhoneAssistant::new(
+        "c1".into(),
+        "u1".into(),
+        "s1".into(),
+        Some("en".into()),
+        Arc::new(Arc::clone(&deps)),
+    );
+    let event = |kind: &str, payload: Value| {
+        a.on_event(&TurnEvent {
+            kind: kind.into(),
+            session_id: Some("s1".into()),
+            user_id: Some("u1".into()),
+            payload,
+        });
+    };
+    let asks = |id: &str, tool: &str| {
+        event(
+            "permission.request",
+            json!({ "requestId": id, "toolName": tool }),
+        );
+    };
+    a.heard("Tidy up");
+    let first = a.reply();
+    logged(&deps, 1).await;
+    asks("p1", "delete");
+    asks("p2", "archive");
+    asks("p3", "compress");
+    let first = heard(first).await;
+    assert!(
+        first.contains("delete") && !first.contains("archive"),
+        "{first}"
+    );
+    let second = said(&a, "yes").await;
+    assert!(second.contains("archive"), "{second}");
+    // Answered in the app meanwhile: not asked any more.
+    event("permission.resolved", json!({ "requestId": "p3" }));
+    asks("p4", "upload");
+    let third = said(&a, "no").await;
+    assert!(third.contains("upload"), "{third}");
+    a.close().await;
+    asks("p5", "publish");
+    event(
+        "agent.approval_required",
+        json!({ "requestId": "a1", "question": "Go on?" }),
+    );
+    logged(&deps, 6).await;
+    let mut log = deps.log.lock().unwrap().clone();
+    log[4..].sort_by_key(ToString::to_string);
+    assert_eq!(
+        json!(log),
+        json!([
+            ["send", "Tidy up"],
+            ["permission", "p1", true],
+            ["permission", "p2", false],
+            ["permission", "p4", false],
+            ["approval", "a1", false, ""],
+            ["permission", "p5", false],
+        ])
+    );
 }
 
 /// Report codec work for a fixed 30-second call without a wall-clock assertion:

@@ -497,6 +497,14 @@ labels reflect blast radius, not contract guarantees.
   vendor CLI. Runs that nobody attends ask only when their execution environment
   lets background work ask.
 
+- **Several permission questions at once are kept apart.** On a phone call the
+  second question replaced the first, which then waited for ever; they are now
+  asked one after the other, and what is still open when the call ends, or comes
+  later, is refused. In a vendor CLI run, each question stops only its own call's
+  time limit. Clients always hear of a question before its answer, and also when
+  its record is deleted while it waits. A question whose agent is stopped at that
+  moment is not left open.
+
 - A vendor CLI's permission question is no longer sent as an approval request
   too, which could not be answered. While a question of an Octipus tool that it
   called is open, the time limits of the CLI run and of that call wait as well.
