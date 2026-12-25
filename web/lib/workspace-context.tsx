@@ -5,6 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { useLocation } from 'react-router-dom';
 import { api, ApiError, WORKSPACE_DENIED_EVENT, type WorkspaceDeniedDetail } from './api';
 import { useAuth } from './auth-context';
+import { lastSpace, rememberSpace } from './last-space';
 import type { RemoteSpace } from './remote-spaces';
 
 export interface Workspace {
@@ -130,8 +131,6 @@ interface WorkspaceContextValue {
 }
 
 const STORAGE_KEY = 'octipus.activeWorkspace';
-/** The selected space's id and name, to name it if it is gone at the next load. */
-const SPACE_KEY = 'octipus.activeSpace';
 
 /**
  * Select `id` at the next workspace load, before the provider has read the
@@ -139,16 +138,6 @@ const SPACE_KEY = 'octipus.activeSpace';
  */
 export function rememberWorkspaceSelection(id: string): void {
   localStorage.setItem(STORAGE_KEY, id);
-}
-
-function lastSpace(): { id: string; name: string } | null {
-  try {
-    const raw = localStorage.getItem(SPACE_KEY);
-    return raw ? (JSON.parse(raw) as { id: string; name: string }) : null;
-  } catch (err) {
-    console.warn('Unreadable remembered space', err);
-    return null;
-  }
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue>({
@@ -202,7 +191,8 @@ export function useWorkspaceAccess(): WorkspaceAccess {
 }
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
-  const { isAuthenticated, isLoading: authLoading } = useAuth();
+  const { user, isAuthenticated, isLoading: authLoading } = useAuth();
+  const userId = user?.id;
   const { pathname } = useLocation();
   const queryClient = useQueryClient();
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -224,6 +214,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
    * just-joined space and switch away from it.
    */
   const refreshSeq = useRef(0);
+  const listedFor = useRef<string | undefined>(undefined);
   /** The lists as last read, for the same callbacks. */
   const listsRef = useRef({ spaces, workspaces });
   useEffect(() => {
@@ -246,7 +237,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   /** Read the lists again; `prefer` is selected when it is one of them. */
   const load = useCallback(async (prefer?: string) => {
     const seq = ++refreshSeq.current;
-    if (!isAuthenticated) {
+    // Nothing of the previous account stays, also when nobody signed out.
+    if (!isAuthenticated || listedFor.current !== userId) {
+      listedFor.current = userId;
       api.setWorkspaceId(null);
       activeIdRef.current = null;
       setWorkspaces([]);
@@ -254,9 +247,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setRemoteSpaces([]);
       setOrgs([]);
       setActiveId(null);
-      setIsLoading(false);
       setListed(false);
-      return;
+      if (!isAuthenticated) {
+        setIsLoading(false);
+        return;
+      }
     }
     // Looking for one more workspace keeps the page that is shown.
     if (!prefer) setIsLoading(true);
@@ -308,7 +303,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       // The space selected last time is gone (the user was removed while
       // away): say so, as a removal during the session does (below).
       if (firstLoad && stored && !find(stored)) {
-        const last = lastSpace();
+        const last = userId ? lastSpace(userId) : null;
         if (last?.id === stored) setNotice({ kind: 'lost', text: `You no longer have access to ${last.name}` });
       }
       const changed = activeIdRef.current !== null && next?.id !== activeIdRef.current;
@@ -325,7 +320,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         setListed(true);
       }
     }
-  }, [isAuthenticated, queryClient, select]);
+  }, [isAuthenticated, userId, queryClient, select]);
   const refresh = useCallback(() => load(), [load]);
 
   useEffect(() => {
@@ -406,8 +401,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         ? { kind: 'remote', ...activeRemote, name: activeRemote.spaceName }
         : null;
   useEffect(() => {
-    if (activeSpace) localStorage.setItem(SPACE_KEY, JSON.stringify({ id: activeSpace.id, name: activeSpace.name }));
-  }, [activeSpace]);
+    if (userId && activeSpace) rememberSpace(userId, activeSpace);
+  }, [userId, activeSpace]);
 
   const personalWorkspace = activePersonal ?? workspaces.find((w) => w.isDefault) ?? workspaces[0] ?? null;
   const access = activeSpace

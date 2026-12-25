@@ -307,3 +307,40 @@ test('what is typed on the project home stays with its workspace and goes with t
   await page.goBack();
   expect(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toContain('For the garden');
 });
+
+test('the next account in the same tab sees nothing of the one before', async ({ authenticatedPage: page }) => {
+  await setup(page);
+  const space = { id: 'sp', name: 'Shared plans', slug: 'shared', role: 'editor', memberCount: 2, archivedAt: null, createdBy: null, createdAt: '2026-12-01T00:00:00Z', funding: 'own', sponsorUserId: null, sponsorModels: [] };
+  const asked = { overview: 0, notifications: 0 };
+  let second = false;
+  const only = <T,>(value: T[]) => second ? [] : value;
+  await page.route('**/api/spaces', route => json(route, 200, { spaces: only([space]) }));
+  await page.route('**/api/spaces/sp', route => json(route, 200, space));
+  await page.route('**/api/me/workspaces/overview', route => { if (second) asked.overview++; return json(route, 200, { workspaces: only(overview), warnings: [] }); });
+  await page.route('**/api/notifications', route => {
+    if (second) asked.notifications++;
+    return json(route, 200, { unreadCount: second ? 0 : 1, notifications: only([{ id: 'n', type: 'info', title: 'A private reminder', read: false, createdAt: '2026-12-20T10:00:00Z' }]) });
+  });
+  await page.goto('/agents');
+  await picker(page).click();
+  await popup(page).getByText('Shared plans', { exact: true }).click();
+  await expect(picker(page)).toContainText('4 waiting');
+  await page.getByRole('button', { name: 'e2etest' }).click();
+  await page.getByRole('button', { name: /log ?out|sign ?out/i }).click();
+  await expect(page).toHaveURL(/\/login/);
+
+  second = true;
+  const bob = { id: 'user-b', username: 'bob', isAdmin: false };
+  await page.route('**/api/auth/login', route => json(route, 200, { token: 'token-b', user: bob }));
+  await page.route('**/api/auth/me', route => json(route, 200, bob));
+  await page.getByPlaceholder('alice').fill('bob');
+  await page.getByPlaceholder('••••••••').first().fill('TestP@ssw0rd!');
+  await page.locator('form').getByRole('button', { name: /sign in/i }).click();
+  await expect(page.getByRole('button', { name: 'bob', exact: true })).toBeVisible();
+  await expect.poll(() => asked.overview).toBeGreaterThan(0);
+  await expect.poll(() => asked.notifications).toBeGreaterThan(0);
+  await expect(picker(page)).toContainText('default');
+  await expect(picker(page).getByTestId('needs-you-elsewhere')).toHaveCount(0);
+  await expect(page.getByText('You no longer have access to')).toHaveCount(0);
+  expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain('Shared plans');
+});

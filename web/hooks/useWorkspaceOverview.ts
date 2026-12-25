@@ -1,9 +1,10 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef } from 'react';
 import { workspaceOverviewSchema } from '../../src/shared/workspace-overview';
 import type { GatewayEventType } from '../../src/shared/gateway-protocol';
 import { api } from '@/lib/api';
 import { useGatewayMessages } from '@/lib/gateway-context';
+import { useAuth } from '@/lib/auth-context';
 import { useWorkspace } from '@/lib/workspace-context';
 
 /** What can move a thread into or out of `needs you` and `working`. */
@@ -19,13 +20,15 @@ const SLOW_MS = 60_000;
 /** What waits and works in every workspace the user may open. */
 export function useWorkspaceOverview(enabled: boolean) {
   const { activeWorkspace } = useWorkspace();
+  const userId = useAuth().user?.id;
   const active = activeWorkspace?.id ?? null;
   const overview = useQuery({
     // Read again after a switch, which empties the cache.
-    queryKey: ['workspace-overview', active],
+    queryKey: ['workspace-overview', userId, active],
     queryFn: async () => workspaceOverviewSchema.parse(await api.get('/me/workspaces/overview', { retryRateLimit: false })),
     enabled: enabled && active !== null,
-    placeholderData: keepPreviousData,
+    // Of the workspace left behind, never of another account.
+    placeholderData: (previous, query) => query?.queryKey[1] === userId ? previous : undefined,
     refetchInterval: SLOW_MS,
     retry: false,
   });
