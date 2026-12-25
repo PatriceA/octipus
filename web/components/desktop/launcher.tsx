@@ -11,7 +11,7 @@ import { useAuth } from '@/lib/auth-context';
 import { useRooms } from '@/lib/rooms';
 import { overlayOpen } from '@/lib/shortcut-guard';
 import { useWorkspace } from '@/lib/workspace-context';
-import { linkWorkspace } from '@/lib/workspace-links';
+import { useLinkOnItsWay } from '@/lib/link-on-its-way';
 import { destinationForLocation, type Destination } from './destinations';
 import { useDestinationGroups } from './use-destinations';
 import { PaneLayoutPicker, useDesktopPanes } from './panes';
@@ -122,16 +122,17 @@ export function WorkspaceDock() {
   });
   const href = location.pathname + location.search + location.hash;
   const hereId = destinationForLocation(entries, href)?.id;
+  const onItsWay = useLinkOnItsWay(state => state.waiting);
   const trackedLocation = useRef<{ workspace: string; href: string; inherited: boolean } | null>(null);
   useEffect(() => {
-    // A link still on its way to its workspace is no page of this one.
-    if (!workspaceKey || linkWorkspace(href) !== null) return;
+    // Read now: the gate may have stopped this address after the last render.
+    if (!workspaceKey || onItsWay || useLinkOnItsWay.getState().waiting) return;
     const previous = trackedLocation.current;
     const inherited = !!previous && previous.href === href && (previous.workspace !== workspaceKey || previous.inherited);
     trackedLocation.current = { workspace: workspaceKey, href, inherited };
     const companionChat = companionSessionId && windowLocation(href)?.identity === sessionHref(companionSessionId);
     if (hereId && !inherited && !companionChat) rememberDestination(workspaceKey, { id: hereId, href });
-  }, [companionSessionId, hereId, href, rememberDestination, workspaceKey]);
+  }, [companionSessionId, hereId, href, onItsWay, rememberDestination, workspaceKey]);
   const results = query.trim() ? entries.filter(entry => allowedInMode(entry) && matches(entry, query)) : [];
   const visible = query.trim() ? results : settingSection
     ? settings?.entries.filter(entry => entry.section === settingSection.name && allowedInMode(entry))

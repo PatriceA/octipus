@@ -121,9 +121,10 @@ interface WorkspaceContextValue {
   switchWorkspace: (id: string) => void;
   /**
    * Switch to the workspace a link is in and say so; `what` is what the link
-   * opens. False, and nothing changes, when the user cannot open it.
+   * opens. False, and nothing changes, when the user cannot open it or left
+   * the link (`left`). Throws when the lists cannot be read.
    */
-  openWorkspace: (id: string, what: string) => Promise<boolean>;
+  openWorkspace: (id: string, what: string, left: AbortSignal) => Promise<boolean>;
   refresh: () => Promise<void>;
   createWorkspace: (input: { slug: string; name: string; isDefault?: boolean }) => Promise<Workspace>;
   /** Create a shared space (the caller becomes its owner) and switch to it. */
@@ -234,8 +235,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  /** Read the lists again; `prefer` is selected when it is one of them. */
-  const load = useCallback(async (prefer?: string) => {
+  /**
+   * Read the lists again; `prefer` is selected when it is one of them and
+   * nobody `left`. False when another read or selection overtook this one.
+   */
+  const load = useCallback(async (prefer?: string, left?: AbortSignal): Promise<boolean> => {
     const seq = ++refreshSeq.current;
     // Nothing of the previous account stays, also when nobody signed out.
     if (!isAuthenticated || listedFor.current !== userId) {
@@ -250,7 +254,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setListed(false);
       if (!isAuthenticated) {
         setIsLoading(false);
-        return;
+        return true;
       }
     }
     // Looking for one more workspace keeps the page that is shown.
@@ -274,7 +278,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           return { remoteSpaces: [] as RemoteSpace[] };
         }),
       ]);
-      if (seq !== refreshSeq.current) return;
+      if (seq !== refreshSeq.current) return false;
       api.setDefaultWorkspaceId(wsRes.workspaces.find(workspace => workspace.isDefault)?.id ?? null);
       setWorkspaces(wsRes.workspaces);
       setSpaces(spaceRes.spaces);
@@ -295,7 +299,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         spaceRes.spaces.find((sp) => sp.id === id) ??
         remoteList.find((r) => r.id === id);
       const next =
-        (prefer ? find(prefer) : undefined) ??
+        (prefer && !left?.aborted ? find(prefer) : undefined) ??
         find(stored) ??
         wsRes.workspaces.find((w) => w.isDefault) ??
         wsRes.workspaces[0] ??
@@ -309,10 +313,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const changed = activeIdRef.current !== null && next?.id !== activeIdRef.current;
       select(next?.id ?? null);
       if (changed) queryClient.clear();
+      return true;
     } catch (error) {
       // Signing in or joining a space invalidates outstanding list reads.
       // Their cancellation must not become an unhandled bootstrap rejection.
-      if (seq !== refreshSeq.current || (error instanceof ApiError && error.body.code === 'read_scope_changed')) return;
+      if (seq !== refreshSeq.current || (error instanceof ApiError && error.body.code === 'read_scope_changed')) return false;
       throw error;
     } finally {
       if (seq === refreshSeq.current) {
@@ -321,7 +326,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       }
     }
   }, [isAuthenticated, userId, queryClient, select]);
-  const refresh = useCallback(() => load(), [load]);
+  const refresh = useCallback(async () => { await load(); }, [load]);
 
   useEffect(() => {
     if (authLoading) return;
@@ -337,20 +342,21 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
    * leaves with the old header and no page shows the old workspace's data.
    */
   const switchWorkspace = useCallback((id: string) => {
+    if (id === activeIdRef.current) return;
     select(id);
     queryClient.clear();
     setNotice(null);
   }, [queryClient, select]);
 
-  const openWorkspace = useCallback(async (id: string, what: string) => {
+  const openWorkspace = useCallback(async (id: string, what: string, left: AbortSignal) => {
     const find = () => {
       const { spaces: known, workspaces: own } = listsRef.current;
       return own.find((w) => w.id === id) ?? known.find((sp) => sp.id === id);
     };
     // Made or joined elsewhere since the lists were read.
-    if (find()) switchWorkspace(id);
-    else await load(id);
-    if (activeIdRef.current !== id) return false;
+    while (!left.aborted && !find() && !await load(id, left));
+    if (left.aborted || !find()) return false;
+    switchWorkspace(id);
     setNotice({ kind: 'moved', page: window.location.pathname, text: `Switched to ${find()?.name ?? 'its workspace'} to open this ${what}.` });
     return true;
   }, [load, switchWorkspace]);

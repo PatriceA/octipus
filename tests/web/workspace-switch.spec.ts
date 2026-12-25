@@ -83,8 +83,8 @@ for (const [device, viewport] of [['desktop', { width: 1280, height: 800 }], ['p
       await expect(picker(page)).toContainText('Garden');
       await expect(page.getByRole('status').filter({ hasText: 'Switched to Garden to open this session.' })).toBeVisible();
       await expect(page).toHaveURL('/chat?session=plan');
-      // It said where it is, and nothing was read in the workspace left behind.
-      expect(asked).toEqual([]);
+      // Asked once, for the kind; nothing was read in the workspace left behind.
+      expect(asked).toEqual(['plan']);
       expect(reads.filter(read => read.workspace !== 'ws-garden')).toEqual([]);
       expect(await fits(page)).toBe(true);
     });
@@ -343,4 +343,230 @@ test('the next account in the same tab sees nothing of the one before', async ({
   await expect(picker(page).getByTestId('needs-you-elsewhere')).toHaveCount(0);
   await expect(page.getByText('You no longer have access to')).toHaveCount(0);
   expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain('Shared plans');
+});
+
+/** Answers that a test holds back until it releases them. */
+function held() {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  return { gate, release };
+}
+const garden = { id: 'ws-garden', name: 'Garden', slug: 'garden', isDefault: false, userId: 'e2e-user-id', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' };
+const others = [{ ...garden, id: 'ws-1', name: 'Default', slug: 'default', isDefault: true }, { ...garden, id: 'ws-solar', name: 'Solar map', slug: 'solar' }];
+/** Follows a link inside the app, as another page's click does. */
+const follow = (page: Page, href: string) => page.evaluate(to => { history.pushState({}, '', to); dispatchEvent(new PopStateEvent('popstate')); }, href);
+
+test('a link into a workspace that is not in the list yet reads the list again', async ({ authenticatedPage: page }) => {
+  await setup(page);
+  let made = false;
+  await page.route('**/api/me/workspaces', route => json(route, 200, { workspaces: made ? [...others, garden] : others }));
+  await page.goto('/agents');
+  await picker(page).click();
+  await expect(options(page)).toHaveCount(2);
+  await page.keyboard.press('Escape');
+  made = true;
+  await follow(page, '/chat?session=plan&workspace=ws-garden');
+  await expect(page.getByText('The answer in plan')).toBeVisible();
+  await expect(page.getByTestId('workspace-notice')).toContainText('Switched to Garden');
+});
+
+test('a link whose workspace list cannot be read says so and opens on a second try', async ({ authenticatedPage: page }) => {
+  const { reads } = await setup(page);
+  let [failing, made] = [true, true];
+  await page.route('**/api/me/workspaces', route => json(route, 200, { workspaces: made ? [...others, garden] : others }));
+  await page.route('**/api/spaces', route => failing ? json(route, 500, { error: 'no' }) : json(route, 200, { spaces: [] }));
+  const opens = async () => {
+    await expect(page.getByTestId('link-unknown')).toBeVisible();
+    expect(reads).toEqual([]);
+    failing = false; made = true;
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(page.getByText('The answer in plan')).toBeVisible();
+    await expect(picker(page)).toContainText('Garden');
+  };
+  // In a new tab, where nothing could be read yet.
+  await page.goto('/chat?session=plan&workspace=ws-garden');
+  await opens();
+  // Inside the app, with a list that does not have it.
+  made = false;
+  await page.goto('/agents');
+  await expect(picker(page)).toContainText('default');
+  reads.length = 0;
+  failing = true;
+  await follow(page, '/chat?session=plan&workspace=ws-garden');
+  await opens();
+});
+
+test('switching while a session is looked up asks again instead of opening it in the wrong one', async ({ authenticatedPage: page }) => {
+  const { asked, reads } = await setup(page);
+  const { gate, release } = held();
+  await page.route('**/api/me/sessions/plan/workspace', async route => { await gate; return route.fallback(); }, { times: 1 });
+  const first = page.waitForRequest('**/api/me/sessions/plan/workspace');
+  await page.goto('/chat?session=plan');
+  await first;
+  await picker(page).click();
+  await options(page).filter({ hasText: 'Default' }).click();
+  await expect(picker(page)).toContainText('default');
+  release();
+  await expect(page.getByText('The answer in plan')).toBeVisible();
+  await expect(picker(page)).toContainText('Garden');
+  expect(asked.length).toBeGreaterThan(0);
+  expect(reads.filter(read => read.path.includes('plan') && read.workspace !== 'ws-garden')).toEqual([]);
+});
+
+test('a link the user left does not switch when its answer comes', async ({ authenticatedPage: page }) => {
+  await setup(page);
+  let late = false;
+  const { gate, release } = held();
+  await page.route('**/api/me/workspaces', async route => {
+    if (!late) return json(route, 200, { workspaces: others });
+    await gate;
+    return json(route, 200, { workspaces: [...others, garden] });
+  });
+  await page.goto('/agents');
+  await expect(picker(page)).toContainText('Solar map');
+  late = true;
+  const asking = page.waitForRequest('**/api/me/workspaces');
+  await follow(page, '/agents?workspace=ws-garden');
+  await asking;
+  await expect(page.getByText('Opening…')).toBeVisible();
+  await page.getByRole('link', { name: 'Project home' }).click();
+  await expect(page.getByRole('heading', { name: 'Solar map', level: 1 })).toBeVisible();
+  release();
+  // The late list is applied: the workspace is in it, and not selected.
+  await picker(page).click();
+  await expect(options(page)).toHaveText([/Solar map/, /Default/, /Garden/]);
+  await expect(options(page).first()).toHaveAttribute('aria-current', 'true');
+  await expect(page.getByTestId('workspace-notice')).toHaveCount(0);
+});
+
+test('a slow answer leaves a way on', async ({ authenticatedPage: page }) => {
+  await setup(page);
+  await page.clock.install();
+  await page.route('**/api/me/sessions/plan/workspace', () => { /* never answers */ });
+  const asking = page.waitForRequest('**/api/me/sessions/plan/workspace');
+  await page.goto('/chat?session=plan&workspace=ws-garden');
+  await asking;
+  await expect(page.getByText('Opening…')).toBeVisible();
+  await page.clock.runFor(5_000);
+  await expect(page.getByText('Still opening. The server takes longer than usual.')).toBeVisible();
+  await page.getByRole('button', { name: 'Open your sessions' }).click();
+  await expect(page).toHaveURL('/chat');
+  await expect(page.getByText('Still opening')).toHaveCount(0);
+});
+
+test('a link to a room opens the room, also when it names the workspace', async ({ authenticatedPage: page }) => {
+  await setup(page);
+  await page.route('**/api/me/sessions/room1/workspace', route => json(route, 200, { sessionId: 'room1', sessionKind: 'room', workspace: { id: 'ws-garden', name: 'Garden', kind: 'personal', isDefault: false } }));
+  for (const link of ['/chat?session=room1&workspace=ws-garden', '/chat?session=room1', '/chat?session=room1&workspace=ws-garden']) {
+    await page.goto(link);
+    await expect(page).toHaveURL('/rooms?room=room1');
+    await expect(picker(page)).toContainText('Garden');
+  }
+});
+
+test('a link opens in the default workspace while a space on another install is selected', async ({ authenticatedPage: page }) => {
+  await setup(page, { asked: 'ws-1' });
+  await page.route('**/api/remote-spaces', route => json(route, 200, { remoteSpaces: [{ id: 'far', spaceName: 'Far away', hostBadge: 'other.example', role: 'editor' }] }));
+  await page.addInitScript(() => { if (!sessionStorage.getItem('seen')) { sessionStorage.setItem('seen', '1'); localStorage.setItem('octipus.activeWorkspace', 'far'); } });
+  await page.goto('/agents');
+  await expect(picker(page)).toContainText('Far away');
+  await follow(page, '/chat?session=asked&workspace=ws-1');
+  await expect(page.getByText('The answer in asked')).toBeVisible();
+  await expect(picker(page)).toContainText('default');
+  await expect(page.getByTestId('workspace-notice')).toContainText('Switched to Default');
+});
+
+test('a server that cannot say where a session is opens it as before', async ({ authenticatedPage: page }) => {
+  await setup(page);
+  await page.route('**/api/me/sessions/*/workspace', route => json(route, 404, { error: 'Not found' }));
+  await page.goto('/chat?session=roof&workspace=');
+  await expect(page.getByText('The answer in roof')).toBeVisible();
+  await page.goto('/chat?session=plan&workspace=ws-garden');
+  await expect(page.getByText('The answer in plan')).toBeVisible();
+  await expect(picker(page)).toContainText('Garden');
+});
+
+test.describe('on a touch screen', () => {
+  test('the shortcut focuses the search and a tap the list', async ({ authenticatedPage: page }) => {
+    await setup(page);
+    await page.addInitScript(() => {
+      const real = window.matchMedia.bind(window);
+      window.matchMedia = query => query === '(pointer: coarse)' ? { matches: true } as MediaQueryList : real(query);
+    });
+    await page.goto('/');
+    await expect(picker(page)).toContainText('Solar map');
+    await page.keyboard.press('Control+Shift+O');
+    await expect(popup(page).getByRole('searchbox')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await picker(page).click();
+    await expect(popup(page)).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(popup(page)).toHaveCount(0);
+    await expect(picker(page)).toBeFocused();
+  });
+});
+
+test('events that keep coming read the overview every ten seconds, and not in a hidden tab', async ({ authenticatedPage: page }) => {
+  const { gateway } = await setup(page);
+  await page.clock.install();
+  let reads = 0;
+  await page.route('**/api/me/workspaces/overview', route => { reads++; return json(route, 200, { workspaces: overview, warnings: [] }); });
+  await page.goto('/');
+  await expect(picker(page)).toContainText('3 waiting');
+  await expect.poll(() => gateway.subscribed()).toBeGreaterThan(0);
+  const opened = reads;
+  const event = async () => {
+    gateway.event('chat.response', { text: 'x' }, 'roof');
+    await page.evaluate(() => new Promise(resolve => { const channel = new MessageChannel(); channel.port1.onmessage = resolve; channel.port2.postMessage(0); }));
+  };
+  for (let second = 0; second < 20; second++) { await event(); await page.clock.runFor(1_000); }
+  // After the first 2 seconds, and once in every 10 from there.
+  await expect.poll(() => reads - opened).toBe(2);
+  const hide = (hidden: boolean) => page.evaluate(value => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: value ? 'hidden' : 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+  await hide(true);
+  for (let second = 0; second < 30; second++) { await event(); await page.clock.runFor(1_000); }
+  expect(reads - opened).toBe(2);
+  await hide(false);
+  await page.clock.runFor(1_000);
+  await expect.poll(() => reads - opened).toBe(3);
+});
+
+test('nothing of the button is cut off on a phone', async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setup(page);
+  await page.route('**/api/me/workspaces', route => json(route, 200, { workspaces: [others[0], { ...others[1], name: 'A solar map with quite a long name' }] }));
+  await page.route('**/api/me/workspaces/overview', route => json(route, 200, { workspaces: [counts('ws-garden', 'Garden', 120, 0)], warnings: [] }));
+  await page.goto('/');
+  const badge = picker(page).getByTestId('needs-you-elsewhere');
+  await expect(badge).toContainText('99+');
+  expect(await badge.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const sizes = await picker(page).locator('svg').evaluateAll(icons => icons.map(icon => { const { width, height } = icon.getBoundingClientRect(); return width === height; }));
+  expect(sizes).toEqual([true, true]);
+  expect(await fits(page)).toBe(true);
+});
+
+test('choosing the selected workspace again changes nothing', async ({ authenticatedPage: page }) => {
+  await setup(page);
+  await page.goto('/chat?session=plan&workspace=ws-garden');
+  await expect(page.getByTestId('workspace-notice')).toContainText('Switched to Garden');
+  await picker(page).click();
+  await options(page).filter({ hasText: 'Garden' }).click();
+  await expect(popup(page)).toHaveCount(0);
+  await expect(page.getByTestId('workspace-notice')).toContainText('Switched to Garden');
+});
+
+test('the launcher remembers a session under its own workspace', async ({ authenticatedPage: page }) => {
+  await setup(page);
+  await page.goto('/chat?session=plan');
+  await expect(page.getByText('The answer in plan')).toBeVisible();
+  const recent = () => page.evaluate(() => {
+    const { state } = JSON.parse(localStorage.getItem('octipus-desktop-launcher') ?? '{"state":{"workspaces":{}}}');
+    return Object.entries(state.workspaces as Record<string, { recent: { href: string }[] }>).flatMap(([key, value]) => value.recent.map(item => `${JSON.parse(key)[2]} ${item.href}`));
+  });
+  await expect.poll(recent).toContain('ws-garden /chat?session=plan');
+  expect(await recent()).not.toContain('ws-solar /chat?session=plan');
 });

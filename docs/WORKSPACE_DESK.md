@@ -78,7 +78,10 @@ Shared spaces have no project home; they link to their rooms and to-dos.
 
 Text that you did not send stays in the box of its workspace when you open another
 page or workspace. Sending, saving for later and signing out clear it, and so does
-a reload, as for the drafts of a chat.
+a reload, as for the drafts of a chat. With Companion off, the box takes ideas for
+your to-dos; they are kept apart from messages to Companion until you turn it on.
+A message whose connection is lost comes back to the box. Sending it again does not
+run it twice, and it leaves the box when its answer arrives.
 
 ## Switching workspaces
 
@@ -95,7 +98,8 @@ match and Escape closes it. The launcher finds workspaces by name too.
 A link to a session opens in the session's workspace. If that is not the selected
 one, Octipus switches first and says so. This also holds for notifications,
 requests, the desktop tray, quick ask, a reload and the browser's Back button. A
-link to something you cannot open says so and leaves your workspace as it is.
+link to something you cannot open says so and leaves your workspace as it is. If the
+server cannot say where a session is, the page says that and offers another try.
 
 ## Navigation and page language
 

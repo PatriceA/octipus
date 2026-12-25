@@ -2,7 +2,7 @@ import Link, { type LinkProps } from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useNavigate } from 'react-router-dom';
 import { inWorkspace, linkWorkspace, withoutWorkspace } from '@/lib/workspace-links';
-import { useLocalWorkspaceId } from '@/lib/workspace-context';
+import { useLocalWorkspaceId, useWorkspaceId } from '@/lib/workspace-context';
 import { useDesktopPanes } from './panes';
 
 type Props = LinkProps & {
@@ -19,8 +19,11 @@ export function WorkspaceLink({ href, workspaceId, onClick, open, ...props }: Pr
   const router = useRouter();
   // The address bar's, also from inside a desk pane: another workspace has another desk.
   const navigate = useNavigate();
-  const selected = useLocalWorkspaceId() ?? undefined;
-  const target = workspaceId === undefined ? linkWorkspace(href) ?? selected : workspaceId;
+  // With a space on another install selected, the pages of this server are in
+  // the default workspace, which is not the selected one.
+  const selected = useWorkspaceId() ?? undefined;
+  const local = useLocalWorkspaceId() ?? undefined;
+  const target = workspaceId === undefined ? linkWorkspace(href) ?? local : workspaceId;
   const full = target === undefined ? href : inWorkspace(href, target);
   return <Link {...props} href={full} onClick={event => {
     onClick?.(event);
