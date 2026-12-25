@@ -192,6 +192,95 @@ test('sending again after a lost connection asks for the same turn', async ({ au
   expect(new Set([keys[0], keys[4], keys[5]]).size).toBe(3);
 });
 
+/** The floating dialog has the same conversation as the project home. */
+const leave = async (page: Page) => {
+  await page.keyboard.press('Control+k');
+  await page.getByRole('searchbox', { name: 'Search destinations' }).fill('notifications');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL('/notifications');
+};
+const comeBack = (page: Page) => page.getByRole('link', { name: 'Project home' }).click();
+
+test('a message whose connection is lost after leaving the page does not run twice', async ({ authenticatedPage: page }) => {
+  await open(page);
+  const store = await conversation(page);
+  const keys: string[] = [];
+  let { gate, release } = held();
+  await page.route('**/api/chat', async route => {
+    keys.push(route.request().headers()['idempotency-key']);
+    await gate;
+    return route.abort('connectionreset');
+  });
+  const lost = () => page.waitForEvent('requestfailed', request => request.url().endsWith('/api/chat'));
+  const send = async (text: string) => {
+    ({ gate, release } = held());
+    const sent = keys.length;
+    await box(page).fill(text);
+    await sendButton(page).click();
+    await expect.poll(() => keys.length).toBe(sent + 1);
+  };
+
+  // Not answered: the text is back, and goes out with the same key.
+  await send('Pay the invoice');
+  await leave(page);
+  let failed = lost(); release(); await failed;
+  await comeBack(page);
+  await expect(box(page)).toHaveValue('Pay the invoice');
+  await expect(page.getByRole('alert')).toContainText('does not run it twice');
+  // With more in the box it is another message, so nothing is promised.
+  await box(page).fill('Pay the invoice today');
+  await expect(page.getByRole('alert')).toHaveText('The connection was lost. Companion may be working on it already.');
+  await send('Pay the invoice');
+  expect(keys[1]).toBe(keys[0]);
+
+  // Answered meanwhile: neither the text nor the promise is still there.
+  await leave(page);
+  store('user', 'Pay the invoice'); store('assistant', 'It is paid.');
+  failed = lost(); release(); await failed;
+  await comeBack(page);
+  await expect(log(page)).toContainText('It is paid.');
+  await expect(box(page)).toHaveValue('');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+
+  // Still under way when the user is back.
+  await send('Order more panels');
+  await leave(page);
+  await comeBack(page);
+  await expect(log(page)).toContainText('Order more panels');
+  await expect(page.getByRole('button', { name: 'Waiting for reply…' })).toBeDisabled();
+  release();
+  await expect(box(page)).toHaveValue('Order more panels');
+});
+
+test('an old message with the same words does not count as the answer to a lost one', async ({ authenticatedPage: page }) => {
+  await open(page);
+  // The conversation is not loaded yet when the message goes out.
+  const { gate, release } = held();
+  await page.route('**/api/sessions/controller/messages?*', async route => { await gate; return json(route, 200, { messages }); });
+  await page.route('**/api/chat', route => route.abort('connectionreset'));
+  await page.reload();
+  await box(page).fill('Prepare the release');
+  await sendButton(page).click();
+  await expect(page.getByRole('alert')).toContainText('The connection was lost');
+  release();
+  await expect(log(page)).toContainText('I started two sessions.');
+  await expect(box(page)).toHaveValue('Prepare the release');
+});
+
+test('an idea for later is no unsent message to Companion', async ({ authenticatedPage: page }) => {
+  await open(page, { settings: { ...on, enabled: false, dailyTokenBudget: 750_000, settingsId: null } });
+  const idea = page.getByRole('textbox', { name: 'Idea for later' });
+  await idea.fill('Paint the fence');
+  await leave(page);
+  await page.getByRole('button', { name: 'Open Octipus companion' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Octipus companion' });
+  await expect(dialog.getByRole('textbox', { name: 'Message Companion' })).toHaveValue('');
+  await dialog.getByRole('textbox', { name: 'Message Companion' }).fill('How is the roof?');
+  await page.getByRole('button', { name: 'Close companion' }).click();
+  await comeBack(page);
+  await expect(idea).toHaveValue('Paint the fence');
+});
+
 test('a turn that still runs is waited for, not reported as an error', async ({ authenticatedPage: page }) => {
   await page.clock.install();
   await open(page);
@@ -251,7 +340,7 @@ test('a message under way stays with the workspace it was sent in', async ({ aut
   await box(page).fill('Only for the solar map');
   await sendButton(page).click();
   await expect.poll(() => sent.length).toBe(1);
-  await page.route('**/api/companion/settings', route => json(route, 200, { ...on, supervisorSessionId: 'other' }));
+  await page.route('**/api/companion/settings', route => json(route, 200, { ...on, supervisorSessionId: route.request().headers()['x-octipus-workspace'] === 'ws-solar' ? 'controller' : 'other' }));
   await page.route('**/api/sessions/other/messages?*', route => json(route, 200, { messages: [] }));
   await page.getByRole('button', { name: /Switch workspace/ }).click();
   await page.getByText('Garden', { exact: true }).click();
@@ -344,13 +433,14 @@ test('with Companion off one card sets it up and the threads still work', async 
   await expect(card).toBeVisible();
   await expect(page.getByRole('link', { name: 'Roof model' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Send to Companion' })).toHaveCount(0);
-  await expect(page.getByRole('textbox', { name: 'Idea for later' })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Idea for later' }).fill('Paint the fence');
   await expect(card.getByRole('button', { name: 'Coordinate' })).toBeDisabled();
   await expect(card.getByRole('option')).toHaveText(['Choose an API or local model', 'Steady']);
   await expect(card).toContainText('also checks in the background, within its limit of 750,000 tokens a day');
   await card.getByLabel('Companion model').selectOption('Steady');
   await card.getByRole('button', { name: 'Coordinate' }).click();
-  await expect(page.getByRole('textbox', { name: 'Message Companion' })).toBeVisible();
+  // What was in the box is still there, under its new name.
+  await expect(box(page)).toHaveValue('Paint the fence');
   await expect(card).toHaveCount(0);
   expect(write).toMatchObject({ expectedRevision: 0, settings: { enabled: true, modelName: 'Steady', autonomy: 'coordinate' } });
   expect((write as { settings: object }).settings).not.toHaveProperty('revision');
