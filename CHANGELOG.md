@@ -227,6 +227,12 @@ labels reflect blast radius, not contract guarantees.
   file with `octi policy check`. See
   [Managed policy file](docs/POLICY.md).
 
+- **Agent packages.** Share a persona, roles, skills, the connectors they need,
+  repeating tasks and sample tasks as one file, under Skills → Packages. You
+  review all of it before installing; schedules arrive switched off, connectors
+  are never added for you, and no memory or keys are included. See
+  [Agent packages](docs/AGENT-PACKAGES.md).
+
 - **What a turn changed, with Undo.** When a turn saves or changes a memory, a
   standing instruction, the persona or a skill, the conversation now says so in
   one line, with View and Undo. Undo leaves alone anything that has changed

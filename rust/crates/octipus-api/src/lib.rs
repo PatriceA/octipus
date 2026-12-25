@@ -1963,6 +1963,7 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     .chain(routes::channels::mount())
     .chain(routes::documents::mount())
     .chain(routes::scan_folders::mount())
+    .chain(routes::agent_packages::mount())
     .chain(routes::media::mount())
     .chain(routes::mail::mount())
     .chain(routes::email::mount())
