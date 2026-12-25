@@ -4,6 +4,7 @@ pub(crate) mod admin_lifecycle;
 pub(crate) mod admin_orgs;
 pub(crate) mod admin_rest;
 pub(crate) mod admin_users;
+pub(crate) mod agent_packages;
 pub(crate) mod agents;
 pub(crate) mod agents_views;
 pub(crate) mod artifact_client;

@@ -944,6 +944,21 @@ pub(crate) async fn create(
         return Ok(admin_required());
     };
     let db = state.db()?;
+    let new = match prepare(db, &b).await? {
+        Ok(new) => new,
+        Err(refused) => return Ok(refused),
+    };
+    let created = insert(db, &new).await?;
+    tracing::info!(role = %new.role, by = %user.id, "Role created");
+    Ok(Reply::ok(
+        json!({ "role": created, "lane": canonical_topic(&new.default_topic) }),
+    ))
+}
+
+/// The checks of `POST /api/roles` on a body [`check_body`] passed: the row to
+/// write, or the reply that refuses it.
+#[allow(clippy::too_many_lines)] // the checks in Node's order
+async fn check_new(db: &PgPool, b: &Map<String, Value>) -> Result<Result<Row, Reply>, Failure> {
     let name = js_trim(b.get("role").and_then(Value::as_str).unwrap_or("")).to_lowercase();
     let entries = registry(db).await?;
     if let Some(e) = entries.iter().find(|e| e.role == name && e.loaded()) {
@@ -952,24 +967,24 @@ pub(crate) async fn create(
         } else {
             "an operator (Topics page)"
         };
-        return Ok(status(
+        return Ok(Err(status(
             StatusCode::CONFLICT,
             &format!("Role already exists: {name} (registered by {by})"),
-        ));
+        )));
     }
     if row(db, &name).await?.is_some() {
-        return Ok(status(
+        return Ok(Err(status(
             StatusCode::CONFLICT,
             &format!("A stored role already has the id {name}; edit or delete it"),
-        ));
+        )));
     }
     if role_id_ok(&name)
         && let Some(reserved) = new_id_problem(&name)
     {
-        return Ok(Reply::status(
+        return Ok(Err(Reply::status(
             StatusCode::BAD_REQUEST,
             json!({ "error": reserved, "problems": [reserved] }),
-        ));
+        )));
     }
     let tool_ids = trimmed_list(b.get("toolIds"));
     let prompt = js_trim(
@@ -979,17 +994,17 @@ pub(crate) async fn create(
     )
     .to_owned();
     if prompt.is_empty() || tool_ids.is_empty() {
-        return Ok(status(
+        return Ok(Err(status(
             StatusCode::BAD_REQUEST,
             "systemPromptTemplate and at least one toolId are required",
-        ));
+        )));
     }
     let unknown = unknown_tool_ids(&tool_ids);
     if !unknown.is_empty() {
-        return Ok(status(
+        return Ok(Err(status(
             StatusCode::BAD_REQUEST,
             &format!("unknown toolIds: {}", unknown.join(", ")),
-        ));
+        )));
     }
     let text = |k: &str| {
         b.get(k)
@@ -1026,9 +1041,26 @@ pub(crate) async fn create(
     };
     let refused = register_problems(&definition_of(&new));
     if !refused.0.is_empty() {
-        return Ok(refusal(refused));
+        return Ok(Err(refusal(refused)));
     }
-    let created: String = sqlx::query_scalar(
+    Ok(Ok(new))
+}
+
+/// A role to create from a body as `POST /api/roles` takes it.
+pub(crate) async fn prepare(
+    db: &PgPool,
+    b: &Map<String, Value>,
+) -> Result<Result<Row, Reply>, Failure> {
+    check_body(b, &["role", "toolIds", "systemPromptTemplate"])?;
+    check_new(db, b).await
+}
+
+/// Writes a [`prepare`]d role; its id.
+pub(crate) async fn insert<'e>(
+    exec: impl sqlx::PgExecutor<'e>,
+    new: &Row,
+) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar(
         "INSERT INTO roles (role, tool_ids, core_tool_ids, critical_rules, read_only, description,
            display_name, spawns, spawned_by, limits, default_topic, system_prompt_template,
            is_system, customized)
@@ -1048,12 +1080,8 @@ pub(crate) async fn create(
     .bind(bind_json(new.limits.as_ref()))
     .bind(&new.default_topic)
     .bind(&new.system_prompt_template)
-    .fetch_one(db)
-    .await?;
-    tracing::info!(role = %name, by = %user.id, "Role created");
-    Ok(Reply::ok(
-        json!({ "role": created, "lane": canonical_topic(&default_topic) }),
-    ))
+    .fetch_one(exec)
+    .await
 }
 
 /// `PATCH /api/roles/{role}`.

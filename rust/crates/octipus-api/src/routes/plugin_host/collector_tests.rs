@@ -219,12 +219,12 @@ async fn collector_runs_collect_git_and_paginated_connection_evidence() {
     std::fs::write(repo.join("d.txt"), "d\n").unwrap();
     git(&repo, &["add", "."]);
     // A signed commit: showing its signature starts the repository's program.
-    // It reads its input to the end: git takes a program that is gone before
-    // the commit is written to it for one that failed.
     let (signer, marker) = (dir.join("signer"), dir.join("ran"));
     std::fs::write(
         &signer,
         format!(
+            // It reads the payload first, as gpg does: git fails the commit
+            // when the signer has exited before the payload is written.
             "#!/bin/sh\necho \"$@\" >>'{}'\ncat >/dev/null\necho SIGNATURE\necho '[GNUPG:] SIG_CREATED ' >&2\n",
             marker.display()
         ),
