@@ -104,6 +104,11 @@ function withoutKey<T>(map: Record<string, T>, key: string): Record<string, T> {
   return next;
 }
 
+/** A turn a program sent (an eval run, an MCP call) is over: no longer working, and nothing to tell anybody. */
+function endedByProgram(state: PresenceState, sessionId: string | undefined, now: number): PresenceState {
+  return { ...state, working: sessionId ? withoutKey(state.working, sessionId) : state.working, activeAt: now };
+}
+
 /** Apply one gateway event. */
 export function reducePresence(state: PresenceState, event: PresenceEvent, now: number): { state: PresenceState; moment: PresenceMoment | null } {
   const payload = record(event.payload);
@@ -118,6 +123,9 @@ export function reducePresence(state: PresenceState, event: PresenceEvent, now: 
 
   switch (event.type) {
     case 'chat.response': {
+      // A command's own answer (`/status`): the session's turn, if any, runs on.
+      if (payload.control === true) return { state, moment: null };
+      if (payload.oneShot === true) return { state: endedByProgram(state, sessionId, now), moment: null };
       const response = record(payload.response);
       const text = firstString(response.response, response.content, response.text, payload.content);
       return {
@@ -126,6 +134,7 @@ export function reducePresence(state: PresenceState, event: PresenceEvent, now: 
       };
     }
     case 'chat.error':
+      if (payload.oneShot === true) return { state: endedByProgram(state, sessionId, now), moment: null };
       return {
         state: { ...state, working: sessionId ? withoutKey(state.working, sessionId) : state.working, last: { kind: 'failed', at: now }, activeAt: now },
         moment: { kind: 'failed', eventId: event.id, sessionId, detail: presenceDetail(firstString(payload.error)) || 'The turn stopped with an error.', ...turn },

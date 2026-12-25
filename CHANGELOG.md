@@ -472,6 +472,15 @@ labels reflect blast radius, not contract guarantees.
   clients let the turn go on. `/help` is also answered at once; it waited for the
   turn to end.
 
+- The same answer twice in a row ("Done.", "Done.") is shown twice, also when the
+  question was sent from another device. The event names the stored message
+  (`messageId`), so nothing has to be guessed from text and time.
+
+- You are notified of an answer you did not see: one for a project conversation
+  that is hidden behind the project home on a narrow screen, and one for a
+  quick-ask panel that was hidden before the answer came. An answer that Companion
+  shows after you left and came back is not notified as well.
+
 - A turn sent by an evaluation or an MCP client no longer notifies you when it
   ends. Its end is marked `oneShot: true`.
 

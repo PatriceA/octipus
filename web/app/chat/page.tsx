@@ -295,6 +295,7 @@ export default function ChatPage() {
     setActiveSessionId(id);
     setToolSelection(null);
     setIsLoading(false);
+    unansweredSendRef.current = null;
     setStatusMessage(null);
     if (write) writeSession(id);
     else if (!isSidePane) localStorage.setItem(STORAGE_KEY_ACTIVE, id);
@@ -347,6 +348,10 @@ export default function ChatPage() {
   const creatingSession = useRef(false);
   /** isLoading before the last send: a steered message joins a run, it doesn't start one. */
   const loadingBeforeSendRef = useRef(false);
+  /** This tab's last send, until its turn is known to run or a command answered it. */
+  const unansweredSendRef = useRef<string | null>(null);
+  /** Whether the session was at work before it, also with a turn another tab sent. */
+  const busyBeforeSendRef = useRef(false);
   /**
    * The session of this tab's last `chat.send` until its `chat.delivery`
    * shows the server took it. A send refused before its turn starts gets an
@@ -761,6 +766,7 @@ export default function ChatPage() {
       liveInlineUiRef.current.clear();
       ownSessionsRef.current.clear();
       pendingSendRef.current = null;
+      unansweredSendRef.current = null;
       pendingActionRef.current = null;
     } else if (activeSessionId && !isSidePane) {
       localStorage.setItem(STORAGE_KEY_ACTIVE, activeSessionId);
@@ -841,7 +847,14 @@ export default function ChatPage() {
       // session live): reload the transcript.
       if (message.sessionId === activeSessionId) void loadSessionMessages(message.sessionId);
     } else if (message.type === 'chat.delivery') {
-      if (message.sessionId === activeSessionId) changeActivity(message.sessionId, previous => deliveryActivity(previous, message));
+      if (message.sessionId === activeSessionId) {
+        changeActivity(message.sessionId, previous => deliveryActivity(previous, message));
+        if (!message.control && message.outcome !== 'refused' && !(message.outcome === 'steered' && message.reason)) {
+          // A turn runs now, or one took the message: a command sent since goes next to it.
+          if (message.turnId === unansweredSendRef.current) unansweredSendRef.current = null;
+          else if (unansweredSendRef.current) loadingBeforeSendRef.current = true;
+        }
+      }
       if (message.outcome === 'steered' && message.reason) {
         const text = message.reason;
         if (message.sessionId === activeSessionId) setIsLoading(false);
@@ -903,6 +916,7 @@ export default function ChatPage() {
     if (message.sessionId !== sid || message.turnId !== turnId) return;
     const text = message.message;
     pendingSendRef.current = null;
+    unansweredSendRef.current = null;
     changeActivity(sid, () => ({ status: message.code === 'CHAT_CANCELLED' ? 'stopped' : 'failed', detail: text }));
     if (pendingActionRef.current?.sid === sid) {
       pendingActionRef.current.refused(text);
@@ -923,12 +937,30 @@ export default function ChatPage() {
     }));
   };
 
+  /** The turn that ran is over: nothing for a command sent meanwhile to go back to. */
+  const turnOver = () => {
+    loadingBeforeSendRef.current = false;
+    busyBeforeSendRef.current = false;
+    setIsLoading(false);
+    setStatusMessage(null);
+  };
+
+  /** This tab's command is answered: back to what the session did before it. */
+  const commandAnswered = (sid: string, result: Parameters<typeof responseActivity>[0]) => {
+    unansweredSendRef.current = null;
+    if (sid !== activeSessionIdRef.current || loadingBeforeSendRef.current) return;
+    setIsLoading(false);
+    setStatusMessage(null);
+    if (!busyBeforeSendRef.current) changeActivity(sid, () => responseActivity(result));
+  };
+
   /**
-   * Put a turn's answer in its session, once: the gateway event and, for a
-   * turn this tab sent over REST, the response bring the same one, in either
-   * order (`turnId`).
+   * Put a turn's answer in its session, once: the gateway event, for a turn
+   * this tab sent over REST the response, and the stored row a reload reads
+   * bring the same one, in any order. `messageId` names the row. The answer to
+   * a command (`control`) leaves the agents of the turn that runs alone.
    */
-  const addReply = (sid: string, data: { response?: string; agentId?: string; classification?: { type?: string }; metadata?: Record<string, any>; content?: unknown; media?: unknown }, turnId: string | undefined, event?: { id: string; timestamp: number }) => {
+  const addReply = (sid: string, data: { response?: string; messageId?: string; control?: boolean; agentId?: string; classification?: { type?: string }; metadata?: Record<string, any>; content?: unknown; media?: unknown }, turnId: string | undefined, event?: { id: string; timestamp: number }) => {
     const meta: MessageMetadata | undefined = data.metadata ? {
       model: data.metadata.model,
       tokens: data.metadata.tokens,
@@ -969,7 +1001,7 @@ export default function ChatPage() {
       const now = Date.now();
       const next = new Map(prev.trackedAgents);
       Array.from(next.entries()).forEach(([id, agent]) => {
-        if (agent.status === 'running') {
+        if (agent.status === 'running' && !data.control) {
           const elapsed = now - agent.startTime;
           next.set(id, {
             ...agent,
@@ -983,12 +1015,14 @@ export default function ChatPage() {
       const content = data.response ?? '';
       const repliedAt = event?.timestamp ?? Date.now();
       const askedAt = latestUserMessageTime(prev.messages);
-      // Already shown: the same event (a replay), or its persisted row from
-      // the reload a reconnect does — a stored reply to the latest question,
-      // with this text, from about this time.
+      // Already shown: the same event (a replay), the same turn, or its
+      // persisted row from the reload a reconnect does. Without the row's id
+      // (it could not be stored, or an older server) that is a stored reply to
+      // the latest question, with this text, from about this time.
       const shown = prev.messages.some((m) => {
         if (event && m.id === `gw-${event.id}`) return true;
         if (turnId && m.role === 'assistant' && m.turnId === turnId) return true;
+        if (data.messageId) return m.id === data.messageId || m.messageId === data.messageId;
         if (m.role !== 'assistant' || m.content !== content || /^(\d+|gw-.+)$/.test(m.id)) return false;
         const at = new Date(m.timestamp).getTime();
         return at >= askedAt && Math.abs(at - repliedAt) < 60_000;
@@ -1008,6 +1042,7 @@ export default function ChatPage() {
           ...withMedia(mediaFromResult(data.media)),
           arrivedLiveAt: now,
           ...(turnId ? { turnId } : {}),
+          ...(data.messageId ? { messageId: data.messageId } : {}),
         }],
       };
     });
@@ -1019,15 +1054,16 @@ export default function ChatPage() {
    * of the same event, or the persisted copy REST brings back, is not shown
    * twice.
    */
-  const handleChatResponse = (data: { response?: string; sessionId?: string; agentId?: string; classification?: { type?: string }; metadata?: Record<string, any>; content?: unknown; media?: unknown }, turnId?: string, event?: { id: string; timestamp: number }) => {
+  const handleChatResponse = (data: { response?: string; messageId?: string; control?: boolean; sessionId?: string; agentId?: string; classification?: { type?: string }; metadata?: Record<string, any>; content?: unknown; media?: unknown }, turnId?: string, event?: { id: string; timestamp: number }) => {
     // Interactive answers in a reply that arrives now may start at once (D10).
     if (typeof data.response === 'string') for (const id of inlineUiMarkerIds(data.response)) liveInlineUiRef.current.add(id);
-    if (concernsThisTab(data.sessionId)) {
-      setIsLoading(false);
-      setStatusMessage(null);
-    }
     const streamSid = data.sessionId || activeSessionId;
-    setStreaming((prev) => (prev && prev.sessionId !== streamSid ? prev : null));
+    if (data.control) {
+      if (streamSid && turnId && turnId === unansweredSendRef.current) commandAnswered(streamSid, data);
+    } else {
+      if (concernsThisTab(data.sessionId)) turnOver();
+      setStreaming((prev) => (prev && prev.sessionId !== streamSid ? prev : null));
+    }
     if (streamSid) {
       addReply(streamSid, data, turnId, event);
 
@@ -1154,7 +1190,7 @@ export default function ChatPage() {
     switch (event.type) {
       case 'chat.response': {
         const result = (payload.response ?? {}) as Record<string, any>;
-        handleChatResponse({ ...result, sessionId: eventSessionId ?? result.sessionId }, typeof payload.turnId === 'string' ? payload.turnId : undefined, { id: event.id, timestamp: event.timestamp });
+        handleChatResponse({ ...result, control: payload.control === true, sessionId: eventSessionId ?? result.sessionId }, typeof payload.turnId === 'string' ? payload.turnId : undefined, { id: event.id, timestamp: event.timestamp });
         refreshDistillNudge(eventSessionId ?? result.sessionId);
         void queryClient.invalidateQueries({ queryKey: selfChangesKey(sid) });
         if (payload.monitorWake === true && sid) void loadSessionMessages(sid, true);
@@ -1170,10 +1206,7 @@ export default function ChatPage() {
         break;
 
       case 'chat.error':
-        if (concernsThisTab(eventSessionId)) {
-          setIsLoading(false);
-          setStatusMessage(null);
-        }
+        if (concernsThisTab(eventSessionId)) turnOver();
         setStreaming((prev) => (prev && prev.sessionId !== sid ? prev : null));
         // The voice hook unsticks itself from 'thinking' on isLoading's falling edge.
         if (sid) {
@@ -1855,7 +1888,12 @@ export default function ChatPage() {
       return;
     }
 
-    loadingBeforeSendRef.current = isLoading;
+    // Still waiting for the last send's answer: what ran before that one counts.
+    if (!unansweredSendRef.current) {
+      loadingBeforeSendRef.current = isLoading;
+      busyBeforeSendRef.current = ['working', 'queued'].includes(activityBySession[sid]?.status ?? '');
+    }
+    unansweredSendRef.current = turnId;
     changeActivity(sid, previous => previous?.status === 'queued' ? previous : { ...previous, status: 'working', detail: undefined });
     setIsLoading(true);
 
@@ -1912,6 +1950,8 @@ export default function ChatPage() {
     try {
       const result = await api.post<{
         response: string;
+        messageId?: string;
+        control?: boolean;
         outcome?: string;
         notStarted?: boolean;
         sessionId: string;
@@ -1926,11 +1966,15 @@ export default function ChatPage() {
       const responseSid = result.sessionId || sid;
       if (responseSid) {
         clearPendingDraft(responseSid);
-        changeActivity(responseSid, () => responseActivity(result));
+        if (!result.control) changeActivity(responseSid, () => responseActivity(result));
       }
       if (responseSid) {
         // The gateway may be back since, and have brought it already.
         addReply(responseSid, result, turnId);
+      }
+      if (result.control) {
+        if (responseSid && turnId === unansweredSendRef.current) commandAnswered(responseSid, result);
+        return;
       }
     } catch (error) {
       // The REST `/chat` request often races a reconnecting gateway. If it
@@ -1977,8 +2021,8 @@ export default function ChatPage() {
     }
 
     if (sameDestination()) {
-      setIsLoading(false);
-      setStatusMessage(null);
+      unansweredSendRef.current = null;
+      turnOver();
     }
   };
 

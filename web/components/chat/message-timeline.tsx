@@ -75,6 +75,8 @@ export interface ChatMessageData {
   arrivedLiveAt?: number;
   /** The turn it answers, in the tab that saw it end: the gateway and REST may both bring the answer. */
   turnId?: string;
+  /** The stored row of an answer that arrived live. */
+  messageId?: string;
   activityOnly?: boolean;
   monitorWake?: boolean;
   /**

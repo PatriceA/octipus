@@ -22,12 +22,13 @@ const messages = [
 ];
 
 async function open(page: Page, { settings = on as object, threads = threadList(all) } = {}) {
-  await stubGateway(page);
+  const gateway = await stubGateway(page);
   await openProject(page);
   await page.route('**/api/companion/settings', route => json(route, 200, settings));
   await page.route('**/api/companion/threads?*', route => json(route, 200, threads));
   await page.route('**/api/sessions/controller/messages?*', route => json(route, 200, { messages }));
   await page.goto('/');
+  return gateway;
 }
 const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
@@ -250,6 +251,64 @@ test('a message whose connection is lost after leaving the page does not run twi
   await expect(page.getByRole('button', { name: 'Waiting for reply…' })).toBeDisabled();
   release();
   await expect(box(page)).toHaveValue('Order more panels');
+});
+
+/** Sends a message whose turn runs on, and says who answers for it: this page, or a notification. */
+async function underWay(page: Page) {
+  await page.addInitScript(() => {
+    const shown: string[] = [];
+    class Recording { static permission = 'granted'; constructor(_title: string, options: NotificationOptions) { shown.push(options.body ?? ''); } close() {} }
+    Object.defineProperty(window, 'Notification', { value: Recording, configurable: true });
+    Object.assign(window, { __shown: shown });
+    localStorage.setItem('octipus.companion.prefs', JSON.stringify({ notify: true }));
+  });
+  const gateway = await open(page);
+  await expect.poll(() => gateway.subscribed()).toBe(1);
+  await page.bringToFront();
+  const { gate, release } = held();
+  let turnId = '';
+  await page.route('**/api/chat', async route => {
+    turnId = route.request().postDataJSON().turnId;
+    await gate;
+    return json(route, 200, { response: 'The roof is fine.' });
+  });
+  await box(page).fill('Survey the roof');
+  await sendButton(page).click();
+  await expect.poll(() => turnId).not.toBe('');
+  return {
+    release, gateway,
+    claimed: async () => (await page.evaluate(() => localStorage.getItem('octipus.companion.notified') ?? '')).includes(turnId),
+    answer: () => gateway.event('chat.response', { response: { response: 'The roof is fine.' }, turnId }, 'controller'),
+    shown: () => page.evaluate(() => (window as unknown as { __shown: string[] }).__shown),
+  };
+}
+
+test('coming back to a message under way shows its answer without a notification as well', async ({ authenticatedPage: page }) => {
+  const turn = await underWay(page);
+  await expect.poll(turn.claimed).toBe(true);
+  await leave(page);
+  await expect.poll(turn.claimed).toBe(false);
+  await comeBack(page);
+  await expect(page.getByRole('button', { name: 'Waiting for reply…' })).toBeDisabled();
+  await expect.poll(turn.claimed).toBe(true);
+  turn.answer();
+  // Events arrive in order: only the next one is notified.
+  turn.gateway.event('chat.error', { error: 'Provider timed out' }, 'elsewhere');
+  await expect.poll(turn.shown).toEqual(['Provider timed out']);
+  turn.release();
+});
+
+test('on a phone, the conversation behind the other tab leaves its answer to the notification', async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  const turn = await underWay(page);
+  await expect.poll(turn.claimed).toBe(true);
+  await page.getByRole('tab', { name: /Threads/ }).click();
+  await expect.poll(turn.claimed).toBe(false);
+  turn.answer();
+  await expect.poll(turn.shown).toEqual(['The roof is fine.']);
+  await page.getByRole('tab', { name: 'Companion' }).click();
+  await expect.poll(turn.claimed).toBe(true);
+  turn.release();
 });
 
 test('an old message with the same words does not count as the answer to a lost one', async ({ authenticatedPage: page }) => {

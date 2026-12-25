@@ -136,6 +136,26 @@ test('an answer the open Companion conversation shows is not notified as well', 
   await expect.poll(async () => (await notifications.shown()).map(shown => shown.body)).toEqual(['Provider timed out', 'And the map.']);
 });
 
+test("a program's turn ends the work without a notification", async ({ authenticatedPage: page }) => {
+  const gateway = await stubGateway(page);
+  const notifications = await stubNotifications(page, { away: true });
+  await enableNotifications(page);
+  await page.route('**/api/persona', route => json(route, 200, persona));
+  await page.goto('/settings');
+  await expect.poll(() => gateway.subscribed()).toBe(1);
+  gateway.event('rootAgent.status', { message: 'Case 7' }, 'sess-7');
+  const icon = page.locator('link[rel="icon"][data-companion]');
+  await expect(icon).toHaveAttribute('data-companion', 'working');
+  // An eval run, an MCP call, and a command's answer.
+  gateway.event('chat.response', { oneShot: true, response: { response: 'Case 7 passed.' } }, 'sess-7');
+  await expect(icon).toHaveCount(0);
+  gateway.event('chat.error', { oneShot: true, error: 'Case 8 failed' }, 'sess-8');
+  gateway.event('chat.response', { control: true, response: { response: 'Status: idle.' } }, 'sess-9');
+  // Events arrive in order: only this one is notified.
+  gateway.event('chat.error', { error: 'Provider timed out' }, 'sess-3');
+  await expect.poll(notifications.shown).toEqual([expect.objectContaining({ body: 'Provider timed out' })]);
+});
+
 test('presence settings ask for permission, send a test, and remember choices', async ({ authenticatedPage: page }) => {
   await stubGateway(page);
   const notifications = await stubNotifications(page, { initial: 'default' });

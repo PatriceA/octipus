@@ -867,6 +867,8 @@ export interface ChatDeliveryMessage {
   reason?: string;
   /** The send's `turnId`, when it carried one. */
   turnId?: string;
+  /** The message is a command (`/status`): answered at once, next to a turn that runs. */
+  control?: boolean;
 }
 
 /** Answer to a `room.post`: stored (and queued when addressed). */

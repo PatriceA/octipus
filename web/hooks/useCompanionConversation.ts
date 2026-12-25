@@ -40,8 +40,10 @@ function stored(messages: CompanionMessage[], { message, after }: Pick<Outgoing,
  * the page is left, together with the message on its way, and the setters stay
  * with the workspace they came from.
  */
-export function useCompanionConversation({ workspaceId, sessionId, active, limit }: {
+export function useCompanionConversation({ workspaceId, sessionId, active, shown = active, limit }: {
   workspaceId: string; sessionId: string | null | undefined; active: boolean; limit: number;
+  /** Whether the user can see it; one that is not on screen leaves the answer to the notification. */
+  shown?: boolean;
 }) {
   const session = sessionId ?? null;
   const [text, setText] = useSessionValue('companion-message', null, '');
@@ -49,9 +51,11 @@ export function useCompanionConversation({ workspaceId, sessionId, active, limit
   const [error, setError] = useSessionValue('companion-error', session, '');
   // Messages whose end is not known: sending one again takes the same key.
   const [unsettled, setUnsettled] = useSessionValue('companion-unsettled', session, NOTHING);
-  // The turn whose answer this conversation shows, while it is open and in front.
-  const [turnId, setTurnId] = useState<string | null>(null);
-  useAnswerShownHere(active ? turnId : null, { focused: true });
+  // The turn whose answer this conversation shows, while it is open and in
+  // front. The message on its way outlives the page, so coming back to it
+  // takes the turn up again, and `last` holds on once it is answered.
+  const [last, setLast] = useState<string | null>(null);
+  useAnswerShownHere(shown ? outgoing?.key ?? last : null, { focused: true });
   const cache = useQueryClient();
   const conversation = useQuery({
     queryKey: ['companion-messages', workspaceId, sessionId, limit],
@@ -99,7 +103,7 @@ export function useCompanionConversation({ workspaceId, sessionId, active, limit
     const settle = () => setUnsettled(({ [message]: _done, ...rest }) => rest);
     setUnsettled(current => ({ ...current, [message]: mine }));
     setOutgoing(mine);
-    setTurnId(mine.key);
+    setLast(mine.key);
     setText('');
     setError('');
     const giveBack = (reason: string) => {

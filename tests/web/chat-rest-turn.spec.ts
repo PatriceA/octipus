@@ -71,3 +71,76 @@ for (const first of ['event', 'response'] as const) test(`a turn sent over REST 
     await expect(working(tab)).toHaveCount(0);
   }
 });
+
+const reply = (response: string, messageId: string) => ({ response, messageId, sessionId: 'sess-1', agentId: 'root', outcome: 'success' });
+const done = (page: Page) => page.locator('[data-role="assistant"]').getByText('Done.', { exact: true });
+
+test('the same answer to a second question from another device is shown too, and each only once', async ({ authenticatedPage: page }) => {
+  const gateway = await stubGateway(page.context());
+  const rows: Array<Record<string, unknown>> = [];
+  await page.route('**/api/sessions/sess-1/messages?*', route => json(route, 200, { messages: rows }));
+  await page.goto('/chat');
+  await selectChatSession(page, 'sess-1');
+  await expect.poll(() => gateway.subscribed()).toBe(1);
+
+  // The phone asks; this tab hears only the answers, and reads the rows.
+  const store = (id: string) => rows.push({ id, role: 'assistant', content: 'Done.', createdAt: new Date().toISOString() });
+  const answered = (id: string) => gateway.event('chat.response', { response: reply('Done.', id), turnId: `phone-${id}` }, 'sess-1');
+  store('row-1');
+  gateway.send({ type: 'replay', sessionId: 'sess-1', gap: true, events: [] });
+  await expect(done(page)).toHaveCount(1);
+  answered('row-1');
+  answered('row-2');
+  await expect(done(page)).toHaveCount(2);
+  store('row-2');
+  rows.push({ id: 'row-3', role: 'assistant', content: 'And a later one.', createdAt: new Date().toISOString() });
+  gateway.send({ type: 'replay', sessionId: 'sess-1', gap: true, events: [] });
+  await expect(page.getByText('And a later one.', { exact: true })).toHaveCount(1);
+  await expect(done(page)).toHaveCount(2);
+});
+
+test('a command during a turn answers without ending the turn in any tab', async ({ authenticatedPage: page }) => {
+  const gateway = await stubGateway(page.context());
+  const other = await page.context().newPage();
+  await stubTab(other);
+  for (const tab of [page, other]) {
+    await tab.route('**/api/chat/commands', route => json(route, 200, { commands: [] }));
+    await tab.goto('/chat');
+    await selectChatSession(tab, 'sess-1');
+  }
+  await expect.poll(() => gateway.subscribed()).toBe(2);
+  const send = async (tab: Page, text: string, control: boolean) => {
+    const sent = gateway.sent.length;
+    const input = tab.getByPlaceholder(/send a message/i).first();
+    await input.fill(text);
+    await input.press('Enter');
+    const frame = () => gateway.sent.slice(sent).find(message => message.type === 'chat.send');
+    await expect.poll(frame).toMatchObject({ content: text });
+    const { turnId } = frame()!;
+    gateway.sockets[tab === page ? 0 : 1].send(JSON.stringify({ type: 'chat.delivery', sessionId: 'sess-1', mode: 'auto', outcome: 'queued', ahead: 0, turnId, ...(control ? { control } : {}) }));
+    return turnId as string;
+  };
+  const command = async (tab: Page, text: string, answer: string) => {
+    const turnId = await send(tab, text, true);
+    gateway.event('chat.response', { control: true, response: reply(answer, `row-${turnId}`), turnId }, 'sess-1');
+    for (const shown of [page, other]) await expect(shown.getByText(answer, { exact: true })).toHaveCount(1);
+  };
+  const turnId = await send(page, 'Run the tests', false);
+  gateway.event('rootAgent.status', { message: 'Running the tests' }, 'sess-1');
+  gateway.event('chat.delta', { agentId: 'root', iteration: 0, delta: 'So far three of' }, 'sess-1');
+  await expect(page.getByText('So far three of')).toBeVisible();
+  for (const tab of [other, page]) {
+    await command(tab, '/status', tab === page ? 'Status: three agents.' : 'Status: two agents.');
+    // The text of the turn stands on the page that sent it, and both still work.
+    await expect(page.getByText('So far three of')).toBeVisible();
+    for (const shown of [page, other]) await expect(working(shown)).toBeVisible();
+  }
+  // The turn's own end still counts, and a command after it leaves nothing working.
+  gateway.event('chat.response', { response: reply('The tests pass.', 'row-end'), turnId }, 'sess-1');
+  for (const tab of [page, other]) {
+    await expect(answers(tab)).toHaveCount(1);
+    await expect(working(tab)).toHaveCount(0);
+  }
+  await command(page, '/help', 'Commands: many.');
+  await expect(working(page)).toHaveCount(0);
+});

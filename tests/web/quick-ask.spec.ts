@@ -95,6 +95,35 @@ test('an answer the panel shows is not notified by the main window as well', asy
   await expect.poll(() => main.evaluate(() => (window as unknown as { __shown: string[] }).__shown)).toEqual(['Another chat is done.']);
 });
 
+test('a panel hidden while it waits leaves the answer to the main window, in a webview that keeps quiet about it', async ({ authenticatedPage: page }) => {
+  await stubGateway(page);
+  await desktop(page, false);
+  await server(page, true);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let turnId = '';
+  await page.route('**/api/chat', async route => {
+    turnId = route.request().postDataJSON().turnId;
+    await gate;
+    return json(route, 200, { response: 'Done.' });
+  });
+  await page.goto('/quick-ask');
+  await page.getByRole('textbox', { name: 'Ask your companion' }).fill('write the notes');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => turnId).not.toBe('');
+  const claimed = async () => (await page.evaluate(() => localStorage.getItem('octipus.companion.notified') ?? '')).includes(turnId);
+  await expect.poll(claimed).toBe(true);
+  // The page stays "visible" throughout, as in such a webview.
+  await page.keyboard.press('Escape');
+  await expect.poll(claimed).toBe(false);
+  await expect.poll(async () => (await asked(page, 'quick_ask_hide')).length).toBe(1);
+  await shortcut(page, 'press');
+  await expect.poll(claimed).toBe(true);
+  await page.getByRole('button', { name: 'Close quick ask' }).click();
+  await expect.poll(claimed).toBe(false);
+  release();
+});
+
 test('holding the shortcut records, and releasing it sends what was said', async ({ authenticatedPage: page }) => {
   await desktop(page, true);
   const sent = await server(page, true);
