@@ -574,7 +574,7 @@ Each log entry contains:
 | GET | `/api/hooks/:id` | Get hook |
 | PATCH | `/api/hooks/:id` | Update hook |
 | DELETE | `/api/hooks/:id` | Delete hook |
-| POST | `/api/hooks/:id/toggle` | Enable/disable |
+| POST | `/api/hooks/:id/toggle` | Enable/disable. A repeating schedule that was off past its time waits for the next one; a one-time job keeps its time |
 | POST | `/api/hooks/:id/test` | Trigger manually |
 | GET | `/api/hooks/:id/executions` | Execution history for hook |
 | GET | `/api/hooks/executions/all` | All user executions |

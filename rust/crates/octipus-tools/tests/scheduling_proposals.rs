@@ -15,6 +15,7 @@ const USER: &str = "11111111-1111-4111-8111-111111111111";
 const CHAT: &str = "cccccccc-0000-4000-8000-000000000001";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // one proposal from offer to acceptance
 async fn a_proposal_waits_for_the_user() {
     let (_pg, _url, pool) = common::start_pg().await;
     sqlx::query("INSERT INTO users (id, username) VALUES ($1::uuid, 'u1')")
@@ -101,6 +102,22 @@ async fn a_proposal_waits_for_the_user() {
             .unwrap();
     assert_eq!(max, Some(1), "a one-time job runs once");
 
+    // Accepted a day late: the missed run does not fire, the next one is waited
+    // for. A one-time job keeps its time.
+    let late =
+        "UPDATE hooks SET next_run_at = now() - interval '1 day' WHERE name IN ('Report', 'Trip')";
+    sqlx::query(late).execute(&pool).await.unwrap();
+    let trip: String = sqlx::query_scalar("SELECT id::text FROM hooks WHERE name = 'Trip' LIMIT 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    run(
+        "toggle_hook",
+        true,
+        CHAT.into(),
+        json!({"id": trip, "enabled": true}),
+    )
+    .await;
     // Switched on, it is an ordinary schedule and frees the conversation.
     let toggle = json!({"id": row.0, "enabled": true});
     run("toggle_hook", true, CHAT.into(), toggle).await;
@@ -112,4 +129,13 @@ async fn a_proposal_waits_for_the_user() {
     .await
     .unwrap();
     assert_eq!(json(&config), json!({"cronExpression": "0 9 * * 1"}));
+    let waits = "SELECT next_run_at > now() FROM hooks WHERE id = $1::uuid";
+    for (id, later) in [(&row.0, true), (&trip, false)] {
+        let next: bool = sqlx::query_scalar(waits)
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(next, later, "{id}");
+    }
 }

@@ -420,6 +420,9 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **Switching a schedule back on no longer runs it at once.** A repeating
+  schedule that was off past its time, also a proposed one accepted late, waits
+  for its next time instead of running the missed one.
 - Web and desktop chat show monitor wake-ups as a single expandable line, including in an already-open session.
 
 - **Results of subagents are no longer lost when an agent answers too early.** An
