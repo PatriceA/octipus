@@ -55,7 +55,7 @@ function Opening({ elsewhere }: { elsewhere: ReactNode }) {
   return <main className="flex flex-1 items-center justify-center p-6" aria-label="Page content">
     <div className="space-y-3 text-center">
       <p role="status" className="text-sm text-on-surface-variant">{slow ? 'Still opening. The server takes longer than usual.' : 'Opening…'}</p>
-      {slow && elsewhere}
+      {slow && <div className="flex justify-center">{elsewhere}</div>}
     </div>
   </main>;
 }
@@ -152,7 +152,7 @@ export function WorkspaceGate({ children }: { children: ReactNode }) {
   }, [open, home, ask, isLoading, stop, href, path, session, named, active, sure, openWorkspace, router]);
 
   if (open) return <>{children}</>;
-  const elsewhere = <button type="button" className="desk-secondary mx-auto" onClick={() => router.replace(session ? '/chat' : '/')}>{session ? 'Open your sessions' : 'Go to the start page'}</button>;
+  const elsewhere = <button type="button" className="desk-secondary" onClick={() => router.replace(session ? '/chat' : '/')}>{session ? 'Open your sessions' : 'Go to the start page'}</button>;
   if (stop === 'unknown') return <Message title="This link could not be opened" testId="link-unknown">
     <p className="text-sm text-on-surface-variant">{session ? 'The server did not say which workspace the session is in.' : 'The server did not say which workspaces you have.'}</p>
     <div className="flex flex-wrap justify-center gap-2">
@@ -162,7 +162,7 @@ export function WorkspaceGate({ children }: { children: ReactNode }) {
   </Message>;
   if (stop) return <Message title={`You cannot open this ${session ? 'session' : 'page'}`} testId="link-refused">
     <p className="text-sm text-on-surface-variant">It was deleted, or it is in a workspace you have no access to. You are still in {activeWorkspace?.name ?? 'your own workspace'}.</p>
-    {elsewhere}
+    <div className="flex justify-center">{elsewhere}</div>
   </Message>;
   return <Opening key={href} elsewhere={elsewhere} />;
 }
