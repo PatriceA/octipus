@@ -21,6 +21,7 @@ import {
 } from '@/components/business/common';
 import { businessDetailHref, useBusinessSelection } from '@/components/business/use-selection';
 import { PageHeader } from '@/components/ui/page-header';
+import { copyText } from '@/lib/clipboard';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { useWorkspaceAccess, useWorkspaceId } from '@/lib/workspace-context';
@@ -340,7 +341,7 @@ function FormLinks({ type, canWrite }: { type: RecordTypeView; canWrite: boolean
       {minted && (
         <div className="flex items-center gap-2 p-2 rounded-xs bg-primary-container/30 text-sm">
           <code className="flex-1 break-all text-on-surface">{minted}</code>
-          <button type="button" className={BUTTON} onClick={() => void navigator.clipboard.writeText(minted)}><Copy className="w-4 h-4" />Copy</button>
+          <button type="button" className={BUTTON} onClick={() => copyText(minted).catch((err: unknown) => setError(problemsOf(err)))}><Copy className="w-4 h-4" />Copy</button>
           <span className="text-xs text-on-surface-variant">Shown once.</span>
         </div>
       )}
