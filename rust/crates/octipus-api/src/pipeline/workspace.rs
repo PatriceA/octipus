@@ -412,6 +412,14 @@ mod tests {
         assert!(is_denied_exempt(&Method::POST, "/api/me/workspaces"));
         assert!(is_denied_exempt(&Method::GET, "/api/spaces"));
         assert!(!is_denied_exempt(&Method::POST, "/api/spaces"));
+        for path in [
+            "/api/me/workspaces/overview",
+            "/api/me/sessions/0f8fad5b-d9cb-469f-a165-70867728950e/workspace",
+        ] {
+            assert!(is_denied_exempt(&Method::GET, path), "{path}");
+            assert!(!is_denied_exempt(&Method::POST, path), "{path}");
+        }
+        assert!(!is_denied_exempt(&Method::GET, "/api/me/sessionsx"));
         assert!(!is_denied_exempt(&Method::GET, "/api/notifications"));
     }
 
