@@ -90,9 +90,9 @@ Order:
    - A curated catalog of hosted MCP servers, probed weekly.
    - Secret references.
 7. **Companion.**
-   - Muse Code and Antigravity as the Companion model: both run with Octipus
-     tools only, so Companion's toolbox stays enforced. Other CLIs stay
-     refused.
+   - CLIs that run with Octipus tools only (Antigravity, Muse Code, Grok
+     Build) as the Companion model, so Companion's toolbox stays enforced.
+     Other CLIs stay refused.
    - Animated avatar.
    - Hold-to-talk quick-ask panel.
    - Look-around suggestions.

@@ -60,7 +60,7 @@ Updated 2026-12-24. The table says per item what is built and what is open.
 | F4 Antigravity on ACP | Built, off by default | `OCTIPUS_ANTIGRAVITY_TRANSPORT=acp`. `agy` 1.6.3 ends every tool call after 3 minutes over ACP, with no setting against it, so stream-json stays the default and step 6 waits. The sign-in picker (step 4) is built: Google account, Gemini API key, Google Cloud. Open: a run with a real Google account |
 | F5 shared logins | Built, except the optional sign-in per person | `web/lib/subscription-login.ts`, `web/components/models/subscription-login.tsx`, notes in the My models form. The Claude token path with a second account is still untested |
 | F6 Claude on the CLI | Done (unchanged) | `claude -p … --output-format stream-json` (`args.rs:628-632`) |
-| F9 CLI as Companion model | Not started | Decided 2026-12-25 for Muse Code and Antigravity; both have `octipus_tools_only` (`cli_agent/worker.rs`) |
+| F9 CLI as Companion model | In progress | Decided 2026-12-25 for every adapter with `octipus_tools_only` (`cli_agent/worker.rs`): Antigravity, Muse Code, Grok Build |
 | F7, F8 | Built | Info button and warning on Models, warning on Users, same-login note on Topics, `docs/CLI-AGENTS.md`. The setup wizard asks for no CLI login, so the link is in `docs/ONBOARDING.md`. Personal rows show the note in the add form only |
 | G1 proposed schedules | Done | `propose_schedule` in `octipus-tools/src/scheduling.rs` stores the offer switched off; the card is `web/components/chat/schedule-proposal.tsx`. The tool permission `propose` turns offers off |
 | G2 first real task | Done | `src/shared/onboarding/first-tasks.ts`, offered at the end of the guide as chat drafts |
@@ -799,80 +799,69 @@ and Python Agent SDKs cannot run in the Rust backend anyway; their docs remain
 the reference for the control requests (`interrupt`, `priority`,
 `set_model`) that the raw protocol leaves undocumented.
 
-### F9. Muse Code and Antigravity as the Companion model
+### F9. CLIs with Octipus tools only as the Companion model
 
-Decided 2026-12-25: allow both as the Companion model.
+Decided 2026-12-25: every CLI adapter that runs with Octipus tools only may be
+the Companion model. Today these are Antigravity, Muse Code and Grok Build
+(`octipus_tools_only: true` in the adapter table,
+`octipus-tools/src/cli_agent/worker.rs`).
 
-**Today** every CLI model is refused:
-- when it is bound: `is_controller_model` requires `provider != "cli"`
-  (`octipus-api/src/routes/companion.rs:1142-1154`);
+**Until now** every CLI model was refused:
+- when it is bound: `is_controller_model` required `provider != "cli"`
+  (`octipus-api/src/routes/companion.rs`);
 - when Companion runs: "The Companion supervisor requires an API or local text
-  model" (`octipus-api/src/agent_host.rs:1110-1115`).
+  model" (`octipus-api/src/agent_host.rs`);
+- in the web picker: `canSupervise` excluded `provider === 'cli'`
+  (`web/components/companion/supervision-settings.tsx`).
 
-The reason holds for most CLIs. Companion's restricted toolbox can be
+The reason holds for the other CLIs. Companion's restricted toolbox can be
 enforced only when every tool call goes through Octipus, and Claude Code,
 Codex, Vibe, GLM and Kimi bring their own shell and file tools.
 
-**Why these two qualify.** Both run with Octipus tools only:
-`octipus_tools_only: true` in the adapter table
-(`octipus-tools/src/cli_agent/worker.rs`).
-- **Muse Code:** the run's `run.toolset` lists only the bridge tools, so any
-  other tool is "unknown tool". Muse's approvals are off, and its workspace is
-  an empty directory (`cli_agent/vendors.rs:562-621`).
+**Why these qualify:**
+- **Muse Code:** `run.toolset` lists only the bridge tools; Muse's approvals
+  are off; its workspace is an empty directory.
 - **Antigravity:** the private `octipus-managed` agent has `tools: []` in both
-  transports. Over ACP, a request for a tool that is not from Octipus is
-  refused and ends the run (`cli_agent/acp.rs`).
+  transports; over ACP a request for a tool that is not from Octipus ends the
+  run.
+- **Grok Build:** marked the same way in the adapter table.
+
+**The toolbox holds on a CLI as well.** The Companion turn's tool list is
+filtered to its controller toolbox before the model sees it
+(`octipus-agent/src/service/compose.rs`). The CLI bridge offers exactly that
+list, and refuses any other name with `TOOL_NOT_REGISTERED_FOR_AGENT`
+(`octipus-tools/src/cli_agent/bridge.rs`). Approvals resolve as on the native
+path (`attended` falls back to the root, `octipus-tools/src/middleware.rs`).
 
 **Change:**
 
-1. **Eligibility.** A CLI row may be the Companion model when its adapter is
-   Muse Code or Antigravity and the adapter has `octipus_tools_only`, besides
-   the existing checks (serves tools and text, not a reasoner).
-   - Name the two adapters explicitly; don't key on the flag alone.
-   - Grok Build also has the flag and stays out until asked for.
-   - The refusal for the other CLIs names the two that are allowed.
-2. **One rule in both places:** the binding check and the run-time check use
-   the same function.
-3. **The toolbox.** The controller and its read-only briefings run on the CLI
-   with Companion's toolbox as the run's only bridge tools (the tool policy in
-   `octipus-tools/src/companion.rs`).
-   - The checks on your quoted words stay on the server.
-   - Background check-ins are unattended: Muse fails a run that asks for an
-     approval, and Antigravity's permission refusal ends it.
+1. **One rule, in the shared crate:** a CLI row may be the Companion model when
+   its adapter is `octipus_tools_only`. It must also serve text and not be a
+   reasoner, but `supports_tools` is not required: it describes API function
+   calling, and CLI rows are saved with it off.
+2. **Applied in all three places:**
+   - the binding check;
+   - the run-time check;
+   - the web picker, through the model patterns of those adapters in
+     `src/shared/cli-capabilities.ts`.
+
+   A Rust test keeps the patterns in step with the adapter table.
+3. **Refusals.** Other CLIs are refused with a message naming the CLIs that
+   are allowed.
 4. **Maintenance stays on API or local models.** It runs in the maintenance
-   runtime with host access, which is not part of this item.
-5. **Antigravity transport:** stream-json, the default, or ACP. ACP's
-   3-minute limit per tool call rarely matters for Companion's short tools;
-   a longer one goes through `wait_for_tool`.
-6. **Budgets and limits.**
-   - Usage reported by the CLI counts toward Companion's token cap
-     (`companion_supervisor/observation.rs`): Muse's `session/tokenUsage`,
-     Antigravity's result or ACP usage.
-   - A usage limit pauses the check-ins and reports once, instead of
-     retrying (A1).
-7. **Logins and terms.** Both logins are install-wide: Muse keeps one login,
-   and Antigravity is an install-owned integration.
-   - A Companion of another account therefore runs on the install's login,
-     and the F5 shared-login warning appears in the Companion model picker
-     too.
-   - The picker also says that background check-ins draw on that
-     subscription.
-   - Antigravity keeps running its own agent loop with Octipus tools over
-     MCP, a setup Google documents (F4.4); Octipus never uses its token
-     directly.
-8. **UI and docs.** **Models → Companion model** and **Companion →
-   Background supervision** list the two CLIs with "runs with Octipus tools
-   only". `docs/COMPANION-SUPERVISION.md` says which CLIs qualify and why.
+   runtime with host access.
+5. **Budgets.** The turn's token budget and iteration limit apply as for any
+   Companion turn, and usage reported by the CLI counts toward them.
+6. **Picker note.** CLI choices are labelled "runs with Octipus tools only".
+   The picker says that background check-ins draw on that CLI's login, which
+   is install-wide (see F5).
+7. **Docs.** `docs/COMPANION-SUPERVISION.md` says which CLIs qualify and why.
 
 **Acceptance:**
-- Binding a Muse Code or Antigravity row succeeds; Claude Code, Codex, Vibe,
-  GLM and Kimi rows are refused with the new message.
-- A goal check-in runs on each of the two and files a report through the
-  report gate.
-- A forced attempt at a native tool ends the run with no effect.
-- Maintenance on either is still refused.
-- The token cap counts the CLI's usage.
-- The binding survives a restart.
+- Binding an Antigravity, Muse Code or Grok Build row succeeds; Claude Code,
+  Codex, Vibe, GLM and Kimi rows are refused with the new message.
+- A supervisor turn on such a row is offered only the controller toolbox.
+- Maintenance on a CLI row is still refused.
 
 Effort: low–medium.
 
@@ -1062,7 +1051,7 @@ extensions they need are in their own plan:
    promote actions.
 4. **Runtimes:** F2 (with steering S3), then F3, then F4.
 5. **Connectors:** C1, C2, C5.
-6. **Companion:** F9 (Muse Code and Antigravity as the Companion model), B1,
+6. **Companion:** F9 (CLIs with Octipus tools only as the Companion model), B1,
    B2, B4, B5, then B3.
 7. **Packages and business:** C4 with G7, E2, E3; E1 after an owner decision.
 8. **Later:** C3, D1, D2, D3, B6, C7, G5, G6.

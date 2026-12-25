@@ -1108,11 +1108,16 @@ async fn controller_model(db: &sqlx::PgPool, user: &str, name: &str) -> R<String
         octipus_models::resolve::resolve_by_name(&registry, &|_| false, who, user, name).await?;
     match row {
         Some(r) if is_controller_model(&r) => Ok(r.name),
-        _ => Err(fail(
-            "conflict",
-            "Choose an API or local text model with tools for the supervisor. Project sessions use your topic routing.",
-        )),
+        _ => Err(fail("conflict", &controller_model_refusal())),
     }
+}
+
+/// Why a model cannot be the supervisor: which models can.
+pub(crate) fn controller_model_refusal() -> String {
+    format!(
+        "Choose an API or local text model with tools, or a CLI that runs with Octipus tools only ({}), for the supervisor. Project sessions use your topic routing.",
+        octipus_tools::cli_agent::worker::companion_capable_names()
+    )
 }
 
 /// [`controller_model`] for a tool: the row name, or Node's message.
@@ -1138,7 +1143,10 @@ static NOT_TEXT: LazyLock<Option<Regex>> = LazyLock::new(|| {
 static REASONER: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?i-u)reasoner|thinking").ok());
 
-/// `isCompanionControllerModel` (with `canServeText`).
+/// `isCompanionControllerModel` (with `canServeText`). A CLI qualifies only
+/// when every action of its runs goes through Octipus tools
+/// ([`octipus_tools::cli_agent::worker::companion_capable`]); its row's
+/// `supports_tools` describes API function calling, which a CLI row leaves off.
 fn is_controller_model(r: &octipus_models::registry::ModelConfigRow) -> bool {
     let text_topic = |t: &str| {
         let kind_text = ["build", "everyday", "verify", "research", "background"];
@@ -1151,7 +1159,11 @@ fn is_controller_model(r: &octipus_models::registry::ModelConfigRow) -> bool {
     let hit = |re: &Option<Regex>| re.as_ref().is_none_or(|re| re.is_match(&r.model_id));
     let serves_text =
         !hit(&NOT_TEXT) && (topics.is_empty() || topics.iter().any(|t| text_topic(t)));
-    r.provider != "cli" && r.supports_tools && serves_text && !hit(&REASONER)
+    let text = serves_text && !hit(&REASONER);
+    if r.provider == "cli" {
+        return text && octipus_tools::cli_agent::worker::companion_capable(&r.model_id);
+    }
+    r.supports_tools && text
 }
 
 /// `GET /companion/goals`: up to 50, most important and newest first.
@@ -2957,6 +2969,53 @@ async fn pause_owned_session(state: &AppState, scope: &Scope, session: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn model(
+        provider: &str,
+        model_id: &str,
+        tools: bool,
+        topics: &[&str],
+    ) -> octipus_models::registry::ModelConfigRow {
+        octipus_models::registry::ModelConfigRow {
+            supports_tools: tools,
+            topics: Some(topics.iter().map(|t| (*t).to_owned()).collect()),
+            ..crate::agent_host::raw_row(provider, model_id)
+        }
+    }
+
+    #[test]
+    fn a_cli_supervises_only_with_octipus_tools_only() {
+        // CLI rows from Models → Detected CLI Tools: no API tools, coding/review.
+        let cli = |id| model("cli", id, false, &["coding", "review"]);
+        for id in ["cli/antigravity", "cli/muse", "cli/grok-build"] {
+            assert!(is_controller_model(&cli(id)), "{id}");
+        }
+        for id in ["cli/claude", "cli/codex", "cli/vibe", "cli/glm", "cli/kimi"] {
+            assert!(!is_controller_model(&cli(id)), "{id}");
+        }
+        // A tools-only CLI bound only to a non-text lane is no supervisor.
+        assert!(!is_controller_model(&model(
+            "cli",
+            "cli/muse",
+            false,
+            &["image"]
+        )));
+        // API rows keep their rule: tools, text, no reasoner.
+        assert!(is_controller_model(&model("openai", "gpt-ctrl", true, &[])));
+        assert!(!is_controller_model(&model(
+            "openai",
+            "gpt-plain",
+            false,
+            &[]
+        )));
+        assert!(!is_controller_model(&model(
+            "openai",
+            "deepseek-reasoner",
+            true,
+            &[]
+        )));
+        assert!(controller_model_refusal().contains("Antigravity, Muse Code or Grok Build"));
+    }
 
     #[test]
     fn settings_limits_defaults_and_invalid_types() {

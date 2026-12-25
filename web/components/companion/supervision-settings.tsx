@@ -4,9 +4,16 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { COMPANION_TOKEN_LIMITS, type CompanionSettingsInput } from '../../../src/shared/companion-supervision';
+import { runsWithOctipusToolsOnly } from '../../../src/shared/cli-capabilities';
 
 type ModelChoice = { name: string; modelId: string; provider: string; supportsTools: boolean; isEnabled: boolean };
-const canSupervise = (model: ModelChoice) => model.isEnabled && model.supportsTools && model.provider !== 'cli' && !/ocr|embed|reasoner|thinking/i.test(model.modelId);
+// A CLI qualifies only when every action goes through Octipus tools; its row's
+// `supportsTools` (API function calling) stays off.
+const canSupervise = (model: ModelChoice) => model.isEnabled && !/ocr|embed|reasoner|thinking/i.test(model.modelId)
+  && (model.provider === 'cli' ? runsWithOctipusToolsOnly(model.modelId) : model.supportsTools);
+const choiceLabel = (model: ModelChoice) => model.provider === 'cli' ? `${model.name} · CLI, Octipus tools only` : model.name;
+const CLI_NOTE = 'This CLI runs Companion with Octipus tools only. Background check-ins use its login on this server, which every account on this install shares.';
+const isCli = (models: ModelChoice[], name: string) => models.some(model => model.name === name && model.provider === 'cli');
 
 type SettingsView = CompanionSettingsInput & { settingsId?: string | null; revision: number; supervisorSessionId: string | null };
 export function SupervisionSettings({ workspaceId, models, compact = false }: { compact?: boolean; workspaceId: string; models: ModelChoice[] }) {
@@ -36,8 +43,9 @@ function SupervisionSettingsForm({ initial, models, compact, refresh }: {
     {error && <p role="alert" className="text-error">{error}</p>}
     {!compact && <label className="flex items-center gap-2"><input type="checkbox" checked={draft.enabled} disabled={busy} onChange={event => setDraft({ ...draft, enabled: event.target.checked })} />Enable background supervision</label>}
     <label className="block">Supervisor model <select className={field} value={draft.modelName} required={draft.enabled} disabled={busy} onChange={event => setDraft({ ...draft, modelName: event.target.value })}>
-      <option value="">Choose an API or local model</option>{models.filter(canSupervise).map(model => <option key={model.name} value={model.name}>{model.name}</option>)}
+      <option value="">Choose a model</option>{models.filter(canSupervise).map(model => <option key={model.name} value={model.name}>{choiceLabel(model)}</option>)}
     </select></label>
+    {isCli(models, draft.modelName) && <p className="text-xs text-on-surface-variant">{CLI_NOTE}</p>}
     {!compact && <><label className="block">Autonomy <select className={field} value={draft.autonomy} disabled={busy} onChange={event => setDraft({ ...draft, autonomy: event.target.value as CompanionSettingsInput['autonomy'] })}>
       <option value="observe">Observe and report</option><option value="coordinate">Coordinate sessions</option><option value="repair">Coordinate and repair</option>
     </select></label>
@@ -85,11 +93,12 @@ export function CompanionSetup({ workspaceId }: { workspaceId: string }) {
     {settings.data && <p className="text-sm text-on-surface-variant">Companion also checks in the background, within its limit of {settings.data.dailyTokenBudget.toLocaleString()} tokens a day.</p>}
     {models.isPending && <p role="status" className="text-sm">Loading models…</p>}
     {models.isError && <p role="alert" className="text-sm text-error">Models could not be loaded. {models.error.message} <button type="button" className="underline" onClick={() => void models.refetch()}>Retry</button></p>}
-    {models.isSuccess && !choices.length && <p className="text-sm">Companion needs an API or local model that can use tools. <Link className="text-primary underline" href="/models">Add a model</Link></p>}
+    {models.isSuccess && !choices.length && <p className="text-sm">Companion needs an API or local model that can use tools, or a CLI that runs with Octipus tools only (Antigravity, Muse Code, Grok Build). <Link className="text-primary underline" href="/models">Add a model</Link></p>}
     {choices.length > 0 && <label className="block text-sm font-medium">Companion model
       <select className="mt-1 block w-full rounded-lg border border-outline-variant bg-surface-container px-3 py-2 text-sm font-normal" value={modelName} required disabled={busy} onChange={event => setChoice(event.target.value)}>
-        <option value="">Choose an API or local model</option>{choices.map(model => <option key={model.name} value={model.name}>{model.name}</option>)}
+        <option value="">Choose a model</option>{choices.map(model => <option key={model.name} value={model.name}>{choiceLabel(model)}</option>)}
       </select></label>}
+    {isCli(choices, modelName) && <p className="text-xs text-on-surface-variant">{CLI_NOTE}</p>}
     {error && <p role="alert" className="text-sm text-error">{error}</p>}
     <div className="flex flex-wrap items-center gap-3">
       <button className="desk-primary" disabled={busy || !modelName}>{busy ? 'Saving…' : repair ? 'Coordinate and repair' : 'Coordinate'}</button>
