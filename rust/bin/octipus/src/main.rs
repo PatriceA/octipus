@@ -15,7 +15,7 @@ use octipus_core::config::{
 };
 use octipus_core::{Config, Requirement};
 use tracing_subscriber::Layer as _;
-use tracing_subscriber::filter::LevelFilter;
+use tracing_subscriber::filter::{FilterExt as _, LevelFilter};
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
 
@@ -166,9 +166,17 @@ async fn main() -> anyhow::Result<()> {
         | Command::Policy(_) => &[],
     };
     let config = Config::from_env_requiring(&env, required)?;
-    init_tracing(&config.log)?;
+    // Spans are exported by the server only (OTEL_* variables, off by default).
+    let otel = matches!(cli.command, Command::Serve).then(|| octipus_api::telemetry::init(&env));
+    init_tracing(
+        &config.log,
+        otel.as_ref().and_then(|o| o.telemetry.as_ref()),
+    )?;
+    if let Some(otel) = &otel {
+        otel.log();
+    }
     match cli.command {
-        Command::Serve => serve(config, env).await,
+        Command::Serve => serve(config, env, otel.and_then(|o| o.telemetry)).await,
         Command::Migrate { migrations_dir } => migrate(&config, &env, &migrations_dir).await,
         Command::Seed => seed(&config, &env).await,
         Command::CliShellGuard => cli_shell_guard(),
@@ -328,7 +336,10 @@ async fn migrate(config: &Config, env: &Env, dir: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn init_tracing(log: &LogConfig) -> anyhow::Result<()> {
+fn init_tracing(
+    log: &LogConfig,
+    otel: Option<&octipus_api::telemetry::Telemetry>,
+) -> anyhow::Result<()> {
     // pino `fatal` has no tracing equivalent; it maps to the closest, `error`.
     let level = match log.level {
         LogLevel::Trace => LevelFilter::TRACE,
@@ -345,28 +356,48 @@ fn init_tracing(log: &LogConfig) -> anyhow::Result<()> {
         LogFormat::Json
     });
     // A second JSON writer feeds `/api/logs` (Node's in-process ring buffer).
+    // The log layers never see an exported span (`octipus::otel`): logs
+    // read as they did without tracing.
     let ring = tracing_subscriber::fmt::layer()
         .json()
         .with_writer(|| octipus_api::LogSink)
-        .with_filter(level);
-    let registry = tracing_subscriber::registry().with(ring);
+        .with_filter(octipus_api::telemetry::not_exported().and(level));
+    let registry = tracing_subscriber::registry()
+        .with(otel.map(octipus_api::telemetry::Telemetry::layer))
+        .with(ring);
     match format {
         LogFormat::Pretty => registry
-            .with(tracing_subscriber::fmt::layer().with_filter(level))
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .with_filter(octipus_api::telemetry::not_exported().and(level)),
+            )
             .try_init(),
         LogFormat::Json => registry
-            .with(tracing_subscriber::fmt::layer().json().with_filter(level))
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .json()
+                    .with_filter(octipus_api::telemetry::not_exported().and(level)),
+            )
             .try_init(),
     }
     .map_err(|err| anyhow::anyhow!("cannot install the log subscriber: {err}"))
 }
 
-async fn serve(config: Config, env: Env) -> anyhow::Result<()> {
+async fn serve(
+    config: Config,
+    env: Env,
+    otel: Option<octipus_api::telemetry::Telemetry>,
+) -> anyhow::Result<()> {
     // Before anything reads a setting or starts an adapter.
     load_policy(&env)?;
     let (url, db) = database(&config, &env).await?;
     let scratch = db.as_ref().map(embedded::Embedded::scratch_url);
     let served = serve_on(config, env, url, scratch).await;
+    // After the other shutdown work, bounded: a collector that is down
+    // never holds the exit up.
+    if let Some(otel) = otel {
+        otel.shutdown().await;
+    }
     // ponytail: a SIGKILLed front leaves the embedded server running; the next
     // start then fails until it is stopped (`pg_ctl stop -D DATA_DIR/postgres`).
     stop_embedded(db).await?;

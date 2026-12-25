@@ -1,8 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore, type ReactNode, type SetStateAction } from 'react';
+import { keepChatDraft, savedChatDrafts } from '@/lib/chat-drafts';
 import { useWorkspaceId } from '@/lib/workspace-context';
 
-function createChatMemory() {
-  const values = new Map<string, unknown>();
+/** The composer's text: kept on this device too, so it survives a reload. */
+const DRAFT_FIELD = 'text';
+
+const valueKey = (workspaceId: string | null, sessionId: string | null, field: string) => JSON.stringify([workspaceId, sessionId, field]);
+const isDraft = (key: string) => (JSON.parse(key) as unknown[])[2] === DRAFT_FIELD;
+
+function createChatMemory(userId?: string) {
+  const values = new Map<string, unknown>(userId ? savedChatDrafts(userId) : []);
   const listeners = new Set<() => void>();
   const previewUrls = new Set<string>();
   return {
@@ -13,6 +20,7 @@ function createChatMemory() {
       if (Object.is(current, next)) return;
       if (Object.is(initial, next)) values.delete(key);
       else values.set(key, next);
+      if (userId && typeof next === 'string' && isDraft(key)) keepChatDraft(userId, key, next);
       listeners.forEach(notify => notify());
     },
     subscribe: (notify: () => void) => {
@@ -25,9 +33,9 @@ function createChatMemory() {
 
 const ChatMemory = createContext<ReturnType<typeof createChatMemory> | null>(null);
 
-/** One signed-in user's in-tab drafts, including files, survive route changes. */
-export function ChatMemoryProvider({ children }: { children: ReactNode }) {
-  const [memory] = useState(createChatMemory);
+/** One signed-in user's in-tab drafts, including files, survive route changes; the text also a reload. */
+export function ChatMemoryProvider({ userId, children }: { userId?: string; children: ReactNode }) {
+  const [memory] = useState(() => createChatMemory(userId));
   useEffect(() => {
     const urls = memory.previewUrls;
     return () => {
@@ -47,7 +55,7 @@ export function useChatMemory() {
 export function useSessionValue<T>(field: string, sessionId: string | null, initial: T) {
   const memory = useChatMemory();
   const workspaceId = useWorkspaceId();
-  const key = JSON.stringify([workspaceId, sessionId, field]);
+  const key = valueKey(workspaceId, sessionId, field);
   const value = useSyncExternalStore(memory.subscribe, () => memory.read(key, initial));
   const update = useCallback((action: SetStateAction<T>) => memory.write(key, initial, action), [memory, key, initial]);
   return [value, update] as const;

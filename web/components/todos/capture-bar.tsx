@@ -1,7 +1,9 @@
 'use client';
 
 import { CalendarDays, Clock, Flag, Hash, Plus, Repeat, Star, X } from 'lucide-react';
-import { forwardRef, useMemo, useState } from 'react';
+import { forwardRef, useEffect, useMemo, useRef, useState } from 'react';
+import { useAuth } from '@/lib/auth-context';
+import { inputGone, keepUnsentLine, type LineInput, onUnsentLine } from '@/lib/unsent-line';
 import { cn } from '@/lib/utils';
 import { parseQuickAdd, type ParsedQuickAdd, type QuickAddTokenKind, quickAddDueAt } from '../../../src/shared/tasks/quick-add';
 import { browserTimezone } from './model';
@@ -75,6 +77,32 @@ export const CaptureBar = forwardRef<HTMLInputElement, {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const parsed = useCaptureParse(text, lists);
+  const owner = useAuth().user?.id ?? '';
+  // Only while nothing is typed: a line that comes back never replaces text.
+  const empty = text === '';
+  const input = useRef<LineInput>({ here: true });
+  // The line that came back, until it is changed, sent or cleared.
+  const back = useRef<{ text: string; owner: string } | null>(null);
+  useEffect(() => empty ? onUnsentLine(owner, input.current, (line) => {
+    back.current = { text: line, owner };
+    setText(line);
+  }) : undefined, [empty, owner]);
+  const before = useRef(text);
+  useEffect(() => {
+    if (before.current === back.current?.text && text !== before.current) back.current = null;
+    before.current = text;
+  }, [text]);
+  // This input goes (its workspace did): the next one takes the line.
+  useEffect(() => {
+    const self = input.current;
+    self.here = true;
+    return () => {
+      const line = back.current;
+      back.current = null;
+      if (line) keepUnsentLine(line.text, line.owner, self);
+      inputGone(self);
+    };
+  }, []);
   const submit = async () => {
     if (!parsed || busy) return;
     setBusy(true);
@@ -83,7 +111,7 @@ export const CaptureBar = forwardRef<HTMLInputElement, {
     try {
       const ok = await onAdd(todoFromCapture(parsed));
       // A failed add (the error shows) puts the line back.
-      if (ok === undefined) setText((now) => now || sent);
+      if (ok === undefined) keepUnsentLine(sent, owner, input.current);
     } finally {
       setBusy(false);
     }

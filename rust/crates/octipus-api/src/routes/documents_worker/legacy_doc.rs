@@ -99,8 +99,11 @@ fn pieces(word: &[u8], table: &[u8]) -> Result<Vec<Piece>, String> {
         let bytes = slice(word, fc, fc + size);
         let text: Vec<u16> = if unicode {
             bytes
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .copied()
+                .map(u16::from_le_bytes)
                 .collect()
         } else {
             bytes.iter().map(|b| cp1252(*b)).collect()

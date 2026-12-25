@@ -49,8 +49,8 @@ row's own value.
 | Mistral Vibe | `accept-edits` | `plan` |
 
 A capped Claude Code run reads no settings file of the server account or of the
-project, and takes no allowed-tools list from the row. Antigravity, Grok Build
-and Muse Code use only Octipus's tools in an Octipus run, so Octipus's tool
+project, and takes no allowed-tools list from the row. Antigravity, Copilot, Grok
+Build and Muse Code use only Octipus's tools in an Octipus run, so Octipus's tool
 permissions decide every call and there is nothing to cap.
 
 **Codex and Mistral Vibe still read their own config files**, which can allow

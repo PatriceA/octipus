@@ -10,7 +10,7 @@ pgvector. The Linux CI shards also install FFmpeg and Chromium (set
 `OCTIPUS_TEST_CHROMIUM` to its program) and enable unprivileged user
 namespaces for sandbox tests.
 
-Run the following from `rust/` with the pinned Rust 1.96 toolchain and
+Run the following from `rust/` with the pinned Rust 1.101.0 toolchain and
 `cargo-nextest` and `cargo-deny` installed:
 
 ```bash

@@ -5,7 +5,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { useLocation } from 'react-router-dom';
 import { api, ApiError, WORKSPACE_DENIED_EVENT, type WorkspaceDeniedDetail } from './api';
 import { useAuth } from './auth-context';
-import { lastSpace, rememberSpace } from './last-space';
+import { lastWorkspace, rememberWorkspace } from './last-workspace';
+import { endDraftMoves, moveNoteDrafts } from './note-drafts';
 import type { RemoteSpace } from './remote-spaces';
 
 export interface Workspace {
@@ -228,6 +229,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     // The header follows at once, before any request of the new render.
     api.setWorkspaceId(id, id && remoteIdsRef.current.has(id) ? 'remote' : 'local');
     activeIdRef.current = id;
+    if (id) endDraftMoves(id);
     setActiveId(id);
     if (typeof window !== 'undefined') {
       if (id) localStorage.setItem(STORAGE_KEY, id);
@@ -244,6 +246,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     // Nothing of the previous account stays, also when nobody signed out.
     if (!isAuthenticated || listedFor.current !== userId) {
       listedFor.current = userId;
+      endDraftMoves();
       api.setWorkspaceId(null);
       activeIdRef.current = null;
       setWorkspaces([]);
@@ -304,11 +307,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         wsRes.workspaces.find((w) => w.isDefault) ??
         wsRes.workspaces[0] ??
         null;
-      // The space selected last time is gone (the user was removed while
-      // away): say so, as a removal during the session does (below).
+      // The workspace selected last time is gone (deleted, or the user was
+      // removed while away): say so, as during the session (below).
       if (firstLoad && stored && !find(stored)) {
-        const last = userId ? lastSpace(userId) : null;
-        if (last?.id === stored) setNotice({ kind: 'lost', text: `You no longer have access to ${last.name}` });
+        // Another account's selection says nothing, and its drafts stay its own.
+        const last = userId ? lastWorkspace(userId) : null;
+        if (last?.id === stored) {
+          if (next) moveNoteDrafts(stored, next.id);
+          setNotice({ kind: 'lost', text: `You no longer have access to ${last.name}` });
+        }
       }
       const changed = activeIdRef.current !== null && next?.id !== activeIdRef.current;
       select(next?.id ?? null);
@@ -406,9 +413,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       : activeRemote
         ? { kind: 'remote', ...activeRemote, name: activeRemote.spaceName }
         : null;
+  const { id: ownId, name: ownName } = activePersonal ?? activeSpace ?? { id: '', name: '' };
   useEffect(() => {
-    if (userId && activeSpace) rememberSpace(userId, activeSpace);
-  }, [userId, activeSpace]);
+    // Right after another account signed in, the lists are still the old ones.
+    if (userId && ownId && listedFor.current === userId) rememberWorkspace(userId, { id: ownId, name: ownName });
+  }, [userId, ownId, ownName]);
 
   const personalWorkspace = activePersonal ?? workspaces.find((w) => w.isDefault) ?? workspaces[0] ?? null;
   const access = activeSpace
@@ -417,18 +426,23 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       ? accessFor({ role: activeRemote.role, archivedAt: null })
       : PERSONAL_ACCESS;
 
-  // A space the caller is no longer a member of: the server answers 404
-  // `workspace_denied` to any request naming it (lib/api.ts raises the
-  // event). Back to the default workspace, saying why, and the list re-read.
+  // A workspace that is gone (deleted, handed on), or a space the caller is no
+  // longer a member of: the server answers 404 `workspace_denied` to any
+  // request naming it (lib/api.ts raises the event). Back to the default
+  // workspace, saying why, and the space list re-read.
   useEffect(() => {
     const onDenied = (e: Event) => {
       const { workspaceId } = (e as CustomEvent<WorkspaceDeniedDetail>).detail;
       if (workspaceId !== activeIdRef.current) return;
       const { spaces: known, workspaces: own } = listsRef.current;
-      const lost = known.find((sp) => sp.id === workspaceId);
-      setNotice({ kind: 'lost', text: `You no longer have access to ${lost?.name ?? 'that space'}` });
+      const lost = known.find((sp) => sp.id === workspaceId) ?? own.find((w) => w.id === workspaceId);
+      setNotice({ kind: 'lost', text: `You no longer have access to ${lost?.name ?? 'that workspace'}` });
       setSpaces((prev) => prev.filter((sp) => sp.id !== workspaceId));
-      const fallback = own.find((w) => w.isDefault) ?? own[0] ?? null;
+      const left = own.filter((w) => w.id !== workspaceId);
+      listsRef.current = { spaces: known.filter((sp) => sp.id !== workspaceId), workspaces: left };
+      setWorkspaces(left);
+      const fallback = left.find((w) => w.isDefault) ?? left[0] ?? null;
+      if (fallback) moveNoteDrafts(workspaceId, fallback.id);
       select(fallback?.id ?? null);
       queryClient.clear();
       api.get<{ spaces: Space[] }>('/spaces')

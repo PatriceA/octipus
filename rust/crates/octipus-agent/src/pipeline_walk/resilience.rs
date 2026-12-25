@@ -87,6 +87,10 @@ pub fn auth_remediation(provider: &str) -> String {
     let p = provider.to_lowercase();
     let cli = p.strip_prefix("cli/").unwrap_or(&p);
     match cli {
+        // First: a Copilot model id may name any vendor's model.
+        c if c.starts_with("copilot") || c.starts_with("github-copilot") => {
+            "copilot login".to_owned()
+        }
         c if c.contains("claude") => "claude auth login".to_owned(),
         c if c.contains("codex") => "codex login".to_owned(),
         c if c.contains("gemini") || c.contains("antigravity") => "gemini auth login".to_owned(),

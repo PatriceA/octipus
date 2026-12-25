@@ -1,6 +1,47 @@
+import AxeBuilder from '@axe-core/playwright';
 import { json, openChatTool, selectChatSession } from './fixtures/api-stubs';
 import { expect, test } from './fixtures/auth';
 import { stubGateway } from './fixtures/gateway';
+
+for (const theme of ['light', 'dark']) {
+  test(`${theme} tool output previews have readable contrast`, async ({ authenticatedPage: page }) => {
+    await page.addInitScript(theme => localStorage.setItem('octipus-theme', theme), theme);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.route('**/api/agents?sessionId=sess-1', route => json(route, 200, {
+      agents: [{ id: 'contrast-worker', role: 'qa', sessionId: 'sess-1', status: 'completed',
+        createdAt: '2026-12-24T10:00:00Z', durationMs: 1800, model: 'qa-model', iteration: 3 }],
+    }));
+    const results = [
+      ['Read status', { kind: 'text', text: 'Ready to deploy' }],
+      ['Check process', { kind: 'exit', code: 1, ok: false, tail: 'Process stopped' }],
+      ['List reports', { kind: 'list', items: ['report.txt'], total: 2 }],
+      ['Read report', { kind: 'file', path: '/reports/report.txt', bytes: 42 }],
+    ] as const;
+    await page.route('**/api/agents/contrast-worker/events?**', route => json(route, 200, {
+      events: results.map(([title, result], i) => ({
+        seq: i + 1, type: 'action',
+        data: { type: 'tool_call_complete', toolCallId: title, name: 'shell', title, status: 'ok', result },
+      })),
+      nextCursor: results.length,
+      hasMore: false,
+    }));
+    await page.goto('/chat?session=sess-1');
+    await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+
+    const dialog = await openChatTool(page, 'Activity');
+    const activity = dialog.getByRole('region', { name: 'Agent activity' });
+    await activity.locator('summary').filter({ hasText: /qa/ }).click();
+    for (const title of ['Read status', 'Check process', 'List reports', 'Read report']) {
+      await activity.getByRole('button', { name: title, exact: true }).click();
+    }
+    await expect(activity.getByText('Ready to deploy', { exact: true })).toBeVisible();
+    await expect(activity.getByText('Process stopped', { exact: true })).toBeVisible();
+    await expect(activity.getByText('…1 more', { exact: true })).toBeVisible();
+    await expect(activity.getByText('(42B)', { exact: true })).toBeVisible();
+    const audit = await new AxeBuilder({ page }).include('[aria-label="Agent activity"]').withRules(['color-contrast']).analyze();
+    expect(audit.violations.flatMap(rule => rule.nodes.map(node => ({ target: node.target, detail: node.failureSummary })))).toEqual([]);
+  });
+}
 
 for (const status of ['failed', 'tool_error']) {
   test(`a worker's ${status} completion is available in session activity`, async ({ authenticatedPage: page }) => {

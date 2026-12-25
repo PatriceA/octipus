@@ -117,6 +117,22 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
+- Build the backend with Rust 1.101.0 in development, CI, and Docker.
+- **Plugins that need Node.js are refused.** A package whose server starts with
+  Node.js, Bun or Deno can no longer be installed. One you already have stays
+  listed with the reason, but does not start; upgrade it to a WebAssembly or
+  Python version, or uninstall it.
+
+- **A request for a workspace that is gone is refused.** When the
+  `X-Octipus-Workspace` header names a workspace that was deleted, renamed (by
+  slug) or handed to someone else, or one that never existed, the server answers
+  404 with `code: "workspace_denied"`, as it did for a space you left. Before, it
+  quietly used your default workspace, so data could land in the wrong one. The
+  web switches to the default workspace, names the one that is gone, and takes
+  unsaved notes and a typed to-do along. Scripts: fix the header,
+  leave it out, or send `default`. The message of this error is now `Workspace
+  not found`; the code is the same.
+
 - **Protection levels need a local model, and use it better.** The module can only
   be turned on when a local model that calls tools is set up; Settings → Modules
   says what is missing and where to add it, and lets you choose the local model
@@ -469,8 +485,8 @@ labels reflect blast radius, not contract guarantees.
   turn.** Open tabs left "Working", dropped the text written so far and showed the
   agents as finished, and a voice conversation could read the answer aloud and
   stop listening for the real one. The answer now carries `control: true`, and the
-  clients let the turn go on, also in a tab without a gateway connection. `/help` is also answered at once; it waited for the
-  turn to end.
+  clients let the turn go on, also in a tab without a gateway connection. `/help`
+  is also answered at once; it waited for the turn to end.
 
 - The same answer twice in a row ("Done.", "Done.") is shown twice, also when the
   question was sent from another device. The event names the stored message
@@ -508,6 +524,9 @@ labels reflect blast radius, not contract guarantees.
   secret, is refused the same way; it waited for an hour. An evaluation run with a
   workspace still reports a missing permission as a setup error, not as a failure
   of the model: it sends `waitForApproval: true` and looks for the question itself.
+  A pipeline that a schedule or webhook starts now counts as unattended: a step
+  with `autoApproveUnattended` goes on without you, other approval steps still
+  wait for you.
 
 - **Several permission questions at once are kept apart.** On a phone call the
   second question replaced the first, which then waited for ever; they are now
@@ -528,6 +547,13 @@ labels reflect blast radius, not contract guarantees.
   button and `session.stop` stopped the running turn, but its waiting messages
   still ran, because the gateway looked at a queue that no turn used. `/stop`
   over `POST /api/chat` also waited until the turn it should stop had ended.
+
+- Files uploaded on the Documents page go to the selected workspace. They went to
+  the default one, and preview and download looked there too.
+- Chat checks local file references in the current session before offering an open button. Inaccessible paths stay as text.
+
+- Markdown code blocks, file diffs, and chat tool output use readable colors in light and dark mode.
+- Onboarding uses a light canvas in light mode, with clearer setup choices and a visible primary action.
 
 - On a phone, a permission or approval request shows what it asks above its
   buttons; the buttons covered the text.
@@ -691,6 +717,16 @@ labels reflect blast radius, not contract guarantees.
   address. Copy on code blocks, the pairing code, API tokens, invite links and
   other copy buttons did nothing there, without a word. A code block now says
   "Could not copy" when the browser refuses.
+
+- **Long chats open quickly in the web and desktop app.** They load their newest
+  100 messages, and older ones when you scroll up. Before, up to 10,000 messages
+  were loaded at once and again at every refresh, and a longer chat did not show
+  its newest messages.
+
+- **An unsent message survives a reload** in the web and desktop app, per chat, on
+  this device. Signing out removes it. Attached files are not kept.
+
+- Each answer in the web chat has a **Copy** button for all of it, as Markdown.
 
 ### Rust port
 

@@ -1,7 +1,7 @@
 export interface CliModelOption { id: string; label: string; tier?: string }
 
 /** Vendor identity used by CLI model discovery and credential scoping. */
-export type CliModelProvider = 'anthropic' | 'google' | 'openai' | 'mistral' | 'zai' | 'moonshot' | 'grok' | 'meta';
+export type CliModelProvider = 'anthropic' | 'google' | 'openai' | 'mistral' | 'zai' | 'moonshot' | 'grok' | 'meta' | 'github';
 
 /**
  * Product-facing CLI adapter limits, shared by backend, web and TUI.
@@ -24,7 +24,7 @@ export interface CliCapabilitySource {
  * rust/crates/octipus-tools/src/cli_agent/worker.rs; a Rust test keeps the
  * two lists equal). Only these CLIs can be the Companion model.
  */
-export const OCTIPUS_TOOLS_ONLY_CLI_MODELS: readonly string[] = ['cli/antigravity', 'cli/agy', 'cli/gemini', 'cli/gemini-cli', 'cli/muse', 'cli/grok-build', 'cli/grok'];
+export const OCTIPUS_TOOLS_ONLY_CLI_MODELS: readonly string[] = ['cli/antigravity', 'cli/agy', 'cli/gemini', 'cli/gemini-cli', 'cli/copilot', 'cli/github-copilot', 'cli/muse', 'cli/grok-build', 'cli/grok'];
 
 /** `cli_tool_for` matching: the id itself, or the id followed by `/<model>`. */
 export function runsWithOctipusToolsOnly(modelId: string): boolean {
@@ -63,6 +63,7 @@ export const SCOPED_EXTRA_ARGS: Record<string, { flags: readonly string[]; value
   'Mistral Vibe': { flags: [], values: {} },
   'Muse Code': { flags: [], values: { '--reasoning-effort': ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] } },
   'Grok Build': { flags: [], values: {} },
+  Copilot: { flags: [], values: { '--reasoning-effort': ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] } },
   Antigravity: { flags: ['--disable-slash-commands'], values: { '--effort': ['low', 'medium', 'high', 'xhigh', 'max'] } },
 };
 
@@ -85,6 +86,7 @@ export const CLI_RESUME: Record<string, { style: 'caller-minted' | 'captured'; f
   'Muse Code': { style: 'caller-minted', flag: 'session/resume' },
   'Grok Build': { style: 'caller-minted', flag: '--resume' },
   Antigravity: { style: 'captured', flag: '--conversation' },
+  Copilot: { style: 'captured', flag: 'session/load' },
 };
 
 /**

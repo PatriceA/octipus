@@ -1271,7 +1271,7 @@ async fn persisted(pool: &PgPool, id: &str) -> Value {
                 .and_then(Value::as_object_mut)
                 .filter(|c| c.contains_key("attemptId"))
             {
-                let item = c.get("itemId").map_or(Value::Null, &named);
+                let item = c.get("itemId").map_or(Value::Null, named);
                 c.insert("itemId".into(), item);
                 c.insert("attemptId".into(), json!(c.get("attemptId").is_some_and(Value::is_string)));
             }

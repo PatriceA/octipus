@@ -20,7 +20,7 @@ const CHILD_KEY_SEPARATOR: &str = "::";
 pub fn resume_style(adapter: &str) -> Option<ResumeStyle> {
     match adapter {
         "Claude Code" | "Muse Code" | "Grok Build" => Some(ResumeStyle::CallerMinted),
-        "Codex CLI" | "Antigravity" => Some(ResumeStyle::Captured),
+        "Codex CLI" | "Antigravity" | "Copilot" => Some(ResumeStyle::Captured),
         _ => None,
     }
 }

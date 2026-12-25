@@ -1597,43 +1597,59 @@ impl RunHost for Host {
     }
     fn execute_tool(
         &self,
-        _call_id: String,
+        call_id: String,
         name: String,
         args: Map<String, Value>,
         abort: CancellationToken,
     ) -> BoxFuture<'_, Result<ToolOutcome, ToolFault>> {
-        Box::pin(async move {
-            let result = if name == "get_cli_run_context" {
-                match self.run.get().and_then(Weak::upgrade) {
-                    Some(run) => run.run_context_tool(&args).await,
-                    None => Err("The run has ended".into()),
+        use tracing::Instrument as _;
+        // `execute_tool <name>` for a call the CLI makes through the bridge.
+        let span = octipus_core::telemetry::execute_tool(
+            &name,
+            Some(call_id.as_str()).filter(|id| !id.is_empty()),
+            None,
+            &self.agent_id,
+            &self.role,
+        );
+        let traced = span.clone();
+        Box::pin(
+            async move {
+                let result = if name == "get_cli_run_context" {
+                    match self.run.get().and_then(Weak::upgrade) {
+                        Some(run) => run.run_context_tool(&args).await,
+                        None => Err("The run has ended".into()),
+                    }
+                } else {
+                    match self
+                        .executor
+                        .as_ref()
+                        .and_then(|e| e(&name, Value::Object(args)))
+                    {
+                        Some(fut) => tokio::select! {
+                            () = abort.cancelled() => Err("Tool execution cancelled".into()),
+                            r = fut => r,
+                        },
+                        None => Err(format!(
+                            "Tool \"{name}\" is not available on this backend yet."
+                        )),
+                    }
+                };
+                if result.is_err() {
+                    octipus_core::telemetry::fail(&traced, "ToolError");
                 }
-            } else {
-                match self
-                    .executor
-                    .as_ref()
-                    .and_then(|e| e(&name, Value::Object(args)))
-                {
-                    Some(fut) => tokio::select! {
-                        () = abort.cancelled() => Err("Tool execution cancelled".into()),
-                        r = fut => r,
+                Ok(match result {
+                    Ok(text) => ToolOutcome {
+                        messages: vec![text],
+                        is_error: false,
                     },
-                    None => Err(format!(
-                        "Tool \"{name}\" is not available on this backend yet."
-                    )),
-                }
-            };
-            Ok(match result {
-                Ok(text) => ToolOutcome {
-                    messages: vec![text],
-                    is_error: false,
-                },
-                Err(e) => ToolOutcome {
-                    messages: vec![format!("Error: {e}")],
-                    is_error: true,
-                },
-            })
-        })
+                    Err(e) => ToolOutcome {
+                        messages: vec![format!("Error: {e}")],
+                        is_error: true,
+                    },
+                })
+            }
+            .instrument(span),
+        )
     }
     fn skill_index(
         &self,

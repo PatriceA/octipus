@@ -95,6 +95,8 @@ impl PipelineEffects for Kx {
         if run.cwd.is_none() {
             return self.fx.verify_command(run).await;
         }
+        // try_update is newer than the workspace minimum Rust version.
+        #[allow(deprecated)]
         let red = self
             .red
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))

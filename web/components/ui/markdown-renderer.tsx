@@ -1,9 +1,11 @@
 'use client';
 
 import { Check, Copy } from 'lucide-react';
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { api, ApiError } from '@/lib/api';
 import { AuthedImage } from '@/components/ui/authed-image';
 import { copyText } from '@/lib/clipboard';
 import { remarkWikilink } from '@/lib/remark-wikilink';
@@ -23,7 +25,49 @@ import { cn } from '@/lib/utils';
 // fences route through CodeBlock so the copy button stays consistent.
 // ---------------------------------------------------------------------------
 
-export function CodeBlock({ language, code }: { language: string; code: string }) {
+/** Local paths in an authenticated transcript are checked in that session's file scope. */
+export const MarkdownFileSession = createContext<string | undefined>(undefined);
+
+function LocalFileReference({ path, onOpen, children }: { path: string; onOpen: (path: string) => void; children: ReactNode }) {
+  const sessionId = useContext(MarkdownFileSession);
+  const anchor = useRef<HTMLSpanElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!sessionId || !anchor.current || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        setVisible(true);
+        observer.disconnect();
+      }
+    });
+    observer.observe(anchor.current);
+    return () => observer.disconnect();
+  }, [sessionId]);
+
+  const { data, isError } = useQuery({
+    queryKey: ['session-file-access', api.getWorkspaceId(), sessionId, path],
+    queryFn: () => api.get<{ readable: boolean }>(
+      `/sessions/${sessionId}/files/access?path=${encodeURIComponent(path)}`,
+      { retryRateLimit: false },
+    ),
+    enabled: !!sessionId && visible,
+    retry: (count, error) => count === 0 && error instanceof ApiError && error.status === 429,
+    retryDelay: (_, error) => error instanceof ApiError ? error.retryAfterMs : 0,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+  });
+
+  return <span ref={anchor}>
+    {!sessionId || data?.readable === true
+      ? <button type="button" onClick={() => onOpen(path)} className="text-primary underline hover:opacity-80" title={`Open ${path}`}>{children}</button>
+      : <span title={path}>{children}{(data?.readable === false || isError) && (
+        <span className="text-xs text-on-surface-variant">{isError ? ' (could not verify access)' : ' (unavailable in this session)'}</span>
+      )}</span>}
+  </span>;
+}
+
+/** Copies `text` and says whether that worked. */
+export function CopyButton({ text, label, className }: { text: string; label: string; className?: string }) {
   const [copy, setCopy] = useState<'copied' | 'failed' | null>(null);
 
   useEffect(() => {
@@ -33,25 +77,31 @@ export function CodeBlock({ language, code }: { language: string; code: string }
   }, [copy]);
 
   const handleCopy = useCallback(() => {
-    copyText(code).then(
+    copyText(text).then(
       () => setCopy('copied'),
-      (error: unknown) => { console.error('Copying the code failed', error); setCopy('failed'); },
+      (error: unknown) => { console.error(`${label} failed`, error); setCopy('failed'); },
     );
-  }, [code]);
+  }, [text, label]);
 
   return (
-    <div className="relative my-3 rounded-xs bg-surface-container-lowest text-gray-100 overflow-hidden">
+    <button
+      type="button"
+      onClick={handleCopy}
+      className={cn('flex items-center gap-1 hover:text-on-surface transition-colors', className)}
+      aria-label={label}
+    >
+      {copy === 'copied' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+      <span role="status">{copy === 'copied' ? 'Copied' : copy === 'failed' ? 'Could not copy' : 'Copy'}</span>
+    </button>
+  );
+}
+
+export function CodeBlock({ language, code }: { language: string; code: string }) {
+  return (
+    <div className="relative my-3 rounded-xs bg-surface-container-lowest text-on-surface overflow-hidden">
       <div className="flex items-center justify-between px-4 py-1.5 bg-surface-container-low text-xs text-on-surface-variant">
         <span>{language || 'text'}</span>
-        <button
-          type="button"
-          onClick={handleCopy}
-          className="flex items-center gap-1 hover:text-on-surface transition-colors"
-          aria-label="Copy code"
-        >
-          {copy === 'copied' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-          <span role="status">{copy === 'copied' ? 'Copied' : copy === 'failed' ? 'Could not copy' : 'Copy'}</span>
-        </button>
+        <CopyButton text={code} label="Copy code" />
       </div>
       <pre className="p-4 overflow-x-auto text-sm leading-relaxed">
         <code>{code}</code>
@@ -302,7 +352,7 @@ export function Markdown({
             }
             const filePath = localFileLink(href, here());
             if (untrusted && (filePath || !href || pointsHere(href, here()))) return <span>{children}</span>;
-            if (filePath && onOpenFile) return <button type="button" onClick={() => onOpenFile(filePath)} className="text-primary underline hover:opacity-80" title={`Open ${filePath}`}>{children}</button>;
+            if (filePath && onOpenFile) return <LocalFileReference path={filePath} onOpen={onOpenFile}>{children}</LocalFileReference>;
             return (
               <a
                 href={href ?? '#'}

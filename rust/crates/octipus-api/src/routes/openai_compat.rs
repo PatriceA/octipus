@@ -543,6 +543,8 @@ const CLI_PATTERNS: &[&str] = &[
     "cli/claude",
     "cli/claude-code",
     "cli/antigravity",
+    "cli/copilot",
+    "cli/github-copilot",
     "cli/agy",
     "cli/gemini",
     "cli/gemini-cli",

@@ -776,11 +776,11 @@ async fn threads_stay_with_their_user_and_workspace() {
     let (_, bobs) = send(&app, "GET", THREADS, "bob", BOBS, None).await;
     assert_eq!(ids(&bobs), [id(5), id(6)]);
 
-    // Bob names Alice's workspace and gets his own default one. Alice asks in
-    // a shared space.
+    // Bob names Alice's workspace: not there for him. Alice asks in a shared
+    // space.
     let (status, body) = send(&app, "GET", THREADS, "bob", PROJECT, None).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(ids(&body), [id(5), id(6)], "{body}");
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["code"], "workspace_denied", "{body}");
     // A space has no Companion: such a request means the default workspace.
     assert_eq!(ids(&threads(&app, SPACE).await), [id(3), id(4), id(8)]);
     let (status, _) = send(&app, "GET", THREADS, "nobody", PROJECT, None).await;
@@ -1075,6 +1075,70 @@ async fn the_overview_counts_every_workspace_and_only_ones_own() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (status, _) = send(&app, "GET", NEEDS_YOU, "nobody", HOME, None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_snoozed_or_settled_chat_stops_needing_you_until_it_is_back() {
+    let (_pg, pool, app) = setup().await;
+    chat(&pool, 1, ALICE, HOME, "active").await;
+    run(&pool, 1, "failed", 1).await;
+    let uri = format!("/api/sessions/{}", id(1));
+    let patch = async |body: Value| send(&app, "PATCH", &uri, "alice", HOME, Some(body)).await;
+    assert_eq!(group(&threads(&app, HOME).await, 1), "needs_you");
+
+    let (status, body) = patch(json!({ "settled": true })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body["settledAt"].is_string() && body["snoozedUntil"].is_null(),
+        "{body}"
+    );
+    assert_eq!(group(&threads(&app, HOME).await, 1), "done");
+
+    // Snoozing instead; settled and snoozed are never both.
+    let (status, body) = patch(json!({ "snoozedUntil": "2099-01-01T08:00:00Z" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["snoozedUntil"], "2099-01-01T08:00:00.000Z");
+    assert!(body["settledAt"].is_null(), "{body}");
+    assert_eq!(group(&threads(&app, HOME).await, 1), "paused");
+    // A question it asks still waits for the owner.
+    permission_request(&pool, 1).await;
+    assert_eq!(group(&threads(&app, HOME).await, 1), "needs_you");
+    exec(&pool, "DELETE FROM permission_requests").await;
+    // Its time is up.
+    exec(
+        &pool,
+        "UPDATE sessions SET snoozed_until = now() - interval '1 second'",
+    )
+    .await;
+    assert_eq!(group(&threads(&app, HOME).await, 1), "needs_you");
+
+    let (status, body) = patch(json!({ "settled": true })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    exec(&pool, "UPDATE sessions SET title = 'renamed'").await;
+    assert_eq!(group(&threads(&app, HOME).await, 1), "done");
+    // A new message ends it.
+    // `setup` turns the triggers off to keep the times it wrote.
+    exec(
+        &pool,
+        "ALTER TABLE sessions ENABLE TRIGGER sessions_unsettle",
+    )
+    .await;
+    exec(
+        &pool,
+        "UPDATE sessions SET message_count = message_count + 1",
+    )
+    .await;
+    assert_eq!(group(&threads(&app, HOME).await, 1), "needs_you");
+
+    for bad in [
+        json!({ "snoozedUntil": "2001-01-01T00:00:00Z" }),
+        json!({ "snoozedUntil": "tomorrow" }),
+        json!({ "settled": "yes" }),
+        json!({ "settled": true, "snoozedUntil": "2099-01-01T00:00:00Z" }),
+    ] {
+        let (status, body) = patch(bad.clone()).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad} {body}");
+    }
 }
 
 /// What the thread list never shows is no activity either: Companion's own

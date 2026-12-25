@@ -945,8 +945,9 @@ pub(crate) async fn put_settings(
         let db = state.db().map_err(|error| internal(&error.to_string()))?;
         let enabled = data.get("enabled") == Some(&Value::Bool(true));
         let requested_model = st(&data, "modelName");
-        let preserving_model = if !enabled && !requested_model.is_empty() {
-            sqlx::query_scalar(
+        let preserving_model = !enabled
+            && !requested_model.is_empty()
+            && sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM companion_settings
                  WHERE user_id = $1::uuid AND workspace_id = $2::uuid AND model_name = $3)",
             )
@@ -954,10 +955,7 @@ pub(crate) async fn put_settings(
             .bind(&s.ws)
             .bind(requested_model)
             .fetch_one(db)
-            .await?
-        } else {
-            false
-        };
+            .await?;
         // Resolve model choices before locking settings. A disabled supervisor
         // can retain its existing choice even when that model is unavailable.
         if enabled || (!requested_model.is_empty() && !preserving_model) {
@@ -3014,7 +3012,9 @@ mod tests {
             true,
             &[]
         )));
-        assert!(controller_model_refusal().contains("Antigravity, Muse Code or Grok Build"));
+        assert!(
+            controller_model_refusal().contains("Antigravity, Copilot, Muse Code or Grok Build")
+        );
     }
 
     #[test]

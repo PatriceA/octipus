@@ -354,7 +354,7 @@ pub(crate) async fn route(state: Arc<AppState>, channel: Arc<dyn Channel>, msg: 
         Ok(match turn {
             Ok(r) if r.response.is_empty() => None,
             Ok(r) => {
-                let media = super::media::turn_media(r.run_id.as_deref()).await;
+                let media = super::media::turn_media(&r.media).await;
                 Some(Outbound {
                     content: for_channel(&r.response),
                     thread_id: None,

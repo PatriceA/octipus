@@ -1928,7 +1928,7 @@ async fn remaining_case_links_batch_both_kinds_without_cross_kind_or_admin_leaks
     assert_eq!((res.0, res.2), (StatusCode::OK, None), "{}", res.1);
     let links = res.1["links"].as_array().unwrap();
     assert_eq!(links.len(), 128);
-    for (i, pair) in links.chunks_exact(2).enumerate() {
+    for (i, pair) in links.as_chunks::<2>().0.iter().enumerate() {
         assert_eq!(pair[0]["entityType"], "contact");
         assert_eq!(pair[1]["entityType"], "record");
         assert_eq!(pair[0]["entityId"], pair[1]["entityId"]);
@@ -3517,7 +3517,7 @@ async fn pipeline_and_notifications_against_postgres() {
         )
     );
 
-    // Workspace header: owned slug, unknown slug (default), space member, non-member.
+    // Workspace header: owned slug, one that is not there, space member, non-member.
     let (_, b, ..) = w
         .call(
             "GET",
@@ -3534,14 +3534,56 @@ async fn pipeline_and_notifications_against_postgres() {
             .collect::<Vec<_>>(),
         ["A-side", "A1"]
     );
-    let (_, b, ..) = w
-        .call(
-            "GET",
-            "/api/notifications",
-            &[alice[0], ("x-octipus-workspace", "nope")],
-        )
-        .await;
-    assert_eq!(b["notifications"].as_array().unwrap().len(), 2);
+    // Unknown by slug or id, or another user's: refused the same way, so
+    // nothing lands in the default workspace instead, and nobody learns
+    // which ids exist. What a client recovers with still answers.
+    for gone in ["nope", "00000000-0000-4000-8000-00000000dead", WS_B] {
+        let named = [alice[0], ("x-octipus-workspace", gone)];
+        for (method, path) in [
+            ("GET", "/api/notifications"),
+            ("POST", "/api/notifications/read-all"),
+            ("GET", "/v1/models"),
+        ] {
+            let (s, b, ..) = w.call(method, path, &named).await;
+            assert_eq!(
+                (s, b),
+                (
+                    StatusCode::NOT_FOUND,
+                    json!({"error": "Workspace not found", "code": "workspace_denied"})
+                ),
+                "{method} {path} in {gone}"
+            );
+        }
+        for path in [
+            "/api/me/workspaces",
+            "/api/me/workspaces/overview",
+            "/api/spaces",
+            "/api/me/orgs",
+            "/api/remote-spaces",
+        ] {
+            // As without a workspace (not every group is mounted here).
+            let (s, b, ..) = w.call("GET", path, &named).await;
+            let (plain, want, ..) = w.call("GET", path, &alice).await;
+            assert_eq!((s, b), (plain, want), "{path} in {gone}");
+        }
+    }
+    assert_eq!(
+        w.scalar("SELECT read::text FROM notifications WHERE title = 'A1'")
+            .await
+            .as_deref(),
+        Some("false")
+    );
+    for default in ["", "all", "default"] {
+        let (s, b, ..) = w
+            .call(
+                "GET",
+                "/api/notifications",
+                &[alice[0], ("x-octipus-workspace", default)],
+            )
+            .await;
+        assert_eq!(s, StatusCode::OK, "{default:?}");
+        assert_eq!(b["notifications"].as_array().unwrap().len(), 2);
+    }
     let (_, b, ..) = w
         .call(
             "GET",
@@ -3560,7 +3602,7 @@ async fn pipeline_and_notifications_against_postgres() {
         (s, b),
         (
             StatusCode::NOT_FOUND,
-            json!({"error": "Space not found", "code": "workspace_denied"})
+            json!({"error": "Workspace not found", "code": "workspace_denied"})
         )
     );
 
@@ -5692,7 +5734,7 @@ async fn notes_validation_archive_and_space_boundaries() {
         (status, body, kind),
         (
             StatusCode::NOT_FOUND,
-            json!({"error": "Space not found", "code": "workspace_denied"}),
+            json!({"error": "Workspace not found", "code": "workspace_denied"}),
             None
         )
     );

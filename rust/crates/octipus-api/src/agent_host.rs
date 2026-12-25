@@ -545,7 +545,9 @@ impl KeyedProvider {
             .map_err(fatal)?;
         // A vendor CLI: never pseudonymized by Node either (`assertMayLeave` only).
         if self.row.provider == "cli" {
-            return crate::cli_host::complete(
+            use tracing::Instrument as _;
+            let span = octipus_core::telemetry::chat("cli", &req.model, false, None);
+            let out = crate::cli_host::complete(
                 &state,
                 &self.row,
                 session,
@@ -553,7 +555,12 @@ impl KeyedProvider {
                 self.media.as_deref(),
                 req,
             )
+            .instrument(span.clone())
             .await;
+            if out.is_err() {
+                octipus_core::telemetry::fail(&span, "ClassifiedError");
+            }
+            return out;
         }
         let shown =
             crate::chat_media::hydrate(&state, &self.row, session, self.media.as_deref(), req)
@@ -2246,7 +2253,9 @@ impl AgentHost {
         // let the loop go on in its own task.
         let first = std::future::poll_fn(|cx| std::task::Poll::Ready(run.as_mut().poll(cx))).await;
         if first.is_pending() {
-            tokio::spawn(run);
+            // Keeps the caller's span (the turn's), so the loop's model and
+            // tool spans stay in its trace.
+            tokio::spawn(tracing::Instrument::in_current_span(run));
         }
     }
 

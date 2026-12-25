@@ -91,6 +91,18 @@
       }
     },
     {
+      "key": "cliModels.copilotCli.binaryPath",
+      "category": "agent",
+      "valueType": "string",
+      "defaultValue": "copilot",
+      "description": "GitHub Copilot CLI executable name or absolute path. Validated at startup.",
+      "isSecret": false,
+      "envVar": "OCTIPUS_COPILOT_BINARY",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
       "key": "cliModels.museCli.binaryPath",
       "category": "agent",
       "valueType": "string",

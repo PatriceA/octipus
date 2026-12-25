@@ -485,7 +485,7 @@ pub fn pipeline_budget(
         projection_exceeds_pool: pool > 0.0 && projected.is_some_and(|p| spent + p > pool),
         pool,
         spent,
-        percent: (pool > 0.0).then(|| spent / pool * 100.0),
+        percent: (pool > 0.0).then_some(spent / pool * 100.0),
         remaining_items: remaining,
         projected_remaining_tokens: projected,
         projection_basis: if completed.is_empty() {

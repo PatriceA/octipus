@@ -347,7 +347,7 @@ test('a removed member is switched back to the default workspace and told why', 
   // a member of with 404 `workspace_denied` (except the recovery paths).
   await page.route(/\/api\/notes(\/|\?|$)/, (route) => {
     if (removed && route.request().headers()['x-octipus-workspace'] === SPACE_ID) {
-      return json(route, 404, { error: 'Space not found', code: 'workspace_denied' });
+      return json(route, 404, { error: 'Workspace not found', code: 'workspace_denied' });
     }
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith('/n1')) return json(route, 200, { id: 'n1', slug: 'plan', title: 'Plan', noteKind: 'note', tags: [], pinned: false, body: 'x', backlinks: [], outgoing: [] });

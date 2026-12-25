@@ -1361,28 +1361,48 @@ async fn run_child(
         scorers,
         scorer_host: scorer_host.as_ref().map(|h| h as &dyn ScorerHost),
     };
-    let result = spawn_child_routed(
-        &parent.node,
-        request,
-        &brief,
-        &levels,
-        policy,
-        routing,
-        |node, attempt| {
-            let detached = Arc::clone(&detached);
-            let dispatch = dispatch.clone();
-            let child = &child;
-            let attempt = attempt.clone();
-            async move {
-                // The child's whole run: too large to sit in its caller.
-                Box::pin(child.attempt(node, &attempt, |agent_id, handle, steering| {
-                    detached.worker_started(&dispatch, agent_id, steer_into(handle, steering));
-                }))
-                .await
-            }
-        },
+    // `agent.child`: the gates passed, so refusals stay out of the trace.
+    let span = octipus_core::telemetry::agent_child(
+        &parent.node.id,
+        params.role,
+        u64::from(depth),
+        !params.plan.is_empty(),
+    );
+    let child_span = span.clone();
+    let result = tracing::Instrument::instrument(
+        spawn_child_routed(
+            &parent.node,
+            request,
+            &brief,
+            &levels,
+            policy,
+            routing,
+            |node, attempt| {
+                let detached = Arc::clone(&detached);
+                let dispatch = dispatch.clone();
+                let child = &child;
+                let attempt = attempt.clone();
+                async move {
+                    // The child's whole run: too large to sit in its caller.
+                    Box::pin(child.attempt(node, &attempt, |agent_id, handle, steering| {
+                        detached.worker_started(&dispatch, agent_id, steer_into(handle, steering));
+                    }))
+                    .await
+                }
+            },
+        ),
+        span,
     )
     .await;
+    if let Ok(r) = &result {
+        octipus_core::telemetry::record_child_status(&child_span, r.status.as_str());
+        if r.status != octipus_agent::swarm::ChildStatus::Ok {
+            octipus_core::telemetry::fail(&child_span, "ChildFailed");
+        }
+    } else {
+        octipus_core::telemetry::record_child_status(&child_span, "refused");
+        octipus_core::telemetry::fail(&child_span, "SpawnRefused");
+    }
     // The child's own worktree, if it got one: committed, reported and
     // merged when safe, also when the spawn failed (`runChildWithRetry`'s
     // `finally`).

@@ -644,16 +644,15 @@ pub(crate) async fn delete(
         } else {
             false
         }
-    } else if is_uuid(&id) {
-        sqlx::query("DELETE FROM context_hooks WHERE id = $1::uuid AND user_id = $2::uuid")
-            .bind(&id)
-            .bind(user)
-            .execute(db)
-            .await?
-            .rows_affected()
-            > 0
     } else {
-        false
+        is_uuid(&id)
+            && sqlx::query("DELETE FROM context_hooks WHERE id = $1::uuid AND user_id = $2::uuid")
+                .bind(&id)
+                .bind(user)
+                .execute(db)
+                .await?
+                .rows_affected()
+                > 0
     };
     Ok(if deleted {
         Reply::ok(json!({ "ok": true }))

@@ -18,10 +18,15 @@ static DEFINITIONS: LazyLock<Result<Vec<Value>, serde_json::Error>> =
 pub(crate) fn description(adapter: &str) -> String {
     let output = if adapter == "Mistral Vibe" {
         "activity reported at completion. Guidance arrives with the next Octipus tool response. Late guidance is reported with the result and needs another message."
+    } else if adapter == "Copilot" {
+        "streamed activity. Guidance is added to the running turn."
     } else {
         "streamed activity. Guidance arrives with the next Octipus tool response. Late guidance can use a bounded follow-up turn."
     };
-    let control = if matches!(adapter, "Antigravity" | "Grok Build" | "Muse Code") {
+    let control = if matches!(
+        adapter,
+        "Antigravity" | "Copilot" | "Grok Build" | "Muse Code"
+    ) {
         "All actions use this session’s Octipus permissions; vendor-native tools are disabled."
     } else {
         "Octipus tool approvals use this session; vendor-native controls vary."

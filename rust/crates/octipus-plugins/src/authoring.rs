@@ -127,6 +127,9 @@ pub fn validate(dir: &Path) -> Vec<String> {
             "entry \"{entry}\" is missing and there is no Cargo.toml to build it from"
         ));
     }
+    if let Some(problem) = crate::declarations::node_server_problem(&manifest, Some(dir)) {
+        problems.push(format!("server.command: {problem}"));
+    }
     if let Err(e) = source_entries(dir) {
         problems.push(e.to_string());
     }
@@ -621,5 +624,12 @@ mod tests {
         assert!(p.iter().any(|m| m.contains("not a plugin name")), "{p:?}");
         assert!(p.iter().any(|m| m.contains("semantic version")), "{p:?}");
         assert!(p.iter().any(|m| m.contains("no Cargo.toml")), "{p:?}");
+        std::fs::write(
+            dir.path().join(MANIFEST_FILE),
+            r#"{"name":"xy","version":"1.0.0","server":{"command":"node"},"tools":{}}"#,
+        )
+        .unwrap();
+        let p = validate(dir.path());
+        assert!(p.iter().any(|m| m.contains("Node.js")), "{p:?}");
     }
 }

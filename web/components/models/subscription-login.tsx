@@ -35,6 +35,7 @@ export function SubscriptionLoginInfo({ login, label }: { login: SubscriptionLog
       <p id={id} hidden={!open} className="mt-1 text-xs text-on-surface-variant">
         {login.cli} runs on the login of this machine. A subscription usually covers your own use.
         {login.cli === 'Antigravity' && ' Google permits running the unmodified Antigravity CLI from other tools.'}
+        {login.cli === 'Copilot' && ' With a seat from work, your organisation decides whether you may use it this way, and it can see the usage.'}
         {' '}If other people use this install, check the provider&apos;s terms first. <TermsLink />
       </p>
     </div>

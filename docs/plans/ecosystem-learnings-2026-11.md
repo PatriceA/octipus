@@ -50,17 +50,17 @@ Updated 2026-12-24. The table says per item what is built and what is open.
 | C3, C7 | Not started | Inline UI exists for C3 (`web/components/chat/inline-ui/`); no ICS feed, Discord or Mattermost |
 | C5 request card, secret references | Built | `request_secret` (`octipus-api/src/secret_requests.rs`, `web/components/secret-request-form.tsx`; [AUTHENTICATED-CONNECTIONS.md](../AUTHENTICATED-CONNECTIONS.md#an-agent-asks-for-a-key)). 1Password and Bitwarden references: `octipus-api/src/secret_refs.rs` ([how to](../AUTHENTICATED-CONNECTIONS.md#keep-the-value-in-1password-or-bitwarden)). The tools `op` and `bws` are not in the Docker image, and no real account was tried yet |
 | C6 links and Try skill | Web part done | `/chat?new=1&prompt=&skill=` and a Try skill button (`web/lib/prompt-link.ts`). Open: the `octipus://` address of the desktop app, `role` and `workspace` in a link, `example-prompt:` in skills (needs a column in `skills`) |
-| D1 "Needs you" and lifecycle | Partial | One list for Today, the bell and the tray (`GET /api/me/needs-you`, the project home's grouping). Pin (`migration 0120_session_pinned.sql`); no snooze or settle yet |
+| D1 "Needs you" and lifecycle | Partial | One list for Today, the bell and the tray (`GET /api/me/needs-you`, the project home's grouping). Keep, snooze and settle in the session list; idle sessions settle after 7 days. Not built: settling on a merged PR (no link from a session to a PR) and the optional per-project settle actions |
 | D2, D3 | Not started | Plan-usage meters still zai and Moonshot only (`octipus-api/src/routes/models_cli.rs`); a side question exists (`gateway/handlers/side_question.rs`) |
 | E2 managed policy | Built | `octipus-api/src/policy.rs`, `octi policy check`; [POLICY.md](../POLICY.md). Locks settings, turns off chat bots and browser tools, caps vendor CLIs' permission mode. No relay switch |
 | E1, E3, E5 | Not started | |
 | E4 report a problem | Done | Account menu → draft issue, redacted and editable, submitted by the person on GitHub (`web/components/report-problem.tsx`, `web/lib/problem-report.ts`) |
 | F2 Codex app-server | Live messages done; limits, login and the end of `codex exec` open | `octipus-tools/src/cli_agent/codex_app.rs`; what is left is in [steering v2](steering-v2-2026-11.md), S3 |
-| F3 generic ACP adapter | Built, with one agent | `octipus-tools/src/cli_agent/acp.rs`: session, resume, model and effort, tokens, live messages, permission answers. Differs from the scope below: a request for a tool that is not from Octipus is refused, not shown as an approval, because the agents run without native tools. Open: Cursor, Copilot, OpenCode; a version check at start |
+| F3 generic ACP adapter | Built, with two agents | `octipus-tools/src/cli_agent/acp.rs`: session, resume, model and effort, tokens, live messages, permission answers. Differs from the scope below: a request for a tool that is not from Octipus is refused, not shown as an approval, because the agents run without native tools. Copilot added 2026-12-25: live messages (`_session/steering`), `session/load`, only Octipus tools; tested against a local model provider, not a subscription. Open: Cursor, OpenCode; a version check at start |
 | F4 Antigravity on ACP | Built, off by default | `OCTIPUS_ANTIGRAVITY_TRANSPORT=acp`. `agy` 1.6.3 ends every tool call after 3 minutes over ACP, with no setting against it, so stream-json stays the default and step 6 waits. The sign-in picker (step 4) is built: Google account, Gemini API key, Google Cloud. Open: a run with a real Google account |
 | F5 shared logins | Built, except the optional sign-in per person | `web/lib/subscription-login.ts`, `web/components/models/subscription-login.tsx`, notes in the My models form. The Claude token path with a second account is still untested |
 | F6 Claude on the CLI | Done (unchanged) | `claude -p … --output-format stream-json` (`args.rs:628-632`) |
-| F9 CLI as Companion model | Built | Every adapter with `octipus_tools_only` (Antigravity, Muse Code, Grok Build): `companion_capable` in `octipus-tools/src/cli_agent/worker.rs`, used by the binding (`routes/companion.rs`), the run (`agent_host.rs`) and the web picker (`src/shared/cli-capabilities.ts`). Open: a live run on each CLI |
+| F9 CLI as Companion model | Built | Every adapter with `octipus_tools_only` (Antigravity, Copilot, Muse Code, Grok Build): `companion_capable` in `octipus-tools/src/cli_agent/worker.rs`, used by the binding (`routes/companion.rs`), the run (`agent_host.rs`) and the web picker (`src/shared/cli-capabilities.ts`). Open: a live run on each CLI |
 | F7, F8 | Built | Info button and warning on Models, warning on Users, same-login note on Topics, `docs/CLI-AGENTS.md`. The setup wizard asks for no CLI login, so the link is in `docs/ONBOARDING.md`. Personal rows show the note in the add form only |
 | G1 proposed schedules | Done | `propose_schedule` in `octipus-tools/src/scheduling.rs` stores the offer switched off; the card is `web/components/chat/schedule-proposal.tsx`. The tool permission `propose` turns offers off |
 | G2 first real task | Done | `src/shared/onboarding/first-tasks.ts`, offered at the end of the guide as chat drafts |
@@ -72,11 +72,11 @@ Found in the check and not in the known-issues register:
 
 1. **Schedule `watch` probing was gone** (A3 above). Restored; the `command`
    kind can build on it.
-2. **OpenTelemetry export is gone.** Node 0.8.0 exported OTLP traces
-   (`docs/OBSERVABILITY.md` at `v0.8.0`, "Tracing (OpenTelemetry)"); the Rust
-   backend has no OTLP code and the doc now covers Prometheus only. The
-   accepted deviations of the port do not list it. This blocks the Langfuse
-   recipe in the [store plugins plan](store-plugins-and-core-extensions-2026-11.md).
+2. **OpenTelemetry export was gone.** Node 0.8.0 exported OTLP traces; the
+   Rust port had no OTLP code. Restored on 2026-12-25 with the same spans and
+   settings (`docs/OBSERVABILITY.md`, "Tracing (OpenTelemetry)"), which
+   unblocks the Langfuse recipe in the
+   [store plugins plan](store-plugins-and-core-extensions-2026-11.md).
 3. **The plugin store cannot run on the Rust host**
    ([store plugins plan, P0](store-plugins-and-core-extensions-2026-11.md#p0-bring-the-plugin-store-onto-the-rust-host)).
 

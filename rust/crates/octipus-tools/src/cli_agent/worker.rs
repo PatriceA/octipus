@@ -172,7 +172,7 @@ pub struct CliTool {
 const CLAUDE_QUOTA: &str =
     "rate.?limit|quota|exceeded|too many|hit your .{0,20}limit|usage limit|limit reached";
 
-static CLI_TOOLS: [CliTool; 8] = [
+static CLI_TOOLS: [CliTool; 9] = [
     CliTool {
         name: "Claude Code",
         adapter: "Claude Code",
@@ -190,6 +190,15 @@ static CLI_TOOLS: [CliTool; 8] = [
         octipus_tools_only: true,
         patterns: &["cli/antigravity", "cli/agy", "cli/gemini", "cli/gemini-cli"],
         quota: "rate.?limit|quota|exceeded|resource.?exhausted",
+    },
+    CliTool {
+        name: "Copilot",
+        adapter: "Copilot",
+        quota_provider: "copilot",
+        model_provider: "github",
+        octipus_tools_only: true,
+        patterns: &["cli/copilot", "cli/github-copilot"],
+        quota: "rate.?limit|quota|exceeded|premium request|limit reached|usage limit",
     },
     // isProviderQuotaMessage || the adapter's own pattern.
     CliTool {
@@ -270,7 +279,7 @@ pub fn companion_capable(model_id: &str) -> bool {
 }
 
 /// The adapters [`companion_capable`] admits, in table order: "Antigravity,
-/// Muse Code or Grok Build".
+/// Copilot, Muse Code or Grok Build".
 #[must_use]
 pub fn companion_capable_names() -> String {
     let names: Vec<&str> = CLI_TOOLS
@@ -395,14 +404,26 @@ pub fn build_child_env(
         "mistral" => &["MISTRAL_API_KEY"],
         "meta" => &["META_API_KEY"],
         "grok" => &["XAI_API_KEY"],
+        // Not `GH_TOKEN` or `GITHUB_TOKEN`: those are Octipus's own or a
+        // repository's, and Copilot would sign in with them.
+        "github" => &["COPILOT_GITHUB_TOKEN"],
         _ => &[],
     };
-    if model_provider == "google" {
-        pass(&mut env, "ANTIGRAVITY_GEMINI_DIR");
-    }
-    if model_provider == "grok" {
-        pass(&mut env, "GROK_HOME");
-        pass(&mut env, "GROK_AUTH_PATH");
+    // Where the CLI's own login is found.
+    let login: &[&str] = match model_provider {
+        "google" => &["ANTIGRAVITY_GEMINI_DIR"],
+        "grok" => &["GROK_HOME", "GROK_AUTH_PATH"],
+        // The keychain that holds `copilot login`, and an enterprise's host.
+        "github" => &[
+            "DBUS_SESSION_BUS_ADDRESS",
+            "XDG_RUNTIME_DIR",
+            "COPILOT_GH_HOST",
+            "GH_HOST",
+        ],
+        _ => &[],
+    };
+    for k in login {
+        pass(&mut env, k);
     }
     if inherit_api_keys {
         for k in auth {
@@ -1316,7 +1337,7 @@ impl Shared {
         {
             return;
         }
-        let guidance: Vec<Message> = self.steering_queue.drain(..).collect();
+        let guidance: Vec<Message> = std::mem::take(&mut self.steering_queue);
         let uuid = uuid::Uuid::new_v4().to_string();
         let content: Vec<&str> = guidance.iter().map(|m| m.content.as_str()).collect();
         if self.native_steering {
@@ -1584,7 +1605,8 @@ impl Invocation {
                         self.tool.model_provider,
                         "anthropic" | "zai" | "moonshot" | "grok"
                     );
-                    let aggregate = messages_usage || self.tool.adapter == "Antigravity";
+                    let aggregate =
+                        messages_usage || matches!(self.tool.adapter, "Antigravity" | "Copilot");
                     let n = |k: &str| int(stats.get(k)).unwrap_or(0);
                     let input = n("inputTokens")
                         + if messages_usage {
@@ -1669,7 +1691,7 @@ impl Invocation {
             }
             CliSignal::TokenUsage(t) => {
                 let n = |k: &str| int(t.get(k)).unwrap_or(0);
-                if self.tool.adapter == "Antigravity" {
+                if matches!(self.tool.adapter, "Antigravity" | "Copilot") {
                     self.usage = Usage {
                         input_tokens: self.usage.input_tokens + n("input"),
                         output_tokens: self.usage.output_tokens + n("output"),
@@ -2227,7 +2249,7 @@ impl CliWorker {
             };
             return (shown, true);
         }
-        let presented: Vec<Message> = sh.steering_queue.drain(..).collect();
+        let presented: Vec<Message> = std::mem::take(&mut sh.steering_queue);
         sh.turn.messages.extend(presented.iter().cloned());
         (presented, false)
     }
@@ -2466,7 +2488,6 @@ impl CliWorker {
     /// # Errors
     /// The invocation could not run or the CLI failed; a stopped run is `Ok`
     /// with what it captured (the caller reads [`WorkerSnapshot::aborted`]).
-    #[must_use]
     pub fn execute_cli(&self, opts: ExecOpts) -> BoxFuture<'_, Result<String, CliError>> {
         Box::pin(self.execute_once(opts))
     }
@@ -2596,6 +2617,7 @@ impl CliWorker {
             "Codex CLI" => var("CODEX_MODEL"),
             "Antigravity" => var("ANTIGRAVITY_MODEL").or_else(|| var("GEMINI_MODEL")),
             "Muse Code" => var("MUSE_MODEL"),
+            "Copilot" => var("COPILOT_MODEL"),
             _ => None,
         };
         let override_model = settings
@@ -3632,6 +3654,8 @@ mod tests {
             "cli/antigravity",
             "cli/agy",
             "cli/gemini-cli",
+            "cli/copilot",
+            "cli/github-copilot/gpt-6",
             "cli/muse",
             "cli/muse/large",
             "cli/grok-build",
@@ -3653,7 +3677,7 @@ mod tests {
         }
         assert_eq!(
             companion_capable_names(),
-            "Antigravity, Muse Code or Grok Build"
+            "Antigravity, Copilot, Muse Code or Grok Build"
         );
     }
 
@@ -3710,5 +3734,27 @@ mod tests {
             provider_reset_at("limit. Try again at 2026-12-01T00:00:00Z.").as_deref(),
             Some("2026-12-01T00:00:00.000Z")
         );
+    }
+
+    /// Copilot signs in with `GH_TOKEN` or `GITHUB_TOKEN` if it sees one.
+    #[test]
+    fn copilot_gets_only_the_token_meant_for_it() {
+        let set = |k: &str| (k.to_owned(), "x".to_owned());
+        let process = vec![
+            set("GH_TOKEN"),
+            set("GITHUB_TOKEN"),
+            set("COPILOT_GITHUB_TOKEN"),
+            set("XDG_RUNTIME_DIR"),
+        ];
+        // Of those, what the child gets; it gets a few things of its own too.
+        let keys = |inherit: bool| -> Vec<String> {
+            let env = build_child_env("github", &Vec::new(), inherit, &process);
+            env.into_iter()
+                .map(|(k, _)| k)
+                .filter(|k| process.iter().any(|(set, _)| set == k))
+                .collect()
+        };
+        assert_eq!(keys(false), ["XDG_RUNTIME_DIR"]);
+        assert_eq!(keys(true), ["XDG_RUNTIME_DIR", "COPILOT_GITHUB_TOKEN"]);
     }
 }
