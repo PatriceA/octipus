@@ -88,7 +88,52 @@ impl Channel for WebChat {
 }
 
 static CHANNELS: LazyLock<RwLock<Vec<Arc<dyn Channel>>>> =
-    LazyLock::new(|| RwLock::new(vec![Arc::new(WebChat) as Arc<dyn Channel>]));
+    LazyLock::new(|| RwLock::new(vec![Arc::new(Traced(Arc::new(WebChat))) as Arc<dyn Channel>]));
+
+/// An adapter as the registry hands it out: every `send` is a
+/// `channel.deliver` span that records the channel type and the number of
+/// attachments only, never the recipient or the text.
+struct Traced(Arc<dyn Channel>);
+
+#[async_trait]
+impl Channel for Traced {
+    fn kind(&self) -> &'static str {
+        self.0.kind()
+    }
+    fn name(&self) -> &'static str {
+        self.0.name()
+    }
+    fn connected(&self) -> bool {
+        self.0.connected()
+    }
+    fn verify(&self, query: &HashMap<String, String>) -> (u16, String) {
+        self.0.verify(query)
+    }
+    async fn webhook(&self, headers: &HeaderMap, body: Bytes) -> Response {
+        self.0.webhook(headers, body).await
+    }
+    async fn send(&self, channel_id: &str, msg: &Outbound) -> Result<String, String> {
+        let span = octipus_core::telemetry::channel_deliver(
+            self.0.kind(),
+            u64::try_from(msg.attachments.len()).unwrap_or(u64::MAX),
+        );
+        let sent =
+            tracing::Instrument::instrument(self.0.send(channel_id, msg), span.clone()).await;
+        if sent.is_err() {
+            octipus_core::telemetry::fail(&span, "DeliveryFailed");
+        }
+        sent
+    }
+    async fn typing(&self, channel_id: &str) {
+        self.0.typing(channel_id).await;
+    }
+    async fn fetch_media(&self, url: &str) -> Result<Vec<u8>, String> {
+        self.0.fetch_media(url).await
+    }
+    fn stop(&self) {
+        self.0.stop();
+    }
+}
 
 fn rank(kind: &str) -> usize {
     DISCOVERY_ORDER
@@ -103,7 +148,7 @@ pub(crate) fn register(channel: Arc<dyn Channel>) {
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     all.retain(|c| c.kind() != channel.kind());
-    all.push(channel);
+    all.push(Arc::new(Traced(channel)));
     all.sort_by_key(|c| rank(c.kind()));
 }
 

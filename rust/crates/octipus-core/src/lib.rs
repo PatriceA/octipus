@@ -6,6 +6,7 @@ pub mod config;
 pub mod error;
 pub mod plugin_runtime;
 pub mod swarm;
+pub mod telemetry;
 
 pub use classification::{ClassifiedError, FailoverReason, RawError, RecoveryAction, classify};
 pub use config::{Config, Requirement, Secret};

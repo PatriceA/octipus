@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use octipus_core::classification::parse_retry_after;
 use octipus_core::{ClassifiedError, FailoverReason, RawError, RecoveryAction, classify};
 use serde_json::{Map, Value};
+use tracing::Instrument as _;
 
 use crate::args::parse_tool_call_arguments;
 use crate::body::{self, Built, CustomAuth, CustomEndpoint, OllamaOptions, Settings};
@@ -742,6 +743,16 @@ impl Provider {
     /// Transport failure, non-2xx answer, unparsable body or tool arguments,
     /// each classified.
     pub async fn complete(&self, req: &Request) -> Result<Completion, ClassifiedError> {
+        let span = octipus_core::telemetry::chat(&self.name, &req.model, false, None);
+        let out = self.complete_once(req).instrument(span.clone()).await;
+        match &out {
+            Ok(c) => record_usage(&span, Some(&c.model), &c.usage),
+            Err(_) => octipus_core::telemetry::fail(&span, "ClassifiedError"),
+        }
+        out
+    }
+
+    async fn complete_once(&self, req: &Request) -> Result<Completion, ClassifiedError> {
         let start = Instant::now();
         let (built, resp) = self
             .send_built(self.build(req, false)?, &req.model, false)
@@ -757,9 +768,23 @@ impl Provider {
     /// # Errors
     /// Transport failure or non-2xx answer before the first byte, classified.
     pub async fn stream(&self, req: &Request) -> Result<ChunkStream, ClassifiedError> {
+        let span = octipus_core::telemetry::chat(&self.name, &req.model, true, None);
+        match self.stream_once(req).instrument(span.clone()).await {
+            Ok(mut stream) => {
+                stream.span = Some(span);
+                Ok(stream)
+            }
+            Err(e) => {
+                octipus_core::telemetry::fail(&span, "ClassifiedError");
+                Err(e)
+            }
+        }
+    }
+
+    async fn stream_once(&self, req: &Request) -> Result<ChunkStream, ClassifiedError> {
         if self.dialect == Dialect::Ollama && body::ollama_native_requested(req) {
             // Node answers a native-mode stream with one whole native call.
-            let c = self.complete(req).await?;
+            let c = self.complete_once(req).await?;
             return Ok(ChunkStream::replay(&self.name, replay_chunks(c)));
         }
         let (built, response) = self
@@ -781,8 +806,24 @@ impl Provider {
             pending: VecDeque::new(),
             ended: false,
             meter: None,
+            span: None,
+            model_seen: false,
         })
     }
+}
+
+/// A model call's answer on its `chat` span.
+fn record_usage(span: &tracing::Span, model: Option<&str>, usage: &Usage) {
+    octipus_core::telemetry::record_chat_usage(
+        span,
+        &octipus_core::telemetry::ChatUsage {
+            response_model: model.filter(|m| !m.is_empty()),
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            cache_read_tokens: usage.cache_read_tokens,
+            estimated: !usage.available,
+        },
+    );
 }
 
 /// The chunks Node's Ollama provider yields for a whole native answer.
@@ -900,6 +941,10 @@ pub struct ChunkStream {
     ended: bool,
     /// The router's accounting, settled when the stream ends, fails or is dropped.
     meter: Option<crate::failover::Meter>,
+    /// The call's `chat` span, ended when the stream is dropped.
+    span: Option<tracing::Span>,
+    /// The answering model is recorded once, from the first chunk naming it.
+    model_seen: bool,
 }
 
 impl ChunkStream {
@@ -918,6 +963,8 @@ impl ChunkStream {
             pending: chunks.into(),
             ended: true,
             meter: None,
+            span: None,
+            model_seen: false,
         }
     }
 
@@ -931,6 +978,21 @@ impl ChunkStream {
     /// in Node: what arrived is what the caller gets.
     pub async fn next(&mut self) -> Option<Result<StreamChunk, ClassifiedError>> {
         let item = self.read().await;
+        if let Some(span) = &self.span {
+            match &item {
+                Some(Ok(chunk)) => {
+                    if let Some(model) = chunk.model.as_deref().filter(|_| !self.model_seen) {
+                        self.model_seen = true;
+                        span.record("gen_ai.response.model", model);
+                    }
+                    if let Some(usage) = &chunk.usage {
+                        record_usage(span, None, usage);
+                    }
+                }
+                Some(Err(_)) => octipus_core::telemetry::fail(span, "ClassifiedError"),
+                None => {}
+            }
+        }
         match &item {
             Some(Ok(chunk)) => {
                 if let Some(meter) = self.meter.as_mut() {

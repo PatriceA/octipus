@@ -195,7 +195,11 @@ async fn drain(state: Arc<AppState>, room: String) {
         };
         last = Some(req.requester_id.clone());
         announce(&state, &room, "started", &req, json!({}));
-        let ended = run_turn(&state, &room, &req, &abort).await;
+        // `agent.run` of a room turn: no run id, the room is the session.
+        let span = octipus_core::telemetry::agent_run(None, &room, "room", "room", None);
+        let ended =
+            tracing::Instrument::instrument(run_turn(&state, &room, &req, &abort), span.clone())
+                .await;
         let (outcome, error) = match ended {
             _ if abort.is_cancelled() => ("stopped", None),
             Ok(()) => ("success", None),
@@ -205,6 +209,11 @@ async fn drain(state: Arc<AppState>, room: String) {
                 Some(format!("Octipus could not answer {}", req.requester_name)),
             ),
         };
+        octipus_core::telemetry::record_outcome(&span, outcome);
+        if outcome == "failed" {
+            octipus_core::telemetry::fail(&span, "TurnError");
+        }
+        drop(span);
         stop_room_agents(&state, &room, true);
         if let Some(s) = rooms().get_mut(&room) {
             s.running = None;

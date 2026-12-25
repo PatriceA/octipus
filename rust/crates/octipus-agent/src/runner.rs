@@ -878,13 +878,37 @@ impl<M: ChatModel> Agent<M> {
     /// The run of `call`: an advertised tool, else the fallback's; `None`
     /// when neither serves the name.
     fn dispatch(&self, call: &octipus_models::ToolCall) -> Option<ToolFuture> {
-        match self.tools.iter().find(|t| t.spec.name == call.name) {
+        use tracing::Instrument as _;
+        let run = match self.tools.iter().find(|t| t.spec.name == call.name) {
             Some(tool) => Some((tool.run)(call.arguments.clone())),
             None => self
                 .fallback
                 .as_ref()
                 .and_then(|f| f(&call.name, call.arguments.clone())),
+        }?;
+        // `execute_tool <name>`: its model calls and child agents nest under it.
+        let (agent_id, role) = self
+            .handle
+            .as_ref()
+            .map(|h| (h.id(), h.context().role))
+            .unwrap_or_default();
+        let span = octipus_core::telemetry::execute_tool(
+            &call.name,
+            Some(call.id.as_str()).filter(|id| !id.is_empty()),
+            None,
+            &agent_id,
+            &role,
+        );
+        if span.is_disabled() {
+            return Some(run);
         }
+        Some(Box::pin(async move {
+            let out = run.instrument(span.clone()).await;
+            if out.is_err() {
+                octipus_core::telemetry::fail(&span, "ToolError");
+            }
+            out
+        }))
     }
 
     /// Whether the request with its thinking nears the window: a server that

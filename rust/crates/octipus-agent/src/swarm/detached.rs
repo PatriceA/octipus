@@ -411,7 +411,9 @@ impl DetachedChildren {
             ));
         }
         let (tx, rx) = watch::channel(None);
-        let task = tokio::spawn(spawn);
+        // The child's `agent.child` span stays under the tool call that
+        // spawned it.
+        let task = tokio::spawn(tracing::Instrument::in_current_span(spawn));
         let abort = task.abort_handle();
         let handle = child_id.to_owned();
         tokio::spawn(async move {
