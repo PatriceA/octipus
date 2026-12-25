@@ -10,6 +10,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
+use tokio::time::Instant;
 
 use super::assistant::{AssistantDeps, PhoneAssistant, TurnEvent, spoken_answer};
 use super::media::{
@@ -281,11 +282,15 @@ fn media_pieces_match_node() {
 }
 
 #[derive(Default)]
-struct FakeDeps {
-    script: Value,
-    log: Mutex<Vec<Value>>,
-    gates: Mutex<std::collections::HashMap<String, tokio::sync::oneshot::Sender<()>>>,
-    assistant: OnceLock<std::sync::Weak<PhoneAssistant>>,
+pub(super) struct FakeDeps {
+    pub(super) script: Value,
+    pub(super) log: Mutex<Vec<Value>>,
+    pub(super) gates: Mutex<std::collections::HashMap<String, tokio::sync::oneshot::Sender<()>>>,
+    pub(super) assistant: OnceLock<std::sync::Weak<PhoneAssistant>>,
+    /// Each of these answers (`permission p1 true`) fails once.
+    pub(super) fails: Mutex<Vec<String>>,
+    /// Holds every answer back while set.
+    pub(super) hold: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
 }
 
 impl AssistantDeps for Arc<FakeDeps> {
@@ -325,6 +330,17 @@ impl AssistantDeps for Arc<FakeDeps> {
             .lock()
             .unwrap()
             .push(json!(["permission", id, allow]));
+        let mut fails = self.fails.lock().unwrap();
+        if let Some(i) = fails.iter().position(|f| *f == format!("{id} {allow}")) {
+            fails.remove(i);
+            return Box::pin(async { Err("not saved".to_owned()) });
+        }
+        if let Some(hold) = self.hold.lock().unwrap().clone() {
+            return Box::pin(async move {
+                drop(hold.acquire().await);
+                Ok(())
+            });
+        }
         if let Some(g) = self.gates.lock().unwrap().remove(&id) {
             let _ = g.send(());
         }
@@ -363,12 +379,17 @@ async fn rust_assistant(input: &Value) -> Value {
     deps.assistant.set(Arc::downgrade(&a)).ok();
     let mut replies = vec![];
     for said in input["said"].as_array().unwrap() {
-        a.heard(said.as_str().unwrap());
+        a.heard(said.as_str().unwrap(), a.answers(Instant::now()));
         let mut rx = a.reply();
         let mut parts = String::new();
         while let Some(p) = rx.recv().await {
             match p {
                 ReplyPiece::Delta(d) => parts.push_str(&d),
+                ReplyPiece::Question { id, line } => {
+                    parts.push_str(&line);
+                    a.playing(&id, Instant::now());
+                    a.finished(&id);
+                }
                 ReplyPiece::Done { .. } => break,
                 ReplyPiece::Failed(e) => {
                     parts.push_str("FAILED:");
@@ -457,6 +478,11 @@ async fn phone_assistant_matches_node() {
 
 /// Exercise lifecycle transitions without concurrent event delivery:
 /// each injected event finishes before the next utterance or close.
+///
+/// Eight cases have an answer of Rust's own (`rust`): Node took what the
+/// caller said as the answer to a question that was raised but never read out
+/// to them. Here only a question that has begun to play can be answered; until
+/// then a yes or no sends nothing, and the question is asked.
 #[tokio::test]
 async fn phone_assistant_lifecycle_boundaries_match_node() {
     let permission = json!({ "type": "permission.request", "sessionId": "s1", "userId": "u1", "payload": { "requestId": "p1", "toolName": "shell__run" } });
@@ -466,6 +492,16 @@ async fn phone_assistant_lifecycle_boundaries_match_node() {
         (&permission, "permission", "p1"),
         (&approval, "approval", "a1"),
     ] {
+        let line = if kind == "permission" {
+            "I need your permission to use shell run. Say yes to allow it, or no."
+        } else {
+            "Proceed? Say yes or no."
+        };
+        let refused = if kind == "permission" {
+            json!([kind, id, false])
+        } else {
+            json!([kind, id, false, ""])
+        };
         for (said, yes, fresh) in [
             ("YES, please!", true, false),
             ("Nein danke.", false, false),
@@ -484,6 +520,10 @@ async fn phone_assistant_lifecycle_boundaries_match_node() {
                 "name": format!("{kind}: {said}"),
                 "steps": [{ "event": event }, { "heard": said, "reply": true }],
                 "expected": { "log": log, "replies": [""] },
+                "rust": {
+                    "log": if fresh { json!([["send", said], refused]) } else { json!([refused]) },
+                    "replies": [line],
+                },
             }));
         }
         let answer = if kind == "permission" {
@@ -537,11 +577,20 @@ async fn phone_assistant_lifecycle_boundaries_match_node() {
                 { "heard": "yes", "reply": true },
             ],
             "expected": { "log": [["permission", "p1", true]], "replies": [""] },
+            "rust": {
+                "log": [["permission", "p1", false]],
+                "replies": ["I need your permission to use shell run. Say yes to allow it, or no."],
+            },
         }),
         json!({
             "name": "blank utterance cannot approve",
             "steps": [{ "event": permission }, { "heard": "   ", "reply": true }],
             "expected": { "log": [["permission", "p1", false]], "replies": [""] },
+            // Never approved either way; Rust asks what was not asked yet.
+            "rust": {
+                "log": [["permission", "p1", false]],
+                "replies": ["I need your permission to use shell run. Say yes to allow it, or no."],
+            },
         }),
         json!({
             "name": "utterances coalesce before reply",
@@ -580,7 +629,7 @@ async fn phone_assistant_lifecycle_boundaries_match_node() {
                 });
             }
             if let Some(said) = step["heard"].as_str() {
-                a.heard(said);
+                a.heard(said, a.answers(Instant::now()));
             }
             if step["reply"] == true {
                 let mut rx = a.reply();
@@ -588,6 +637,7 @@ async fn phone_assistant_lifecycle_boundaries_match_node() {
                 while let Some(piece) = rx.recv().await {
                     match piece {
                         ReplyPiece::Delta(part) => text.push_str(&part),
+                        ReplyPiece::Question { line, .. } => text.push_str(&line),
                         ReplyPiece::Done { end_call } => {
                             assert!(!end_call);
                             break;
@@ -615,7 +665,7 @@ async fn phone_assistant_lifecycle_boundaries_match_node() {
 }
 
 /// Waits until the assistant asked its host for `n` things.
-async fn logged(deps: &FakeDeps, n: usize) {
+pub(super) async fn logged(deps: &FakeDeps, n: usize) {
     tokio::time::timeout(std::time::Duration::from_secs(20), async {
         while deps.log.lock().unwrap().len() < n {
             tokio::task::yield_now().await;
@@ -626,15 +676,24 @@ async fn logged(deps: &FakeDeps, n: usize) {
 }
 
 async fn said(a: &Arc<PhoneAssistant>, words: &str) -> String {
-    a.heard(words);
-    heard(a.reply()).await
+    a.heard(words, a.answers(Instant::now()));
+    heard(a, a.reply()).await
 }
 
-async fn heard(mut rx: tokio::sync::mpsc::UnboundedReceiver<ReplyPiece>) -> String {
+/// The reply, played to its end.
+async fn heard(
+    a: &PhoneAssistant,
+    mut rx: tokio::sync::mpsc::UnboundedReceiver<ReplyPiece>,
+) -> String {
     let mut text = String::new();
     while let Some(piece) = rx.recv().await {
         match piece {
             ReplyPiece::Delta(part) => text.push_str(&part),
+            ReplyPiece::Question { id, line } => {
+                text.push_str(&line);
+                a.playing(&id, Instant::now());
+                a.finished(&id);
+            }
             ReplyPiece::Done { .. } => break,
             ReplyPiece::Failed(error) => panic!("{error}"),
         }
@@ -672,13 +731,13 @@ async fn the_caller_answers_one_question_after_the_other() {
             json!({ "requestId": id, "toolName": tool }),
         );
     };
-    a.heard("Tidy up");
+    a.heard("Tidy up", None);
     let first = a.reply();
     logged(&deps, 1).await;
     asks("p1", "delete");
     asks("p2", "archive");
     asks("p3", "compress");
-    let first = heard(first).await;
+    let first = heard(&a, first).await;
     assert!(
         first.contains("delete") && !first.contains("archive"),
         "{first}"
@@ -710,6 +769,168 @@ async fn the_caller_answers_one_question_after_the_other() {
             ["permission", "p5", false],
         ])
     );
+}
+
+/// One assistant on the line, its host and a way to raise permission questions.
+struct Line {
+    a: Arc<PhoneAssistant>,
+    deps: Arc<FakeDeps>,
+}
+
+impl Line {
+    fn new(script: Value) -> Self {
+        let deps = Arc::new(FakeDeps {
+            script,
+            ..FakeDeps::default()
+        });
+        let a = PhoneAssistant::new(
+            "c1".into(),
+            "u1".into(),
+            "s1".into(),
+            Some("en".into()),
+            Arc::new(Arc::clone(&deps)),
+        );
+        deps.assistant.set(Arc::downgrade(&a)).ok();
+        Self { a, deps }
+    }
+
+    fn event(&self, kind: &str, payload: Value) {
+        self.a.on_event(&TurnEvent {
+            kind: kind.into(),
+            session_id: Some("s1".into()),
+            user_id: Some("u1".into()),
+            payload,
+        });
+    }
+
+    fn asks(&self, id: &str) {
+        self.event(
+            "permission.request",
+            json!({ "requestId": id, "toolName": id }),
+        );
+    }
+
+    fn log(&self) -> Value {
+        json!(self.deps.log.lock().unwrap().clone())
+    }
+}
+
+/// An utterance that began before the question played is not its answer, nor
+/// is one that was meant for another question.
+#[tokio::test(start_paused = true)]
+async fn only_what_is_said_after_a_question_played_answers_it() {
+    let line = Line::new(json!({}));
+    let before = Instant::now();
+    line.asks("p1");
+    assert_eq!(line.a.answers(before), None);
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    line.a.playing("p1", Instant::now());
+    assert_eq!(line.a.answers(before), None);
+    line.a.heard("yes", line.a.answers(before));
+    assert!(heard(&line.a, line.a.reply()).await.contains("p1"));
+    assert_eq!(line.log(), json!([]));
+    // Said to p1, which is answered in the app before it is understood.
+    let answers = line.a.answers(Instant::now());
+    assert_eq!(answers.as_deref(), Some("p1"));
+    line.asks("p3");
+    line.event("permission.resolved", json!({ "requestId": "p1" }));
+    line.a.heard("yes", answers);
+    assert!(heard(&line.a, line.a.reply()).await.contains("p3"));
+    assert_eq!(line.log(), json!([]));
+    said(&line.a, "yes").await;
+    assert_eq!(line.log(), json!([["permission", "p3", true]]));
+}
+
+/// A line that was cut off before its scheduled play time was not heard.
+#[tokio::test(start_paused = true)]
+async fn a_line_cut_off_before_it_plays_was_not_asked() {
+    let line = Line::new(json!({}));
+    line.asks("p1");
+    let soon = Instant::now() + std::time::Duration::from_millis(80);
+    line.a.playing("p1", soon);
+    line.a.cut_off();
+    assert_eq!(line.a.answers(soon), None);
+    line.a.playing("p1", Instant::now());
+    line.a.cut_off();
+    assert_eq!(line.a.answers(soon).as_deref(), Some("p1"));
+}
+
+/// A yes that cannot be saved refuses the question and says so. A refusal
+/// that cannot be saved either is tried again.
+#[tokio::test]
+async fn an_answer_that_cannot_be_saved_does_not_leave_the_turn_waiting() {
+    let line = Line::new(json!({}));
+    line.deps.fails.lock().unwrap().extend([
+        "p1 true".to_owned(),
+        "p2 true".into(),
+        "p2 false".into(),
+    ]);
+    line.asks("p1");
+    said(&line.a, "hello").await;
+    let told = said(&line.a, "yes").await;
+    assert!(told.contains("couldn't save your answer"), "{told}");
+    line.asks("p2");
+    heard(&line.a, line.a.reply()).await;
+    said(&line.a, "yes").await;
+    line.a.close().await;
+    assert_eq!(
+        line.log(),
+        json!([
+            ["send", "hello"],
+            ["permission", "p1", true],
+            ["permission", "p1", false],
+            ["permission", "p2", true],
+            ["permission", "p2", false],
+            ["permission", "p2", false],
+        ])
+    );
+}
+
+/// A secret and a form need more than a yes or no: refused at once, never put
+/// as a yes-or-no question, and the caller is told.
+#[tokio::test]
+async fn what_a_voice_cannot_answer_is_refused_and_told() {
+    let line = Line::new(json!({}));
+    line.event(
+        "agent.approval_required",
+        json!({ "requestId": "a1", "question": "Which key?", "secret": { "name": "KEY" } }),
+    );
+    line.event(
+        "permission.request",
+        json!({ "requestId": "p1", "toolName": "AskUserQuestion", "toolId": "cli-native:AskUserQuestion" }),
+    );
+    assert!(line.a.owes());
+    let told = heard(&line.a, line.a.reply()).await;
+    assert!(told.contains("can't take on the phone"), "{told}");
+    assert!(
+        !told.contains("yes") && !told.contains("Which key"),
+        "{told}"
+    );
+    logged(&line.deps, 2).await;
+    assert_eq!(
+        line.log(),
+        json!([["approval", "a1", false, ""], ["permission", "p1", false]])
+    );
+    assert!(!line.a.owes());
+}
+
+/// The caller hangs up while their answer is being saved: what they said
+/// starts no new turn.
+#[tokio::test]
+async fn nothing_starts_after_the_call_ended() {
+    let line = Line::new(json!({}));
+    line.asks("p1");
+    heard(&line.a, line.a.reply()).await;
+    let hold = Arc::new(tokio::sync::Semaphore::new(0));
+    *line.deps.hold.lock().unwrap() = Some(Arc::clone(&hold));
+    line.a
+        .heard("first tell me the time", line.a.answers(Instant::now()));
+    let reply = line.a.reply();
+    logged(&line.deps, 1).await;
+    line.a.close().await;
+    hold.add_permits(1);
+    assert_eq!(heard(&line.a, reply).await, "");
+    assert_eq!(line.log(), json!([["permission", "p1", false]]));
 }
 
 /// Report codec work for a fixed 30-second call without a wall-clock assertion:

@@ -612,8 +612,12 @@ your permission, or an approval the agent asks for, cannot be shown on a
 phone, so it is asked aloud ("I need your permission to use … Say yes to allow
 it, or no."): only a plain yes (yes, okay, go ahead, ja) allows it; anything
 else refuses it, and whatever you said beyond a plain no is then your next
-request. Several questions are asked one after the other. One still open when
-you hang up is refused, and so is one that comes later. The request also
+request. What you say answers a question only when its line had begun to play
+before you began to speak; one you did not get to hear is asked (again).
+Several questions are asked one after the other. One still open when
+you hang up is refused, and so is one that comes later. A request that yes or no
+cannot answer (a secret, a form of a vendor CLI) is refused and you are told so;
+the same goes for a yes that could not be saved. The request also
 shows in the web and mobile apps as usual, and answering it there works too.
 If you talk over a reply, the turn still finishes; its answer is in the chat.
 

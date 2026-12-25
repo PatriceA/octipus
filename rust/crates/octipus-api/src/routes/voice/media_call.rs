@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use base64::Engine as _;
+use futures_util::future::BoxFuture;
 use futures_util::{SinkExt as _, StreamExt as _};
 use serde_json::{Value, json};
 use tokio::sync::{OnceCell, mpsc};
@@ -34,6 +35,9 @@ use crate::routes::settings::ctx;
 
 /// Audio is sent this far ahead of real time.
 const LEAD: Duration = Duration::from_millis(100);
+/// How long before the endpointer reports speech it may have begun: the audio
+/// it holds back plus the longest onset it waits for.
+const ONSET: Duration = Duration::from_millis(600);
 /// After the last frame's play time, the line is quiet this much later.
 const PLAYOUT_MARGIN: Duration = Duration::from_millis(120);
 
@@ -53,6 +57,8 @@ struct Queued {
     seq: u64,
     text: String,
     synth: Option<Synth>,
+    /// The open question whose line this is.
+    question: Option<String>,
 }
 
 /// `ReplyTurn`, field for field.
@@ -71,7 +77,67 @@ struct Turn {
     recorded: bool,
     end_call: bool,
     mark: String,
+    /// The question this reply has put to the caller, once all of it is sent.
+    asked: Option<String>,
 }
+
+/// What the caller says as text, and text as speech: the install's engines.
+trait Voice: Send + Sync {
+    fn listen(&self, call_id: &str) -> BoxFuture<'static, Result<(), String>>;
+    fn transcribe(&self, pcm: Vec<u8>) -> BoxFuture<'static, Result<String, String>>;
+    fn speak(&self, text: String) -> BoxFuture<'static, Result<(u32, Vec<u8>), String>>;
+}
+
+struct LiveVoice(Arc<AppState>);
+
+impl Voice for LiveVoice {
+    fn listen(&self, call_id: &str) -> BoxFuture<'static, Result<(), String>> {
+        let (state, call_id) = (Arc::clone(&self.0), call_id.to_owned());
+        Box::pin(async move {
+            // ponytail: every engine transcribes each utterance whole; a
+            // live (realtime) engine's continuous hearing is 3j-3b-7d's.
+            let sp = Speech::new(&state).map_err(|e| e.to_string())?;
+            let req = SpeechReq {
+                allow_hosted: true,
+                ..SpeechReq::default()
+            };
+            match sp.pick_for(Dir::Stt, &req).await {
+                Ok(Ok(row)) => {
+                    tracing::info!(callId = %call_id, engine = %row.name, live = false, "Phone media call listening");
+                    Ok(())
+                }
+                Ok(Err((e, _))) => Err(e),
+                Err(e) => Err(e.to_string()),
+            }
+        })
+    }
+
+    fn transcribe(&self, pcm: Vec<u8>) -> BoxFuture<'static, Result<String, String>> {
+        let state = Arc::clone(&self.0);
+        Box::pin(async move {
+            let sp = Speech::new(&state).map_err(|e| e.to_string())?;
+            let req = SpeechReq {
+                allow_hosted: true,
+                ..SpeechReq::default()
+            };
+            let heard = sp
+                .transcribe_with_lane(&pcm16k_mono_to_wav(&pcm), &req, Some("wav"), false)
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| format!("{e:?}"))?;
+            Ok(heard.text)
+        })
+    }
+
+    fn speak(&self, text: String) -> BoxFuture<'static, Result<(u32, Vec<u8>), String>> {
+        let state = Arc::clone(&self.0);
+        Box::pin(async move { speak(&state, &text).await })
+    }
+}
+
+/// An utterance to transcribe, and the question it answers
+/// ([`PhoneAssistant::answers`]).
+type Utterance = (Vec<u8>, Option<String>);
 
 #[allow(clippy::struct_excessive_bools)] // `PhoneMediaCall`'s own flags
 struct Inner {
@@ -79,9 +145,14 @@ struct Inner {
     decoder: InboundDecoder,
     closed: bool,
     ending: bool,
-    hearing: Option<mpsc::UnboundedSender<Vec<u8>>>,
+    hearing: Option<mpsc::UnboundedSender<Utterance>>,
+    /// The question the utterance being heard answers.
+    answers: Option<String>,
     pending_utterances: usize,
     unanswered: bool,
+    /// Speech synthesis failed: nothing is said unasked until something new
+    /// comes up.
+    mute: bool,
     turn: Option<Turn>,
     turn_seq: u64,
     item_seq: u64,
@@ -106,6 +177,7 @@ impl Inner {
 pub(crate) struct MediaCall {
     me: Weak<Self>,
     state: Arc<AppState>,
+    voice: Arc<dyn Voice>,
     call_id: String,
     trouble: String,
     assistant: Option<Arc<PhoneAssistant>>,
@@ -120,8 +192,10 @@ fn spawn<F: Future<Output = ()> + Send + 'static>(f: F) -> AbortHandle {
 }
 
 impl MediaCall {
+    #[allow(clippy::too_many_arguments)] // what one connection brings
     fn new(
         state: Arc<AppState>,
+        voice: Arc<dyn Voice>,
         call_id: String,
         silence_ms: u32,
         barge_in: bool,
@@ -129,10 +203,11 @@ impl MediaCall {
         assistant: Option<Arc<PhoneAssistant>>,
         out: mpsc::UnboundedSender<Out>,
     ) -> Arc<Self> {
-        let (hear_tx, mut hear_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        let (hear_tx, mut hear_rx) = mpsc::unbounded_channel::<Utterance>();
         let call = Arc::new_cyclic(|me| Self {
             me: me.clone(),
             state,
+            voice,
             call_id,
             trouble,
             assistant,
@@ -145,8 +220,10 @@ impl MediaCall {
                 closed: false,
                 ending: false,
                 hearing: Some(hear_tx),
+                answers: None,
                 pending_utterances: 0,
                 unanswered: false,
+                mute: false,
                 turn: None,
                 turn_seq: 0,
                 item_seq: 0,
@@ -155,11 +232,21 @@ impl MediaCall {
                 quiet_timer: None,
             }),
         });
+        if let Some(a) = &call.assistant {
+            let me = Arc::downgrade(&call);
+            a.on_wake(move || {
+                if let Some(me) = me.upgrade() {
+                    let mut g = me.lock();
+                    g.mute = false;
+                    me.answer(&mut g);
+                }
+            });
+        }
         // Utterances are transcribed one after the other.
         let me = Arc::clone(&call);
         let task = tokio::spawn(async move {
-            while let Some(pcm) = hear_rx.recv().await {
-                if let Err(err) = me.utterance(pcm).await {
+            while let Some((pcm, answers)) = hear_rx.recv().await {
+                if let Err(err) = me.utterance(pcm, answers).await {
                     tracing::error!(%err, callId = %me.call_id, "Utterance could not be transcribed");
                     me.apologise();
                 }
@@ -186,23 +273,7 @@ impl MediaCall {
     /// `start()`: the Transcription lane must have an engine.
     async fn start(&self) -> Result<(), String> {
         self.started
-            .get_or_init(|| async {
-                // ponytail: every engine transcribes each utterance whole; a
-                // live (realtime) engine's continuous hearing is 3j-3b-7d's.
-                let sp = Speech::new(&self.state).map_err(|e| e.to_string())?;
-                let req = SpeechReq {
-                    allow_hosted: true,
-                    ..SpeechReq::default()
-                };
-                match sp.pick_for(Dir::Stt, &req).await {
-                    Ok(Ok(row)) => {
-                        tracing::info!(callId = %self.call_id, engine = %row.name, live = false, "Phone media call listening");
-                        Ok(())
-                    }
-                    Ok(Err((e, _))) => Err(e),
-                    Err(e) => Err(e.to_string()),
-                }
-            })
+            .get_or_init(|| self.voice.listen(&self.call_id))
             .await
             .clone()
     }
@@ -222,12 +293,21 @@ impl MediaCall {
         let mut ended = false;
         for event in events {
             match event {
-                EndpointEvent::BargeIn | EndpointEvent::SpeechStart => self.cancel_reply(&mut g),
+                EndpointEvent::BargeIn | EndpointEvent::SpeechStart => {
+                    self.cancel_reply(&mut g);
+                    let began = Instant::now().checked_sub(ONSET);
+                    g.answers = self
+                        .assistant
+                        .as_ref()
+                        .zip(began)
+                        .and_then(|(a, began)| a.answers(began));
+                }
                 EndpointEvent::SpeechEnd(pcm) => {
                     ended = true;
                     g.pending_utterances += 1;
+                    let answers = g.answers.take();
                     if let Some(h) = &g.hearing {
-                        let _ = h.send(pcm);
+                        let _ = h.send((pcm, answers));
                     }
                 }
             }
@@ -238,37 +318,35 @@ impl MediaCall {
         }
     }
 
-    async fn utterance(&self, pcm: Vec<u8>) -> Result<(), String> {
+    async fn utterance(&self, pcm: Vec<u8>, answers: Option<String>) -> Result<(), String> {
         self.start().await?;
-        let sp = Speech::new(&self.state).map_err(|e| e.to_string())?;
-        let req = SpeechReq {
-            allow_hosted: true,
-            ..SpeechReq::default()
-        };
-        let heard = sp
-            .transcribe_with_lane(&pcm16k_mono_to_wav(&pcm), &req, Some("wav"), false)
-            .await
-            .map_err(|e| e.to_string())?
-            .map_err(|e| format!("{e:?}"))?;
-        let text = heard.text.trim();
+        let text = self.voice.transcribe(pcm).await?;
+        let text = text.trim();
         if text.is_empty() || self.lock().closed {
             return Ok(());
         }
         tracing::info!(callId = %self.call_id, heard = %text.chars().take(200).collect::<String>(), "Phone turn heard");
         telephony::record_turn(&self.call_id, "user", text);
         if let Some(a) = &self.assistant {
-            a.heard(text);
+            a.heard(text, answers);
         }
-        self.lock().unanswered = true;
+        let mut g = self.lock();
+        g.unanswered = true;
+        g.mute = false;
         Ok(())
     }
 
-    /// Reply to what is unanswered, unless the caller is still talking or being transcribed.
+    /// Reply to what is unanswered, or ask an open question that was not
+    /// read out, unless the caller is still talking or being transcribed.
     fn answer(&self, g: &mut Inner) {
-        if g.closed || g.ending || !g.unanswered || g.turn.is_some() {
+        if g.closed || g.ending || g.turn.is_some() {
             return;
         }
         if g.endpointer.active() || g.pending_utterances > 0 {
+            return;
+        }
+        let owes = !g.mute && self.assistant.as_ref().is_some_and(|a| a.owes());
+        if !g.unanswered && !owes {
             return;
         }
         let id = Self::new_turn(g);
@@ -297,6 +375,7 @@ impl MediaCall {
             recorded: false,
             end_call: false,
             mark: format!("reply-{id}"),
+            asked: None,
         });
         id
     }
@@ -318,12 +397,21 @@ impl MediaCall {
             match piece {
                 ReplyPiece::Delta(d) => {
                     let s = t.chunker.push(&d);
-                    self.enqueue(&mut g, id, s);
+                    self.enqueue(&mut g, id, s, None);
+                }
+                ReplyPiece::Question { id: question, line } => {
+                    // Sentences of its own: when they play is known.
+                    let s = t.chunker.flush();
+                    self.enqueue(&mut g, id, s, None);
+                    let mut own = SentenceChunker::default();
+                    let mut s = own.push(&line);
+                    s.extend(own.flush());
+                    self.enqueue(&mut g, id, s, Some(&question));
                 }
                 ReplyPiece::Done { end_call } => {
                     t.end_call = end_call;
                     let s = t.chunker.flush();
-                    self.enqueue(&mut g, id, s);
+                    self.enqueue(&mut g, id, s, None);
                     break;
                 }
                 ReplyPiece::Failed(err) => {
@@ -338,6 +426,7 @@ impl MediaCall {
                                 seq,
                                 text: trouble,
                                 synth: None,
+                                question: None,
                             });
                         }
                     }
@@ -352,7 +441,7 @@ impl MediaCall {
         }
     }
 
-    fn enqueue(&self, g: &mut Inner, id: u64, sentences: Vec<String>) {
+    fn enqueue(&self, g: &mut Inner, id: u64, sentences: Vec<String>, question: Option<&str>) {
         for text in sentences.into_iter().filter(|s| !s.is_empty()) {
             g.item_seq += 1;
             let seq = g.item_seq;
@@ -361,6 +450,7 @@ impl MediaCall {
                     seq,
                     text,
                     synth: None,
+                    question: question.map(str::to_owned),
                 });
             }
         }
@@ -383,9 +473,7 @@ impl MediaCall {
         if item.synth.is_some() {
             return;
         }
-        let state = Arc::clone(&self.state);
-        let text = item.text.clone();
-        item.synth = Some(tokio::spawn(async move { speak(&state, &text).await }));
+        item.synth = Some(tokio::spawn(self.voice.speak(item.text.clone())));
     }
 
     async fn pump(self: Arc<Self>, id: u64) {
@@ -398,7 +486,7 @@ impl MediaCall {
             t.pumping = true;
         }
         loop {
-            let (seq, text, synth) = {
+            let (seq, text, synth, question) = {
                 let mut g = self.lock();
                 if g.closed {
                     break;
@@ -408,7 +496,12 @@ impl MediaCall {
                     break;
                 };
                 self.begin(item);
-                let picked = (item.seq, item.text.clone(), item.synth.take());
+                let picked = (
+                    item.seq,
+                    item.text.clone(),
+                    item.synth.take(),
+                    item.question.clone(),
+                );
                 // The next sentence is synthesised while this one is sent and played.
                 if let Some(next) = t.queue.get_mut(1) {
                     self.begin(next);
@@ -425,8 +518,11 @@ impl MediaCall {
                     let mut g = self.lock();
                     if let Some(t) = g.turn(id) {
                         tracing::error!(%err, callId = %self.call_id, "Phone speech synthesis failed");
-                        // One failure ends this reply's speech.
+                        // One failure ends this reply's speech. A question in
+                        // it was not asked.
                         t.queue.clear();
+                        t.asked = None;
+                        g.mute = true;
                     }
                     break;
                 }
@@ -439,12 +535,13 @@ impl MediaCall {
                 };
                 t.spoken.push(text);
             }
-            self.forward(id, rate, &pcm).await;
+            self.forward(id, rate, &pcm, question.as_deref()).await;
             let mut g = self.lock();
             if let Some(t) = g.turn(id)
                 && t.queue.front().is_some_and(|q| q.seq == seq)
             {
                 t.queue.pop_front();
+                t.asked = question;
             }
         }
         let done = {
@@ -461,21 +558,21 @@ impl MediaCall {
     }
 
     /// One sentence's PCM → frames, paced.
-    async fn forward(&self, id: u64, rate: u32, pcm: &[u8]) {
+    async fn forward(&self, id: u64, rate: u32, pcm: &[u8], question: Option<&str>) {
         let frames = {
             let mut g = self.lock();
             let Some(t) = g.turn(id) else { return };
             t.encoder.push(pcm, rate)
         };
         for frame in frames {
-            if !self.emit(id, frame).await {
+            if !self.emit(id, frame, question).await {
                 return;
             }
         }
     }
 
     /// Send one frame and keep at most `LEAD` ahead of real time.
-    async fn emit(&self, id: u64, frame: Vec<u8>) -> bool {
+    async fn emit(&self, id: u64, frame: Vec<u8>, question: Option<&str>) -> bool {
         let ahead = {
             let mut g = self.lock();
             if g.closed || g.turn(id).is_none() {
@@ -492,6 +589,9 @@ impl MediaCall {
             let now = Instant::now();
             let cursor = g.play_cursor.filter(|c| *c >= now).unwrap_or(now);
             let _ = self.out.send(Out::Audio(frame));
+            if let (Some(a), Some(q)) = (&self.assistant, question) {
+                a.playing(q, cursor);
+            }
             let cursor = cursor + Duration::from_millis(FRAME_MS);
             g.play_cursor = Some(cursor);
             cursor.saturating_duration_since(now + LEAD)
@@ -514,7 +614,7 @@ impl MediaCall {
             t.encoder.flush()
         };
         if let Some(tail) = tail {
-            self.emit(id, tail).await;
+            self.emit(id, tail, None).await;
         }
         let mut g = self.lock();
         if g.closed || g.turn(id).is_none() {
@@ -524,7 +624,8 @@ impl MediaCall {
         let Some(t) = g.turn(id) else { return };
         self.record(t);
         if !t.sent_audio {
-            // Nothing could be said.
+            // Nothing could be said, and trying again at once would not help.
+            g.mute = true;
             self.quiet(&mut g, id);
             return;
         }
@@ -563,6 +664,10 @@ impl MediaCall {
         }
         g.stop_timer();
         let turn = g.turn.take();
+        let asked = turn.as_ref().and_then(|t| t.asked.as_ref());
+        if let (Some(a), Some(q)) = (&self.assistant, asked) {
+            a.finished(q);
+        }
         g.speaking_on = false;
         g.play_cursor = None;
         g.endpointer.set_speaking(false);
@@ -603,6 +708,7 @@ impl MediaCall {
                 seq,
                 text: self.trouble.clone(),
                 synth: None,
+                question: None,
             });
         }
         if let Some(me) = self.arc() {
@@ -617,6 +723,9 @@ impl MediaCall {
             w.abort();
         }
         t.queue.clear();
+        if let Some(a) = &self.assistant {
+            a.cut_off();
+        }
         g.stop_timer();
         if g.speaking_on {
             g.speaking_on = false;
@@ -694,10 +803,7 @@ struct LiveDeps {
 }
 
 impl AssistantDeps for LiveDeps {
-    fn send(
-        &self,
-        text: String,
-    ) -> futures_util::future::BoxFuture<'static, Result<String, String>> {
+    fn send(&self, text: String) -> BoxFuture<'static, Result<String, String>> {
         let state = self.state.clone();
         let (user, session) = (self.user_id.clone(), self.session_id.clone());
         Box::pin(async move {
@@ -714,7 +820,7 @@ impl AssistantDeps for LiveDeps {
         &self,
         request_id: String,
         allow: bool,
-    ) -> futures_util::future::BoxFuture<'static, Result<(), String>> {
+    ) -> BoxFuture<'static, Result<(), String>> {
         let state = self.state.clone();
         let user = self.user_id.clone();
         Box::pin(async move {
@@ -728,6 +834,14 @@ impl AssistantDeps for LiveDeps {
                 p.deny(&request_id, &user, Some("refused on a phone call"))
                     .await
             };
+            // Too late for a yes: an expired row would keep its tool waiting.
+            if allow && matches!(done, Ok(false)) {
+                return p
+                    .deny(&request_id, &user, Some("expired before the answer"))
+                    .await
+                    .map(|_| ())
+                    .map_err(|e| e.to_string());
+            }
             done.map(|_| ()).map_err(|e| e.to_string())
         })
     }
@@ -737,7 +851,7 @@ impl AssistantDeps for LiveDeps {
         request_id: String,
         approve: bool,
         said: String,
-    ) -> futures_util::future::BoxFuture<'static, Result<(), String>> {
+    ) -> BoxFuture<'static, Result<(), String>> {
         let state = self.state.clone();
         let user = self.user_id.clone();
         Box::pin(async move {
@@ -751,11 +865,9 @@ impl AssistantDeps for LiveDeps {
                 .await
                 .map_err(|e| e.to_string())?
             {
-                Decision::Resolved(_) => Ok(()),
-                Decision::Refused(why) => Err(why),
-                Decision::Missing | Decision::Settled => {
-                    Err("Approval request not found or already resolved".to_owned())
-                }
+                // A yes to what cannot be allowed this way: still open.
+                Decision::Refused(why) if approve => Err(why),
+                _ => Ok(()),
             }
         })
     }
@@ -876,6 +988,7 @@ async fn start_call(
     };
     let media = MediaCall::new(
         Arc::clone(state),
+        Arc::new(LiveVoice(Arc::clone(state))),
         call.id.clone(),
         silence_ms,
         barge_in,
@@ -1105,3 +1218,6 @@ pub(crate) async fn serve(
     st.mark_ended().await;
     tracing::info!("voice media stream closed");
 }
+
+#[cfg(test)]
+mod tests;
