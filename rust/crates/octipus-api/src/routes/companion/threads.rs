@@ -141,6 +141,8 @@ struct SessionRow {
     updated: i64,
     /// Belongs to no goal: a thread of its own.
     plain: bool,
+    snoozed: bool,
+    settled: bool,
     plan: Option<Value>,
     run: Option<Run>,
     pipeline: Option<Run>,
@@ -193,11 +195,19 @@ struct GoalRow {
     actions: Vec<Action>,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Aside {
+    Snoozed,
+    Settled,
+}
+
 /// One session's share in its thread.
 #[derive(Debug, Default)]
 struct Work {
     session_id: String,
     session: String,
+    /// The owner set the session aside.
+    aside: Option<Aside>,
     pending: bool,
     live: bool,
     /// Turns waiting behind a running one.
@@ -292,6 +302,19 @@ fn place(goal: Option<&GoalFacts>, work: &[Work]) -> Placed {
             return put(Group::Done, "This session is complete.".into(), None);
         }
         _ => {}
+    }
+
+    // A chat its owner set aside stays so, but for a question that waits for them.
+    if goal.is_none() && !work.iter().any(|w| w.evidence().needs_answer()) {
+        match work.iter().find_map(|w| w.aside) {
+            Some(Aside::Settled) => {
+                return put(Group::Done, "You settled this session.".into(), None);
+            }
+            Some(Aside::Snoozed) => {
+                return put(Group::Paused, "You snoozed this session.".into(), None);
+            }
+            None => {}
+        }
     }
 
     // ── needs you ──
@@ -542,6 +565,7 @@ async fn read_sessions(
            ORDER BY p.session_id, {PIPELINE_FIRST}
          )
          SELECT json_build_object('id', s.id, 'workspace', {HOME}, 'title', s.title, 'status', s.status, 'updated', {updated}, 'plain', c.plain,
+             'snoozed', coalesce(s.snoozed_until > now(), false), 'settled', s.settled_at IS NOT NULL,
              'plan', s.metadata->'workPlan',
              'run', CASE WHEN r.status IS NOT NULL THEN json_build_object('status', r.status, 'started', {run_start}, 'ended', {run_end}) END,
              'pipeline', CASE WHEN p.status IS NOT NULL THEN json_build_object('status', p.status, 'started', {pipe_start}, 'ended', {pipe_end}) END)::text,
@@ -780,6 +804,8 @@ fn group_all(goals: &[GoalRow], sessions: &[SessionRow], seen: &mut Observed) ->
         Work {
             session_id: row.id.clone(),
             session: row.status.clone(),
+            aside: (row.settled.then_some(Aside::Settled))
+                .or(row.snoozed.then_some(Aside::Snoozed)),
             pending: pending.contains(&row.id),
             live,
             waiting: waiting > 0,

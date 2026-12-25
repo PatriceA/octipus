@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { deliveryActivity, updateActivity } from '@/components/chat/activity-state';
 import type { SessionActivity } from '@/components/chat/activity-strip';
-import { SessionList, type SessionInfo, type SessionListStatus } from '@/components/chat/session-list';
+import { SessionList, type SessionInfo, type SessionLifecycle, type SessionListStatus } from '@/components/chat/session-list';
 import { useGatewayMessages, useGatewayStatus } from '@/lib/gateway-context';
 import { api } from '@/lib/api';
 import { usePermissions } from '@/lib/permission-context';
@@ -77,7 +77,7 @@ export function LauncherSessionBrowser({
     else if (state === 'blocked') statuses.set(session.id, 'blocked');
   }
 
-  async function change(id: string, patch?: { title: string } | { pinned: boolean }) {
+  async function change(id: string, patch?: { title: string } | { pinned: boolean } | SessionLifecycle) {
     if (api.getWorkspaceId() !== workspaceId) return;
     try {
       setError('');
@@ -88,6 +88,8 @@ export function LauncherSessionBrowser({
         if (api.getWorkspaceId() === workspaceId) onDeleted(id);
       }
       await client.invalidateQueries({ queryKey: launcherSessionsKey(workspaceId) });
+      // Setting aside or deleting changes what needs you.
+      await client.invalidateQueries({ queryKey: ['needs-you'] });
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : 'Could not update the session.');
     }
@@ -99,6 +101,7 @@ export function LauncherSessionBrowser({
       onCreate={canWrite ? onCreate : undefined}
       onRename={canWrite ? (id, title) => { void change(id, { title }); } : undefined}
       onTogglePin={canWrite ? (id, pinned) => { void change(id, { pinned }); } : undefined}
+      onLifecycle={canWrite ? (id, lifecycle) => { void change(id, lifecycle); } : undefined}
       onDelete={canWrite ? id => { void change(id); } : undefined} />
   </>;
 }

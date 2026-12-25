@@ -145,3 +145,67 @@ test('rename, keep, and delete remain available from the launcher Sessions list'
   expect(writes).toEqual([{ title: 'Review checklist' }, { pinned: true }, 'delete']);
   await expect(page).toHaveURL(/\/settings\?tab=appearance$/);
 });
+
+test('sessions are snoozed, settled and brought back; a week idle settles one by itself', async ({ authenticatedPage: page }) => {
+  const now = Date.now();
+  const at = (days: number) => new Date(now + days * 86_400_000).toISOString();
+  const session = (id: string, title: string, over: Record<string, unknown> = {}) =>
+    ({ id, title, status: 'active', messageCount: 1, updatedAt: at(0), snoozedUntil: null, settledAt: null, ...over });
+  let sessions = [
+    session('fresh', 'Plan the week'),
+    session('old', 'Last month’s notes', { updatedAt: at(-30) }),
+    session('slept', 'Call the bank', { snoozedUntil: at(1) }),
+    session('woken', 'Order seeds', { snoozedUntil: at(-1) }),
+    session('kept', 'Family recipes', { pinned: true, updatedAt: at(-30) }),
+  ];
+  const writes: Array<[string, Record<string, unknown>]> = [];
+  await page.route('**/api/sessions', route => json(route, 200, { sessions }));
+  await page.route('**/api/sessions/*', route => {
+    if (route.request().method() !== 'PATCH') return route.fallback();
+    const id = route.request().url().split('/').pop()!;
+    const patch = route.request().postDataJSON();
+    writes.push([id, patch]);
+    sessions = sessions.map(s => s.id !== id ? s : 'settled' in patch
+      ? { ...s, settledAt: patch.settled ? at(0) : null, updatedAt: at(0) } : { ...s, ...patch });
+    return json(route, 200, {});
+  });
+
+  await page.goto('/settings?tab=appearance');
+  await page.getByRole('navigation', { name: 'Workspace dock' }).getByRole('link', { name: 'Sessions', exact: true }).click();
+  const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
+  const row = (title: string) => launcher.getByRole('button', { name: new RegExp(`Open conversation ${title}`) });
+  const actions = (title: string) => row(title).locator('..').getByRole('button', { name: 'Session actions' });
+
+  // Set aside ones are folded away; a kept one and an ended snooze are not.
+  await expect(row('Plan the week')).toBeVisible();
+  await expect(row('Order seeds')).toBeVisible();
+  await expect(row('Family recipes')).toBeVisible();
+  await expect(row('Last month’s notes')).toHaveCount(0);
+  await expect(row('Call the bank')).toHaveCount(0);
+  await launcher.getByRole('button', { name: 'Snoozed 1' }).click();
+  await expect(row('Call the bank')).toContainText('until');
+  await actions('Call the bank').click();
+  await launcher.getByRole('button', { name: 'wake', exact: true }).click();
+  await expect(launcher.getByRole('button', { name: 'Snoozed 1' })).toHaveCount(0);
+
+  await actions('Plan the week').click();
+  await launcher.getByRole('button', { name: 'settle', exact: true }).click();
+  await expect(launcher.getByRole('button', { name: 'Settled 2' })).toBeVisible();
+  await expect(row('Plan the week')).toHaveCount(0);
+  // A search looks into the folded groups.
+  await launcher.getByRole('searchbox', { name: 'Search sessions' }).fill('month');
+  await expect(row('Last month’s notes')).toBeVisible();
+  await actions('Last month’s notes').click();
+  await launcher.getByRole('button', { name: 'reopen' }).click();
+  await launcher.getByRole('searchbox', { name: 'Search sessions' }).clear();
+  await expect(row('Last month’s notes')).toBeVisible();
+
+  await actions('Order seeds').click();
+  await launcher.getByRole('button', { name: 'snooze until tomorrow' }).click();
+  // The group was opened above and stays open.
+  await expect(launcher.getByRole('button', { name: 'Snoozed 1' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(row('Order seeds')).toContainText('until');
+  expect(writes.map(([id, patch]) => [id, Object.keys(patch)[0], patch.settled ?? (patch.snoozedUntil === null ? null : 'later')])).toEqual([
+    ['slept', 'snoozedUntil', null], ['fresh', 'settled', true], ['old', 'settled', false], ['woken', 'snoozedUntil', 'later'],
+  ]);
+});
