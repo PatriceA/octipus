@@ -501,7 +501,7 @@ pub fn native_message(v: &Value) -> Message {
     m
 }
 
-fn native_messages(native: &Value) -> &[Value] {
+pub(crate) fn native_messages(native: &Value) -> &[Value] {
     native
         .get("messages")
         .and_then(Value::as_array)
@@ -1395,14 +1395,14 @@ impl SessionCompactor {
 }
 
 /// The checkpoint of this generation.
-fn checkpoint_of<'a>(context: &'a Value, generation: &str) -> Option<&'a Value> {
+pub(crate) fn checkpoint_of<'a>(context: &'a Value, generation: &str) -> Option<&'a Value> {
     context
         .get("checkpoint")
         .filter(|c| c.get("generation").and_then(Value::as_str) == Some(generation))
 }
 
 /// `checkpoint.through` as `(id, createdAt)`.
-fn through_of(checkpoint: &Value) -> Option<(&str, &str)> {
+pub(crate) fn through_of(checkpoint: &Value) -> Option<(&str, &str)> {
     let t = checkpoint.get("through")?;
     Some((
         t.get("id").and_then(Value::as_str)?,

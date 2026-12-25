@@ -11,6 +11,8 @@
 //! ([`RootTurnRunner::spawn_admitted`] / [`RootTurnRunner::run_spawned`]),
 //! guards the answer, adds the `_Sources: …_` footer, stores the rows and is
 //! published as `chat.response` (source `rootAgent`) and `session.stats`. A
+//! message sent in place of an earlier one (`replaces`) stops the running turn
+//! and takes that message and what followed it out of the chat first. A
 //! side question (`chat.interject`) is answered beside the running turn.
 //!
 //! Dark: nothing routes here until the gateway cutover (item c9764a53). The
@@ -21,6 +23,7 @@
 
 pub mod commands;
 pub mod compose;
+mod replace;
 mod store;
 mod turns;
 
@@ -36,6 +39,7 @@ pub use compose::{
     ComposeInput, ComposedRoot, ComposingFactory, EMAIL_TOOLS, RootModel, ToolExecutor, TurnSetup,
     compose_root, default_persona_block, default_persona_fields, executed_tools,
 };
+pub use replace::Replaced;
 pub use store::{
     ChatStore, MessageCursor, NewMessage, PgChatStore, SessionRow, SessionStats, StoreError,
     UsageContext, generation_of, tool_sink, usage_metadata,
@@ -420,6 +424,12 @@ pub struct MessageOptions {
     pub model: Option<String>,
     /// Companion's own background turns (`handleMessage`'s `internal`).
     pub internal: InternalTurn,
+    /// The user's earlier message this one takes the place of: it and
+    /// everything after it leave the conversation once the turn is admitted.
+    pub replaces: Option<String>,
+    /// The client's id for this turn: with it, `chat.sent` tells the client
+    /// which stored row its message became.
+    pub turn_id: Option<String>,
 }
 
 /// Runs after the turn's admission and before it starts; an `Err` ends the
@@ -538,6 +548,10 @@ pub struct ChatSend {
     pub output_mode: Option<String>,
     /// The frame carries attachments or file references (never steered).
     pub has_files: bool,
+    /// The session files the message carries (`fileRefs`).
+    pub file_refs: Vec<Value>,
+    /// The user's earlier message this one takes the place of.
+    pub replaces: Option<String>,
 }
 
 impl ChatSend {
@@ -559,6 +573,12 @@ impl ChatSend {
             spoken: frame.get("spoken").and_then(Value::as_bool) == Some(true),
             output_mode: s("outputMode"),
             has_files: has("attachments") || has("fileRefs"),
+            file_refs: frame
+                .get("fileRefs")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default(),
+            replaces: s("replaces"),
         }
     }
 }
@@ -945,7 +965,10 @@ impl<F: RootAgentFactory> AgentService<F> {
         }
         // A multi-step command (`context.activeCommand`) also takes plain
         // messages: they are its next answer, not a model turn.
-        if !message.starts_with('/') && session.context.get("activeCommand").is_none() {
+        // Nor is a message in place of an earlier one: replacing ends the command.
+        if !message.starts_with('/')
+            && (session.context.get("activeCommand").is_none() || opts.replaces.is_some())
+        {
             return None;
         }
         let reply = port.run(session_id, user_id, message).await?;
@@ -1175,6 +1198,41 @@ impl<F: RootAgentFactory> AgentService<F> {
             ));
         }
 
+        // From here the message runs: what it replaces leaves the conversation
+        // before anything of it is read.
+        let mut attached_files = std::borrow::Cow::Borrowed(opts.attached_files.as_slice());
+        let rewound;
+        let session = if let Some(replaces) = &opts.replaces {
+            let replaced = match store.replace_from(sid, replaces).await {
+                Ok(replaced) => replaced,
+                Err(why) => {
+                    tracing::warn!(%why, session_id = sid, "Message not replaced");
+                    let mut r = MessageResult::plain(
+                        format!("Your message was not sent: {why}"),
+                        Some(sid),
+                        Classification::fixed("casual", 0.0),
+                    )
+                    .failed();
+                    r.not_started = true;
+                    return Ok(r);
+                }
+            };
+            let mut payload = json!({"messageId": replaces});
+            if let Some(turn) = &opts.turn_id {
+                payload["turnId"] = json!(turn);
+            }
+            self.publish("chat.rewound", "rootAgent", user_id, sid, payload);
+            attached_files = replace::classified(&opts.attached_files, &replaced).into();
+            rewound = store
+                .session(sid)
+                .await
+                .map_err(fail)?
+                .ok_or_else(|| fail("Session not found".into()))?;
+            &rewound
+        } else {
+            session
+        };
+
         let mut classification = classify_message(message);
         let output_mode =
             if opts.channel.as_deref() == Some("email") || opts.group_context.is_some() {
@@ -1221,7 +1279,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 spoken: opts.spoken || opts.channel.as_deref() == Some("mobile-voice"),
                 closing: opts.closing.as_deref(),
                 last_status: Arc::clone(&last_status),
-                attached_files: &opts.attached_files,
+                attached_files: &attached_files,
                 channel: opts.channel.as_deref(),
                 group_context: opts.group_context.as_deref(),
                 read_only: opts.read_only,
@@ -1328,6 +1386,10 @@ impl<F: RootAgentFactory> AgentService<F> {
         let user_cursor = match store.create_message(user_row, Some(&generation)).await {
             Ok(Some(cursor)) => {
                 *saved = true;
+                if let Some(turn) = &opts.turn_id {
+                    let payload = json!({"messageId": cursor.id, "turnId": turn});
+                    self.publish("chat.sent", "rootAgent", user_id, sid, payload);
+                }
                 if let Err(err) = store.increment_message_count(sid, 0).await {
                     tracing::error!(%err, "message count update failed");
                 }
@@ -1740,7 +1802,13 @@ impl<F: RootAgentFactory> AgentService<F> {
             ));
             return;
         }
-        let mode = send.mode.clone().unwrap_or_else(|| "auto".into());
+        // A message in place of an earlier one runs at once: the answer it
+        // would wait for is among what it replaces.
+        let mode = if send.replaces.is_some() {
+            "restart".into()
+        } else {
+            send.mode.clone().unwrap_or_else(|| "auto".into())
+        };
         let deliver = |outcome: &str, ahead: Option<usize>, reason: Option<&str>| {
             let mut f = json!({"type": "chat.delivery", "sessionId": sid, "mode": mode, "outcome": outcome});
             if let Some(a) = ahead {
@@ -1751,6 +1819,19 @@ impl<F: RootAgentFactory> AgentService<F> {
             }
             reply(with_turn(f));
         };
+
+        if let Some(replaces) = &send.replaces {
+            // Before the running turn is stopped for it.
+            let refused = if send.content.trim_start().starts_with('/') {
+                Err("A command cannot take the place of a message.".to_owned())
+            } else {
+                self.store.check_replaceable(sid, replaces).await
+            };
+            if let Err(why) = refused {
+                deliver("refused", None, Some(&why));
+                return;
+            }
+        }
 
         let mut queued_because = None;
         if mode == "auto" || mode == "steer" {
@@ -1819,7 +1900,9 @@ impl<F: RootAgentFactory> AgentService<F> {
             } else {
                 running + self.turns.queued(sid)
             };
-            let reason = if mode == "restart" {
+            let reason = if send.replaces.is_some() && ahead == 0 {
+                None
+            } else if mode == "restart" {
                 Some(match interrupted {
                     None => "A command is never a restart.",
                     Some("not_yours") => {
@@ -1845,13 +1928,11 @@ impl<F: RootAgentFactory> AgentService<F> {
             channel: Some(conn.client_type.clone()),
             forced_output_mode: forced,
             spoken: send.spoken,
-            closing: None,
             reservation,
-            attached_files: Vec::new(),
-            group_context: None,
-            read_only: false,
-            model: None,
-            internal: InternalTurn::default(),
+            attached_files: send.file_refs.clone(),
+            replaces: send.replaces.clone(),
+            turn_id: send.turn_id.clone(),
+            ..MessageOptions::default()
         };
         // Boxed: the turn's future (the whole agent loop) is large.
         match Box::pin(self.handle_message(sid, &conn.user_id, &send.content, opts)).await {

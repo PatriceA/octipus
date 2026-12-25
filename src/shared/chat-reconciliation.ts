@@ -7,6 +7,11 @@ type Message = { id: string; role: string; content: string; timestamp: Date | st
  */
 const PROVISIONAL_ID = /^(\d+|gw-.+)$/;
 
+/** Is this id a stored message's, not one the tab made up (also `err-…` and other notes)? */
+export function isStoredMessageId(id: string): boolean {
+  return !PROVISIONAL_ID.test(id) && !/^(err|refused|unconfirmed)-/.test(id);
+}
+
 /** REST can lag live delivery. Consume matching provisional rows one-for-one. */
 export function reconcileChatMessages<T extends Message>(persisted: T[], visible: T[]): T[] {
   const ids = new Set(persisted.map(message => message.id));

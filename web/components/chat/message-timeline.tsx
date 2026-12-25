@@ -11,6 +11,7 @@ import {
   FileText,
   FileX,
   Loader2,
+  Pencil,
   Users,
   Volume2,
   Wrench,
@@ -26,6 +27,7 @@ import { inlineUiFallbackText } from '../../../src/shared/inline-ui/fence';
 import { type InlineUiViewAction, type JsonObject, valueToText } from '../../../src/shared/inline-ui/view';
 import { CompanionAvatar, type CompanionState } from '@/components/companion/companion-avatar';
 import DiffView from '@/components/chat/diff-view';
+import { EditMessage } from '@/components/chat/edit-message';
 import { TurnMediaList } from '@/components/chat/turn-media';
 import { UserAttachments } from '@/components/chat/user-attachments';
 import { AssistantContent, StreamingContent } from '@/components/chat/inline-ui/content';
@@ -35,6 +37,7 @@ import { fmtUsd, type LimitRefusal, periodWord, resetLabel, scopeLabel } from '@
 import { initials } from '@/lib/rooms';
 import type { TurnMedia } from '@/lib/turn-media';
 import { shownText, type UserAttachment } from '../../../src/shared/user-attachments';
+import { isStoredMessageId } from '../../../src/shared/chat-reconciliation';
 import { cn } from '@/lib/utils';
 
 // ---------------------------------------------------------------------------
@@ -84,7 +87,15 @@ export interface ChatMessageData {
   media?: TurnMedia[];
   /** The files the person sent with this message. See `@/lib/user-attachments`. */
   attachments?: UserAttachment[];
+  /** The turn this tab sent the message for, until its stored row is known. */
+  turnId?: string;
 }
+
+/**
+ * Sends `text` in place of the user's own `message`, which leaves the chat
+ * with everything after it. Answers why it was not sent, if it was not.
+ */
+export type ResendMessage = (message: ChatMessageData, text: string) => Promise<string | undefined>;
 
 export interface TrackedAgent {
   id: string;
@@ -296,13 +307,15 @@ function InlineUiActionValues({ context, align = 'end' }: { context: JsonObject;
   );
 }
 
-function MessageBubble({ message, sessionId, untrusted, onOpenFile, companionName, companionAppearance, ownCompanion, motionPaused }: { message: ChatMessageData; sessionId?: string; untrusted?: boolean; onOpenFile?: (path: string) => void; companionName: string; companionAppearance?: CompanionAppearance; ownCompanion: boolean; motionPaused: boolean }) {
+function MessageBubble({ message, sessionId, untrusted, onOpenFile, onResend, companionName, companionAppearance, ownCompanion, motionPaused }: { message: ChatMessageData; sessionId?: string; untrusted?: boolean; onOpenFile?: (path: string) => void; onResend?: ResendMessage; companionName: string; companionAppearance?: CompanionAppearance; ownCompanion: boolean; motionPaused: boolean }) {
   const { role, content, timestamp, classification, metadata } = message;
   const timeStr = new Date(timestamp).toLocaleTimeString();
   // Only a freshly mounted reply celebrates. Reopening a session must not
   // replay arrival gestures on its previously received messages.
   const [freshArrival] = useState(() => message.arrivedLiveAt !== undefined
     && Date.now() - message.arrivedLiveAt < 1500);
+  const [editing, setEditing] = useState(false);
+  const editButton = useRef<HTMLButtonElement>(null);
 
   if (message.monitorWake) {
     return (
@@ -387,6 +400,9 @@ function MessageBubble({ message, sessionId, untrusted, onOpenFile, companionNam
   }
 
   if (role === 'user') {
+    // Not a command, nor a view's answer: those are more than their text.
+    const canEdit = onResend && !message.author && !message.inlineUiAction
+      && isStoredMessageId(message.id) && !content.startsWith('/');
     return (
       <div className="flex justify-end py-1.5 group" data-role="user" data-author={message.author?.name} data-pending={message.pending || undefined}>
         <div className="chat-user-message flex min-w-0 flex-col items-end gap-0.5">
@@ -395,12 +411,21 @@ function MessageBubble({ message, sessionId, untrusted, onOpenFile, companionNam
           )}
           {message.inlineUiAction && <InlineUiActionValues context={message.inlineUiAction.context} />}
           {files && <UserAttachments attachments={files} sessionId={sessionId!} onOpenFile={onOpenFile} />}
-          {(text || !files) && <div className={cn('chat-user-bubble bg-linear-to-r from-primary to-primary-container text-on-primary px-4 py-2.5 rounded-2xl rounded-br-md shadow-xs', message.pending && 'opacity-60')}>
+          {editing && canEdit ? (
+            <EditMessage text={text} hasFiles={!!files} onSend={draft => onResend(message, draft)}
+              onCancel={() => { setEditing(false); requestAnimationFrame(() => editButton.current?.focus()); }} />
+          ) : (text || !files) && <div className={cn('chat-user-bubble bg-linear-to-r from-primary to-primary-container text-on-primary px-4 py-2.5 rounded-2xl rounded-br-md shadow-xs', message.pending && 'opacity-60')}>
             <p className="whitespace-pre-wrap text-sm">{text}</p>
           </div>}
-          <span className="text-[10px] text-on-surface-variant/60 px-1 opacity-0 group-hover:opacity-100 transition-opacity">
-            {timeStr}
-          </span>
+          {!editing && <div className="flex items-center gap-2 px-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+            <span className="text-[10px] text-on-surface-variant/60">{timeStr}</span>
+            {canEdit && (
+              <button ref={editButton} type="button" aria-label="Edit message" onClick={() => setEditing(true)}
+                className="flex items-center gap-1 text-[11px] text-on-surface-variant transition-colors hover:text-on-surface">
+                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />Edit
+              </button>
+            )}
+          </div>}
         </div>
       </div>
     );
@@ -981,6 +1006,8 @@ interface MessageTimelineProps {
   streamingText?: string | null;
   /** Open a file (by resolved path) in the in-chat file view (Thread 2). */
   onOpenFile?: (path: string) => void;
+  /** Edit and resend of the user's own messages; without it they offer none. Keep it stable. */
+  onResend?: ResendMessage;
   /** The session the messages belong to: an answer's media is read from its files. */
   sessionId?: string;
   /** The empty state's text (default "Start a conversation"). */
@@ -1021,6 +1048,7 @@ export default function MessageTimeline({
   statusMessage,
   streamingText,
   onOpenFile,
+  onResend,
   sessionId,
   transcriptPositions,
   historyReady,
@@ -1249,7 +1277,7 @@ export default function MessageTimeline({
         if (separateActivity && (entry.kind === 'agent' || entry.kind === 'team' || (entry.kind === 'message' && (entry.data.role === 'narration' || entry.data.activityOnly)))) return null;
         switch (entry.kind) {
           case 'message':
-            return <div key={`msg-${entry.data.id}`} data-message-id={entry.data.id} tabIndex={-1}><MemoMessageBubble message={entry.data} sessionId={sessionId} untrusted={untrusted} onOpenFile={onOpenFile} companionName={companionName} companionAppearance={companionAppearance} ownCompanion={ownCompanion} motionPaused={motionPaused} /></div>;
+            return <div key={`msg-${entry.data.id}`} data-message-id={entry.data.id} tabIndex={-1}><MemoMessageBubble message={entry.data} sessionId={sessionId} untrusted={untrusted} onOpenFile={onOpenFile} onResend={onResend} companionName={companionName} companionAppearance={companionAppearance} ownCompanion={ownCompanion} motionPaused={motionPaused} /></div>;
           case 'agent':
             return <MemoAgentActivityInline key={`agent-${entry.data.id}`} agent={entry.data} onOpenFile={onOpenFile} />;
           case 'team':
