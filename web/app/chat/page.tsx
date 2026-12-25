@@ -350,6 +350,8 @@ export default function ChatPage() {
   const loadingBeforeSendRef = useRef(false);
   /** This tab's last send, until its turn is known to run or a command answered it. */
   const unansweredSendRef = useRef<string | null>(null);
+  /** The sends over REST that have no answer yet: turn → session. */
+  const restSendsRef = useRef(new Map<string, string>());
   /** Whether the session was at work before it, also with a turn another tab sent. */
   const busyBeforeSendRef = useRef(false);
   /**
@@ -947,8 +949,10 @@ export default function ChatPage() {
 
   /** This tab's command is answered: back to what the session did before it. */
   const commandAnswered = (sid: string, result: Parameters<typeof responseActivity>[0]) => {
-    unansweredSendRef.current = null;
-    if (sid !== activeSessionIdRef.current || loadingBeforeSendRef.current) return;
+    const command = unansweredSendRef.current;
+    // Sent over REST before it, and still running: that one's answer ends the work.
+    unansweredSendRef.current = [...restSendsRef.current].findLast(([turnId, session]) => session === sid && turnId !== command)?.[0] ?? null;
+    if (sid !== activeSessionIdRef.current || loadingBeforeSendRef.current || unansweredSendRef.current) return;
     setIsLoading(false);
     setStatusMessage(null);
     if (!busyBeforeSendRef.current) changeActivity(sid, () => responseActivity(result));
@@ -1934,10 +1938,9 @@ export default function ChatPage() {
 
     // REST fallback (gateway unavailable). It declares no `renders` (the tab
     // cannot hear the turn's events), and carries no interactive-answer
-    // reports: they wait for the next message sent over the gateway. It sends
-    // no `channel` either, so the turn is unattended (`channelCanPrompt`): an
-    // action that needs approval is refused, not asked — this tab could not
-    // hear the request, and the model is told so in the tool result.
+    // reports: they wait for the next message sent over the gateway. An action
+    // that needs approval is asked and waits, as in any chat turn: this tab
+    // shows the question once its gateway is back, other clients at once.
     if (inlineUiReports.length) inlineUiReportsRef.current.set(sid, [...inlineUiReports, ...(inlineUiReportsRef.current.get(sid) ?? [])]);
     // A view's answer cannot go over REST: it stays on the block, editable, and says so.
     if (options?.inlineUiAction) {
@@ -1948,6 +1951,7 @@ export default function ChatPage() {
       return;
     }
     try {
+      restSendsRef.current.set(turnId, sid);
       const result = await api.post<{
         response: string;
         messageId?: string;
@@ -1959,7 +1963,8 @@ export default function ChatPage() {
         classification?: { type: string };
         metadata?: MessageMetadata;
         media?: unknown;
-      }>('/chat', { message: userInput, sessionId: sid, fileRefs, outputMode: outputModeOverride, turnId });
+      }>('/chat', { message: userInput, sessionId: sid, fileRefs, outputMode: outputModeOverride, turnId })
+        .finally(() => restSendsRef.current.delete(turnId));
       if (api.getWorkspaceId() !== origin.workspaceId) return;
       if (fileRefs) setAttachedFiles([]);
 

@@ -72,6 +72,42 @@ for (const first of ['event', 'response'] as const) test(`a turn sent over REST 
   }
 });
 
+/** Without a gateway a command's answer leaves the turn sent before it at work; the turn's own answer ends it. */
+test('a command sent over REST does not end the turn sent over REST before it', async ({ authenticatedPage: page }) => {
+  let full = true;
+  const gateway = await stubGateway(page.context(), { tooManyConnections: () => full });
+  await page.route('**/api/chat/commands', route => json(route, 200, { commands: [] }));
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const seen: string[] = [];
+  await page.route('**/api/chat', async route => {
+    const { message } = route.request().postDataJSON() as { message: string };
+    seen.push(message);
+    if (message === '/status') return json(route, 200, { response: 'Status: two agents.', sessionId: 'sess-1', control: true });
+    await gate;
+    return json(route, 200, { response: 'The tests pass.', sessionId: 'sess-1', agentId: 'root' });
+  });
+  await page.goto('/chat');
+  await selectChatSession(page, 'sess-1');
+  const banner = page.getByTestId('too-many-tabs');
+  await expect(banner).toBeVisible();
+  const input = page.getByPlaceholder(/send a message/i).first();
+  for (const text of ['Run the tests', '/status']) {
+    await input.fill(text);
+    await input.press('Enter');
+    await expect.poll(() => seen).toContain(text);
+  }
+  await expect(page.getByText('Status: two agents.', { exact: true })).toHaveCount(1);
+  // The activity is shown once the connection is back; no event has come.
+  full = false;
+  await banner.getByRole('button', { name: /retry/i }).click();
+  await expect.poll(() => gateway.subscribed()).toBe(1);
+  await expect(working(page)).toBeVisible();
+  release();
+  await expect(answers(page)).toHaveCount(1);
+  await expect(working(page)).toHaveCount(0);
+});
+
 const reply = (response: string, messageId: string) => ({ response, messageId, sessionId: 'sess-1', agentId: 'root', outcome: 'success' });
 const done = (page: Page) => page.locator('[data-role="assistant"]').getByText('Done.', { exact: true });
 
