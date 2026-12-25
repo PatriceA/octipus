@@ -422,7 +422,10 @@ pub(crate) async fn delete(ctx: &Ctx<'_>, name: &str, user: &str) -> Result<bool
         let _ = tokio::fs::remove_file(voices_dir().join(file)).await;
     }
     if active_name(ctx).await?.to_lowercase() == exact.to_lowercase() {
-        if let Err(e) = ctx.set("voice.profile", "".into(), user).await? {
+        // The profile is gone already; a locked setting keeps naming it.
+        if let Err(e) = ctx.set("voice.profile", "".into(), user).await?
+            && crate::policy::current().refusal("voice.profile").is_none()
+        {
             return Err(Failure::Internal(e));
         }
         ctx.settle().await;

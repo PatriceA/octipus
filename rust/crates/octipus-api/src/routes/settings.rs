@@ -432,7 +432,9 @@ impl Ctx<'_> {
                 }
             }
         }
-        self.store(key, value, user_id).await?;
+        if let Err(refused) = self.store(key, value, user_id).await? {
+            return Ok(Err(refused));
+        }
         // `set` calls its process's hot-reload handlers directly, and a vault
         // secret's handler reads the vault (access count, audit row). Node's
         // own `settings:changed` subscriber then runs the same handlers again
@@ -500,7 +502,10 @@ impl Ctx<'_> {
         key: &str,
         value: Value,
         user_id: &str,
-    ) -> Result<(), Failure> {
+    ) -> Result<Result<(), String>, Failure> {
+        if let Some(refused) = crate::policy::current().refusal(key) {
+            return Ok(Err(refused));
+        }
         let def = self.reg.def(key);
         let old = self.get(key).await?;
         let text = serialize(&value);
@@ -556,7 +561,9 @@ impl Ctx<'_> {
             return Err(Failure::Internal(message));
         }
         written?;
-        self.publish(key, &text, &value, &old, Some(user_id)).await
+        self.publish(key, &text, &value, &old, Some(user_id))
+            .await?;
+        Ok(Ok(()))
     }
 
     /// The shared cache key, then `settings:changed` (both `set` and `update`).
@@ -596,6 +603,9 @@ impl Ctx<'_> {
         user_id: &str,
         change: impl FnOnce(Value) -> Result<Value, String>,
     ) -> Result<Result<Value, String>, Failure> {
+        if let Some(refused) = crate::policy::current().refusal(key) {
+            return Ok(Err(refused));
+        }
         let def = self.reg.def(key);
         let default = def.map_or(Value::Null, |d| d.default_value(env(self)));
         let mut tx = self.db.begin().await?;
@@ -683,7 +693,7 @@ fn admin_id(p: &Principal) -> Result<&str, Reply> {
 }
 
 /// `SettingsService.serialize`.
-fn serialize(value: &Value) -> String {
+pub(crate) fn serialize(value: &Value) -> String {
     match value {
         Value::String(s) => s.clone(),
         v => js::stringify(v),

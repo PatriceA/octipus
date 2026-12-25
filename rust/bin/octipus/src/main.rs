@@ -10,7 +10,9 @@ use clap::{Parser, Subcommand};
 use octipus_api::cron::CronOwner;
 use octipus_core::Secret;
 use octipus_core::config::StorageMode;
-use octipus_core::config::{Env, LogConfig, LogFormat, LogLevel, load_env_file, process_env};
+use octipus_core::config::{
+    DatabaseConfig, Env, LogConfig, LogFormat, LogLevel, load_env_file, process_env,
+};
 use octipus_core::{Config, Requirement};
 use tracing_subscriber::Layer as _;
 use tracing_subscriber::filter::LevelFilter;
@@ -33,6 +35,9 @@ enum Command {
     /// Serve the public port `API_HOST:API_PORT`: the app API, `/health`,
     /// `/metrics` and the web app.
     Serve,
+    /// The managed policy file.
+    #[command(subcommand)]
+    Policy(PolicyCommand),
     /// Apply pending migrations to `DATABASE_URL`, continuing the Drizzle
     /// journal written by the Node backend. Honours `SKIP_MIGRATIONS=true`.
     Migrate {
@@ -68,6 +73,52 @@ enum Command {
     Plugin(plugin_cli::PluginCommand),
 }
 
+#[derive(Subcommand)]
+enum PolicyCommand {
+    /// Check a policy file and say what it limits (docs/POLICY.md). Without a
+    /// path: the file a server started here would use. Needs no database.
+    Check { path: Option<PathBuf> },
+}
+
+/// Prints what the file does, or every problem with it; the exit code.
+fn policy_check(path: Option<PathBuf>, env: &Env) -> i32 {
+    use octipus_api::policy;
+    let Some(path) = path.or_else(|| policy::locate(env)) else {
+        println!(
+            "No policy file: nothing is limited. Looked for {} and {}.",
+            policy::SYSTEM_PATH,
+            policy::PATH_VARIABLE
+        );
+        return 0;
+    };
+    match policy::read(&path) {
+        Ok(found) => {
+            println!("{}: ok", path.display());
+            let lines = found.summary();
+            if lines.is_empty() {
+                println!("  limits nothing");
+            }
+            for line in lines {
+                println!("  {line}");
+            }
+            // Opening for append changes nothing; it only asks for the right.
+            if std::fs::OpenOptions::new().append(true).open(&path).is_ok() {
+                eprintln!(
+                    "warning: this user can change the file. Make it writable for an administrator only, and run this check as the user Octipus runs as."
+                );
+            }
+            0
+        }
+        Err(problems) => {
+            eprintln!("{}: not usable", path.display());
+            for problem in problems {
+                eprintln!("  {problem}");
+            }
+            1
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // The egress bridge launcher a sandboxed shell command runs under: not a
@@ -90,6 +141,9 @@ async fn main() -> anyhow::Result<()> {
     }
     let cwd = std::env::current_dir().context("cannot determine the working directory")?;
     let env = load_env_file(process_env(), &cwd)?;
+    if let Command::Policy(PolicyCommand::Check { path }) = cli.command {
+        std::process::exit(policy_check(path, &env));
+    }
     if let Command::Eval { args } = cli.command {
         let database_url = env.get("DATABASE_URL").map(String::as_str);
         std::process::exit(octipus_api::eval_cli(args, &cwd, database_url).await);
@@ -108,7 +162,8 @@ async fn main() -> anyhow::Result<()> {
         | Command::CliShellGuard
         | Command::ImportPglite
         | Command::Eval { .. }
-        | Command::Plugin(_) => &[],
+        | Command::Plugin(_)
+        | Command::Policy(_) => &[],
     };
     let config = Config::from_env_requiring(&env, required)?;
     init_tracing(&config.log)?;
@@ -117,7 +172,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Migrate { migrations_dir } => migrate(&config, &env, &migrations_dir).await,
         Command::Seed => seed(&config, &env).await,
         Command::CliShellGuard => cli_shell_guard(),
-        Command::Plugin(_) | Command::Cli(_) | Command::Eval { .. } => Ok(()),
+        Command::Plugin(_) | Command::Policy(_) | Command::Cli(_) | Command::Eval { .. } => Ok(()),
         Command::Db(command) => {
             let code = db_command(&command, &config, &env).await?;
             std::process::exit(code)
@@ -307,6 +362,8 @@ fn init_tracing(log: &LogConfig) -> anyhow::Result<()> {
 }
 
 async fn serve(config: Config, env: Env) -> anyhow::Result<()> {
+    // Before anything reads a setting or starts an adapter.
+    load_policy(&env)?;
     let (url, db) = database(&config, &env).await?;
     let scratch = db.as_ref().map(embedded::Embedded::scratch_url);
     let served = serve_on(config, env, url, scratch).await;
@@ -314,6 +371,29 @@ async fn serve(config: Config, env: Env) -> anyhow::Result<()> {
     // start then fails until it is stopped (`pg_ctl stop -D DATA_DIR/postgres`).
     stop_embedded(db).await?;
     served
+}
+
+/// Puts the policy file in force; one that does not check out stops the start.
+fn load_policy(env: &Env) -> anyhow::Result<()> {
+    let Some(path) = octipus_api::policy::locate(env) else {
+        return Ok(());
+    };
+    let policy = octipus_api::policy::read(&path).map_err(|problems| {
+        anyhow::anyhow!("policy file {}: {}", path.display(), problems.join("; "))
+    })?;
+    tracing::info!(path = %path.display(), limits = ?policy.summary(), "Policy file in force");
+    octipus_api::policy::install(policy);
+    Ok(())
+}
+
+/// The application database, with the policy file's locked values written
+/// before anything reads the settings.
+async fn connect(url: &Secret, database: &DatabaseConfig) -> anyhow::Result<sqlx::PgPool> {
+    let pool = octipus_db::connect(url, database).await?;
+    octipus_api::policy::apply(&pool, octipus_api::policy::current())
+        .await
+        .context("cannot write the locked settings of the policy file")?;
+    Ok(pool)
 }
 
 async fn serve_on(
@@ -341,7 +421,7 @@ async fn serve_on(
     if let Some(url) = &url {
         // Backups dump the database boot connected to (review B1).
         octipus_api::cron::set_application_dsn(url.clone());
-        let pool = octipus_db::connect(url, &config.database).await?;
+        let pool = connect(url, &config.database).await?;
         if cron_owner != CronOwner::Off {
             check_cron(&pool).await?;
             cron_pool = Some((pool.clone(), std::sync::Arc::new(env.clone())));

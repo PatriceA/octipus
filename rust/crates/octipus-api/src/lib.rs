@@ -52,6 +52,7 @@ mod pipeline_tools;
 mod plugin_git;
 mod plugin_runtime;
 pub mod plugin_ticks;
+pub mod policy;
 mod project_folder;
 mod protection_policy;
 pub mod reminders;

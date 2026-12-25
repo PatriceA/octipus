@@ -1303,7 +1303,12 @@ async fn activate_heartbeat(state: &AppState, user: &crate::pipeline::User) -> R
         return Ok(());
     }
     let c = crate::routes::settings::ctx(state).await?;
-    if crate::pipeline::settings::truthy(&c.get("heartbeat.enabled").await?) {
+    // The to-do is saved either way; a switch the policy file locks stays.
+    if crate::pipeline::settings::truthy(&c.get("heartbeat.enabled").await?)
+        || crate::policy::current()
+            .refusal("heartbeat.enabled")
+            .is_some()
+    {
         return Ok(());
     }
     c.set("heartbeat.enabled", Value::Bool(true), &user.id)

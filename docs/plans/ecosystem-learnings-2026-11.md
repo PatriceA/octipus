@@ -50,7 +50,8 @@ Updated 2026-12-24. The table says per item what is built and what is open.
 | C6 links and Try skill | Web part done | `/chat?new=1&prompt=&skill=` and a Try skill button (`web/lib/prompt-link.ts`). Open: the `octipus://` address of the desktop app, `role` and `workspace` in a link, `example-prompt:` in skills (needs a column in `skills`) |
 | D1 "Needs you" and lifecycle | Partial | Pin (`migration 0120_session_pinned.sql`) and a "Needs you" status (`web/components/chat/session-list.tsx:25`); no snooze, settle or shared list |
 | D2, D3 | Not started | Plan-usage meters still zai and Moonshot only (`octipus-api/src/routes/models_cli.rs`); a side question exists (`gateway/handlers/side_question.rs`) |
-| E1, E2, E3, E5 | Not started | |
+| E2 managed policy | Partial | `octipus-api/src/policy.rs`, `octi policy check`; [POLICY.md](../POLICY.md). Locks settings, turns off chat bots and browser tools. Open: the cap on permission modes |
+| E1, E3, E5 | Not started | |
 | E4 report a problem | Done | Account menu → draft issue, redacted and editable, submitted by the person on GitHub (`web/components/report-problem.tsx`, `web/lib/problem-report.ts`) |
 | F2 Codex app-server | Live messages done; limits, login and the end of `codex exec` open | `octipus-tools/src/cli_agent/codex_app.rs`; what is left is in [steering v2](steering-v2-2026-11.md), S3 |
 | F3 generic ACP adapter | Built, with one agent | `octipus-tools/src/cli_agent/acp.rs`: session, resume, model and effort, tokens, live messages, permission answers. Differs from the scope below: a request for a tool that is not from Octipus is refused, not shown as an approval, because the agents run without native tools. Open: Cursor, Copilot, OpenCode; a version check at start |

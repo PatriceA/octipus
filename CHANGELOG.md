@@ -211,6 +211,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Managed policy file.** An operator can lock settings and turn off the chat
+  bots or the browser tools with `/etc/octipus/policy.toml`; nobody can lift
+  these from inside Octipus. Check a file with `octi policy check`. See
+  [Managed policy file](docs/POLICY.md).
+
 - **Companion suggestions.** Turn on look-around on the Companion page and twice a
   day your Companion model proposes up to five things to ask it, from your open
   goals, to-dos and recent conversation titles. They appear on Today; one click

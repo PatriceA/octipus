@@ -50,9 +50,11 @@ const BIND_ACKNOWLEDGEMENT: &str = "Everyone in this channel can read what the r
 
 /// `externalChannelsEnabled()`: `OCTIPUS_CHANNELS=off` keeps the outside
 /// adapters and the delivery retry loop out of this process.
-fn external_enabled(env: &octipus_core::config::Env) -> bool {
-    env.get("OCTIPUS_CHANNELS")
-        .is_none_or(|v| !v.trim().eq_ignore_ascii_case("off"))
+pub(crate) fn external_enabled(env: &octipus_core::config::Env) -> bool {
+    !crate::policy::current().channels_off
+        && env
+            .get("OCTIPUS_CHANNELS")
+            .is_none_or(|v| !v.trim().eq_ignore_ascii_case("off"))
 }
 
 /// A channel setting as `loadRuntimeConfig` (src/config/runtime-loader.ts)
@@ -99,7 +101,7 @@ pub(crate) async fn start(state: Arc<AppState>) {
     };
     if !external_enabled(state.env()) {
         tracing::warn!(
-            "OCTIPUS_CHANNELS=off: outside chat adapters (Telegram, Slack, Teams, WhatsApp, email) are not started in this process"
+            "OCTIPUS_CHANNELS=off or the policy file: outside chat adapters (Telegram, Slack, Teams, WhatsApp, email) are not started in this process"
         );
         return;
     }
