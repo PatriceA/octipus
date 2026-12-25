@@ -117,6 +117,8 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
+- Build the backend with Rust 1.101.0 in development, CI, and Docker.
+
 - **Protection levels need a local model, and use it better.** The module can only
   be turned on when a local model that calls tools is set up; Settings → Modules
   says what is missing and where to add it, and lets you choose the local model

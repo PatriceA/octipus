@@ -31,7 +31,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@1.96
+        uses: dtolnay/rust-toolchain@1.101.0
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
