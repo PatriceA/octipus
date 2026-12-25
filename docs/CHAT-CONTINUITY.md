@@ -91,4 +91,16 @@ Reconciliation retains live messages until persistence catches up and matches
 optimistic rows one-for-one. Older responses cannot overwrite newer applied
 snapshots. Clearing the UI invalidates requests already in flight.
 
-**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.
+The web chat loads the newest 100 messages
+(`GET /api/sessions/:id/messages?page=true&limit=100`) and the page before the
+oldest one (`&before=<message id>`) when you scroll to the top. A refresh reads
+the newest page only and keeps the older ones shown. If more than a page was
+missed, the transcript starts again from the newest page.
+
+## Drafts
+
+The web composer keeps unsent text per user, workspace and chat in the browser's
+local storage. It survives a reload or a closed tab until you send it, clear it or
+sign out, for 30 days at most. Attached files last only as long as the page.
+
+**Last updated 2026-12-25.** Checked against the Rust source and local documentation links. Runtime examples were not executed.
