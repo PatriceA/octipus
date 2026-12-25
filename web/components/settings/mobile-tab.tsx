@@ -2,6 +2,7 @@
 
 import { Check, Copy, Loader2, QrCode, RefreshCw, Smartphone } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { copyText } from '@/lib/clipboard';
 import { api } from '@/lib/api';
 
 interface PairingData {
@@ -83,9 +84,10 @@ export function MobileTab() {
 
   const copyCode = () => {
     if (!pairing) return;
-    navigator.clipboard.writeText(pairing.code);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    copyText(pairing.code).then(
+      () => { setCopied(true); setTimeout(() => setCopied(false), 2000); },
+      (error: unknown) => console.error('Copying the pairing code failed', error),
+    );
   };
 
   const minutes = Math.floor(secondsLeft / 60);

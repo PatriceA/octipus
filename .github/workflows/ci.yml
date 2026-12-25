@@ -252,13 +252,10 @@ jobs:
   # per-platform branches (Windows process flags, the macOS Dock reopen, Linux
   # app indicators) that a Linux check never compiles. The frontend bundle is
   # not needed to compile: an empty frontendDist satisfies generate_context!.
-  desktop-platforms:
-    name: Desktop (tauri compile · ${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+  # macOS has its own workflow, desktop-macos.yml.
+  desktop-windows:
+    name: Desktop (tauri compile · windows-latest)
+    runs-on: windows-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7

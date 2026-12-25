@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { CheckCircle, XCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
+import { copyText } from '@/lib/clipboard';
 import { api } from '@/lib/api';
 import { useWorkspaceId } from '@/lib/workspace-context';
 import { SecretsRedirectBanner, type SettingItem } from '../setting-field';
@@ -91,7 +92,7 @@ export function CallsSection({ settings, saver }: { settings: SettingItem[]; sav
   const copyWebhook = async () => {
     setCopyError(null);
     try {
-      await navigator.clipboard.writeText(webhookUrl);
+      await copyText(webhookUrl);
     } catch (err) {
       setCopyError(`Could not copy: ${errorText(err)}. Select the address and copy it by hand.`);
     }

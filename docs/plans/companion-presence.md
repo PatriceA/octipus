@@ -33,7 +33,7 @@ chat: another tab, another app, or the window closed. Status as of 2026-10-18.
 | Per-device settings card with permission flow and test notification | `web/components/companion/presence-settings.tsx` |
 | Tray icon animated in the user's companion, status line, server status, start local server, notifications / start at login / keep running toggles, quit | `web/src-tauri/src/companion.rs` |
 | Close-to-tray, start hidden at login, second launch focuses the running app, macOS Dock reopen | `web/src-tauri/src/lib.rs` |
-| Windows + macOS `cargo check` / `cargo test` in CI | `.github/workflows/ci.yml` |
+| Windows + macOS `cargo check` / `cargo test` in CI | `.github/workflows/ci.yml`, `.github/workflows/desktop-macos.yml` |
 | Quick-ask panel on a global shortcut: hold to talk, tap to type ([DESKTOP.md](../DESKTOP.md#quick-ask)) | `web/src-tauri/src/quick_ask.rs`, `web/components/quick-ask/` |
 
 ## Next ideas (not started)

@@ -27,6 +27,11 @@ job and partitions the workspace tests across four nextest jobs. The
 fresh-image job exercises startup on empty volumes and checks that the
 runtime image contains no Node or npm.
 
+The desktop app is compiled for Linux and Windows on every pull request. The
+[macOS check](../.github/workflows/desktop-macos.yml) runs only when
+`web/src-tauri/` changes; start it by hand from the Actions page for anything
+else that may break it, such as a new Rust version.
+
 CI runs the tests through [`without-node.sh`](../rust/scripts/without-node.sh),
 which fails if a test starts Node, npm or a similar program:
 
