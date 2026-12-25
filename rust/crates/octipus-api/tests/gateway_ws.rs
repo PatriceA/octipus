@@ -1,6 +1,6 @@
 //! The dark `/gateway` and `/ws/browser-bridge` routes over real sockets.
 //!
-//! - The Node-recorded `/gateway` streams of `conformance/baseline/25-gateway-ws.json`
+//! - The Node-recorded `/gateway` streams of `fixtures/node-recordings/25-gateway-ws.json`
 //!   (handshake, `permission.pending`, `AUTH_REQUIRED`, `INVALID_MESSAGE`,
 //!   clean closes) replay through the Rust front and give the same frames and
 //!   close codes after the conformance normalization; the `chat.send` turn is
@@ -31,7 +31,7 @@ type Ws =
 
 fn baseline(name: &str) -> Value {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../conformance/baseline")
+        .join("tests/fixtures/node-recordings")
         .join(name);
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }

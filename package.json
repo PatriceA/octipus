@@ -19,7 +19,6 @@
     "stop:all": "bin/octi stop",
     "build:sandbox:windows": "node scripts/build-windows-sandbox.mjs",
     "test": "vitest run",
-    "test:reference": "env -u GIT_CONFIG_GLOBAL -u GH_CONFIG_DIR LC_ALL=C TMPDIR=/tmp vitest run",
     "test:tui": "vitest run src/tui-kit src/tui-pi src/tui-editor tests/tui",
     "test:web": "playwright test tests/web",
     "test:web:ui": "playwright test tests/web --ui",

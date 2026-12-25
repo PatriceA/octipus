@@ -1,8 +1,7 @@
-import { FULLSTACK, expect, test } from './fixtures/auth';
+import { expect, test } from './fixtures/auth';
 import { json } from './fixtures/api-stubs';
 
 test.describe('desktop companion controls', () => {
-  test.skip(!!FULLSTACK, 'Drives the saved settings revision through a browser fixture');
 
   test('a rejected revision keeps the companion available and an acknowledged disable survives reload', async ({ authenticatedPage: page }) => {
     let settings = { revision: 3, enabled: true, modelName: 'supervisor', supervisorSessionId: 'session-supervisor' };

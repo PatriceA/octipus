@@ -4,7 +4,7 @@
 //! [`PluginPackages`]; each step's outcome and the rows left in
 //! `plugin_packages`, the `plugin_package` audit rows and the vault's system
 //! secrets must be the ones saved from Node. Then the Reader's view must
-//! equal Node's, and the one recorded in `conformance/baseline/57-plugins-recording.json`
+//! equal Node's, and the one recorded over HTTP
 //! (`tests/fixtures/reader_view_baseline.json`), and an in-process package
 //! must list disabled with its reason.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
@@ -186,7 +186,7 @@ fn matches(want: &Value, got: &Value, path: &str, diffs: &mut Vec<String>) {
 fn config(workspace: &Path) -> PluginConfig {
     PluginConfig {
         workspace_root: workspace.to_path_buf(),
-        bundled_root: Some(repo_root().join("plugins")),
+        bundled_root: Some(sample("bundled")),
         require_signature: false,
         trusted_publishers: Vec::new(),
         revoked_keys: Vec::new(),

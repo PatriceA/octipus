@@ -1,0 +1,406 @@
+{
+ "http": [
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/plugin-host/agent/runs",
+   "request": {
+    "prompt": "x"
+   },
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "DELETE",
+   "path": "/api/plugin-host/agent/runs/<uuid:1>",
+   "request": null,
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/plugin-host/agent/runs/<uuid:1>",
+   "request": null,
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/plugin-host/calendar/events",
+   "request": null,
+   "response": {
+    "error": "Invalid request data"
+   },
+   "status": 422
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/plugin-host/calendar/events",
+   "request": {
+    "title": "x"
+   },
+   "response": {
+    "error": "Invalid request data"
+   },
+   "status": 422
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/plugin-host/calendar/events/<uuid:1>",
+   "request": {
+    "title": "x"
+   },
+   "response": {
+    "error": "Invalid request data"
+   },
+   "status": 422
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/plugin-host/collector/environments",
+   "request": null,
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/plugin-host/collector/repositories",
+   "request": null,
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/plugin-host/collector/runs",
+   "request": {},
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "DELETE",
+   "path": "/api/plugin-host/collector/runs/<uuid:1>",
+   "request": null,
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/plugin-host/collector/runs/<uuid:1>",
+   "request": null,
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/plugin-host/connections",
+   "request": null,
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/plugin-host/connections/get",
+   "request": {
+    "name": "x"
+   },
+   "response": {
+    "error": "Invalid request data"
+   },
+   "status": 422
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/plugin-host/documents",
+   "request": {
+    "title": "x"
+   },
+   "response": {
+    "error": "Invalid request data"
+   },
+   "status": 422
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/plugin-host/documents/<uuid:1>",
+   "request": null,
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/plugin-host/documents/<uuid:1>",
+   "request": {
+    "content": "x"
+   },
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/plugin-host/mail/accounts",
+   "request": null,
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/plugin-host/mail/drafts",
+   "request": {},
+   "response": {
+    "error": "Invalid request data"
+   },
+   "status": 422
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/plugin-host/mail/drafts/<uuid:1>",
+   "request": {},
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/plugin-host/mail/drafts/<uuid:1>/send",
+   "request": null,
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/plugin-host/mail/messages",
+   "request": null,
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/plugin-host/mail/messages/<uuid:1>",
+   "request": null,
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/plugin-host/mail/send",
+   "request": {},
+   "response": {
+    "error": "Invalid request data"
+   },
+   "status": 422
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/plugin-host/model/complete",
+   "request": {
+    "prompt": "x"
+   },
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/plugin-host/notes",
+   "request": null,
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/plugin-host/notes",
+   "request": {
+    "title": "x"
+   },
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/plugin-host/notify",
+   "request": {
+    "title": "x"
+   },
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/plugin-host/store",
+   "request": null,
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "DELETE",
+   "path": "/api/plugin-host/store/a/b",
+   "request": null,
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/plugin-host/store/a/b",
+   "request": null,
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/plugin-host/store/a/b",
+   "request": {
+    "value": 1
+   },
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/plugin-host/tasks",
+   "request": null,
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/plugin-host/tasks",
+   "request": {
+    "title": "x"
+   },
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/plugin-host/web/read",
+   "request": {
+    "url": "https://127.0.0.1/"
+   },
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/plugin-host/whoami",
+   "request": null,
+   "response": {
+    "code": "not_via_proxy",
+    "error": "The host API is reached through the package's egress proxy"
+   },
+   "status": 401
+  }
+ ]
+}

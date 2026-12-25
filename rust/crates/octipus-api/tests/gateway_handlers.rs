@@ -2,7 +2,7 @@
 //! and a throwaway Postgres (needs Docker; container label
 //! `octipus-rust-test=1`, removed on drop).
 //!
-//! The Node-recorded sockets of `conformance/baseline/40-gateway-native.json`
+//! The Node-recorded sockets of `fixtures/node-recordings/40-gateway-native.json`
 //! for `agent.stop`, `approval.respond`, `permission.respond`,
 //! `session.stop`, `replay`, a foreign user's `session.stop`/`replay`,
 //! `voice.set` and `remote.frame` replay through the Rust front: the frames
@@ -40,9 +40,15 @@ const SESSION: &str = "44444444-4444-4444-8444-444444444444";
 const MISSING: &str = "99999999-9999-4999-8999-999999999999";
 const WAIT: Duration = Duration::from_secs(5);
 
+/// A socket recording of the last Node version.
+fn recording(name: &str) -> Value {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("tests/fixtures/node-recordings/{name}.json"));
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
 fn baseline_socket(n: usize) -> Vec<Value> {
-    let path = common::repo().join("conformance/baseline/40-gateway-native.json");
-    let v: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let v = recording("40-gateway-native");
     v["ws"][n]["frames"]
         .as_array()
         .unwrap()
@@ -461,8 +467,7 @@ async fn voice_off_scoped_tokens_and_unported_frames() {
 /// Every `command` frame a Node-recorded socket of `scenario` sent, and
 /// the `command.result` frames it received.
 fn baseline_commands(scenario: &str) -> Vec<(Vec<Value>, Vec<Value>)> {
-    let path = common::repo().join(format!("conformance/baseline/{scenario}.json"));
-    let v: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let v = recording(scenario);
     v["ws"]
         .as_array()
         .unwrap()

@@ -4,7 +4,8 @@ Status: steps 0 to 2 are done (2026-12-22). Step 3 is done for `octipus-tools`,
 `octipus-agent` and `octipus-api` (2026-12-23), `octipus-models`, `octipus-memory`,
 `octipus-rag`, `octipus-db`, `octipus-core`, `octipus-plugins`, `octipus-artifacts`,
 `octipus-collab`, `octipus-cli` and the `octipus` binary (2026-12-24), so step 3 is
-complete. Step 4 is not started.
+complete. Step 4 is done (2026-12-24): the old backend is no longer in the
+repository, and this plan is complete.
 
 **Goal:** `cargo nextest run --workspace` passes on a machine without Node, and
 CI no longer prepares the frozen Node backend. Afterwards the Rust tests define
@@ -30,7 +31,7 @@ run without Node: no test was missed, and up to 9 of 49 were false alarms.
 | D. Runs Node beside Rust on one database | 19, now 0 | Mostly keep the Rust half (see step 1) |
 | E. Loads sample plugins from the old source tree | 15, now 0 | Copy the samples into `rust/`, servers rewritten (see step 2) |
 
-Outside the Rust tests:
+Outside the Rust tests, until step 4:
 
 - `conformance/` (207 files, 23 MB) records and compares whole-backend runs. It
   is written in TypeScript and is not run by CI.
@@ -263,32 +264,76 @@ These parts are gone:
 
 ### Step 4. Remove the reference
 
-- Move the few files Rust tests still read (seven `conformance/baseline/`
-  recordings and `scenarios/default.json`) into `rust/`.
-- Delete the five leftover recorder programs nothing starts: `root-tools-peer.ts` and
-  `swarm-tools-peer.ts` in `octipus-agent/tests`, `tool-registry-peer.ts`,
-  `voice_telephony_record.ts` and `voice_body_limit_record.ts` in `octipus-api/tests`.
-- Delete `conformance/`, the Node test scripts, the CI steps
-  "Setup Node" and "Prepare the frozen Node reference", and the full-history
-  checkout. Install Chromium without `npx`.
-- Replace the two upgrade scripts with a test that upgrades a saved database from
-  the last Node version.
-- Delete the Node Reader and Research in `plugins/`. Nothing runs their servers any
-  more, but `service_parity.rs` still installs the Reader from there and two browser
-  tests (`tests/web/reader-plugin.spec.ts`, `research-plugin.spec.ts`) load their pages.
-- Update `AGENTS.md` (the last sentence of D14), `AGENT.md`, `docs/TESTING.md`
-  and `contract/README.md`.
+**Done** (2026-12-24).
 
-**Done when** the full test run passes with no `node` on the `PATH`, and a CI
-check fails if a Rust test starts Node again.
+- **Recordings:** the Rust tests used about 120 KB of seven large recordings. Those
+  parts are now in `octipus-api/tests/fixtures/node-recordings/`,
+  `octipus-artifacts/tests/fixtures/node-pages.json` and
+  `octipus-agent/tests/fixtures/default-script.json`.
+- **Upgrade:** `rust/bin/octipus/tests/upgrade_from_node.rs` replaces the two upgrade
+  scripts, and CI runs it. It loads a database the last Node version made (one user with
+  a note, a task, a secret and an API token), runs `migrate`, `seed` and a first start,
+  and checks that every row is kept, column by column. Only the text of the shipped
+  skills may change, which `seed` updates. The user's session, API token
+  and password must work, and the secret must decrypt. Embedded installs stay covered by
+  `embedded.rs`, the update command by `scripts/install_test.py`.
+- **Example plugins:** the Node Reader and Research are deleted. Their pages, which only
+  existed there, are now part of the Rust plugins in `rust/plugins/`.
+- **Page scripts:** the move showed that Octipus refused to install a WebAssembly plugin
+  with a script in its page folder. That is fixed.
+- **CI:** the test jobs have no Node setup, no full-history checkout and no `npx`.
+  Chromium is downloaded directly, with a fixed version and checksum.
+- **Guard:** CI runs the tests through `rust/scripts/without-node.sh`. It puts stand-ins
+  for `node`, `npm`, `npx` and similar programs on the `PATH`, and fails if one is called.
+
+#### The last comparison
+
+Run once on 2026-12-24 with `main` at `64b08e28` (release build), then deleted.
+
+| Run | Result |
+|---|---|
+| Node against its own recordings | 55 of 59 equal. The other four: the name of the test machine, one test request that is now larger, and a store key file this machine could not download |
+| Rust against the recordings | All 59 differ, as at the end of the port. Every difference is listed below |
+| Database seeds, Node and Rust | Equal except the text of the plugin-writing skill, which #676 changed on purpose |
+| Decision sets | Rust answers 30 of 31 as expected, the same as Node |
+| Browser tests against the Rust backend | 91 passed, 32 skipped, 45 failed. The 45 need data that only the simulated API has, or a page this empty install had not set up (Knowledge, Mail). They were newer than the skip list. None showed a fault in the backend |
+
+Every Rust difference is one of these:
+
+- **Accepted at the end of the port:** the list under "Rust compare: every delta" in
+  [`ad09077b.md`](../handoffs/ad09077b.md).
+- **Added or changed since:** the tool that offers a schedule (#688), full traces and
+  their settings (#659), the plugin templates (#676), sign-in to MCP servers (#703), the file
+  tools shown to local models (#667), a table of files per session, one more
+  internal event listener, a larger event limit, and store data Rust could download.
+- **Numbering only:** ids and hashes that shift because of the above.
+
+#### What is gone
+
+| Part | Why, and what still checks it |
+|---|---|
+| Whole-backend comparison (59 scenarios) | Needs the old backend. Rust tests cover the routes with saved answers |
+| Contract coverage count (797 HTTP operations, 88 MCP tools) | Counted scenarios. `octipus-api/tests/native_registry.rs` still checks the route list |
+| Black-box tests of `octipus-mcp` | Compared with Node's MCP server. `octipus-mcp` has its own tests |
+| Browser tests against a real backend (91 passing tests) | Used the harness. The same specs still run in CI with a simulated API. **Three ran only there and are gone:** quick capture of a to-do, two sessions in the launcher, and the background work list |
+| Decision sets through the harness | `octipus eval decisions` and a Rust test run the same 31 cases |
+| Seeds from both sides | The saved database has Node's seeds; `seed` must keep them |
+| Rust's keys and tokens read by Node | Only checked Node |
+| `fixture_matches_the_conformance_baseline(s)` (3 tests) | Compared a fixture with the recording it was cut from |
+| 10 snapshot and address tests in `rust/scripts/install_test.py` | Tested helpers only the old upgrade script used. `upgrade_from_node.rs` tests its own comparison |
+| `make-pglite-fixture.sh`, `make-pglite17-fixture.sh` | Need Node. The two fixtures stay |
+
+No test starts the web app against the real Rust backend any more. CI never ran
+those tests, but they were the only such check.
 
 ## Risks
 
 - **Saved answers freeze Node's mistakes too.** They are easy to change on purpose
   later, which a live comparison is not.
-- **No going back after step 4** to ask the old backend a new question. Tag the
-  pinned commit (`1375058221fc9d4b766ced6450cf7d1bac20226f`) first; it is not in
-  `main`'s history, so without a tag it could disappear.
+- **The old backend is out of the repository.** Its last commit,
+  `1375058221fc9d4b766ced6450cf7d1bac20226f`, is not in `main`'s history but belongs to
+  merged pull request #634, which GitHub keeps:
+  `git fetch origin refs/pull/634/head` brings it back.
 - **A lost check is silent.** Compare the list of test names before and after each
   step, and explain every one that is gone.
 

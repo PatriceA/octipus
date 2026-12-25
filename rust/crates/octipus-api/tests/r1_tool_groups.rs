@@ -2,7 +2,7 @@
 //! by `POST /api/tools/{id}/tools/{name}/execute` through the same
 //! `turn_tools::build_groups` a turn uses. The Node upstream is
 //! `127.0.0.1:1`, so a hand-over would come back proxied. Answers follow
-//! conformance/baseline/26-mcp-tools.json where it records the call.
+//! the recording `26-mcp-tools` where it has the call.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 mod common;

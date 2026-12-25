@@ -1,4 +1,4 @@
-import { expect, FULLSTACK, test } from './fixtures/auth';
+import { expect, test } from './fixtures/auth';
 
 test('pane control descriptions appear on hover and can be dismissed', async ({ authenticatedPage: page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -22,7 +22,6 @@ test('pane control descriptions appear on hover and can be dismissed', async ({ 
 });
 
 test('the Session tools tooltip supports keyboard focus and Escape', async ({ authenticatedPage: page }) => {
-  test.skip(!!FULLSTACK, 'Opens a named session from the browser fixture');
   await page.goto('/chat?session=sess-1');
   const control = page.getByRole('button', { name: 'Session tools', exact: true });
   await expect(control).toBeVisible();

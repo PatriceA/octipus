@@ -37,6 +37,7 @@ tracing-subscriber.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
+octipus-security.workspace = true
 regex = "1"
 sha1.workspace = true
 

@@ -80,7 +80,7 @@ The current execution reference is [Agent Architecture](AGENT-ARCHITECTURE.md).
 | [BACKUP.md](BACKUP.md) | Daily backups of the database (with the vault) and the workspace files, checked by loading them back; retention, the admin API and restore. |
 | [MODULES.md](MODULES.md) | The core and the modules an install switches on (cases, mail, scan folders, protection levels); Settings → Modules and the API. |
 | [SCAN-FOLDERS.md](SCAN-FOLDERS.md) | Scan folders: server directories a scanner or fax service drops files into, filed into the documents of a personal or space scope. |
-| [PLUGIN-PACKAGES.md](PLUGIN-PACKAGES.md) | Plugin packages: out-of-repo connections that run as their own fenced-in MCP server, with declared tool effects, settings and vault secrets. The example plugin is [`plugins/reader`](../plugins/README.md); your own plugins live outside the repository. |
+| [PLUGIN-PACKAGES.md](PLUGIN-PACKAGES.md) | Plugin packages: out-of-repo connections that run as their own fenced-in MCP server, with declared tool effects, settings and vault secrets. The example plugins are in [`rust/plugins`](../rust/plugins/README.md); your own plugins live outside the repository. |
 | [PLUGIN-DATA-ACCESS.md](PLUGIN-DATA-ACCESS.md) | User and agent troubleshooting: approve supported data levels and trusted connections in Settings, keep the existing conversation, and recover after plugin updates without editing signed files. |
 | [TASK-BOARD.md](TASK-BOARD.md) | The work board on the To-dos page: assignees, checkout leases, comments, dependency wakeups, the audit trail, and role agents that work their tasks. |
 | [SPEND-BUDGETS.md](SPEND-BUDGETS.md) | Dollar spend budgets per user, role or workspace: warn and pause, what users see, and the admin screen. |

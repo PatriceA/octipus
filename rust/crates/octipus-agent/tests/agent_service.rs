@@ -1,8 +1,7 @@
 //! The agent service against Node's recorded answers.
 //!
-//! `fixture()` is `tests/agent_service_fixture.json`, copied from the
-//! conformance baselines (`fixture_matches_the_conformance_baselines` keeps it
-//! in step): the frames Node sent for a refused and a foreign `chat.steer`
+//! `fixture()` is `tests/agent_service_fixture.json`, cut from the recordings
+//! of the port's whole-backend comparison: the frames Node sent for a refused and a foreign `chat.steer`
 //! and for a `chat.interject`, and the rows of the baseline's turn.
 //! `node_turns()` is `tests/agent_service_node_turns.json`, recorded from Node
 //! with the socket kept open past
@@ -91,7 +90,7 @@ async fn fake_with(script: &str) -> FakeProvider {
 }
 
 async fn fake() -> FakeProvider {
-    let script = manifest().join("../../../conformance/scenarios/default.json");
+    let script = manifest().join("tests/fixtures/default-script.json");
     fake_with(&std::fs::read_to_string(script).unwrap()).await
 }
 
@@ -1178,62 +1177,6 @@ fn the_classifier_matches_node_on_a_corpus() {
             canonical(&case["node"]),
             "{}",
             case["message"]
-        );
-    }
-}
-
-#[test]
-fn fixture_matches_the_conformance_baselines() {
-    let base = manifest().join("../../../conformance/baseline");
-    let (Ok(b25), Ok(b40)) = (
-        std::fs::read_to_string(base.join("25-gateway-ws.json")),
-        std::fs::read_to_string(base.join("40-gateway-native.json")),
-    ) else {
-        return; // phase 6 removed the Node reference; the fixture stands alone.
-    };
-    let (b25, b40): (Value, Value) = (
-        serde_json::from_str(&b25).unwrap(),
-        serde_json::from_str(&b40).unwrap(),
-    );
-    let fx = fixture();
-    let has = |baseline: &Value, part: &Value| {
-        baseline["ws"].as_array().unwrap().iter().any(|conn| {
-            let frames = conn["frames"].as_array().unwrap();
-            frames
-                .iter()
-                .any(|f| f["dir"] == "out" && f["data"] == part["send"])
-                && part["in"].as_array().unwrap().iter().all(|want| {
-                    frames
-                        .iter()
-                        .any(|f| f["dir"] == "in" && f["data"] == *want)
-                })
-        })
-    };
-    assert!(has(&b25, &fx["chat"]), "chat");
-    for k in ["steerRefused", "steerForeign", "interject"] {
-        assert!(has(&b40, &fx[k]), "{k}");
-    }
-    for (table, key) in [
-        ("messages", "session_id"),
-        ("sessions", "id"),
-        ("swarm_nodes", "root_session_id"),
-        ("agents", "session_id"),
-        ("cost_log", "session_id"),
-    ] {
-        let rows: Vec<&Value> = b25["db"][table]["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|r| r[key] == "<uuid:220>")
-            .collect();
-        assert_eq!(
-            rows,
-            fx["rows"][table]
-                .as_array()
-                .unwrap()
-                .iter()
-                .collect::<Vec<_>>(),
-            "{table}"
         );
     }
 }

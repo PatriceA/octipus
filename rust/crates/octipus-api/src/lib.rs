@@ -662,8 +662,7 @@ fn dark_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
 }
 
 /// The native route table: the single source of [`router`]'s native routes and
-/// of `native-routes.json`, which the conformance coverage gate reads to know
-/// which route groups must be fully covered by scenarios.
+/// of `native-routes.json`.
 // One entry per route: the table grows with every native group.
 #[allow(clippy::too_many_lines)]
 fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {

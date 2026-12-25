@@ -1,9 +1,8 @@
 import { MODULES } from '../../src/modules';
-import { expect, FULLSTACK, test } from './fixtures/auth';
+import { expect, test } from './fixtures/auth';
 import { json, stubAllDefaults } from './fixtures/api-stubs';
 
 test.describe('desktop page structure', () => {
-  test.skip(!!FULLSTACK, 'Uses an installed dashboard and workspace records from the browser fixture');
 
   test.beforeEach(async ({ authenticatedPage: page }) => {
     await stubAllDefaults(page);

@@ -1,4 +1,4 @@
-import { test, expect, STUB_USER, FULLSTACK } from './fixtures/auth';
+import { test, expect, STUB_USER } from './fixtures/auth';
 import { json } from './fixtures/api-stubs';
 import { stubGateway } from './fixtures/gateway';
 import { MODULES } from '../../src/modules';
@@ -33,7 +33,6 @@ test('Desktop is the sole layout even with an old Classic preference', async ({ 
 });
 
 test('phone launcher scopes navigation to available destinations and restores focus', async ({ authenticatedPage: page }) => {
-  test.skip(!!FULLSTACK, 'Overrides the member role and installed apps in the browser fixture');
   await page.setViewportSize({ width: 390, height: 844 });
   await page.route('**/api/auth/me', route => json(route, 200, { ...STUB_USER, isAdmin: false }));
   const modules = MODULES.map(module => ({ ...module, on: !['business', 'inbox'].includes(module.id), requiredBy: [] }));
@@ -118,7 +117,7 @@ test('the dock adds a window on a phone and switches back to the address-bar pag
 
 test('side panes use live routes, survive reload and remain available on a phone', async ({ authenticatedPage: page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  if (!FULLSTACK) await page.route('**/api/graph', route => json(route, 200, { nodes: [], edges: [] }));
+  await page.route('**/api/graph', route => json(route, 200, { nodes: [], edges: [] }));
   await page.goto('/settings?tab=appearance');
   const trigger = page.getByRole('button', { name: 'Open Octipus launcher' });
   await trigger.click();
@@ -162,21 +161,6 @@ test('the desktop companion can be turned off and navigation remains available',
   await expect(page.getByRole('dialog', { name: 'Octipus launcher' })).toBeVisible();
 });
 
-test('quick capture persists a to-do through the Rust API', async ({ authenticatedPage: page }) => {
-  test.skip(!FULLSTACK, 'Requires the disposable Rust database');
-  await page.goto('/settings?tab=appearance');
-  await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
-  await page.getByRole('dialog', { name: 'Octipus launcher' }).getByRole('button', { name: 'Add to-do', exact: true }).click();
-  const quickAdd = page.getByRole('dialog', { name: 'Add a to-do' });
-  await quickAdd.getByRole('textbox').fill('Review workspace launch');
-  await quickAdd.getByRole('button', { name: 'Add', exact: true }).click();
-  await expect(quickAdd).toBeHidden();
-  await page.goto('/tasks?list=all');
-  await expect(page.getByText('Review workspace launch', { exact: true })).toBeVisible();
-  await page.reload();
-  await expect(page.getByText('Review workspace launch', { exact: true })).toBeVisible();
-});
-
 test('split and free placement work without a secure-context UUID helper', async ({ authenticatedPage: page }) => {
   // Plain HTTP on a LAN exposes getRandomValues, but not randomUUID.
   await page.addInitScript(() => Object.defineProperty(crypto, 'randomUUID', { configurable: true, value: undefined }));
@@ -209,7 +193,6 @@ test('split and free placement work without a secure-context UUID helper', async
 });
 
 test('three windows share the desk, can be rearranged, and keep their free position', async ({ authenticatedPage: page }) => {
-  test.skip(!!FULLSTACK, 'Uses launcher fixtures for two existing sessions');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
   const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
@@ -313,7 +296,7 @@ test('three windows share the desk, can be rearranged, and keep their free posit
 });
 
 test('the launcher reopens an unsent session and its draft before the first turn', async ({ authenticatedPage: page }) => {
-  if (!FULLSTACK) await page.route('**/api/sessions/sess-new/messages?**', route => json(route, 200, { messages: [] }));
+  await page.route('**/api/sessions/sess-new/messages?**', route => json(route, 200, { messages: [] }));
   await page.goto('/');
   const dock = page.getByRole('navigation', { name: 'Workspace dock' });
   const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
@@ -340,18 +323,9 @@ test('the launcher reopens an unsent session and its draft before the first turn
   await openNewSession();
   await expect(page.getByRole('button', { name: 'Create Session', exact: true })).toBeHidden();
   await expect(composer).toHaveValue('Draft for the release discussion');
-
-  if (FULLSTACK) {
-    await page.getByRole('button', { name: 'Send message', exact: true }).click();
-    const timeline = page.getByTestId('chat-timeline');
-    await expect(timeline.getByText('Conformance fake reply.', { exact: true })).toBeVisible({ timeout: 20_000 });
-    await page.reload();
-    await expect(page.getByTestId('chat-timeline').getByText('Draft for the release discussion', { exact: true })).toBeVisible();
-  }
 });
 
 test('off-screen Notes cannot run a desktop keyboard command', async ({ authenticatedPage: page }) => {
-  test.skip(!!FULLSTACK, 'Counts calls at the browser fixture');
   let dailyPosts = 0;
   await page.route('**/api/notes/daily', route => {
     if (route.request().method() === 'POST') dailyPosts++;
@@ -381,7 +355,6 @@ test('off-screen Notes cannot run a desktop keyboard command', async ({ authenti
 });
 
 test('two sessions open in independent windows and remain available on a phone', async ({ authenticatedPage: page }) => {
-  test.skip(!!FULLSTACK, 'Supplies two live sessions and distinct histories through browser fixtures');
   await page.addInitScript(() => Object.defineProperty(crypto, 'randomUUID', { value: undefined }));
   const gateway = await stubGateway(page);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -463,7 +436,6 @@ test('two sessions open in independent windows and remain available on a phone',
 });
 
 test('an upload finishing in a hidden conversation keeps its draft without sending', async ({ authenticatedPage: page }) => {
-  test.skip(!!FULLSTACK, 'Controls when the attachment upload completes');
   const gateway = await stubGateway(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   let finishUpload!: () => void;
@@ -501,48 +473,4 @@ test('an upload finishing in a hidden conversation keeps its draft without sendi
   await expect(second.getByText('input.txt', { exact: true })).toBeVisible();
   await second.getByRole('button', { name: 'Send message', exact: true }).click();
   await expect.poll(() => gateway.sent.some(frame => frame.type === 'chat.send' && frame.sessionId === 'sess-2')).toBe(true);
-});
-
-test('two Rust sessions reopen from the launcher and closing a window keeps its session', async ({ authenticatedPage: page }) => {
-  test.skip(!FULLSTACK, 'Requires the disposable Rust server');
-  await page.setViewportSize({ width: 1440, height: 900 });
-  const headers = { Authorization: `Bearer ${FULLSTACK?.token}` };
-  const suffix = Date.now().toString(36);
-  const titles = [`Workspace review ${suffix}`, `Release notes ${suffix}`];
-  const sessionIds: string[] = [];
-  for (const [index, title] of titles.entries()) {
-    const response = await page.request.post('/api/sessions', {
-      headers,
-      data: { title, channelType: 'webchat', channelId: `window-test-${suffix}-${index}` },
-    });
-    await expect(response).toBeOK();
-    sessionIds.push((await response.json()).id as string);
-  }
-
-  await page.goto('/');
-  const dock = page.getByRole('navigation', { name: 'Workspace dock' });
-  const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
-  for (const title of titles) {
-    await dock.getByRole('link', { name: 'Sessions', exact: true }).click();
-    await launcher.getByRole('searchbox', { name: 'Search sessions' }).fill(title);
-    await launcher.getByRole('button', { name: new RegExp(`^Open conversation ${title}`) }).click();
-  }
-
-  const first = page.getByRole('region', { name: `${titles[0]} pane` });
-  const second = page.getByRole('region', { name: `${titles[1]} pane` });
-  await expect(first.getByTestId('current-session-title')).toHaveText(titles[0]);
-  await expect(second.getByTestId('current-session-title')).toHaveText(titles[1]);
-  await expect(page).toHaveURL(/\/$/);
-  await second.getByRole('button', { name: 'Session tools' }).click();
-  const tools = page.getByRole('dialog', { name: 'Session tools' });
-  await tools.getByRole('button', { name: 'Usage', exact: true }).click();
-  await expect(tools.getByTestId('session-usage')).toContainText('No session usage recorded');
-  await tools.getByRole('button', { name: 'Close session tools' }).click();
-  await second.getByRole('button', { name: `Close ${titles[1]} pane` }).click();
-  await expect(second).toHaveCount(0);
-  await expect(first).toBeVisible();
-
-  const stored = await page.request.get(`/api/sessions/${sessionIds[1]}`, { headers });
-  await expect(stored).toBeOK();
-  expect(await stored.json()).toMatchObject({ title: titles[1], status: 'active' });
 });

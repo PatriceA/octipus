@@ -395,17 +395,11 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// The recorded Node pages (conformance baseline 54) are what these build.
+    /// The recorded Node pages are what these build.
     #[test]
     fn matches_the_node_recording() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../conformance/baseline/54-artifacts-recording.json"
-        );
-        let Ok(text) = std::fs::read_to_string(path) else {
-            return; // the conformance tree is not part of a packaged crate
-        };
-        let rec: Value = serde_json::from_str(&text).unwrap();
+        let rec: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/node-pages.json")).unwrap();
         let body = |p: &str, needle: &str| {
             rec["http"]
                 .as_array()

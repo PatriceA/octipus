@@ -10,4 +10,3 @@ coverage
 .env
 .env.*
 .claude
-conformance/runs

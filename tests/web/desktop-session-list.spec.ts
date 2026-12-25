@@ -1,9 +1,8 @@
-import { expect, FULLSTACK, test } from './fixtures/auth';
+import { expect, test } from './fixtures/auth';
 import { json } from './fixtures/api-stubs';
 import { stubGateway } from './fixtures/gateway';
 
 test('Browse sessions stays available after unpinning the shortcut and includes completed conversations', async ({ authenticatedPage: page }) => {
-  test.skip(!!FULLSTACK, 'Supplies a completed mobile conversation through the browser fixture');
   await page.setViewportSize({ width: 390, height: 844 });
   const updatedAt = new Date().toISOString();
   await page.route('**/api/sessions', route => json(route, 200, { sessions: [
@@ -33,7 +32,6 @@ test('Browse sessions stays available after unpinning the shortcut and includes 
 });
 
 test('desktop Sessions filters verified activity and remembers the chosen density', async ({ authenticatedPage: page }) => {
-  test.skip(!!FULLSTACK, 'Supplies a workspace-scoped live run snapshot and gateway events');
   const gateway = await stubGateway(page);
   const updatedAt = new Date().toISOString();
   let recordedState = 'blocked';
@@ -108,7 +106,6 @@ test('desktop Sessions filters verified activity and remembers the chosen densit
 });
 
 test('rename, keep, and delete remain available from the launcher Sessions list', async ({ authenticatedPage: page }) => {
-  test.skip(!!FULLSTACK, 'Uses a disposable session from the browser fixture');
   const id = 'editable-session';
   let sessions = [{ id, title: 'Release checklist', pinned: false, status: 'active', messageCount: 1, updatedAt: new Date().toISOString() }];
   const writes: unknown[] = [];

@@ -19,6 +19,6 @@
       "@octipus/plugin-sdk/testing": ["./plugin-sdk/testing.ts"]
     }
   },
-  "include": ["src/**/*", "scripts/**/*", "plugins/*.test.ts"],
+  "include": ["src/**/*", "scripts/**/*"],
   "exclude": ["node_modules", "dist", "web"]
 }
