@@ -5,8 +5,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { COMPANION_TOKEN_LIMITS, type CompanionSettingsInput } from '../../../src/shared/companion-supervision';
 
+type ModelChoice = { name: string; modelId: string; provider: string; supportsTools: boolean; isEnabled: boolean };
+const canSupervise = (model: ModelChoice) => model.isEnabled && model.supportsTools && model.provider !== 'cli' && !/ocr|embed|reasoner|thinking/i.test(model.modelId);
+
 type SettingsView = CompanionSettingsInput & { settingsId?: string | null; revision: number; supervisorSessionId: string | null };
-export function SupervisionSettings({ workspaceId, models, compact = false }: { compact?: boolean; workspaceId: string; models: Array<{ name: string; modelId: string; provider: string; supportsTools: boolean; isEnabled: boolean }> }) {
+export function SupervisionSettings({ workspaceId, models, compact = false }: { compact?: boolean; workspaceId: string; models: ModelChoice[] }) {
   const cache = useQueryClient();
   const query = useQuery({ queryKey: ['companion-settings', workspaceId], queryFn: () => api.get<SettingsView>('/companion/settings') });
   if (!query.data) return <p>{query.error ? query.error.message : 'Loading supervision settings…'}</p>;
@@ -14,7 +17,7 @@ export function SupervisionSettings({ workspaceId, models, compact = false }: { 
 }
 
 function SupervisionSettingsForm({ initial, models, compact, refresh }: {
-  initial: SettingsView; models: Array<{ name: string; modelId: string; provider: string; supportsTools: boolean; isEnabled: boolean }>; compact: boolean; refresh: () => Promise<void>;
+  initial: SettingsView; models: ModelChoice[]; compact: boolean; refresh: () => Promise<void>;
 }) {
   const [draft, setDraft] = useState<CompanionSettingsInput>(() => {
     const { settingsId: _settingsId, revision: _revision, supervisorSessionId: _session, ...options } = initial;
@@ -33,7 +36,7 @@ function SupervisionSettingsForm({ initial, models, compact, refresh }: {
     {error && <p role="alert" className="text-error">{error}</p>}
     {!compact && <label className="flex items-center gap-2"><input type="checkbox" checked={draft.enabled} disabled={busy} onChange={event => setDraft({ ...draft, enabled: event.target.checked })} />Enable background supervision</label>}
     <label className="block">Supervisor model <select className={field} value={draft.modelName} required={draft.enabled} disabled={busy} onChange={event => setDraft({ ...draft, modelName: event.target.value })}>
-      <option value="">Choose an API or local model</option>{models.filter(model => model.isEnabled && model.supportsTools && model.provider !== 'cli' && !/ocr|embed|reasoner|thinking/i.test(model.modelId)).map(model => <option key={model.name} value={model.name}>{model.name}</option>)}
+      <option value="">Choose an API or local model</option>{models.filter(canSupervise).map(model => <option key={model.name} value={model.name}>{model.name}</option>)}
     </select></label>
     {!compact && <><label className="block">Autonomy <select className={field} value={draft.autonomy} disabled={busy} onChange={event => setDraft({ ...draft, autonomy: event.target.value as CompanionSettingsInput['autonomy'] })}>
       <option value="observe">Observe and report</option><option value="coordinate">Coordinate sessions</option><option value="repair">Coordinate and repair</option>
@@ -47,5 +50,50 @@ function SupervisionSettingsForm({ initial, models, compact, refresh }: {
     <button className={field} disabled={busy}>{compact ? "Save Companion model" : "Save supervision settings"}</button>
     {compact && <Link className="ml-3 text-sm underline" href="/companion?view=supervision">Supervision settings · {draft.enabled ? "Enabled" : "Disabled"}</Link>}
     {initial.supervisorSessionId && <Link className="ml-3 text-sm underline" href={`/chat?session=${initial.supervisorSessionId}`}>Open Companion conversation</Link>}
+  </form>;
+}
+
+/** The one step to a coordinating Companion: choose its model, then Coordinate. */
+export function CompanionSetup({ workspaceId }: { workspaceId: string }) {
+  const cache = useQueryClient();
+  const settings = useQuery({ queryKey: ['companion-settings', workspaceId], queryFn: () => api.get<SettingsView>('/companion/settings') });
+  const models = useQuery({ queryKey: ['models', workspaceId], queryFn: () => api.get<{ models: ModelChoice[] }>('/models') });
+  const [choice, setChoice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const choices = (models.data?.models ?? []).filter(canSupervise);
+  const saved = settings.data?.modelName ?? '';
+  const repair = settings.data?.autonomy === 'repair';
+  const modelName = choice ?? (choices.some(model => model.name === saved) ? saved : '');
+
+  async function coordinate() {
+    if (!settings.data || !modelName || busy) return;
+    const { settingsId: _settingsId, revision, supervisorSessionId: _session, ...options } = settings.data;
+    setBusy(true); setError('');
+    try {
+      await api.put<SettingsView>('/companion/settings', { expectedRevision: revision, settings: { ...options, modelName, enabled: true, autonomy: repair ? 'repair' : 'coordinate' } });
+      await cache.invalidateQueries({ queryKey: ['companion-settings', workspaceId] });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+      // Someone else may have saved first: the next try starts from what is stored.
+      void settings.refetch();
+    } finally { setBusy(false); }
+  }
+
+  return <form className="m-4 space-y-3 rounded-xl border border-outline-variant p-4" aria-labelledby="companion-setup-title" onSubmit={event => { event.preventDefault(); void coordinate(); }}>
+    <h3 id="companion-setup-title" className="font-semibold">Let Companion coordinate</h3>
+    <p className="text-sm text-on-surface-variant">Companion starts sessions in this workspace for what you ask, follows them and reports back. Your threads work without it.{repair && ' It may also repair, as you allowed before.'}</p>
+    {settings.data && <p className="text-sm text-on-surface-variant">Companion also checks in the background, within its limit of {settings.data.dailyTokenBudget.toLocaleString()} tokens a day.</p>}
+    {models.isPending && <p role="status" className="text-sm">Loading models…</p>}
+    {models.isError && <p role="alert" className="text-sm text-error">Models could not be loaded. {models.error.message} <button type="button" className="underline" onClick={() => void models.refetch()}>Retry</button></p>}
+    {models.isSuccess && !choices.length && <p className="text-sm">Companion needs an API or local model that can use tools. <Link className="text-primary underline" href="/models">Add a model</Link></p>}
+    {choices.length > 0 && <label className="block text-sm font-medium">Companion model
+      <select className="mt-1 block w-full rounded-lg border border-outline-variant bg-surface-container px-3 py-2 text-sm font-normal" value={modelName} required disabled={busy} onChange={event => setChoice(event.target.value)}>
+        <option value="">Choose an API or local model</option>{choices.map(model => <option key={model.name} value={model.name}>{model.name}</option>)}
+      </select></label>}
+    {error && <p role="alert" className="text-sm text-error">{error}</p>}
+    <div className="flex flex-wrap items-center gap-3">
+      <button className="desk-primary" disabled={busy || !modelName}>{busy ? 'Saving…' : repair ? 'Coordinate and repair' : 'Coordinate'}</button>
+      <Link className="text-sm text-primary" href="/companion?view=supervision">All supervision settings</Link>
+    </div>
   </form>;
 }

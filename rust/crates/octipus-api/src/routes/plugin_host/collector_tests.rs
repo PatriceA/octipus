@@ -223,7 +223,9 @@ async fn collector_runs_collect_git_and_paginated_connection_evidence() {
     std::fs::write(
         &signer,
         format!(
-            "#!/bin/sh\necho \"$@\" >>'{}'\necho SIGNATURE\necho '[GNUPG:] SIG_CREATED ' >&2\n",
+            // It reads the payload first, as gpg does: git fails the commit
+            // when the signer has exited before the payload is written.
+            "#!/bin/sh\necho \"$@\" >>'{}'\ncat >/dev/null\necho SIGNATURE\necho '[GNUPG:] SIG_CREATED ' >&2\n",
             marker.display()
         ),
     )

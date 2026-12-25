@@ -89,6 +89,7 @@ pub(crate) mod vault;
 pub(crate) mod vault_connection;
 pub(crate) mod verification;
 pub(crate) mod voice;
+pub(crate) mod work_state;
 pub(crate) mod workspace;
 pub(crate) mod workspaces;
 

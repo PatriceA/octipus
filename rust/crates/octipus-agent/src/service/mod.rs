@@ -828,6 +828,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 session_id,
                 TurnOptions {
                     owner: Some(user_id.to_owned()),
+                    private: opts.internal.briefing.is_some(),
                     ..TurnOptions::default()
                 },
                 reservation,
@@ -1798,6 +1799,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                     front: true,
                     owner: Some(conn.user_id.clone()),
                     kind: TurnKind::Message,
+                    private: false,
                 },
             ));
             let outcome = self.interrupt(sid, &conn.user_id);

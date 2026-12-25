@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { loginPathReturningTo } from '../../src/shared/return-to';
+import { useHomeView } from '@/hooks/useHomeView';
 import { useAuth } from '@/lib/auth-context';
 import { isPublicPath } from '@/lib/public-routes';
 import { cn } from '@/lib/utils';
@@ -30,7 +31,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const params = useSearchParams();
   const search = params.toString();
-  const desktopHome = pathname === '/' && params.get('view') !== 'project' && hash !== '#budgets';
+  const { onDesktop: desktopHome, onProjectHome } = useHomeView();
   const { isAuthenticated, isLoading, user } = useAuth();
   const isPublicRoute = isPublicPath(pathname);
 
@@ -103,7 +104,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {!fullBleed && <GlobalPermissionBanner />}
       </div>
       <WorkspaceDock />
-      <DesktopCompanion />
+      {/* The project home has the conversation itself. */}
+      {!onProjectHome && <DesktopCompanion />}
       {/* Q opens quick capture from any page. */}
       <QuickAddTodo />
       <TimezoneSync />

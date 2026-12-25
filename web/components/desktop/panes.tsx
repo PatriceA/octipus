@@ -4,6 +4,7 @@ import { NavigationType, UNSAFE_LocationContext, UNSAFE_RouteContext, useLocatio
 import { PaneNavigation } from '@/compat/next/pane-navigation';
 import { useSessionValue } from '@/components/chat/use-session-value';
 import { ModuleGate } from '@/components/module-gate';
+import { useHomeView } from '@/hooks/useHomeView';
 import { useAuth } from '@/lib/auth-context';
 import { randomId } from '@/lib/random-id';
 import { useWorkspace } from '@/lib/workspace-context';
@@ -82,7 +83,7 @@ export function DesktopPanesProvider({ children }: { children: ReactNode }) {
   const { groups, available: destinationAvailable } = useDestinationGroups();
   const entries = groups.flatMap(group => group.entries);
   const primaryHref = location.pathname + location.search + location.hash;
-  const primaryIsDesk = location.pathname === '/' && !location.search;
+  const { onDesktop: primaryIsDesk, onProjectHome } = useHomeView();
   const chatOpen = location.pathname === '/chat' || stored.some(pane => windowLocation(pane.href)?.url.pathname === '/chat');
   const chatAvailable = entries.some(entry => entry.id === 'sessions');
   const sessions = useLauncherSessions(activeWorkspace?.id ?? null, chatAvailable && chatOpen);
@@ -114,6 +115,7 @@ export function DesktopPanesProvider({ children }: { children: ReactNode }) {
     return destinationAvailable({ id: '', title: '', href: target.url.pathname });
   };
   const title = (href: string) => {
+    if (onProjectHome && href === primaryHref) return 'Project home';
     const target = windowLocation(href);
     if (target?.url.pathname === '/chat') {
       const sessionId = target.url.searchParams.get('session');
@@ -407,7 +409,7 @@ export function DesktopPaneGrid({ children }: { children: ReactNode }) {
     observer.observe(node);
     return () => observer.disconnect();
   }, [container, setDimensions]);
-  const primaryIsDesk = location.pathname === '/' && !location.search;
+  const { onDesktop: primaryIsDesk, onProjectHome, startsHere } = useHomeView();
   const primaryVisible = !desktop.activeFocus && (!primaryIsDesk || desktop.panes.length === 0);
   const showing = desktop.panes.length + Number(primaryVisible);
   const floating = desktop.floating && (!primaryIsDesk || desktop.panes.length > 0);
@@ -435,7 +437,7 @@ export function DesktopPaneGrid({ children }: { children: ReactNode }) {
           onClick={() => desktop.setFocus(desktop.focused ? null : 'main')}>
           {desktop.focused ? <Minimize size={15} aria-hidden /> : <Maximize size={15} aria-hidden />}
         </PaneControl>
-        <PaneControl aria-label={`Close ${primaryTitle} pane`} onClick={desktop.closePage}><X size={15} aria-hidden /></PaneControl>
+        {!(onProjectHome && startsHere) && <PaneControl aria-label={`Close ${primaryTitle} pane`} onClick={desktop.closePage}><X size={15} aria-hidden /></PaneControl>}
       </div>}
       {!primaryChat && <DesktopPageContext />}
       <ChatWindowVisibility.Provider value={primaryVisible}>

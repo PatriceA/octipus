@@ -149,8 +149,10 @@ class ApiClient {
     path: string,
     body?: unknown,
     readOptions: ReadOptions = {},
+    extraHeaders: Record<string, string> = {},
   ): Promise<T> {
     const headers: Record<string, string> = {
+      ...extraHeaders,
       'Content-Type': 'application/json',
     };
 
@@ -250,8 +252,9 @@ class ApiClient {
     return this.request<T>('GET', path, undefined, options);
   }
 
-  post<T>(path: string, body?: unknown): Promise<T> {
-    return this.request<T>('POST', path, body);
+  /** `headers`: such as `Idempotency-Key`, so the caller may safely send it again. */
+  post<T>(path: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
+    return this.request<T>('POST', path, body, {}, headers);
   }
 
   put<T>(path: string, body?: unknown): Promise<T> {
