@@ -71,6 +71,12 @@ tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
 tower.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
+opentelemetry.workspace = true
+opentelemetry_sdk.workspace = true
+opentelemetry-otlp.workspace = true
+opentelemetry-http.workspace = true
+tracing-opentelemetry.workspace = true
+tracing-subscriber.workspace = true
 url = "2"
 uuid.workspace = true
 whoami = "2"

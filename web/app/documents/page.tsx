@@ -23,7 +23,7 @@ import { useBusinessSelection } from '@/components/business/use-selection';
 import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { Markdown } from '@/components/ui/markdown-renderer';
 import { Portal } from '@/components/ui/portal';
-import { api, getApiUrl } from '@/lib/api';
+import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { useGatewayMessages } from '@/lib/gateway-context';
 import { useWorkspaceAccess, useWorkspaceId } from '@/lib/workspace-context';
@@ -128,22 +128,7 @@ function UploadDialog({ onClose }: { onClose: () => void }) {
     setError('');
     setUploading(true);
     try {
-      const formData = new FormData();
-      selectedFiles.forEach((file) => formData.append('files', file));
-
-      const token = api.getToken();
-      const apiUrl = getApiUrl();
-      const response = await fetch(`${apiUrl}/documents/upload`, {
-        method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        body: formData,
-      });
-
-      if (!response.ok) {
-        const err = await response.json().catch(() => ({ error: 'Upload failed' }));
-        throw new Error(err.error || `HTTP ${response.status}`);
-      }
-
+      await api.upload('/documents/upload', selectedFiles);
       queryClient.invalidateQueries({ queryKey: ['documents'] });
       onClose();
     } catch (err: unknown) {
@@ -287,18 +272,11 @@ function DocumentPreview({ documentId, mimeType, originalName }: { documentId: s
       setBlobUrl(null);
       setTextContent(null);
       try {
-        const token = api.getToken();
-        const res = await fetch(`${getApiUrl()}/documents/${documentId}/raw`, {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-          credentials: 'include',
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
+        const blob = await api.getBlob(`/documents/${documentId}/raw`);
         if (isText) {
-          const txt = await res.text();
+          const txt = await blob.text();
           if (!cancelled) setTextContent(txt);
         } else {
-          const blob = await res.blob();
           createdUrl = URL.createObjectURL(blob);
           if (!cancelled) setBlobUrl(createdUrl);
           else URL.revokeObjectURL(createdUrl);
@@ -318,13 +296,7 @@ function DocumentPreview({ documentId, mimeType, originalName }: { documentId: s
 
   const handleDownload = async () => {
     try {
-      const token = api.getToken();
-      const res = await fetch(`${getApiUrl()}/documents/${documentId}/raw?download=1`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        credentials: 'include',
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const blob = await res.blob();
+      const blob = await api.getBlob(`/documents/${documentId}/raw?download=1`);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;

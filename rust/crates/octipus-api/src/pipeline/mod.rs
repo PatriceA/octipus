@@ -664,7 +664,7 @@ async fn before(
     if denied && (facts.path.starts_with("/api/") || facts.path.starts_with("/v1/")) {
         return Ok(refusal((
             StatusCode::NOT_FOUND,
-            json!({ "error": "Space not found", "code": "workspace_denied" }),
+            json!({ "error": "Workspace not found", "code": "workspace_denied" }),
         )));
     }
     let addr = client_ip::parse_trusted(&settings.trusted_proxies)

@@ -204,9 +204,10 @@ pub(crate) fn interpolate(template: &str, ctx: &Value, now: DateTime<Utc>) -> St
     .into_owned()
 }
 
-/// `executeWebhook`: past the URL check, through `fetchGuarded`.
-// ponytail: no `traceparent` (OCTIPUS_TRACE_PROPAGATE_OUTBOUND) until the
-// Rust tracing exporter exists; Node sends none by default either.
+/// `executeWebhook`: past the URL check, through `fetchGuarded`, in a
+/// `webhook.deliver` span that records the host only. With
+/// `OCTIPUS_TRACE_PROPAGATE_OUTBOUND=true` the request carries that span's
+/// `traceparent`, unless the hook sets one itself.
 async fn webhook(config: &Value, ctx: &Value, now: DateTime<Utc>) -> ActionResult {
     let url = js_str(config.get("webhookUrl").unwrap_or(&Value::Null));
     let method = config
@@ -230,12 +231,37 @@ async fn webhook(config: &Value, ctx: &Value, now: DateTime<Utc>) -> ActionResul
             }
         }
     }
+    let target = url::Url::parse(&url).ok();
+    let span = octipus_core::telemetry::webhook_deliver(
+        &method,
+        target
+            .as_ref()
+            .and_then(url::Url::host_str)
+            .unwrap_or_default(),
+        target.as_ref().map_or("", url::Url::scheme),
+    );
+    if !headers
+        .iter()
+        .any(|(n, _)| n.eq_ignore_ascii_case("traceparent"))
+        && let Some(traceparent) = crate::telemetry::outbound_traceparent(&span)
+    {
+        headers.push(("traceparent".to_owned(), traceparent));
+    }
     let req = ssrf::Request {
         body: (method != "GET").then(|| body.into_bytes()),
         method,
         headers,
     };
-    match ssrf::fetch_guarded(&url, &req, 5, &ssrf::system_resolve).await {
+    let sent = tracing::Instrument::instrument(
+        ssrf::fetch_guarded(&url, &req, 5, &ssrf::system_resolve),
+        span.clone(),
+    )
+    .await;
+    match &sent {
+        Ok(res) => octipus_core::telemetry::record_client_status(&span, res.status),
+        Err(_) => octipus_core::telemetry::fail(&span, "Blocked"),
+    }
+    match sent {
         Ok(res) => ActionResult {
             success: res.ok(),
             data: Some(json!({ "status": res.status, "body": res.body })),

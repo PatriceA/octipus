@@ -118,6 +118,20 @@ labels reflect blast radius, not contract guarantees.
 ### Changed
 
 - Build the backend with Rust 1.101.0 in development, CI, and Docker.
+- **Plugins that need Node.js are refused.** A package whose server starts with
+  Node.js, Bun or Deno can no longer be installed. One you already have stays
+  listed with the reason, but does not start; upgrade it to a WebAssembly or
+  Python version, or uninstall it.
+
+- **A request for a workspace that is gone is refused.** When the
+  `X-Octipus-Workspace` header names a workspace that was deleted, renamed (by
+  slug) or handed to someone else, or one that never existed, the server answers
+  404 with `code: "workspace_denied"`, as it did for a space you left. Before, it
+  quietly used your default workspace, so data could land in the wrong one. The
+  web switches to the default workspace, names the one that is gone, and takes
+  unsaved notes and a typed to-do along. Scripts: fix the header,
+  leave it out, or send `default`. The message of this error is now `Workspace
+  not found`; the code is the same.
 
 - **Protection levels need a local model, and use it better.** The module can only
   be turned on when a local model that calls tools is set up; Settings → Modules
@@ -456,6 +470,10 @@ labels reflect blast radius, not contract guarantees.
   will read the image. Before, the server refused images from the terminal app.
 
 ### Fixed
+
+- Files uploaded on the Documents page go to the selected workspace. They went to
+  the default one, and preview and download looked there too.
+- Chat checks local file references in the current session before offering an open button. Inaccessible paths stay as text.
 
 - Markdown code blocks, file diffs, and chat tool output use readable colors in light and dark mode.
 - Onboarding uses a light canvas in light mode, with clearer setup choices and a visible primary action.

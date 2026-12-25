@@ -48,6 +48,13 @@ tokio-util = { version = "0.7", features = ["rt"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["fs", "normalize-path"] }
 tracing = "0.1"
+# OTLP trace export (docs/OBSERVABILITY.md, "Tracing"): spans only, sent as
+# OTLP/HTTP JSON through the workspace's reqwest client.
+opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace"] }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["trace", "http-json", "gzip-http"] }
+opentelemetry-http = { version = "0.33", default-features = false }
+tracing-opentelemetry = { version = "0.34", default-features = false }
 tracing-subscriber = { version = "0.3", features = ["fmt", "json", "ansi"] }
 uuid = { version = "1", features = ["v4"] }
 
