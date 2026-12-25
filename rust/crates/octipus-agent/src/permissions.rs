@@ -26,6 +26,10 @@ use crate::hub::{Hub, NewEvent};
 use crate::session_workspace::{SessionWorkspace, name_workspaces, request_workspaces};
 use crate::swarm::CLI_QUESTION_TOOL;
 
+/// Where a request written without the manager is announced (its id is the
+/// payload), for [`PermissionManager::announce`].
+pub const REQUESTED_CHANNEL: &str = "octipus_permission_requests";
+
 /// Why an answer was not recorded.
 #[derive(Debug, thiserror::Error)]
 pub enum SettleError {
@@ -401,6 +405,49 @@ impl PermissionManager {
         // ponytail: Node also pushes to paired phones (FCM); that arrives
         // with the native push module.
         Ok(request_id)
+    }
+
+    /// Tell the request listeners of a pending row written without
+    /// [`Self::request_approval`] (a tool call's prompt). A settled or
+    /// unknown id is a no-op.
+    ///
+    /// # Errors
+    /// The row could not be read.
+    pub async fn announce(&self, request_id: &str) -> Result<(), sqlx::Error> {
+        type Row = (String, String, Option<String>, String, String, String);
+        let row: Option<Row> = sqlx::query_as(
+            "SELECT user_id::text, agent_id, session_id::text, skill_id, action, context::text
+             FROM permission_requests WHERE id::text = $1 AND status = 'pending'",
+        )
+        .bind(request_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some((user_id, agent_id, session_id, tool_id, action, context)) = row else {
+            return Ok(());
+        };
+        let workspace = match session_id.as_deref() {
+            Some(session) => request_workspaces(&self.pool, &user_id, &[session])
+                .await
+                .remove(session),
+            None => None,
+        };
+        let context: Value = serde_json::from_str(&context).unwrap_or(Value::Null);
+        let event = PermissionRequestEvent {
+            request_id: request_id.to_owned(),
+            tool_name: context["toolName"].as_str().unwrap_or(&action).to_owned(),
+            args: context["toolArguments"].clone(),
+            user_id,
+            agent_id,
+            tool_id,
+            action,
+            session_id,
+            workspace,
+        };
+        let listeners = lock(&self.state).request_listeners.clone();
+        for l in listeners {
+            l(&event);
+        }
+        Ok(())
     }
 
     /// `waitForApproval`: `(approved, resolution)`. A stop of `cancel`, or

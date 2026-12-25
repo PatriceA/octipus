@@ -6,22 +6,21 @@
 //! settles the row; the waiter here reads it back, so an answer given in
 //! another process resumes the call.
 //!
-//! Not here (WS gateway, plan item 3j): the `permission.request` WS event,
-//! the phone push and the wait-state events; until then a prompt raised here
-//! is seen through the pending list (`GET /api/permission-requests`), which
-//! reads the row. `flowConsent` is the session's live label
-//! ([`crate::flow_guard::consent`]).
+//! The new row is announced on [`REQUESTED_CHANNEL`]; the gateway turns that
+//! into the `permission.request` event and the chat channels' prompts. Not
+//! here: the phone push and the wait-state events. `flowConsent` is the
+//! session's live label ([`crate::flow_guard::consent`]).
 
 use std::time::Duration;
 
+use octipus_agent::permissions::REQUESTED_CHANNEL;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use crate::middleware::{Caller, DispatchError, audit};
 
 // ponytail: the waiter polls the row. Node settles its waiter in memory;
-// switch to LISTEN/NOTIFY when the WS gateway (and the answer routes) are
-// native and can notify.
+// LISTEN/NOTIFY if the poll ever shows up.
 const POLL: Duration = Duration::from_millis(200);
 
 /// `requestApproval`: write the pending row and the `permission_requested`
@@ -57,6 +56,15 @@ pub async fn request(
     .fetch_one(db)
     .await
     .map_err(|e| DispatchError::Failed(e.to_string()))?;
+    // A lost notice still leaves the row in the pending list.
+    if let Err(err) = sqlx::query("SELECT pg_notify($1, $2)")
+        .bind(REQUESTED_CHANNEL)
+        .bind(&id)
+        .execute(db)
+        .await
+    {
+        tracing::warn!(%err, request_id = id, "Approval request saved but not announced");
+    }
     if let Err(err) = audit(
         db,
         &caller.user_id,
