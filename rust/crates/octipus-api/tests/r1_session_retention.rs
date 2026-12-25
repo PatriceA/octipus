@@ -96,6 +96,17 @@ async fn session_cleanup_archives_and_deletes_like_node() {
     let web_idle = session(&pool, "webchat", 10, false).await;
     let web_pinned = session(&pool, "webchat", 10, true).await;
 
+    // A snooze counts as activity until it ends.
+    let snoozed = session(&pool, "telegram", 30, false).await;
+    let web_snoozed = session(&pool, "webchat", 10, false).await;
+    let woke_long_ago = session(&pool, "telegram", 30, false).await;
+    exec(&pool, &format!(
+        "ALTER TABLE sessions DISABLE TRIGGER update_sessions_updated_at;
+         UPDATE sessions SET snoozed_until = now() + interval '1 day' WHERE id IN ('{snoozed}', '{web_snoozed}');
+         UPDATE sessions SET snoozed_until = now() - interval '20 days' WHERE id = '{woke_long_ago}';
+         ALTER TABLE sessions ENABLE TRIGGER update_sessions_updated_at"
+    )).await;
+
     // Wired into the cron owner's tick; retention default 14 days.
     cron::state_tick(&st).await;
 
@@ -114,6 +125,12 @@ async fn session_cleanup_archives_and_deletes_like_node() {
         None,
         "done channel work does not hold a session"
     );
+    assert!(
+        status(&pool, &snoozed).await.is_some(),
+        "a snoozed session stays"
+    );
+    assert_eq!(status(&pool, &web_snoozed).await.as_deref(), Some("active"));
+    assert_eq!(status(&pool, &woke_long_ago).await, None);
     assert_eq!(status(&pool, &web_idle).await.as_deref(), Some("completed"));
     assert_eq!(status(&pool, &web_pinned).await.as_deref(), Some("active"));
 

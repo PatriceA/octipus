@@ -93,6 +93,7 @@ runs; a crashed run frees its key after 15 minutes.
 |--------|----------|-------------|
 | GET | `/api/sessions` | List sessions |
 | GET | `/api/sessions/:id` | Get session details |
+| PATCH | `/api/sessions/:id` | Change `title`, `status`, `context`, `metadata`, `pinned`, or [set it aside](#snooze-and-settle): `snoozedUntil`, `settled` |
 | GET | `/api/sessions/:id/messages` | Get session messages. A row's `metadata.attachments` lists its files: `{type: image\|audio\|file, path, filename, mimeType, size, source: user\|assistant}` |
 | POST | `/api/sessions/:id/attachments` | Upload files for a message (multipart `files`, ≤ 10 files of ≤ 10 MB): `{uploaded: [{path, name, size}]}`. Pass the paths as `fileRefs` of the message |
 | GET | `/api/sessions/:id/files?path=…` | One file of the session's folders. `type` is `text`, `image`, `audio`, `pdf`, `binary` or `too-large`; media come as `dataUrl`. `view=preview` answers a small copy of an image, `view=download` any file up to 10 MB as `type: download` |
@@ -801,6 +802,19 @@ active: every [thread](#companion-threads) of my personal workspaces that is in
 the `needs_you` group, newest first, each with its `workspaceId`. A warning
 means the list may be short. Today, the bell and the desktop tray show this
 list.
+
+#### Snooze and settle
+
+`PATCH /api/sessions/:id` with `{ snoozedUntil }` (a time to come, or `null`)
+sets a session aside until then; `{ settled: true }` says you are done with it,
+`false` takes that back. Setting one clears the other. A new message ends
+`settled`; a snooze ends at its time. A snoozed or settled chat leaves the
+`needs_you` group, except while it waits for an answer. The retention sweep
+(`sessions.retentionDays`) counts a snoozed session as idle only from the end of
+its snooze.
+
+In the session list, a session that is not kept and has nothing going on is
+shown as settled after 7 days without a change.
 
 ## Spaces
 

@@ -652,6 +652,19 @@ $$;
 
 
 --
+-- Name: unsettle_session(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.unsettle_session() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  NEW.settled_at = NULL;
+  RETURN NEW;
+END $$;
+
+
+--
 -- Name: update_updated_at_column(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -3290,6 +3303,8 @@ CREATE TABLE public.sessions (
     room_visibility text,
     protection_level smallint,
     native_conversation jsonb,
+    snoozed_until timestamp with time zone,
+    settled_at timestamp with time zone,
     CONSTRAINT sessions_kind_chk CHECK ((kind = ANY (ARRAY['chat'::text, 'room'::text, 'automation'::text]))),
     CONSTRAINT sessions_protection_level_check CHECK (((protection_level >= 1) AND (protection_level <= 4))),
     CONSTRAINT sessions_room_visibility_chk CHECK ((((kind = 'room'::text) = (room_visibility IS NOT NULL)) AND ((room_visibility IS NULL) OR (room_visibility = ANY (ARRAY['space'::text, 'private'::text])))))
@@ -7644,6 +7659,13 @@ CREATE TRIGGER record_session_file_product AFTER INSERT ON public.agent_events F
 --
 
 CREATE TRIGGER sessions_delete_tool_actions AFTER DELETE ON public.sessions FOR EACH ROW EXECUTE FUNCTION public.delete_session_tool_actions();
+
+
+--
+-- Name: sessions sessions_unsettle; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sessions_unsettle BEFORE UPDATE OF message_count ON public.sessions FOR EACH ROW WHEN ((new.message_count > old.message_count)) EXECUTE FUNCTION public.unsettle_session();
 
 
 --

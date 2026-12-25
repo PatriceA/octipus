@@ -1,6 +1,6 @@
 'use client';
 
-import { Code2, Globe, Hash, MessageSquare, MoreHorizontal, Pencil, Pin, PinOff, Plus, Search, Smartphone, Trash2 } from 'lucide-react';
+import { AlarmClock, AlarmClockOff, CircleCheck, Code2, Globe, Hash, MessageSquare, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Search, Smartphone, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { useWorkspaceLayout } from '@/lib/workspace-layout';
@@ -17,7 +17,14 @@ export interface SessionInfo {
   channelType?: string;
   /** Kept by the user — never auto-deleted by the retention sweep. */
   pinned?: boolean;
+  /** Set aside until then. */
+  snoozedUntil?: string | null;
+  /** When the user was done with it; a new message clears it. */
+  settledAt?: string | null;
 }
+
+/** What the menu sends to set a session aside, or to bring it back. */
+export type SessionLifecycle = { snoozedUntil: string | null } | { settled: boolean };
 
 const SESSION_FILTERS = {
   all: 'All sessions',
@@ -42,6 +49,7 @@ interface SessionListProps {
   onDelete?: (id: string) => void;
   onRename?: (id: string, title: string) => void;
   onTogglePin?: (id: string, pinned: boolean) => void;
+  onLifecycle?: (id: string, change: SessionLifecycle) => void;
   /** Idle days before an unkept session is auto-deleted (0 = never). */
   retentionDays?: number;
 }
@@ -81,7 +89,33 @@ function timeAgo(dateStr: string): string {
 }
 
 const KEPT_GROUP = 'Kept';
-const GROUP_ORDER = [KEPT_GROUP, 'Today', 'Yesterday', 'This Week', 'Older'];
+const SNOOZED_GROUP = 'Snoozed';
+const SETTLED_GROUP = 'Settled';
+const GROUP_ORDER = [KEPT_GROUP, 'Today', 'Yesterday', 'This Week', 'Older', SNOOZED_GROUP, SETTLED_GROUP];
+/** Folded until opened, searched or filtered. */
+const FOLDED = new Set([SNOOZED_GROUP, SETTLED_GROUP]);
+/** An unkept session with nothing going on settles by itself after this long. */
+const SETTLES_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+
+const isSnoozed = (session: SessionInfo) => !!session.snoozedUntil && Date.parse(session.snoozedUntil) > Date.now();
+
+function groupOf(session: SessionInfo, status: SessionListStatus | undefined): string {
+  // What asks you something is never out of sight.
+  const asks = status === 'needsYou';
+  if (isSnoozed(session) && !asks) return SNOOZED_GROUP;
+  if (session.pinned) return KEPT_GROUP;
+  if (session.settledAt && !asks) return SETTLED_GROUP;
+  if (!status && Date.now() - Date.parse(session.updatedAt) > SETTLES_AFTER_MS) return SETTLED_GROUP;
+  return getTimeGroup(session.updatedAt);
+}
+
+/** 8:00 local, so many days from now. */
+function morning(days: number): string {
+  const at = new Date();
+  at.setDate(at.getDate() + days);
+  at.setHours(8, 0, 0, 0);
+  return at.toISOString();
+}
 
 export function SessionList({
   sessions,
@@ -92,8 +126,10 @@ export function SessionList({
   onDelete,
   onRename,
   onTogglePin,
+  onLifecycle,
   retentionDays,
 }: SessionListProps) {
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const density = useWorkspaceLayout(state => state.sessionDensity);
   const compact = density === 'compact';
   const [filter, setFilter] = useState<SessionFilter>('all');
@@ -136,13 +172,21 @@ export function SessionList({
       || (filter === 'saved' ? session.pinned : statuses?.get(session.id) === filter));
   });
 
-  const grouped = GROUP_ORDER.reduce<Record<string, SessionInfo[]>>((acc, group) => {
-    const items = filtered.filter((s) =>
-      group === KEPT_GROUP ? s.pinned : !s.pinned && getTimeGroup(s.updatedAt) === group
-    );
-    if (items.length > 0) acc[group] = items;
-    return acc;
-  }, {});
+  const grouped: Record<string, SessionInfo[]> = {};
+  for (const session of filtered) (grouped[groupOf(session, statuses?.get(session.id))] ??= []).push(session);
+  const searching = filter !== 'all' || query !== '';
+  const isOpen = (group: string) => !FOLDED.has(group) || searching || opened.has(group)
+    || grouped[group].some((session) => session.id === activeSessionId);
+  const toggle = (group: string) => setOpened((previous) => {
+    const next = new Set(previous);
+    if (!next.delete(group)) next.add(group);
+    return next;
+  });
+  const setAside = (id: string, change: SessionLifecycle) => {
+    onLifecycle?.(id, change);
+    setMenuOpenId(null);
+  };
+  const action = 'flex w-full items-center gap-2 px-2.5 py-1 text-[12px] text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface cursor-pointer';
 
   const handleStartRename = (session: SessionInfo) => {
     setRenamingId(session.id);
@@ -218,12 +262,19 @@ export function SessionList({
 
         {GROUP_ORDER.filter((g) => grouped[g]).map((group) => (
           <div key={group} className="mt-1 first:mt-0">
-            <div className="px-2 py-1 text-[10px] uppercase tracking-wider text-on-surface-variant flex items-center gap-1.5">
-              {group}
-            </div>
+            {FOLDED.has(group) ? (
+              <button type="button" aria-expanded={isOpen(group)} onClick={() => toggle(group)}
+                className="flex w-full items-center gap-1.5 rounded-xs px-2 py-1 text-[10px] uppercase tracking-wider text-on-surface-variant hover:bg-surface-container-low cursor-pointer">
+                {group} <span className="tabular-nums">{grouped[group].length}</span>
+              </button>
+            ) : (
+              <div className="px-2 py-1 text-[10px] uppercase tracking-wider text-on-surface-variant flex items-center gap-1.5">
+                {group}
+              </div>
+            )}
 
             <div>
-              {grouped[group].map((session) => {
+              {isOpen(group) && grouped[group].map((session) => {
                 const isActive = session.id === activeSessionId;
                 const isRenaming = renamingId === session.id;
                 const status = statuses?.get(session.id);
@@ -301,6 +352,9 @@ export function SessionList({
                             {session.messageCount}
                           </span>}
                           <span>· {timeAgo(session.updatedAt)}</span>
+                          {group === SNOOZED_GROUP && session.snoozedUntil && (
+                            <span>· until {new Date(session.snoozedUntil).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</span>
+                          )}
                           {session.pinned && (
                             <span className="inline-flex items-center text-primary" title="Kept — never auto-deleted">
                               <Pin className="h-2.5 w-2.5" />
@@ -310,7 +364,7 @@ export function SessionList({
                         </button>
                       )}
 
-                      {!isRenaming && (onRename || onTogglePin || onDelete) && (
+                      {!isRenaming && (onRename || onTogglePin || onLifecycle || onDelete) && (
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
@@ -358,6 +412,35 @@ export function SessionList({
                             {session.pinned ? 'unkeep' : 'keep'}
                           </button>
                         )}
+                        {onLifecycle && (isSnoozed(session) ? (
+                          <button type="button" className={action} onClick={(e) => { e.stopPropagation(); setAside(session.id, { snoozedUntil: null }); }}>
+                            <AlarmClockOff className="h-3 w-3" />
+                            wake
+                          </button>
+                        ) : (
+                          <>
+                            <button type="button" className={action} onClick={(e) => { e.stopPropagation(); setAside(session.id, { snoozedUntil: morning(1) }); }}>
+                              <AlarmClock className="h-3 w-3" />
+                              snooze until tomorrow
+                            </button>
+                            <button type="button" className={action} onClick={(e) => { e.stopPropagation(); setAside(session.id, { snoozedUntil: morning(7) }); }}>
+                              <AlarmClock className="h-3 w-3" />
+                              snooze a week
+                            </button>
+                          </>
+                        ))}
+                        {/* A kept session stays where it is, so it is not settled. */}
+                        {onLifecycle && !session.pinned && (group === SETTLED_GROUP ? (
+                          <button type="button" className={action} onClick={(e) => { e.stopPropagation(); setAside(session.id, { settled: false }); }}>
+                            <RotateCcw className="h-3 w-3" />
+                            reopen
+                          </button>
+                        ) : (
+                          <button type="button" className={action} title="Done with it; a new message brings it back" onClick={(e) => { e.stopPropagation(); setAside(session.id, { settled: true }); }}>
+                            <CircleCheck className="h-3 w-3" />
+                            settle
+                          </button>
+                        ))}
                         {onDelete && <button type="button"
                           onClick={(e) => {
                             e.stopPropagation();
