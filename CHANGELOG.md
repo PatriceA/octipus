@@ -211,6 +211,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Agent packages.** Share a persona, roles, skills, the connectors they need,
+  repeating tasks and sample tasks as one file, under Skills → Packages. You
+  review all of it before installing; schedules arrive switched off, connectors
+  are never added for you, and no memory or keys are included. See
+  [Agent packages](docs/AGENT-PACKAGES.md).
+
 - **Companion suggestions.** Turn on look-around on the Companion page and twice a
   day your Companion model proposes up to five things to ask it, from your open
   goals, to-dos and recent conversation titles. They appear on Today; one click
