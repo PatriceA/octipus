@@ -12,7 +12,7 @@ async fn same_session_waits_and_cancelling_the_holder_releases_it() {
     assert!(poll!(holder.as_mut()).is_pending());
 
     let entered = std::cell::Cell::new(false);
-    let mut waiter = Box::pin(with_session_conversation(&session, async {
+    let mut waiter = std::pin::pin!(with_session_conversation(&session, async {
         entered.set(true);
         42
     }));
@@ -32,7 +32,7 @@ async fn a_held_session_does_not_block_another_session() {
     let mut holder = Box::pin(with_session_conversation(&held, pending::<()>()));
     assert!(poll!(holder.as_mut()).is_pending());
 
-    let mut other = Box::pin(with_session_conversation(
+    let mut other = std::pin::pin!(with_session_conversation(
         &independent,
         ready("independent"),
     ));
@@ -57,7 +57,7 @@ async fn cancelling_a_queued_turn_and_returning_an_error_preserve_progress() {
     assert!(poll!(cancelled.as_mut()).is_pending());
     drop(cancelled);
 
-    let mut survivor = Box::pin(with_session_conversation(&session, ready("survived")));
+    let mut survivor = std::pin::pin!(with_session_conversation(&session, ready("survived")));
     assert!(poll!(survivor.as_mut()).is_pending());
     release.send(Err("summary provider failed")).unwrap();
     assert_eq!(holder.await, Err("summary provider failed"));

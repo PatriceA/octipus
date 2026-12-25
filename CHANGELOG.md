@@ -117,6 +117,7 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
+- Build the backend with Rust 1.101.0 in development, CI, and Docker.
 - **Plugins that need Node.js are refused.** A package whose server starts with
   Node.js, Bun or Deno can no longer be installed. One you already have stays
   listed with the reason, but does not start; upgrade it to a WebAssembly or

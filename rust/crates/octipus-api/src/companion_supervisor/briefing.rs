@@ -222,7 +222,7 @@ pub(crate) async fn request(
             .bind(session.to_owned())
             .bind(generation.clone())
     };
-    let parse = |t: String| serde_json::from_str::<Value>(&t).map_or(Value::Null, |v| v);
+    let parse = |t: String| serde_json::from_str::<Value>(&t).unwrap_or(Value::Null);
     if let Some((kind, on)) = existing {
         if kind != "request_briefing" || on != session {
             return refuse("Request key belongs to another action");

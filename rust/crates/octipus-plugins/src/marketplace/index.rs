@@ -364,12 +364,12 @@ pub fn parse_index_document(
                 .ok_or_else(|| top_problem("expires: an ISO date-time with a zone".into()))?,
         ),
     };
-    for (k, max) in [("publisher", 100)] {
-        if let Some(v) = raw.get(k).filter(|v| !v.is_null())
-            && v.as_str().is_none_or(|s| line_problem(s, max).is_some())
-        {
-            return Err(top_problem(format!("{k}: Invalid")));
-        }
+    if let Some(value) = raw.get("publisher").filter(|value| !value.is_null())
+        && value
+            .as_str()
+            .is_none_or(|text| line_problem(text, 100).is_some())
+    {
+        return Err(top_problem("publisher: Invalid".into()));
     }
     if raw
         .get("url")

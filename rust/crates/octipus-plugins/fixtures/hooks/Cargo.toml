@@ -16,3 +16,4 @@ serde_json.workspace = true
 wit-bindgen = "0.57"
 
 # Not the workspace lints: the generated wit-bindgen glue needs `unsafe`, which they forbid.
+[lints]

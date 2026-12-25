@@ -368,7 +368,7 @@ async fn mcp_routes_are_native() {
         .1,
         json!({"success": true})
     );
-    assert!(stored(&pool).await[0].get("env") == Some(&json!({})));
+    assert_eq!(stored(&pool).await[0].get("env"), Some(&json!({})));
 
     // Toggle off disconnects; connect of an unknown id.
     assert_eq!(

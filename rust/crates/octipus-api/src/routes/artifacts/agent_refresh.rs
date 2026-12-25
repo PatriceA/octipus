@@ -53,6 +53,8 @@ static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 struct Slot;
 
 impl Slot {
+    // try_update is newer than the workspace minimum Rust version.
+    #[allow(deprecated)]
     fn take() -> Option<Self> {
         ACTIVE
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {

@@ -2,7 +2,7 @@
 
 ## Before you start
 
-- Git 2.31 or newer and the Rust 1.96 toolchain (`cargo`, from [rustup.rs](https://rustup.rs)). The backend is the Rust `octipus` binary; installing, running and updating it needs no Node.js.
+- Git 2.31 or newer and the Rust 1.101.0 toolchain (`cargo`, from [rustup.rs](https://rustup.rs)). The backend is the Rust `octipus` binary; installing, running and updating it needs no Node.js.
 - Linux, macOS or WSL2: Bash and curl, plus a C/C++ toolchain to compile the backend. On Windows, Octipus runs inside WSL2 or Docker; the backend does not run natively on Windows.
 - A model: an API key for a hosted provider, or a running Ollama with a downloaded model. Embedded storage (the default) runs a bundled PostgreSQL with pgvector inside the data directory; it needs no Docker, PostgreSQL, Redis or Valkey. The bundle is downloaded once, when the backend is compiled.
 - Vendor CLI subscriptions are another option: install and authenticate the vendor CLI separately, then add its CLI model in Models. If other people will use this install, read [Subscription logins and provider terms](CLI-AGENTS.md#subscription-logins-and-provider-terms) first.

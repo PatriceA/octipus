@@ -659,7 +659,9 @@ async fn clickable_point(
     );
     let clamped = quads.result.quads.iter().map(|q| {
         q.inner()
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| (c[0].clamp(0.0, w), c[1].clamp(0.0, h)))
             .collect::<Vec<_>>()
     });

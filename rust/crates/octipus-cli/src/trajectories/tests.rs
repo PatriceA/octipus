@@ -1,5 +1,4 @@
 use std::fs;
-use std::io::Write as _;
 
 use clap::Parser;
 use serde_json::json;
