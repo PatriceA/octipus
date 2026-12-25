@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
 import { isDesktop } from '@/lib/tauri-backend';
 import { onQuickAskOpen } from '@/lib/tauri-quick-ask';
+import { sessionHref } from '@/lib/workspace-links';
 
 /** Takes the main window where the quick-ask panel asked. */
 export function QuickAskOpener() {
@@ -12,7 +13,7 @@ export function QuickAskOpener() {
     if (!isDesktop()) return;
     let stop: (() => void) | undefined;
     let gone = false;
-    void onQuickAskOpen(session => router.push(session ? `/chat?session=${encodeURIComponent(session)}` : '/companion'))
+    void onQuickAskOpen(session => router.push(session ? sessionHref(session, null) : '/companion'))
       .then(unlisten => { if (gone) unlisten(); else stop = unlisten; });
     return () => { gone = true; stop?.(); };
   }, [router]);

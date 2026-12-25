@@ -6,7 +6,9 @@ import { SecretRequestForm } from './secret-request-form';
 
 import { CheckCircle, ChevronDown, ChevronUp, Clock, ListChecks, Shield, Square, XCircle } from 'lucide-react';
 import { useState } from 'react';
+import { WorkspaceLink } from '@/components/desktop/session-link';
 import { type ApprovalRequest, type PermissionRequest, usePermissions } from '@/lib/permission-context';
+import { useLocalWorkspaceId } from '@/lib/workspace-context';
 
 export function GlobalPermissionBanner({ inline = false, sessionId }: { inline?: boolean; sessionId?: string | null } = {}) {
   const {
@@ -161,6 +163,16 @@ export function GlobalPermissionBanner({ inline = false, sessionId }: { inline?:
   );
 }
 
+/** Says which workspace a request comes from when that is not the selected one. */
+function OtherWorkspace({ request }: { request: PermissionRequest | ApprovalRequest }) {
+  const selected = useLocalWorkspaceId();
+  if (!request.workspaceId || !request.workspaceName || request.workspaceId === selected) return null;
+  return <p className="px-4 pt-2 text-xs text-on-surface-variant" data-testid="request-workspace">
+    in {request.workspaceName}
+    {request.sessionId && <>{' · '}<WorkspaceLink className="text-primary underline" href={`/chat?session=${encodeURIComponent(request.sessionId)}`} workspaceId={request.workspaceId}>Open session</WorkspaceLink></>}
+  </p>;
+}
+
 function PermissionBanner({
   permission,
   totalCount,
@@ -189,6 +201,7 @@ function PermissionBanner({
 
   return (
     <div className="mx-4 mb-4 rounded-xs border border-warning/40 bg-surface-container glow-warn overflow-hidden font-mono">
+      <OtherWorkspace request={permission} />
       <div className="flex items-center justify-between px-4 py-3">
         <div className="flex items-center gap-3 min-w-0 flex-1 mr-3">
           <div className="shrink-0 w-8 h-8 rounded-xs border border-warning/40 bg-warning-container/40 flex items-center justify-center text-warning">
@@ -278,6 +291,7 @@ function ApprovalBanner({
   const freeQuestion = approval.kind === 'question' && !approval.options?.length;
   return (
     <div className="mx-4 mb-4 rounded-xs border border-warning/40 bg-surface-container glow-warn overflow-hidden font-mono">
+      <OtherWorkspace request={approval} />
       <div className="flex items-center justify-between px-4 py-3">
         <div className="flex items-center gap-3 min-w-0 flex-1 mr-3">
           <div className="shrink-0 w-8 h-8 rounded-xs border border-warning/40 bg-warning-container/40 flex items-center justify-center text-warning">

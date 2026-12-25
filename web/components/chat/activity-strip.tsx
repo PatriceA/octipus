@@ -1,6 +1,6 @@
 import { memo, useState } from 'react';
 import { Activity, BellRing, Check, ChevronDown, CircleAlert, Clock, Square } from 'lucide-react';
-import Link from 'next/link';
+import { WorkspaceLink } from '@/components/desktop/session-link';
 import { monitorSummary, useSessionMonitors } from './use-session-monitors';
 import { agentCompletionLabel } from '../../../src/shared/agent-completion';
 import { ElapsedTimer, formatDuration, ToolCallRow, type ChatMessageData, type TrackedAgent } from './message-timeline';
@@ -76,12 +76,12 @@ export const ChatActivityStrip = memo(function ChatActivityStrip({
         {wake.detail && <span className="text-on-surface-variant">{wake.detail}</span>}
       </span>
     </button>}
-    {remoteRequests.size === 1 && <Link className="inline-flex min-h-8 shrink-0 items-center text-primary underline" href={`/chat?session=${encodeURIComponent([...remoteRequests][0])}`}>Open request session</Link>}
+    {remoteRequests.size === 1 && <WorkspaceLink className="inline-flex min-h-8 shrink-0 items-center text-primary underline" href={`/chat?session=${encodeURIComponent([...remoteRequests][0])}`}>Open request session</WorkspaceLink>}
     {remoteRequests.size > 1 && (
       <details className="min-h-8 shrink-0">
         <summary className="cursor-pointer py-2 text-primary underline">{remoteRequests.size} sessions need a response</summary>
         <ul className="space-y-2 pb-2">
-          {[...remoteRequests].map((id, index) => <li key={id}><Link className="text-primary underline" href={`/chat?session=${encodeURIComponent(id)}`}>Open request session {index + 1}</Link></li>)}
+          {[...remoteRequests].map((id, index) => <li key={id}><WorkspaceLink className="text-primary underline" href={`/chat?session=${encodeURIComponent(id)}`}>Open request session {index + 1}</WorkspaceLink></li>)}
         </ul>
       </details>
     )}

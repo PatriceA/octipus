@@ -22,7 +22,7 @@ test('background work shows the queue and waits for a pipeline checkpoint', asyn
   await page.goto('/settings?tab=appearance');
   await page.getByRole('button', { name: 'Background work, 1 running, 2 queued' }).click();
   const work = page.getByRole('dialog', { name: 'Background work' });
-  await expect(work.getByRole('link', { name: 'Release notes' })).toHaveAttribute('href', '/chat?session=sess-1');
+  await expect(work.getByRole('link', { name: 'Release notes' })).toHaveAttribute('href', '/chat?session=sess-1&workspace=ws-1');
   await work.getByRole('button', { name: 'Pause pipeline' }).click();
   await expect(work.getByText('Pausing at a checkpoint · 2 queued', { exact: true })).toBeVisible();
   await expect(work.getByRole('button', { name: 'Resume pipeline' })).toHaveCount(0);
@@ -43,7 +43,7 @@ test('closing a running session view leaves the turn and queued work alone', asy
     sessions: [{ id: 'sess-1', title: 'First chat', running: true, queued: 1, needsInput: false, pipeline: null }],
     warnings: [],
   }));
-  await page.goto('/chat?session=sess-1');
+  await page.goto('/chat?session=sess-1&workspace=ws-1');
   await expect(page.getByTestId('current-session-title')).toHaveText('First chat');
 
   await page.getByRole('button', { name: 'Close session view' }).click();

@@ -2,6 +2,8 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import Link from 'next/link';
 import { api } from '@/lib/api';
+import { useLocalWorkspaceId } from '@/lib/workspace-context';
+import { sessionHref } from '@/lib/workspace-links';
 import type { ChatMessageData } from './message-timeline';
 
 const NOTES_LIMIT = 10_000;
@@ -34,6 +36,7 @@ export function HandOver({ sessionId, messages, workspaceKind, running, onSend }
   /** Sends a message in this chat and closes the panel. */
   onSend: (message: string) => void;
 }) {
+  const workspaceId = useLocalWorkspaceId();
   const [kind, setKind] = useState<Kind>('todo');
   const [request, setRequest] = useState(() => messages.find((m) => m.role === 'user')?.content.trim().slice(0, REQUEST_LIMIT) ?? '');
   const [outcome, setOutcome] = useState('');
@@ -56,7 +59,7 @@ export function HandOver({ sessionId, messages, workspaceKind, running, onSend }
       if (kind === 'todo') {
         const task = await api.post<{ id: string }>('/tasks', {
           title: firstLine(request),
-          notes: todoNotes(request, answer, `${window.location.origin}/chat?session=${sessionId}`),
+          notes: todoNotes(request, answer, `${window.location.origin}${sessionHref(sessionId, workspaceId)}`),
         });
         return { text: 'To-do created.', href: `/tasks?task=${task.id}` };
       }
