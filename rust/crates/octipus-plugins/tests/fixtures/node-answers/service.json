@@ -50,9 +50,9 @@
             },
             "server": {
               "args": [
-                "server.mjs"
+                "server.py"
               ],
-              "command": "node",
+              "command": "python3",
               "requestTimeoutMs": 120000
             },
             "version": "1.0.0",
@@ -125,9 +125,9 @@
             },
             "server": {
               "args": [
-                "server.mjs"
+                "server.py"
               ],
-              "command": "node",
+              "command": "python3",
               "requestTimeoutMs": 120000
             },
             "version": "1.0.0",
@@ -204,9 +204,9 @@
             },
             "server": {
               "args": [
-                "server.mjs"
+                "server.py"
               ],
-              "command": "node",
+              "command": "python3",
               "requestTimeoutMs": 120000
             },
             "version": "1.0.0",
@@ -349,9 +349,9 @@
             },
             "server": {
               "args": [
-                "server.mjs"
+                "server.py"
               ],
-              "command": "node",
+              "command": "python3",
               "requestTimeoutMs": 120000
             },
             "version": "1.0.0",
@@ -499,9 +499,9 @@
             },
             "server": {
               "args": [
-                "server.mjs"
+                "server.py"
               ],
-              "command": "node",
+              "command": "python3",
               "requestTimeoutMs": 120000
             },
             "version": "1.0.0",
@@ -649,9 +649,9 @@
             },
             "server": {
               "args": [
-                "server.mjs"
+                "server.py"
               ],
-              "command": "node",
+              "command": "python3",
               "requestTimeoutMs": 120000
             },
             "version": "1.0.0",
@@ -796,9 +796,9 @@
             },
             "server": {
               "args": [
-                "server.mjs"
+                "server.py"
               ],
-              "command": "node",
+              "command": "python3",
               "requestTimeoutMs": 120000
             },
             "version": "1.0.0",
@@ -943,9 +943,9 @@
             },
             "server": {
               "args": [
-                "server.mjs"
+                "server.py"
               ],
-              "command": "node",
+              "command": "python3",
               "requestTimeoutMs": 120000
             },
             "version": "1.0.0",
@@ -1094,9 +1094,9 @@
             },
             "server": {
               "args": [
-                "server.mjs"
+                "server.py"
               ],
-              "command": "node",
+              "command": "python3",
               "requestTimeoutMs": 120000
             },
             "version": "1.0.0",
@@ -1241,9 +1241,9 @@
             },
             "server": {
               "args": [
-                "server.mjs"
+                "server.py"
               ],
-              "command": "node",
+              "command": "python3",
               "requestTimeoutMs": 120000
             },
             "version": "1.0.0",
@@ -1392,9 +1392,9 @@
             },
             "server": {
               "args": [
-                "server.mjs"
+                "server.py"
               ],
-              "command": "node",
+              "command": "python3",
               "requestTimeoutMs": 120000
             },
             "version": "1.0.0",
@@ -1539,9 +1539,9 @@
             },
             "server": {
               "args": [
-                "server.mjs"
+                "server.py"
               ],
-              "command": "node",
+              "command": "python3",
               "requestTimeoutMs": 120000
             },
             "version": "1.0.0",
@@ -1686,9 +1686,9 @@
             },
             "server": {
               "args": [
-                "server.mjs"
+                "server.py"
               ],
-              "command": "node",
+              "command": "python3",
               "requestTimeoutMs": 120000
             },
             "version": "1.0.0",
@@ -1837,9 +1837,9 @@
             },
             "server": {
               "args": [
-                "server.mjs"
+                "server.py"
               ],
-              "command": "node",
+              "command": "python3",
               "requestTimeoutMs": 120000
             },
             "version": "1.0.0",
@@ -1984,9 +1984,9 @@
             },
             "server": {
               "args": [
-                "server.mjs"
+                "server.py"
               ],
-              "command": "node",
+              "command": "python3",
               "requestTimeoutMs": 120000
             },
             "version": "1.0.0",
@@ -2059,9 +2059,9 @@
             },
             "server": {
               "args": [
-                "server.mjs"
+                "server.py"
               ],
-              "command": "node",
+              "command": "python3",
               "requestTimeoutMs": 120000
             },
             "version": "1.0.0",
@@ -2138,9 +2138,9 @@
             },
             "server": {
               "args": [
-                "server.mjs"
+                "server.py"
               ],
-              "command": "node",
+              "command": "python3",
               "requestTimeoutMs": 120000
             },
             "version": "1.0.0",
@@ -2213,9 +2213,9 @@
             },
             "server": {
               "args": [
-                "server.mjs"
+                "server.py"
               ],
-              "command": "node",
+              "command": "python3",
               "requestTimeoutMs": 120000
             },
             "version": "1.0.0",
@@ -2293,9 +2293,9 @@
             },
             "server": {
               "args": [
-                "server.mjs"
+                "server.py"
               ],
-              "command": "node",
+              "command": "python3",
               "requestTimeoutMs": 120000
             },
             "version": "1.0.0",
@@ -2377,9 +2377,9 @@
             },
             "server": {
               "args": [
-                "server.mjs"
+                "server.py"
               ],
-              "command": "node",
+              "command": "python3",
               "requestTimeoutMs": 120000
             },
             "version": "1.0.0",
@@ -2461,9 +2461,9 @@
             },
             "server": {
               "args": [
-                "server.mjs"
+                "server.py"
               ],
-              "command": "node",
+              "command": "python3",
               "requestTimeoutMs": 120000
             },
             "version": "1.0.0",
@@ -2541,9 +2541,9 @@
             },
             "server": {
               "args": [
-                "server.mjs"
+                "server.py"
               ],
-              "command": "node",
+              "command": "python3",
               "requestTimeoutMs": 120000
             },
             "version": "1.0.0",
@@ -2621,9 +2621,9 @@
             },
             "server": {
               "args": [
-                "server.mjs"
+                "server.py"
               ],
-              "command": "node",
+              "command": "python3",
               "requestTimeoutMs": 120000
             },
             "version": "1.0.0",
@@ -2701,9 +2701,9 @@
             },
             "server": {
               "args": [
-                "server.mjs"
+                "server.py"
               ],
-              "command": "node",
+              "command": "python3",
               "requestTimeoutMs": 120000
             },
             "version": "1.0.0",
@@ -2983,9 +2983,9 @@
       },
       "server": {
         "args": [
-          "server.mjs"
+          "server.py"
         ],
-        "command": "node",
+        "command": "python3",
         "requestTimeoutMs": 120000
       },
       "version": "1.0.0",

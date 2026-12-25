@@ -117,6 +117,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
+- **Plugins that need Node.js are refused.** A package whose server starts with
+  Node.js, Bun or Deno can no longer be installed. One you already have stays
+  listed with the reason, but does not start; upgrade it to a WebAssembly or
+  Python version, or uninstall it.
+
 - **Protection levels need a local model, and use it better.** The module can only
   be turned on when a local model that calls tools is set up; Settings → Modules
   says what is missing and where to add it, and lets you choose the local model
