@@ -9,6 +9,8 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use octipus_tools::ToolContext;
+use octipus_tools::mcp_client::bridge;
 use serde_json::{Value, json};
 use sqlx::AssertSqlSafe;
 
@@ -261,6 +263,73 @@ pub(crate) async fn inline_ui(
         }
         .await,
     ))
+}
+
+/// `GET /api/sessions/{id}/apps/{appId}`: the page of an MCP App a tool call
+/// of this conversation came with, read from its server now.
+pub(crate) async fn mcp_app(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path((id, app)): Path<(String, String)>,
+) -> Result<Response, Failure> {
+    no_store(done(
+        async {
+            let user = user_of(&p)?;
+            if !is_uuid(&id) || !is_uuid(&app) {
+                return Err(app_not_found());
+            }
+            let db = state.db()?;
+            // The same readers as an interactive answer: the scoped chat,
+            // else a room the caller may read.
+            let workspace = match find_scoped(db, &p, &id).await? {
+                Some(s) => s.workspace_id().map(str::to_owned),
+                None => Some(
+                    super::super::rooms::room_workspace_for(&state, &user.id, &id)
+                        .await?
+                        .ok_or_else(app_not_found)?,
+                ),
+            };
+            let stored: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+                "SELECT (m.metadata->'mcpApps')::text FROM messages m
+                  WHERE m.session_id = $1::uuid AND {}
+                    AND m.metadata->'mcpApps' @> jsonb_build_array(jsonb_build_object('id', $2::text))
+                  LIMIT 1",
+                super::VISIBLE
+            )))
+            .bind(&id)
+            .bind(&app)
+            .fetch_optional(db)
+            .await?;
+            let apps: Value = stored.map(|s| parse_row(&s)).transpose()?.unwrap_or_default();
+            let call = apps
+                .as_array()
+                .and_then(|a| a.iter().find(|a| a["id"] == app.as_str()))
+                .ok_or_else(app_not_found)?;
+            let text = |k: &str| call[k].as_str().unwrap_or_default();
+            let context = ToolContext {
+                user_id: user.id.clone(),
+                session_id: id.clone(),
+                agent_id: text("agentId").to_owned(),
+                workspace_id: workspace,
+                ..ToolContext::default()
+            };
+            match bridge()
+                .app_page(text("serverId"), text("resourceUri"), &context)
+                .await
+            {
+                Ok(html) => Ok(Reply::ok(json!({ "html": html }))),
+                Err(err) => Ok(Reply::status(
+                    StatusCode::CONFLICT,
+                    json!({ "error": err.message() }),
+                )),
+            }
+        }
+        .await,
+    ))
+}
+
+fn app_not_found() -> Refusal {
+    reply(StatusCode::NOT_FOUND, json!({ "error": "App not found" }))
 }
 
 /// `ARTIFACT_SLUG_RE`: `^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$`.

@@ -26,6 +26,8 @@ import { type InlineUiViewAction, type JsonObject, valueToText } from '../../../
 import { CompanionAvatar, type CompanionState } from '@/components/companion/companion-avatar';
 import DiffView from '@/components/chat/diff-view';
 import { TurnMediaList } from '@/components/chat/turn-media';
+import { McpApps } from '@/components/chat/mcp-app';
+import type { McpAppCall } from '../../../src/shared/mcp-apps';
 import { UserAttachments } from '@/components/chat/user-attachments';
 import { AssistantContent, StreamingContent } from '@/components/chat/inline-ui/content';
 import { type SelfChange, SelfChangeLine } from '@/components/chat/self-change-line';
@@ -81,6 +83,8 @@ export interface ChatMessageData {
    * `metadata.attachments` (`source: 'assistant'`). See `@/lib/turn-media`.
    */
   media?: TurnMedia[];
+  /** The apps the turn's tool calls came with (`metadata.mcpApps`). */
+  apps?: McpAppCall[];
   /** The files the person sent with this message. See `@/lib/user-attachments`. */
   attachments?: UserAttachment[];
 }
@@ -430,6 +434,8 @@ function MessageBubble({ message, sessionId, untrusted, onOpenFile, companionNam
         {message.media?.length && sessionId ? (
           <TurnMediaList media={message.media} sessionId={sessionId} onOpenFile={onOpenFile} />
         ) : null}
+
+        {message.apps && sessionId ? <McpApps apps={message.apps} sessionId={sessionId} live={!!message.arrivedLiveAt} /> : null}
 
         {/* Metadata bar */}
         <div className="flex items-center gap-2 px-1 flex-wrap">
