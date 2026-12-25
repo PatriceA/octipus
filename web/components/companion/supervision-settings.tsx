@@ -94,7 +94,7 @@ export function CompanionSetup({ workspaceId }: { workspaceId: string }) {
     {settings.data && <p className="text-sm text-on-surface-variant">Companion also checks in the background, within its limit of {settings.data.dailyTokenBudget.toLocaleString()} tokens a day.</p>}
     {models.isPending && <p role="status" className="text-sm">Loading models…</p>}
     {models.isError && <p role="alert" className="text-sm text-error">Models could not be loaded. {models.error.message} <button type="button" className="underline" onClick={() => void models.refetch()}>Retry</button></p>}
-    {models.isSuccess && !choices.length && <p className="text-sm">Companion needs an API or local model that can use tools, or a CLI that runs with Octipus tools only (Antigravity, Muse Code, Grok Build). <Link className="text-primary underline" href="/models">Add a model</Link></p>}
+    {models.isSuccess && !choices.length && <p className="text-sm">Companion needs an API or local model that can use tools, or a CLI that runs with Octipus tools only (Antigravity, Copilot, Muse Code, Grok Build). <Link className="text-primary underline" href="/models">Add a model</Link></p>}
     {choices.length > 0 && <label className="block text-sm font-medium">Companion model
       <select className="mt-1 block w-full rounded-lg border border-outline-variant bg-surface-container px-3 py-2 text-sm font-normal" value={modelName} required disabled={busy} onChange={event => setChoice(event.target.value)}>
         <option value="">Choose a model</option>{choices.map(model => <option key={model.name} value={model.name}>{choiceLabel(model)}</option>)}

@@ -290,7 +290,9 @@ impl AcpClient {
     /// Sends what is not on its way yet, once the first prompt is out.
     fn send_unread(&mut self) -> Vec<String> {
         let mut out = Vec::new();
-        if self.session.is_none() || !self.setup.is_empty() {
+        // Held: the turn's result comes first, or it would end a new prompt's
+        // run while that runs.
+        if self.session.is_none() || !self.setup.is_empty() || self.held {
             return out;
         }
         for i in 0..self.unread.len() {
@@ -928,6 +930,23 @@ mod tests {
         let step = app.step(&ended(6, "end_turn"));
         assert_eq!(step.events[0]["id"], "m");
         assert!(app.finished());
+    }
+
+    #[test]
+    fn a_message_sent_while_the_result_is_held_waits_for_it() {
+        let mut app = copilot();
+        app.steer("m", "more");
+        app.step(&ended(4, "end_turn"));
+        assert!(app.steer("n", "later").is_empty());
+        let step = app.step(&json!({ "id": 5, "result": { "outcome": "injected" } }));
+        // The run goes on with the later message; the first is read by then.
+        assert!(step.events.is_empty(), "{:?}", step.events);
+        assert_eq!(sent(&step.write)[0]["method"], "session/prompt");
+        assert!(!app.finished());
+        let step = app.step(&ended(6, "end_turn"));
+        assert_eq!(step.events[0]["id"], "m");
+        assert_eq!(step.events[1]["id"], "n");
+        assert_eq!(outcome(&step.events).0, "SUCCESS");
     }
 
     #[test]

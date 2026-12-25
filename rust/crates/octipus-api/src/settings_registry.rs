@@ -316,7 +316,7 @@ mod tests {
     #[test]
     fn registry_parses_with_every_definition() {
         let reg = registry().expect("embedded registry");
-        assert_eq!(reg.registry.len(), 229);
+        assert_eq!(reg.registry.len(), 230);
         assert!(reg.categories.iter().any(|c| c == "litellm"));
         let root = reg.def("workspace.rootPath").unwrap();
         let env = Env::from_iter([("HOME".to_owned(), "/home/x".to_owned())]);

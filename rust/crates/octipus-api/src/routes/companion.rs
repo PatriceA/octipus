@@ -3014,7 +3014,9 @@ mod tests {
             true,
             &[]
         )));
-        assert!(controller_model_refusal().contains("Antigravity, Muse Code or Grok Build"));
+        assert!(
+            controller_model_refusal().contains("Antigravity, Copilot, Muse Code or Grok Build")
+        );
     }
 
     #[test]

@@ -279,7 +279,7 @@ pub fn companion_capable(model_id: &str) -> bool {
 }
 
 /// The adapters [`companion_capable`] admits, in table order: "Antigravity,
-/// Muse Code or Grok Build".
+/// Copilot, Muse Code or Grok Build".
 #[must_use]
 pub fn companion_capable_names() -> String {
     let names: Vec<&str> = CLI_TOOLS
@@ -409,23 +409,21 @@ pub fn build_child_env(
         "github" => &["COPILOT_GITHUB_TOKEN"],
         _ => &[],
     };
-    if model_provider == "github" {
+    // Where the CLI's own login is found.
+    let login: &[&str] = match model_provider {
+        "google" => &["ANTIGRAVITY_GEMINI_DIR"],
+        "grok" => &["GROK_HOME", "GROK_AUTH_PATH"],
         // The keychain that holds `copilot login`, and an enterprise's host.
-        for k in [
+        "github" => &[
             "DBUS_SESSION_BUS_ADDRESS",
             "XDG_RUNTIME_DIR",
             "COPILOT_GH_HOST",
             "GH_HOST",
-        ] {
-            pass(&mut env, k);
-        }
-    }
-    if model_provider == "google" {
-        pass(&mut env, "ANTIGRAVITY_GEMINI_DIR");
-    }
-    if model_provider == "grok" {
-        pass(&mut env, "GROK_HOME");
-        pass(&mut env, "GROK_AUTH_PATH");
+        ],
+        _ => &[],
+    };
+    for k in login {
+        pass(&mut env, k);
     }
     if inherit_api_keys {
         for k in auth {
@@ -3657,6 +3655,8 @@ mod tests {
             "cli/antigravity",
             "cli/agy",
             "cli/gemini-cli",
+            "cli/copilot",
+            "cli/github-copilot/gpt-6",
             "cli/muse",
             "cli/muse/large",
             "cli/grok-build",
@@ -3678,7 +3678,7 @@ mod tests {
         }
         assert_eq!(
             companion_capable_names(),
-            "Antigravity, Muse Code or Grok Build"
+            "Antigravity, Copilot, Muse Code or Grok Build"
         );
     }
 
@@ -3747,9 +3747,13 @@ mod tests {
             set("COPILOT_GITHUB_TOKEN"),
             set("XDG_RUNTIME_DIR"),
         ];
+        // Of those, what the child gets; it gets a few things of its own too.
         let keys = |inherit: bool| -> Vec<String> {
             let env = build_child_env("github", &Vec::new(), inherit, &process);
-            env.into_iter().map(|(k, _)| k).collect()
+            env.into_iter()
+                .map(|(k, _)| k)
+                .filter(|k| process.iter().any(|(set, _)| set == k))
+                .collect()
         };
         assert_eq!(keys(false), ["XDG_RUNTIME_DIR"]);
         assert_eq!(keys(true), ["XDG_RUNTIME_DIR", "COPILOT_GITHUB_TOKEN"]);

@@ -24,7 +24,7 @@ export interface CliCapabilitySource {
  * rust/crates/octipus-tools/src/cli_agent/worker.rs; a Rust test keeps the
  * two lists equal). Only these CLIs can be the Companion model.
  */
-export const OCTIPUS_TOOLS_ONLY_CLI_MODELS: readonly string[] = ['cli/antigravity', 'cli/agy', 'cli/gemini', 'cli/gemini-cli', 'cli/muse', 'cli/grok-build', 'cli/grok'];
+export const OCTIPUS_TOOLS_ONLY_CLI_MODELS: readonly string[] = ['cli/antigravity', 'cli/agy', 'cli/gemini', 'cli/gemini-cli', 'cli/copilot', 'cli/github-copilot', 'cli/muse', 'cli/grok-build', 'cli/grok'];
 
 /** `cli_tool_for` matching: the id itself, or the id followed by `/<model>`. */
 export function runsWithOctipusToolsOnly(modelId: string): boolean {
