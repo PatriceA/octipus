@@ -415,7 +415,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         : null;
   const { id: ownId, name: ownName } = activePersonal ?? activeSpace ?? { id: '', name: '' };
   useEffect(() => {
-    if (userId && ownId) rememberWorkspace(userId, { id: ownId, name: ownName });
+    // Right after another account signed in, the lists are still the old ones.
+    if (userId && ownId && listedFor.current === userId) rememberWorkspace(userId, { id: ownId, name: ownName });
   }, [userId, ownId, ownName]);
 
   const personalWorkspace = activePersonal ?? workspaces.find((w) => w.isDefault) ?? workspaces[0] ?? null;

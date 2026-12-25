@@ -364,6 +364,8 @@ async function losing(page: Page) {
   });
   return { gone, refused };
 }
+/** Within the app: a reload would forget what is kept in memory. */
+const go = (page: Page, to: string) => page.evaluate(path => { history.pushState(null, '', path); dispatchEvent(new PopStateEvent('popstate')); }, to);
 const notice = (page: Page) => page.getByTestId('workspace-notice');
 
 test('a workspace deleted while its page is open is left for the default one, and a typed line stays', async ({ authenticatedPage: page }) => {
@@ -380,7 +382,7 @@ test('a workspace deleted while its page is open is left for the default one, an
   await expect(line).toHaveValue('Buy panels');
   // Cleared, it does not come back with the next input.
   await line.fill('');
-  for (const path of ['/notes', '/tasks']) await page.evaluate(to => { history.pushState(null, '', to); dispatchEvent(new PopStateEvent('popstate')); }, path);
+  for (const path of ['/notes', '/tasks']) await go(page, path);
   await expect(line).toBeVisible();
   await expect(line).toHaveValue('');
   expect(refused).toContain('/api/tasks');
@@ -438,7 +440,7 @@ test('handing a workspace to someone else says nothing about lost access', async
   await expect(popup(page).getByText('Far away')).toBeVisible();
 });
 
-test('the next account after an expired sign-in finds nothing of the one before', async ({ authenticatedPage: page }) => {
+for (const expires of [true, false]) test(`the next account finds nothing of the one before, ${expires ? 'after an expired sign-in' : 'without a sign-out'}`, async ({ authenticatedPage: page }) => {
   await setup(page);
   const draft = JSON.stringify({ title: '', body: 'Panels', tags: [], noteKind: 'note', savedAt: 1 });
   await page.goto('/tasks');
@@ -449,7 +451,8 @@ test('the next account after an expired sign-in finds nothing of the one before'
   await page.route(/\/api\/tasks(\?|$)/, route => expired && route.request().method() === 'POST' ? json(route, 401, { error: 'Unauthorized' }) : route.fallback());
   const line = page.getByRole('textbox', { name: 'Add a to-do' });
   await line.fill('Buy panels');
-  await line.press('Enter');
+  if (expires) await line.press('Enter');
+  else await go(page, '/login');
   await expect(page).toHaveURL(/\/login/);
 
   expired = false;
@@ -461,7 +464,7 @@ test('the next account after an expired sign-in finds nothing of the one before'
   await page.locator('form').getByRole('button', { name: /sign in/i }).click();
   await expect(picker(page)).toContainText('default');
   // Within the page: a reload would forget the line anyway.
-  await page.evaluate(() => { history.pushState(null, '', '/tasks'); dispatchEvent(new PopStateEvent('popstate')); });
+  await go(page, '/tasks');
   await expect(line).toHaveValue('');
   await line.fill('Water the plants');
   await line.fill('');
