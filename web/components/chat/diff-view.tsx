@@ -9,15 +9,15 @@ export default function DiffView({ patch, className }: { patch: string; classNam
   const lines = patch.length ? patch.split('\n') : [];
   return (
     <pre
-      className={`overflow-auto rounded border border-white/10 bg-[#0d1117] font-mono text-[11px] leading-relaxed ${className ?? ''}`}
+      className={`overflow-auto rounded border border-outline-variant bg-surface-container-lowest font-mono text-[11px] leading-relaxed ${className ?? ''}`}
     >
       {lines.map((line, i) => {
         const sign = line.charAt(0);
         const cls =
           sign === '+'
-            ? 'bg-tertiary-container/60 text-tertiary'
+            ? 'bg-tertiary-container text-on-tertiary-container'
             : sign === '-'
-              ? 'bg-error-container/60 text-error'
+              ? 'bg-error-container text-on-error-container'
               : 'text-on-surface-variant';
         return (
           <div key={`${i}:${line}`} className={`whitespace-pre px-2 ${cls}`}>
