@@ -474,6 +474,9 @@ labels reflect blast radius, not contract guarantees.
   files. Files changed or mail sent by the replaced part are not undone.
   Clients use `replaces` on `chat.send` and the events `chat.rewound` and
   `chat.sent`; see [Chat continuity](docs/CHAT-CONTINUITY.md#edit-and-resend).
+- **Try again** under the last answer in the web chat answers the same question
+  anew, in place of that answer. It is also there when a turn failed or was
+  stopped without an answer.
 
 ### Fixed
 

@@ -12,6 +12,7 @@ import {
   FileX,
   Loader2,
   Pencil,
+  RotateCcw,
   Users,
   Volume2,
   Wrench,
@@ -96,6 +97,30 @@ export interface ChatMessageData {
  * with everything after it. Answers why it was not sent, if it was not.
  */
 export type ResendMessage = (message: ChatMessageData, text: string) => Promise<string | undefined>;
+
+/** Not a command, a view's answer or a room post: those are more than their text. */
+function isReplaceable(message: ChatMessageData): boolean {
+  return message.role === 'user' && !message.author && !message.inlineUiAction && !message.monitorWake
+    && isStoredMessageId(message.id) && !message.content.startsWith('/');
+}
+
+/**
+ * The question "Try again" answers anew, and the message its button is under:
+ * the one answer that ends the chat, or the question when its turn left none
+ * (failed, stopped). Undefined when something else came after the answer,
+ * such as a reminder, which would leave the chat with it.
+ */
+export function questionToRetry(messages: readonly ChatMessageData[]): { question: ChatMessageData; under: string } | undefined {
+  let answer: ChatMessageData | undefined;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message.activityOnly || (message.role !== 'user' && message.role !== 'assistant')) continue;
+    if (message.role === 'user') return isReplaceable(message) ? { question: message, under: (answer ?? message).id } : undefined;
+    if (answer) return undefined;
+    answer = message;
+  }
+  return undefined;
+}
 
 export interface TrackedAgent {
   id: string;
@@ -307,7 +332,7 @@ function InlineUiActionValues({ context, align = 'end' }: { context: JsonObject;
   );
 }
 
-function MessageBubble({ message, sessionId, untrusted, onOpenFile, onResend, companionName, companionAppearance, ownCompanion, motionPaused }: { message: ChatMessageData; sessionId?: string; untrusted?: boolean; onOpenFile?: (path: string) => void; onResend?: ResendMessage; companionName: string; companionAppearance?: CompanionAppearance; ownCompanion: boolean; motionPaused: boolean }) {
+function MessageBubble({ message, retry, sessionId, untrusted, onOpenFile, onResend, onRetry, companionName, companionAppearance, ownCompanion, motionPaused }: { message: ChatMessageData; retry?: ChatMessageData; sessionId?: string; untrusted?: boolean; onOpenFile?: (path: string) => void; onResend?: ResendMessage; onRetry?: (question: ChatMessageData) => void; companionName: string; companionAppearance?: CompanionAppearance; ownCompanion: boolean; motionPaused: boolean }) {
   const { role, content, timestamp, classification, metadata } = message;
   const timeStr = new Date(timestamp).toLocaleTimeString();
   // Only a freshly mounted reply celebrates. Reopening a session must not
@@ -316,6 +341,14 @@ function MessageBubble({ message, sessionId, untrusted, onOpenFile, onResend, co
     && Date.now() - message.arrivedLiveAt < 1500);
   const [editing, setEditing] = useState(false);
   const editButton = useRef<HTMLButtonElement>(null);
+
+  const retryButton = retry && onRetry && (
+    <button type="button" onClick={() => onRetry(retry)}
+      title={`Answers the question again. ${role === 'assistant' ? 'This answer leaves the chat. ' : ''}Changes already made to files or elsewhere stay.`}
+      className="flex items-center gap-1 text-[11px] text-on-surface-variant transition-colors hover:text-on-surface">
+      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />Try again
+    </button>
+  );
 
   if (message.monitorWake) {
     return (
@@ -400,9 +433,7 @@ function MessageBubble({ message, sessionId, untrusted, onOpenFile, onResend, co
   }
 
   if (role === 'user') {
-    // Not a command, nor a view's answer: those are more than their text.
-    const canEdit = onResend && !message.author && !message.inlineUiAction
-      && isStoredMessageId(message.id) && !content.startsWith('/');
+    const canEdit = onResend && isReplaceable(message);
     return (
       <div className="flex justify-end py-1.5 group" data-role="user" data-author={message.author?.name} data-pending={message.pending || undefined}>
         <div className="chat-user-message flex min-w-0 flex-col items-end gap-0.5">
@@ -417,7 +448,7 @@ function MessageBubble({ message, sessionId, untrusted, onOpenFile, onResend, co
           ) : (text || !files) && <div className={cn('chat-user-bubble bg-linear-to-r from-primary to-primary-container text-on-primary px-4 py-2.5 rounded-2xl rounded-br-md shadow-xs', message.pending && 'opacity-60')}>
             <p className="whitespace-pre-wrap text-sm">{text}</p>
           </div>}
-          {!editing && <div className="flex items-center gap-2 px-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+          {!editing && <div className={cn('flex items-center gap-2 px-1 transition-opacity', !retryButton && 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100')}>
             <span className="text-[10px] text-on-surface-variant/60">{timeStr}</span>
             {canEdit && (
               <button ref={editButton} type="button" aria-label="Edit message" onClick={() => setEditing(true)}
@@ -425,6 +456,7 @@ function MessageBubble({ message, sessionId, untrusted, onOpenFile, onResend, co
                 <Pencil className="h-3.5 w-3.5" aria-hidden="true" />Edit
               </button>
             )}
+            {retryButton}
           </div>}
         </div>
       </div>
@@ -462,6 +494,7 @@ function MessageBubble({ message, sessionId, untrusted, onOpenFile, onResend, co
           {content.trim() && !metadata?.limit && (
             <CopyButton text={inlineUiFallbackText(content)} label="Copy answer" className="text-[11px] text-on-surface-variant" />
           )}
+          {retryButton}
           <span className="text-[10px] text-on-surface-variant/60 opacity-0 group-hover:opacity-100 transition-opacity">
             {timeStr}
           </span>
@@ -1008,6 +1041,8 @@ interface MessageTimelineProps {
   onOpenFile?: (path: string) => void;
   /** Edit and resend of the user's own messages; without it they offer none. Keep it stable. */
   onResend?: ResendMessage;
+  /** Answers the user's own last question again; without it no answer offers that. Keep it stable. */
+  onRetry?: (question: ChatMessageData) => void;
   /** The session the messages belong to: an answer's media is read from its files. */
   sessionId?: string;
   /** The empty state's text (default "Start a conversation"). */
@@ -1049,6 +1084,7 @@ export default function MessageTimeline({
   streamingText,
   onOpenFile,
   onResend,
+  onRetry,
   sessionId,
   transcriptPositions,
   historyReady,
@@ -1083,6 +1119,8 @@ export default function MessageTimeline({
     || Array.from(teams.values()).some(team => team.status === 'running');
 
   // Build unified timeline — only when its inputs change, not per token.
+  const retry = useMemo(() => questionToRetry(messages), [messages]);
+
   const timeline = useMemo(() => {
     const entries: TimelineEntry[] = [];
 
@@ -1277,7 +1315,7 @@ export default function MessageTimeline({
         if (separateActivity && (entry.kind === 'agent' || entry.kind === 'team' || (entry.kind === 'message' && (entry.data.role === 'narration' || entry.data.activityOnly)))) return null;
         switch (entry.kind) {
           case 'message':
-            return <div key={`msg-${entry.data.id}`} data-message-id={entry.data.id} tabIndex={-1}><MemoMessageBubble message={entry.data} sessionId={sessionId} untrusted={untrusted} onOpenFile={onOpenFile} onResend={onResend} companionName={companionName} companionAppearance={companionAppearance} ownCompanion={ownCompanion} motionPaused={motionPaused} /></div>;
+            return <div key={`msg-${entry.data.id}`} data-message-id={entry.data.id} tabIndex={-1}><MemoMessageBubble message={entry.data} retry={!isLoading && !backgroundWorkRunning && retry?.under === entry.data.id ? retry.question : undefined} sessionId={sessionId} untrusted={untrusted} onOpenFile={onOpenFile} onResend={onResend} onRetry={onRetry} companionName={companionName} companionAppearance={companionAppearance} ownCompanion={ownCompanion} motionPaused={motionPaused} /></div>;
           case 'agent':
             return <MemoAgentActivityInline key={`agent-${entry.data.id}`} agent={entry.data} onOpenFile={onOpenFile} />;
           case 'team':

@@ -30,6 +30,12 @@ a turn of that chat is running, it is stopped first. Commands, answers to an
 interactive view and room messages have no Edit. The TUI and the mobile app do
 not offer it yet.
 
+**Try again** under the last answer sends the same question in its own place,
+with its files and the chat's current model and output setting. It is under the
+question itself when its turn failed or was stopped without an answer. It is not
+offered while the chat is working, or when something else, such as a reminder,
+came after the answer.
+
 What was done in the replaced part stays done: changed files, sent mail, saved
 memories and token usage are not undone.
 

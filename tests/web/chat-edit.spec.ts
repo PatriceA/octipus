@@ -20,13 +20,13 @@ function history(): Row[] {
 }
 
 /** `rows` is what the server has stored; a test changes it as the server would. */
-async function openChat(page: Page, rows: { current: Row[] }): Promise<GatewayStub> {
+async function openChat(page: Page, rows: { current: Row[] }, last = 'Nothing is running.'): Promise<GatewayStub> {
   const gateway = await stubGateway(page);
   await page.route('**/api/sessions/sess-1/messages**', route => json(route, 200, { messages: rows.current, hasMore: false }));
   await page.goto('/chat');
   await selectChatSession(page, 'sess-1');
   await expect.poll(() => gateway.subscribed()).toBe(1);
-  await expect(page.getByText('Nothing is running.')).toBeVisible();
+  await expect(page.getByText(last)).toBeVisible();
   return gateway;
 }
 
@@ -154,4 +154,62 @@ test('an edit of a message further back than the tab has loaded shows what is le
   gateway.event('chat.rewound', { messageId: 'not-loaded', turnId: 'elsewhere' }, 'sess-1');
   await expect(timeline.getByText('An older question')).toHaveCount(1);
   await expect(timeline.getByText('Plan the trip')).toHaveCount(0);
+});
+
+const tryAgain = (page: Page) => page.getByRole('button', { name: 'Try again' });
+
+test('try again answers the last question anew, with its files', async ({ authenticatedPage: page }) => {
+  const rows = { current: history().slice(0, 4) };
+  const gateway = await openChat(page, rows, 'Rome in three days.');
+  const timeline = page.getByTestId('chat-timeline');
+  // Only the last answer has it.
+  await expect(tryAgain(page)).toHaveCount(1);
+  await row(page, 'a2').getByRole('button', { name: 'Try again' }).click();
+  await expect.poll(() => gateway.sent.find(m => m.type === 'chat.send')).toMatchObject({
+    sessionId: 'sess-1', content: 'To Rome, see my notes', replaces: 'u2', fileRefs: [{ path: FILE.path }],
+  });
+  await expect(tryAgain(page)).toHaveCount(0);
+  const { turnId } = gateway.sent.find(m => m.type === 'chat.send')!;
+  gateway.event('chat.rewound', { messageId: 'u2', turnId }, 'sess-1');
+  await expect(timeline.getByText('Rome in three days.')).toHaveCount(0);
+  await expect(timeline.getByText('To Rome, see my notes')).toHaveCount(1);
+  rows.current = [...history().slice(0, 2), { ...history()[2], id: 'u5', createdAt: new Date().toISOString() }];
+  gateway.event('chat.sent', { messageId: 'u5', turnId }, 'sess-1');
+  // The same words again are a new answer.
+  gateway.event('chat.response', { turnId, response: { response: 'Rome in three days.' } }, 'sess-1');
+  await expect(timeline.getByText('Rome in three days.')).toHaveCount(1);
+  await expect(timeline.getByText('To Rome, see my notes')).toHaveCount(1);
+  await tryAgain(page).click();
+  await expect.poll(() => gateway.sent.filter(m => m.type === 'chat.send')[1]).toMatchObject({ replaces: 'u5' });
+});
+
+test('a refused try again says why and leaves the answer', async ({ authenticatedPage: page }) => {
+  const gateway = await openChat(page, { current: history().slice(0, 2) }, 'Where to?');
+  await tryAgain(page).click();
+  await expect.poll(() => gateway.sent.some(m => m.type === 'chat.send')).toBe(true);
+  const { turnId } = gateway.sent.find(m => m.type === 'chat.send')!;
+  gateway.send({ type: 'chat.delivery', sessionId: 'sess-1', mode: 'restart', outcome: 'refused', reason: 'Reload the chat.', turnId });
+  await expect(page.getByTestId('chat-timeline').getByText('Could not try again: Reload the chat.')).toBeVisible();
+  await expect(page.getByTestId('chat-timeline').getByText('Where to?')).toBeVisible();
+  await expect(tryAgain(page)).toBeVisible();
+});
+
+test('a question whose turn failed can be tried again; a command or a later reminder offers nothing', async ({ authenticatedPage: page }) => {
+  const rows = { current: history() };
+  const gateway = await openChat(page, rows);
+  await expect(tryAgain(page)).toHaveCount(0);
+  const input = page.getByPlaceholder(/send a message/i).first();
+  await input.fill('And Oslo?');
+  await input.press('Enter');
+  await expect.poll(() => gateway.sent.some(m => m.type === 'chat.send')).toBe(true);
+  const { turnId } = gateway.sent.find(m => m.type === 'chat.send')!;
+  gateway.event('chat.sent', { messageId: 'u7', turnId }, 'sess-1');
+  await expect(row(page, 'u7')).toBeVisible();
+  await expect(tryAgain(page)).toHaveCount(0);
+  gateway.event('chat.error', { turnId, error: 'The provider is down' }, 'sess-1');
+  await expect(row(page, 'u7').getByRole('button', { name: 'Try again' })).toBeVisible();
+  gateway.event('chat.message', { role: 'assistant', content: 'Here is an answer' }, 'sess-1');
+  gateway.event('chat.message', { role: 'assistant', content: 'Reminder: call home' }, 'sess-1');
+  await expect(page.getByText('Reminder: call home')).toBeVisible();
+  await expect(tryAgain(page)).toHaveCount(0);
 });

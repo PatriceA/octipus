@@ -1893,7 +1893,7 @@ export default function ChatPage() {
   const resendMessage: ResendMessage = async (message, text) => {
     const sid = activeSessionId;
     if (!sid || !destinationReady || !visibleCurrentPane()) return 'This conversation is not ready yet. Try again.';
-    if (pendingResendRef.current) return 'Another edited message is being sent.';
+    if (pendingResendRef.current) return 'Another message is being replaced.';
     if (text.startsWith('/')) return 'A command cannot take the place of a message.';
     const files = message.attachments ?? [];
     const content = text || attachmentsText(files);
@@ -1925,6 +1925,16 @@ export default function ChatPage() {
   const resendRef = useRef(resendMessage);
   useEffect(() => { resendRef.current = resendMessage; });
   const onResend = useCallback<ResendMessage>((message, text) => resendRef.current(message, text), []);
+  /** Try again: the same message in its own place. There is no editor to say why it was not sent, so the chat does. */
+  const onRetry = useCallback((question: ChatMessageData) => {
+    const sid = destinationRef.current.activeSessionId;
+    void resendRef.current(question, question.content).then(refused => {
+      if (!refused || !sid) return;
+      updateSessionState(sid, prev => ({ ...prev, messages: [...prev.messages, {
+        id: `refused-${Date.now()}`, role: 'system', content: `Could not try again: ${refused}`, timestamp: new Date(),
+      }] }));
+    });
+  }, [updateSessionState]);
 
   // Send message
   /**
@@ -2427,6 +2437,7 @@ export default function ChatPage() {
             streamingText={isLoading && streaming?.sessionId === activeSessionId ? streaming.text : null}
             onOpenFile={setOpenFilePath}
             onResend={onResend}
+            onRetry={onRetry}
             sessionId={activeSessionId ?? undefined}
             transcriptPositions={positions === NO_TRANSCRIPT_POSITIONS ? undefined : positions}
             historyReady={!!activeSessionId && appliedMessageLoadsRef.current.has(activeSessionId)}
