@@ -424,6 +424,9 @@ mod tests {
         assert!(is_denied_exempt(&Method::GET, "/api/health/live"));
         assert!(is_denied_exempt(&Method::POST, "/api/me/workspaces"));
         assert!(is_denied_exempt(&Method::GET, "/api/spaces"));
+        assert!(is_denied_exempt(&Method::GET, "/api/me/orgs"));
+        assert!(is_denied_exempt(&Method::GET, "/api/remote-spaces"));
+        assert!(!is_denied_exempt(&Method::GET, "/api/remote-spaces/x"));
         assert!(!is_denied_exempt(&Method::POST, "/api/spaces"));
         for path in [
             "/api/me/workspaces/overview",

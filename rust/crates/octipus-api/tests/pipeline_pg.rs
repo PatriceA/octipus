@@ -3561,8 +3561,10 @@ async fn pipeline_and_notifications_against_postgres() {
             "/api/me/orgs",
             "/api/remote-spaces",
         ] {
-            let (s, ..) = w.call("GET", path, &named).await;
-            assert_eq!(s, StatusCode::OK, "{path} in {gone}");
+            // As without a workspace (not every group is mounted here).
+            let (s, b, ..) = w.call("GET", path, &named).await;
+            let (plain, want, ..) = w.call("GET", path, &alice).await;
+            assert_eq!((s, b), (plain, want), "{path} in {gone}");
         }
     }
     assert_eq!(
