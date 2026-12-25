@@ -113,7 +113,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <QuickAskOpener />
     </div>
   );
-  return <ChatMemoryProvider key={user?.id}>
+  return <ChatMemoryProvider key={user?.id} userId={user?.id}>
     <DesktopPanesProvider>{shell}</DesktopPanesProvider>
   </ChatMemoryProvider>;
 }

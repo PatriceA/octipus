@@ -97,7 +97,8 @@ runs; a crashed run frees its key after 15 minutes.
 | GET | `/api/sessions/:id/messages` | Get session messages. A row's `metadata.attachments` lists its files: `{type: image\|audio\|file, path, filename, mimeType, size, source: user\|assistant}` |
 | POST | `/api/sessions/:id/attachments` | Upload files for a message (multipart `files`, ≤ 10 files of ≤ 10 MB): `{uploaded: [{path, name, size}]}`. Pass the paths as `fileRefs` of the message |
 | GET | `/api/sessions/:id/apps/:appId` | The page of an [MCP App](MCP-INTEGRATION.md#mcp-apps-a-page-under-the-answer) of an answer (`metadata.mcpApps`): `{ html }`, read from its server; 409 when the server cannot give it |
-| GET | `/api/sessions/:id/files?path=…` | One file of the session's folders. `type` is `text`, `image`, `audio`, `pdf`, `binary` or `too-large`; media come as `dataUrl`. `view=preview` answers a small copy of an image, `view=download` any file up to 10 MB as `type: download` |
+| GET | `/api/sessions/:id/files?path=…` | One file of the session's folders. `type` is `text`, `image`, `audio`, `pdf`, `binary` or `too-large`; media come as `dataUrl`. `view=preview` answers a small copy of an image, `view=download` any file up to 10 MB as `type: download`. |
+| GET | `/api/sessions/:id/files/access?path=…` | Check whether a path is readable in this session with `{readable: boolean}`. Uses the same session scope and OS permissions as the file view without reading content or listing directories. |
 
 ## Verification
 

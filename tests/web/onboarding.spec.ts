@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright';
 import { MODULES } from '../../src/modules';
 import { test, expect } from './fixtures/auth';
 import { stubAllDefaults } from './fixtures/api-stubs';
@@ -237,6 +238,38 @@ test.describe('onboarding guide', () => {
     await expect(page.getByRole('link', { name: 'Set up Octipus for something else' })).toBeVisible();
     expect(progress).toContainEqual({ dismissed: true });
   });
+  for (const theme of ['light', 'dark']) {
+    test(`${theme} onboarding keeps choices and setup steps readable`, async ({ authenticatedPage: page }) => {
+      await page.addInitScript(theme => localStorage.setItem('octipus-theme', theme), theme);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.goto('/onboarding');
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      await expect(page.getByRole('main', { name: 'Page content' })).toHaveCSS(
+        'background-image', theme === 'light' ? 'none' : /desktop-ocean\.webp/,
+      );
+      const guide = page.getByTestId('onboarding');
+      const basics = guide.getByRole('button', { name: 'Start with the basics' });
+      await expect(basics).toBeVisible();
+      await expect(basics).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+
+      async function checkContrast() {
+        const result = await new AxeBuilder({ page }).include('main[aria-label="Page content"]').withRules(['color-contrast']).analyze();
+        expect(result.violations.flatMap(rule => rule.nodes.map(node => ({ target: node.target, detail: node.failureSummary })))).toEqual([]);
+      }
+
+      await guide.getByRole('checkbox', { name: /Run my company/ }).click();
+      await checkContrast();
+      await basics.click();
+      await guide.getByRole('button', { name: 'See my plan' }).click();
+      await expect(guide.getByRole('alert')).toContainText('API key');
+      await checkContrast();
+      await guide.locator('[data-question="models.key"] input').fill('test-key');
+      await guide.getByRole('button', { name: 'See my plan' }).click();
+      await expect(guide.getByRole('list', { name: 'What the guide will do' })).toBeVisible();
+      await checkContrast();
+    });
+  }
+
   test('the centered basic route validates credentials and leads to a first chat', async ({ authenticatedPage: page }) => {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto('/onboarding');

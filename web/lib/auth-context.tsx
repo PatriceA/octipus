@@ -6,8 +6,10 @@ import { useRouter } from 'next/navigation';
 import { loginPathReturningTo } from '../../src/shared/return-to';
 import { isPublicPath } from './public-routes';
 import { api, ApiError } from './api';
-import { forgetSpace } from './last-space';
+import { clearChatDrafts } from './chat-drafts';
+import { forgetWorkspace } from './last-workspace';
 import { clearNoteDrafts } from './note-drafts';
+import { forgetUnsentLines } from './unsent-line';
 
 interface User {
   id: string;
@@ -65,9 +67,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [become]);
 
   const logout = useCallback(() => {
-    // Unsaved note drafts kept in this browser belong to the account leaving.
+    // Drafts kept in this browser belong to the account leaving.
     clearNoteDrafts();
-    forgetSpace();
+    clearChatDrafts();
+    forgetWorkspace();
+    forgetUnsentLines();
     clearSession();
     router.push('/login');
   }, [clearSession, router]);

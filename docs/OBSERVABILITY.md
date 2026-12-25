@@ -1,6 +1,6 @@
 # Observability
 
-Use the Rust backend’s Prometheus endpoints to check health and HTTP request activity. Use the verification ledger to inspect recorded completion checks for a session.
+Use the Rust backend’s Prometheus endpoints to check health and HTTP request activity, and OpenTelemetry tracing to follow requests, turns and model calls in a collector. Use the verification ledger to inspect recorded completion checks for a session.
 
 ## Prometheus endpoints
 
@@ -12,6 +12,137 @@ Use the Rust backend’s Prometheus endpoints to check health and HTTP request a
 Supply the configured token in the Bearer authorization header. A disabled endpoint returns `404`. An enabled endpoint with a missing or invalid token returns `401`. The application endpoint preserves the legacy domain metric family definitions for agents, tools, models and channels. The Rust backend emits no samples for those families.
 
 For example, point the Prometheus scrape job at `octipus:3005`, set its metrics path to `/metrics`, and configure Bearer authentication using the token set for that endpoint. See the [HTTP registry](../rust/crates/octipus-api/src/lib.rs) and the [metrics handlers](../rust/crates/octipus-api/src/native.rs).
+
+## Tracing (OpenTelemetry)
+
+Spans for requests, turns, pipeline stages, model calls, tool calls and
+deliveries, exported over OTLP/HTTP to any OpenTelemetry collector (Jaeger,
+Tempo, Honeycomb, Grafana Cloud, …). The exporter is
+[`octipus-api/src/telemetry.rs`](../rust/crates/octipus-api/src/telemetry.rs);
+the spans and their closed attribute list are
+[`octipus-core/src/telemetry.rs`](../rust/crates/octipus-core/src/telemetry.rs).
+
+### Turning it on
+
+**Off by default.** Like the metrics endpoints, it is switched on by
+environment variables, here the standard OpenTelemetry ones. Only
+`octipus serve` exports; the other commands never do.
+
+| Variable | Effect |
+|---|---|
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Turns tracing on; spans go to `<endpoint>/v1/traces`. |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Turns tracing on; the full traces URL, used as is. |
+| `OTEL_TRACES_EXPORTER=otlp` | Turns tracing on with the default endpoint `http://localhost:4318/v1/traces`. |
+| `OTEL_TRACES_EXPORTER=none` / `OTEL_SDK_DISABLED=true` | Off, whatever else is set. |
+| `OTEL_EXPORTER_OTLP_HEADERS` / `_TRACES_HEADERS` | Headers for the collector, e.g. `authorization=Bearer%20…` (values URL-encoded). |
+| `OTEL_EXPORTER_OTLP_TIMEOUT`, `OTEL_EXPORTER_OTLP_COMPRESSION` | Exporter timeout in ms (default 10000) and `gzip`; the `_TRACES_` forms win. |
+| `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | Resource; the default `service.name` is `octipus`, `service.version` the running version. |
+| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | Sampling (default `parentbased_always_on`), e.g. `parentbased_traceidratio` and `0.1`. Also `always_on`, `always_off`, `traceidratio`, `parentbased_always_off`; another name is logged and the default used. |
+| `OTEL_BSP_*` | Batch size (512), queue size (2048), delay (5000 ms) and export timeout (30000 ms) of the batch span processor. |
+| `OTEL_SPAN_*_COUNT_LIMIT`, `OTEL_ATTRIBUTE_COUNT_LIMIT` | Span limits. |
+| `OCTIPUS_TRACE_TRUST_INBOUND=true` | Continue a caller's `traceparent` (see Propagation). Off by default. |
+| `OCTIPUS_TRACE_PROPAGATE_OUTBOUND=true` | Send `traceparent` on webhook deliveries. Off by default. |
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+OTEL_SERVICE_NAME=octipus-prod
+OTEL_TRACES_SAMPLER=parentbased_traceidratio
+OTEL_TRACES_SAMPLER_ARG=0.25
+```
+
+Spans are sent as OTLP/HTTP with JSON bodies, which every collector accepts on
+its HTTP port (4318); `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` is accepted
+and logged, and the spans still go as JSON. A configuration this build cannot
+honour is logged at `error` and leaves tracing off; the server boots normally:
+`OTEL_TRACES_EXPORTER` without `otlp` (`console`, `zipkin`), or
+`OTEL_EXPORTER_OTLP_PROTOCOL=grpc`. In a list such as `otlp,console` spans go
+to OTLP and the rest is ignored with a warning. Export failures (a collector
+that is down) are logged at `warn`, at most once a minute per message, with
+the count held back since the last one.
+
+At shutdown the pending spans get 1.5 s to reach the collector, after the
+other shutdown work; spans not out by then are dropped, so a collector that
+is down never holds up the process.
+
+While tracing is off no exporter is built and no span is recorded: the spans
+are `tracing` spans on their own target (`octipus::otel`) that no layer
+enables. The log layers never see that target either, so the logs read the
+same with tracing on or off.
+
+### Spans
+
+| Span | Kind | Where | Attributes |
+|---|---|---|---|
+| `<METHOD> <route>` | server | every request to the backend (the `track` middleware in [`lib.rs`](../rust/crates/octipus-api/src/lib.rs)) except health checks and metrics scrapes (`/health`, `/metrics`, with or without `/api`, and below them) and the web app's files | `http.request.method`, `http.route` (or `url.path` when no route matched), `url.scheme`, `http.response.status_code` |
+| `agent.run` | internal | every orchestrated turn (`AgentService`), rooms included (the room queue) | `octipus.run_id`, `octipus.session_id`, `octipus.channel`, `octipus.trigger`, `octipus.outcome`, `octipus.topic` |
+| `agent.child` | internal | a child agent spawn, past its gates (`run_child` in the swarm host) | `octipus.agent.parent_id`, `.role`, `.depth`, `.planned`, `.child_status` |
+| `pipeline.run` | internal | a pipeline walk | `octipus.pipeline.id`, `octipus.session_id` |
+| `pipeline.stage` | internal | each node visit: step, loop head, human input; in the serial walker and in parallel lanes | `octipus.pipeline.id`, `.node_key` (`n0`, `loop1`), `.stage_kind`, `.stage_type` |
+| `chat <model>` | client | every HTTP model call, streaming or not (`Provider::complete` and `stream` in `octipus-models`), and every model call to a vendor CLI | `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens`, `octipus.llm.streaming` |
+| `execute_tool <name>` | internal | every tool call an agent makes (the agent loop's dispatch, and the tool bridge of a CLI agent) | `gen_ai.tool.name`, `gen_ai.tool.call.id`, `octipus.tool.id`, `octipus.agent.id`, `octipus.agent.role` |
+| `channel.deliver` | client | each message sent out on a channel (every adapter the channel registry hands out) | `octipus.channel`, `octipus.channel.attachments` |
+| `webhook.deliver` | client | a hook's webhook action | `http.request.method`, `server.address`, `url.scheme`, `http.response.status_code` |
+
+A streamed call's span ends when its stream is dropped, with the answering
+model and the usage of the last chunk that reported one. A CLI model call
+records no token counts: the CLI does not report them per call.
+`octipus.llm.request_type` is in the attribute list but not recorded yet: the
+Rust model request does not carry its type.
+
+Parents follow the async call tree: each span instruments the future it
+covers, and the tasks a turn spawns (its worker loop, a detached child)
+carry the current span with them. So a model call made by a child agent
+inside `spawn_child` nests under that tool call, under the turn, under the
+request. Model calls and tool calls of a turn are siblings under `agent.run`,
+in the order they ran. `octipus.run_id` is the same `run_…` id stamped into
+the logs, so a trace and its log lines find each other; a room turn has none.
+
+**Propagation.** By default an inbound W3C `traceparent` is not trusted: the
+header is read before authentication, so honouring it would let any caller
+force sampling on, switch it off for their own requests, or splice spans into
+a trace id of their choosing. The request starts a new trace instead, with a
+span link to the caller's context. Set `OCTIPUS_TRACE_TRUST_INBOUND=true` when
+the server sits behind a proxy or gateway you control that sets the header;
+the request then continues that trace.
+
+Outgoing webhook deliveries carry nothing by default, so no trace id leaves
+for a third-party host. With `OCTIPUS_TRACE_PROPAGATE_OUTBOUND=true` they carry
+the `traceparent` of their span, unless the hook configures that header
+itself (in any letter case). `tracestate` is never sent: it can hold whatever
+an inbound caller put there.
+
+Turns that arrive over the gateway WebSocket or a polling channel start a
+trace of their own at `agent.run`.
+
+**Not traced.** Database queries, WebSocket frames, and requests to model
+providers below the `chat` span: no `traceparent` is sent to a provider.
+
+### What spans never carry
+
+Ids, names, counts, durations, status and the error class only. No prompt,
+completion, message text, tool argument or result, file path, header, secret
+or token. This is enforced in code: every span is built by a constructor in
+`octipus-core/src/telemetry.rs` whose fields are checked against a closed
+list of keys (`SPAN_ATTRIBUTE_KEYS`); the exporting layer adds no source
+location, thread, target, level or timing fields; and log events inside a
+span never become span events, because that layer sees no other target. A
+test drives one request through a turn, model calls, tool calls and both
+deliveries with marked content in the log events inside them, and fails if
+any of it, or the query string, reaches a span. Specifically:
+
+- **Errors** set the span status to `ERROR` and record `error.type` as the
+  error's class (`ClassifiedError`, `ToolError`, a status code for an HTTP
+  failure), never the message, which can quote user content; no exception
+  events or stack traces are recorded.
+- **URLs.** An inbound request that matched a route records the route
+  template, written as Node wrote it (`/api/devices/push-token/:token`), and
+  not its path, which can hold a token. One that matched none records its
+  path with the token segment of a public media, invite or form link
+  replaced. The query string is not recorded at all.
+  A webhook records only the receiving host: a webhook URL's path is often its
+  secret.
+- **Channels** record the channel type, never the channel id (a phone number on
+  WhatsApp) or the content.
 
 ## Verification evidence
 

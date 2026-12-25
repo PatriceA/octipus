@@ -43,16 +43,15 @@ session list, quota reset times). Each plan opens with a status table.
 
 Order:
 
-0. **Port regressions found in that check.** None is in the known-issues
-   register yet.
-   - A schedule's `watch` is no longer probed, so unchanged runs are not
-     skipped (`rust/crates/octipus-api/src/schedule_fire.rs:17`).
-   - OpenTelemetry (OTLP) trace export from 0.8.0 is gone.
-   - The plugin store's three plugins need Node, which the Rust runtime image
-     does not ship. The store tooling now runs on the Rust CLI (store #12);
-     the plugins themselves are next.
-   - The double-send race when a steer meets the end of a turn was carried
-     over from Node (`rust/crates/octipus-agent/src/service/mod.rs:1609`).
+0. **Port regressions found in that check: all fixed.**
+   - A schedule's `watch` is probed again, so unchanged runs are skipped
+     (#680).
+   - OpenTelemetry (OTLP) trace export is restored in the Rust backend, with
+     the spans, settings and content rules of 0.8.0 (`docs/OBSERVABILITY.md`,
+     "Tracing (OpenTelemetry)").
+   - The plugin store's plugins run as WASM on the Rust host (store #14 and
+     #16); none needs Node.
+   - A message sent as a turn ends runs exactly once (#690).
 1. **Provider terms.**
    - Subscription logins get an information bubble and a "Subscription logins
      and provider terms" docs page with a risk-by-use table. A login that
@@ -119,7 +118,7 @@ Order:
    - Core features:
      - video and podcast notes on the existing transcription, from files,
        direct links and podcast feeds; no video-platform downloader in core;
-     - OTLP restored, then a Langfuse recipe;
+     - a Langfuse recipe on the restored OTLP export;
      - a secretary mode for business channels;
      - terminal-output compaction;
      - signed tool-call receipts;
@@ -477,8 +476,10 @@ All three landed. What each actually became:
   OTLP/HTTP: spans for the HTTP request, turn, child spawn, pipeline run and
   stage, model call, tool call, channel delivery and webhook delivery, with a
   closed attribute list that carries no user content
-  (`docs/OBSERVABILITY.md`). Still open: database spans, gRPC export, and
-  trace ids in log lines.
+  (`docs/OBSERVABILITY.md`). Lost in the Rust port and restored on
+  2026-12-25, with the same settings. Still open: database spans, gRPC
+  export, trace ids in log lines, and `octipus.llm.request_type` on model
+  calls.
 - **TUI — modernization.** The screen model, the move off the deprecated
   package and the editor work shipped earlier; the model picker, `@` mentions
   for agents, skills and sessions, loading older turns and the soft-wrap

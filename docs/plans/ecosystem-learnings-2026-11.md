@@ -73,11 +73,11 @@ Found in the check and not in the known-issues register:
 
 1. **Schedule `watch` probing was gone** (A3 above). Restored; the `command`
    kind can build on it.
-2. **OpenTelemetry export is gone.** Node 0.8.0 exported OTLP traces
-   (`docs/OBSERVABILITY.md` at `v0.8.0`, "Tracing (OpenTelemetry)"); the Rust
-   backend has no OTLP code and the doc now covers Prometheus only. The
-   accepted deviations of the port do not list it. This blocks the Langfuse
-   recipe in the [store plugins plan](store-plugins-and-core-extensions-2026-11.md).
+2. **OpenTelemetry export was gone.** Node 0.8.0 exported OTLP traces; the
+   Rust port had no OTLP code. Restored on 2026-12-25 with the same spans and
+   settings (`docs/OBSERVABILITY.md`, "Tracing (OpenTelemetry)"), which
+   unblocks the Langfuse recipe in the
+   [store plugins plan](store-plugins-and-core-extensions-2026-11.md).
 3. **The plugin store cannot run on the Rust host**
    ([store plugins plan, P0](store-plugins-and-core-extensions-2026-11.md#p0-bring-the-plugin-store-onto-the-rust-host)).
 

@@ -33,7 +33,9 @@ pub(crate) mod files;
 pub(crate) use files::changes_command;
 
 pub(crate) use answers::{distill_decide, distill_nudge, inline_ui, inline_ui_promote, mcp_app};
-pub(crate) use files::{attachments, change_diff, changes, read_file, write_file};
+pub(crate) use files::{
+    attachments, change_diff, changes, check_file_access, read_file, write_file,
+};
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock};

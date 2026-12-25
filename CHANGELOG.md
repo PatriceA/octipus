@@ -117,6 +117,16 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
+- **A request for a workspace that is gone is refused.** When the
+  `X-Octipus-Workspace` header names a workspace that was deleted, renamed (by
+  slug) or handed to someone else, or one that never existed, the server answers
+  404 with `code: "workspace_denied"`, as it did for a space you left. Before, it
+  quietly used your default workspace, so data could land in the wrong one. The
+  web switches to the default workspace, names the one that is gone, and takes
+  unsaved notes and a typed to-do along. Scripts: fix the header,
+  leave it out, or send `default`. The message of this error is now `Workspace
+  not found`; the code is the same.
+
 - **Protection levels need a local model, and use it better.** The module can only
   be turned on when a local model that calls tools is set up; Settings → Modules
   says what is missing and where to add it, and lets you choose the local model
@@ -455,6 +465,13 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- Files uploaded on the Documents page go to the selected workspace. They went to
+  the default one, and preview and download looked there too.
+- Chat checks local file references in the current session before offering an open button. Inaccessible paths stay as text.
+
+- Markdown code blocks, file diffs, and chat tool output use readable colors in light and dark mode.
+- Onboarding uses a light canvas in light mode, with clearer setup choices and a visible primary action.
+
 - On a phone, a permission or approval request shows what it asks above its
   buttons; the buttons covered the text.
 
@@ -617,6 +634,16 @@ labels reflect blast radius, not contract guarantees.
   address. Copy on code blocks, the pairing code, API tokens, invite links and
   other copy buttons did nothing there, without a word. A code block now says
   "Could not copy" when the browser refuses.
+
+- **Long chats open quickly in the web and desktop app.** They load their newest
+  100 messages, and older ones when you scroll up. Before, up to 10,000 messages
+  were loaded at once and again at every refresh, and a longer chat did not show
+  its newest messages.
+
+- **An unsent message survives a reload** in the web and desktop app, per chat, on
+  this device. Signing out removes it. Attached files are not kept.
+
+- Each answer in the web chat has a **Copy** button for all of it, as Markdown.
 
 ### Rust port
 
