@@ -465,6 +465,9 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- Files uploaded on the Documents page go to the selected workspace. They went to
+  the default one, and preview and download looked there too.
+
 - On a phone, a permission or approval request shows what it asks above its
   buttons; the buttons covered the text.
 
