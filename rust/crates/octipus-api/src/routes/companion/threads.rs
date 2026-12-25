@@ -40,12 +40,14 @@ pub(crate) const HOME: &str = "coalesce(s.workspace_id,
 /// Chats and goals that may be in `needs you` or `working`: everything except
 /// what [`place`] can only call done, paused, ready for review or idle. It may
 /// let through more, never less; `$4` are the sessions with live work or an
-/// open request. A new reason in [`place`] belongs here too.
+/// open request. A new reason in [`place`] belongs here too. `IN`, not
+/// `EXISTS`: Postgres reads both lists once either way, but takes `EXISTS` for
+/// a read per chat, and then spends a second on compiling the query (JIT).
 const MAY_COUNT_CHAT: &str = "(s.id::text = ANY($4) OR s.status = 'failed'
     OR s.metadata #> '{workPlan,current,steps}' @> '[{\"status\":\"blocked\"}]'
-    OR EXISTS (SELECT 1 FROM pipelines p WHERE p.session_id = s.id AND p.user_id = $1::uuid
+    OR s.id IN (SELECT p.session_id FROM pipelines p WHERE p.user_id = $1::uuid
       AND p.status IN ('awaiting_approval', 'failed', 'running', 'planning'))
-    OR EXISTS (SELECT 1 FROM agents a WHERE a.session_id = s.id AND a.user_id = $1
+    OR s.id IN (SELECT a.session_id FROM agents a WHERE a.user_id = $1
       AND a.status IN ('failed', 'running')))";
 const MAY_COUNT_GOAL: &str = "state NOT IN ('completed', 'cancelled')";
 
