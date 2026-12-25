@@ -776,11 +776,11 @@ async fn threads_stay_with_their_user_and_workspace() {
     let (_, bobs) = send(&app, "GET", THREADS, "bob", BOBS, None).await;
     assert_eq!(ids(&bobs), [id(5), id(6)]);
 
-    // Bob names Alice's workspace and gets his own default one. Alice asks in
-    // a shared space.
+    // Bob names Alice's workspace: not there for him. Alice asks in a shared
+    // space.
     let (status, body) = send(&app, "GET", THREADS, "bob", PROJECT, None).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(ids(&body), [id(5), id(6)], "{body}");
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["code"], "workspace_denied", "{body}");
     // A space has no Companion: such a request means the default workspace.
     assert_eq!(ids(&threads(&app, SPACE).await), [id(3), id(4), id(8)]);
     let (status, _) = send(&app, "GET", THREADS, "nobody", PROJECT, None).await;

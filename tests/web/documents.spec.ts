@@ -21,4 +21,17 @@ test.describe('documents page', () => {
     await page.goto('/documents');
     await expect(page.locator('body')).toBeVisible();
   });
+
+  test('an upload goes to the selected workspace', async ({ authenticatedPage: page }) => {
+    const asked: string[] = [];
+    await page.route('**/api/documents/upload', (route) => {
+      asked.push(route.request().headers()['x-octipus-workspace']);
+      return json(route, 200, { uploaded: [] });
+    });
+    await page.goto('/documents');
+    await page.getByRole('button', { name: 'Upload', exact: true }).first().click();
+    await page.locator('input[type=file]').setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('a') });
+    await page.getByRole('button', { name: 'Upload (1)' }).click();
+    await expect.poll(() => asked).toEqual(['ws-1']);
+  });
 });

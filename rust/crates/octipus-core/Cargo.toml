@@ -11,11 +11,13 @@ publish.workspace = true
 regex = "1"
 serde_json.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
 tempfile.workspace = true
 sha1.workspace = true
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

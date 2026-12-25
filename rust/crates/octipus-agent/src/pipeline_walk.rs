@@ -33,6 +33,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
+use tracing::Instrument as _;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -1440,6 +1441,22 @@ pub fn new_denial_summary(
 }
 
 /// The compiled template a walk runs over.
+/// A node visit's `pipeline.stage` span; Node's stage type defaults to
+/// `standard`.
+fn stage_span(run: &Run<'_>, key: &str, kind: NodeKind, spec: Option<&StageSpec>) -> tracing::Span {
+    octipus_core::telemetry::pipeline_stage(
+        &run.id,
+        key,
+        kind.as_str(),
+        spec.and_then(|sp| sp.stage.stage_type.as_deref())
+            .unwrap_or("standard"),
+    )
+}
+
+fn stage_failed(stage: &tracing::Span) {
+    octipus_core::telemetry::fail(stage, "StageError");
+}
+
 struct Run<'a> {
     id: String,
     cfg: &'a RunConfig,
@@ -2104,10 +2121,18 @@ impl<E: PipelineEffects> PipelineManager<E> {
             Ok(p) => p.map_or(0, |p| denial_records(&p.metadata).len()),
             Err(_) => 0,
         };
+        let span = octipus_core::telemetry::pipeline_run(&run.id, &run.cfg.session_id);
         let outcome = match self.settle_auth(run).await {
-            Ok(()) => Box::pin(self.walk(run, resume)).await,
+            Ok(()) => {
+                Box::pin(self.walk(run, resume))
+                    .instrument(span.clone())
+                    .await
+            }
             Err(e) => Err(e),
         };
+        if outcome.is_err() {
+            octipus_core::telemetry::fail(&span, "PipelineError");
+        }
         let result = self.settle(run, outcome).await;
         if let Err(err) = self.deliver_result(run).await {
             tracing::error!(%err, pipeline_id = run.id, "Could not deliver the pipeline result to its session");
@@ -2616,6 +2641,8 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 }
             }
 
+            // `pipeline.stage`: this visit (the serial walker and the lanes alike).
+            let stage = stage_span(run, &cur, gnode.kind, spec.as_ref());
             match gnode.kind {
                 NodeKind::Human => {
                     let feedback = s.pending_feedback.remove(&cur);
@@ -2628,7 +2655,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
                             feedback.as_ref(),
                             false,
                         )
-                        .await?
+                        .instrument(stage.clone())
+                        .await
+                        .inspect_err(|_| stage_failed(&stage))?
                     else {
                         return Ok(format!(
                             "Pipeline paused at \"{}\": no answer. Resume to ask again.",
@@ -2661,7 +2690,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
                             max_items,
                             auto,
                         )
-                        .await?;
+                        .instrument(stage.clone())
+                        .await
+                        .inspect_err(|_| stage_failed(&stage))?;
                     if let Some(stopped) = step.stopped {
                         return Ok(stopped);
                     }
@@ -2781,22 +2812,26 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     } else {
                         None
                     };
-                    match Box::pin(self.visit_step(
-                        run,
-                        &mut s,
-                        &gnode,
-                        &node,
-                        spec,
-                        current_item.as_ref(),
-                        &attempt_id,
-                        is_resumed_attempt,
-                        partial,
-                        &mut previous_raw,
-                        &mut nodes,
-                        None,
-                        &mut ev,
-                    ))
-                    .await?
+                    match Box::pin(
+                        self.visit_step(
+                            run,
+                            &mut s,
+                            &gnode,
+                            &node,
+                            spec,
+                            current_item.as_ref(),
+                            &attempt_id,
+                            is_resumed_attempt,
+                            partial,
+                            &mut previous_raw,
+                            &mut nodes,
+                            None,
+                            &mut ev,
+                        )
+                        .instrument(stage.clone()),
+                    )
+                    .await
+                    .inspect_err(|_| stage_failed(&stage))?
                     {
                         StepVisit::Stopped(r) | StepVisit::Blocked(r)
                             if self.item_waits(id, current_item.as_ref()).await? =>
@@ -6519,6 +6554,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     Approval::Go => {}
                 }
             }
+            let stage = stage_span(run, &cursor, gnode.kind, spec.as_ref());
             let outcome = match gnode.kind {
                 NodeKind::Human => {
                     let feedback = s.pending_feedback.remove(&cursor);
@@ -6531,7 +6567,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
                             feedback.as_ref(),
                             true,
                         )
-                        .await?
+                        .instrument(stage.clone())
+                        .await
+                        .inspect_err(|_| stage_failed(&stage))?
                     else {
                         let why = format!("waiting for an answer to \"{}\"", node.name);
                         return Ok(Some(LaneEnd::Blocked(why)));
@@ -6575,7 +6613,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
                                 // judges the merged tree.
                                 &mut Evidence::default(),
                             )
-                            .await?;
+                            .instrument(stage.clone())
+                            .await
+                            .inspect_err(|_| stage_failed(&stage))?;
                         if !matches!(v, StepVisit::AtCapacity) {
                             break v;
                         }

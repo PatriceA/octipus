@@ -4,6 +4,8 @@
 
 use std::sync::Mutex;
 
+use serde_json::{Value, json};
+
 /// `TurnMediaItem`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnMediaItem {
@@ -15,6 +17,36 @@ pub struct TurnMediaItem {
     /// `attach` | `voice`.
     pub deliver: &'static str,
     pub filename: Option<String>,
+}
+
+impl TurnMediaItem {
+    /// As the reply carries it (`TurnResult.media`).
+    #[must_use]
+    pub fn live_json(&self) -> Value {
+        self.json("kind")
+    }
+
+    /// As the answer row keeps it (`metadata.attachments`).
+    #[must_use]
+    pub fn stored_json(&self) -> Value {
+        let mut v = self.json("type");
+        // `assistant` entries are shown to the person, never sent to a model.
+        v["source"] = json!("assistant");
+        v
+    }
+
+    fn json(&self, kind_key: &str) -> Value {
+        let mut v = json!({
+            kind_key: self.kind,
+            "path": self.path,
+            "mimeType": self.mime_type,
+            "deliver": self.deliver,
+        });
+        if let Some(name) = &self.filename {
+            v["filename"] = json!(name);
+        }
+        v
+    }
 }
 
 const MAX_PER_TURN: usize = 12;

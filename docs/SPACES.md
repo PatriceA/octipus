@@ -177,12 +177,17 @@ for that request.
   agent or a pipeline, a follow-up message, resuming or approving a pipeline
   — runs personal, where a space's session is not found; a space principal
   is refused there outright.
-- **Not a member.** A header naming a space you are not a member of (or no
-  longer are) answers 404 on every `/api` and `/v1` route, except
-  `/api/auth/*`, `/api/health`, `/api/me/workspaces` and `GET /api/spaces`,
-  so a removed member's client can recover. The body is
-  `{"error": "Space not found", "code": "workspace_denied"}`; the code tells
-  a client its selected workspace went away, not a missing resource.
+- **Not a member, or gone.** A header naming a space you are not a member of
+  (or no longer are), or a workspace that does not exist or is not yours,
+  answers 404 on every `/api` and `/v1` route, except
+  `/api/auth/*`, `/api/health`, `/api/me/workspaces` and the reads that answer
+  about every workspace (`/api/spaces`, `/api/remote-spaces`, `/api/me/orgs`,
+  `/api/me/workspaces/overview`, `/api/me/needs-you`, `/api/me/sessions/*`),
+  so the client can recover. The body is
+  `{"error": "Workspace not found", "code": "workspace_denied"}`; the code tells
+  a client its selected workspace went away, not a missing resource. Nothing
+  falls back to the default workspace; leave the header out, or send
+  `default`, for that one.
 - **The access layer.** The backend uses the authenticated principal's workspace and space role. Space queries filter by workspace ID; writes stamp the space and the member as author
   (`user_id`, attribution only) and check the role: viewers read, commenters
   also comment on tasks, editors and owners write. Opening a chat, posting
@@ -817,8 +822,8 @@ the install's MCP servers). The web hides the matching pages
   The role is read again (`GET /api/spaces/<id>`) on every switch and when
   the window regains focus.
 - **Removed.** When the server answers `workspace_denied` for the selected
-  space, the web switches to the default workspace and says "You no longer
-  have access to <space>" — also at the next load, if the removal happened
+  space or workspace, the web switches to the default workspace and says "You no
+  longer have access to <name>" — also at the next load, if the removal happened
   while away.
 - Personal-only pages keep working with a space selected; the secrets page
   scopes to the default personal workspace, as the server does.

@@ -76,8 +76,8 @@ export interface GatewayClientOptions {
    * Phase 4 workspace propagation. When set, the connect URL gets
    * a `?workspace=<slug-or-uuid>` query parameter that the backend
    * gateway feeds into `resolveWorkspace`. The resolver maps the
-   * value to a workspace owned by the principal; cross-tenant /
-   * unknown values collapse to the user's default. Re-evaluated
+   * value to a workspace owned by the principal; another user's or an
+   * unknown one is refused. Re-evaluated
    * on every connect (including reconnects), so a runtime
    * workspace switch picks up after the next disconnect cycle.
    */

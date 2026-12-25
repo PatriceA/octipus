@@ -24,8 +24,9 @@ Only `runtime: wasm` manifest support (#626) arrived meanwhile.
   transcripts ([P3](#p3-video-platform-transcripts-optional)).
 - **The SEO/AEO audit is parked as a possible plugin**
   ([P5](#p5-seo--aeo-audit-parked)), decided 2026-12-23.
-- **OTLP tracing was lost in the port,** so the Langfuse recipe (E9) needs an
-  exporter first ([E14](#e14-restore-opentelemetry-export)).
+- **OTLP tracing was lost in the port and is restored**
+  ([E14](#e14-restore-opentelemetry-export)), so the Langfuse recipe (E9) can
+  go ahead.
 
 Host API references point to `rust/crates/octipus-api/src/routes/plugin_host.rs`
 and `routes/plugin_host/*.rs`; the contract is [PLUGIN-PACKAGES.md](../PLUGIN-PACKAGES.md).
@@ -549,10 +550,10 @@ Effort: medium.
 Seen in: Hermes `langfuse`, the most-mentioned plugin on the web.
 
 An OBSERVABILITY.md section that exports Octipus traces to Langfuse (endpoint
-and auth header), verified against a Langfuse container. It needs E14 first:
-the Rust backend has no OTLP export.
+and auth header), verified against a Langfuse container. E14 is done: the Rust
+backend exports OTLP again.
 
-Effort: low after E14.
+Effort: low.
 
 #### E10. Import coding-agent history
 
@@ -637,22 +638,28 @@ Effort: medium.
 
 #### E14. Restore OpenTelemetry export
 
-Node 0.8.0 exported OTLP traces: sessions, model calls, tool calls,
-subagents, approvals (`docs/OBSERVABILITY.md` at `v0.8.0`, "Tracing
-(OpenTelemetry)"). The Rust backend has no OTLP code. This is not among the
-port's accepted deviations.
+**Done (2026-12-25).** Node 0.8.0 exported OTLP traces
+(`docs/OBSERVABILITY.md` at `v0.8.0`, "Tracing (OpenTelemetry)"); the Rust
+port had lost them. Now:
 
-Change:
-1. Port the spans to `tracing` with an OTLP/HTTP exporter, under the same
-   settings.
-2. Restore the docs section.
-3. Register the gap as a known issue until it ships.
+1. The spans are `tracing` spans on their own target, built by typed
+   constructors in `octipus-core/src/telemetry.rs` against Node's closed
+   attribute list, and exported over OTLP/HTTP JSON by
+   `octipus-api/src/telemetry.rs` under the same `OTEL_*` and
+   `OCTIPUS_TRACE_*` settings. The log layers never see them.
+2. The docs section is back, written for the Rust code.
+3. Tests: the settings parser; one request through every span kind with
+   marked content (names, kinds, parents, attribute list, inbound and
+   outbound propagation, nothing marked in a span); and a real export to a
+   local collector, with a bounded shutdown when the collector never answers.
 
-Effort: medium.
+Not ported: `octipus.llm.request_type`, which the Rust model request does not
+carry.
 
 ## Order
 
-1. **P0** (the store on the Rust host) and **E14** (OTLP, a port regression).
+1. **P0** (the store on the Rust host) and **E14** (OTLP, a port regression;
+   done).
 2. **Plugins that need nothing new from core:** P7, P8, P6 v1, P4, P9.
 3. **E13** (video and podcast notes) and **E12** (`notify` delivers), then
    P3 (video platform transcripts).
