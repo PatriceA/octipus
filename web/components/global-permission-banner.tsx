@@ -202,8 +202,8 @@ function PermissionBanner({
   return (
     <div className="mx-4 mb-4 rounded-xs border border-warning/40 bg-surface-container glow-warn overflow-hidden font-mono">
       <OtherWorkspace request={permission} />
-      <div className="flex items-center justify-between px-4 py-3">
-        <div className="flex items-center gap-3 min-w-0 flex-1 mr-3">
+      <div className="flex flex-wrap items-center justify-end gap-y-2 px-4 py-3 sm:flex-nowrap sm:justify-between">
+        <div className="flex w-full items-center gap-3 min-w-0 sm:mr-3 sm:w-auto sm:flex-1">
           <div className="shrink-0 w-8 h-8 rounded-xs border border-warning/40 bg-warning-container/40 flex items-center justify-center text-warning">
             <span aria-hidden className="dot dot-warn dot-live" />
             <Shield className="sr-only w-4 h-4" />
@@ -292,8 +292,8 @@ function ApprovalBanner({
   return (
     <div className="mx-4 mb-4 rounded-xs border border-warning/40 bg-surface-container glow-warn overflow-hidden font-mono">
       <OtherWorkspace request={approval} />
-      <div className="flex items-center justify-between px-4 py-3">
-        <div className="flex items-center gap-3 min-w-0 flex-1 mr-3">
+      <div className="flex flex-wrap items-center justify-end gap-y-2 px-4 py-3 sm:flex-nowrap sm:justify-between">
+        <div className="flex w-full items-center gap-3 min-w-0 sm:mr-3 sm:w-auto sm:flex-1">
           <div className="shrink-0 w-8 h-8 rounded-xs border border-warning/40 bg-warning-container/40 flex items-center justify-center text-warning">
             <span aria-hidden className="dot dot-warn dot-live" />
             <Clock className="sr-only w-4 h-4" />

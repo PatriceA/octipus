@@ -446,6 +446,9 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- On a phone, a permission or approval request shows what it asks above its
+  buttons; the buttons covered the text.
+
 - **A message to Companion is no longer lost or done twice.** When a turn was
   refused or failed, the box was emptied and nothing was said. Now the text comes
   back with the reason, and sending it again after a lost connection does not run it
