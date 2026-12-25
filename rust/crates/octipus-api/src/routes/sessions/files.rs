@@ -482,6 +482,55 @@ fn with_etag(body: Value) -> Response {
     res
 }
 
+/// Check a Markdown file reference without reading the file or listing a directory.
+fn session_file_readable(fs: &WorkspaceFs, path: &str) -> bool {
+    use rustix::fs::Access;
+
+    let Ok(path) = resolve_in(fs, path) else {
+        return false;
+    };
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return false;
+    };
+    let access = if meta.is_dir() {
+        Access::READ_OK | Access::EXEC_OK
+    } else if meta.is_file() {
+        Access::READ_OK
+    } else {
+        return false;
+    };
+    rustix::fs::access(path.as_str(), access).is_ok()
+}
+
+/// `GET /api/sessions/{id}/files/access?path`.
+pub(crate) async fn check_file_access(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+    RawQuery(raw): RawQuery,
+) -> Result<Reply, Failure> {
+    let q = query_map(raw.as_deref());
+    done(
+        async {
+            user_of(&p)?;
+            let s = find_scoped(state.db()?, &p, &id)
+                .await?
+                .ok_or_else(not_found)?;
+            let Some(path) = q.get("path").filter(|p| !p.is_empty()) else {
+                return Err(reply(
+                    StatusCode::BAD_REQUEST,
+                    json!({ "error": "Missing required query param: path" }),
+                ));
+            };
+            let fs = products::file_access(&state, &p, &s).await?;
+            Ok(Reply::ok(
+                json!({ "readable": session_file_readable(&fs, path) }),
+            ))
+        }
+        .await,
+    )
+}
+
 /// `GET /api/sessions/{id}/files?path`.
 pub(crate) async fn read_file(
     State(state): State<Arc<AppState>>,

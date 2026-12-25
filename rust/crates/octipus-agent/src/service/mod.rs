@@ -59,6 +59,7 @@ use crate::steering::Steering;
 use crate::swarm::{LevelDefaults, NodeBudget};
 use crate::trajectories::trace::{RunInfo, TraceHost};
 use crate::trajectories::{self, RecorderOptions, TrajectoryRecorder};
+use crate::turn_media::TurnMediaItem;
 
 /// What a turn cleared while it ran answers.
 pub const CLEARED_RESPONSE: &str = "Conversation was cleared while this turn was running.";
@@ -329,8 +330,8 @@ pub struct MessageResult {
     /// The concurrent-agent cap refused the spawn and nothing was stored.
     pub not_started: bool,
     pub spoken: bool,
-    /// The turn's run id: its media (`takeTurnMedia`) are filed under it.
-    pub run_id: Option<String>,
+    /// The images and speech the turn made for the person.
+    pub media: Vec<TurnMediaItem>,
     /// An observation or briefing turn: never learned from.
     pub internal: bool,
 }
@@ -351,7 +352,7 @@ impl MessageResult {
             limit: None,
             not_started: false,
             spoken: false,
-            run_id: None,
+            media: Vec::new(),
             internal: false,
         }
     }
@@ -385,6 +386,10 @@ impl MessageResult {
         }
         if !meta.is_empty() {
             m.insert("metadata".into(), Value::Object(meta));
+        }
+        if !self.media.is_empty() {
+            let media: Vec<Value> = self.media.iter().map(TurnMediaItem::live_json).collect();
+            m.insert("media".into(), Value::Array(media));
         }
         if self.not_started {
             m.insert("notStarted".into(), json!(true));
@@ -1434,15 +1439,15 @@ impl<F: RootAgentFactory> AgentService<F> {
         if show_sources && opts.group_context.is_none() {
             answer = append_sources(&answer, &sources);
         }
+        let media = crate::turn_media::take_turn_media(extras.run_id.as_deref());
+        let mut answer_meta = hidden_meta(hidden);
+        if !media.is_empty() {
+            let stored: Vec<Value> = media.iter().map(TurnMediaItem::stored_json).collect();
+            answer_meta["attachments"] = Value::Array(stored);
+        }
         let stored = store
             .create_message(
-                row(
-                    sid,
-                    "assistant",
-                    &answer,
-                    Some(&ran.agent_id),
-                    hidden_meta(hidden),
-                ),
+                row(sid, "assistant", &answer, Some(&ran.agent_id), answer_meta),
                 Some(&generation),
             )
             .await
@@ -1554,7 +1559,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             limit: None,
             not_started: false,
             spoken: false,
-            run_id: extras.run_id.clone(),
+            media,
             internal: false,
         })
     }
