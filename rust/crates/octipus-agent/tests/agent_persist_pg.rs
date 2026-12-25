@@ -1564,11 +1564,13 @@ async fn permission_round_trip_matches_node() {
 
     // The hub carries the event bridge's shapes (event-bridge.ts).
     let hub_events: Vec<Value> = published.lock().unwrap().iter().map(|e| json!({"type": e.kind(), "source": e.event.source, "userId": e.event.user_id, "sessionId": e.event.session_id, "payload": e.event.payload})).collect();
+    assert_eq!(hub_events[0]["payload"]["workspaceId"], W);
     let hub_events = canon_permission(&Value::Array(hub_events), &mut ids);
     assert_eq!(
         hub_events[0],
         json!({"type": "permission.request", "source": "agent:agent-a", "userId": U1, "sessionId": S,
-        "payload": {"requestId": "<req:1>", "toolId": "shell", "action": "execute", "toolName": "run_command", "args": {"command": "ls"}}})
+        "payload": {"requestId": "<req:1>", "toolId": "shell", "action": "execute", "toolName": "run_command", "args": {"command": "ls"},
+            "workspaceId": hub_events[0]["payload"]["workspaceId"], "workspaceName": "A"}})
     );
     assert_eq!(
         hub_events[1],

@@ -506,6 +506,7 @@ mod tests {
             tool_name: "shell".into(),
             args,
             session_id: None,
+            workspace: None,
         }
     }
 

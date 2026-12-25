@@ -442,8 +442,12 @@ async fn forward_to_owner_chats(
     .fetch_all(db)
     .await
     .map_err(e)?;
+    let place = data["workspaceName"]
+        .as_str()
+        .map(|name| format!(" in the workspace “{name}”"))
+        .unwrap_or_default();
     let content = format!(
-        "{}\n\nThis came from a run in the background (nobody was watching it). {}",
+        "{}\n\nThis came from a run in the background{place} (nobody was watching it). {}",
         details(data),
         reply_how(data)
     );

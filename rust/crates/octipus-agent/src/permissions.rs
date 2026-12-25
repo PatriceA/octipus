@@ -23,6 +23,7 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use crate::hub::{Hub, NewEvent};
+use crate::session_workspace::{SessionWorkspace, name_workspaces, session_workspaces};
 use crate::swarm::CLI_QUESTION_TOOL;
 
 /// Why an answer was not recorded.
@@ -97,6 +98,8 @@ pub struct PermissionRequestEvent {
     pub tool_name: String,
     pub args: Value,
     pub session_id: Option<String>,
+    /// The session's workspace, when the user may open it.
+    pub workspace: Option<SessionWorkspace>,
 }
 
 /// `PermissionResolvedEvent`.
@@ -326,6 +329,18 @@ impl PermissionManager {
         if stopped() {
             return Err(ApprovalError::StoppedBefore);
         }
+        // Read before anyone can answer: `permission.request` must not follow
+        // its own `permission.resolved`.
+        let workspace = match req.session_id.as_deref() {
+            Some(session) => session_workspaces(&self.pool, &req.user_id, &[session])
+                .await
+                .unwrap_or_else(|err| {
+                    tracing::warn!(%err, "Workspace of a permission request unavailable");
+                    HashMap::new()
+                })
+                .remove(session),
+            None => None,
+        };
         let request_id = uuid::Uuid::new_v4().to_string();
         let tool_name = req.tool_name.clone().unwrap_or_else(|| req.action.clone());
         let context = json!({
@@ -381,6 +396,7 @@ impl PermissionManager {
             tool_name,
             args: req.args.clone(),
             session_id: req.session_id.clone(),
+            workspace,
         };
         let listeners = lock(&self.state).request_listeners.clone();
         for l in listeners {
@@ -767,7 +783,7 @@ impl PermissionManager {
     /// # Errors
     /// The query failed.
     pub async fn pending_view(&self, user_id: &str) -> Result<Value, sqlx::Error> {
-        let requests: Vec<Value> = self
+        let mut requests: Vec<Value> = self
             .pending_requests(user_id)
             .await?
             .into_iter()
@@ -784,6 +800,7 @@ impl PermissionManager {
                 })
             })
             .collect();
+        name_workspaces(&self.pool, user_id, &mut requests).await;
         Ok(json!({"requests": requests}))
     }
 
@@ -815,18 +832,22 @@ impl PermissionManager {
 /// `permission.request` as the gateway bridge publishes it.
 #[must_use]
 pub fn request_to_gateway(r: &PermissionRequestEvent) -> NewEvent {
+    let mut payload = json!({
+        "requestId": r.request_id,
+        "toolId": r.tool_id,
+        "action": r.action,
+        "toolName": r.tool_name,
+        "args": r.args,
+    });
+    if let Some(workspace) = &r.workspace {
+        workspace.name_in(&mut payload);
+    }
     NewEvent::new(
         "permission.request",
         format!("agent:{}", r.agent_id),
         Some(&r.user_id),
         r.session_id.as_deref(),
-        json!({
-            "requestId": r.request_id,
-            "toolId": r.tool_id,
-            "action": r.action,
-            "toolName": r.tool_name,
-            "args": r.args,
-        }),
+        payload,
     )
 }
 
