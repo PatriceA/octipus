@@ -1677,14 +1677,15 @@ async fn a_permission_prompt_names_its_workspace_only_in_the_users_own_chat() {
             .await
             .unwrap();
         let text = loop {
-            let mut sent = rig.sent.lock().unwrap();
-            if let Some(at) = sent
-                .iter()
-                .position(|(m, b)| m == "sendMessage" && b["chat_id"] == chat)
-            {
-                break sent.remove(at).1["text"].as_str().unwrap().to_owned();
+            let posted = {
+                let mut sent = rig.sent.lock().unwrap();
+                sent.iter()
+                    .position(|(m, b)| m == "sendMessage" && b["chat_id"] == chat)
+                    .map(|at| sent.remove(at).1)
+            };
+            if let Some(posted) = posted {
+                break posted["text"].as_str().unwrap().to_owned();
             }
-            drop(sent);
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         };
         assert!(pm.deny(&id, USER, None).await.unwrap());

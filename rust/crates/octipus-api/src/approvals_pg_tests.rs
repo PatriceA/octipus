@@ -325,14 +325,15 @@ async fn an_approval_does_not_wait_for_the_name_of_its_workspace() {
             lock.rollback().await.unwrap();
         }
         let push = loop {
-            let mut seen = seen.lock().unwrap();
-            if let Some(at) = seen
-                .iter()
-                .position(|(path, _)| path == "/messaging/messages/push")
-            {
-                break seen.remove(at).1;
+            let push = {
+                let mut seen = seen.lock().unwrap();
+                seen.iter()
+                    .position(|(path, _)| path == "/messaging/messages/push")
+                    .map(|at| seen.remove(at).1)
+            };
+            if let Some(push) = push {
+                break push;
             }
-            drop(seen);
             tokio::time::sleep(Duration::from_millis(10)).await;
         };
         cancel.cancel();
