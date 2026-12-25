@@ -953,7 +953,7 @@ async fn public_reply(
             if reply.trim().is_empty() {
                 return Ok(None);
             }
-            let media = super::media::turn_media(turn.run_id.as_deref()).await;
+            let media = super::media::turn_media(&turn.media).await;
             // A voice note gets a spoken reply here too.
             let voice_in = d.message.attachments.iter().any(super::media::is_audio);
             let media =

@@ -38,6 +38,7 @@ const WS_A: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
 const CHAT: &str = "cccccccc-0000-4000-8000-000000000001";
 const STUB: &str = "not available on this backend yet";
 const QUERY_PREFIX: &str = "search_query: ";
+const TINY_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 /// Decision calls the fake Ollama answered (one per question).
 static DECIDES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -217,10 +218,14 @@ impl Fake {
             .route(
                 "/images/generations",
                 axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                    // A prompt with "inline" gets the bytes, any other a URL.
+                    let data = if body["prompt"].as_str().is_some_and(|p| p.contains("inline")) {
+                        json!({"b64_json": TINY_PNG})
+                    } else {
+                        json!({"url": "https://denied.example/image.png"})
+                    };
                     irec.lock().unwrap().push(body);
-                    async {
-                        axum::Json(json!({"data": [{"url": "https://denied.example/image.png"}]}))
-                    }
+                    async move { axum::Json(json!({ "data": [data] })) }
                 }),
             );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -917,6 +922,66 @@ async fn rest_worker_runs_native_tools_and_query_embedding() {
         json!([format!("{QUERY_PREFIX}worker query")])
     );
     assert_eq!(embeds[0]["model"], "nomic-embed-text");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// An image a turn draws goes with the reply and stays on the answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_image_the_turn_draws_is_attached_to_the_answer() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![json!({"content": "", "tool_calls": [
+        call("im", "imagegen__generate_image", &json!({"prompt": "inline dot"})),
+    ]})])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    setting(
+        &pool,
+        "permissions.rules",
+        &json!({"allow": ["imagegen(*)"]}).to_string(),
+        "json",
+    )
+    .await;
+    exec(
+        &pool,
+        "INSERT INTO model_config (name, provider, model_id, is_enabled, topics, topic_roles)
+         VALUES ('image-model', 'litellm', 'test-image', true, ARRAY['image_generation'],
+                 '{\"image_generation\": \"primary\"}')",
+    )
+    .await;
+    let mut vars = env();
+    vars.insert("LITELLM_URL".into(), fake.root.clone());
+    let app = router(Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_dark_groups(vec!["chat".into(), "sessions".into()])
+            .with_native(Native::new(pool.clone(), vars)),
+    ));
+
+    let (status, body) = chat(&app, "draw a dot").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let media = &body["media"];
+    assert_eq!(media.as_array().map(Vec::len), Some(1), "{body}");
+    assert_eq!(media[0]["kind"], "image");
+    let path = media[0]["path"].as_str().unwrap();
+    assert!(std::path::Path::new(path).is_file(), "{path}");
+
+    let stored: String = sqlx::query_scalar(
+        "SELECT (metadata->'attachments')::text FROM messages WHERE role = 'assistant'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let stored: Value = serde_json::from_str(&stored).unwrap();
+    assert_eq!(stored[0]["type"], "image");
+    assert_eq!(stored[0]["source"], "assistant");
+    assert_eq!(stored[0]["path"], path);
+    // The web reads it through the session's files.
+    let url = format!("/api/sessions/{CHAT}/files?path={path}");
+    let (status, file) = request(&app, "GET", &url, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{file}");
     drop(fake);
     pool.close().await;
     drop(pg);
