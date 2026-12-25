@@ -303,6 +303,61 @@ async fn allow_project(pool: &PgPool, dir: &std::path::Path) {
 }
 
 #[tokio::test]
+async fn session_file_links_only_offer_readable_reports() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let project = tempfile::tempdir().unwrap();
+    let pilot = tempfile::tempdir().unwrap();
+    let share = project.path().join("eval.json");
+    let source = pilot.path().join("eval.json");
+    let neighbor = pilot.path().join("other.json");
+    let report = r#"{"suite":"qwen4-baseline","passed":12}"#;
+    std::fs::write(&source, report).unwrap();
+    std::fs::write(&neighbor, "private pilot result").unwrap();
+    std::fs::copy(&source, &share).unwrap();
+    sqlx::query("UPDATE sessions SET context = $1::jsonb WHERE id = $2::uuid")
+        .bind(json!({"devMode":true,"projectPath":project.path()}).to_string())
+        .bind(CHAT)
+        .execute(&pool)
+        .await
+        .unwrap();
+    allow_project(&pool, project.path()).await;
+
+    let app = app(&pool, &["sessions"]);
+    let uri = |path: &std::path::Path, suffix: &str| {
+        let q = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("path", path.to_str().unwrap())
+            .finish();
+        format!("/api/sessions/{CHAT}/files{suffix}?{q}")
+    };
+    for (path, readable) in [(&share, true), (&source, false), (&neighbor, false)] {
+        let (status, body) = call(&app, "GET", &uri(path, "/access"), Some("alice")).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body, json!({"readable":readable}));
+    }
+    let (status, body) = call(&app, "GET", &uri(&share, ""), Some("alice")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["content"], report);
+    #[cfg(unix)]
+    if !rustix::process::geteuid().is_root() {
+        use std::os::unix::fs::PermissionsExt as _;
+        // A file can be world-readable while an ancestor denies traversal.
+        let private = project.path().join("private-pilot");
+        std::fs::create_dir(&private).unwrap();
+        let hidden = private.join("eval.json");
+        std::fs::write(&hidden, report).unwrap();
+        std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let (status, body) = call(&app, "GET", &uri(&hidden, "/access"), Some("alice")).await;
+        std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body, json!({"readable":false}));
+    }
+    let (status, _) = call(&app, "GET", &uri(&share, "/access"), Some("bob")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 #[allow(clippy::too_many_lines)] // One private directory: write, conflict, limits, then deletion.
 async fn file_writes_enforce_versions_scope_and_byte_boundaries() {
     let (_pg, _url, pool) = common::start_pg().await;
