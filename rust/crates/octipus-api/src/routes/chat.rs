@@ -6,6 +6,7 @@
 //! pending; an answer to an already expired request gets its reason.
 
 use crate::approvals::{Decision, NOT_FOUND, Responder};
+use tracing::Instrument as _;
 
 use std::sync::Arc;
 
@@ -166,21 +167,25 @@ pub(crate) async fn chat(
     let parsed = Arc::new(parsed);
     // In a task of its own: a client that hangs up drops this handler, and
     // the turn, its answer and the key's record must not end with it.
-    let turn = tokio::spawn(async move {
-        super::sessions::idempotent::run(&db, &headers, &user.id, "chat", &fingerprint, || {
-            let (state, p, db, parsed) = (
-                Arc::clone(&state),
-                p.clone(),
-                db.clone(),
-                Arc::clone(&parsed),
-            );
-            // ponytail: the stored replay keeps the whole answer (Node cuts it at
-            // 16 000 chars, `compactChatReply`); add a `stored` hook to
-            // `idempotent::run` when replays of long answers matter.
-            async move { chat_turn(&state, &p, &db, &parsed).await }
-        })
-        .await
-    });
+    let turn = tokio::spawn(
+        async move {
+            super::sessions::idempotent::run(&db, &headers, &user.id, "chat", &fingerprint, || {
+                let (state, p, db, parsed) = (
+                    Arc::clone(&state),
+                    p.clone(),
+                    db.clone(),
+                    Arc::clone(&parsed),
+                );
+                // ponytail: the stored replay keeps the whole answer (Node cuts it at
+                // 16 000 chars, `compactChatReply`); add a `stored` hook to
+                // `idempotent::run` when replays of long answers matter.
+                async move { chat_turn(&state, &p, &db, &parsed).await }
+            })
+            .await
+        }
+        // Under the request's `POST /api/chat` span.
+        .in_current_span(),
+    );
     turn.await
         .map_err(|err| Failure::internal(format!("The chat turn broke off: {err}")))?
 }

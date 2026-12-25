@@ -79,6 +79,7 @@ mod swarm_host;
 pub use octipus_models::ssrf;
 pub mod task_queue;
 pub mod task_wakeups;
+pub mod telemetry;
 mod trace_store;
 #[doc(hidden)]
 pub mod turn_tools;
@@ -2906,8 +2907,16 @@ async fn fallback(
 /// Counts every response by route kind and status; handlers tag non-native
 /// responses with a [`RouteKind`] extension.
 async fn track(State(state): State<Arc<AppState>>, req: Request, next: Next) -> Response {
+    use tracing::Instrument as _;
     let started = Instant::now();
-    let res = next.run(req).await;
+    let span = server_span(&req);
+    let res = match &span {
+        Some(span) => next.run(req).instrument(span.clone()).await,
+        None => next.run(req).await,
+    };
+    if let Some(span) = &span {
+        octipus_core::telemetry::record_server_status(span, res.status().as_u16());
+    }
     let kind = res
         .extensions()
         .get::<RouteKind>()
@@ -2924,9 +2933,92 @@ async fn track(State(state): State<Arc<AppState>>, req: Request, next: Next) -> 
     res
 }
 
+/// The `<METHOD> <route>` span of an application request: not for health
+/// checks, metrics scrapes or the web app's files. The route is the matched
+/// template, written as Node wrote it (`/api/invites/:token`); an unmatched
+/// request records its redacted path. `None` while tracing is off.
+fn server_span(req: &Request) -> Option<tracing::Span> {
+    let path = req.uri().path();
+    if untraced(path) || !is_backend_path(path) {
+        return None;
+    }
+    let route = req
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map(|m| node_route(m.as_str()));
+    let span = octipus_core::telemetry::http_server(
+        req.method().as_str(),
+        route.as_deref(),
+        path,
+        req.uri().scheme_str().unwrap_or("http"),
+    );
+    if span.is_disabled() {
+        return None;
+    }
+    let traceparent = req
+        .headers()
+        .get("traceparent")
+        .and_then(|v| v.to_str().ok());
+    telemetry::inbound(&span, traceparent);
+    Some(span)
+}
+
+/// Health checks and metrics scrapes, under `/api` or not (Node's
+/// `UNTRACED_PATH`).
+fn untraced(path: &str) -> bool {
+    let rest = path.strip_prefix("/api").unwrap_or(path);
+    ["/health", "/metrics"].iter().any(|p| {
+        rest.strip_prefix(p)
+            .is_some_and(|tail| tail.is_empty() || tail.starts_with('/'))
+    })
+}
+
+/// An axum route template as Node wrote it: `{id}` → `:id`, `{*rest}` → `*`.
+fn node_route(template: &str) -> String {
+    template
+        .split('/')
+        .map(
+            |segment| match segment.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+                Some(name) if name.starts_with('*') => "*".to_owned(),
+                Some(name) => format!(":{name}"),
+                None => segment.to_owned(),
+            },
+        )
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn health_and_metrics_are_not_traced() {
+        for path in [
+            "/health",
+            "/api/health",
+            "/api/health/channels",
+            "/metrics",
+            "/api/metrics",
+        ] {
+            assert!(untraced(path), "{path}");
+        }
+        for path in [
+            "/api/healthy",
+            "/api/chat",
+            "/metricsx",
+            "/api/sessions/health",
+        ] {
+            assert!(!untraced(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn route_templates_are_written_as_node_wrote_them() {
+        assert_eq!(node_route("/api/invites/{token}"), "/api/invites/:token");
+        assert_eq!(node_route("/a/{slug}/{*rest}"), "/a/:slug/*");
+        assert_eq!(node_route("/api/health"), "/api/health");
+    }
 
     #[test]
     fn backend_prefixes_match_whole_segments() {

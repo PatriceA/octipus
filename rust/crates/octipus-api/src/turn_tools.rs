@@ -1366,7 +1366,14 @@ pub(crate) async fn executor_with_mode(
             }
         };
         let tools = Arc::clone(&tools);
+        // The resolved `group__handler`, on the `execute_tool` span this
+        // runs in (a different span has no such field and ignores it).
+        let tool_id = group.as_ref().map(|g| format!("{}__{handler}", g.id()));
         Some(Box::pin(async move {
+            if let Some(id) = &tool_id {
+                tracing::Span::current()
+                    .record("octipus.tool.id", octipus_core::telemetry::short(id));
+            }
             tools.call(group.as_ref(), &handler, args).await
         }))
     }))
