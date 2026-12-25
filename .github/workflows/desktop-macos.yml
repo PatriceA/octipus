@@ -1,0 +1,53 @@
+name: Desktop macOS
+
+# The macOS branches of the desktop app (the Dock reopen, among others) compile
+# nowhere else. GitHub often has no macOS runner free and cancels the job after
+# 15 minutes, which turned main red for changes that never touch the app. So it
+# runs when the app changes, or by hand, for example after a new Rust version.
+
+on:
+  pull_request:
+    paths:
+      - 'web/src-tauri/**'
+      - '.github/workflows/desktop-macos.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'web/src-tauri/**'
+      - '.github/workflows/desktop-macos.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Desktop (tauri compile · macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Placeholder frontend bundle
+        shell: bash
+        run: mkdir -p web/out && echo '<!doctype html>' > web/out/index.html
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: web/src-tauri
+
+      - name: Cargo check (Tauri app)
+        run: cargo check --manifest-path web/src-tauri/Cargo.toml
+
+      - name: Cargo test (Tauri app)
+        run: cargo test --manifest-path web/src-tauri/Cargo.toml
