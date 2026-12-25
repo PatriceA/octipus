@@ -1,9 +1,11 @@
 'use client';
 
 import { Check, Copy } from 'lucide-react';
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { api, ApiError } from '@/lib/api';
 import { AuthedImage } from '@/components/ui/authed-image';
 import { copyText } from '@/lib/clipboard';
 import { remarkWikilink } from '@/lib/remark-wikilink';
@@ -22,6 +24,47 @@ import { cn } from '@/lib/utils';
 // remark-gfm adds tables, task lists, strikethrough and autolinks; code
 // fences route through CodeBlock so the copy button stays consistent.
 // ---------------------------------------------------------------------------
+
+/** Local paths in an authenticated transcript are checked in that session's file scope. */
+export const MarkdownFileSession = createContext<string | undefined>(undefined);
+
+function LocalFileReference({ path, onOpen, children }: { path: string; onOpen: (path: string) => void; children: ReactNode }) {
+  const sessionId = useContext(MarkdownFileSession);
+  const anchor = useRef<HTMLSpanElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!sessionId || !anchor.current || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        setVisible(true);
+        observer.disconnect();
+      }
+    });
+    observer.observe(anchor.current);
+    return () => observer.disconnect();
+  }, [sessionId]);
+
+  const { data, isError } = useQuery({
+    queryKey: ['session-file-access', api.getWorkspaceId(), sessionId, path],
+    queryFn: () => api.get<{ readable: boolean }>(
+      `/sessions/${sessionId}/files/access?path=${encodeURIComponent(path)}`,
+      { retryRateLimit: false },
+    ),
+    enabled: !!sessionId && visible,
+    retry: (count, error) => count === 0 && error instanceof ApiError && error.status === 429,
+    retryDelay: (_, error) => error instanceof ApiError ? error.retryAfterMs : 0,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+  });
+
+  return <span ref={anchor}>
+    {!sessionId || data?.readable === true
+      ? <button type="button" onClick={() => onOpen(path)} className="text-primary underline hover:opacity-80" title={`Open ${path}`}>{children}</button>
+      : <span title={path}>{children}{(data?.readable === false || isError) && (
+        <span className="text-xs text-on-surface-variant">{isError ? ' (could not verify access)' : ' (unavailable in this session)'}</span>
+      )}</span>}
+  </span>;
+}
 
 export function CodeBlock({ language, code }: { language: string; code: string }) {
   const [copy, setCopy] = useState<'copied' | 'failed' | null>(null);
@@ -302,7 +345,7 @@ export function Markdown({
             }
             const filePath = localFileLink(href, here());
             if (untrusted && (filePath || !href || pointsHere(href, here()))) return <span>{children}</span>;
-            if (filePath && onOpenFile) return <button type="button" onClick={() => onOpenFile(filePath)} className="text-primary underline hover:opacity-80" title={`Open ${filePath}`}>{children}</button>;
+            if (filePath && onOpenFile) return <LocalFileReference path={filePath} onOpen={onOpenFile}>{children}</LocalFileReference>;
             return (
               <a
                 href={href ?? '#'}

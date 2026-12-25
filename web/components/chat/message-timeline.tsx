@@ -29,7 +29,7 @@ import { TurnMediaList } from '@/components/chat/turn-media';
 import { UserAttachments } from '@/components/chat/user-attachments';
 import { AssistantContent, StreamingContent } from '@/components/chat/inline-ui/content';
 import { type SelfChange, SelfChangeLine } from '@/components/chat/self-change-line';
-import { Markdown } from '@/components/ui/markdown-renderer';
+import { Markdown, MarkdownFileSession } from '@/components/ui/markdown-renderer';
 import { fmtUsd, type LimitRefusal, periodWord, resetLabel, scopeLabel } from '@/lib/spend-budgets';
 import { initials } from '@/lib/rooms';
 import type { TurnMedia } from '@/lib/turn-media';
@@ -1240,7 +1240,7 @@ export default function MessageTimeline({
         onPointerDown={() => { pendingTop.current = null; }}
         className="relative min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-4 py-4"
       >
-        {transcript}
+        <MarkdownFileSession.Provider value={sessionId}>{transcript}</MarkdownFileSession.Provider>
       </div>
 
       {/* Keep the button outside the scroll range so showing it leaves the latest message in place. */}

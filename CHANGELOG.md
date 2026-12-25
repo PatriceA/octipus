@@ -455,6 +455,8 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- Chat checks local file references in the current session before offering an open button. Inaccessible paths stay as text.
+
 - Markdown code blocks, file diffs, and chat tool output use readable colors in light and dark mode.
 - Onboarding uses a light canvas in light mode, with clearer setup choices and a visible primary action.
 
