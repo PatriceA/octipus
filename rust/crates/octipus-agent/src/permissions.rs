@@ -23,7 +23,7 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use crate::hub::{Hub, NewEvent};
-use crate::session_workspace::{SessionWorkspace, name_workspaces, session_workspaces};
+use crate::session_workspace::{SessionWorkspace, name_workspaces, request_workspaces};
 use crate::swarm::CLI_QUESTION_TOOL;
 
 /// Why an answer was not recorded.
@@ -332,12 +332,8 @@ impl PermissionManager {
         // Read before anyone can answer: `permission.request` must not follow
         // its own `permission.resolved`.
         let workspace = match req.session_id.as_deref() {
-            Some(session) => session_workspaces(&self.pool, &req.user_id, &[session])
+            Some(session) => request_workspaces(&self.pool, &req.user_id, &[session])
                 .await
-                .unwrap_or_else(|err| {
-                    tracing::warn!(%err, "Workspace of a permission request unavailable");
-                    HashMap::new()
-                })
                 .remove(session),
             None => None,
         };

@@ -4,6 +4,7 @@
 //! nobody is told the name of a workspace they cannot open.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -80,20 +81,35 @@ pub async fn session_workspaces(
         .collect())
 }
 
-/// Tell `user` the workspace of each of `items` that has a `sessionId`. A
-/// failed read leaves them without: the request itself still has to arrive.
+/// How long a request to the user waits for the name of its workspace. Long
+/// for this query, also on a busy server, and short for someone who has to
+/// answer.
+const NAME_WAIT: Duration = Duration::from_secs(5);
+
+/// [`session_workspaces`] for a request that has to reach the user with or
+/// without the name: a failed read, or one that takes too long, is logged and
+/// finds nothing.
+pub async fn request_workspaces(
+    pool: &PgPool,
+    user: &str,
+    sessions: &[&str],
+) -> HashMap<String, SessionWorkspace> {
+    match tokio::time::timeout(NAME_WAIT, session_workspaces(pool, user, sessions)).await {
+        Ok(Ok(found)) => return found,
+        Ok(Err(err)) => tracing::warn!(%err, "Workspace of a request to the user unavailable"),
+        Err(_) => tracing::warn!("Workspace of a request to the user not read in time"),
+    }
+    HashMap::new()
+}
+
+/// Tell `user` the workspace of each of `items` that has a `sessionId`. See
+/// [`request_workspaces`] for a read that fails.
 pub async fn name_workspaces(pool: &PgPool, user: &str, items: &mut [Value]) {
     let sessions: Vec<&str> = items
         .iter()
         .filter_map(|v| v["sessionId"].as_str())
         .collect();
-    let found = match session_workspaces(pool, user, &sessions).await {
-        Ok(found) => found,
-        Err(err) => {
-            tracing::warn!(%err, "Workspace names unavailable for pending requests");
-            return;
-        }
-    };
+    let found = request_workspaces(pool, user, &sessions).await;
     for item in items {
         if let Some(w) = item["sessionId"].as_str().and_then(|s| found.get(s)) {
             w.name_in(item);

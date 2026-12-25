@@ -283,6 +283,80 @@ async fn a_request_from_a_space_the_user_left_does_not_name_it() {
     drop(pg);
 }
 
+/// As `a_permission_request_does_not_wait_for_the_name_of_its_workspace` of
+/// octipus-agent: with `workspaces` locked, or unreadable, the approval goes
+/// out without the name.
+#[tokio::test]
+async fn an_approval_does_not_wait_for_the_name_of_its_workspace() {
+    let (pg, _url, db) = common::start_pg().await;
+    let (endpoint, seen, server) = fake_appwrite().await;
+    let state = setup(&db, &endpoint).await;
+    // The name that the push for one approval has. With a `lock`, that is held
+    // until the approval is there to be answered, however long it takes.
+    let ask = async |lock: Option<sqlx::Transaction<'_, sqlx::Postgres>>| {
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let asking = {
+            let (state, cancel) = (Arc::clone(&state), cancel.clone());
+            tokio::spawn(async move {
+                let ask = crate::approvals::Ask {
+                    user: OWNER,
+                    session: SESSION,
+                    agent: "root",
+                    summary: "Go on",
+                    question: "Go on?",
+                    options: None,
+                    kind: "gate",
+                };
+                state
+                    .approvals
+                    .ask(&state, ask, Duration::from_hours(1), cancel)
+                    .await
+            })
+        };
+        if let Some(lock) = lock {
+            while sqlx::query_scalar::<_, i64>("SELECT count(*) FROM agent_approvals")
+                .fetch_one(&db)
+                .await
+                .unwrap()
+                == 0
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            lock.rollback().await.unwrap();
+        }
+        let push = loop {
+            let mut seen = seen.lock().unwrap();
+            if let Some(at) = seen
+                .iter()
+                .position(|(path, _)| path == "/messaging/messages/push")
+            {
+                break seen.remove(at).1;
+            }
+            drop(seen);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        cancel.cancel();
+        let _ = asking.await.unwrap();
+        assert_eq!(push["data"]["sessionId"], SESSION);
+        push["data"]["workspaceName"].clone()
+    };
+    let mut lock = db.begin().await.unwrap();
+    sqlx::query("LOCK TABLE workspaces IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    assert_eq!(ask(Some(lock)).await, Value::Null);
+    assert_eq!(ask(None).await, "Default");
+    sqlx::query("ALTER TABLE workspaces RENAME COLUMN name TO gone")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(ask(None).await, Value::Null);
+    server.abort();
+    db.close().await;
+    drop(pg);
+}
+
 #[tokio::test]
 async fn an_agent_question_is_polled_then_answered_with_a_bare_1_issue52() {
     let (pg, _url, db) = common::start_pg().await;
