@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useLayoutEffect } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { useSessionValue } from '@/components/chat/use-session-value';
 import { api, ApiError } from '@/lib/api';
+import { useAnswerShownHere } from '@/lib/notified';
 
 export type CompanionMessage = { id: string; role: string; content: string };
 type ChatAnswer = { response: string; /** Only on a turn that did not succeed. */ outcome?: 'failed' | 'cancelled' };
@@ -48,6 +49,9 @@ export function useCompanionConversation({ workspaceId, sessionId, active, limit
   const [error, setError] = useSessionValue('companion-error', session, '');
   // Messages whose end is not known: sending one again takes the same key.
   const [unsettled, setUnsettled] = useSessionValue('companion-unsettled', session, NOTHING);
+  // The turn whose answer this conversation shows, while it is open and in front.
+  const [turnId, setTurnId] = useState<string | null>(null);
+  useAnswerShownHere(active ? turnId : null, { focused: true });
   const cache = useQueryClient();
   const conversation = useQuery({
     queryKey: ['companion-messages', workspaceId, sessionId, limit],
@@ -95,6 +99,7 @@ export function useCompanionConversation({ workspaceId, sessionId, active, limit
     const settle = () => setUnsettled(({ [message]: _done, ...rest }) => rest);
     setUnsettled(current => ({ ...current, [message]: mine }));
     setOutgoing(mine);
+    setTurnId(mine.key);
     setText('');
     setError('');
     const giveBack = (reason: string) => {
@@ -103,7 +108,7 @@ export function useCompanionConversation({ workspaceId, sessionId, active, limit
       setOutgoing({ ...mine, state: 'back', reason });
     };
     try {
-      const answer = await api.post<ChatAnswer>('/chat', { sessionId, message, outputMode: 'inline' }, { 'Idempotency-Key': mine.key });
+      const answer = await api.post<ChatAnswer>('/chat', { sessionId, message, outputMode: 'inline', turnId: mine.key }, { 'Idempotency-Key': mine.key });
       settle();
       const lists = await refresh();
       const kept = !answer.outcome || lists.some(list =>

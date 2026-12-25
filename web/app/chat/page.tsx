@@ -924,20 +924,11 @@ export default function ChatPage() {
   };
 
   /**
-   * The reply of a finished turn (`chat.response`), from any tab of this
-   * user. `event` is the gateway event: its id names the bubble, so a replay
-   * of the same event, or the persisted copy REST brings back, is not shown
-   * twice.
+   * Put a turn's answer in its session, once: the gateway event and, for a
+   * turn this tab sent over REST, the response bring the same one, in either
+   * order (`turnId`).
    */
-  const handleChatResponse = (data: { response?: string; sessionId?: string; agentId?: string; classification?: { type?: string }; metadata?: Record<string, any>; content?: unknown; media?: unknown }, event?: { id: string; timestamp: number }) => {
-    // Interactive answers in a reply that arrives now may start at once (D10).
-    if (typeof data.response === 'string') for (const id of inlineUiMarkerIds(data.response)) liveInlineUiRef.current.add(id);
-    if (concernsThisTab(data.sessionId)) {
-      setIsLoading(false);
-      setStatusMessage(null);
-    }
-    const streamSid = data.sessionId || activeSessionId;
-    setStreaming((prev) => (prev && prev.sessionId !== streamSid ? prev : null));
+  const addReply = (sid: string, data: { response?: string; agentId?: string; classification?: { type?: string }; metadata?: Record<string, any>; content?: unknown; media?: unknown }, turnId: string | undefined, event?: { id: string; timestamp: number }) => {
     const meta: MessageMetadata | undefined = data.metadata ? {
       model: data.metadata.model,
       tokens: data.metadata.tokens,
@@ -946,13 +937,12 @@ export default function ChatPage() {
       limit: data.metadata.limit,
     } : undefined;
 
-    const sid = data.sessionId || activeSessionId;
     // `/clear` returns the literal "[clear]" sentinel for webchat clients.
     // Wipe the visible message list and tracked agents/teams instead of
     // appending "[clear]" as an assistant message. The root agent side
     // has already recorded clearedAt on the session so future replies
     // ignore pre-clear history.
-    if (sid && typeof data.response === 'string' && data.response.trim() === '[clear]') {
+    if (typeof data.response === 'string' && data.response.trim() === '[clear]') {
       messageLoadsRef.current.set(sid, (messageLoadsRef.current.get(sid) ?? 0) + 1);
       appliedMessageLoadsRef.current.set(sid, messageLoadsRef.current.get(sid)!);
       updateSessionState(sid, () => ({
@@ -970,56 +960,76 @@ export default function ChatPage() {
       }));
       return;
     }
-    if (sid) {
-      updateSessionState(sid, (prev) => {
-        // Finalize any agents still marked as 'running'.
-        // If the response indicates the task was stopped/aborted, mark as 'stopped'.
-        const responseText = typeof data.content === 'string' ? data.content : '';
-        const wasStopped = responseText.includes('stopped') || responseText.includes('aborted');
-        const finalStatus = wasStopped ? 'stopped' : 'completed';
-        const now = Date.now();
-        const next = new Map(prev.trackedAgents);
-        Array.from(next.entries()).forEach(([id, agent]) => {
-          if (agent.status === 'running') {
-            const elapsed = now - agent.startTime;
-            next.set(id, {
-              ...agent,
-              status: finalStatus,
-              endTime: agent.endTime ?? now,
-              // Keep existing durationMs if already set by worker_completed
-              durationMs: agent.durationMs || elapsed,
-            });
-          }
-        });
-        const content = data.response ?? '';
-        const repliedAt = event?.timestamp ?? Date.now();
-        const askedAt = latestUserMessageTime(prev.messages);
-        // Already shown: the same event (a replay), or its persisted row from
-        // the reload a reconnect does — a stored reply to the latest question,
-        // with this text, from about this time.
-        const shown = prev.messages.some((m) => {
-          if (event && m.id === `gw-${event.id}`) return true;
-          if (m.role !== 'assistant' || m.content !== content || /^(\d+|gw-.+)$/.test(m.id)) return false;
-          const at = new Date(m.timestamp).getTime();
-          return at >= askedAt && Math.abs(at - repliedAt) < 60_000;
-        });
-        return {
-          ...prev,
-          trackedAgents: next,
-          messages: shown ? prev.messages : [...prev.messages, {
-            id: event ? `gw-${event.id}` : Date.now().toString(),
-            role: 'assistant',
-            content,
-            // Never before the message that asked (server and client clocks differ).
-            timestamp: new Date(Math.max(repliedAt, askedAt + 1)),
-            agentId: data.agentId,
-            classification: data.classification?.type,
-            metadata: meta,
-            ...withMedia(mediaFromResult(data.media)),
-            arrivedLiveAt: now,
-          }],
-        };
+    updateSessionState(sid, (prev) => {
+      // Finalize any agents still marked as 'running'.
+      // If the response indicates the task was stopped/aborted, mark as 'stopped'.
+      const responseText = typeof data.content === 'string' ? data.content : '';
+      const wasStopped = responseText.includes('stopped') || responseText.includes('aborted');
+      const finalStatus = wasStopped ? 'stopped' : 'completed';
+      const now = Date.now();
+      const next = new Map(prev.trackedAgents);
+      Array.from(next.entries()).forEach(([id, agent]) => {
+        if (agent.status === 'running') {
+          const elapsed = now - agent.startTime;
+          next.set(id, {
+            ...agent,
+            status: finalStatus,
+            endTime: agent.endTime ?? now,
+            // Keep existing durationMs if already set by worker_completed
+            durationMs: agent.durationMs || elapsed,
+          });
+        }
       });
+      const content = data.response ?? '';
+      const repliedAt = event?.timestamp ?? Date.now();
+      const askedAt = latestUserMessageTime(prev.messages);
+      // Already shown: the same event (a replay), or its persisted row from
+      // the reload a reconnect does — a stored reply to the latest question,
+      // with this text, from about this time.
+      const shown = prev.messages.some((m) => {
+        if (event && m.id === `gw-${event.id}`) return true;
+        if (turnId && m.role === 'assistant' && m.turnId === turnId) return true;
+        if (m.role !== 'assistant' || m.content !== content || /^(\d+|gw-.+)$/.test(m.id)) return false;
+        const at = new Date(m.timestamp).getTime();
+        return at >= askedAt && Math.abs(at - repliedAt) < 60_000;
+      });
+      return {
+        ...prev,
+        trackedAgents: next,
+        messages: shown ? prev.messages : [...prev.messages, {
+          id: event ? `gw-${event.id}` : (Date.now() + 1).toString(),
+          role: 'assistant',
+          content,
+          // Never before the message that asked (server and client clocks differ).
+          timestamp: new Date(Math.max(repliedAt, askedAt + 1)),
+          agentId: data.agentId,
+          classification: data.classification?.type,
+          metadata: meta,
+          ...withMedia(mediaFromResult(data.media)),
+          arrivedLiveAt: now,
+          ...(turnId ? { turnId } : {}),
+        }],
+      };
+    });
+  };
+
+  /**
+   * The reply of a finished turn (`chat.response`), from any tab of this
+   * user. `event` is the gateway event: its id names the bubble, so a replay
+   * of the same event, or the persisted copy REST brings back, is not shown
+   * twice.
+   */
+  const handleChatResponse = (data: { response?: string; sessionId?: string; agentId?: string; classification?: { type?: string }; metadata?: Record<string, any>; content?: unknown; media?: unknown }, turnId?: string, event?: { id: string; timestamp: number }) => {
+    // Interactive answers in a reply that arrives now may start at once (D10).
+    if (typeof data.response === 'string') for (const id of inlineUiMarkerIds(data.response)) liveInlineUiRef.current.add(id);
+    if (concernsThisTab(data.sessionId)) {
+      setIsLoading(false);
+      setStatusMessage(null);
+    }
+    const streamSid = data.sessionId || activeSessionId;
+    setStreaming((prev) => (prev && prev.sessionId !== streamSid ? prev : null));
+    if (streamSid) {
+      addReply(streamSid, data, turnId, event);
 
       const replySessionId = data.sessionId;
       if (replySessionId) {
@@ -1144,7 +1154,7 @@ export default function ChatPage() {
     switch (event.type) {
       case 'chat.response': {
         const result = (payload.response ?? {}) as Record<string, any>;
-        handleChatResponse({ ...result, sessionId: eventSessionId ?? result.sessionId }, { id: event.id, timestamp: event.timestamp });
+        handleChatResponse({ ...result, sessionId: eventSessionId ?? result.sessionId }, typeof payload.turnId === 'string' ? payload.turnId : undefined, { id: event.id, timestamp: event.timestamp });
         refreshDistillNudge(eventSessionId ?? result.sessionId);
         void queryClient.invalidateQueries({ queryKey: selfChangesKey(sid) });
         if (payload.monitorWake === true && sid) void loadSessionMessages(sid, true);
@@ -1909,7 +1919,7 @@ export default function ChatPage() {
         classification?: { type: string };
         metadata?: MessageMetadata;
         media?: unknown;
-      }>('/chat', { message: userInput, sessionId: sid, fileRefs, outputMode: outputModeOverride });
+      }>('/chat', { message: userInput, sessionId: sid, fileRefs, outputMode: outputModeOverride, turnId });
       if (api.getWorkspaceId() !== origin.workspaceId) return;
       if (fileRefs) setAttachedFiles([]);
 
@@ -1919,20 +1929,8 @@ export default function ChatPage() {
         changeActivity(responseSid, () => responseActivity(result));
       }
       if (responseSid) {
-        updateSessionState(responseSid, (prev) => ({
-          ...prev,
-          messages: [...prev.messages, {
-            id: (Date.now() + 1).toString(),
-            role: 'assistant',
-            content: result.response,
-            timestamp: new Date(),
-            agentId: result.agentId,
-            classification: result.classification?.type,
-            metadata: result.metadata,
-            ...withMedia(mediaFromResult(result.media)),
-          }],
-        }));
-
+        // The gateway may be back since, and have brought it already.
+        addReply(responseSid, result, turnId);
       }
     } catch (error) {
       // The REST `/chat` request often races a reconnecting gateway. If it

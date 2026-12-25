@@ -24,7 +24,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use super::agents::host;
-use super::sessions::{body_object, find_scoped, has_chat_scope, is_shared_workspace};
+use super::sessions::{body_object, find_scoped, has_chat_scope, is_shared_workspace, may_act};
 use crate::AppState;
 use crate::gateway::handlers::commands::{ModelChoice, choose_model, no_text};
 use crate::pipeline::{Failure, Principal, Reply, Workspace};
@@ -73,6 +73,8 @@ struct ChatBody {
     file_refs: Vec<Value>,
     /// The model this turn's root agent runs on, instead of the session's.
     model: Option<String>,
+    /// The client's own id for this turn, echoed on the events that end it.
+    turn_id: Option<String>,
     want: Diagnostics,
 }
 
@@ -132,6 +134,13 @@ fn parse_body(b: &Map<String, Value>) -> Result<ChatBody, Failure> {
         }
         Some(_) => return Err(invalid()),
     };
+    let turn_id = string("turnId")?;
+    if turn_id
+        .as_ref()
+        .is_some_and(|t| !(1..=64).contains(&t.chars().count()))
+    {
+        return Err(invalid());
+    }
     Ok(ChatBody {
         message,
         session_id: string("sessionId")?,
@@ -141,6 +150,7 @@ fn parse_body(b: &Map<String, Value>) -> Result<ChatBody, Failure> {
         spoken: boolean("spoken")?,
         file_refs,
         model: string("model")?,
+        turn_id,
         want: Diagnostics {
             tools_used: boolean("toolsUsed")?,
             routed_roles: boolean("routedRoles")?,
@@ -216,14 +226,18 @@ async fn chat_turn(
     };
     // ponytail: devMode / projectPath are dropped (the non-admin rule); an
     // admin's dev session comes with the dev-mode tool group.
+    // An admin also finds another user's chat by id: the turn is refused
+    // there, and as on the socket nobody is told of it.
+    let mut own = true;
     let session_id = match body.session_id.as_ref().filter(|id| !id.is_empty()) {
         Some(id) => {
-            if find_scoped(db, p, id).await?.is_none() {
+            let Some(session) = find_scoped(db, p, id).await? else {
                 return Ok(Reply::status(
                     StatusCode::NOT_FOUND,
                     json!({ "error": "Session not found" }),
                 ));
-            }
+            };
+            own = may_act(Some(&session), &user.id);
             id.clone()
         }
         None => create_session(db, p, &user.id, body).await?,
@@ -250,6 +264,8 @@ async fn chat_turn(
             )
             .await?;
         if matches!(decided, Decision::Resolved(_)) {
+            // No turn ended: the one that asked goes on, and its own end is
+            // what the other clients wait for (`approval.resolved` told them).
             return Ok(Reply::ok(json!({
                 "response": format!("Answered: {answer}"),
                 "sessionId": session_id,
@@ -277,6 +293,11 @@ async fn chat_turn(
             },
         )
         .await;
+    if own {
+        service
+            .publish_turn_end(&user.id, &session_id, body.turn_id.as_deref(), &result)
+            .await;
+    }
     // ponytail: a one-shot caller's hang-up does not stop its run (`chat`).
     let _ = body.one_shot;
     match result {
@@ -602,7 +623,7 @@ mod tests {
 
     #[test]
     fn body_validation_rejects_null_and_wrong_optional_types() {
-        for field in ["sessionId", "channel", "projectPath", "model"] {
+        for field in ["sessionId", "channel", "projectPath", "model", "turnId"] {
             for value in [Value::Null, json!(false), json!(1), json!([]), json!({})] {
                 let mut body = json!({"message": "/help"});
                 body[field] = value;

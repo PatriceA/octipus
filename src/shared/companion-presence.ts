@@ -18,6 +18,8 @@ export interface PresenceMoment {
   kind: PresenceMomentKind;
   /** The gateway event that caused it: one notification per event, across tabs. */
   eventId: string;
+  /** The client's own id of the turn that ended, when it gave one. */
+  turnId?: string;
   sessionId?: string;
   /** One line about what happened, already trimmed for a notification body. */
   detail: string;
@@ -106,6 +108,7 @@ function withoutKey<T>(map: Record<string, T>, key: string): Record<string, T> {
 export function reducePresence(state: PresenceState, event: PresenceEvent, now: number): { state: PresenceState; moment: PresenceMoment | null } {
   const payload = record(event.payload);
   const sessionId = event.sessionId ?? (typeof payload.sessionId === 'string' ? payload.sessionId : undefined);
+  const turn = typeof payload.turnId === 'string' ? { turnId: payload.turnId } : {};
   const requestId = typeof payload.requestId === 'string' ? payload.requestId : '';
 
   if (WORKING_EVENTS.has(event.type)) {
@@ -119,13 +122,13 @@ export function reducePresence(state: PresenceState, event: PresenceEvent, now: 
       const text = firstString(response.response, response.content, response.text, payload.content);
       return {
         state: { ...state, working: sessionId ? withoutKey(state.working, sessionId) : state.working, last: { kind: 'done', at: now }, activeAt: now },
-        moment: { kind: 'done', eventId: event.id, sessionId, detail: presenceDetail(text) || 'Your answer is ready.' },
+        moment: { kind: 'done', eventId: event.id, sessionId, detail: presenceDetail(text) || 'Your answer is ready.', ...turn },
       };
     }
     case 'chat.error':
       return {
         state: { ...state, working: sessionId ? withoutKey(state.working, sessionId) : state.working, last: { kind: 'failed', at: now }, activeAt: now },
-        moment: { kind: 'failed', eventId: event.id, sessionId, detail: presenceDetail(firstString(payload.error)) || 'The turn stopped with an error.' },
+        moment: { kind: 'failed', eventId: event.id, sessionId, detail: presenceDetail(firstString(payload.error)) || 'The turn stopped with an error.', ...turn },
       };
     case 'permission.request':
     case 'agent.approval_required': {

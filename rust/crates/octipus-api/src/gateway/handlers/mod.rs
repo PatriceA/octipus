@@ -367,6 +367,11 @@ impl Dispatcher {
         &self.agents
     }
 
+    /// The turn queues of this process, which `/stop` empties.
+    pub(crate) fn turns(&self) -> &SessionTurns {
+        &self.turns
+    }
+
     /// The process's permission manager (`getPermissionManager()`).
     #[must_use]
     pub fn permissions(&self) -> &Arc<PermissionManager> {
@@ -934,8 +939,7 @@ fn pending_request(r: &octipus_agent::permissions::PendingRequest) -> Value {
 /// `wireMessageHandler`: install the dispatcher, the pending snapshot and
 /// the close hook on `gw`.
 pub(crate) fn install(state: &Arc<AppState>, gw: &Arc<Gateway>, db: PgPool) -> Arc<Dispatcher> {
-    // ponytail: the dark process runs no agents of its own; c9764a53 passes
-    // the AgentService's manager and turn queue here instead.
+    // The AgentService runs on this manager and these queues (`AgentHost`).
     let agents = AgentManager::new(MAX_AGENTS);
     let permissions = PermissionManager::new(db);
     bridge_permissions(&permissions, gw.hub(), Some(&agents));

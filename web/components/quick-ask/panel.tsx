@@ -8,9 +8,11 @@ import { CompanionAvatar } from '@/components/companion/companion-avatar';
 import { useCompanionChat } from '@/hooks/useCompanionChat';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
+import { useAnswerShownHere } from '@/lib/notified';
 import { usePermissions } from '@/lib/permission-context';
 import { type Waiting, waitingApproval, waitingPermission } from '@/lib/pending-requests';
 import { useWorkspace } from '@/lib/workspace-context';
+import { randomId } from '@/lib/random-id';
 import { focusQuickAsk, hideQuickAsk, onShortcut, openFromQuickAsk, quickAskHeld } from '@/lib/tauri-quick-ask';
 import type { TranscribeAnswer, VoiceStatus } from '@/lib/types/voice';
 import { audioFormatOf, blobToBase64, type ClipRecorder, microphoneError, startClipRecorder } from '@/lib/voice-audio';
@@ -145,6 +147,9 @@ function Ask({ session }: { session: string }) {
   /** Bumped when the shortcut shows the panel again, to restart its timer. */
   const [shown, setShown] = useState(0);
   const busy = useRef(false);
+  /** The turn whose answer the panel shows; the main window does not notify of it too. */
+  const [turnId, setTurnId] = useState<string | null>(null);
+  useAnswerShownHere(turnId, { focused: false });
   const release = useRef<() => void>(() => {});
   const pending = [...permissions.map(waitingPermission), ...approvals.map(waitingApproval)]
     .filter(request => !later.includes(request.id));
@@ -163,9 +168,11 @@ function Ask({ session }: { session: string }) {
     busy.current = true;
     setSlow(false);
     setPhase({ name: 'thinking' });
+    const turnId = randomId();
+    setTurnId(turnId);
     const timer = setTimeout(() => setSlow(true), STILL_WORKING_MS);
     try {
-      const answer = await api.post<{ response?: string }>('/chat', { sessionId: session, message, outputMode: 'inline' });
+      const answer = await api.post<{ response?: string }>('/chat', { sessionId: session, message, outputMode: 'inline', turnId });
       setPhase({ name: 'reply', text: plainText(answer.response ?? '') || 'Done.' });
     } catch (reason) {
       setPhase({ name: 'failed', text: reason instanceof Error ? reason.message : String(reason) });

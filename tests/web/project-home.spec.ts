@@ -106,7 +106,7 @@ test('a message goes to Companion and leaves the box at once', async ({ authenti
   await expect(sendButton(page)).toBeEnabled();
   await expect(box(page)).toHaveValue('A next thought');
   await expect(log(page).getByText('Look into slow search')).toHaveCount(1);
-  expect(sent).toEqual([{ sessionId: 'controller', message: 'Look into slow search', outputMode: 'inline' }]);
+  expect(sent).toEqual([{ sessionId: 'controller', message: 'Look into slow search', outputMode: 'inline', turnId: expect.any(String) }]);
 });
 
 test('a refused message comes back with the reason, in front of what was typed since', async ({ authenticatedPage: page }) => {

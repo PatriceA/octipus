@@ -651,6 +651,13 @@ impl<F: RootAgentFactory> AgentService<F> {
         }
     }
 
+    /// Queue the turns in `turns`, shared with what stops them.
+    #[must_use]
+    pub fn with_turns(mut self, turns: SessionTurns) -> Self {
+        self.turns = turns;
+        self
+    }
+
     /// Tell `finished` every turn's result once it is known, however the
     /// turn ended (the context-hook record is closed then).
     #[must_use]
@@ -1718,8 +1725,8 @@ impl<F: RootAgentFactory> AgentService<F> {
     }
 
     /// `handleChatSend` (and `handleChatSteer`, a text-only send): steer,
-    /// queue or restart, run the turn, publish `chat.response` and
-    /// `session.stats`. Frames for this connection only go to `reply`.
+    /// queue or restart, run the turn, tell its end
+    /// ([`Self::publish_turn_end`]). Frames for this connection only go to `reply`.
     #[allow(clippy::too_many_lines)] // one port of handleChatSend
     pub async fn chat_send(
         &self,
@@ -1854,20 +1861,43 @@ impl<F: RootAgentFactory> AgentService<F> {
             internal: InternalTurn::default(),
         };
         // Boxed: the turn's future (the whole agent loop) is large.
-        match Box::pin(self.handle_message(sid, &conn.user_id, &send.content, opts)).await {
-            Ok(result) => {
-                let payload = with_turn(json!({"response": result.to_json()}));
-                self.publish("chat.response", "rootAgent", &conn.user_id, sid, payload);
-                self.publish_session_stats(&conn.user_id, sid).await;
-            }
-            Err(cancelled) => {
-                tracing::info!(connection_id = %conn.connection_id, session_id = sid, "Queued chat message dropped by stop");
-                reply(with_turn(
-                    json!({"type": "error", "code": "CHAT_CANCELLED", "message": cancelled.reason, "sessionId": sid}),
-                ));
-                let payload = with_turn(json!({"error": cancelled.reason, "cancelled": true}));
-                self.publish("chat.error", "rootAgent", &conn.user_id, sid, payload);
-            }
+        let ended = Box::pin(self.handle_message(sid, &conn.user_id, &send.content, opts)).await;
+        if let Err(cancelled) = &ended {
+            tracing::info!(connection_id = %conn.connection_id, session_id = sid, "Queued chat message dropped by stop");
+            reply(with_turn(
+                json!({"type": "error", "code": "CHAT_CANCELLED", "message": cancelled.reason, "sessionId": sid}),
+            ));
+        }
+        self.publish_turn_end(&conn.user_id, sid, send.turn_id.as_deref(), &ended)
+            .await;
+    }
+
+    /// What every connection of the user is told when a turn ends, whichever
+    /// way it was sent (`chat.send`, `POST /api/chat`): `chat.response` and
+    /// `session.stats`, or `chat.error` for one dropped from the queue. A
+    /// turn whose rows stay out of the chat (`InternalTurn::hidden`) is never
+    /// told. The caller has checked that the session is the user's.
+    pub async fn publish_turn_end(
+        &self,
+        user_id: &str,
+        session_id: &str,
+        turn_id: Option<&str>,
+        ended: &Result<MessageResult, TurnCancelled>,
+    ) {
+        let (kind, mut payload) = match ended {
+            Ok(result) if result.internal => return,
+            Ok(result) => ("chat.response", json!({"response": result.to_json()})),
+            Err(cancelled) => (
+                "chat.error",
+                json!({"error": cancelled.reason, "cancelled": true}),
+            ),
+        };
+        if let Some(turn) = turn_id {
+            payload["turnId"] = json!(turn);
+        }
+        self.publish(kind, "rootAgent", user_id, session_id, payload);
+        if ended.is_ok() {
+            self.publish_session_stats(user_id, session_id).await;
         }
     }
 

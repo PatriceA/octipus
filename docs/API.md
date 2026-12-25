@@ -276,7 +276,7 @@ filesystem or shell isolation.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| POST | `/api/chat` | Send a chat message. When the turn's own agent needs an action set to ASK, the request waits for an answer (`/api/chat/approve`), also from a client that cannot show the question: such a client needs those actions at ALLOW or DENY first. Interactive answers are replaced unless the body declares `renders: ["inline_ui"]` — a view by its text, an HTML block by a plain line. `model`, `toolsUsed`, `routedRoles` and `usage` are described below |
+| POST | `/api/chat` | Send a chat message. When the turn's own agent needs an action set to ASK, the request waits for an answer (`/api/chat/approve`), also from a client that cannot show the question: such a client needs those actions at ALLOW or DENY first. Interactive answers are replaced unless the body declares `renders: ["inline_ui"]` — a view by its text, an HTML block by a plain line. Your other connections learn the end of the turn on the gateway, as for `chat.send`: `chat.response` and `session.stats`, or `chat.error` for a message `/stop` dropped before it ran. `turnId` (1 to 64 characters, your own id) is echoed on `chat.response` and `chat.error`: a client that sends here and also listens uses it to show the answer once. An `Idempotency-Key` replay publishes nothing again, and neither does a message that answers an open question. `model`, `toolsUsed`, `routedRoles` and `usage` are described below |
 | POST | `/api/chat/approve` | Respond to an approval request |
 
 `model` (a registry name or a model id) runs this turn's root agent on that
@@ -1289,7 +1289,9 @@ closed (codes 4001 and 4004) and must re-authenticate.
 | `chat.delivery` | `{ sessionId, mode, outcome, ahead?, reason? }`: what became of a `chat.send` / `chat.steer` — `steered`, `queued` (`ahead` turns first), `restarted` or `refused`. A queued message `/stop` drops ends with `error` `CHAT_CANCELLED` and a `chat.error` with `cancelled: true` |
 
 Events of note for clients (`event.type`): `chat.response`, `chat.delta`,
-`chat.error` (a failed turn, to every connection of the user),
+`chat.error` (a turn dropped before it ran, or your room message that failed,
+to every connection of the user; a chat turn that fails ends with
+`chat.response` and its `outcome`),
 `chat.message` (`injected` steer, `sideChannel` answer, or `proactive` in-app
 delivery to `webchat:<your id>`), `permission.request` / `permission.resolved`,
 `agent.approval_required` / `approval.resolved`, `document.*`,

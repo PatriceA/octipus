@@ -12059,6 +12059,12 @@
                   "toolsUsed": {
                     "type": "boolean"
                   },
+                  "turnId": {
+                    "description": "The client's own id for this turn, echoed as `turnId` on the gateway events that end it (`chat.response`, `chat.error`)",
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
                   "usage": {
                     "description": "Report the turn's token, model call and tool call counts, child agents included",
                     "type": "boolean"

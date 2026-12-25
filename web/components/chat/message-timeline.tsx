@@ -73,6 +73,8 @@ export interface ChatMessageData {
   inlineUiAction?: Pick<InlineUiViewAction, 'blockId' | 'name' | 'context'>;
   /** A reply received in this open tab, never reconstructed from history. */
   arrivedLiveAt?: number;
+  /** The turn it answers, in the tab that saw it end: the gateway and REST may both bring the answer. */
+  turnId?: string;
   activityOnly?: boolean;
   monitorWake?: boolean;
   /**

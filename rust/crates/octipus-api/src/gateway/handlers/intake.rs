@@ -335,7 +335,9 @@ pub(super) async fn start(db: &PgPool, session: &str, user: &str) -> String {
 }
 
 /// [`step_locked`] under the session's conversation lock, so two quick answers
-/// (or an answer and `/cancel`) never read the same state.
+/// (or an answer and `/cancel`) never read the same state. A running turn
+/// holds that lock: without an active `/intake`, and for `/stop` and the other
+/// session controls, nothing waits for it. They are how that turn is stopped.
 pub(super) async fn step(
     app: &Arc<AppState>,
     db: &PgPool,
@@ -343,11 +345,24 @@ pub(super) async fn step(
     user: &str,
     input: &str,
 ) -> Option<String> {
-    octipus_agent::session_compaction::with_session_conversation(
-        session,
-        step_locked(app, db, session, user, input),
+    let active: bool = sqlx::query_scalar(
+        "SELECT coalesce(context->>'activeCommand' = 'intake', false) FROM sessions
+          WHERE id = $1::uuid AND user_id = $2::uuid",
     )
+    .bind(session)
+    .bind(user)
+    .fetch_optional(db)
     .await
+    .ok()??;
+    if !active {
+        return None;
+    }
+    let step = step_locked(app, db, session, user, input);
+    let cancel = js_trim(input).eq_ignore_ascii_case("/cancel");
+    if octipus_agent::service::is_session_control_message(input) && !cancel {
+        return step.await;
+    }
+    octipus_agent::session_compaction::with_session_conversation(session, step).await
 }
 
 /// `handleCommand`'s branch for an active `/intake`: `None` when it is not

@@ -455,6 +455,20 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **A chat that is open elsewhere now follows turns sent over `POST /api/chat`.**
+  Its other tabs stayed on "Working" and did not show the answer until they were
+  reloaded. The route now publishes `chat.response` and `session.stats`, or
+  `chat.error`, as a turn sent over the gateway does, and takes an optional
+  `turnId` that comes back on these events. The answer is shown once, and there
+  is no notification for an answer that the quick-ask panel or an open Companion
+  conversation shows already. Other clients that send over REST and listen on the
+  gateway can compare `turnId` to do the same.
+
+- **Stopping a chat drops the messages that wait in it.** `/stop`, the Stop
+  button and `session.stop` stopped the running turn, but its waiting messages
+  still ran, because the gateway looked at a queue that no turn used. `/stop`
+  over `POST /api/chat` also waited until the turn it should stop had ended.
+
 - On a phone, a permission or approval request shows what it asks above its
   buttons; the buttons covered the text.
 

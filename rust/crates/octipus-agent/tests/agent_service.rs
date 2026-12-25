@@ -1740,6 +1740,32 @@ async fn an_internal_turn_whose_before_start_fails_never_starts() {
     assert!(rig.store.rows().is_empty());
 }
 
+/// Companion's private turns end untold, whoever hands them to the publisher;
+/// the user's own turn is told.
+#[tokio::test]
+async fn a_private_turn_is_not_told_when_it_ends() {
+    for hidden in [true, false] {
+        let model = Scripted {
+            replies: Arc::new(Mutex::new(VecDeque::from(["answer".to_owned()]))),
+            ..Scripted::default()
+        };
+        let rig = Rig::new(ScriptedFactory(model), 4);
+        let ended = rig
+            .service
+            .handle_message(SESSION, USER, "check in", internal(hidden, None))
+            .await;
+        rig.service
+            .publish_turn_end(USER, SESSION, Some("t"), &ended)
+            .await;
+        let told: Vec<_> = rig
+            .published()
+            .into_iter()
+            .filter(|e| e["type"] == "chat.response" || e["type"] == "session.stats")
+            .collect();
+        assert_eq!(told.len(), if hidden { 0 } else { 2 }, "{told:?}");
+    }
+}
+
 /// A briefing is private: a view of the user's work must not show it, but a
 /// message waiting behind it still counts as waiting.
 #[tokio::test]

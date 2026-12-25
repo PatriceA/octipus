@@ -2108,12 +2108,12 @@ pub fn router(state: Arc<AppState>) -> Router {
     if let Some(native) = state.native.as_ref().filter(|_| {
         (state.is_dark("chat") || state.is_dark("agents")) && state.agents.get().is_none()
     }) {
-        // One runtime per process: the dark gateway's hub and agents when present.
+        // One runtime per process: the dark gateway's hub, agents and turn queues when present.
         let shared = state
             .gateway
             .get()
             .zip(state.dispatcher.get())
-            .map(|(gw, d)| (Arc::clone(gw.hub()), d.agents().clone()));
+            .map(|(gw, d)| (Arc::clone(gw.hub()), d.agents().clone(), d.turns().clone()));
         let host = agent_host::AgentHost::new(&state, native.db.clone(), shared);
         // `chat.send`, `chat.steer` and `chat.interject` on the socket run
         // through the same service as `POST /api/chat`.
