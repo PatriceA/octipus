@@ -1526,11 +1526,9 @@ async fn permission_prompts_are_answered_by_typed_replies_issue68() {
         .await
         .unwrap();
     wait_for(42, "Command: ls -la").await;
-    assert!(
-        texts(42)
-            .iter()
-            .any(|t| t.starts_with("🔒 Permission required: the agent wants to use \"shell\"."))
-    );
+    assert!(texts(42).iter().any(|t| t.starts_with(
+        "🔒 Permission required in the workspace “Default”: the agent wants to use \"shell\"."
+    )));
     reply("yes").await;
     let (approved, _) = pm
         .wait_for_approval(&id, None, None, Some(std::time::Duration::from_secs(5)))
@@ -1619,6 +1617,103 @@ async fn permission_prompts_are_answered_by_typed_replies_issue68() {
             .await
             .unwrap();
     assert_eq!(status, "denied", "{resolution:?}");
+    super::permission_prompts::forget_all();
+    rig.serving.abort();
+    rig.bot.abort();
+    drop(pg);
+}
+
+/// The user's own chat says which workspace a permission request is from; a
+/// group chat, which others read, does not.
+#[tokio::test]
+async fn a_permission_prompt_names_its_workspace_only_in_the_users_own_chat() {
+    use octipus_agent::permissions::{ApprovalRequest, PermissionManager};
+
+    const PLACE: &str = "44444444-4444-4444-8444-444444444444";
+    let (pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO settings (key, value, value_type, category) VALUES ('modules.enabled', '[\"channels\"]', 'json', 'test');
+         INSERT INTO workspaces (id, user_id, slug, name, files_dir, kind) VALUES ('{PLACE}', '{USER}', 'garden', E'Gar\nden', 'g', 'personal');
+         INSERT INTO group_channels (id, channel_type, channel_id, label, owner_user_id) VALUES ('{PLACE}', 'telegram', '-100', 'Group', '{USER}');"
+    )))
+    .execute(&db)
+    .await
+    .unwrap();
+    let rig = rig(&db).await;
+    registry::register(Arc::clone(&rig.channel));
+    super::permission_prompts::forget_all();
+    let pm = rig.state.gateway_handler().map_or_else(
+        || {
+            let pm = PermissionManager::new(db.clone());
+            super::permission_prompts::listen(&rig.state, &pm);
+            pm
+        },
+        |d| Arc::clone(d.permissions()),
+    );
+    // The text posted in `chat` for one request, however long it takes.
+    let ask = async |chat: i64, group: bool, tool: &str, args: Value| {
+        let session = super::inbound::resolve_session(&db, USER, "telegram", &chat.to_string())
+            .await
+            .unwrap();
+        sqlx::query("UPDATE sessions SET workspace_id = $2::uuid, group_channel_id = CASE WHEN $3 THEN $2::uuid END WHERE id = $1::uuid")
+            .bind(&session)
+            .bind(PLACE)
+            .bind(group)
+            .execute(&db)
+            .await
+            .unwrap();
+        let id = pm
+            .request_approval(ApprovalRequest {
+                user_id: USER.into(),
+                agent_id: "agent".into(),
+                tool_id: tool.into(),
+                action: "execute".into(),
+                tool_name: Some("shell".into()),
+                args,
+                session_id: Some(session),
+                ..ApprovalRequest::default()
+            })
+            .await
+            .unwrap();
+        let text = loop {
+            let mut sent = rig.sent.lock().unwrap();
+            if let Some(at) = sent
+                .iter()
+                .position(|(m, b)| m == "sendMessage" && b["chat_id"] == chat)
+            {
+                break sent.remove(at).1["text"].as_str().unwrap().to_owned();
+            }
+            drop(sent);
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        };
+        assert!(pm.deny(&id, USER, None).await.unwrap());
+        text
+    };
+    let command = json!({ "command": "ls" });
+    let own = ask(42, false, "shell", command.clone()).await;
+    assert!(
+        own.starts_with("🔒 Permission required in the workspace “Gar den”: the agent wants to use \"shell\".\nCommand: ls"),
+        "{own}"
+    );
+    let question = json!({ "questions": [{ "question": "Which one?" }] });
+    let tool = octipus_agent::swarm::CLI_QUESTION_TOOL;
+    let own = ask(42, false, tool, question).await;
+    assert!(
+        own.starts_with(
+            "❓ The agent in the workspace “Gar den” has a question for you:\n• Which one?"
+        ),
+        "{own}"
+    );
+    let shared = ask(-100, true, "shell", command).await;
+    assert!(
+        shared.contains("I could not show you the details privately"),
+        "{shared}"
+    );
+    assert!(
+        !shared.contains("Gar") && !shared.contains("workspace"),
+        "{shared}"
+    );
     super::permission_prompts::forget_all();
     rig.serving.abort();
     rig.bot.abort();

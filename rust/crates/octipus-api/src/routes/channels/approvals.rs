@@ -423,6 +423,17 @@ pub(crate) async fn group_active(
     .await
 }
 
+/// Where a request comes from, for its text in the user's own chat; never for
+/// a group. On one line: in a space someone else chose the name, and it must
+/// not read as part of the request.
+pub(super) fn in_workspace(name: Option<&str>) -> String {
+    name.map(|name| {
+        let line = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        format!(" in the workspace “{line}”")
+    })
+    .unwrap_or_default()
+}
+
 /// `forwardToOwnerChats`: a background run's approval, to each of the
 /// owner's own chats, filed under the owner-chats bucket of its platform.
 async fn forward_to_owner_chats(
@@ -442,10 +453,7 @@ async fn forward_to_owner_chats(
     .fetch_all(db)
     .await
     .map_err(e)?;
-    let place = data["workspaceName"]
-        .as_str()
-        .map(|name| format!(" in the workspace “{name}”"))
-        .unwrap_or_default();
+    let place = in_workspace(data["workspaceName"].as_str());
     let content = format!(
         "{}\n\nThis came from a run in the background{place} (nobody was watching it). {}",
         details(data),
