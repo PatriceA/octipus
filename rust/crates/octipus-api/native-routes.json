@@ -847,6 +847,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/companion/threads",
+      "group": "companion"
+    },
+    {
+      "method": "POST",
+      "path": "/api/companion/threads/{id}/reviewed",
+      "group": "companion"
+    },
+    {
+      "method": "GET",
       "path": "/api/companion/settings",
       "group": "companion"
     },

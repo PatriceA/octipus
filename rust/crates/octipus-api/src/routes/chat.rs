@@ -163,19 +163,25 @@ pub(crate) async fn chat(
     let db = state.db()?.clone();
     let fingerprint = Value::Object(b);
     let parsed = Arc::new(parsed);
-    super::sessions::idempotent::run(&db, &headers, &user.id, "chat", &fingerprint, || {
-        let (state, p, db, parsed) = (
-            Arc::clone(&state),
-            p.clone(),
-            db.clone(),
-            Arc::clone(&parsed),
-        );
-        // ponytail: the stored replay keeps the whole answer (Node cuts it at
-        // 16 000 chars, `compactChatReply`); add a `stored` hook to
-        // `idempotent::run` when replays of long answers matter.
-        async move { chat_turn(&state, &p, &db, &parsed).await }
-    })
-    .await
+    // In a task of its own: a client that hangs up drops this handler, and
+    // the turn, its answer and the key's record must not end with it.
+    let turn = tokio::spawn(async move {
+        super::sessions::idempotent::run(&db, &headers, &user.id, "chat", &fingerprint, || {
+            let (state, p, db, parsed) = (
+                Arc::clone(&state),
+                p.clone(),
+                db.clone(),
+                Arc::clone(&parsed),
+            );
+            // ponytail: the stored replay keeps the whole answer (Node cuts it at
+            // 16 000 chars, `compactChatReply`); add a `stored` hook to
+            // `idempotent::run` when replays of long answers matter.
+            async move { chat_turn(&state, &p, &db, &parsed).await }
+        })
+        .await
+    });
+    turn.await
+        .map_err(|err| Failure::internal(format!("The chat turn broke off: {err}")))?
 }
 
 #[allow(clippy::too_many_lines)] // the route in its order
@@ -270,8 +276,7 @@ async fn chat_turn(
             },
         )
         .await;
-    // ponytail: a one-shot caller's hang-up does not stop its run (axum drops
-    // the handler future; the turn's own task finishes it).
+    // ponytail: a one-shot caller's hang-up does not stop its run (`chat`).
     let _ = body.one_shot;
     match result {
         Ok(r) => {
@@ -289,8 +294,10 @@ async fn chat_turn(
             if let Some(m) = out.as_object_mut() {
                 m.extend(facts);
                 m.remove("spoken");
-                m.remove("outcome");
-                m.remove("notStarted");
+                // Only what is not a plain success is told (`notStarted` too).
+                if r.outcome == Some(TurnOutcome::Success) {
+                    m.remove("outcome");
+                }
             }
             // ponytail: no inline-UI fallback text and no speech-source
             // stripping; both come with the inline-ui item.

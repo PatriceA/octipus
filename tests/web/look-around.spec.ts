@@ -63,3 +63,16 @@ test('Today has no section when there is nothing to suggest, and the switch says
   await region.getByRole('checkbox').click();
   await expect.poll(() => saved).toEqual([{ enabled: false }]);
 });
+
+test('a suggestion whose turn was refused says so', async ({ authenticatedPage: page }) => {
+  await stubGateway(page);
+  await serve(page, { tasks: [] });
+  await page.route('**/api/companion/settings', route => json(route, 200, { supervisorSessionId: 'sess-1', modelName: 'm', enabled: true }));
+  await page.route('**/api/companion/suggestions', route => json(route, 200, { enabled: true, lastRunAt: null, lastError: null, suggestions: [card] }));
+  await page.route('**/api/companion/suggestions/*', route => json(route, 200, { ask: card.ask }));
+  await page.route('**/api/chat', route => json(route, 200, { response: 'This session used up its token budget.', outcome: 'failed' }));
+  await page.goto('/today');
+  const list = page.getByTestId('today-suggestions');
+  await list.getByRole('button', { name: 'Ask this' }).click();
+  await expect(list.getByRole('status')).toContainText('“Draft the release notes for me” was not done: This session used up its token budget.');
+});

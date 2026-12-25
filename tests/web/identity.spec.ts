@@ -8,9 +8,10 @@ test('workspace keeps Companion distinct and routes into focused work', async ({
   await stubGateway(page);
   await page.route('**/api/companion/settings', route => json(route, 200, { enabled: true, supervisorSessionId: 'saved-companion', modelName: 'configured' }));
   await page.goto('/?view=project');
-  await expect(page.getByRole('heading', { name: 'Workspace', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Open Octipus companion' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^View all sessions/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Companion', exact: true })).toBeVisible();
+  // The conversation is on the page, so the floating control is not.
+  await expect(page.getByRole('button', { name: 'Open Octipus companion' })).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Message Companion' })).toBeVisible();
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.screenshot({ path: '/tmp/octipus-app-identity-desktop.png' });
   await page.setViewportSize({ width: 390, height: 844 });

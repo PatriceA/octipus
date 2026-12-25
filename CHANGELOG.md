@@ -227,6 +227,14 @@ labels reflect blast radius, not contract guarantees.
   file with `octi policy check`. See
   [Managed policy file](docs/POLICY.md).
 
+- **A workspace opens as a project.** A personal workspace other than your default
+  one now opens on its project home: the Companion conversation, and your goals
+  and chats grouped by what they need, such as Needs you, Working and Ready for
+  review. On a phone these are two tabs. Mark a goal reviewed once you have seen
+  its result. With Companion off, one card sets it up and the list still works.
+  It replaces the Project desk with its state filters and session inspector. See
+  [Project home](docs/WORKSPACE_DESK.md#project-home).
+
 - **Agent packages.** Share a persona, roles, skills, the connectors they need,
   repeating tasks and sample tasks as one file, under Skills → Packages. You
   review all of it before installing; schedules arrive switched off, connectors
@@ -431,6 +439,13 @@ labels reflect blast radius, not contract guarantees.
   will read the image. Before, the server refused images from the terminal app.
 
 ### Fixed
+
+- **A message to Companion is no longer lost or done twice.** When a turn was
+  refused or failed, the box was emptied and nothing was said. Now the text comes
+  back with the reason, and sending it again after a lost connection does not run it
+  twice. `POST /api/chat` tells a turn that did not succeed with `outcome` and
+  `notStarted`, and a turn goes on when its client is gone.
+- **A private Companion briefing no longer shows its session as working.**
 
 - **Switching a schedule back on no longer runs it at once.** A repeating
   schedule that was off past its time, also a proposed one accepted late, waits
