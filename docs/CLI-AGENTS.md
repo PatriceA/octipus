@@ -60,6 +60,50 @@ Verified against Grok Build 1.0.77: actual scoped-tool invocation, session
 resume, plan publication and usage reporting. Vendor flags can change;
 repeat the opt-in live test after upgrading the CLI.
 
+## GitHub Copilot
+
+Add a CLI model with the model id `cli/copilot`. Under **Model (Copilot)**,
+leave Copilot's default or enter the name of a model your plan offers. Octipus runs `copilot --acp`, the
+[Agent Client Protocol](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server)
+server of GitHub Copilot CLI, which GitHub calls a public preview. Tested with
+1.0.129 against a local model provider, not yet with a Copilot subscription.
+
+**Sign-in.** Run `copilot login` on the machine as the user Octipus runs as.
+`COPILOT_GITHUB_TOKEN` of the server is passed only for a model with
+`inheritApiKeys`. `GH_TOKEN` and `GITHUB_TOKEN` are never passed, so that
+Copilot does not sign in with a token meant for something else. Where Copilot
+finds no login of its own it can use the one of the GitHub CLI (`gh`).
+
+**With a seat from work**, your organisation's
+[Copilot CLI policy](https://docs.github.com/en/copilot/how-tos/copilot-cli/administer-copilot-cli-for-your-enterprise)
+decides whether the CLI runs at all, and every run uses up the seat's allowance.
+Your organisation can see that use. Whether it allows the CLI to be driven by
+another program is a question for its rules; Octipus does not check.
+
+**What a run gets.** Only the Octipus tools
+(`--available-tools=octipus`), no built-in MCP servers, and a `COPILOT_HOME` of
+its own that holds the Octipus instructions and who is signed in. Your Copilot
+plugins, MCP servers, hooks and instructions are not loaded. The CLI starts in
+an empty directory, because Copilot runs the `.github/hooks` of the directory it
+starts in, even over ACP in a folder nobody has trusted. Session history is
+kept under `~/.octipus/copilot/` so that conversations continue.
+
+**Differences from the other CLIs.**
+
+- A message to a running agent joins the turn (`_session/steering`); the model
+  reads it with its next request.
+- Copilot gives up on a tool call after 3 minutes. Octipus answers after 150
+  seconds that the tool is still running, and the model collects the result
+  with `wait_for_tool`, one model request per wait.
+- Token usage arrives when the turn ends, so a token budget is checked then, not
+  between model requests.
+- `--reasoning-effort` takes `none`, `minimal`, `low`, `medium`, `high`,
+  `xhigh` or `max`; which of them a model accepts is Copilot's to say.
+- The model form does not list Copilot's models; enter the name it uses.
+- Shared spaces and personal models are not supported.
+- It does not answer tool-less calls (titles, summaries): use it as an agent or
+  Companion model, not on a lane.
+
 ## Executable paths and pipeline recovery
 
 At startup, Octipus reads the user's login PATH and checks configured CLI
@@ -67,11 +111,11 @@ executables. Standard `~/.local/bin` and `~/.npm-global/bin` installations are
 included. Set `cliModels.path` in Settings to use an explicit PATH instead;
 restart after changing it. The executable settings are
 `cliModels.claudeCode.binaryPath`, `cliModels.codexCli.binaryPath`,
-`cliModels.antigravityCli.binaryPath`, `cliModels.grokBuild.binaryPath` and
-`cliModels.museCli.binaryPath`. Each accepts a command name or absolute path.
-Their first-boot environment equivalents are `OCTIPUS_CLI_PATH`,
+`cliModels.antigravityCli.binaryPath`, `cliModels.copilotCli.binaryPath`,
+`cliModels.grokBuild.binaryPath` and `cliModels.museCli.binaryPath`. Each
+accepts a command name or absolute path. Their first-boot environment equivalents are `OCTIPUS_CLI_PATH`,
 `OCTIPUS_CLAUDE_BINARY`, `OCTIPUS_CODEX_BINARY`, `OCTIPUS_ANTIGRAVITY_BINARY`,
-`OCTIPUS_GROK_BINARY` and `OCTIPUS_MUSE_BINARY`. Authenticated detailed health
+`OCTIPUS_COPILOT_BINARY`, `OCTIPUS_GROK_BINARY` and `OCTIPUS_MUSE_BINARY`. Authenticated detailed health
 reports executable paths or the PATH searched when resolution fails.
 
 `create_pipeline` returns a handle after saving the graph and initial checkpoint.
@@ -467,8 +511,8 @@ and applicable plan/delegation tools. Calls run through the native
 never accepts an identity or session override from tool arguments and does not
 use the standalone MCP server's bootstrap admin token.
 
-Claude Code (including the GLM/Kimi variants), Codex, Vibe, Muse Code, Grok Build and
-Antigravity receive a per-run scoped MCP connection. Antigravity uses a managed
+Claude Code (including the GLM/Kimi variants), Codex, Vibe, Muse Code, Grok Build,
+Antigravity and Copilot receive a per-run scoped MCP connection. Antigravity uses a managed
 custom agent with no native tools or native subagents. Bridge credentials are
 inherited privately through the environment and refreshed on each invocation,
 including resumed conversations.
@@ -479,7 +523,7 @@ therefore injected into its instructions by the context hooks
 ([CONTEXT-HOOKS.md](CONTEXT-HOOKS.md)), and the Recall page shows, per model,
 how often an agent used them or searched itself.
 
-For Antigravity and Grok Build, the vendor process runs in a private empty
+For Antigravity, Copilot and Grok Build, the vendor process runs in a private empty
 directory; project work goes through the scoped Octipus tools. For other
 adapters the working directory remains the session's project or user workspace, except
 for a coding child given its own git worktree (see
@@ -491,7 +535,7 @@ These controls scope **Octipus bridge calls**. They do not turn the vendor CLI
 into an OS-isolated tenant: vendor-native tools, host files, account credentials,
 hooks and local configuration remain subject to the vendor's runtime and
 sandbox. Use a trusted local execution account. Claude, Codex and Vibe isolate
-their configured MCP list for the run. Antigravity and Grok Build exclude host
+their configured MCP list for the run. Antigravity, Copilot and Grok Build exclude host
 hooks, plugins, native tools and native agent spawning through their managed
 configuration; they still run as the trusted Octipus OS account.
 Muse Code also runs with no native tools (see below).
@@ -662,7 +706,8 @@ proven itself.
 
 Antigravity can do the same over the
 [Agent Client Protocol](https://agentclientprotocol.com); see
-[Live messages for Antigravity](#live-messages-for-antigravity-acp).
+[Live messages for Antigravity](#live-messages-for-antigravity-acp). Copilot
+always takes them ([GitHub Copilot](#github-copilot)).
 
 Adapters without live input receive guidance through Octipus tool
 responses or follow-up invocations. A running command is allowed to finish;
@@ -703,6 +748,7 @@ Octipus's bridge are not members of Octipus's managed child tree.
 | Mistral Vibe | Scoped MCP | `plan` agent | Buffered | Vendor agent mode; no interactive relay |
 | Muse Code | Scoped MCP, its only tools | Octipus withholds write tools | Structured stream | None needed: no native tools; every call is an Octipus tool call |
 | Antigravity | Scoped MCP only | Octipus plan/tool policy | Structured stream | Octipus tool approvals; no native tools or agents |
+| Copilot | Scoped MCP, its only tools | Octipus plan/tool policy | Structured stream | Octipus tool approvals; no native tools or agents |
 
 All **Octipus tool** calls use Octipus permissions. Attended sessions can approve
 through their existing UI/TUI/channel; unattended ASK is blocked. Claude's own
@@ -828,13 +874,14 @@ with a second Claude account.
 
 ### What the providers say
 
-Read on 2026-12-23. None of these pages mentions family or household.
+Read on 2026-12-23, GitHub's on 2026-12-25. None of these pages mentions family or household.
 
 | Provider | Wording |
 |---|---|
 | Anthropic, [consumer terms](https://www.anthropic.com/legal/consumer-terms) | "You also may not make your Account available to anyone else." |
 | Anthropic, [Claude Code legal page](https://code.claude.com/docs/en/legal-and-compliance) | Developers may not "route requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users", nor "collect, store, or intermediate Claude.ai credentials or session tokens" |
 | OpenAI, [terms of use](https://openai.com/policies/terms-of-use/) | "You may not share your account credentials or make your account available to anyone else" |
+| GitHub, [terms of service](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service) | "Your login may only be used by one person" |
 | Google, [Antigravity FAQ](https://antigravity.google/docs/faq) | "sharing, pooling, or reselling individual entitlements across multiple users is not permitted". Running the unmodified `agy` from another tool is permitted |
 
 Whether Anthropic's rule on storing tokens covers a self-hosted install is
@@ -954,12 +1001,13 @@ adapters that support it), so the vendor continues the conversation it
 already holds instead of Octipus re-sending the whole conversation as a new
 prompt each time.
 
-Claude Code, Codex CLI, Grok Build, Muse Code and Antigravity support this. Claude and
+Claude Code, Codex CLI, Grok Build, Muse Code, Antigravity and Copilot support this. Claude and
 Grok IDs are minted by Octipus itself and passed on the first run
 (`--session-id`). Codex assigns its own ID, captured from `thread.started`.
 Antigravity's ID is captured from `init.conversation_id` and passed back using
 `--conversation`; a mismatched returned ID is treated as a failed resume,
-not silently accepted as continuity. Mistral Vibe is not reused because its
+not silently accepted as continuity. Copilot assigns its own ID too and
+continues it with `session/load`. Mistral Vibe is not reused because its
 resume support depends on a user-controlled logging setting.
 
 Muse Code uses a caller-minted UUIDv7 with `session/start` and `session/resume`.

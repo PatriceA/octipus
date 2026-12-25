@@ -215,6 +215,32 @@ test.describe('models page', () => {
     expect(providerRequests).toBe(0);
   });
 
+  test('a Copilot model takes a typed model name and has no permission mode', async ({ authenticatedPage: page }) => {
+    // The id names another vendor's model: it is still a Copilot form.
+    const model = { id: 'copilot-1', name: 'copilot-work', provider: 'cli', modelId: 'cli/copilot/claude-sonnet', isEnabled: true, isDefault: false,
+      supportsVision: false, supportsTools: false, supportsStreaming: false, contextWindow: 128_000, maxTokens: 16_384,
+      topics: [], priority: 80, costPerInputToken: 0, costPerOutputToken: 0, metadata: { cliAgent: {} } };
+    let saved: Record<string, unknown> | undefined;
+    await page.route('**/api/models', route => json(route, 200, { models: [model] }));
+    await page.route('**/api/models/cli/status', route => json(route, 200, { tools: [{ name: 'Copilot', available: true,
+      modelPatterns: ['cli/copilot', 'cli/github-copilot'], modelProvider: 'github', adapter: 'Copilot', models: [], quota: null }] }));
+    await page.route('**/api/models/copilot-work', route => {
+      if (route.request().method() !== 'PATCH') return route.fallback();
+      saved = route.request().postDataJSON() as Record<string, unknown>; return json(route, 200, model);
+    });
+    await page.goto('/models');
+    await page.getByTitle('Edit model').click();
+    const modal = page.locator('form').filter({ hasText: 'CLI Agent Settings' });
+    await expect(modal.getByText(/Copilot uses this session/)).toBeVisible();
+    await expect(modal.getByText('Permission Mode', { exact: true })).toHaveCount(0);
+    await modal.getByRole('combobox', { name: 'Model (Copilot)' }).selectOption('__custom__');
+    await modal.getByRole('textbox', { name: 'Custom Model (Copilot)' }).fill('gpt-6');
+    await modal.getByPlaceholder('Leave empty', { exact: true }).fill('--reasoning-effort high');
+    await modal.getByRole('button', { name: 'Save Changes' }).click();
+    await expect.poll(() => saved).toBeTruthy();
+    expect(saved).toMatchObject({ metadata: { cliAgent: { model: 'gpt-6', extraArgs: ['--reasoning-effort', 'high'] } } });
+  });
+
   test('a topics response with no topics array does not take down the page', async ({
     authenticatedPage: page,
   }) => {

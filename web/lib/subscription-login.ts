@@ -19,6 +19,7 @@ const LOGINS: Array<SubscriptionLogin & { modelIds: string[] }> = [
   { cli: 'Claude Code', provider: 'Anthropic', sharingRuledOut: true, modelIds: ['cli/claude', 'cli/claude-code'] },
   { cli: 'Codex CLI', provider: 'OpenAI', sharingRuledOut: true, modelIds: ['cli/codex', 'cli/codex-cli'] },
   { cli: 'Antigravity', provider: 'Google', sharingRuledOut: true, modelIds: ['cli/antigravity', 'cli/agy', 'cli/gemini', 'cli/gemini-cli'] },
+  { cli: 'Copilot', provider: 'GitHub', sharingRuledOut: true, modelIds: ['cli/copilot', 'cli/github-copilot'] },
   { cli: 'Mistral Vibe', provider: 'Mistral', sharingRuledOut: false, modelIds: ['cli/vibe', 'cli/mistral-vibe'] },
   { cli: 'Muse Code', provider: 'Meta', sharingRuledOut: false, modelIds: ['cli/muse'] },
   { cli: 'Grok Build', provider: 'xAI', sharingRuledOut: false, modelIds: ['cli/grok-build', 'cli/grok'] },

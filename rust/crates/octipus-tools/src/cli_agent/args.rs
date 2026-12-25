@@ -252,12 +252,19 @@ fn scoped_policy(adapter: &str) -> Option<ScopedPolicy> {
             )],
         ),
         "Antigravity" => (&["--disable-slash-commands"], &[("--effort", EFFORT)]),
+        "Copilot" => (
+            &[],
+            &[(
+                "--reasoning-effort",
+                &["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+            )],
+        ),
         _ => return None,
     })
 }
 
 /// The value of `--flag value` or `--flag=value`.
-fn extra_value(args: &[String], flag: &str) -> Option<String> {
+pub(crate) fn extra_value(args: &[String], flag: &str) -> Option<String> {
     let at = args.iter().rposition(|a| a.starts_with(flag))?;
     match args[at].split_once('=') {
         Some((_, value)) => Some(value.to_owned()),
@@ -640,6 +647,7 @@ pub fn build(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltCommand, 
         "Claude Code" => build_claude(env, req),
         "Codex CLI" => build_codex(env, req),
         "Antigravity" => build_antigravity(env, req),
+        "Copilot" => super::vendors::build_copilot(env, &req),
         "Grok Build" => super::vendors::build_grok(env, &req),
         "Mistral Vibe" => super::vendors::build_vibe(env, &req),
         "Muse Code" => super::vendors::build_muse(env, &req),

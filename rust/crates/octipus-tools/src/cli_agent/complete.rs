@@ -134,6 +134,13 @@ fn claude_files(tmp_dir: &Path) -> Result<(String, String), String> {
     ))
 }
 
+fn no_oneshot(tool: &CliTool) -> String {
+    format!(
+        "{} does not answer one-shot completions yet; bind another CLI or an API model to the lane.",
+        tool.name
+    )
+}
+
 fn no_toolless(tool: &CliTool) -> String {
     format!(
         "{} cannot answer one-shot completions: it has no mode without its own tools. Use it as an agent model (/model) instead of binding it to a lane.",
@@ -349,6 +356,7 @@ pub async fn complete(req: OneShot<'_>) -> Result<OneShotAnswer, String> {
             let args = ["-p", "--output", "json", "--trust", "--auto-approve"];
             (cwd, args.map(str::to_owned).to_vec(), "cli/vibe")
         }
+        "Copilot" => return Err(no_oneshot(tool)),
         _ => {
             return Err(format!(
                 "{} takes its prompt only as a command-line argument, so it cannot receive this prompt safely; bind another CLI or an API model to the lane.",

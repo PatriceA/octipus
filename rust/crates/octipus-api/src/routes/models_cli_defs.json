@@ -43,6 +43,27 @@
     "models": []
   },
   {
+    "name": "Copilot",
+    "modelProvider": "github",
+    "quotaProvider": "copilot",
+    "modelFlag": "--model",
+    "adapter": "Copilot",
+    "modelPatterns": [
+      "cli/copilot",
+      "cli/github-copilot"
+    ],
+    "billingInfo": {
+      "vendor": "GitHub",
+      "planNote": "GitHub Copilot seat or plan, via `copilot login`",
+      "billingMode": "subscription",
+      "pricingDocUrl": "https://github.com/features/copilot/plans",
+      "modelsDocUrl": "https://docs.github.com/en/copilot/reference/ai-models/supported-models",
+      "modelFlagDocUrl": "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference",
+      "warning": "Uses the Copilot login of this machine, and every run uses up your plan's allowance. With a seat from work, your organisation's policy decides whether you may use it this way, and it can see the usage. Managed runs use only Octipus tools."
+    },
+    "models": []
+  },
+  {
     "name": "Codex CLI",
     "modelProvider": "openai",
     "quotaProvider": "codex-cli",

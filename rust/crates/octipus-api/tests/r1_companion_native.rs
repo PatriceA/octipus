@@ -25,7 +25,7 @@ use tower::ServiceExt;
 
 const ALICE: &str = "11111111-1111-4111-8111-111111111111";
 const WS: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
-const CONFLICT: &str = "Choose an API or local text model with tools, or a CLI that runs with Octipus tools only (Antigravity, Muse Code or Grok Build), for the supervisor. Project sessions use your topic routing.";
+const CONFLICT: &str = "Choose an API or local text model with tools, or a CLI that runs with Octipus tools only (Antigravity, Copilot, Muse Code or Grok Build), for the supervisor. Project sessions use your topic routing.";
 
 async fn call(
     app: &Router,

@@ -106,13 +106,14 @@ pub(crate) struct Probes<'a> {
     http: reqwest::Client,
 }
 
-const SETTINGS: [&str; 8] = [
+const SETTINGS: [&str; 9] = [
     "litellm.proxyUrl",
     "ollama.url",
     "cliModels.path",
     "cliModels.claudeCode.binaryPath",
     "cliModels.codexCli.binaryPath",
     "cliModels.antigravityCli.binaryPath",
+    "cliModels.copilotCli.binaryPath",
     "cliModels.grokBuild.binaryPath",
     "cliModels.museCli.binaryPath",
 ];
@@ -522,6 +523,7 @@ impl<'a> Probes<'a> {
             ("claude", "cliModels.claudeCode.binaryPath", "claude"),
             ("codex", "cliModels.codexCli.binaryPath", "codex"),
             ("agy", "cliModels.antigravityCli.binaryPath", "agy"),
+            ("copilot", "cliModels.copilotCli.binaryPath", "copilot"),
             ("grok", "cliModels.grokBuild.binaryPath", "grok"),
             ("muse", "cliModels.museCli.binaryPath", "muse"),
         ]

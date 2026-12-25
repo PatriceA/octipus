@@ -699,7 +699,14 @@ impl CliAgentRun {
         // elsewhere the index is optional and never holds the spawn > 300 ms.
         let resumable = matches!(
             adapter,
-            Some("Claude Code" | "Codex CLI" | "Muse Code" | "Grok Build" | "Antigravity")
+            Some(
+                "Claude Code"
+                    | "Codex CLI"
+                    | "Muse Code"
+                    | "Grok Build"
+                    | "Antigravity"
+                    | "Copilot"
+            )
         );
         let value = if resumable {
             fetch.await

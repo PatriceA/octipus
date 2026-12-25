@@ -1445,6 +1445,7 @@ pub(crate) fn cli_efforts(adapter: &str) -> &'static [&'static str] {
     match adapter {
         "Codex CLI" => &["minimal", "low", "medium", "high", "xhigh"],
         "Claude Code" | "Antigravity" => &["low", "medium", "high", "xhigh", "max"],
+        "Copilot" => &["none", "minimal", "low", "medium", "high", "xhigh", "max"],
         "Muse Code" => &[
             "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
         ],
