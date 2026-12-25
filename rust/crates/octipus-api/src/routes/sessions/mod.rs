@@ -72,8 +72,11 @@ pub(crate) fn session_json(s: &str) -> String {
           'title', {s}.title, 'status', {s}.status, 'context', {s}.context,
           'nativeConversation', {s}.native_conversation, 'metadata', {s}.metadata,
           'messageCount', {s}.message_count, 'tokenCount', {s}.token_count, 'pinned', {s}.pinned,
+          'snoozedUntil', {}, 'settledAt', {},
           'flowLabel', {s}.flow_label, 'protectionLevel', {s}.protection_level,
           'createdAt', {}, 'updatedAt', {}, 'completedAt', {})::text",
+        iso(&format!("{s}.snoozed_until")),
+        iso(&format!("{s}.settled_at")),
         iso(&format!("{s}.created_at")),
         iso(&format!("{s}.updated_at")),
         iso(&format!("{s}.completed_at")),
@@ -669,7 +672,7 @@ async fn update_scoped(
             "status" => "::session_status",
             "context" | "metadata" => "::jsonb",
             "pinned" => "::boolean",
-            "completed_at" => "::timestamptz",
+            "completed_at" | "snoozed_until" | "settled_at" => "::timestamptz",
             _ => "",
         });
     }
@@ -709,6 +712,48 @@ pub(crate) fn sessions_removed(state: &AppState, ids: &[String]) {
     }
 }
 
+fn timestamp(at: chrono::DateTime<chrono::Utc>) -> String {
+    at.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+}
+
+/// The columns `snoozedUntil` (a time to come, or null) and `settled` set.
+/// Setting one aside clears the other.
+fn lifecycle_changes(
+    b: &Map<String, Value>,
+) -> Result<Vec<(&'static str, Option<String>)>, Failure> {
+    let invalid = || Failure::Validation("body".into());
+    let snooze = match b.get("snoozedUntil") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::String(at)) => {
+            let at = chrono::DateTime::parse_from_rfc3339(at).map_err(|_| invalid())?;
+            if at <= chrono::Utc::now() {
+                return Err(invalid());
+            }
+            Some(Some(timestamp(at.to_utc())))
+        }
+        Some(_) => return Err(invalid()),
+    };
+    let settle = match b.get("settled") {
+        None => None,
+        Some(Value::Bool(v)) => Some(v.then(|| timestamp(chrono::Utc::now()))),
+        Some(_) => return Err(invalid()),
+    };
+    Ok(match (snooze, settle) {
+        (None, None) => vec![],
+        (Some(Some(_)), Some(Some(_))) => return Err(invalid()),
+        (Some(until), None) if until.is_some() => {
+            vec![("snoozed_until", until), ("settled_at", None)]
+        }
+        (None, Some(at)) if at.is_some() => vec![("settled_at", at), ("snoozed_until", None)],
+        (snooze, settle) => snooze
+            .map(|v| ("snoozed_until", v))
+            .into_iter()
+            .chain(settle.map(|v| ("settled_at", v)))
+            .collect(),
+    })
+}
+
 /// `PATCH /api/sessions/{id}`.
 pub(crate) async fn update(
     State(state): State<Arc<AppState>>,
@@ -724,6 +769,7 @@ pub(crate) async fn update(
         Some(Value::Bool(v)) => Some(*v),
         Some(_) => return Err(Failure::Validation("body".into())),
     };
+    let lifecycle = lifecycle_changes(&b)?;
     done(
         async {
             user_of(&p)?;
@@ -772,6 +818,7 @@ pub(crate) async fn update(
             if let Some(v) = pinned {
                 set.push(("pinned", Some(v.to_string())));
             }
+            set.extend(lifecycle);
             let row = update_scoped(&state, &p, &id, &set)
                 .await?
                 .ok_or_else(not_found)?;
