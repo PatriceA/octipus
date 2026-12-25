@@ -1110,14 +1110,21 @@ async fn root_setup(
                 .await?
                 .ok_or_else(|| format!("Model '{name}' is not available to you"))?;
             if row.provider == "cli" {
-                return Err(if companion.maintenance {
-                    "Maintenance requires a scoped API or local worker".into()
-                } else {
-                    "The Companion supervisor requires an API or local text model; CLI models are available for project sessions.".into()
-                });
-            }
-            // `isCompanionControllerModel`.
-            if !crate::gateway::handlers::compaction::serves_tools(&row) {
+                // Maintenance runs with host access: an API or local worker.
+                // The supervisor and its briefings may run on a CLI whose
+                // every action goes through Octipus tools, so the bridge
+                // offers exactly the controller toolbox (plan F9).
+                if companion.maintenance {
+                    return Err("Maintenance requires a scoped API or local worker".into());
+                }
+                if !octipus_tools::cli_agent::worker::companion_capable(&row.model_id) {
+                    return Err(format!(
+                        "The Companion supervisor requires an API or local text model, or a CLI that runs with Octipus tools only ({}); other CLI models are available for project sessions.",
+                        octipus_tools::cli_agent::worker::companion_capable_names()
+                    ));
+                }
+            } else if !crate::gateway::handlers::compaction::serves_tools(&row) {
+                // `isCompanionControllerModel`.
                 return Err(
                     "The fixed supervisor model must be an eligible API/local text model".into(),
                 );

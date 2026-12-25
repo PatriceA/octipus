@@ -10,6 +10,7 @@ import { SpaceGithubToken } from '@/components/spaces/space-github';
 import { RoleBadge } from '@/components/workspace-picker';
 import { PageHeader } from '@/components/ui/page-header';
 import type { GuestScope } from '../../../../src/shared/spaces';
+import { copyText } from '@/lib/clipboard';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { useRooms } from '@/lib/rooms';
@@ -438,7 +439,7 @@ function InviteForm({ spaceId, onCreated, onError }: { spaceId: string; onCreate
   const copy = async () => {
     if (!link) return;
     try {
-      await navigator.clipboard.writeText(link);
+      await copyText(link);
       setCopied(true);
     } catch (err) {
       onError(new Error(`Could not copy the link: ${(err as Error).message}. Select it and copy it by hand.`));

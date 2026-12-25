@@ -4,11 +4,12 @@
  * a request with more to read is opened in the app instead.
  */
 import { CLI_QUESTION_TOOL } from '../../src/shared/cli-questions';
+import type { NeedsYouItem } from '../../src/shared/companion-threads';
 import type { ApprovalRequest, PermissionRequest } from './permission-context';
 
 export interface Waiting {
   id: string;
-  kind: 'permission' | 'approval' | 'decision';
+  kind: 'permission' | 'approval' | 'thread';
   /** What is asked, in one line. */
   title: string;
   detail: string[];
@@ -68,8 +69,12 @@ export function waitingApproval(request: ApprovalRequest): Waiting {
   };
 }
 
-/** A companion goal that stopped for the owner's decision: read and decided in the app. */
-export function waitingDecision(goal: { id: string; title: string }): Waiting {
-  const { title } = fit(`Decide: ${goal.title}`, '');
-  return { id: goal.id, kind: 'decision', title, detail: [], canApprove: false, canDeny: false, goalId: goal.id };
+/** A thread of the Needs you list with no request to answer here: read and answered in the app. */
+export function waitingThread(item: NeedsYouItem): Waiting {
+  const { title, detail } = fit(item.title, item.activity);
+  return {
+    id: item.id, kind: 'thread', title, detail, canApprove: false, canDeny: false,
+    sessionId: item.sessionId ?? undefined, workspaceId: item.workspaceId,
+    goalId: item.sessionId ? undefined : item.id,
+  };
 }

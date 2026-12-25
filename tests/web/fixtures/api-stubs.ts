@@ -539,6 +539,7 @@ export async function stubWorkspaces(page: Page): Promise<void> {
     }),
   );
   await page.route('**/api/me/orgs', (route) => json(route, 200, { orgs: [] }));
+  await page.route('**/api/me/needs-you', (route) => json(route, 200, { items: [], warnings: [] }));
   // Shared spaces the user is a member of (none by default); the picker lists them.
   await page.route('**/api/spaces', (route) => json(route, 200, { spaces: [] }));
 }

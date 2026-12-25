@@ -38,3 +38,10 @@ export const companionThreadsSchema = z.object({
   warnings: z.array(z.string()),
 });
 export type CompanionThreads = z.infer<typeof companionThreadsSchema>;
+
+/** `GET /api/me/needs-you`: the threads of every personal workspace that need you, newest first. */
+export const needsYouSchema = z.object({
+  items: z.array(threadSchema.extend({ workspaceId: z.string() })),
+  warnings: z.array(z.string()),
+});
+export type NeedsYouItem = z.infer<typeof needsYouSchema>['items'][number];

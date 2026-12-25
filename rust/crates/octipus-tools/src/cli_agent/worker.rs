@@ -259,6 +259,32 @@ pub fn cli_tool_for(model_id: &str) -> Option<&'static CliTool> {
     })
 }
 
+/// Can this CLI model be the Companion model? Only an adapter whose every
+/// action goes through the run's Octipus tools (`octipus_tools_only`): there
+/// Companion's restricted toolbox is the whole of what the CLI can do. The
+/// web picker keeps the same model ids in `src/shared/cli-capabilities.ts`
+/// (`OCTIPUS_TOOLS_ONLY_CLI_MODELS`).
+#[must_use]
+pub fn companion_capable(model_id: &str) -> bool {
+    cli_tool_for(model_id).is_some_and(|t| t.octipus_tools_only)
+}
+
+/// The adapters [`companion_capable`] admits, in table order: "Antigravity,
+/// Muse Code or Grok Build".
+#[must_use]
+pub fn companion_capable_names() -> String {
+    let names: Vec<&str> = CLI_TOOLS
+        .iter()
+        .filter(|t| t.octipus_tools_only)
+        .map(|t| t.name)
+        .collect();
+    match names.split_last() {
+        None => String::new(),
+        Some((last, [])) => (*last).to_owned(),
+        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+    }
+}
+
 impl CliTool {
     /// The CLI prints its whole result at exit (`bufferOutput`): it takes no
     /// message while it works.
@@ -3598,6 +3624,67 @@ mod tests {
         for text in ["3pm (America/New_York)", "13pm", "soon", "Feb 30 9am"] {
             assert_eq!(at(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn only_clis_with_octipus_tools_only_can_be_the_companion_model() {
+        for id in [
+            "cli/antigravity",
+            "cli/agy",
+            "cli/gemini-cli",
+            "cli/muse",
+            "cli/muse/large",
+            "cli/grok-build",
+            "cli/grok",
+        ] {
+            assert!(companion_capable(id), "{id}");
+        }
+        for id in [
+            "cli/claude",
+            "cli/claude-code",
+            "cli/codex",
+            "cli/vibe",
+            "cli/glm",
+            "cli/kimi",
+            "cli/musex",
+            "gpt-4o",
+        ] {
+            assert!(!companion_capable(id), "{id}");
+        }
+        assert_eq!(
+            companion_capable_names(),
+            "Antigravity, Muse Code or Grok Build"
+        );
+    }
+
+    /// The web picker's copy of the model ids must match the table.
+    #[test]
+    fn the_web_picker_lists_the_same_cli_model_ids() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../src/shared/cli-capabilities.ts"
+        );
+        let source = std::fs::read_to_string(path).unwrap();
+        let start = source
+            .find("OCTIPUS_TOOLS_ONLY_CLI_MODELS")
+            .expect("the constant exists");
+        // The array literal after `= [`, not the `string[]` of its type.
+        let list = &source[start..];
+        let list = &list[list.find("= [").unwrap() + 3..];
+        let list = &list[..list.find(']').unwrap()];
+        let mut web: Vec<&str> = list
+            .split(',')
+            .map(|s| s.trim().trim_matches('\''))
+            .filter(|s| !s.is_empty())
+            .collect();
+        let mut table: Vec<&str> = CLI_TOOLS
+            .iter()
+            .filter(|t| t.octipus_tools_only)
+            .flat_map(|t| t.patterns.iter().copied())
+            .collect();
+        web.sort_unstable();
+        table.sort_unstable();
+        assert_eq!(web, table);
     }
 
     #[test]

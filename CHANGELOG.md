@@ -643,6 +643,10 @@ labels reflect blast radius, not contract guarantees.
 
 - The Docker image can read the text of PDFs: it now has `pdftotext`. An install
   without it says so, instead of calling every PDF a scan.
+- **Copying works when Octipus is opened over plain http**, for example at a LAN
+  address. Copy on code blocks, the pairing code, API tokens, invite links and
+  other copy buttons did nothing there, without a word. A code block now says
+  "Could not copy" when the browser refuses.
 
 ### Rust port
 

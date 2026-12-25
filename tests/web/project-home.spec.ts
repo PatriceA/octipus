@@ -427,7 +427,8 @@ test('with Companion off one card sets it up and the threads still work', async 
     return json(route, 200, settings);
   });
   const model = (name: string, more = {}) => ({ name, modelId: name, provider: 'openai', supportsTools: true, isEnabled: true, ...more });
-  await page.route('**/api/models', route => json(route, 200, { models: [model('Steady'), model('Vendor tool', { provider: 'cli' }), model('Switched off', { isEnabled: false })] }));
+  // A CLI qualifies only when it runs with Octipus tools only (Muse Code), not one with its own tools.
+  await page.route('**/api/models', route => json(route, 200, { models: [model('Steady'), model('Vendor tool', { provider: 'cli' }), model('Muse', { provider: 'cli', modelId: 'cli/muse', supportsTools: false }), model('Switched off', { isEnabled: false })] }));
   await page.reload();
   const card = page.getByRole('form', { name: 'Let Companion coordinate' });
   await expect(card).toBeVisible();
@@ -435,7 +436,7 @@ test('with Companion off one card sets it up and the threads still work', async 
   await expect(page.getByRole('button', { name: 'Send to Companion' })).toHaveCount(0);
   await page.getByRole('textbox', { name: 'Idea for later' }).fill('Paint the fence');
   await expect(card.getByRole('button', { name: 'Coordinate' })).toBeDisabled();
-  await expect(card.getByRole('option')).toHaveText(['Choose an API or local model', 'Steady']);
+  await expect(card.getByRole('option')).toHaveText(['Choose a model', 'Steady', 'Muse · CLI, Octipus tools only']);
   await expect(card).toContainText('also checks in the background, within its limit of 750,000 tokens a day');
   await card.getByLabel('Companion model').selectOption('Steady');
   await card.getByRole('button', { name: 'Coordinate' }).click();

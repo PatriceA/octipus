@@ -33,6 +33,7 @@ const BOBS: &str = "aaaaaaaa-0000-4000-8000-00000000000b";
 const SPACE: &str = "aaaaaaaa-0000-4000-8000-0000000000ff";
 const THREADS: &str = "/api/companion/threads";
 const OVERVIEW: &str = "/api/me/workspaces/overview";
+const NEEDS_YOU: &str = "/api/me/needs-you";
 
 async fn send(
     app: &Router,
@@ -255,8 +256,12 @@ async fn overview(app: &Router, who: &str, from: &str) -> Vec<Value> {
     body["workspaces"].as_array().unwrap().clone()
 }
 
-/// The overview's counts are the sizes of the groups in each workspace.
+/// The overview's counts are the sizes of the groups in each workspace, and
+/// the one Needs you list is those groups together.
 async fn counts_match(app: &Router, who: &str) {
+    let (status, needs) = send(app, "GET", NEEDS_YOU, who, HOME, None).await;
+    assert_eq!(status, StatusCode::OK, "{needs}");
+    let mut seen = 0;
     for w in overview(app, who, HOME).await {
         if w["kind"] == "shared" {
             continue;
@@ -266,12 +271,33 @@ async fn counts_match(app: &Router, who: &str) {
         let all = body["threads"].as_array().unwrap();
         assert_eq!(body["total"], all.len(), "the limit cut the list short");
         let size = |key: &str| all.iter().filter(|t| t["group"] == key).count();
+        let ids = |list: &[Value]| {
+            let mut ids: Vec<String> = list.iter().map(|t| t["id"].to_string()).collect();
+            ids.sort();
+            ids
+        };
+        let mine: Vec<Value> = needs["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|t| t["workspaceId"] == w["id"])
+            .cloned()
+            .collect();
+        let waiting: Vec<Value> = all
+            .iter()
+            .filter(|t| t["group"] == "needs_you")
+            .cloned()
+            .collect();
+        assert_eq!(ids(&mine), ids(&waiting), "{w} {needs}");
+        seen += mine.len();
         assert_eq!(
             (&w["needsYou"], &w["working"]),
             (&json!(size("needs_you")), &json!(size("working"))),
             "{w} {body}"
         );
     }
+    // Nothing from a space or from another user's workspace.
+    assert_eq!(seen, needs["items"].as_array().unwrap().len(), "{needs}");
 }
 
 /// `(kind, group, queued, activity)` of thread `n`; `None` when not listed.
@@ -1046,6 +1072,8 @@ async fn the_overview_counts_every_workspace_and_only_ones_own() {
     let left = names(overview(&app, "alice", HOME).await);
     assert!(!left.contains(&"Team".to_owned()), "{left:?}");
     let (status, _) = send(&app, "GET", OVERVIEW, "nobody", HOME, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = send(&app, "GET", NEEDS_YOU, "nobody", HOME, None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 

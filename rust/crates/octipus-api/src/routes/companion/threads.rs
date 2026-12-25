@@ -681,21 +681,51 @@ pub(crate) async fn counts(
     user: &str,
     workspaces: &[String],
 ) -> Result<(HashMap<String, Counts>, Vec<String>), Reply> {
+    let (threads, warnings) = counted(state, user, workspaces).await?;
+    let mut counts: HashMap<String, Counts> = HashMap::new();
+    for t in threads {
+        match t.group {
+            Group::NeedsYou => counts.entry(t.workspace).or_default().needs_you += 1,
+            Group::Working => counts.entry(t.workspace).or_default().working += 1,
+            _ => {}
+        }
+    }
+    Ok((counts, warnings))
+}
+
+/// The threads of `workspaces` that need the owner, newest first, each with
+/// its `workspaceId`, and what could not be read.
+pub(crate) async fn needing_you(
+    state: &AppState,
+    user: &str,
+    workspaces: &[String],
+) -> Result<(Vec<Value>, Vec<String>), Reply> {
+    let (mut threads, warnings) = counted(state, user, workspaces).await?;
+    threads.retain(|t| t.group == Group::NeedsYou);
+    threads.sort_by_key(|t| std::cmp::Reverse(t.updated));
+    let items = threads
+        .into_iter()
+        .map(|mut t| {
+            t.view["workspaceId"] = json!(t.workspace);
+            t.view
+        })
+        .collect();
+    Ok((items, warnings))
+}
+
+/// Every thread of `workspaces` that may need the owner or be working.
+async fn counted(
+    state: &AppState,
+    user: &str,
+    workspaces: &[String],
+) -> Result<(Vec<Thread>, Vec<String>), Reply> {
     let read = async {
         let db = state.db().map_err(|_| internal("no database"))?;
         let mut seen = Observed::read(state, db, user).await;
         let mut tx = db.begin().await?;
         let (threads, _) = read(&mut tx, user, workspaces, &mut seen, Pick::Counted).await?;
         tx.commit().await?;
-        let mut counts: HashMap<String, Counts> = HashMap::new();
-        for t in threads {
-            match t.group {
-                Group::NeedsYou => counts.entry(t.workspace).or_default().needs_you += 1,
-                Group::Working => counts.entry(t.workspace).or_default().working += 1,
-                _ => {}
-            }
-        }
-        Ok((counts, seen.warnings))
+        Ok((threads, seen.warnings))
     };
     read.await.map_err(|Stop(reply)| reply)
 }

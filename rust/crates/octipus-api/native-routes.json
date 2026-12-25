@@ -831,6 +831,11 @@
       "group": "workspaces"
     },
     {
+      "method": "GET",
+      "path": "/api/me/needs-you",
+      "group": "workspaces"
+    },
+    {
       "method": "POST",
       "path": "/api/me/workspaces",
       "group": "workspaces"

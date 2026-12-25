@@ -1,10 +1,11 @@
 'use client';
 
 import { Check, Copy } from 'lucide-react';
-import { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { AuthedImage } from '@/components/ui/authed-image';
+import { copyText } from '@/lib/clipboard';
 import { remarkWikilink } from '@/lib/remark-wikilink';
 import { remarkTodoMarker } from '@/lib/remark-todo-marker';
 import { pointsHere, remoteImage } from '@/lib/remote-content';
@@ -23,13 +24,19 @@ import { cn } from '@/lib/utils';
 // ---------------------------------------------------------------------------
 
 export function CodeBlock({ language, code }: { language: string; code: string }) {
-  const [copied, setCopied] = useState(false);
+  const [copy, setCopy] = useState<'copied' | 'failed' | null>(null);
+
+  useEffect(() => {
+    if (!copy) return;
+    const timer = setTimeout(() => setCopy(null), 2000);
+    return () => clearTimeout(timer);
+  }, [copy]);
 
   const handleCopy = useCallback(() => {
-    navigator.clipboard.writeText(code).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    });
+    copyText(code).then(
+      () => setCopy('copied'),
+      (error: unknown) => { console.error('Copying the code failed', error); setCopy('failed'); },
+    );
   }, [code]);
 
   return (
@@ -37,12 +44,13 @@ export function CodeBlock({ language, code }: { language: string; code: string }
       <div className="flex items-center justify-between px-4 py-1.5 bg-surface-container-low text-xs text-on-surface-variant">
         <span>{language || 'text'}</span>
         <button
+          type="button"
           onClick={handleCopy}
           className="flex items-center gap-1 hover:text-on-surface transition-colors"
           aria-label="Copy code"
         >
-          {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-          {copied ? 'Copied' : 'Copy'}
+          {copy === 'copied' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+          <span role="status">{copy === 'copied' ? 'Copied' : copy === 'failed' ? 'Could not copy' : 'Copy'}</span>
         </button>
       </div>
       <pre className="p-4 overflow-x-auto text-sm leading-relaxed">

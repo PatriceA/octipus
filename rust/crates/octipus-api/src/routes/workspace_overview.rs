@@ -1,7 +1,7 @@
-//! `GET /api/me/workspaces/overview` and
-//! `GET /api/me/sessions/{id}/workspace`: what a workspace switcher needs
-//! about every workspace and shared space the user may open, whichever one
-//! the request itself acts in.
+//! `GET /api/me/workspaces/overview`, `GET /api/me/sessions/{id}/workspace`
+//! and `GET /api/me/needs-you`: what the workspace switcher and the Needs you
+//! list need about every workspace and shared space the user may open,
+//! whichever one the request itself acts in.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -135,6 +135,32 @@ pub(crate) async fn overview(
     Ok(Reply::ok(
         json!({ "workspaces": workspaces, "warnings": warnings }),
     ))
+}
+
+/// `GET /api/me/needs-you`: the threads of every personal workspace that need
+/// the owner, as each project home groups them. The one list behind Today, the
+/// bell and the tray.
+pub(crate) async fn needs_you(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+) -> Result<Reply, Failure> {
+    let user = match reader(&p, &["api:read"]) {
+        Ok(user) => user,
+        Err(reply) => return Ok(reply),
+    };
+    let personal: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT w.id::text FROM workspaces w
+         WHERE w.archived_at IS NULL AND w.kind = 'personal' AND {OPENABLE}"
+    )))
+    .bind(&user.id)
+    .fetch_all(state.db()?)
+    .await?;
+    Ok(
+        match threads::needing_you(&state, &user.id, &personal).await {
+            Ok((items, warnings)) => Reply::ok(json!({ "items": items, "warnings": warnings })),
+            Err(reply) => reply,
+        },
+    )
 }
 
 /// `GET /api/me/sessions/{id}/workspace`. Whatever the user cannot open is the
