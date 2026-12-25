@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Copy, Key, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { copyText } from '@/lib/clipboard';
 import { api } from '@/lib/api';
 import { Portal } from '@/components/ui/portal';
 
@@ -106,20 +107,10 @@ export function ApiTokensTab() {
   const handleCopy = async () => {
     if (!issued) return;
     try {
-      await navigator.clipboard.writeText(issued.token);
+      await copyText(issued.token);
       setCopied(true);
-    } catch {
-      // navigator.clipboard fails on http:// or older browsers; fall
-      // back to a manual select + copy via a hidden textarea.
-      const ta = document.createElement('textarea');
-      ta.value = issued.token;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.focus();
-      ta.select();
-      try { document.execCommand('copy'); setCopied(true); } catch { /* nothing else we can do */ }
-      document.body.removeChild(ta);
+    } catch (err) {
+      console.error('Copying the token failed', err);
     }
   };
 

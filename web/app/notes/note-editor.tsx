@@ -7,6 +7,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useS
 import { TODO_MARKER_TAIL } from '../../../src/shared/note-todos';
 import type { NoteTodos } from './use-note-todos';
 import type { Awareness } from 'y-protocols/awareness';
+import { copyText } from '@/lib/clipboard';
 import type { LiveNoteState } from '@/lib/live-note';
 import { Markdown } from '@/components/ui/markdown-renderer';
 import { api } from '@/lib/api';
@@ -488,7 +489,7 @@ export function NoteEditor(props: NoteEditorProps) {
             type="button"
             onClick={() => {
               const text = live.state.unmerged ?? '';
-              navigator.clipboard.writeText(text).then(
+              copyText(text).then(
                 () => live.session.dismissUnmerged(),
                 (err: unknown) => console.error('Copying the unmerged text failed', err),
               );
