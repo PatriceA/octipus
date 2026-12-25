@@ -3668,8 +3668,10 @@ mod tests {
         let start = source
             .find("OCTIPUS_TOOLS_ONLY_CLI_MODELS")
             .expect("the constant exists");
+        // The array literal after `= [`, not the `string[]` of its type.
         let list = &source[start..];
-        let list = &list[list.find('[').unwrap() + 1..list.find(']').unwrap()];
+        let list = &list[list.find("= [").unwrap() + 3..];
+        let list = &list[..list.find(']').unwrap()];
         let mut web: Vec<&str> = list
             .split(',')
             .map(|s| s.trim().trim_matches('\''))
