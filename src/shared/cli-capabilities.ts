@@ -1,7 +1,7 @@
 export interface CliModelOption { id: string; label: string; tier?: string }
 
 /** Vendor identity used by CLI model discovery and credential scoping. */
-export type CliModelProvider = 'anthropic' | 'google' | 'openai' | 'mistral' | 'zai' | 'moonshot' | 'grok' | 'meta';
+export type CliModelProvider = 'anthropic' | 'google' | 'openai' | 'mistral' | 'zai' | 'moonshot' | 'grok' | 'meta' | 'github';
 
 /**
  * Product-facing CLI adapter limits, shared by backend, web and TUI.
@@ -50,6 +50,7 @@ export const SCOPED_EXTRA_ARGS: Record<string, { flags: readonly string[]; value
   'Mistral Vibe': { flags: [], values: {} },
   'Muse Code': { flags: [], values: { '--reasoning-effort': ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] } },
   'Grok Build': { flags: [], values: {} },
+  Copilot: { flags: [], values: { '--reasoning-effort': ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] } },
   Antigravity: { flags: ['--disable-slash-commands'], values: { '--effort': ['low', 'medium', 'high', 'xhigh', 'max'] } },
 };
 
@@ -72,6 +73,7 @@ export const CLI_RESUME: Record<string, { style: 'caller-minted' | 'captured'; f
   'Muse Code': { style: 'caller-minted', flag: 'session/resume' },
   'Grok Build': { style: 'caller-minted', flag: '--resume' },
   Antigravity: { style: 'captured', flag: '--conversation' },
+  Copilot: { style: 'captured', flag: 'session/load' },
 };
 
 /**

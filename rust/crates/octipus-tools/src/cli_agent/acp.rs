@@ -8,9 +8,8 @@
 //! budgets, isolation check) reads one format for both transports.
 //!
 //! What differs between agents is declared in [`Flavor`], never guessed from
-//! a name. Antigravity is the first; its tool names and its token report
-//! (`_meta.antigravity`) are read here directly until a second agent needs
-//! its own.
+//! a name: Antigravity and Copilot. Antigravity's token report per model step
+//! (`_meta.antigravity`) is read here directly; Copilot reports per turn only.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -37,6 +36,9 @@ const AUTH_REQUIRED: i64 = -32000;
 pub enum MidTurn {
     /// A second `session/prompt` joins the running turn.
     Prompt,
+    /// Copilot's `_session/steering` adds to the running turn. A second
+    /// `session/prompt` would replace it.
+    Steering,
     /// Not at all: the message is the next turn. The protocol says nothing
     /// about a second prompt, so this holds until an agent documents one.
     None,
@@ -54,6 +56,13 @@ pub struct Flavor {
     /// Text the agent sends as an answer when the model call failed. The turn
     /// then still ends normally.
     pub failure_text: Option<&'static str>,
+    /// The method that continues an earlier session.
+    pub resume_method: &'static str,
+    /// Whether `inputTokens` already counts what came from the cache.
+    pub cached_in_input: bool,
+    /// What the agent puts before the name of a tool of the `octipus` server;
+    /// `None` when it says so itself.
+    pub tool_prefix: Option<&'static str>,
 }
 
 pub static ANTIGRAVITY: Flavor = Flavor {
@@ -62,6 +71,20 @@ pub static ANTIGRAVITY: Flavor = Flavor {
     mid_turn: MidTurn::Prompt,
     sign_in: "Run `agy acp --login` on this machine, as the user Octipus runs as",
     failure_text: Some("⚠ agent executor error:"),
+    resume_method: "session/resume",
+    cached_in_input: false,
+    tool_prefix: None,
+};
+
+pub static COPILOT: Flavor = Flavor {
+    name: "Copilot",
+    since: "1.0.129",
+    mid_turn: MidTurn::Steering,
+    sign_in: "Run `copilot login` on this machine, as the user Octipus runs as",
+    failure_text: None,
+    resume_method: "session/load",
+    cached_in_input: true,
+    tool_prefix: Some("octipus-"),
 };
 
 /// What a launch passes to [`AcpClient`] ([`super::args`] builds it).
@@ -85,8 +108,12 @@ pub struct AcpLaunch {
 struct Message {
     id: String,
     text: String,
-    /// The `session/prompt` request that carried it.
+    /// The request that carried it.
     request: Option<u64>,
+    /// Whether that was a steering request.
+    steered: bool,
+    /// Whether the agent took a steered message into the turn.
+    injected: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -98,10 +125,15 @@ struct Tokens {
 }
 
 impl Tokens {
-    fn read(v: &Value) -> Self {
+    fn read(v: &Value, cached_in_input: bool) -> Self {
         let n = |k: &str| v[k].as_u64().unwrap_or(0);
+        let beside = if cached_in_input {
+            0
+        } else {
+            n("cachedReadTokens") + n("cachedWriteTokens")
+        };
         Self {
-            input: n("inputTokens") + n("cachedReadTokens") + n("cachedWriteTokens"),
+            input: n("inputTokens") + beside,
             output: n("outputTokens"),
             cached: n("cachedReadTokens"),
         }
@@ -139,6 +171,10 @@ pub struct AcpClient {
     setup: Vec<u64>,
     /// Prompts without an answer, oldest first.
     prompts: Vec<u64>,
+    /// Steering requests without an answer.
+    steers: Vec<u64>,
+    /// The turn has ended, but its result waits for [`Self::steers`].
+    held: bool,
     /// Messages the agent has not read, in order.
     unread: Vec<Message>,
     /// A tool has ended since the agent took the newest message, so its next
@@ -148,7 +184,8 @@ pub struct AcpClient {
     step: Option<u64>,
     shown: Option<(String, u64)>,
     steps: u64,
-    tools: HashMap<String, u64>,
+    /// The step and the name of each tool call.
+    tools: HashMap<String, (u64, String)>,
     /// The text of the latest message: the answer when the turn ends.
     answer: String,
     failure: Option<String>,
@@ -176,6 +213,8 @@ impl AcpClient {
             next_request: SESSION,
             setup: Vec::new(),
             prompts: Vec::new(),
+            steers: Vec::new(),
+            held: false,
             unread: Vec::new(),
             tool_ended: false,
             step: None,
@@ -231,6 +270,8 @@ impl AcpClient {
             id: id.to_owned(),
             text: text.to_owned(),
             request: None,
+            steered: false,
+            injected: false,
         });
         self.send_unread()
     }
@@ -259,11 +300,67 @@ impl AcpClient {
             }
             if self.unread[i].request.is_none() {
                 let text = self.unread[i].text.clone();
-                out.push(self.prompt(&text));
+                let steered = busy && self.launch.flavor.mid_turn == MidTurn::Steering;
+                out.push(if steered {
+                    self.steering(&text)
+                } else {
+                    self.prompt(&text)
+                });
                 self.unread[i].request = Some(self.next_request);
+                self.unread[i].steered = steered;
             }
         }
         out
+    }
+
+    fn steering(&mut self, text: &str) -> String {
+        let id = self.request_id();
+        self.steers.push(id);
+        request(
+            id,
+            "_session/steering",
+            &json!({ "sessionId": self.session, "prompt": [{ "type": "text", "text": text }] }),
+        )
+    }
+
+    /// The agent took a steered message, or says it needs a turn of its own.
+    fn steering_answered(&mut self, id: u64, result: &Value) -> Step {
+        let mut step = Step::default();
+        let injected = result["outcome"] == "injected";
+        if let Some(m) = self.unread.iter_mut().find(|m| m.request == Some(id)) {
+            if injected {
+                m.injected = true;
+                // A tool that ended before may already be in a request without it.
+                self.tool_ended = false;
+            } else {
+                // Sent again: as a prompt once no turn runs, else with the
+                // next update.
+                m.request = None;
+            }
+        }
+        if self.held && self.steers.is_empty() {
+            self.held = false;
+            if self.unread.iter().any(|m| m.request.is_none()) {
+                step.write = self.send_unread();
+            } else {
+                self.turn_succeeded(&mut step);
+            }
+        }
+        step
+    }
+
+    fn turn_succeeded(&mut self, step: &mut Step) {
+        // Whatever the turn was given, its model has read by now.
+        for m in self.sent() {
+            step.events.push(read(&m));
+        }
+        self.finished = true;
+        self.step = None;
+        self.reported = self.settled;
+        step.events.push(json!({ "event": "result", "result": {
+            "conversation_id": self.session, "status": "SUCCESS",
+            "response": self.answer.trim(), "usage": self.reported.event() } }));
+        step.write = self.send_unread();
     }
 
     /// Handles one line of the agent.
@@ -288,6 +385,11 @@ impl AcpClient {
         if let Some(at) = self.prompts.iter().position(|p| *p == id) {
             self.prompts.remove(at);
             return self.prompt_answered(id, result, error);
+        }
+        if let Some(at) = self.steers.iter().position(|s| *s == id) {
+            self.steers.remove(at);
+            // A refusal reads like "not injected".
+            return self.steering_answered(id, result);
         }
         if let Some(e) = error {
             step.events.push(self.refused(id, e));
@@ -327,7 +429,7 @@ impl AcpClient {
         let mut params = std::mem::take(&mut self.launch.session);
         let method = if let Some(session) = &self.launch.resume {
             params.insert("sessionId".into(), json!(session));
-            "session/resume"
+            self.launch.flavor.resume_method
         } else {
             "session/new"
         };
@@ -400,7 +502,7 @@ impl AcpClient {
         }
         let used = &result["usage"];
         let used = if used.is_object() {
-            Tokens::read(used)
+            Tokens::read(used, self.launch.flavor.cached_in_input)
         } else {
             self.running
         };
@@ -416,17 +518,11 @@ impl AcpClient {
         if let Some(reason) = self.failure.take() {
             step.events.push(self.failed(&reason));
         } else if reason == "end_turn" {
-            // Whatever the turn was given, its model has read by now.
-            for m in self.sent() {
-                step.events.push(read(&m));
+            if self.steers.is_empty() {
+                self.turn_succeeded(&mut step);
+            } else {
+                self.held = true;
             }
-            self.finished = true;
-            self.step = None;
-            self.reported = self.settled;
-            step.events.push(json!({ "event": "result", "result": {
-                "conversation_id": self.session, "status": "SUCCESS",
-                "response": self.answer.trim(), "usage": self.reported.event() } }));
-            step.write = self.send_unread();
         } else {
             step.events
                 .push(self.failed(&format!("the turn ended with {reason}")));
@@ -439,8 +535,13 @@ impl AcpClient {
     /// one left, because the prompt before it has then been answered.
     fn sent(&mut self) -> Vec<Message> {
         let accepted = |m: &Message| {
-            m.request
-                .is_some_and(|r| self.prompts.iter().all(|p| *p >= r))
+            m.request.is_some_and(|r| {
+                if m.steered {
+                    m.injected
+                } else {
+                    self.prompts.iter().all(|p| *p >= r)
+                }
+            })
         };
         let (sent, unread) = std::mem::take(&mut self.unread)
             .into_iter()
@@ -483,7 +584,7 @@ impl AcpClient {
                 if turn.is_object() {
                     self.read_after_tool(&mut step);
                     step.events
-                        .extend(self.model_step_ended(Tokens::read(turn)));
+                        .extend(self.model_step_ended(Tokens::read(turn, false)));
                 }
             }
             _ => {}
@@ -556,12 +657,22 @@ impl AcpClient {
 
     fn tool(&mut self, update: &Value) -> Option<Value> {
         let id = update["toolCallId"].as_str()?;
-        let index = if let Some(index) = self.tools.get(id) {
-            *index
+        // An update names only what changed; the tool was named at its start.
+        let known = self.tools.get(id).cloned();
+        let (index, name) = if let Some(known) = known {
+            known
         } else {
+            let name = update["name"].as_str().or(update["title"].as_str())?;
+            let name = match self.launch.flavor.tool_prefix {
+                Some(prefix) => name.strip_prefix(prefix).map_or_else(
+                    || name.to_owned(),
+                    |tool| format!("{}{tool}", super::args::AGY_BRIDGED_PREFIX),
+                ),
+                None => name.to_owned(),
+            };
             let index = self.next_step();
-            self.tools.insert(id.to_owned(), index);
-            index
+            self.tools.insert(id.to_owned(), (index, name.clone()));
+            (index, name)
         };
         let status = update["status"].as_str();
         let done = matches!(status, Some("completed" | "failed"));
@@ -575,11 +686,14 @@ impl AcpClient {
         }
         let mut info = json!({ "parameters": input });
         if done {
-            info["output"] = update["rawOutput"].clone();
+            // Copilot wraps the text; Antigravity gives it as it is.
+            let output = &update["rawOutput"];
+            info["output"] = match output["content"].as_str() {
+                Some(text) if self.launch.flavor.tool_prefix.is_some() => json!(text),
+                _ => output.clone(),
+            };
             info["is_error"] = json!(status == Some("failed"));
         }
-        // An update names only what changed; the tool was named at its start.
-        let name = update["name"].as_str().or(update["title"].as_str())?;
         Some(self.event(
             index,
             json!({ "step_type": "tool", "state": if done { "DONE" } else { "ACTIVE" },
@@ -739,6 +853,113 @@ mod tests {
         assert_eq!(events[9]["step_update"]["usage"]["input_tokens"], 100);
     }
 
+    /// Recorded with Copilot 1.0.129 and a local model provider: a message
+    /// sent while a tool runs.
+    #[test]
+    fn a_recorded_copilot_message_is_steered_into_the_turn() {
+        let recording: Vec<Value> =
+            serde_json::from_str(include_str!("../../tests/fixtures/acp/copilot-steer.json"))
+                .unwrap();
+        let of = |dir: &str| -> Vec<Value> {
+            let all = recording.iter().filter(|e| e["dir"] == dir);
+            all.map(|e| e["message"].clone()).collect()
+        };
+        let mut start = launch("FIRST");
+        start.flavor = &COPILOT;
+        let mut app = AcpClient::new(start);
+        let (mut events, mut writes) = (Vec::new(), vec![AcpClient::open()]);
+        for m in of("in") {
+            let tool = m["params"]["update"]["sessionUpdate"] == "tool_call";
+            let step = app.step(&m);
+            writes.extend(step.write);
+            events.extend(step.events);
+            if tool {
+                writes.extend(app.steer("octi-1", "STEER"));
+            }
+        }
+        assert!(app.finished());
+        let brief = |all: Vec<Value>| -> Vec<Value> {
+            let brief =
+                |m: Value| json!([m["id"], m["method"], m["params"]["prompt"], m["result"]]);
+            all.into_iter().map(brief).collect()
+        };
+        assert_eq!(brief(sent(&writes)), brief(of("out")));
+
+        let tools: Vec<&Value> = events
+            .iter()
+            .filter(|e| e["step_update"]["step_type"] == "tool")
+            .collect();
+        assert_eq!(tools.len(), 2);
+        // The names every other part of Octipus knows the tool by.
+        for tool in &tools {
+            assert_eq!(tool["step_update"]["tool_name"], "mcp_octipus_echo");
+        }
+        assert_eq!(tools[1]["step_update"]["tool_info"]["output"], "echoed hi");
+        let read = json!({ "type": STEER_READ, "id": "octi-1" });
+        assert_eq!(events.iter().filter(|e| **e == read).count(), 1);
+        assert_eq!(outcome(&events), ("SUCCESS", "All done."));
+        // Copilot's input tokens include the cached ones.
+        assert_eq!(
+            events.last().unwrap()["result"]["usage"],
+            json!({ "input_tokens": 200, "output_tokens": 14, "cache_read_tokens": 80 })
+        );
+    }
+
+    /// A run of Copilot whose first prompt is request 4.
+    fn copilot() -> AcpClient {
+        let mut app = running();
+        app.launch.flavor = &COPILOT;
+        app
+    }
+
+    #[test]
+    fn a_message_copilot_does_not_take_starts_the_next_turn() {
+        let mut app = copilot();
+        let writes = sent(&app.steer("m", "more"));
+        assert_eq!(writes[0]["method"], "_session/steering");
+        // The turn ends before the answer to the steering: nothing is final.
+        assert_eq!(app.step(&ended(4, "end_turn")), Step::default());
+        assert!(!app.finished());
+        let step = app.step(&json!({ "id": 5, "result": { "outcome": "promptRequired" } }));
+        assert!(step.events.is_empty(), "{:?}", step.events);
+        let writes = sent(&step.write);
+        assert_eq!(writes[0]["method"], "session/prompt");
+        assert_eq!(writes[0]["params"]["prompt"][0]["text"], "more");
+        let step = app.step(&ended(6, "end_turn"));
+        assert_eq!(step.events[0]["id"], "m");
+        assert!(app.finished());
+    }
+
+    #[test]
+    fn a_taken_message_answered_after_the_turn_is_read() {
+        let mut app = copilot();
+        app.steer("m", "more");
+        assert_eq!(app.step(&ended(4, "end_turn")), Step::default());
+        let step = app.step(&json!({ "id": 5, "result": { "outcome": "injected" } }));
+        assert_eq!(step.events[0], json!({ "type": STEER_READ, "id": "m" }));
+        assert_eq!(outcome(&step.events).0, "SUCCESS");
+        assert!(app.finished() && step.write.is_empty());
+    }
+
+    #[test]
+    fn copilot_resumes_with_a_load_and_drops_the_replay() {
+        let mut start = launch("go");
+        start.flavor = &COPILOT;
+        start.resume = Some("s".into());
+        let mut app = AcpClient::new(start);
+        let writes = sent(&app.step(&json!({ "id": 1, "result": {} })).write);
+        assert_eq!(writes[0]["method"], "session/load");
+        assert_eq!(writes[0]["params"]["sessionId"], "s");
+        // The history comes back before the session is open.
+        assert_eq!(
+            app.step(&said("old", "An earlier answer.")),
+            Step::default()
+        );
+        app.step(&json!({ "id": 3, "result": {} }));
+        app.step(&said("new", "Now."));
+        assert_eq!(outcome(&app.step(&ended(4, "end_turn")).events).1, "Now.");
+    }
+
     #[test]
     fn a_refused_message_is_sent_again_and_read_at_the_end() {
         let mut app = running();
@@ -772,6 +993,9 @@ mod tests {
             mid_turn: MidTurn::None,
             sign_in: "",
             failure_text: None,
+            resume_method: "session/resume",
+            cached_in_input: false,
+            tool_prefix: None,
         };
         let mut app = running();
         app.launch.flavor = &PLAIN;

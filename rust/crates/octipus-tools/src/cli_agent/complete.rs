@@ -349,6 +349,12 @@ pub async fn complete(req: OneShot<'_>) -> Result<OneShotAnswer, String> {
             let args = ["-p", "--output", "json", "--trust", "--auto-approve"];
             (cwd, args.map(str::to_owned).to_vec(), "cli/vibe")
         }
+        "Copilot" => {
+            return Err(format!(
+                "{} does not answer one-shot completions yet; bind another CLI or an API model to the lane.",
+                tool.name
+            ));
+        }
         _ => {
             return Err(format!(
                 "{} takes its prompt only as a command-line argument, so it cannot receive this prompt safely; bind another CLI or an API model to the lane.",

@@ -419,12 +419,13 @@ impl<H: RunHooks> State<'_, H> {
     /// One event of a [`Client`]: the hooks and the parser, as for a line of
     /// the CLI's own output.
     fn client_event(&mut self, event: &Value, spec: &RunSpec, cwd: &std::path::Path) {
-        if matches!(self.client, Some(Client::Acp(_)))
+        if let Some(Client::Acp(acp)) = &self.client
             && event["event"] == "step_update"
             && let Some(reason) = agy_isolation_error(event, cwd, None)
         {
-            self.run_error.get_or_insert(reason.to_owned());
-            self.stop(reason.to_owned());
+            let reason = reason.replacen("Antigravity", acp.flavor().name, 1);
+            self.run_error.get_or_insert(reason.clone());
+            self.stop(reason);
             return;
         }
         let mut before = Before::Parse;

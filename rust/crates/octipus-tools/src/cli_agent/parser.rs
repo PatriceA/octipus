@@ -294,6 +294,8 @@ pub struct CliOutputParser {
     open_background: Vec<(String, String)>,
     background_task_ids: HashMap<String, String>,
     agy_step_usage_available: bool,
+    /// The CLI those events are of, for its errors.
+    agy_name: &'static str,
     agy_done_steps: HashSet<String>,
     agy_model_steps: HashSet<String>,
     agy_response_text: HashMap<String, String>,
@@ -327,6 +329,7 @@ impl CliOutputParser {
             open_background: Vec::new(),
             background_task_ids: HashMap::new(),
             agy_step_usage_available: false,
+            agy_name: "Antigravity",
             agy_done_steps: HashSet::new(),
             agy_model_steps: HashSet::new(),
             agy_response_text: HashMap::new(),
@@ -475,8 +478,14 @@ impl CliOutputParser {
     /// Process one streamed event of CLI `tool_name` (the adapter key).
     pub fn parse(&mut self, event: &Value, tool_name: &str) -> Option<ParsedText> {
         match tool_name {
-            "Antigravity" => {
+            // Copilot's ACP events arrive in the same shape (`AcpClient`).
+            "Antigravity" | "Copilot" => {
                 self.stream_recognized = true;
+                self.agy_name = if tool_name == "Copilot" {
+                    "Copilot"
+                } else {
+                    "Antigravity"
+                };
                 self.parse_agy(event)
             }
             "Claude Code" | "Grok Build" => {
@@ -808,7 +817,10 @@ impl CliOutputParser {
         let Some(step) =
             step.filter(|s| truthy(Some(s)) && s.get("step_index").is_some_and(Value::is_number))
         else {
-            self.run_error("Antigravity emitted a step without a stable index");
+            self.run_error(format!(
+                "{} emitted a step without a stable index",
+                self.agy_name
+            ));
             return None;
         };
         let id = format!(
@@ -894,7 +906,7 @@ impl CliOutputParser {
 
     fn parse_agy_result(&mut self, result: Option<&Value>) -> Option<ParsedText> {
         let Some(result) = result.filter(|r| truthy(Some(r))) else {
-            self.run_error("Antigravity emitted an invalid result");
+            self.run_error(format!("{} emitted an invalid result", self.agy_name));
             return None;
         };
         let aggregate = agy_usage(result.get("usage"));
@@ -954,7 +966,7 @@ impl CliOutputParser {
                     other => js_string(other),
                 },
             };
-            self.run_error(format!("Antigravity failed: {detail}"));
+            self.run_error(format!("{} failed: {detail}", self.agy_name));
         }
         str_of(result, "response").map(|r| ParsedText::replace(r.to_owned()))
     }

@@ -53,12 +53,13 @@ const NATIVE_SNAPSHOT_MAX_CHARS: usize = 1_000_000;
 const MIN_USABLE_CONTEXT_WINDOW: i32 = 1_000;
 const CHECKPOINT_PREFIX: &str = "[Conversation checkpoint]";
 /// `CHILD_CLI_SESSION_KEY_PREFIXES`: `<adapter>::` for every resumable adapter.
-const CHILD_CLI_SESSION_KEY_PREFIXES: [&str; 5] = [
+const CHILD_CLI_SESSION_KEY_PREFIXES: [&str; 6] = [
     "Claude Code::",
     "Codex CLI::",
     "Muse Code::",
     "Grok Build::",
     "Antigravity::",
+    "Copilot::",
 ];
 
 pub const NOT_COMPACTED: &str = "Session was not compacted: no summarizable history, an empty summary, or the session changed. Recent messages are preserved.";

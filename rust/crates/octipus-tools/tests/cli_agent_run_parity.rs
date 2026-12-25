@@ -268,7 +268,7 @@ fn prepare(root: &Path, s: &Value) {
         fs::create_dir_all(dir.join(d)).unwrap();
     }
     let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-cli-worker.sh");
-    for b in ["claude", "codex", "agy"] {
+    for b in ["claude", "codex", "agy", "copilot"] {
         std::os::unix::fs::symlink(&fake, dir.join("bin").join(b)).unwrap();
     }
     for (i, spawn) in s["spawns"].as_array().unwrap().iter().enumerate() {
@@ -1635,6 +1635,104 @@ async fn antigravity_over_acp_reads_a_message_in_the_running_turn() {
         "{trace:#}"
     );
     assert!(events.contains(r#""inputTokens":100"#), "{trace:#}");
+}
+
+/// Copilot takes a message into the running turn through its own method, and
+/// names an Octipus tool `octipus-<tool>`. One that is not Octipus's ends the
+/// run.
+#[tokio::test]
+async fn copilot_is_steered_and_may_only_use_octipus_tools() {
+    let update = |update: Value| {
+        json!({ "jsonrpc": "2.0", "method": "session/update",
+            "params": { "sessionId": "s-1", "update": update } })
+        .to_string()
+    };
+    let tool = |status: &str| {
+        let kind = if status == "pending" {
+            "tool_call"
+        } else {
+            "tool_call_update"
+        };
+        update(
+            json!({ "sessionUpdate": kind, "toolCallId": "t", "title": "octipus-create_note",
+            "status": status, "rawInput": { "text": "a" } }),
+        )
+    };
+    let opening = [
+        "@read".to_owned(),
+        json!({ "id": 1, "result": {} }).to_string(),
+        "@read".into(),
+        json!({ "id": 3, "result": { "sessionId": "s-1" } }).to_string(),
+        "@read".into(),
+    ];
+    let scenario = |name: &str, rest: Vec<String>, triggers: Value| {
+        let lines: Vec<String> = opening.iter().cloned().chain(rest).collect();
+        json!({ "name": name, "model": "cli/copilot", "root": false, "settings": {},
+            "systemMessages": ["Agent."], "tools": [], "userMessage": "Do the task.",
+            "codexMcp": [], "codexInfo": {}, "triggers": triggers, "spawns": [lines] })
+    };
+    let (trace, sent) =
+        app_server_trace(scenario(
+            "copilot-steer",
+            vec![
+            tool("pending"),
+            "@read".into(),
+            json!({ "id": 5, "result": { "outcome": "injected" } }).to_string(),
+            tool("completed"),
+            update(json!({ "sessionUpdate": "agent_message_chunk", "messageId": "m",
+                "content": { "type": "text", "text": "Done with the v2 API." } })),
+            json!({ "id": 4, "result": { "stopReason": "end_turn", "usage": { "inputTokens": 100,
+                "outputTokens": 10, "cachedReadTokens": 40 } } })
+            .to_string(),
+            "@exit 0".into(),
+        ],
+            json!([{ "when": "cli_tool_use", "steer": "Use the v2 API." }]),
+        ))
+        .await;
+    assert_eq!(
+        trace["outcome"]["result"], "Done with the v2 API.",
+        "{trace:#}"
+    );
+    let methods: Vec<_> = sent.iter().map(|m| m["method"].as_str().unwrap()).collect();
+    assert_eq!(
+        methods,
+        [
+            "initialize",
+            "session/new",
+            "session/prompt",
+            "_session/steering"
+        ]
+    );
+    assert_eq!(
+        steps(&trace),
+        [
+            "steering_queued",
+            "steering_submitted",
+            "steering_delivered"
+        ]
+    );
+    assert_eq!(trace["state"]["pendingGuidance"], 0);
+    let events = trace["events"].to_string();
+    assert!(
+        events.contains(r#""toolName":"octipus.create_note""#),
+        "{trace:#}"
+    );
+    // The cached tokens are part of the input, not beside it.
+    assert!(events.contains(r#""inputTokens":100"#), "{trace:#}");
+
+    let foreign = update(json!({ "sessionUpdate": "tool_call", "toolCallId": "b",
+        "title": "bash", "status": "pending", "rawInput": { "command": "id" } }));
+    let (trace, _) = app_server_trace(scenario(
+        "copilot-breach",
+        vec![foreign, "@read".into()],
+        json!([]),
+    ))
+    .await;
+    let error = trace["outcome"]["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains("Copilot attempted a tool outside the scoped Octipus server"),
+        "{trace:#}"
+    );
 }
 
 /// Over ACP Antigravity does not say which agent it loaded. A tool that is not

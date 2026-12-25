@@ -1,6 +1,6 @@
 //! The most a vendor CLI's own tools may do, when the operator's policy file
-//! caps it (docs/POLICY.md). Antigravity, Grok Build and Muse Code have no
-//! tools of their own in an Octipus run, so there is nothing to cap for them.
+//! caps it (docs/POLICY.md). Antigravity, Copilot, Grok Build and Muse Code
+//! have no tools of their own in an Octipus run, so there is nothing to cap for them.
 
 use std::sync::OnceLock;
 
