@@ -1472,6 +1472,7 @@ async fn run_integration(
         "routedRoles": true,
         "toolsUsed": true,
         "usage": true,
+        "oneShot": true,
     });
     if let Some(sid) = c["sessionId"].as_str() {
         body["sessionId"] = sid.into();

@@ -555,6 +555,12 @@ fn normalize(frames: &[Value], subst: &[(&str, &str)]) -> Vec<String> {
         if f["type"] != "event" {
             continue;
         }
+        // Rust names the stored answer; Node's event did not.
+        if f["event"]["type"] == "chat.response"
+            && let Some(r) = f.pointer_mut("/event/payload/response")
+        {
+            r.as_object_mut().unwrap().remove("messageId");
+        }
         let e = &mut f["event"];
         e["timestamp"] = json!("<time>");
         let p = &mut e["payload"];
@@ -949,7 +955,7 @@ async fn refusals_budgets_guards_and_fallbacks_answer_like_node() {
         .unwrap();
     assert_eq!(
         r.to_json(),
-        json!({"response": "Concurrent agent quota reached (1/1).", "sessionId": SESSION, "outcome": "failed",
+        json!({"response": "Concurrent agent quota reached (1/1).", "sessionId": SESSION, "messageId": "m2", "outcome": "failed",
                "classification": {"type": "casual", "confidence": 0}, "metadata": {"limit": {"code": "QUOTA_EXCEEDED"}}})
     );
     assert_eq!(
@@ -1755,7 +1761,7 @@ async fn a_private_turn_is_not_told_when_it_ends() {
             .handle_message(SESSION, USER, "check in", internal(hidden, None))
             .await;
         rig.service
-            .publish_turn_end(USER, SESSION, Some("t"), &ended)
+            .publish_turn_end(USER, SESSION, Some("t"), false, &ended)
             .await;
         let told: Vec<_> = rig
             .published()

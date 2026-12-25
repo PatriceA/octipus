@@ -70,7 +70,7 @@ Keys are per user and per endpoint. Without the header nothing changes.
   `409 { code: "idempotency_in_progress", status: "in_progress", sessionId? }`
   with `Retry-After: 5`. Retry with the same key later for the result.
 - Same key, different request body: `422 { code: "idempotency_key_reused" }`
-  (for sessions, `channelId` is ignored when comparing).
+  (for sessions, `channelId` is ignored when comparing; for a chat, `turnId` is).
 
 The claim lives in the shared kv store (the same mechanism as webhook delivery
 ids, in-process only while the store is down) and is renewed while the work
@@ -276,7 +276,7 @@ filesystem or shell isolation.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| POST | `/api/chat` | Send a chat message. When the turn's own agent needs an action set to ASK, the request waits for an answer (`/api/chat/approve`), also from a client that cannot show the question: such a client needs those actions at ALLOW or DENY first. Interactive answers are replaced unless the body declares `renders: ["inline_ui"]` — a view by its text, an HTML block by a plain line. Your other connections learn the end of the turn on the gateway, as for `chat.send`: `chat.response` and `session.stats`, or `chat.error` for a message `/stop` dropped before it ran. `turnId` (1 to 64 characters, your own id) is echoed on `chat.response` and `chat.error`: a client that sends here and also listens uses it to show the answer once. An `Idempotency-Key` replay publishes nothing again, and neither does a message that answers an open question. `model`, `toolsUsed`, `routedRoles` and `usage` are described below |
+| POST | `/api/chat` | Send a chat message. When the turn's own agent needs an action set to ASK, the request waits for an answer (`/api/chat/approve`), also from a client that cannot show the question: such a client needs those actions at ALLOW or DENY first. A program's turn (`oneShot: true` or `channel: "mcp"`) does not wait: ASK is refused at once, unless the chat's execution environment lets background work ask. Interactive answers are replaced unless the body declares `renders: ["inline_ui"]` — a view by its text, an HTML block by a plain line. Your other connections learn the end of the turn on the gateway, as for `chat.send`: `chat.response` and `session.stats`, or `chat.error` for a message `/stop` dropped before it ran. `turnId` (1 to 64 characters, your own id) is echoed on `chat.response` and `chat.error`: a client that sends here and also listens uses it to show the answer once. `messageId` in the answer and in the event is the stored message, when there is one. The end of a program's turn carries `oneShot: true`: do not notify for it. A command that is answered at once (`/status`, `/help`, `/stop`) carries `control: true`, in the answer and on the event: it does not end a turn that runs. An `Idempotency-Key` replay publishes nothing again, and neither does a message that answers an open question. `model`, `toolsUsed`, `routedRoles` and `usage` are described below |
 | POST | `/api/chat/approve` | Respond to an approval request |
 
 `model` (a registry name or a model id) runs this turn's root agent on that
@@ -1295,16 +1295,20 @@ closed (codes 4001 and 4004) and must re-authenticate.
 | `pong` | Heartbeat response with server time |
 | `permission.pending` | `{ requests, approvals }`: your open permission requests and root-agent approvals, after every `subscribe` with patterns (events raised while it is read follow it) and after a `permission.respond` that found the request already answered |
 | `replay` | `{ sessionId, events, gap }`: answer to `replay`; `gap` means the events cannot bridge what was missed — reload from REST |
-| `chat.delivery` | `{ sessionId, mode, outcome, ahead?, reason? }`: what became of a `chat.send` / `chat.steer` — `steered`, `queued` (`ahead` turns first), `restarted` or `refused`. A queued message `/stop` drops ends with `error` `CHAT_CANCELLED` and a `chat.error` with `cancelled: true` |
+| `chat.delivery` | `{ sessionId, mode, outcome, ahead?, reason?, control? }`: what became of a `chat.send` / `chat.steer` — `steered`, `queued` (`ahead` turns first), `restarted` or `refused`. A queued message `/stop` drops ends with `error` `CHAT_CANCELLED` and a `chat.error` with `cancelled: true`. `control: true` marks a command that is answered at once, beside a running turn |
 
 Events of note for clients (`event.type`): `chat.response`, `chat.delta`,
 `chat.error` (a turn dropped before it ran, or your room message that failed,
 to every connection of the user; a chat turn that fails ends with
-`chat.response` and its `outcome`),
+`chat.response` and its `outcome`; `control: true` on `chat.response` marks the
+answer to a command such as `/status`, which ends no turn, and `oneShot: true`
+the end of a program's turn, which needs no notification;
+`response.messageId` is the stored message),
 `chat.message` (`injected` steer, `sideChannel` answer, or `proactive` in-app
 delivery to `webchat:<your id>`), `permission.request` (a tool waits for your
 answer) / `permission.resolved` (`status` is `approved`, `denied` or `expired`;
-a question expires when its call is stopped), each once per request,
+a question expires when its call is stopped or its record is deleted), each once
+per request and in this order,
 `agent.approval_required` / `approval.resolved`, `document.*`,
 `model.install_progress`, `voice.speak`, `swarm.*`, `agent.*`,
 `tasks.changed` (one of your personal to-dos changed: `{taskId}`). Permission

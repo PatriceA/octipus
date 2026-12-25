@@ -462,7 +462,21 @@ labels reflect blast radius, not contract guarantees.
   `turnId` that comes back on these events. The answer is shown once, and there
   is no notification for an answer that the quick-ask panel or an open Companion
   conversation shows already. Other clients that send over REST and listen on the
-  gateway can compare `turnId` to do the same.
+  gateway can compare `turnId` to do the same. A retry with the same
+  `Idempotency-Key` may carry another `turnId`.
+
+- **The answer to `/status` or `/help` no longer looks like the end of a running
+  turn.** Open tabs left "Working", dropped the text written so far and showed the
+  agents as finished, and a voice conversation could read the answer aloud and
+  stop listening for the real one. The answer now carries `control: true`, and the
+  clients let the turn go on. `/help` is also answered at once; it waited for the
+  turn to end.
+
+- A turn sent by an evaluation or an MCP client no longer notifies you when it
+  ends. Its end is marked `oneShot: true`.
+
+- Companion work that `/stop` drops before it starts is recorded as cancelled. It
+  was recorded as unknown, and held back later work in that session.
 
 - **A tool that needs your permission asks at once.** The question was stored,
   but no open client heard of it: the web app and the terminal showed it only

@@ -487,7 +487,7 @@ async fn dark_chat_and_agents_answer_like_node() {
     let app = app(&pool, &["chat", "agents"]);
     // A slash command never reaches a model: Node's `handleCommand` answer,
     // both rows stored.
-    let (status, body) = send(
+    let (status, mut body) = send(
         &app,
         "POST",
         "/api/chat",
@@ -496,6 +496,16 @@ async fn dark_chat_and_agents_answer_like_node() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    // Rust also names the stored answer.
+    let answer = body.as_object_mut().unwrap().remove("messageId");
+    let stored: String = sqlx::query_scalar(
+        "SELECT id::text FROM messages WHERE session_id = $1::uuid AND role = 'assistant'",
+    )
+    .bind(CHAT)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(answer, Some(json!(stored)));
     assert_eq!(
         body,
         json!({"response": "Unknown command: `/expert`. Type `/help` to see available commands.",

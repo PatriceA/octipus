@@ -488,6 +488,11 @@ impl Conversation {
             }
             "chat.response" => {
                 let r = &p["response"];
+                // A typed command's answer (`/status`): the reply that is
+                // being spoken goes on, and the next one is still to come.
+                if p["control"] == true && r["spoken"] != true {
+                    return;
+                }
                 let final_text = r["response"].as_str().unwrap_or_default().to_owned();
                 self.on_response(
                     &mut g,

@@ -78,6 +78,14 @@ struct ChatBody {
     want: Diagnostics,
 }
 
+impl ChatBody {
+    /// A program sends this turn (an eval run, an MCP client), not a person
+    /// at a client: nobody follows it.
+    fn program(&self) -> bool {
+        self.one_shot || self.channel.as_deref() == Some("mcp")
+    }
+}
+
 /// What the caller asked to be told about its turn.
 #[derive(Clone, Copy)]
 struct Diagnostics {
@@ -172,7 +180,10 @@ pub(crate) async fn chat(
         return Ok(Reply::ok(json!({ "error": "Not authenticated" })).into_response());
     };
     let db = state.db()?.clone();
-    let fingerprint = Value::Object(b);
+    // A client that retries under its key may well name the turn anew.
+    let mut asked = b;
+    asked.remove("turnId");
+    let fingerprint = Value::Object(asked);
     let parsed = Arc::new(parsed);
     // In a task of its own: a client that hangs up drops this handler, and
     // the turn, its answer and the key's record must not end with it.
@@ -288,6 +299,7 @@ async fn chat_turn(
                 attached_files: body.file_refs.clone(),
                 group_context: None,
                 read_only: false,
+                unattended: body.program(),
                 model,
                 internal: octipus_agent::service::InternalTurn::default(),
             },
@@ -295,11 +307,16 @@ async fn chat_turn(
         .await;
     if own {
         service
-            .publish_turn_end(&user.id, &session_id, body.turn_id.as_deref(), &result)
+            .publish_turn_end(
+                &user.id,
+                &session_id,
+                body.turn_id.as_deref(),
+                body.program(),
+                &result,
+            )
             .await;
     }
     // ponytail: a one-shot caller's hang-up does not stop its run (`chat`).
-    let _ = body.one_shot;
     match result {
         Ok(r) => {
             let mut out = r.to_json();
@@ -316,6 +333,9 @@ async fn chat_turn(
             if let Some(m) = out.as_object_mut() {
                 m.extend(facts);
                 m.remove("spoken");
+                if r.control {
+                    m.insert("control".into(), Value::Bool(true));
+                }
                 // Only what is not a plain success is told (`notStarted` too).
                 if r.outcome == Some(TurnOutcome::Success) {
                     m.remove("outcome");

@@ -12021,6 +12021,7 @@
                     "type": "string"
                   },
                   "oneShot": {
+                    "description": "A program's single turn: an action set to ASK is refused instead of waiting, and the event that ends it is marked `oneShot`",
                     "type": "boolean"
                   },
                   "outputMode": {
