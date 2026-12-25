@@ -3,6 +3,7 @@
 //! about every workspace and shared space the user may open, whichever one
 //! the request itself acts in.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Extension;
@@ -10,9 +11,10 @@ use axum::extract::State;
 use axum::http::{StatusCode, Uri};
 use octipus_agent::session_workspace::{OPENABLE, session_workspaces};
 use serde_json::{Value, json};
-use sqlx::AssertSqlSafe;
+use sqlx::{AssertSqlSafe, PgPool};
 
-use super::{companion::threads, rooms, spaces};
+use super::companion::threads::{self, HOME, OWN_CHAT};
+use super::{rooms, spaces};
 use crate::AppState;
 use crate::pipeline::auth::User;
 use crate::pipeline::workspace::is_uuid;
@@ -47,40 +49,40 @@ struct Row {
     name: String,
     kind: String,
     is_default: bool,
-    last_activity: Option<String>,
 }
 
-/// `$1` user. The last activity is the last change to a goal or chat of the
-/// user in the workspace, and in a space also to a room they may enter
-/// (`accessToRoom`); an empty workspace has none.
-fn overview_sql() -> String {
-    format!(
-        r#"WITH open AS (
-             SELECT w.id, w.name, w.kind, w.is_default, w.created_at FROM workspaces w
-             WHERE w.archived_at IS NULL AND {OPENABLE}
-           ), activity AS (
-             SELECT coalesce(s.workspace_id, (SELECT id FROM open WHERE is_default)) AS id, max(s.updated_at) AS at
-             FROM sessions s
-             WHERE s.user_id = $1::uuid AND s.kind = 'chat'
-               AND coalesce(s.context->'companionMaintenance', 'false'::jsonb) IN ('false'::jsonb, 'null'::jsonb)
-             GROUP BY 1
+/// When each of `workspaces` was last active: the last change to a goal or a
+/// chat of the user's own there (the chats the thread list may show), and in
+/// a space also to a room they may enter (`accessToRoom`). One without any is
+/// not in the map.
+async fn last_activity(
+    db: &PgPool,
+    user: &str,
+    workspaces: &[String],
+) -> Result<HashMap<String, String>, sqlx::Error> {
+    let rows: Vec<(String, String)> = sqlx::query_as(AssertSqlSafe(format!(
+        r#"SELECT a.id::text, to_char(max(a.at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') FROM (
+             SELECT {HOME} AS id, s.updated_at AS at FROM sessions s
+             WHERE {OWN_CHAT} AND coalesce(s.context->'companionMaintenance', 'false'::jsonb) IN ('false'::jsonb, 'null'::jsonb)
              UNION ALL
-             SELECT workspace_id, max(updated_at) FROM companion_goals WHERE user_id = $1::uuid GROUP BY 1
+             SELECT workspace_id, updated_at FROM companion_goals
+             WHERE user_id = $1::uuid AND workspace_id = ANY($2::text[]::uuid[])
              UNION ALL
-             SELECT s.workspace_id, max(s.updated_at)
+             SELECT s.workspace_id, s.updated_at
              FROM workspace_members m JOIN sessions s ON s.workspace_id = m.workspace_id AND s.kind = 'room'
-             WHERE m.user_id = $1::uuid AND CASE WHEN m.role = 'guest'
+             WHERE m.user_id = $1::uuid AND m.workspace_id = ANY($2::text[]::uuid[]) AND CASE WHEN m.role = 'guest'
                THEN coalesce(m.scope->'rooms' @> to_jsonb(s.id::text), false)
                ELSE s.room_visibility = 'space' OR EXISTS (
                  SELECT 1 FROM room_members r WHERE r.session_id = s.id AND r.user_id = $1::uuid) END
-             GROUP BY 1
-           )
-           SELECT o.id::text, o.name, o.kind, o.is_default,
-             to_char(max(a.at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS last_activity
-           FROM open o LEFT JOIN activity a ON a.id = o.id
-           GROUP BY o.id, o.name, o.kind, o.is_default, o.created_at
-           ORDER BY o.kind, o.is_default DESC, o.created_at, o.id"#
-    )
+           ) a GROUP BY a.id"#
+    )))
+    .bind(user)
+    .bind(workspaces)
+    // As for the counts: a kept plan converts the list again for every chat.
+    .persistent(false)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().collect())
 }
 
 /// `GET /api/me/workspaces/overview`. Threads are personal, so a space has no
@@ -94,10 +96,17 @@ pub(crate) async fn overview(
         Ok(user) => user,
         Err(reply) => return Ok(reply),
     };
-    let rows: Vec<Row> = sqlx::query_as(AssertSqlSafe(overview_sql()))
-        .bind(&user.id)
-        .fetch_all(state.db()?)
-        .await?;
+    let db = state.db()?;
+    let rows: Vec<Row> = sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT w.id::text, w.name, w.kind, w.is_default FROM workspaces w
+         WHERE w.archived_at IS NULL AND {OPENABLE}
+         ORDER BY w.kind, w.is_default DESC, w.created_at, w.id"
+    )))
+    .bind(&user.id)
+    .fetch_all(db)
+    .await?;
+    let all: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
+    let active = last_activity(db, &user.id, &all).await?;
     let personal: Vec<String> = rows
         .iter()
         .filter(|r| r.kind == "personal")
@@ -119,7 +128,7 @@ pub(crate) async fn overview(
                 "isDefault": r.is_default,
                 "needsYou": own.map(|c| c.needs_you),
                 "working": own.map(|c| c.working),
-                "lastActivity": r.last_activity,
+                "lastActivity": active.get(&r.id),
             })
         })
         .collect();

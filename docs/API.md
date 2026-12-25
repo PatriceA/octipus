@@ -788,7 +788,7 @@ workspace is active. Archived workspaces and spaces are left out.
 |---|---|
 | `id`, `name`, `kind`, `isDefault` | `kind` is `personal` or `shared` |
 | `needsYou`, `working` | The sizes of these groups in the workspace's [threads](#companion-threads), without the `limit` of that list. `null` for a shared space: threads are personal, so nothing is known there, which is not the same as none |
-| `lastActivity` | The last change to one of your goals or chats there; in a space also to a room you can enter. `null` when there is none |
+| `lastActivity` | The last change to one of your goals or chats there, without Companion's own conversation and group chat threads; in a space also to a room you can enter. `null` when there is none |
 
 `warnings` name what could not be read, as in the thread list. The counts may then
 be too low.

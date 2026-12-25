@@ -26,7 +26,7 @@ const MAX_LIMIT: i64 = 200;
 /// personal chats of these workspaces (`$1` user, `$2` workspaces), never the
 /// Companion's own conversation. A chat from before workspaces counts as the
 /// default workspace's.
-const OWN_CHAT: &str = "s.user_id = $1::uuid AND s.kind = 'chat' AND s.group_channel_id IS NULL
+pub(crate) const OWN_CHAT: &str = "s.user_id = $1::uuid AND s.kind = 'chat' AND s.group_channel_id IS NULL
     AND (s.workspace_id = ANY($2::text[]::uuid[]) OR (s.workspace_id IS NULL AND EXISTS (
       SELECT 1 FROM workspaces w WHERE w.id = ANY($2::text[]::uuid[]) AND w.is_default)))
     AND coalesce(s.context->'companionSupervisor', 'false'::jsonb) IN ('false'::jsonb, 'null'::jsonb)
@@ -34,7 +34,7 @@ const OWN_CHAT: &str = "s.user_id = $1::uuid AND s.kind = 'chat' AND s.group_cha
     AND NOT EXISTS (SELECT 1 FROM companion_settings c WHERE c.supervisor_session_id = s.id)";
 
 /// The workspace of an [`OWN_CHAT`].
-const HOME: &str = "coalesce(s.workspace_id,
+pub(crate) const HOME: &str = "coalesce(s.workspace_id,
     (SELECT w.id FROM workspaces w WHERE w.id = ANY($2::text[]::uuid[]) AND w.is_default))";
 
 /// Chats and goals that may be in `needs you` or `working`: everything except

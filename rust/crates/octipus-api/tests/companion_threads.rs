@@ -1049,6 +1049,35 @@ async fn the_overview_counts_every_workspace_and_only_ones_own() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
+/// What the thread list never shows is no activity either: Companion's own
+/// conversation, however it is marked, and the threads of a group chat.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn companions_own_conversation_is_no_activity() {
+    let (_pg, pool, app) = setup().await;
+    for n in 1..=4 {
+        chat(&pool, n, ALICE, PROJECT, "active").await;
+    }
+    exec(
+        &pool,
+        &format!(
+            "UPDATE sessions SET context = '{{\"companionSupervisor\":true}}' WHERE id = '{}';
+             UPDATE sessions SET channel_id = 'companion-controller:x' WHERE id = '{}';
+             INSERT INTO companion_settings (user_id, workspace_id, supervisor_session_id) VALUES ('{ALICE}', '{PROJECT}', '{}');
+             INSERT INTO group_channels (id, channel_type, channel_id, label, owner_user_id) VALUES ('{SPACE}', 'telegram', '-1', 'G', '{ALICE}');
+             UPDATE sessions SET group_channel_id = '{SPACE}' WHERE id = '{}'",
+            id(1), id(2), id(3), id(4)
+        ),
+    )
+    .await;
+    let last = async || {
+        let list = overview(&app, "alice", HOME).await;
+        list.iter().find(|w| w["id"] == PROJECT).unwrap()["lastActivity"].clone()
+    };
+    assert_eq!(last().await, Value::Null);
+    chat(&pool, 5, ALICE, PROJECT, "active").await;
+    assert_eq!(last().await, "2026-01-02T00:00:00.000Z");
+}
+
 /// A room is no sign of life for a member who may not enter it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_private_room_does_not_show_in_a_spaces_last_activity() {
