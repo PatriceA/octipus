@@ -14,6 +14,8 @@ const CHANGES = new Set<GatewayEventType>([
 ]);
 /** A burst of events reads the overview once in this time. */
 const SETTLE_MS = 2_000;
+/** Events that keep coming read it again this often at most. */
+const EVERY_MS = 10_000;
 /** For what no event tells, such as work in another process. */
 const SLOW_MS = 60_000;
 
@@ -35,18 +37,33 @@ export function useWorkspaceOverview(enabled: boolean) {
   const { refetch } = overview;
 
   const timer = useRef<number | null>(null);
+  const lastRead = useRef(-EVERY_MS);
+  const live = enabled && active !== null;
+  const readSoon = useCallback((settle: number) => {
+    // A hidden tab catches up when it is shown again.
+    if (document.hidden || timer.current !== null) return;
+    timer.current = window.setTimeout(() => {
+      timer.current = null;
+      if (document.hidden) return;
+      lastRead.current = performance.now();
+      void refetch();
+    }, Math.max(settle, lastRead.current + EVERY_MS - performance.now()));
+  }, [refetch]);
+  useEffect(() => {
+    if (!live) return;
+    const shown = () => readSoon(0);
+    document.addEventListener('visibilitychange', shown);
+    return () => document.removeEventListener('visibilitychange', shown);
+  }, [live, readSoon]);
   useEffect(() => () => {
     if (timer.current !== null) window.clearTimeout(timer.current);
     timer.current = null;
   }, []);
   useGatewayMessages(message => {
-    if (!enabled || active === null || timer.current !== null) return;
+    if (!live) return;
     if (message.type !== 'permission.pending' && !(message.type === 'replay' && message.gap)
       && !(message.type === 'event' && CHANGES.has(message.event.type))) return;
-    timer.current = window.setTimeout(() => {
-      timer.current = null;
-      void refetch();
-    }, SETTLE_MS);
+    readSoon(SETTLE_MS);
   });
 
   const refresh = useCallback(() => { void refetch(); }, [refetch]);

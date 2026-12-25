@@ -120,9 +120,12 @@ export function WorkspacePicker() {
   }
 
   const listShown = isOpen && !transferTarget && !showCreate && !showCreateSpace && renameName === null;
-  // A touch screen would cover the list with its keyboard.
+  // A touch screen would cover the list with its keyboard, unless a real one opened it.
+  const byShortcut = useRef(false);
   useLayoutEffect(() => {
-    if (listShown && !window.matchMedia('(pointer: coarse)').matches) search.current?.focus();
+    if (!listShown) return;
+    if (byShortcut.current || !window.matchMedia('(pointer: coarse)').matches) search.current?.focus();
+    else ref.current?.querySelector<HTMLElement>('[role="dialog"]')?.focus();
   }, [listShown]);
 
   // Bars above the header move the button down. A new function each time, so
@@ -133,6 +136,7 @@ export function WorkspacePicker() {
   const byKey = useRef(() => {});
   useEffect(() => { byKey.current = () => {
     if (!available || (!isOpen && overlayOpen())) return;
+    byShortcut.current = true;
     closeForms();
     if (!isOpen) open();
     search.current?.focus();
@@ -273,7 +277,7 @@ export function WorkspacePicker() {
       <button
         ref={button}
         type="button"
-        onClick={() => { if (isOpen) close(); else open(); }}
+        onClick={() => { byShortcut.current = false; if (isOpen) close(); else open(); }}
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         aria-keyshortcuts="Control+Shift+O Meta+Shift+O"
@@ -282,24 +286,24 @@ export function WorkspacePicker() {
         {/* The visible workspace stays part of the name: a label replacing it breaks voice control (WCAG 2.5.3). */}
         <span className="sr-only">Switch workspace: </span>
         {activeWorkspace?.kind === 'shared'
-          ? <UsersRound className="w-3.5 h-3.5 text-on-surface-variant" />
+          ? <UsersRound className="w-3.5 h-3.5 shrink-0 text-on-surface-variant" />
           : activeWorkspace?.kind === 'remote'
-            ? <Globe className="w-3.5 h-3.5 text-on-surface-variant" />
-            : <Briefcase className="w-3.5 h-3.5 text-on-surface-variant" />}
-        <span className="max-w-[140px] truncate">{label}</span>
+            ? <Globe className="w-3.5 h-3.5 shrink-0 text-on-surface-variant" />
+            : <Briefcase className="w-3.5 h-3.5 shrink-0 text-on-surface-variant" />}
+        <span className="min-w-0 max-w-[140px] truncate">{label}</span>
         {activeWorkspace?.kind === 'remote' && <span className="text-[10px] text-outline-variant" data-testid="picker-host-badge">{activeWorkspace.hostBadge}</span>}
         {(activeWorkspace?.kind === 'shared' || activeWorkspace?.kind === 'remote') && <RoleBadge role={activeWorkspace.role} />}
         {elsewhere > 0 && <span data-testid="needs-you-elsewhere" title={`${elsewhere} waiting for you in other workspaces`}
-          className="min-w-4 rounded-full bg-primary px-1 text-center text-[10px] font-bold leading-4 text-on-primary">
+          className="min-w-4 shrink-0 rounded-full bg-primary px-1 text-center text-[10px] font-bold leading-4 text-on-primary">
           <span aria-hidden>{elsewhere > 99 ? '99+' : elsewhere}</span>
           <span className="sr-only">, {elsewhere} waiting for you in other workspaces</span>
         </span>}
-        <ChevronDown aria-hidden className="w-3 h-3 text-on-surface-variant" />
+        <ChevronDown aria-hidden className="w-3 h-3 shrink-0 text-on-surface-variant" />
       </button>
 
       {isOpen && (
-        <div role="dialog" aria-label="Workspaces" onKeyDown={onListKey} ref={belowButton}
-          className="fixed inset-x-2 top-[calc(var(--below)+0.25rem)] z-50 flex max-h-[calc(100dvh-var(--below)-0.75rem)] flex-col overflow-hidden rounded-xs border border-outline-variant bg-surface-container shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-1 sm:w-80">
+        <div role="dialog" aria-label="Workspaces" tabIndex={-1} onKeyDown={onListKey} ref={belowButton}
+          className="fixed inset-x-2 top-[calc(var(--below)+0.25rem)] z-50 flex max-h-[calc(100dvh-var(--below)-0.75rem)] flex-col overflow-hidden rounded-xs border border-outline-variant bg-surface-container shadow-xl focus:outline-none sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-1 sm:w-80">
           {renameName !== null ? (
             <form className="p-3 space-y-2.5" onSubmit={(e) => { e.preventDefault(); void handleRename(); }}>
               <label htmlFor="rename-workspace" className="block text-[12px] text-on-surface">rename workspace</label>
