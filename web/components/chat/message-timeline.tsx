@@ -491,29 +491,29 @@ function ToolResultPreviewView({ result, onOpenFile }: { result: ToolResultPrevi
       return null;
     case 'text':
       return (
-        <pre className="mt-1 max-h-40 overflow-auto rounded bg-[#0d1117] border border-white/10 px-2 py-1 text-[11px] font-mono text-on-surface/80 whitespace-pre-wrap">
+        <pre className="mt-1 max-h-40 overflow-auto rounded bg-surface-container-lowest border border-outline-variant px-2 py-1 text-[11px] font-mono text-on-surface whitespace-pre-wrap">
           {result.text}{result.truncated ? '\n…' : ''}
         </pre>
       );
     case 'exit':
       return (
-        <div className="mt-1 max-h-40 overflow-auto rounded bg-[#0d1117] border border-white/10 text-[11px] font-mono">
+        <div className="mt-1 max-h-40 overflow-auto rounded bg-surface-container-lowest border border-outline-variant text-[11px] font-mono">
           <div className={cn('px-2 py-0.5', result.ok ? 'text-tertiary' : 'text-error')}>
             exit {result.code}
           </div>
           {result.tail && (
-            <pre className="px-2 py-1 text-on-surface/70 whitespace-pre-wrap border-t border-white/5">{result.tail}</pre>
+            <pre className="px-2 py-1 text-on-surface whitespace-pre-wrap border-t border-outline-variant">{result.tail}</pre>
           )}
         </div>
       );
     case 'list':
       return (
-        <ul className="mt-1 max-h-40 overflow-auto rounded bg-[#0d1117] border border-white/10 px-2 py-1 text-[11px] font-mono text-on-surface/80 space-y-px">
+        <ul className="mt-1 max-h-40 overflow-auto rounded bg-surface-container-lowest border border-outline-variant px-2 py-1 text-[11px] font-mono text-on-surface space-y-px">
           {result.items.map((item, i) => (
             <li key={i} className="truncate" title={item}>{item}</li>
           ))}
           {result.total != null && result.total > result.items.length && (
-            <li className="text-on-surface-variant/60 italic">…{result.total - result.items.length} more</li>
+            <li className="text-on-surface-variant italic">…{result.total - result.items.length} more</li>
           )}
         </ul>
       );
@@ -534,7 +534,7 @@ function ToolResultPreviewView({ result, onOpenFile }: { result: ToolResultPrevi
         <>
           <FileText className="h-3 w-3 shrink-0" />
           <span className="truncate" title={result.path}>{result.path.replace(/\\/g, '/').split('/').slice(-2).join('/')}</span>
-          {result.bytes != null && <span className="text-on-surface-variant/60">({result.bytes}B)</span>}
+          {result.bytes != null && <span className="text-on-surface-variant">({result.bytes}B)</span>}
         </>
       );
       return onOpenFile ? (
@@ -801,15 +801,15 @@ function FileDiffView({ change }: { change: FileChange }) {
     const oldLines = change.oldContent!.split('\n');
     const newLines = change.content!.split('\n');
     return (
-      <div className="mt-1 rounded bg-[#0d1117] border border-white/10 overflow-auto max-h-48 text-xs font-mono">
+      <div className="mt-1 rounded bg-surface-container-lowest border border-outline-variant overflow-auto max-h-48 text-xs font-mono">
         {oldLines.map((line, i) => (
-          <div key={`old-${i}`} className="px-2 py-px bg-error-container/60 text-error whitespace-pre">
-            <span className="select-none text-error/60 mr-2">-</span>{line}
+          <div key={`old-${i}`} className="px-2 py-px bg-error-container text-on-error-container whitespace-pre">
+            <span className="select-none mr-2">-</span>{line}
           </div>
         ))}
         {newLines.map((line, i) => (
-          <div key={`new-${i}`} className="px-2 py-px bg-tertiary-container/60 text-tertiary whitespace-pre">
-            <span className="select-none text-tertiary/60 mr-2">+</span>{line}
+          <div key={`new-${i}`} className="px-2 py-px bg-tertiary-container text-on-tertiary-container whitespace-pre">
+            <span className="select-none mr-2">+</span>{line}
           </div>
         ))}
       </div>
@@ -820,10 +820,10 @@ function FileDiffView({ change }: { change: FileChange }) {
   if (change.content !== undefined) {
     const lines = change.content.split('\n');
     return (
-      <div className="mt-1 rounded bg-[#0d1117] border border-white/10 overflow-auto max-h-48 text-xs font-mono">
+      <div className="mt-1 rounded bg-surface-container-lowest border border-outline-variant overflow-auto max-h-48 text-xs font-mono">
         {lines.map((line, i) => (
-          <div key={i} className="px-2 py-px bg-tertiary-container/60 text-tertiary whitespace-pre">
-            <span className="select-none text-tertiary/60 mr-2">+</span>{line}
+          <div key={i} className="px-2 py-px bg-tertiary-container text-on-tertiary-container whitespace-pre">
+            <span className="select-none mr-2">+</span>{line}
           </div>
         ))}
       </div>

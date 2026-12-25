@@ -455,6 +455,9 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- Markdown code blocks, file diffs, and chat tool output use readable colors in light and dark mode.
+- Onboarding uses a light canvas in light mode, with clearer setup choices and a visible primary action.
+
 - On a phone, a permission or approval request shows what it asks above its
   buttons; the buttons covered the text.
 

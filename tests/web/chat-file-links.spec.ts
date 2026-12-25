@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright';
 import { json, selectChatSession } from './fixtures/api-stubs';
 import { expect, test } from './fixtures/auth';
 
@@ -18,5 +19,39 @@ for (const form of ['path', 'absolute-url', 'file-url']) {
     await page.getByRole('button', { name: 'Demo log', exact: true }).click();
     await expect(page.locator('.workspace-file-view .cm-content')).toContainText('synthetic demo evidence');
     expect(requested).toBe(path); expect(new URL(page.url()).pathname).toBe('/chat');
+  });
+}
+
+for (const theme of ['light', 'dark']) {
+  test(`${theme} chat code and file diffs have readable contrast`, async ({ authenticatedPage: page }) => {
+    await page.addInitScript(theme => localStorage.setItem('octipus-theme', theme), theme);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const path = '/home/patrice/demo.txt';
+    await page.route('**/api/sessions/sess-1/messages**', route => json(route, 200, { messages: [{
+      id: 'contrast-fixture', role: 'assistant', createdAt: '2026-12-24T10:00:00Z',
+      content: ['Run `status` to check.', '', '```sh', 'status --verbose', '```', '', `[Open demo](<${path}>)`].join('\n'),
+    }] }));
+    await page.route('**/api/sessions/sess-1/files?*', route => json(route, 200, {
+      type: 'text', path, content: 'context line\nold line\nlast line', version: 'v1',
+    }));
+    async function checkContrast(selector: string) {
+      const result = await new AxeBuilder({ page }).include(selector).withRules(['color-contrast']).analyze();
+      expect(result.violations.flatMap(rule => rule.nodes.map(node => node.failureSummary))).toEqual([]);
+    }
+
+    await page.goto('/chat?session=sess-1');
+    await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+    await expect(page.getByRole('button', { name: 'Copy code' })).toBeVisible();
+    await checkContrast('[data-testid="assistant-message-body"]');
+
+    await page.getByRole('button', { name: 'Open demo' }).click();
+    const file = page.locator('.workspace-file-view');
+    await file.getByRole('button', { name: 'Edit', exact: true }).click();
+    await file.locator('.cm-content').fill('context line\nnew line\nlast line');
+    await file.getByRole('button', { name: 'Diff', exact: true }).click();
+    await expect(file.getByText('context line', { exact: false })).toBeVisible();
+    await expect(file.getByText('old line', { exact: false })).toBeVisible();
+    await expect(file.getByText('new line', { exact: false })).toBeVisible();
+    await checkContrast('.workspace-file-view pre');
   });
 }

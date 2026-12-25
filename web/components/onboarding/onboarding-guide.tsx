@@ -328,10 +328,10 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
       state.progress.completedAt ? 'Shall we set up something else?' : "Let's set up Octipus together",
       line,
       <>
-        <div className="rounded-xl border border-secondary/30 bg-secondary-container/30 p-4 sm:p-5">
+        <div className="rounded-xl border border-secondary/30 bg-secondary-container p-4 sm:p-5">
           <p className="text-sm font-semibold text-on-surface">Start with the basics</p>
           <p className="mt-1 text-sm text-on-surface-variant">You only need one AI model to chat and ask for help. Mail, project folders and background work can wait.</p>
-          <button type="button" onClick={() => start(true)} className="desk-companion-button mt-4">Start with the basics <ArrowRight className="h-4 w-4" /></button>
+          <button type="button" onClick={() => start(true)} className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-on-primary hover:bg-primary-dim focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">Start with the basics <ArrowRight className="h-4 w-4" /></button>
         </div>
         <div><h3 className="text-sm font-semibold text-on-surface">Or tailor Octipus to your work</h3><p className="mt-1 text-sm text-on-surface-variant">Optional. Pick what fits; you can add more later.</p></div>
         <div className="grid gap-3 @lg:grid-cols-2">
@@ -345,7 +345,7 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
                 role="checkbox"
                 aria-checked={on}
                 onClick={() => toggleUseCase(u.id)}
-                className={`text-left rounded-xl border p-4 transition-colors ${on ? 'border-primary bg-primary/10' : 'border-outline-variant/40 hover:border-primary/60'}`}
+                className={`text-left rounded-xl border p-4 transition-colors ${on ? 'border-primary bg-primary-container' : 'border-outline-variant bg-surface-container-low hover:border-primary'}`}
               >
                 <span className="flex items-center gap-2 font-semibold text-on-surface">
                   <Icon className={`w-4 h-4 ${on ? 'text-primary' : 'text-on-surface-variant'}`} aria-hidden />
@@ -353,7 +353,7 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
                   {on && <Check className="w-4 h-4 text-primary ml-auto" aria-hidden />}
                 </span>
                 <span className="block mt-1 text-xs text-on-surface-variant">{u.summary}</span>
-                <span className="block mt-2 text-[11px] text-on-surface-variant/80">Sets up: {u.sets.join(' · ')}</span>
+                <span className="block mt-2 text-[11px] text-on-surface-variant">Sets up: {u.sets.join(' · ')}</span>
               </button>
             );
           })}

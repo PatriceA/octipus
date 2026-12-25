@@ -55,7 +55,7 @@ export function CopyButton({ text, label, className }: { text: string; label: st
 
 export function CodeBlock({ language, code }: { language: string; code: string }) {
   return (
-    <div className="relative my-3 rounded-xs bg-surface-container-lowest text-gray-100 overflow-hidden">
+    <div className="relative my-3 rounded-xs bg-surface-container-lowest text-on-surface overflow-hidden">
       <div className="flex items-center justify-between px-4 py-1.5 bg-surface-container-low text-xs text-on-surface-variant">
         <span>{language || 'text'}</span>
         <CopyButton text={code} label="Copy code" />
