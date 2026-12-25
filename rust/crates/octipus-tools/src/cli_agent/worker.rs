@@ -1337,7 +1337,7 @@ impl Shared {
         {
             return;
         }
-        let guidance: Vec<Message> = self.steering_queue.drain(..).collect();
+        let guidance: Vec<Message> = std::mem::take(&mut self.steering_queue);
         let uuid = uuid::Uuid::new_v4().to_string();
         let content: Vec<&str> = guidance.iter().map(|m| m.content.as_str()).collect();
         if self.native_steering {
@@ -2249,7 +2249,7 @@ impl CliWorker {
             };
             return (shown, true);
         }
-        let presented: Vec<Message> = sh.steering_queue.drain(..).collect();
+        let presented: Vec<Message> = std::mem::take(&mut sh.steering_queue);
         sh.turn.messages.extend(presented.iter().cloned());
         (presented, false)
     }
@@ -2488,7 +2488,6 @@ impl CliWorker {
     /// # Errors
     /// The invocation could not run or the CLI failed; a stopped run is `Ok`
     /// with what it captured (the caller reads [`WorkerSnapshot::aborted`]).
-    #[must_use]
     pub fn execute_cli(&self, opts: ExecOpts) -> BoxFuture<'_, Result<String, CliError>> {
         Box::pin(self.execute_once(opts))
     }

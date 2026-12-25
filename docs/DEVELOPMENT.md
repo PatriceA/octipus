@@ -19,6 +19,12 @@ bundled PostgreSQL build targets Linux x86_64. See [Installation](INSTALLATION.m
 for external PostgreSQL and Windows requirements. Set the [administrator
 environment variables](INSTALLATION.md#headless-setup) before setup.
 
+When a new stable Rust release is available, update `rust/rust-toolchain.toml`
+and the backend CI versions together. The Docker builder reads the workspace
+pin. The plugin store builds using the toolchain at its own `OCTIPUS_REF`.
+Advancing that reference is a separate update that includes rebuilding and
+verifying the plugin packages.
+
 ```bash
 (cd rust && cargo build --release --locked --bin octipus --bin octipus-mcp)
 bin/octi setup --non-interactive
