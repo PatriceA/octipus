@@ -30,7 +30,7 @@ use crate::pipeline::settings::js_number;
 use crate::pipeline::{Failure, Principal, Reply, js_trim};
 
 const PERSONA_JSON: &str = include_str!("../../../../../contract/persona.json");
-const TONES: &[&str] = &[
+pub(crate) const TONES: &[&str] = &[
     "dry",
     "playful",
     "neutral",
@@ -38,7 +38,7 @@ const TONES: &[&str] = &[
     "terse",
     "verbose",
 ];
-const NARRATIONS: &[&str] = &["off", "minimal", "chatty"];
+pub(crate) const NARRATIONS: &[&str] = &["off", "minimal", "chatty"];
 
 // ── captured data ────────────────────────────────────────────────────────
 
@@ -864,6 +864,36 @@ macro_rules! user_or_reply {
             Err(reply) => return Ok(reply),
         }
     };
+}
+
+/// The parts of a persona an agent package carries: name, tone, narration.
+/// Facts about the user never leave with it.
+pub(crate) async fn shared(
+    state: &AppState,
+    user: &str,
+) -> Result<(String, String, String), Failure> {
+    let c = ctx(state)?;
+    let r = resolve(c.db, c.data, user).await;
+    Ok((r.name.clone(), r.tone.clone(), r.narration.clone()))
+}
+
+/// Sets what [`shared`] carries; what `/persona` would say about each.
+pub(crate) async fn apply_shared(
+    state: &AppState,
+    user: &str,
+    name: &str,
+    tone: &str,
+    narration: &str,
+) -> Result<Vec<String>, Failure> {
+    let c = ctx(state)?;
+    let mut said = vec![rename(c.db, c.data, user, name).await?];
+    if !tone.is_empty() {
+        said.push(set_tone(c.db, c.data, user, tone).await?);
+    }
+    if !narration.is_empty() {
+        said.push(set_narration(c.db, c.data, user, narration).await?);
+    }
+    Ok(said)
 }
 
 /// `GET /api/persona`.

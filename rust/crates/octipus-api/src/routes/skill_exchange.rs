@@ -51,7 +51,7 @@ fn not_authenticated() -> Reply {
 }
 
 /// `toBundleSkill`: the canonical fields of a row, nulls defaulted.
-fn bundle_skill(row: &Value) -> Value {
+pub(crate) fn bundle_skill(row: &Value) -> Value {
     let text = |k: &str| row.get(k).and_then(Value::as_str).unwrap_or_default();
     let mut out = Map::new();
     for key in ["name", "category", "description", "content"] {
@@ -112,27 +112,7 @@ pub(crate) async fn export(
             "Mounted skills are not exported: they can carry supporting files a bundle has no room for. Copy their SKILL.md folder instead.",
         ));
     }
-    let columns = "json_build_object('id', s.id, 'name', s.name, 'category', s.category,
-        'description', s.description, 'content', s.content, 'principles', s.principles,
-        'bestPractices', s.best_practices, 'antiPatterns', s.anti_patterns,
-        'frameworks', s.frameworks)::text";
-    let texts: Vec<String> = if user.is_admin {
-        sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT {columns} FROM skills s WHERE s.id = ANY($1)"
-        )))
-        .bind(&ids)
-        .fetch_all(state.db()?)
-        .await?
-    } else {
-        sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT {columns} FROM skills s WHERE s.id = ANY($2) AND {VISIBLE}"
-        )))
-        .bind(&user.id)
-        .bind(&ids)
-        .fetch_all(state.db()?)
-        .await?
-    };
-    let found = rows(&texts)?;
+    let found = visible_skills(state.db()?, user, &ids).await?;
     if found.len() != ids.len() {
         return Ok(status(
             StatusCode::NOT_FOUND,
@@ -165,6 +145,77 @@ pub(crate) async fn export(
     })))
 }
 
+/// The rows of `ids` the caller may read, with their ids.
+pub(crate) async fn visible_skills(
+    db: &sqlx::PgPool,
+    user: &User,
+    ids: &[String],
+) -> Result<Vec<Value>, Failure> {
+    let columns = "json_build_object('id', s.id, 'name', s.name, 'category', s.category,
+        'description', s.description, 'content', s.content, 'principles', s.principles,
+        'bestPractices', s.best_practices, 'antiPatterns', s.anti_patterns,
+        'frameworks', s.frameworks)::text";
+    let texts: Vec<String> = if user.is_admin {
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT {columns} FROM skills s WHERE s.id = ANY($1)"
+        )))
+        .bind(ids)
+        .fetch_all(db)
+        .await?
+    } else {
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT {columns} FROM skills s WHERE s.id = ANY($2) AND {VISIBLE}"
+        )))
+        .bind(&user.id)
+        .bind(ids)
+        .fetch_all(db)
+        .await?
+    };
+    rows(&texts)
+}
+
+/// The names (as [`name_key`]) the caller already has a skill under.
+pub(crate) async fn taken_names(
+    state: &AppState,
+    user: &User,
+) -> Result<std::collections::HashSet<String>, Failure> {
+    Ok(collisions(state, &user.id, user.is_admin)
+        .await?
+        .into_keys()
+        .collect())
+}
+
+/// Writes a [`validate_skill`]ed skill as `owner`'s own; its id.
+pub(crate) async fn insert_skill(
+    tx: &mut sqlx::PgConnection,
+    name: &str,
+    s: &Value,
+    owner: Option<&str>,
+    in_person: bool,
+) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar(
+        "INSERT INTO skills (id, name, category, description, content, principles,
+            best_practices, anti_patterns, frameworks, is_system, user_id, org_id,
+            owner_edited_at)
+         VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5::jsonb, $6::jsonb,
+            $7::jsonb, $8::jsonb, false, $9::uuid, NULL,
+            CASE WHEN $10 THEN now() END)
+         RETURNING id",
+    )
+    .bind(name)
+    .bind(s["category"].as_str())
+    .bind(s["description"].as_str())
+    .bind(s["content"].as_str())
+    .bind(s["principles"].to_string())
+    .bind(s["bestPractices"].to_string())
+    .bind(s["antiPatterns"].to_string())
+    .bind(s["frameworks"].to_string())
+    .bind(owner)
+    .bind(in_person)
+    .fetch_one(tx)
+    .await
+}
+
 /// `GET /api/skills/exchange/registry?q&tag`.
 pub(crate) async fn registry(
     State(state): State<Arc<AppState>>,
@@ -191,7 +242,7 @@ pub(crate) async fn registry(
 }
 
 /// A refused import (`SkillBundleError`).
-struct Refusal(StatusCode, String);
+pub(crate) struct Refusal(StatusCode, pub(crate) String);
 
 impl Refusal {
     fn bad(message: impl Into<String>) -> Self {
@@ -326,7 +377,7 @@ fn strict_skill(parsed: super::skill_registry::Parsed, which: &str) -> Result<Va
     validate_skill(&input, which)
 }
 
-fn validate_skill(input: &Value, which: &str) -> Result<Value, Refusal> {
+pub(crate) fn validate_skill(input: &Value, which: &str) -> Result<Value, Refusal> {
     let shape = [
         ("name", Field::Required(name_schema)),
         ("category", Field::Required(category_schema)),
@@ -367,7 +418,7 @@ fn split_skills(md: &str) -> Vec<&str> {
 }
 
 /// The lower-cased trimmed name skills collide by.
-fn name_key(name: &str) -> String {
+pub(crate) fn name_key(name: &str) -> String {
     js_trim(name).to_lowercase()
 }
 
@@ -506,7 +557,7 @@ impl<'a> Sources<'a> {
     }
 }
 
-fn may_write(scopes: &[String]) -> bool {
+pub(crate) fn may_write(scopes: &[String]) -> bool {
     scopes.is_empty()
         || scopes
             .iter()
@@ -923,27 +974,7 @@ async fn install_import(
             Plan::Skip(i) => skipped.push(import.skills[*i]["name"].clone()),
             Plan::Create(i, name) => {
                 let s = &import.skills[*i];
-                let id: String = sqlx::query_scalar(
-                    "INSERT INTO skills (id, name, category, description, content, principles,
-                        best_practices, anti_patterns, frameworks, is_system, user_id, org_id,
-                        owner_edited_at)
-                     VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5::jsonb, $6::jsonb,
-                        $7::jsonb, $8::jsonb, false, $9::uuid, NULL,
-                        CASE WHEN $10 THEN now() END)
-                     RETURNING id",
-                )
-                .bind(name)
-                .bind(s["category"].as_str())
-                .bind(s["description"].as_str())
-                .bind(s["content"].as_str())
-                .bind(s["principles"].to_string())
-                .bind(s["bestPractices"].to_string())
-                .bind(s["antiPatterns"].to_string())
-                .bind(s["frameworks"].to_string())
-                .bind(owner)
-                .bind(in_person)
-                .fetch_one(&mut *tx)
-                .await?;
+                let id = insert_skill(&mut tx, name, s, owner, in_person).await?;
                 created.push(json!({ "id": id, "name": name }));
             }
             Plan::Replace(i, target) => {
