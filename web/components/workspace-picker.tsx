@@ -10,6 +10,7 @@ import { byRecentUse, useRecentWorkspaces } from '@/lib/recent-workspaces';
 import { overlayOpen } from '@/lib/shortcut-guard';
 import { cn } from '@/lib/utils';
 import { type SpaceRole, useWorkspace } from '@/lib/workspace-context';
+import { moveNoteDrafts } from '@/lib/note-drafts';
 
 /** A member's role in a space, as a small badge (owner stands out). */
 export function RoleBadge({ role }: { role: SpaceRole }) {
@@ -63,7 +64,7 @@ function Row({ name, note, icon: Icon, active, counts, badge, action, onSelect }
 export function WorkspacePicker() {
   const router = useRouter();
   const { user, isAuthenticated } = useAuth();
-  const { workspaces, spaces, remoteSpaces, activeWorkspace, switchWorkspace, disabled, isLoading, createWorkspace, createSpace, refresh } =
+  const { workspaces, spaces, remoteSpaces, activeWorkspace, switchWorkspace, dismissNotice, disabled, isLoading, createWorkspace, createSpace, refresh } =
     useWorkspace();
   const [isOpen, setIsOpen] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
@@ -192,7 +193,12 @@ export function WorkspacePicker() {
       // It is not the user's any more: nothing may name it from here on.
       const others = workspaces.filter((w) => w.id !== transferTarget.id);
       const next = others.find((w) => w.isDefault) ?? others[0];
-      if (next) switchWorkspace(next.id);
+      if (next) {
+        moveNoteDrafts(transferTarget.id, next.id);
+        switchWorkspace(next.id);
+      }
+      // A read on its way during the transfer may have been refused.
+      dismissNotice();
       await refresh();
       setTransferTarget(null);
       setTransferUsername('');

@@ -6,7 +6,7 @@ import { useLocation } from 'react-router-dom';
 import { api, ApiError, WORKSPACE_DENIED_EVENT, type WorkspaceDeniedDetail } from './api';
 import { useAuth } from './auth-context';
 import { lastWorkspace, rememberWorkspace } from './last-workspace';
-import { moveNoteDrafts } from './note-drafts';
+import { endDraftMoves, moveNoteDrafts } from './note-drafts';
 import type { RemoteSpace } from './remote-spaces';
 
 export interface Workspace {
@@ -229,6 +229,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     // The header follows at once, before any request of the new render.
     api.setWorkspaceId(id, id && remoteIdsRef.current.has(id) ? 'remote' : 'local');
     activeIdRef.current = id;
+    if (id) endDraftMoves(id);
     setActiveId(id);
     if (typeof window !== 'undefined') {
       if (id) localStorage.setItem(STORAGE_KEY, id);
@@ -245,6 +246,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     // Nothing of the previous account stays, also when nobody signed out.
     if (!isAuthenticated || listedFor.current !== userId) {
       listedFor.current = userId;
+      endDraftMoves();
       api.setWorkspaceId(null);
       activeIdRef.current = null;
       setWorkspaces([]);
@@ -308,9 +310,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       // The workspace selected last time is gone (deleted, or the user was
       // removed while away): say so, as during the session (below).
       if (firstLoad && stored && !find(stored)) {
-        if (next) moveNoteDrafts(stored, next.id);
+        // Another account's selection says nothing, and its drafts stay its own.
         const last = userId ? lastWorkspace(userId) : null;
-        if (last?.id === stored) setNotice({ kind: 'lost', text: `You no longer have access to ${last.name}` });
+        if (last?.id === stored) {
+          if (next) moveNoteDrafts(stored, next.id);
+          setNotice({ kind: 'lost', text: `You no longer have access to ${last.name}` });
+        }
       }
       const changed = activeIdRef.current !== null && next?.id !== activeIdRef.current;
       select(next?.id ?? null);

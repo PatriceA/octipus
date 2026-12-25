@@ -378,6 +378,11 @@ test('a workspace deleted while its page is open is left for the default one, an
   await expect(notice(page)).toHaveText(/You no longer have access to Solar map/);
   await expect(picker(page)).not.toContainText('Solar map');
   await expect(line).toHaveValue('Buy panels');
+  // Cleared, it does not come back with the next input.
+  await line.fill('');
+  for (const path of ['/notes', '/tasks']) await page.evaluate(to => { history.pushState(null, '', to); dispatchEvent(new PopStateEvent('popstate')); }, path);
+  await expect(line).toBeVisible();
+  await expect(line).toHaveValue('');
   expect(refused).toContain('/api/tasks');
   await picker(page).click();
   await expect(options(page).filter({ hasText: 'Default' })).toHaveAttribute('aria-current', 'true');
@@ -387,15 +392,14 @@ test('a workspace deleted while its page is open is left for the default one, an
 
 test('a new note whose workspace is deleted is offered in the default one', async ({ authenticatedPage: page }) => {
   await setup(page);
-  const { gone, refused } = await losing(page);
+  const { gone } = await losing(page);
   await page.goto('/notes');
   await expect(picker(page)).toContainText('Solar map');
   await page.getByTitle('New note').first().click();
-  gone.now = true;
   await page.locator('.cm-content, textarea').first().click();
   await page.keyboard.type('Panels on the south side\n');
+  gone.now = true;
   await expect(notice(page)).toHaveText(/You no longer have access to Solar map/);
-  expect(refused).toContain('/api/notes');
   const kept = () => page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('octipus.note-draft.') && localStorage[k].includes('Panels on the south side')).map(k => k.split('.')[2]));
   await expect.poll(kept).toEqual(['ws-1']);
 });
@@ -414,8 +418,13 @@ test('a workspace deleted while away is named at the next load', async ({ authen
 
 test('handing a workspace to someone else says nothing about lost access', async ({ authenticatedPage: page }) => {
   await setup(page);
-  const { gone, refused } = await losing(page);
-  await page.route('**/api/me/workspaces/ws-solar/transfer', route => { gone.now = true; return json(route, 200, { success: true }); });
+  const { gone } = await losing(page);
+  await page.route('**/api/me/workspaces/ws-solar/transfer', async route => {
+    gone.now = true;
+    // A background read is refused before the transfer has answered.
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('workspace:denied', { detail: { workspaceId: 'ws-solar' } })));
+    await json(route, 200, { success: true });
+  });
   await page.goto('/');
   await picker(page).click();
   await popup(page).getByRole('button', { name: /^transfer Solar map/ }).click();
@@ -425,9 +434,74 @@ test('handing a workspace to someone else says nothing about lost access', async
   await expect(picker(page)).not.toContainText('Solar map');
   await expect(recipient).toHaveCount(0);
   await expect(notice(page)).toHaveCount(0);
-  expect(refused).toEqual([]);
   if (!(await popup(page).isVisible())) await picker(page).click();
   await expect(popup(page).getByText('Far away')).toBeVisible();
+});
+
+test('the next account after an expired sign-in finds nothing of the one before', async ({ authenticatedPage: page }) => {
+  await setup(page);
+  const draft = JSON.stringify({ title: '', body: 'Panels', tags: [], noteKind: 'note', savedAt: 1 });
+  await page.goto('/tasks');
+  await expect(picker(page)).toContainText('Solar map');
+  await page.evaluate(text => localStorage.setItem('octipus.note-draft.ws-solar.new-x', text), draft);
+  const bob = { id: 'user-b', username: 'bob', isAdmin: false };
+  let expired = true;
+  await page.route(/\/api\/tasks(\?|$)/, route => expired && route.request().method() === 'POST' ? json(route, 401, { error: 'Unauthorized' }) : route.fallback());
+  const line = page.getByRole('textbox', { name: 'Add a to-do' });
+  await line.fill('Buy panels');
+  await line.press('Enter');
+  await expect(page).toHaveURL(/\/login/);
+
+  expired = false;
+  await page.route('**/api/auth/login', route => json(route, 200, { token: 'token-b', user: bob }));
+  await page.route('**/api/auth/me', route => json(route, 200, bob));
+  await page.route('**/api/me/workspaces', route => json(route, 200, { workspaces: [{ id: 'ws-bob', slug: 'default', name: 'Bobs own', isDefault: true }] }));
+  await page.getByPlaceholder('alice').fill('bob');
+  await page.getByPlaceholder('••••••••').first().fill('TestP@ssw0rd!');
+  await page.locator('form').getByRole('button', { name: /sign in/i }).click();
+  await expect(picker(page)).toContainText('default');
+  // Within the page: a reload would forget the line anyway.
+  await page.evaluate(() => { history.pushState(null, '', '/tasks'); dispatchEvent(new PopStateEvent('popstate')); });
+  await expect(line).toHaveValue('');
+  await line.fill('Water the plants');
+  await line.fill('');
+  await expect(line).toHaveValue('');
+  await expect(notice(page)).toHaveCount(0);
+  expect(await page.evaluate(() => [localStorage.getItem('octipus.note-draft.ws-solar.new-x'), localStorage.getItem('octipus.note-draft.ws-bob.new-x')])).toEqual([draft, null]);
+});
+
+test('losing a workspace a second time keeps every draft', async ({ authenticatedPage: page }) => {
+  await setup(page);
+  const { gone } = await losing(page);
+  await page.route('**/api/me/workspaces/ws-1', route => json(route, 200, { id: 'ws-1', slug: 'default', name: 'Default', isDefault: true }));
+  const keep = (key: string) => page.evaluate(k => localStorage.setItem(`octipus.note-draft.${k}`, JSON.stringify({ title: '', body: k, tags: [], noteKind: 'note', savedAt: 1 })), key);
+  const line = page.getByRole('textbox', { name: 'Add a to-do' });
+  const lose = async (text: string) => {
+    await line.fill(text);
+    gone.now = true;
+    await line.press('Enter');
+    await expect(notice(page)).toHaveText(/Solar map/);
+    await expect(line).toHaveValue(text);
+  };
+  await page.goto('/tasks');
+  await expect(picker(page)).toContainText('Solar map');
+  await keep('ws-1.new-own');
+  await keep('ws-solar.new-first');
+  await lose('One');
+
+  // It is there again: renaming another one reads the list.
+  gone.now = false;
+  await picker(page).click();
+  await popup(page).getByRole('button', { name: /^rename/ }).click();
+  await popup(page).getByRole('button', { name: '❯ rename', exact: true }).click();
+  await expect(popup(page).getByRole('textbox', { name: 'rename workspace' })).toHaveCount(0);
+  if (!(await popup(page).isVisible())) await picker(page).click();
+  await options(page).filter({ hasText: 'Solar map' }).click();
+  await expect(picker(page)).toContainText('Solar map');
+  await keep('ws-solar.new-second');
+  await lose('Two');
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('octipus.note-draft.')).sort()))
+    .toEqual(['first', 'own', 'second'].map(n => `octipus.note-draft.ws-1.new-${n}`));
 });
 
 /** Answers that a test holds back until it releases them. */

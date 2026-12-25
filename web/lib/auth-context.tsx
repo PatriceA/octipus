@@ -8,7 +8,7 @@ import { isPublicPath } from './public-routes';
 import { api, ApiError } from './api';
 import { forgetWorkspace } from './last-workspace';
 import { clearNoteDrafts } from './note-drafts';
-import { forgetUnsentLine } from './unsent-line';
+import { forgetUnsentLines } from './unsent-line';
 
 interface User {
   id: string;
@@ -69,7 +69,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Unsaved note drafts kept in this browser belong to the account leaving.
     clearNoteDrafts();
     forgetWorkspace();
-    forgetUnsentLine();
+    forgetUnsentLines();
     clearSession();
     router.push('/login');
   }, [clearSession, router]);

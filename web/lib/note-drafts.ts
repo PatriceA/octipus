@@ -33,7 +33,7 @@ const moved = new Map<string, string>();
  * `new-<random>` for a note not created yet (each new note its own key).
  */
 export function noteDraftKey(workspaceId: string | null | undefined, local: string): string {
-  return `${PREFIX}.${(workspaceId && moved.get(workspaceId)) ?? workspaceId ?? 'personal'}.${local}`;
+  return `${PREFIX}.${moved.get(workspaceId ?? '') ?? workspaceId ?? 'personal'}.${local}`;
 }
 
 /** A fresh `local` key for a note being created. */
@@ -61,16 +61,24 @@ export function latestNewNoteDraft(workspaceId: string | null | undefined): { lo
   return best;
 }
 
-/** The drafts of a workspace that is gone: kept in the one that is used instead. */
+/** The drafts of a workspace the user no longer has: kept in the one that is used instead. */
 export function moveNoteDrafts(from: string, to: string): void {
-  const prefix = noteDraftKey(from, '');
+  if (from === to) return;
+  // Not `noteDraftKey`: after an earlier move it already names another one.
+  const prefix = `${PREFIX}.${from}.`;
   for (const key of storageKeys().filter((k) => k.startsWith(prefix))) {
     const draft = readNoteDraft(key);
     if (!draft) continue;
-    writeNoteDraft(noteDraftKey(to, key.slice(prefix.length)), draft);
+    writeNoteDraft(`${PREFIX}.${to}.${key.slice(prefix.length)}`, draft);
     removeNoteDraft(key);
   }
   moved.set(from, to);
+}
+
+/** The workspace is there again (`undefined`: another account is), so its drafts are its own. */
+export function endDraftMoves(workspaceId?: string): void {
+  if (workspaceId) moved.delete(workspaceId);
+  else moved.clear();
 }
 
 /** Remove every note draft kept in this browser (signing out: the next person here must not see them). */
