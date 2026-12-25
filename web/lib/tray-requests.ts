@@ -5,18 +5,16 @@
  * back here (`web/src-tauri/src/companion.rs`). The main window stays loaded
  * while hidden, so it is the one that sends them.
  */
-import { useQuery } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef } from 'react';
-import type { CompanionGoalView } from '../../src/shared/companion-supervision';
-import { api } from './api';
 import { useGatewayStatus } from './gateway-context';
-import { type Waiting, waitingApproval, waitingDecision, waitingPermission } from './pending-requests';
+import { useNeedsYou } from './needs-you';
+import { type Waiting, waitingApproval, waitingPermission, waitingThread } from './pending-requests';
 import { usePermissions } from './permission-context';
 import { isDesktop } from './tauri-backend';
 import { notifyDesktop, onTrayAnswer, updateTrayRequests } from './tauri-companion';
-import { useWorkspace } from './workspace-context';
-import { sessionHref } from './workspace-links';
+import { inWorkspace, sessionHref } from './workspace-links';
 
 /** Entries the menu lists; the rest are counted. */
 const LISTED = 8;
@@ -26,20 +24,20 @@ export function useTrayRequests(signedIn: boolean): void {
   const router = useRouter();
   const { permissions, approvals, approvePermission, denyPermission, approveApproval, denyApproval, approvalNotice } = usePermissions();
   const status = useGatewayStatus();
-  const { activeWorkspace } = useWorkspace();
-  const { data } = useQuery({
-    queryKey: ['companion', activeWorkspace?.id],
-    queryFn: () => api.get<{ goals: CompanionGoalView[] }>('/companion/goals'),
-    enabled: desktop && signedIn && activeWorkspace?.kind === 'personal',
-    refetchInterval: 30_000,
-  });
+  // The window is hidden while the tray is used.
+  const { data } = useNeedsYou(desktop && signedIn, true);
+  // A request that came or was answered changes what needs you: read it again now.
+  const queries = useQueryClient();
+  const open = [...permissions, ...approvals].map((request) => request.requestId).join();
+  useEffect(() => { void queries.invalidateQueries({ queryKey: ['needs-you'] }); }, [queries, open]);
 
   // Offline nothing can be answered; the list returns with the connection.
-  const waiting: Waiting[] = signedIn && status !== 'disconnected' && status !== 'too_many_tabs' ? [
-    ...permissions.map(waitingPermission),
-    ...approvals.map(waitingApproval),
-    ...(activeWorkspace?.kind === 'personal' ? data?.goals ?? [] : []).filter((goal) => goal.state === 'needs_decision').map(waitingDecision),
-  ] : [];
+  const requests: Waiting[] = [...permissions.map(waitingPermission), ...approvals.map(waitingApproval)];
+  const asked = new Set(requests.map((request) => request.sessionId));
+  // A thread whose request is listed above is not listed again.
+  const threads = (data?.items ?? []).filter((item) => !item.sessions.some((session) => asked.has(session.id)));
+  const waiting: Waiting[] = signedIn && status !== 'disconnected' && status !== 'too_many_tabs'
+    ? [...requests, ...threads.map(waitingThread)] : [];
   const listed = JSON.stringify({ requests: waiting.slice(0, LISTED), total: waiting.length });
 
   useEffect(() => {
@@ -54,7 +52,7 @@ export function useTrayRequests(signedIn: boolean): void {
   useEffect(() => { answer.current = (id, action) => {
     const item = waiting.find((entry) => entry.id === id);
     if (action === 'open') {
-      router.push(item?.goalId ? `/companion?goal=${item.goalId}`
+      router.push(item?.goalId ? inWorkspace(`/companion?goal=${item.goalId}`, item.workspaceId)
         : item?.sessionId ? sessionHref(item.sessionId, item.workspaceId) : '/chat');
       return;
     }

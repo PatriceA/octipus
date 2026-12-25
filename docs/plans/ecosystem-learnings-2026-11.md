@@ -50,7 +50,7 @@ Updated 2026-12-24. The table says per item what is built and what is open.
 | C3, C7 | Not started | Inline UI exists for C3 (`web/components/chat/inline-ui/`); no ICS feed, Discord or Mattermost |
 | C5 request card, secret references | Built | `request_secret` (`octipus-api/src/secret_requests.rs`, `web/components/secret-request-form.tsx`; [AUTHENTICATED-CONNECTIONS.md](../AUTHENTICATED-CONNECTIONS.md#an-agent-asks-for-a-key)). 1Password and Bitwarden references: `octipus-api/src/secret_refs.rs` ([how to](../AUTHENTICATED-CONNECTIONS.md#keep-the-value-in-1password-or-bitwarden)). The tools `op` and `bws` are not in the Docker image, and no real account was tried yet |
 | C6 links and Try skill | Web part done | `/chat?new=1&prompt=&skill=` and a Try skill button (`web/lib/prompt-link.ts`). Open: the `octipus://` address of the desktop app, `role` and `workspace` in a link, `example-prompt:` in skills (needs a column in `skills`) |
-| D1 "Needs you" and lifecycle | Partial | Pin (`migration 0120_session_pinned.sql`) and a "Needs you" status (`web/components/chat/session-list.tsx:25`); no snooze, settle or shared list |
+| D1 "Needs you" and lifecycle | Partial | One list for Today, the bell and the tray (`GET /api/me/needs-you`, the project home's grouping). Pin (`migration 0120_session_pinned.sql`); no snooze or settle yet |
 | D2, D3 | Not started | Plan-usage meters still zai and Moonshot only (`octipus-api/src/routes/models_cli.rs`); a side question exists (`gateway/handlers/side_question.rs`) |
 | E2 managed policy | Built | `octipus-api/src/policy.rs`, `octi policy check`; [POLICY.md](../POLICY.md). Locks settings, turns off chat bots and browser tools, caps vendor CLIs' permission mode. No relay switch |
 | E1, E3, E5 | Not started | |

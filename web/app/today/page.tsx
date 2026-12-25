@@ -1,11 +1,13 @@
 'use client';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlarmClock, CalendarDays, ChevronRight, CircleCheck, CornerDownLeft, Loader2, MapPin, Maximize2, NotebookPen, Plus, RefreshCw, Sun, Video } from 'lucide-react';
+import { AlarmClock, CalendarDays, ChevronRight, CircleAlert, CircleCheck, CornerDownLeft, Loader2, MapPin, Maximize2, NotebookPen, Plus, RefreshCw, Sun, Video } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TodaySuggestions } from '@/components/companion/look-around';
+import { NeedsYouList } from '@/components/needs-you-list';
+import { useNeedsYou } from '@/lib/needs-you';
 import { blockedText, subtaskProgress } from '@/components/tasks/task-board';
 import { calendarEventsKey, colorOf, eventKey, fetchCalendarEvents, timeLabel } from '@/components/calendar/model';
 import { CaptureBar } from '@/components/todos/capture-bar';
@@ -106,6 +108,7 @@ function Today() {
           </div>}
           <div className="today-grid" data-view={canSwitch ? (dailyNote ? 'note' : 'agenda') : undefined}>
             <div className="today-col">
+              <TodayNeedsYou />
               {activeWorkspace?.kind === 'personal' && <TodaySuggestions workspaceId={activeWorkspace.id} />}
               {pageOn('/tasks') && <TodayTodos todos={todos} now={now} day={day} canWrite={canWrite} isSpace={isSpace} selectedId={selectedId} onOpen={open} />}
               {pageOn('/calendar') && <TodayEvents day={day} now={now} personal={!isSpace} />}
@@ -122,6 +125,25 @@ function Today() {
       <SelectedTodo todos={todos} selectedId={selectedId} canWrite={canWrite} canComment={canComment} isSpace={isSpace} onClose={() => open(null)} />
       {todos.undoToast}
     </div>
+  );
+}
+
+/** What needs you in any of your workspaces; nothing is shown when nothing does. */
+function TodayNeedsYou() {
+  const { data, error, refetch } = useNeedsYou();
+  const items = data?.items ?? [];
+  const warnings = data?.warnings ?? [];
+  if (!error && items.length === 0 && warnings.length === 0) return null;
+  return (
+    <section className="today-section" aria-labelledby="today-needs-you-title" data-testid="today-needs-you">
+      <div className="today-section-head">
+        <h2 id="today-needs-you-title"><CircleAlert className="h-[18px] w-[18px] text-primary" aria-hidden />Needs you</h2>
+        <span className="today-count">{items.length > 0 ? items.length : ''}</span>
+      </div>
+      {error && <p role="alert" className="today-empty">What needs you could not be read. <button type="button" className="font-medium text-primary hover:underline" onClick={() => void refetch()}>Try again</button></p>}
+      {warnings.map((warning) => <p key={warning} role="status" className="mb-2 text-sm text-on-surface-variant">{warning}</p>)}
+      {items.length > 0 && <div className="rounded-lg bg-surface-container"><NeedsYouList items={items} /></div>}
+    </section>
   );
 }
 

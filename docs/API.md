@@ -771,6 +771,7 @@ for someone else.
 |--------|----------|-------------|
 | GET | `/api/me/workspaces` | My personal workspaces (the default one is created on first access); spaces are listed under `/api/spaces` |
 | GET | `/api/me/workspaces/overview` | What waits and works in every workspace and space I can open: see [below](#workspace-overview) |
+| GET | `/api/me/needs-you` | The threads of all my workspaces that need me: see [below](#needs-you) |
 | GET | `/api/me/sessions/:id/workspace` | Where a session is that I can open: `{ sessionId, sessionKind, workspace: { id, name, kind, isDefault } }`, `sessionKind` being `chat` or `room`. Everything else is the same `404`, whether it exists or not |
 | POST | `/api/me/workspaces` | Create one: `{slug, name, isDefault?}` (201) |
 | PATCH | `/api/me/workspaces/:id` | Rename: `{name}`; turn [full traces](OBSERVABILITY.md#full-traces) on or off for a personal workspace of mine: `{fullTrace}` (either or both). Without a [shell sandbox](OBSERVABILITY.md#full-traces) on the server, agents of other users can read the traces |
@@ -792,6 +793,14 @@ workspace is active. Archived workspaces and spaces are left out.
 
 `warnings` name what could not be read, as in the thread list. The counts may then
 be too low.
+
+#### Needs you
+
+`GET /api/me/needs-you` answers `{ items, warnings }`, whichever workspace is
+active: every [thread](#companion-threads) of my personal workspaces that is in
+the `needs_you` group, newest first, each with its `workspaceId`. A warning
+means the list may be short. Today, the bell and the desktop tray show this
+list.
 
 ## Spaces
 
