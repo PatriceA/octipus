@@ -134,4 +134,4 @@ cargo nextest run -p octipus-api --test r1_companion_native
 The [browser suite](../tests/web/companion-supervision.spec.ts) covers
 Companion workflows. See [Testing](TESTING.md#clients) for its setup.
 
-**Last updated 2026-12-21.** Checked the Rust and browser test entry points. The suites were not run.
+**Last updated 2026-12-25.** Checked against the Rust source. The Companion model rule's unit tests and `r1_companion_native` were run; the browser suite was not.
