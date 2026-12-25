@@ -229,6 +229,21 @@ labels reflect blast radius, not contract guarantees.
   It replaces the Project desk with its state filters and session inspector. See
   [Project home](docs/WORKSPACE_DESK.md#project-home).
 
+- **Switch workspaces quickly.** The workspace button lists the workspaces you used
+  last first, with how many threads need you or are working in each, and shows a
+  number when something needs you elsewhere. Ctrl+Shift+O (Cmd+Shift+O on Mac)
+  opens it with the search ready, and the launcher finds workspaces by name. A
+  link or request from another workspace now opens there and says that it switched;
+  one you cannot open says so. The Activity page still lists the notifications of
+  the selected workspace. Text you did not send on the project home stays with its
+  workspace, and sending a message again does not run it twice, also when the
+  connection was lost after you left the page. For integrators:
+  `GET /api/me/workspaces/overview`, `GET /api/me/sessions/:id/workspace`,
+  `?workspace=all` to list notifications and to mark them read, and `workspaceId`
+  and `workspaceName` on notifications, permission requests, approvals and push
+  messages. See
+  [Switching workspaces](docs/WORKSPACE_DESK.md#switching-workspaces).
+
 - **Agent packages.** Share a persona, roles, skills, the connectors they need,
   repeating tasks and sample tasks as one file, under Skills → Packages. You
   review all of it before installing; schedules arrive switched off, connectors
@@ -433,6 +448,12 @@ labels reflect blast radius, not contract guarantees.
   will read the image. Before, the server refused images from the terminal app.
 
 ### Fixed
+
+- On a phone, a permission or approval request shows what it asks above its
+  buttons; the buttons covered the text.
+
+- Signing in with another account in the same tab no longer shows the
+  notifications and counts of the one before.
 
 - **A message to Companion is no longer lost or done twice.** When a turn was
   refused or failed, the box was emptied and nothing was said. Now the text comes

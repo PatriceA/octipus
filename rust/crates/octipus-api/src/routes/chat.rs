@@ -17,6 +17,7 @@ use axum::response::{IntoResponse, Response};
 use octipus_agent::root_turn::TurnOutcome;
 use octipus_agent::service::commands::COMMANDS;
 use octipus_agent::service::{CLEARED_RESPONSE, MessageOptions, MessageResult};
+use octipus_agent::session_workspace::name_workspaces;
 use octipus_models::registry::ModelRegistry;
 use octipus_tools::cli_agent::worker::cli_tool_for;
 use serde_json::{Map, Value, json};
@@ -569,12 +570,18 @@ pub(crate) async fn pending(
     if !has_chat_scope(&p) {
         return Ok(scope_missing());
     }
-    let approvals: Vec<_> = state
+    let mut approvals: Vec<_> = state
         .approvals
         .pending(Some(&user.id))
         .into_iter()
-        .map(|p| p.public(crate::approvals::Audience::Rest))
+        .map(|p| {
+            let mut v = p.public(crate::approvals::Audience::Rest);
+            // Which conversation to open, also from another workspace.
+            v["sessionId"] = json!(p.session);
+            v
+        })
         .collect();
+    name_workspaces(state.db()?, &user.id, &mut approvals).await;
     Ok(Reply::ok(json!({"approvals":approvals})))
 }
 

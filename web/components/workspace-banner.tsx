@@ -1,14 +1,16 @@
 'use client';
 
-import { Archive, Eye, X } from 'lucide-react';
+import { Archive, ArrowLeftRight, Eye, X } from 'lucide-react';
 import Link from 'next/link';
+import { cn } from '@/lib/utils';
 import { useWorkspace } from '@/lib/workspace-context';
 
 /**
  * Banners about the selected workspace, above every page:
  *
  * - the notice that a space went away under the user (they were removed; the
- *   workspace context switched back to the default workspace);
+ *   workspace context switched back to the default workspace), or that a link
+ *   opened another workspace;
  * - an archived space: read-only for everyone until an owner unarchives it;
  * - a role that cannot write (commenter, viewer, guest), so the missing
  *   create and edit controls do not look like a bug.
@@ -21,12 +23,13 @@ export function WorkspaceBanner() {
     <>
       {notice && (
         <div
-          role="alert"
+          role={notice.kind === 'lost' ? 'alert' : 'status'}
           data-testid="workspace-notice"
-          className="flex items-center gap-2 px-4 py-2 text-[12px] font-mono border-b border-warning/30 bg-warning/10 text-on-surface"
+          className={cn('flex items-center gap-2 px-4 py-2 text-[12px] font-mono border-b text-on-surface',
+            notice.kind === 'lost' ? 'border-warning/30 bg-warning/10' : 'border-outline-variant/40 bg-surface-container-low')}
         >
-          <span className="text-warning font-bold">!</span>
-          <span className="flex-1">{notice}</span>
+          {notice.kind === 'lost' ? <span className="text-warning font-bold">!</span> : <ArrowLeftRight aria-hidden className="w-3.5 h-3.5 text-primary" />}
+          <span className="flex-1">{notice.text}</span>
           <button type="button" onClick={dismissNotice} aria-label="Dismiss" className="text-on-surface-variant hover:text-on-surface cursor-pointer">
             <X className="w-3.5 h-3.5" />
           </button>

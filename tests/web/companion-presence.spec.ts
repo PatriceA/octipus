@@ -76,6 +76,8 @@ test('while away: notifies, updates the tab icon, counts unseen moments, and a c
   await expect(page.locator('link[rel="icon"][data-companion]')).toHaveCount(0, { timeout: 10_000 });
   await expect(page.locator('link[rel="icon"]')).not.toHaveCount(0);
 
+  // The notification knows the session, and the app asks where it is.
+  await page.route('**/api/me/sessions/sess-2/workspace', route => json(route, 200, { sessionId: 'sess-2', sessionKind: 'chat', workspace: { id: 'ws-1', name: 'Default', kind: 'personal', isDefault: true } }));
   await notifications.click(0);
   await expect(page).toHaveURL(/\/chat\?session=sess-2/);
   await expect.poll(() => page.evaluate(() => localStorage.getItem('chat_active_session'))).toBe('sess-2');

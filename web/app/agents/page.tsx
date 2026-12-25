@@ -3,6 +3,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw, Square } from 'lucide-react';
 import Link from 'next/link';
+import { WorkspaceLink } from '@/components/desktop/session-link';
 import { useState } from 'react';
 import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { useDesktopPanes } from '@/components/desktop/panes';
@@ -163,7 +164,7 @@ export default function MissionControlPage() {
                 </div>
                 <div className="flex gap-2">
                   <button type="button" onClick={() => void stop(run.id)} className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-error/50 px-3 text-xs text-error"><Square size={12} />Stop</button>
-                  <Link href={`/chat?session=${encodeURIComponent(run.sessionId)}`} className="inline-flex min-h-9 items-center rounded-lg border border-primary/40 bg-primary-container/40 px-3 text-xs font-semibold text-primary">Open session</Link>
+                  <WorkspaceLink href={`/chat?session=${encodeURIComponent(run.sessionId)}`} className="inline-flex min-h-9 items-center rounded-lg border border-primary/40 bg-primary-container/40 px-3 text-xs font-semibold text-primary">Open session</WorkspaceLink>
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2 text-xs text-on-surface-variant">
@@ -227,7 +228,7 @@ export default function MissionControlPage() {
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-3 text-xs">
-                    <Link href={`/chat?session=${encodeURIComponent(run.sessionId)}`} className="text-primary underline">Open session</Link>
+                    <WorkspaceLink href={`/chat?session=${encodeURIComponent(run.sessionId)}`} className="text-primary underline">Open session</WorkspaceLink>
                     <Link href={trace} className="text-primary underline">Run trace</Link>
                     {run.origin?.pipelineId && <Link href={`/pipelines?pipeline=${encodeURIComponent(run.origin.pipelineId)}`} className="text-primary underline">Pipeline run</Link>}
                     {panes?.canOpen(trace) && <button type="button" className="text-primary underline" onClick={() => panes.open(trace)}

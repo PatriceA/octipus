@@ -2,6 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
+import { WorkspaceLink } from '@/components/desktop/session-link';
 import { MessageSquare } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { StatusBadge } from '@/components/ui/status-badge';
@@ -64,9 +65,9 @@ export function RecentSessions() {
                     <td className="px-3 py-1.5">
                       <div className="flex items-center gap-2">
                         <MessageSquare className="w-3.5 h-3.5 text-on-surface-variant shrink-0" aria-hidden />
-                        <Link href={`/chat?session=${encodeURIComponent(session.id)}`} className="text-on-surface hover:text-primary underline underline-offset-4 truncate">
+                        <WorkspaceLink href={`/chat?session=${encodeURIComponent(session.id)}`} className="text-on-surface hover:text-primary underline underline-offset-4 truncate">
                           {session.title || 'Untitled conversation'}
-                        </Link>
+                        </WorkspaceLink>
                       </div>
                     </td>
                     <td className="px-3 py-1.5 text-on-surface-variant">{session.channelType}</td>

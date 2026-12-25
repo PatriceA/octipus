@@ -1,4 +1,4 @@
-import { ArrowLeft, Blocks, CalendarDays, ChevronRight, CircleHelp, Columns2, Cpu, Ellipsis, Grid2X2, History, House, Layers, ListTodo, Mail, MessageSquare, NotebookPen, PanelsTopLeft, Pin, PinOff, Plug, Plus, Search, Settings, Shield, Sparkles, Sun, UserRound, Workflow, X } from 'lucide-react';
+import { ArrowLeft, Blocks, Briefcase, CalendarDays, ChevronRight, CircleHelp, Columns2, Cpu, Ellipsis, Grid2X2, History, House, Layers, ListTodo, Mail, MessageSquare, NotebookPen, PanelsTopLeft, Pin, PinOff, Plug, Plus, Search, Settings, Shield, Sparkles, Sun, UserRound, Workflow, X } from 'lucide-react';
 import Link from 'next/link';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
@@ -11,6 +11,7 @@ import { useAuth } from '@/lib/auth-context';
 import { useRooms } from '@/lib/rooms';
 import { overlayOpen } from '@/lib/shortcut-guard';
 import { useWorkspace } from '@/lib/workspace-context';
+import { useLinkOnItsWay } from '@/lib/link-on-its-way';
 import { destinationForLocation, type Destination } from './destinations';
 import { useDestinationGroups } from './use-destinations';
 import { PaneLayoutPicker, useDesktopPanes } from './panes';
@@ -60,7 +61,7 @@ function matches(entry: Destination, query: string) {
 }
 
 export function WorkspaceDock() {
-  const { activeWorkspace, access } = useWorkspace();
+  const { activeWorkspace, access, workspaces, spaces, remoteSpaces, switchWorkspace, disabled } = useWorkspace();
   const homeLabel = useHomeView().startsHere ? 'Project home' : 'Desktop';
   const { user } = useAuth();
   const desktop = useDesktopPanes();
@@ -121,15 +122,17 @@ export function WorkspaceDock() {
   });
   const href = location.pathname + location.search + location.hash;
   const hereId = destinationForLocation(entries, href)?.id;
+  const onItsWay = useLinkOnItsWay(state => state.waiting);
   const trackedLocation = useRef<{ workspace: string; href: string; inherited: boolean } | null>(null);
   useEffect(() => {
-    if (!workspaceKey) return;
+    // Read now: the gate may have stopped this address after the last render.
+    if (!workspaceKey || onItsWay || useLinkOnItsWay.getState().waiting) return;
     const previous = trackedLocation.current;
     const inherited = !!previous && previous.href === href && (previous.workspace !== workspaceKey || previous.inherited);
     trackedLocation.current = { workspace: workspaceKey, href, inherited };
     const companionChat = companionSessionId && windowLocation(href)?.identity === sessionHref(companionSessionId);
     if (hereId && !inherited && !companionChat) rememberDestination(workspaceKey, { id: hereId, href });
-  }, [companionSessionId, hereId, href, rememberDestination, workspaceKey]);
+  }, [companionSessionId, hereId, href, onItsWay, rememberDestination, workspaceKey]);
   const results = query.trim() ? entries.filter(entry => allowedInMode(entry) && matches(entry, query)) : [];
   const visible = query.trim() ? results : settingSection
     ? settings?.entries.filter(entry => entry.section === settingSection.name && allowedInMode(entry))
@@ -139,6 +142,10 @@ export function WorkspaceDock() {
   const matchingActions = query.trim() ? actions.filter(action => matches(action, query)) : [];
   const matchingSessions = query.trim() ? sessions.filter(session =>
     matches({ id: session.id, href: '', title: session.title, aliases: session.projectName }, query)) : [];
+  // Adding a window stays in this workspace.
+  const matchingWorkspaces = query.trim() && !adding && !disabled
+    ? [...workspaces, ...spaces, ...remoteSpaces.map(space => ({ id: space.id, name: space.spaceName }))]
+      .filter(item => item.id !== workspaceId && matches({ id: item.id, href: '', title: item.name, aliases: 'workspace project space' }, query)) : [];
   const paneSession = [...(desktop?.panes ?? []), ...(desktop?.hidden ?? [])].find(pane => pane.id === desktop?.selected);
   const activeSessionId = windowLocation(paneSession?.href ?? href)?.url.searchParams.get('session') ?? null;
   const backGroup = settingSection ? SETTINGS_GROUP : currentGroup && group !== ADMIN_GROUP && group !== SETTINGS_GROUP ? BROWSE_GROUP : '';
@@ -240,6 +247,11 @@ export function WorkspaceDock() {
       onOpen();
       navigate(next);
     }
+  }
+
+  function openWorkspace(id: string) {
+    close();
+    switchWorkspace(id);
   }
 
   function sessionDeleted(id: string) {
@@ -432,10 +444,17 @@ export function WorkspaceDock() {
               event.preventDefault();
               const first = results[0];
               const matchedSession = matchingSessions[0];
-              const action = matchingActions.find(item => item.title.toLowerCase() === query.trim().toLowerCase())
-                ?? (!first && !matchedSession ? matchingActions[0] : undefined);
+              const typed = query.trim().toLowerCase();
+              const workspace = matchingWorkspaces.find(item => item.name.toLowerCase() === typed)
+                ?? (!first && !matchedSession && !matchingActions.length ? matchingWorkspaces[0] : undefined);
+              const action = matchingActions.find(item => item.title.toLowerCase() === typed)
+                ?? (!first && !matchedSession && !workspace ? matchingActions[0] : undefined);
               if (action) { runCreation(action); return; }
-              if (matchedSession && (!first || matchedSession.title.toLowerCase() === query.trim().toLowerCase())) {
+              if (workspace && first?.title.toLowerCase() !== typed && matchedSession?.title.toLowerCase() !== typed) {
+                openWorkspace(workspace.id);
+                return;
+              }
+              if (matchedSession && (!first || matchedSession.title.toLowerCase() === typed)) {
                 openSession(sessionHref(matchedSession.id));
                 return;
               }
@@ -468,9 +487,16 @@ export function WorkspaceDock() {
                   onSelect={id => openSession(sessionHref(id))} onCreate={() => openSession(newSessionHref)}
                   onDeleted={sessionDeleted} />
           ) : visible ? (
-            visible.length || matchingActions.length || matchingSessions.length ? <>
+            visible.length || matchingActions.length || matchingSessions.length || matchingWorkspaces.length ? <>
               {matchingActions.length > 0 && <div className="launcher-quick-actions pb-2">{matchingActions.map(creationButton)}</div>}
               {visible.map(destinationLink)}
+              {matchingWorkspaces.length > 0 && <section aria-label="Matching workspaces" className="launcher-section">
+                <h3>Workspaces</h3>
+                {matchingWorkspaces.map(item => <button key={item.id} type="button" className={row} onClick={() => openWorkspace(item.id)}>
+                  <Briefcase size={16} className="launcher-symbol" aria-hidden />
+                  <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                </button>)}
+              </section>}
               {matchingSessions.length > 0 && <section aria-label="Matching sessions" className="launcher-section">
                 <h3>Sessions</h3>
                 {matchingSessions.map(session => {

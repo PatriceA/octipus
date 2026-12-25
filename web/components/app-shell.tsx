@@ -16,6 +16,7 @@ import { ImpersonationBanner } from './impersonation-banner';
 import { ModuleGate } from './module-gate';
 import { QuickAskOpener } from './quick-ask/opener';
 import { SpendBudgetBanner } from './spend-budget-banner';
+import { WorkspaceGate } from './workspace-gate';
 import { WorkspaceBanner } from './workspace-banner';
 import { QuickAddTodo } from './todos/quick-add-dialog';
 import { TimezoneSync } from './todos/timezone-sync';
@@ -64,7 +65,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   if (pathname === '/onboarding' || pathname === '/link-account') return <>{children}</>;
   const fullBleed = desktopHome || isFullBleedPage(pathname);
 
-  const page = (
+  const page = <WorkspaceGate>
     <main
       tabIndex={pathname === '/chat' ? undefined : 0}
       aria-label="Page content"
@@ -87,7 +88,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
     </main>
-  );
+  </WorkspaceGate>;
 
   const shell = (
     <div className="workspace-shell flex h-dvh flex-col overflow-hidden font-sans text-on-surface">

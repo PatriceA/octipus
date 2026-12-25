@@ -9,6 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Lightbulb } from 'lucide-react';
 import Link from 'next/link';
+import { WorkspaceLink } from '@/components/desktop/session-link';
 import { useState } from 'react';
 import { useCompanionChat } from '@/hooks/useCompanionChat';
 import { api } from '@/lib/api';
@@ -86,7 +87,7 @@ export function TodaySuggestions({ workspaceId }: { workspaceId: string }) {
         {sent.map(entry => (
           <li key={entry.title} className="rounded-lg border border-outline-variant p-3 text-sm" role="status">
             {entry.failed ? <span className="text-error">“{entry.ask}” was not done: {entry.failed}</span>
-              : <>Asked: “{entry.ask}” {session && <Link className="underline" href={`/chat?session=${session}`}>Open chat</Link>}</>}
+              : <>Asked: “{entry.ask}” {session && <WorkspaceLink className="underline" href={`/chat?session=${session}`}>Open chat</WorkspaceLink>}</>}
           </li>
         ))}
         {cards.map(card => (

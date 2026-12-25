@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { WorkspaceLink } from '@/components/desktop/session-link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -135,7 +136,7 @@ function CompanionWorkspacePage() {
             <button className={button} disabled={busy} onClick={() => void change(() => api.patch(`/companion/goals/${goal.id}`, { expectedRevision: goal.revision, state: 'cancelled' }))}>Stop supervision</button>
             <label>Priority <select className={button} value={goal.priority} disabled={busy} onChange={event => void change(() => api.patch(`/companion/goals/${goal.id}`, { expectedRevision: goal.revision, priority: Number(event.target.value) }))}>{['Normal', 'Low', 'Medium', 'High'].map((text, index) => <option key={text} value={index}>{text}</option>)}</select></label>
           </div>}
-          <div className="space-y-2"><h3>Project sessions</h3>{detail.data?.links?.map(link => <div key={link.id} className="space-x-2 text-sm"><Link className="underline" href={`/chat?session=${link.sessionId}`}>Open session</Link> · {link.purpose} · {link.active ? link.ownership : 'released'}{link.pipelineId && <Link className="ml-2 underline" href={`/pipelines?pipeline=${link.pipelineId}`}>Pipeline</Link>}
+          <div className="space-y-2"><h3>Project sessions</h3>{detail.data?.links?.map(link => <div key={link.id} className="space-x-2 text-sm"><WorkspaceLink className="underline" href={`/chat?session=${link.sessionId}`}>Open session</WorkspaceLink> · {link.purpose} · {link.active ? link.ownership : 'released'}{link.pipelineId && <Link className="ml-2 underline" href={`/pipelines?pipeline=${link.pipelineId}`}>Pipeline</Link>}
             {link.active && link.ownership === 'owner' && !link.pipelineId && editable && <>
               <button className={button} disabled={busy} onClick={() => void change(() => api.post(`/companion/goals/${goal.id}/control`, { sessionId: link.sessionId, state: 'paused' }))}>Pause session work</button>
               <button className={button} disabled={busy || goal.state === 'paused'} onClick={() => void change(async () => {

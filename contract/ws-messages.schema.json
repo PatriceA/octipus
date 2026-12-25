@@ -553,6 +553,12 @@
         },
         "summary": {
           "type": "string"
+        },
+        "workspaceId": {
+          "type": "string"
+        },
+        "workspaceName": {
+          "type": "string"
         }
       },
       "required": [
@@ -584,6 +590,12 @@
           "type": "string"
         },
         "toolName": {
+          "type": "string"
+        },
+        "workspaceId": {
+          "type": "string"
+        },
+        "workspaceName": {
           "type": "string"
         }
       },

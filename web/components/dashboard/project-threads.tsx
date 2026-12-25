@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { THREAD_GROUPS, type CompanionThread, type CompanionThreads } from '../../../src/shared/companion-threads';
 import { openSessionsLauncher } from '@/components/desktop/launcher-navigation';
-import { SessionLink } from '@/components/desktop/session-link';
+import { SessionLink, WorkspaceLink } from '@/components/desktop/session-link';
 import { api } from '@/lib/api';
 
 const time = (at: string) => new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
@@ -52,11 +52,11 @@ export function ProjectThreads({ workspaceId, threads, onMore }: {
     <div className="min-w-0">
       <h4>{thread.sessionId
         ? <SessionLink href={`/chat?session=${encodeURIComponent(thread.sessionId)}`}>{thread.title}</SessionLink>
-        : <Link href={goalHref(thread.id)}>{thread.title}</Link>}
+        : <WorkspaceLink href={goalHref(thread.id)} workspaceId={workspaceId}>{thread.title}</WorkspaceLink>}
         {thread.queued && <span className="project-count">Queued</span>}</h4>
       <p>{thread.activity}</p>
       <p className="project-meta">
-        {thread.kind === 'goal' && <>{thread.sessionId ? <Link href={goalHref(thread.id)} aria-label={`Goal details: ${thread.title}`}>Goal</Link> : 'Goal'}{thread.sessions.length !== 1 && ` · ${thread.sessions.length || 'no'} sessions`} · </>}
+        {thread.kind === 'goal' && <>{thread.sessionId ? <WorkspaceLink href={goalHref(thread.id)} workspaceId={workspaceId} aria-label={`Goal details: ${thread.title}`}>Goal</WorkspaceLink> : 'Goal'}{thread.sessions.length !== 1 && ` · ${thread.sessions.length || 'no'} sessions`} · </>}
         <time dateTime={thread.updatedAt}>{time(thread.updatedAt)}</time>
       </p>
     </div>
