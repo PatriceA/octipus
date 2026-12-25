@@ -328,6 +328,32 @@ fn next_run(expr: &Value) -> Result<String, ToolError> {
     next_cron(&js_string(expr)).ok_or_else(invalid_time)
 }
 
+/// Call before switching a schedule on. A repeating one that was off past its
+/// time waits for the next one; without this, the missed run fires at once. A
+/// one-time job keeps its time.
+///
+/// # Errors
+/// The database error.
+pub async fn resume_schedule(db: &PgPool, id: &str) -> Result<(), sqlx::Error> {
+    let cron: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT trigger_config->>'cronExpression' FROM hooks
+          WHERE id = $1::uuid AND trigger = 'schedule' AND NOT is_enabled AND next_run_at <= now()",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    if let Some(next) = cron.flatten().and_then(|cron| next_cron(&cron)) {
+        sqlx::query(
+            "UPDATE hooks SET next_run_at = $2::timestamptz WHERE id = $1::uuid AND NOT is_enabled",
+        )
+        .bind(id)
+        .bind(next)
+        .execute(db)
+        .await?;
+    }
+    Ok(())
+}
+
 fn get<'a>(args: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
     args.get(key)
 }
@@ -740,6 +766,11 @@ impl Scheduling {
             Err(answer) => return Ok(answer),
         };
         let enabled = &args["enabled"];
+        if truthy(Some(enabled)) {
+            resume_schedule(&self.db, existing["id"].as_str().unwrap_or_default())
+                .await
+                .map_err(|e| db_failure(&e))?;
+        }
         sqlx::query(
             "UPDATE hooks SET is_enabled = ($1::jsonb #>> '{}')::boolean, updated_at = now(),
                 trigger_config = CASE WHEN ($1::jsonb #>> '{}')::boolean

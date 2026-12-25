@@ -446,6 +446,25 @@ What this does **not** cover:
 - A scheduled prompt is your earlier words, but its run is not read for
   memory: the run may splice fetched content into the stored row.
 
+## Seeing and undoing changes
+
+When a turn changes something about the assistant itself, the conversation shows
+one line with **View** and **Undo**: a memory saved, updated or forgotten (by
+`remember_this`, by what is learned after a turn, or by a learning check), a
+standing instruction saved or removed, the persona written, or a skill edited
+with `update_skill`. A memory learned after the answer appears a little later.
+
+**Undo** puts the item back only while it is still as that change left it; if it
+has moved on since, nothing is written and the line says so. Lines are kept per
+conversation (the newest 100 are shown) and go when the conversation is deleted.
+
+Not listed: edits you make yourself on the Memory, Persona or Skills pages,
+people profiles, notes, skill proposals awaiting your approval, and the daily
+upkeep of memories and lesson notes. The lines are shown in the web and desktop
+chat only, not in linked chat apps. The routes are
+`GET /api/sessions/{id}/self-changes` and
+`POST /api/sessions/{id}/self-changes/{changeId}/undo`.
+
 ## Code-exclusion policy (raw code is never indexed)
 
 **Raw source-code files are excluded from the general knowledge base.** Earlier

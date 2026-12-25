@@ -1,4 +1,4 @@
-import { FULLSTACK, expect, test } from './fixtures/auth';
+import { expect, test } from './fixtures/auth';
 
 test('launcher limits pins and remembers them across reloads', async ({ authenticatedPage: page }) => {
   await page.goto('/settings?tab=appearance');
@@ -69,7 +69,6 @@ test('launcher search can open the new-note command from the keyboard', async ({
 });
 
 test('unavailable pins can be removed without exposing the disabled page', async ({ authenticatedPage: page }) => {
-  test.skip(!!FULLSTACK, 'Changes plugin availability in the browser fixture');
   let installed = true;
   await page.route('**/api/plugin-ui', route => route.fulfill({
     json: { pages: installed ? [{ plugin: 'test-plugin', path: 'report', title: 'Private report' }] : [], dashboards: [] },
@@ -95,7 +94,6 @@ test('unavailable pins can be removed without exposing the disabled page', async
 });
 
 test('only an explicit launcher choice records an inherited route in the new workspace', async ({ authenticatedPage: page }) => {
-  test.skip(!!FULLSTACK, 'Provides two personal workspaces in the browser fixture');
   await page.route('**/api/me/workspaces', route => route.fulfill({
     json: { workspaces: [
       { id: 'ws-1', userId: 'e2e-user-id', slug: 'default', name: 'Default', isDefault: true },

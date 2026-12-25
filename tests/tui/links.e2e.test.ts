@@ -49,6 +49,27 @@ describe.skipIf(process.platform === 'win32')('links and images in a real termin
     expect(tui.rawOutput()).not.toContain('\x1b]1337;File=');
   });
 
+  test('while protection levels are on, sending an image asks how sensitive it is; Esc keeps the draft', async () => {
+    const protection = { localModel: 'qwen-local', localModels: ['qwen-local'], preferred: null, externalConfidential: true, missing: null };
+    tui = await TuiHarness.start('src/tui-pi/index.ts', 100, 24, [], { http: path => path === '/modules' ? { body: { enabled: ['protection'], protection } } : undefined });
+    await tui.waitFor('connected');
+    writeFileSync(join(tui.project, 'pixel.png'), Buffer.from(PIXEL, 'base64'));
+    tui.send('/attach pixel.png\r');
+    await tui.waitFor('[image1] received: pixel.png');
+    tui.send('What is this?\r');
+    await tui.waitFor('How sensitive is the image?');
+    await tui.waitFor('Any model may read these files.');
+    tui.send('\x1b[B\x1b[B');
+    await tui.waitFor('qwen-local first replaces names');
+    if (process.env.PICKER_DUMP) writeFileSync(process.env.PICKER_DUMP, await tui.text());
+    tui.send('\x1b');
+    const start = Date.now();
+    while ((await tui.text()).includes('How sensitive') && Date.now() - start < 5000) await new Promise(resolve => setTimeout(resolve, 50));
+    const screen = await tui.text();
+    expect(screen).not.toContain('How sensitive');
+    expect(screen).toContain('[image1] What is this?');
+  });
+
   test.each([
     ['kitty graphics on the alternate screen', { TERM_PROGRAM: 'kitty' }, [], '\x1b_G'],
     // pi-tui draws iTerm2 images only in the main screen: the alternate screen cannot scroll them.

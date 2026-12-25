@@ -86,6 +86,53 @@ test('holding the shortcut records, and releasing it sends what was said', async
   expect(sent).toEqual([{ sessionId: 'sess-1', message: 'what is left to do', outputMode: 'inline' }]);
 });
 
+test('a waiting request is answered in the panel, and only a complete one can be approved', async ({ authenticatedPage: page }) => {
+  await desktop(page, false);
+  let gateway: GatewayStub | undefined;
+  await server(page, true, stub => { gateway = stub; });
+  await page.goto('/quick-ask');
+  const panel = page.getByRole('main', { name: 'Quick ask' });
+  const input = panel.getByRole('textbox', { name: 'Ask your companion' });
+  await expect(input).toBeVisible();
+  // Half typed: the request waits its turn.
+  await input.fill('half a question');
+  gateway!.event('permission.request', { requestId: 'p1', toolId: 'shell', action: 'execute', args: { command: 'git status && git log -1' } }, 'other');
+  await expect(input).toHaveValue('half a question');
+  await input.fill('');
+  const request = panel.getByRole('group', { name: 'Waiting for you' });
+  await expect(request).toContainText('shell · execute');
+  await expect(request).toContainText('command: git status && git log -1');
+  await request.getByRole('button', { name: 'Approve' }).click();
+  await expect.poll(() => gateway!.sent.filter(message => message.type === 'permission.respond')).toMatchObject([{ requestId: 'p1', approved: true }]);
+  gateway!.event('permission.resolved', { requestId: 'p1' }, 'other');
+  await expect(input).toBeVisible();
+
+  gateway!.event('permission.request', { requestId: 'p2', toolId: 'shell', action: 'execute', args: { command: `echo ${'x'.repeat(200)}; rm -rf build` } }, 'other');
+  await expect(request).toContainText('…');
+  await expect(request.getByRole('button', { name: 'Approve' })).toHaveCount(0);
+  await request.getByRole('button', { name: 'Open to review' }).click();
+  await expect.poll(() => asked(page, 'quick_ask_open')).toEqual([{ session: 'other' }]);
+  await request.getByRole('button', { name: 'Later' }).click();
+  await expect(input).toBeVisible();
+});
+
+test('a request too long for the window is not approvable there', async ({ authenticatedPage: page }) => {
+  await desktop(page, false);
+  let gateway: GatewayStub | undefined;
+  await server(page, true, stub => { gateway = stub; });
+  await page.setViewportSize({ width: 400, height: 200 });
+  await page.goto('/quick-ask');
+  await expect(page.getByRole('textbox', { name: 'Ask your companion' })).toBeVisible();
+  // Within the length limits, but taller than the panel.
+  const wide = 'WWWWWW '.repeat(11);
+  gateway!.event('permission.request', { requestId: 'p1', toolId: 'shell', action: 'execute', args: { a: wide, b: wide, c: wide } }, 'other');
+  const request = page.getByRole('group', { name: 'Waiting for you' });
+  await expect(request.getByRole('button', { name: 'Open to review' })).toBeVisible();
+  await expect(request.getByRole('button', { name: 'Approve' })).toHaveCount(0);
+  await expect(request.getByRole('button', { name: 'Deny' })).toBeInViewport({ ratio: 1 });
+  await expect(request.getByText('shell · execute')).toBeInViewport({ ratio: 1 });
+});
+
 test('an approval asks for you; a long turn says so and hides', async ({ authenticatedPage: page }) => {
   await page.clock.install();
   await desktop(page, false);
@@ -99,7 +146,9 @@ test('an approval asks for you; a long turn says so and hides', async ({ authent
   await page.keyboard.press('Enter');
   await expect(panel).toContainText('Thinking…');
   gateway!.event('agent.approval_required', { requestId: 'r1', summary: 'Delete two notes?', question: 'Delete them?', options: [] }, 'sess-1');
-  await expect(panel.getByRole('button', { name: 'Needs you · Open chat' })).toBeVisible();
+  const request = panel.getByRole('group', { name: 'Waiting for you' });
+  await expect(request).toContainText('Delete two notes?');
+  await expect(request.getByRole('button', { name: 'Approve' })).toBeVisible();
   gateway!.event('approval.resolved', { requestId: 'r1' }, 'sess-1');
   await expect(panel).toContainText('Thinking…');
   await page.clock.fastForward('02:01');

@@ -9,7 +9,6 @@ implementation behind the public contracts.
 | [`rust/bin/octipus/`](../rust/bin/octipus) | Backend and operator CLI |
 | [`rust/crates/octipus-db/migrations/`](../rust/crates/octipus-db/migrations) | SQL migrations |
 | [`contract/`](../contract) | HTTP, WebSocket and MCP contracts |
-| [`conformance/`](../conformance/README.md) | Differential tests against the frozen Node reference |
 | [`web/`](../web) | Web client and Tauri desktop app |
 | [`src/`](../src) | Terminal clients and shared client code |
 

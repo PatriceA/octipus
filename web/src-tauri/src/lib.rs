@@ -93,6 +93,7 @@ pub fn run() {
             set_backend_url,
             companion::companion_update,
             companion::companion_notify,
+            companion::companion_requests,
             quick_ask::quick_ask_held,
             quick_ask::quick_ask_hide,
             quick_ask::quick_ask_focus,

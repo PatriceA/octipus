@@ -10,6 +10,7 @@ fn main() {
         "set_backend_url",
         "companion_update",
         "companion_notify",
+        "companion_requests",
         "quick_ask_held",
         "quick_ask_hide",
         "quick_ask_focus",

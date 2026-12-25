@@ -1,0 +1,635 @@
+{
+ "ws": [
+  {
+   "frames": [
+    {
+     "data": {
+      "code": 1000
+     },
+     "dir": "close"
+    },
+    {
+     "data": {
+      "capabilities": [
+       "chat",
+       "subscribe",
+       "commands",
+       "ping",
+       "agent.stop",
+       "session.stop",
+       "admin"
+      ],
+      "connectionId": "<hex>",
+      "maxFrameBytes": 262144,
+      "serverTime": "<time>",
+      "serverTimezone": "UTC",
+      "type": "auth_ok",
+      "userId": "<uuid:2>"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "approvals": [],
+      "requests": [],
+      "type": "permission.pending"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "clientType": "webchat",
+      "clientVersion": "1.0.0",
+      "credentials": {
+       "token": "<redacted>"
+      },
+      "method": "session_token",
+      "type": "auth"
+     },
+     "dir": "out"
+    },
+    {
+     "data": {
+      "patterns": [
+       "*"
+      ],
+      "type": "subscribe"
+     },
+     "dir": "out"
+    }
+   ],
+   "path": "/gateway"
+  },
+  {
+   "frames": [
+    {
+     "data": {
+      "code": 1000
+     },
+     "dir": "close"
+    },
+    {
+     "data": {
+      "capabilities": [
+       "chat",
+       "subscribe",
+       "commands",
+       "ping",
+       "agent.stop",
+       "session.stop",
+       "admin"
+      ],
+      "connectionId": "<hex>",
+      "maxFrameBytes": 262144,
+      "serverTime": "<time>",
+      "serverTimezone": "UTC",
+      "type": "auth_ok",
+      "userId": "<uuid:2>"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "approvals": [],
+      "requests": [],
+      "type": "permission.pending"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "clientType": "webchat",
+      "clientVersion": "1.0.0",
+      "credentials": {
+       "token": "<redacted>"
+      },
+      "method": "session_token",
+      "type": "auth"
+     },
+     "dir": "out"
+    },
+    {
+     "data": {
+      "patterns": [
+       "*"
+      ],
+      "type": "subscribe"
+     },
+     "dir": "out"
+    }
+   ],
+   "path": "/gateway"
+  },
+  {
+   "frames": [
+    {
+     "data": {
+      "code": 1000
+     },
+     "dir": "close"
+    },
+    {
+     "data": {
+      "capabilities": [
+       "chat",
+       "subscribe",
+       "commands",
+       "ping",
+       "agent.stop",
+       "session.stop",
+       "admin"
+      ],
+      "connectionId": "<hex>",
+      "maxFrameBytes": 262144,
+      "serverTime": "<time>",
+      "serverTimezone": "UTC",
+      "type": "auth_ok",
+      "userId": "<uuid:2>"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "ahead": 0,
+      "mode": "auto",
+      "outcome": "queued",
+      "sessionId": "<uuid:1>",
+      "type": "chat.delivery"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:4>",
+       "payload": {
+        "budgets": {
+         "depth": 0,
+         "fanOut": {
+          "cap": 6,
+          "used": 0
+         },
+         "tokens": {
+          "cap": 2000000,
+          "used": 0
+         },
+         "wallClockMs": {
+          "cap": 36000000,
+          "startedAt": "<time>"
+         }
+        },
+        "depth": 0,
+        "kind": "root",
+        "model": "fake-model",
+        "nodeId": "<hex>",
+        "parentNodeId": null,
+        "role": "general",
+        "rootSessionId": "<uuid:1>",
+        "taskBriefPreview": "Reply with just the word \"ok\".",
+        "topicPath": "root"
+       },
+       "sessionId": "<uuid:1>",
+       "source": "swarm:<hex>",
+       "timestamp": "<time>",
+       "type": "swarm.node_spawned",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:5>",
+       "payload": {
+        "agentId": "<hex>",
+        "model": "fake-model",
+        "role": "general",
+        "root": true
+       },
+       "sessionId": "<uuid:1>",
+       "source": "root",
+       "timestamp": "<time>",
+       "type": "agent.spawned",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:6>",
+       "payload": {
+        "agentEvent": "status_change",
+        "agentId": "<hex>",
+        "status": "running"
+       },
+       "sessionId": "<uuid:1>",
+       "source": "agent:<hex>",
+       "timestamp": "<time>",
+       "type": "agent.event",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:7>",
+       "payload": {
+        "agentId": "<hex>",
+        "iteration": 1
+       },
+       "sessionId": "<uuid:1>",
+       "source": "agent:<hex>",
+       "timestamp": "<time>",
+       "type": "agent.iteration",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:8>",
+       "payload": {
+        "agentId": "<hex>",
+        "delta": "Conformance fake reply.",
+        "iteration": 1
+       },
+       "sessionId": "<uuid:1>",
+       "source": "agent:<hex>",
+       "timestamp": "<time>",
+       "type": "chat.delta",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:9>",
+       "payload": {
+        "agentEvent": "status_change",
+        "agentId": "<hex>",
+        "status": "completed"
+       },
+       "sessionId": "<uuid:1>",
+       "source": "agent:<hex>",
+       "timestamp": "<time>",
+       "type": "agent.event",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:10>",
+       "payload": {
+        "agentEvent": "complete",
+        "agentId": "<hex>",
+        "result": "Conformance fake reply."
+       },
+       "sessionId": "<uuid:1>",
+       "source": "agent:<hex>",
+       "timestamp": "<time>",
+       "type": "agent.event",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:11>",
+       "payload": {
+        "durationMs": "<num>",
+        "iterations": 1,
+        "model": "fake-model",
+        "result": "",
+        "role": "general",
+        "root": true,
+        "totalTokens": 125,
+        "workerId": "<hex>"
+       },
+       "sessionId": "<uuid:1>",
+       "source": "root",
+       "timestamp": "<time>",
+       "type": "agent.completed",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:12>",
+       "payload": {
+        "depth": 0,
+        "durationMs": "<num>",
+        "kind": "root",
+        "nodeId": "<hex>",
+        "parentNodeId": null,
+        "role": "general",
+        "rootSessionId": "<uuid:1>",
+        "status": "completed",
+        "topicPath": "root",
+        "usedTokens": 125
+       },
+       "sessionId": "<uuid:1>",
+       "source": "swarm:<hex>",
+       "timestamp": "<time>",
+       "type": "swarm.node_completed",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:13>",
+       "payload": {
+        "response": {
+         "agentId": "<hex>",
+         "classification": {
+          "complexity": "simple",
+          "confidence": 0.4,
+          "outputMode": "inline",
+          "topic": "communication",
+          "type": "task"
+         },
+         "metadata": {
+          "latencyMs": "<num>"
+         },
+         "outcome": "success",
+         "response": "Conformance fake reply.\n\n_Sources: classifier(communication)_",
+         "sessionId": "<uuid:1>"
+        }
+       },
+       "sessionId": "<uuid:1>",
+       "source": "rootAgent",
+       "timestamp": "<time>",
+       "type": "chat.response",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:14>",
+       "payload": {
+        "sourceEventId": "<id:4>",
+        "sourceEventType": "swarm.node_spawned",
+        "text": "Octipus dispatches a general arm. to handle this."
+       },
+       "sessionId": "<uuid:1>",
+       "source": "swarm:<hex>",
+       "timestamp": "<time>",
+       "type": "swarm.narration",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "event": {
+       "id": "<id:15>",
+       "payload": {
+        "sourceEventId": "<id:12>",
+        "sourceEventType": "swarm.node_completed",
+        "text": "general arm returned."
+       },
+       "sessionId": "<uuid:1>",
+       "source": "swarm:<hex>",
+       "timestamp": "<time>",
+       "type": "swarm.narration",
+       "userId": "<uuid:2>"
+      },
+      "type": "event"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "approvals": [],
+      "requests": [],
+      "type": "permission.pending"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "clientType": "webchat",
+      "clientVersion": "1.0.0",
+      "credentials": {
+       "token": "<redacted>"
+      },
+      "method": "session_token",
+      "type": "auth"
+     },
+     "dir": "out"
+    },
+    {
+     "data": {
+      "content": "Reply with just the word \"ok\".",
+      "sessionId": "<uuid:1>",
+      "type": "chat.send"
+     },
+     "dir": "out"
+    },
+    {
+     "data": {
+      "patterns": [
+       "*"
+      ],
+      "type": "subscribe"
+     },
+     "dir": "out"
+    }
+   ],
+   "path": "/gateway"
+  },
+  {
+   "frames": [
+    {
+     "data": {
+      "code": 1005
+     },
+     "dir": "close"
+    },
+    {
+     "data": {
+      "code": "AUTH_REQUIRED",
+      "message": "First message must be auth",
+      "type": "error"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "content": "should be rejected",
+      "sessionId": "<uuid:16>",
+      "type": "chat.send"
+     },
+     "dir": "out"
+    }
+   ],
+   "path": "/gateway"
+  },
+  {
+   "frames": [
+    {
+     "data": {
+      "code": 1000
+     },
+     "dir": "close"
+    },
+    {
+     "data": {
+      "capabilities": [
+       "chat",
+       "subscribe",
+       "commands",
+       "ping",
+       "agent.stop",
+       "session.stop",
+       "admin"
+      ],
+      "connectionId": "<hex>",
+      "maxFrameBytes": 262144,
+      "serverTime": "<time>",
+      "serverTimezone": "UTC",
+      "type": "auth_ok",
+      "userId": "<uuid:2>"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "code": "INVALID_MESSAGE",
+      "message": "Invalid JSON",
+      "type": "error"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "approvals": [],
+      "requests": [],
+      "type": "permission.pending"
+     },
+     "dir": "in"
+    },
+    {
+     "data": "{not valid json",
+     "dir": "out"
+    },
+    {
+     "data": {
+      "clientType": "webchat",
+      "clientVersion": "1.0.0",
+      "credentials": {
+       "token": "<redacted>"
+      },
+      "method": "session_token",
+      "type": "auth"
+     },
+     "dir": "out"
+    },
+    {
+     "data": {
+      "patterns": [
+       "*"
+      ],
+      "type": "subscribe"
+     },
+     "dir": "out"
+    }
+   ],
+   "path": "/gateway"
+  },
+  {
+   "frames": [
+    {
+     "data": {
+      "code": 1000
+     },
+     "dir": "close"
+    },
+    {
+     "data": {
+      "capabilities": [
+       "chat",
+       "subscribe",
+       "commands",
+       "ping",
+       "agent.stop",
+       "session.stop",
+       "admin"
+      ],
+      "connectionId": "<hex>",
+      "maxFrameBytes": 262144,
+      "serverTime": "<time>",
+      "serverTimezone": "UTC",
+      "type": "auth_ok",
+      "userId": "<uuid:2>"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "approvals": [],
+      "requests": [],
+      "type": "permission.pending"
+     },
+     "dir": "in"
+    },
+    {
+     "data": {
+      "clientType": "webchat",
+      "clientVersion": "1.0.0",
+      "credentials": {
+       "token": "<redacted>"
+      },
+      "method": "session_token",
+      "type": "auth"
+     },
+     "dir": "out"
+    },
+    {
+     "data": {
+      "patterns": [
+       "*"
+      ],
+      "type": "subscribe"
+     },
+     "dir": "out"
+    }
+   ],
+   "path": "/gateway"
+  }
+ ]
+}

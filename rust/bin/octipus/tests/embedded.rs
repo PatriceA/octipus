@@ -439,7 +439,7 @@ fn import_rejects_symlink_without_modifying_source_or_target() {
     assert_eq!(entries(tmp.path()).len(), 2);
 }
 
-/// The PGlite fixture (`tests/fixtures/make-pglite-fixture.sh`), unpacked
+/// The PGlite fixture (`tests/fixtures/pglite_data.tar.xz`), unpacked
 /// as `<dir>/data`.
 fn unpack_fixture(dir: &Path) -> PathBuf {
     unpack(dir, "pglite_data.tar.xz")
@@ -654,8 +654,8 @@ fn import_pglite_keeps_every_row() {
     let data = tmp.path().join("data");
     let _cluster = Cluster(data.clone());
     // A PGlite directory as Node's embedded mode leaves it, migrated and with
-    // rows: generated once with Node (tests/fixtures/make-pglite-fixture.sh),
-    // so this test runs no Node.
+    // the rows of tests/fixtures/pglite_rows.sql. The last Node version made
+    // it, so it cannot be made again.
     unpack_fixture(tmp.path());
     let before = tree(&data);
 
@@ -923,7 +923,7 @@ async fn csv_query_runs_on_the_scratch_database_and_cannot_read_application_tabl
 #[test]
 fn import_pglite_upgrades_a_v0_2_postgres_17_cluster() {
     let tmp = tempfile::tempdir().unwrap();
-    // Made by tag v0.2's own migrator (tests/fixtures/make-pglite17-fixture.sh).
+    // Made by tag v0.2's own migrator, with the rows of pglite17_rows.sql.
     let data = unpack(tmp.path(), "pglite17_data.tar.xz");
     let _cluster = Cluster(data.clone());
     assert_eq!(fs::read_to_string(data.join("PG_VERSION")).unwrap(), "17\n");

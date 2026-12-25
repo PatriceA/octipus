@@ -1,0 +1,67 @@
+import type { Page } from '@playwright/test';
+import { json } from './fixtures/api-stubs';
+import { expect, test } from './fixtures/auth';
+import { stubGateway } from './fixtures/gateway';
+
+/** The desktop app as the main window sees it: its commands, and the tray's answers. */
+async function desktop(page: Page) {
+  await page.addInitScript(() => {
+    const callbacks: Array<(event: unknown) => void> = [];
+    const listeners = new Map<string, number[]>();
+    const calls: Array<{ command: string; args?: Record<string, unknown> }> = [];
+    Object.assign(window, {
+      __calls: calls,
+      __tray: (payload: unknown) => listeners.get('tray:answer')?.forEach(handler => callbacks[handler]({ payload })),
+      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
+      __TAURI_INTERNALS__: {
+        transformCallback: (callback: (event: unknown) => void) => callbacks.push(callback) - 1,
+        invoke: async (command: string, args?: Record<string, unknown>) => {
+          if (command === 'plugin:event|listen') {
+            const event = args?.event as string;
+            listeners.set(event, [...listeners.get(event) ?? [], args?.handler as number]);
+            return args?.handler;
+          }
+          calls.push({ command, args });
+          return command === 'get_backend_url' ? window.location.origin : null;
+        },
+      },
+    });
+  });
+}
+
+type Listed = { total: number; requests: Array<{ id: string; title: string; detail: string[]; canApprove: boolean; canDeny: boolean }> };
+const calls = (page: Page, command: string) => page.evaluate(command =>
+  (window as unknown as { __calls: Array<{ command: string; args?: unknown }> }).__calls.filter(call => call.command === command).map(call => call.args), command);
+const listed = async (page: Page) => (await calls(page, 'companion_requests')).at(-1) as Listed | undefined;
+const pick = (page: Page, id: string, action: string) => page.evaluate(payload =>
+  (window as unknown as { __tray: (payload: unknown) => void }).__tray(payload), { id, action });
+
+test('the tray lists what is waiting and sends the answers picked there', async ({ authenticatedPage: page }) => {
+  await desktop(page);
+  const gateway = await stubGateway(page);
+  await page.route('**/api/companion/goals', route => json(route, 200, { goals: [] }));
+  await page.goto('/chat');
+  await expect.poll(async () => (await listed(page))?.total).toBe(0);
+  await expect.poll(() => gateway.subscribed()).toBeGreaterThan(0);
+
+  gateway.event('permission.request', { requestId: 'p1', toolId: 'shell', action: 'execute', args: { command: 'ls -a' } }, 's1');
+  gateway.event('agent.approval_required', { requestId: 'q1', kind: 'question', summary: 'Which branch?', question: 'Which branch?' }, 's2');
+  await expect.poll(async () => (await listed(page))?.requests).toEqual([
+    { id: 'p1', kind: 'permission', title: 'shell · execute', detail: ['command: ls -a'], canApprove: true, canDeny: true, sessionId: 's1' },
+    { id: 'q1', kind: 'approval', title: 'Which branch?', detail: [], canApprove: false, canDeny: false, sessionId: 's2' },
+  ]);
+
+  const answers = () => gateway.sent.filter(message => String(message.type).endsWith('.respond'));
+  // The menu offers no yes to a question; one sent anyway is not passed on.
+  await pick(page, 'q1', 'approve');
+  await expect.poll(() => calls(page, 'companion_notify')).toContainEqual({ title: 'Octipus', body: 'That request is no longer waiting.' });
+  expect(answers()).toEqual([]);
+
+  await pick(page, 'p1', 'deny');
+  await expect.poll(answers).toMatchObject([{ type: 'permission.respond', requestId: 'p1', approved: false }]);
+  gateway.event('permission.resolved', { requestId: 'p1' }, 's1');
+  await expect.poll(async () => (await listed(page))?.total).toBe(1);
+
+  await pick(page, 'q1', 'open');
+  await expect(page).toHaveURL(/\/chat\?session=s2|\/chat/);
+});
