@@ -377,15 +377,16 @@ async fn agent_history_paging_and_foreign_mutations_preserve_scope() {
 }
 
 /// A fake OpenAI-compatible provider: every chat call is recorded and
-/// answered with `reply-<n>`, as JSON or as one SSE chunk.
-struct FakeProvider {
+/// answered with `reply-<n>`, as JSON or as one SSE chunk. A call whose last
+/// message says `HANG` gets no answer before its caller gives up.
+pub(super) struct FakeProvider {
     v1: String,
     seen: Arc<std::sync::Mutex<Vec<Value>>>,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 impl FakeProvider {
-    async fn start() -> Self {
+    pub(super) async fn start() -> Self {
         use axum::response::IntoResponse;
         let seen: Arc<std::sync::Mutex<Vec<Value>>> = Arc::default();
         let rec = Arc::clone(&seen);
@@ -399,6 +400,10 @@ impl FakeProvider {
                         seen.push(body.clone());
                         seen.len()
                     };
+                    let last = body["messages"].as_array().and_then(|m| m.last());
+                    if last.is_some_and(|m| m.to_string().contains("HANG")) {
+                        tokio::time::sleep(std::time::Duration::from_mins(1)).await;
+                    }
                     let reply = format!("reply-{n}");
                     let model = body["model"].clone();
                     let usage =
@@ -448,7 +453,7 @@ impl FakeProvider {
         }
     }
 
-    fn calls(&self) -> Vec<Value> {
+    pub(super) fn calls(&self) -> Vec<Value> {
         self.seen.lock().unwrap().clone()
     }
 }
@@ -462,7 +467,13 @@ impl Drop for FakeProvider {
 }
 
 /// A custom-openai row on the fake provider, `hosting` its data policy.
-async fn model_row(pool: &PgPool, fake: &FakeProvider, name: &str, hosting: &str, default: bool) {
+pub(super) async fn model_row(
+    pool: &PgPool,
+    fake: &FakeProvider,
+    name: &str,
+    hosting: &str,
+    default: bool,
+) {
     sqlx::query(
         "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, is_default, supports_tools)
          VALUES ($1, 'custom-openai', $1, $2, $3::jsonb, true, $4, true)",
@@ -800,10 +811,13 @@ async fn boot_workers_check_and_deliver_session_monitors() {
     );
 }
 
-type GatewaySocket =
+pub(super) type GatewaySocket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-async fn gateway_frame(ws: &mut GatewaySocket, matches: impl Fn(&Value) -> bool) -> Value {
+pub(super) async fn gateway_frame(
+    ws: &mut GatewaySocket,
+    matches: impl Fn(&Value) -> bool,
+) -> Value {
     use futures_util::StreamExt;
     use tokio_tungstenite::tungstenite::Message;
 
@@ -944,7 +958,7 @@ async fn gateway_chat_honors_a_live_zero_session_token_budget() {
 }
 
 /// Every message text the provider was sent on call `i`.
-fn sent_text(call: &Value) -> String {
+pub(super) fn sent_text(call: &Value) -> String {
     call["messages"]
         .as_array()
         .into_iter()
