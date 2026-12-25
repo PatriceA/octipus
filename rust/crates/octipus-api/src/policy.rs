@@ -1,6 +1,6 @@
 //! The managed policy file (docs/POLICY.md): an operator's limits that nobody
 //! can lift from inside Octipus. Settings locked to a value, outside chat
-//! adapters off, browser tools off.
+//! adapters off, browser tools off, a cap on vendor CLIs' permission mode.
 //!
 //! The file is read once, when the server starts. A file that cannot be read
 //! or does not check out stops the start: running without a limit the
@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use octipus_core::config::Env;
+use octipus_tools::cli_agent::cap::{self, ModeCap};
 use serde::Deserialize;
 use serde_json::Value;
 use sqlx::PgPool;
@@ -30,6 +31,14 @@ struct File {
     settings: BTreeMap<String, toml::Value>,
     #[serde(default)]
     disable: Disable,
+    #[serde(default)]
+    vendor_cli: VendorCli,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VendorCli {
+    max_mode: Option<ModeCap>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -47,6 +56,7 @@ pub struct Policy {
     settings: BTreeMap<String, Value>,
     pub channels_off: bool,
     pub browser_off: bool,
+    pub max_cli_mode: Option<ModeCap>,
 }
 
 impl Policy {
@@ -75,6 +85,12 @@ impl Policy {
         }
         if self.browser_off {
             lines.push("turns off the browser tools".into());
+        }
+        if let Some(cap) = self.max_cli_mode {
+            lines.push(format!(
+                "holds vendor CLIs' own tools to the permission mode \"{}\"",
+                cap.name()
+            ));
         }
         lines
     }
@@ -125,6 +141,7 @@ pub fn parse(text: &str) -> Result<Policy, Vec<String>> {
             settings,
             channels_off: file.disable.channels,
             browser_off: file.disable.browser,
+            max_cli_mode: file.vendor_cli.max_mode,
         })
     } else {
         Err(problems)
@@ -157,6 +174,9 @@ static CURRENT: OnceLock<Policy> = OnceLock::new();
 
 /// Puts `policy` in force for this process. Only the first call counts.
 pub fn install(policy: Policy) {
+    if let Some(mode) = policy.max_cli_mode {
+        cap::install(mode);
+    }
     let _ = CURRENT.set(policy);
 }
 
@@ -224,5 +244,9 @@ mod tests {
         // A limit this version does not know is refused, not skipped.
         assert!(parse("[permissions]\nmax = \"ask\"\n").is_err());
         assert!(parse("[disable]\nrelay = true\n").is_err());
+        let capped = parse("[vendor_cli]\nmax_mode = \"safe\"\n").map(|p| p.max_cli_mode);
+        assert_eq!(capped, Ok(Some(ModeCap::Safe)));
+        // `full` caps nothing; writing it is a mistake worth naming.
+        assert!(parse("[vendor_cli]\nmax_mode = \"full\"\n").is_err());
     }
 }
