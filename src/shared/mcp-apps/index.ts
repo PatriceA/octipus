@@ -67,7 +67,7 @@ const GUARDS = `<meta http-equiv="Content-Security-Policy" content="${APP_CSP}">
 
 // WebRTC is outside CSP. A page can still reach it through a frame it writes
 // itself; what it could send is what its own server already gave it.
-const PRELUDE = `(function(){${JSON.stringify(INLINE_UI_WITHHELD_GLOBALS)}.forEach(function(n){try{Object.defineProperty(window,n,{value:undefined,writable:false,configurable:false})}catch(e){}});document.currentScript.remove()})();`;
+const PRELUDE = `(function(){${jsonForScript(INLINE_UI_WITHHELD_GLOBALS)}.forEach(function(n){try{Object.defineProperty(window,n,{value:undefined,writable:false,configurable:false})}catch(e){}});document.currentScript.remove()})();`;
 
 /** The server's page with the guards in front of it, whatever it starts with. */
 export function buildAppPage(html: string): string {

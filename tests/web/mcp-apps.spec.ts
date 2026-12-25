@@ -58,7 +58,7 @@ const answer = {
 
 test('an app gets its call, has no network and asks before adding a message', async ({ authenticatedPage: page }) => {
   const outside: string[] = [];
-  page.on('request', (request) => { if (request.url().startsWith('https://example.com')) outside.push(request.url()); });
+  page.on('request', (request) => { if (new URL(request.url()).hostname === 'example.com') outside.push(request.url()); });
   await page.route('**/api/sessions/sess-1/messages**', route => json(route, 200, { messages: [answer] }));
   await page.route('**/api/sessions/sess-1/apps/app-1', route => json(route, 200, { html: APP }));
   await page.goto('/chat');
