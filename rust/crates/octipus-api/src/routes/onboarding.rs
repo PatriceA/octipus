@@ -6,7 +6,7 @@
 pub(crate) mod summary;
 
 #[path = "onboarding_import.rs"]
-mod import;
+pub(crate) mod import;
 
 use std::sync::Arc;
 

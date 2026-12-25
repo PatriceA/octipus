@@ -2417,6 +2417,21 @@
     },
     {
       "method": "POST",
+      "path": "/api/agent-packages/export",
+      "group": null
+    },
+    {
+      "method": "POST",
+      "path": "/api/agent-packages/preview",
+      "group": null
+    },
+    {
+      "method": "POST",
+      "path": "/api/agent-packages/install",
+      "group": null
+    },
+    {
+      "method": "POST",
       "path": "/api/media/images",
       "group": "media"
     },

@@ -1,6 +1,7 @@
 'use client';
 
 import { SkillUsage } from '@/components/skills/skill-usage';
+import { AgentPackageDialog } from '@/components/skills/agent-package';
 import { ExportSkillsDialog, ImportSkillsDialog } from '@/components/skills/skill-exchange';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -19,6 +20,7 @@ import {
   Trash2,
   Upload,
   X,
+  Package,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
@@ -1011,7 +1013,7 @@ export default function SkillsPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [editingSkill, setEditingSkill] = useState<Skill | null>(null);
   const [deletingSkill, setDeletingSkill] = useState<Skill | null>(null);
-  const [exchange, setExchange] = useState<'export' | 'import' | null>(null);
+  const [exchange, setExchange] = useState<'export' | 'import' | 'package' | null>(null);
 
   // Pending distilled proposals — surfaced as a count on the Proposals link so
   // the queue is visible from the page people actually open.
@@ -1112,6 +1114,12 @@ export default function SkillsPage() {
             title="Export skills as one JSON bundle">
             <Download className="w-4 h-4" />
             Export
+          </button>
+          <button type="button" onClick={() => setExchange('package')}
+            className="flex items-center gap-1.5 px-4 py-2 text-sm rounded-xl border border-outline-variant/30 cursor-pointer"
+            title="Share or install a persona, roles, skills and schedules as one file">
+            <Package className="w-4 h-4" />
+            Packages
           </button>
           <button
             onClick={() => setShowCreate(true)}
@@ -1220,6 +1228,7 @@ export default function SkillsPage() {
       {deletingSkill && <DeleteSkillDialog skill={deletingSkill} onClose={() => setDeletingSkill(null)} />}
       {exchange === 'export' && <ExportSkillsDialog skills={filtered} onClose={() => setExchange(null)} />}
       {exchange === 'import' && <ImportSkillsDialog isAdmin={isAdmin} onClose={() => setExchange(null)} />}
+      {exchange === 'package' && <AgentPackageDialog skills={skills} isAdmin={isAdmin} onClose={() => setExchange(null)} />}
     </div>
   );
 }

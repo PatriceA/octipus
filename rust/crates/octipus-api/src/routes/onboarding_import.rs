@@ -41,7 +41,7 @@ fn secret_name(name: &str) -> bool {
 }
 
 /// A long run of mixed letters and digits, as keys are and names are not.
-fn looks_random(s: &str) -> bool {
+pub(crate) fn looks_random(s: &str) -> bool {
     s.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_')))
         .any(|run| {
             let digits = run.bytes().filter(u8::is_ascii_digit).count();
@@ -87,7 +87,7 @@ fn safe_args(args: &[&str]) -> (Vec<String>, Vec<usize>) {
 }
 
 /// The address without a user, query values or path parts that look secret.
-fn safe_url(raw: &str) -> Option<(String, bool)> {
+pub(crate) fn safe_url(raw: &str) -> Option<(String, bool)> {
     let mut url = url::Url::parse(raw).ok()?;
     if !matches!(url.scheme(), "http" | "https") || raw.contains("${") {
         return None;
