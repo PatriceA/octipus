@@ -69,6 +69,7 @@ mod schedule_guard;
 mod schedule_watch;
 mod secret_refs;
 mod secret_requests;
+mod self_changes;
 mod settings_registry;
 mod skill_script;
 mod skill_tools;
@@ -2454,6 +2455,12 @@ const CUTOVER_ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/api/sessions/{id}/changes/diff", "sessions"),
     ("POST", "/api/sessions/{id}/attachments", "sessions"),
     ("GET", "/api/sessions/{id}/distill-nudge", "sessions"),
+    ("GET", "/api/sessions/{id}/self-changes", "sessions"),
+    (
+        "POST",
+        "/api/sessions/{id}/self-changes/{changeId}/undo",
+        "sessions",
+    ),
     (
         "POST",
         "/api/sessions/{id}/distill-nudge/{messageId}",
@@ -2785,6 +2792,14 @@ fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppS
                 ("/api/sessions/{id}/changes/diff", get(s::change_diff)),
                 ("/api/sessions/{id}/attachments", post(s::attachments)),
                 ("/api/sessions/{id}/distill-nudge", get(s::distill_nudge)),
+                (
+                    "/api/sessions/{id}/self-changes",
+                    get(crate::self_changes::list),
+                ),
+                (
+                    "/api/sessions/{id}/self-changes/{changeId}/undo",
+                    post(crate::self_changes::undo),
+                ),
                 (
                     "/api/sessions/{id}/distill-nudge/{messageId}",
                     post(s::distill_decide),

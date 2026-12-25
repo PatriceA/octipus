@@ -2434,6 +2434,115 @@ async fn a_root_turn_learns_from_the_owners_own_words() {
     drop(pg);
 }
 
+/// What a turn writes about the assistant itself is listed on its session:
+/// a remembered fact, a persona fact and a skill edit, each with an undo.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_turns_changes_to_itself_are_listed_on_the_session() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![json!({"content": "", "tool_calls": [
+        call("m1", "remember_this", &json!({"fact": "The user prefers tabs for indentation",
+            "fact_type": "preference", "quote": "I prefer tabs for indentation"})),
+        call("s1", "update_skill", &json!({"skill_id": "tabs", "content": "Use tabs."})),
+    ]})])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO skills (id, name, description, content, user_id)
+             VALUES ('tabs', 'Indentation', 'How to indent', 'Use spaces.', '{ALICE}')"
+        ),
+    )
+    .await;
+    // The turn needs `chat` and `agents`, the listing and undo `sessions`.
+    let app = router(Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_dark_groups(vec!["agents".into(), "chat".into(), "sessions".into()])
+            .with_native(Native::new(pool.clone(), env())),
+    ));
+
+    let (status, body) = chat(&app, "Please remember: I prefer tabs for indentation.").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let results = fake
+        .chats
+        .lock()
+        .unwrap()
+        .get(1)
+        .map(tool_results)
+        .unwrap_or_default();
+    // The persona is written through the profiles tool.
+    let persona = "ffffffff-0000-4000-8000-000000000001";
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO profiles (id, user_id, name, category) VALUES ('{persona}', '{ALICE}', 'Octi', 'assistant')"
+        ),
+    )
+    .await;
+    setting(
+        &pool,
+        "permissions.rules",
+        r#"{"allow": ["profiles(*)"]}"#,
+        "json",
+    )
+    .await;
+    // The profiles tool belongs to the People module.
+    setting(&pool, "modules.enabled", r#"["people"]"#, "json").await;
+    let tool = executor(&state(&pool), turn()).await.unwrap();
+    let out = tool(
+        "profiles__add_fact",
+        json!({"id": persona, "key": "extra:0", "value": "Answers in one line"}),
+    )
+    .unwrap()
+    .await;
+    assert!(out.is_ok(), "{out:?}");
+    let (status, listed) = request(
+        &app,
+        "GET",
+        &format!("/api/sessions/{CHAT}/self-changes"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let mut lines: Vec<&str> = listed["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["summary"].as_str())
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(
+        lines,
+        [
+            "Added to its persona: Answers in one line",
+            "Remembered: The user prefers tabs for indentation",
+            "Updated the skill: Indentation",
+        ],
+        "{results:?}"
+    );
+    for change in listed["changes"].as_array().unwrap() {
+        let id = change["id"].as_str().unwrap();
+        let uri = format!("/api/sessions/{CHAT}/self-changes/{id}/undo");
+        let (status, body) = request(&app, "POST", &uri, json!({})).await;
+        assert_eq!(status, StatusCode::OK, "{change} {body}");
+    }
+    let left: (String, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT content FROM skills WHERE id = 'tabs'),
+                (SELECT count(*) FROM memories WHERE valid_until IS NULL),
+                (SELECT count(*) FROM profiles, jsonb_array_elements(facts) f
+                  WHERE category = 'assistant' AND f->>'key' LIKE 'extra:%')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left, ("Use spaces.".to_owned(), 0, 0));
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
 /// KI #66 `CompanionDispatcher.tick`: the owner's started session runs as a
 /// delegated `monitor` turn and its receipt is saved; an expired lease turns
 /// `unknown` and a delegation whose authority is gone is cancelled.

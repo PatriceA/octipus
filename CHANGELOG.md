@@ -221,6 +221,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **What a turn changed, with Undo.** When a turn saves or changes a memory, a
+  standing instruction, the persona or a skill, the conversation now says so in
+  one line, with View and Undo. Undo leaves alone anything that has changed
+  again since. See [docs/RAG.md](docs/RAG.md#seeing-and-undoing-changes).
+
 - **Companion suggestions.** Turn on look-around on the Companion page and twice a
   day your Companion model proposes up to five things to ask it, from your open
   goals, to-dos and recent conversation titles. They appear on Today; one click
