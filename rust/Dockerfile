@@ -26,8 +26,13 @@ ENV NEXT_PUBLIC_API_PORT=${NEXT_PUBLIC_API_PORT}
 RUN cd web && npm ci --include=dev && npm run build
 
 # ---- Backend (Rust) ----
-FROM rust:1.96-bookworm AS build
+# The base provides rustup and build tools. The workspace toolchain file
+# selects the exact compiler, even before a matching Docker tag is published.
+FROM rust:bookworm AS build
 WORKDIR /src
+# Cache the pinned compiler independently of changes to the backend source.
+COPY rust/rust-toolchain.toml rust/
+RUN cd rust && rustc --version
 # The crates include files from contract/ at compile time.
 COPY contract/ contract/
 # The workspace only: edits to rust/scripts or rust/docker keep this layer.

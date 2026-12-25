@@ -1,6 +1,7 @@
-# Matches workspace rust-version, rust/Dockerfile and CI.
+# Used by local builds, the Docker builder and the plugin store at its pinned Octipus ref.
+# Keep backend CI on this release. Cargo.toml declares the minimum supported compiler separately.
 [toolchain]
-channel = "1.96"
+channel = "1.101.0"
 components = ["rustfmt", "clippy"]
 # Plugin tests compile WASM components at test time.
 targets = ["wasm32-wasip2"]

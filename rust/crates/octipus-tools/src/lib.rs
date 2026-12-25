@@ -61,7 +61,7 @@ pub mod space_route;
 pub mod spill;
 pub mod task_state;
 pub mod tool_media;
-pub mod turn_media;
+pub use octipus_agent::turn_media;
 pub mod vision;
 pub mod visual;
 pub mod voice;

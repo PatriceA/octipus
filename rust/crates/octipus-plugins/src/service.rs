@@ -29,7 +29,8 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use crate::declarations::{
-    IN_PROCESS_RUST_PROBLEM, SandboxHost, declaration_items, network_status, sandbox_plan,
+    IN_PROCESS_RUST_PROBLEM, SandboxHost, declaration_items, network_status, node_server_problem,
+    sandbox_plan,
 };
 use crate::integrity::{
     CONTENT_MISMATCH_PROBLEM, check_package_tree, hash_package_content, is_content_hash,
@@ -1040,7 +1041,9 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
         if runtime_of(&m) == "in-process" {
             return Ok(v);
         }
-        if let Some(server) = m.get("server") {
+        if let Some(problem) = node_server_problem(&m, Some(dir)) {
+            v.problems.push(format!("server.command: {problem}"));
+        } else if let Some(server) = m.get("server") {
             v.problems
                 .extend(server_problems(dir, server, &mut v.warnings));
         }
@@ -1321,6 +1324,12 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
                     "{name} declares runtime \"{}\"; only runtime \"{want}\" is accepted here; not installed",
                     runtime_of(&manifest)
                 ),
+            ));
+        }
+        if let Some(problem) = node_server_problem(&manifest, Some(staging)) {
+            return Err(PluginPackageError::new(
+                "invalid",
+                format!("{name} {version} is not installed. {problem}"),
             ));
         }
         if let Some(want) = opts.expect_name.as_deref().filter(|w| *w != name) {
@@ -2114,6 +2123,12 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
                 format!("{name} cannot be enabled. {IN_PROCESS_RUST_PROBLEM}"),
             ));
         }
+        if enabling && let Some(problem) = node_server_problem(m, Some(&self.package_dir(name))) {
+            return Err(PluginPackageError::new(
+                "incomplete",
+                format!("{name} cannot be enabled. {problem}"),
+            ));
+        }
         if enabling
             && let (_, _, Some(problem)) =
                 sandbox_plan(&row.manifest, row.origin.as_ref(), &self.cfg.sandbox)
@@ -2715,6 +2730,9 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
             )
         };
         let dir = self.package_dir(&row.name);
+        if problem.is_none() {
+            problem = node_server_problem(&row.manifest, Some(&dir)).map(str::to_owned);
+        }
         let mut actual_hash = None;
         if !row.enabled && !js_in_process {
             if let Some(recorded) = &row.content_hash
@@ -3229,6 +3247,9 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
                 return Ok(Some(IN_PROCESS_RUST_PROBLEM.to_owned()));
             }
             "package" => {
+                if let Some(problem) = node_server_problem(&m, Some(&self.package_dir(name))) {
+                    return Ok(Some(problem.to_owned()));
+                }
                 let (_, runner, problem) = sandbox_plan(&m, row.origin.as_ref(), &self.cfg.sandbox);
                 if let Some(problem) = problem {
                     tracing::warn!(pkg = name, %problem, "Plugin package needs a sandbox and none works here; not started");

@@ -541,7 +541,6 @@ pub struct EnvironmentCheck {
 /// `scorerEnvironmentError`: a directory a command switches to that the
 /// command's own sandbox cannot see, probed with the same sandbox and never
 /// mounted for it. Before the spawn, paths inside `cwd` are skipped.
-#[must_use]
 pub fn scorer_environment_error<'a>(
     scorers: &'a [Scorer],
     cwd: &'a str,

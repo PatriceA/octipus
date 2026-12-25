@@ -493,10 +493,10 @@ Use PostgreSQL with a non-superuser application role.
    ```bash
    curl -s -H "Authorization: Bearer $BOB" \
      -H "X-Octipus-Workspace: <alice-project-x-uuid>" \
-     http://localhost:3015/api/me/workspaces | jq .
+     http://localhost:3015/api/sessions | jq .
    ```
-   **Expect:** bob sees ONLY his own default workspace. The
-   resolver collapsed the cross-tenant UUID to bob's default.
+   **Expect:** 404 `workspace_denied`, as for a workspace that does not
+   exist. `/api/me/workspaces` still answers, with bob's own only.
 
 ### 7.12 Workspace deletion = user-level fallback
 
@@ -516,7 +516,8 @@ Use PostgreSQL with a non-superuser application role.
 
 ### 7.13 Vault workspace scoping (Phase 4 follow-up)
 
-1. As alice, store a workspace-scoped secret bound to project-x via
+1. As alice, create `project-x` again (7.12 deleted it) and store a
+   workspace-scoped secret bound to it via
    `POST /api/vault` with `scope: 'workspace'`, `workspaceId:
    '<project-x-uuid>'` (use the admin vault REST endpoint or do it
    via the chat tool).

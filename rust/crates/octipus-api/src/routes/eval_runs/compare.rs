@@ -341,7 +341,7 @@ fn median(mut v: Vec<f64>) -> Option<f64> {
 
 /// `to / from - 1`; none when there is nothing to relate it to.
 fn change(from: f64, to: f64) -> Option<f64> {
-    (from > 0.0).then(|| to / from - 1.0)
+    (from > 0.0).then_some(to / from - 1.0)
 }
 
 /// One measure over the tasks both solved: per task the mean of the attempts

@@ -36,7 +36,7 @@ server or WASM component. For example, this manifest describes a WASM package:
 |---|---|
 | `name` | Lower-case, `a-z0-9-`, 2-50 characters. `octipus`, `mcp`, `system`, `plugin` are reserved. |
 | `version`, `apiVersion` | Semantic versions. Use the version required by the manifest features you use. |
-| `server` | `command` and `args`, run in the package directory over stdio. Optional `requestTimeoutMs`. The Octipus image has `python3` and no Node.js; a server in another language needs its runtime on the host. |
+| `server` | `command` and `args`, run in the package directory over stdio. Optional `requestTimeoutMs`. The Octipus image has `python3`; a server in another language needs its runtime on the host. A server started with Node.js, Bun or Deno is refused. |
 | `tools` | Every tool the server offers, with its `effect` (below). At least one. |
 | `network` | The hosts it talks to (`api.example.com`, `*.example.com` for its subdomains, `api.example.com:8443` for one port). Shown at install; the package reaches only these, on 443 and 80 unless a port is given — enforced only under the sandbox ([Network](#network)). |
 | `maxProtection` | The highest protection level (1-4) of data it may see. A call from a conversation holding content above it is refused ([PROTECTION-LEVELS.md](PROTECTION-LEVELS.md#plugin-calls-c6d)). Left out: 1 for a package with `network` hosts, the `web:read` host scope or `ui` pages (a page can leak what it shows, [Pages](#pages)), 4 for one with none of these. |

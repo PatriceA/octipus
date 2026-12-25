@@ -1649,7 +1649,7 @@ fn shift_wall_time(wall: &str, delta_ms: f64) -> String {
         Some(i) => format!(
             "{}{}",
             &wall[..i],
-            &wall[i..].chars().take(4).collect::<String>()
+            wall[i..].chars().take(4).collect::<String>()
         ),
         None => wall.to_owned(),
     };

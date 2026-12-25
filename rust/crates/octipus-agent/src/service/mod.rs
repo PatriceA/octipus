@@ -34,6 +34,7 @@ use futures_util::future::BoxFuture;
 use octipus_models::{Message, Request};
 use serde_json::{Map, Value, json};
 use tokio::time::{Duration, Instant};
+use tracing::Instrument as _;
 
 pub use compose::{
     ComposeInput, ComposedRoot, ComposingFactory, EMAIL_TOOLS, RootModel, ToolExecutor, TurnSetup,
@@ -63,6 +64,7 @@ use crate::steering::Steering;
 use crate::swarm::{LevelDefaults, NodeBudget};
 use crate::trajectories::trace::{RunInfo, TraceHost};
 use crate::trajectories::{self, RecorderOptions, TrajectoryRecorder};
+use crate::turn_media::TurnMediaItem;
 
 /// What a turn cleared while it ran answers.
 pub const CLEARED_RESPONSE: &str = "Conversation was cleared while this turn was running.";
@@ -333,8 +335,8 @@ pub struct MessageResult {
     /// The concurrent-agent cap refused the spawn and nothing was stored.
     pub not_started: bool,
     pub spoken: bool,
-    /// The turn's run id: its media (`takeTurnMedia`) are filed under it.
-    pub run_id: Option<String>,
+    /// The images and speech the turn made for the person.
+    pub media: Vec<TurnMediaItem>,
     /// An observation or briefing turn: never learned from.
     pub internal: bool,
 }
@@ -355,7 +357,7 @@ impl MessageResult {
             limit: None,
             not_started: false,
             spoken: false,
-            run_id: None,
+            media: Vec::new(),
             internal: false,
         }
     }
@@ -389,6 +391,10 @@ impl MessageResult {
         }
         if !meta.is_empty() {
             m.insert("metadata".into(), Value::Object(meta));
+        }
+        if !self.media.is_empty() {
+            let media: Vec<Value> = self.media.iter().map(TurnMediaItem::live_json).collect();
+            m.insert("media".into(), Value::Array(media));
         }
         if self.not_started {
             m.insert("notStarted".into(), json!(true));
@@ -1057,7 +1063,9 @@ impl<F: RootAgentFactory> AgentService<F> {
         }
         let mut saved = false;
         let mut trajectory = self.trajectory(&session, user_id, message, opts).await;
-        match self
+        let (channel, trigger) = turn_channel_trigger(opts);
+        let span = octipus_core::telemetry::agent_run(None, &session.id, channel, trigger, None);
+        let ran = self
             .run_turn(
                 &session,
                 user_id,
@@ -1066,8 +1074,10 @@ impl<F: RootAgentFactory> AgentService<F> {
                 &mut saved,
                 &mut trajectory,
             )
-            .await
-        {
+            .instrument(span.clone())
+            .await;
+        turn_ended(&span, &ran);
+        match ran {
             Ok(r) => {
                 // Still here: the session was cleared or no agent ran.
                 if let Some(rec) = trajectory {
@@ -1256,15 +1266,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 .unwrap_or_default()
         };
 
-        let channel = opts.channel.as_deref().unwrap_or("api");
-        // An internal turn is never the owner's, whatever channel it names.
-        let internal = opts.internal.hidden() || opts.internal.before_start.is_some();
-        let trigger = match (opts.group_context.is_some(), channel) {
-            (true, _) => "room",
-            (false, "monitor") => "monitor",
-            (false, _) if internal => "monitor",
-            (false, _) => "user",
-        };
+        let (channel, trigger) = turn_channel_trigger(opts);
         let last_status = Arc::new(Mutex::new(None));
         let built = self
             .factory
@@ -1341,6 +1343,12 @@ impl<F: RootAgentFactory> AgentService<F> {
             topic: built.composed.as_ref().map(|c| c.lane.to_owned()),
             companion_briefing: opts.internal.briefing.is_some(),
         };
+        // The `agent.run` span of `handle_locked`, which instruments this turn.
+        octipus_core::telemetry::record_turn(
+            &tracing::Span::current(),
+            extras.run_id.as_deref(),
+            extras.topic.as_deref(),
+        );
         let handle = self
             .runner
             .spawn_admitted(&turn, &extras)
@@ -1496,15 +1504,15 @@ impl<F: RootAgentFactory> AgentService<F> {
         if show_sources && opts.group_context.is_none() {
             answer = append_sources(&answer, &sources);
         }
+        let media = crate::turn_media::take_turn_media(extras.run_id.as_deref());
+        let mut answer_meta = hidden_meta(hidden);
+        if !media.is_empty() {
+            let stored: Vec<Value> = media.iter().map(TurnMediaItem::stored_json).collect();
+            answer_meta["attachments"] = Value::Array(stored);
+        }
         let stored = store
             .create_message(
-                row(
-                    sid,
-                    "assistant",
-                    &answer,
-                    Some(&ran.agent_id),
-                    hidden_meta(hidden),
-                ),
+                row(sid, "assistant", &answer, Some(&ran.agent_id), answer_meta),
                 Some(&generation),
             )
             .await
@@ -1616,7 +1624,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             limit: None,
             not_started: false,
             spoken: false,
-            run_id: extras.run_id.clone(),
+            media,
             internal: false,
         })
     }
@@ -2070,6 +2078,31 @@ fn row(
         agent_id: agent_id.map(str::to_owned),
         metadata,
     }
+}
+
+/// How a turn ended, on its `agent.run` span.
+fn turn_ended(span: &tracing::Span, ran: &Result<MessageResult, TurnError>) {
+    if let Ok(r) = ran {
+        let outcome = r.outcome.map_or("none", TurnOutcome::as_str);
+        octipus_core::telemetry::record_outcome(span, outcome);
+    } else {
+        octipus_core::telemetry::record_outcome(span, "error");
+        octipus_core::telemetry::fail(span, "TurnError");
+    }
+}
+
+/// A turn's channel and trigger, as `run_turn` and its `agent.run` span read
+/// them. An internal turn is never the owner's, whatever channel it names.
+fn turn_channel_trigger(opts: &MessageOptions) -> (&str, &'static str) {
+    let channel = opts.channel.as_deref().unwrap_or("api");
+    let internal = opts.internal.hidden() || opts.internal.before_start.is_some();
+    let trigger = match (opts.group_context.is_some(), channel) {
+        (true, _) => "room",
+        (false, "monitor") => "monitor",
+        (false, _) if internal => "monitor",
+        (false, _) => "user",
+    };
+    (channel, trigger)
 }
 
 #[cfg(test)]

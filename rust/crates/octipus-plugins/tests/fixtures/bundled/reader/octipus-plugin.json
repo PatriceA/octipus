@@ -5,7 +5,7 @@
   "title": "Reader",
   "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it.",
   "publisher": "Octipus",
-  "server": { "command": "node", "args": ["server.mjs"], "requestTimeoutMs": 120000 },
+  "server": { "command": "python3", "args": ["server.py"], "requestTimeoutMs": 120000 },
   "tools": {
     "read_url": { "effect": "read", "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text" },
     "reader_action": { "effect": "read", "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)" },

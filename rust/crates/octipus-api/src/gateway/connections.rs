@@ -53,7 +53,8 @@ impl Gateway {
                 .ok();
             if count >= self.config.max_pre_auth {
                 None
-            } else if let Some(id) = fresh {
+            } else {
+                let id = fresh?;
                 let seq = reg.next_seq;
                 reg.next_seq += 1;
                 reg.conns.insert(
@@ -73,8 +74,6 @@ impl Gateway {
                 );
                 reg.pre_auth_by_ip.insert(ip.to_owned(), count + 1);
                 Some(id)
-            } else {
-                return None;
             }
         };
         if id.is_none() {

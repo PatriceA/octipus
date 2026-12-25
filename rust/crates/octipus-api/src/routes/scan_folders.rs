@@ -1187,11 +1187,11 @@ mod tests {
                 true,
             )
         };
-        assert!(
+        assert_eq!(
             b(r#"{"path":"/x","defaultProtectionLevel":null}"#)
                 .unwrap()
-                .level
-                == Some(None)
+                .level,
+            Some(None)
         );
         assert!(b(r#"{"path":""}"#).is_err());
         assert!(b(r#"{"label":"x"}"#).is_err());
