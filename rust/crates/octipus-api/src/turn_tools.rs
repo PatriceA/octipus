@@ -2187,12 +2187,20 @@ impl Tools {
         selected: Option<Selected>,
     ) -> Result<ToolContext, String> {
         let t = &self.turn;
-        let egress_role_chain = self
+        let manager = self
             .state
             .upgrade()
-            .and_then(|s| crate::agent_host::live_manager(&s))
+            .and_then(|s| crate::agent_host::live_manager(&s));
+        let egress_role_chain = manager
+            .as_ref()
             .map(|m| m.ancestor_roles(&agent_id))
             .unwrap_or_default();
+        // The turn the call belongs to: the images and speech it makes are
+        // filed under it.
+        let run_id = manager
+            .as_ref()
+            .and_then(|m| m.get(&agent_id))
+            .and_then(|a| a.context().run_id);
         let stage = stage_metadata(&agent_id);
         // A lane stage's tools work in its worktree; the environment's
         // folders still bound it (`WorkspaceFs::for_environment`). Then the
@@ -2218,6 +2226,7 @@ impl Tools {
             workspace_id: t.workspace_id.clone(),
             funding: t.funding.clone(),
             model_name: t.model_name.clone(),
+            run_id,
             // The spawn chain's roles (`egressRoleChain`): a root or REST
             // worker has no ancestors; a spawned worker judges under all.
             egress_role_chain,

@@ -15,6 +15,7 @@
 //! own fallback when conversion fails: the original format), and no spoken
 //! reply to a voice note (`synthesizeVoiceReply`).
 
+use octipus_tools::turn_media::TurnMediaItem;
 use std::fmt;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -306,11 +307,11 @@ pub(crate) fn multipart(fields: &[(&str, &str)], file: (&str, &Attachment)) -> (
     (format!("multipart/form-data; boundary={boundary}"), body)
 }
 
-/// `channelMediaAttachments(takeTurnMedia(run))`: the images and speech a
-/// turn made, as attachments (larger than [`MAX_MEDIA_BYTES`]: left out).
-pub(crate) async fn turn_media(run_id: Option<&str>) -> Vec<Attachment> {
+/// `channelMediaAttachments`: the images and speech a turn made, as
+/// attachments (larger than [`MAX_MEDIA_BYTES`]: left out).
+pub(crate) async fn turn_media(items: &[TurnMediaItem]) -> Vec<Attachment> {
     let mut out = Vec::new();
-    for item in octipus_tools::turn_media::take_turn_media(run_id) {
+    for item in items {
         let read = async {
             let meta = tokio::fs::metadata(&item.path).await?;
             if usize::try_from(meta.len()).map_or(true, |n| n > MAX_MEDIA_BYTES) {
@@ -327,8 +328,8 @@ pub(crate) async fn turn_media(run_id: Option<&str>) -> Vec<Attachment> {
                 },
                 url: None,
                 data: Some(data),
-                mime_type: item.mime_type,
-                filename: item.filename,
+                mime_type: item.mime_type.clone(),
+                filename: item.filename.clone(),
                 voice: item.deliver == "voice",
             }),
             Ok(None) => {}
@@ -1002,19 +1003,17 @@ mod tests {
     use super::*;
 
     /// Part 6: the images and speech a turn made become the reply's
-    /// attachments (read once, a spoken one marked `voice`); one larger
+    /// attachments (a spoken one marked `voice`); one larger
     /// than a channel takes stays behind.
     #[tokio::test]
     async fn turn_media_becomes_the_replys_attachments() {
-        use octipus_tools::turn_media::{TurnMediaItem, add_turn_media};
         let dir = tempfile::tempdir().unwrap();
         let file = |name: &str, len: usize| {
             let path = dir.path().join(name);
             std::fs::write(&path, vec![7_u8; len]).unwrap();
             path.to_string_lossy().into_owned()
         };
-        let run = "run-ki68-media";
-        for (kind, path, mime, deliver) in [
+        let items: Vec<TurnMediaItem> = [
             ("image", file("chart.png", 3), "image/png", "attach"),
             ("audio", file("reply.mp3", 4), "audio/mpeg", "voice"),
             (
@@ -1023,19 +1022,17 @@ mod tests {
                 "image/png",
                 "attach",
             ),
-        ] {
-            add_turn_media(
-                Some(run),
-                TurnMediaItem {
-                    kind,
-                    path,
-                    mime_type: mime.into(),
-                    deliver,
-                    filename: None,
-                },
-            );
-        }
-        let out = turn_media(Some(run)).await;
+        ]
+        .into_iter()
+        .map(|(kind, path, mime, deliver)| TurnMediaItem {
+            kind,
+            path,
+            mime_type: mime.into(),
+            deliver,
+            filename: None,
+        })
+        .collect();
+        let out = turn_media(&items).await;
         assert_eq!(out.len(), 2, "{out:?}");
         assert_eq!(
             (out[0].kind, out[0].data.as_deref(), out[0].voice),
@@ -1045,39 +1042,28 @@ mod tests {
             (out[1].kind, out[1].mime_type.as_str(), out[1].voice),
             ("audio", "audio/mpeg", true)
         );
-        assert!(turn_media(Some(run)).await.is_empty(), "taken once");
-        assert!(turn_media(None).await.is_empty());
     }
 
     #[tokio::test]
     async fn turn_media_keeps_the_exact_size_limit_and_skips_unreadable_files() {
-        use octipus_tools::turn_media::{TurnMediaItem, add_turn_media};
-
         let dir = tempfile::tempdir().unwrap();
         let boundary = dir.path().join("boundary.png");
         std::fs::File::create(&boundary)
             .unwrap()
             .set_len(MAX_MEDIA_BYTES as u64)
             .unwrap();
-        let run = uuid::Uuid::new_v4().to_string();
-        for path in [dir.path().join("missing.png"), boundary] {
-            add_turn_media(
-                Some(&run),
-                TurnMediaItem {
-                    kind: "image",
-                    path: path.to_string_lossy().into_owned(),
-                    mime_type: "image/png".into(),
-                    deliver: "attach",
-                    filename: Some(path.file_name().unwrap().to_string_lossy().into_owned()),
-                },
-            );
-        }
+        let items = [dir.path().join("missing.png"), boundary].map(|path| TurnMediaItem {
+            kind: "image",
+            path: path.to_string_lossy().into_owned(),
+            mime_type: "image/png".into(),
+            deliver: "attach",
+            filename: Some(path.file_name().unwrap().to_string_lossy().into_owned()),
+        });
 
-        let out = turn_media(Some(&run)).await;
+        let out = turn_media(&items).await;
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].filename.as_deref(), Some("boundary.png"));
         assert_eq!(out[0].data.as_ref().map(Vec::len), Some(MAX_MEDIA_BYTES));
-        assert!(turn_media(Some(&run)).await.is_empty());
     }
 
     #[test]

@@ -43,6 +43,7 @@ pub mod swarm;
 pub mod text;
 pub mod tool_events;
 pub mod trajectories;
+pub mod turn_media;
 pub mod work_plan;
 
 pub use compaction::{
