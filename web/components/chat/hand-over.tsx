@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
-import Link from 'next/link';
 import { api } from '@/lib/api';
+import { WorkspaceLink } from '@/components/desktop/session-link';
 import { useLocalWorkspaceId } from '@/lib/workspace-context';
 import { sessionHref } from '@/lib/workspace-links';
 import type { ChatMessageData } from './message-timeline';
@@ -81,7 +81,7 @@ export function HandOver({ sessionId, messages, workspaceKind, running, onSend }
   if (create.data) {
     return (
       <div role="status" className="space-y-2 text-sm">
-        <p>{create.data.text} <Link href={create.data.href} className="text-primary underline">Open it</Link></p>
+        <p>{create.data.text} <WorkspaceLink href={create.data.href} workspaceId={workspaceId} className="text-primary underline">Open it</WorkspaceLink></p>
         {create.data.warning && <p className="text-error">{create.data.warning}</p>}
       </div>
     );

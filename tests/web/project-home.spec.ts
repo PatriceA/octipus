@@ -40,13 +40,13 @@ test('a project opens on its conversation and its threads; the default workspace
   await expect(list.getByRole('heading', { level: 3 })).toHaveText(['Needs you2', 'Ready for review1', 'Working2', 'Paused1', 'Idle1', 'Done1']);
   await expect(list.getByRole('region', { name: 'Working' }).getByRole('listitem').filter({ hasText: 'Import the map' })).toContainText('Queued');
   await expect(list.getByRole('link', { name: 'Roof model' })).toHaveAttribute('href', '/chat?session=session-Roof+model&workspace=ws-solar');
-  await expect(list.getByRole('link', { name: 'Later idea', exact: true })).toHaveAttribute('href', '/companion?goal=goal-3');
+  await expect(list.getByRole('link', { name: 'Later idea', exact: true })).toHaveAttribute('href', '/companion?goal=goal-3&workspace=ws-solar');
   // Done stays folded away until asked for.
   await expect(list.getByRole('link', { name: 'Old plan' })).toBeHidden();
   await list.locator('summary').press('Enter');
   await expect(list.getByRole('link', { name: 'Old plan' })).toBeVisible();
   // A decision is made on the goal's page.
-  await expect(list.getByRole('link', { name: 'Choose a supplier', exact: true })).toHaveAttribute('href', '/companion?goal=goal-4');
+  await expect(list.getByRole('link', { name: 'Choose a supplier', exact: true })).toHaveAttribute('href', '/companion?goal=goal-4&workspace=ws-solar');
   // This is the start page: nothing to close it to.
   await expect(page.getByRole('button', { name: /^Close Project home/ })).toHaveCount(0);
 
