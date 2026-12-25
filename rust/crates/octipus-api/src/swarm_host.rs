@@ -581,8 +581,12 @@ pub(crate) struct Caller {
     pub parent: crate::turn_tools::AgentRef,
     /// `originalRequest`: the root turn's message.
     pub original_request: String,
-    /// A monitor wake: nobody can answer prompts, so the pipelines and
-    /// children it starts refuse approvals instead of waiting.
+    /// A monitor wake: its children run with the trigger `monitor`.
+    pub monitor: bool,
+    /// Nobody can answer prompts (a monitor wake, a hook, a program): the
+    /// pipelines it starts refuse them instead of waiting. Its children ask
+    /// nothing in any case: they have no tool for it, and an ASK of theirs is
+    /// background work's.
     pub unattended: bool,
 }
 
@@ -1304,7 +1308,7 @@ async fn run_child(
             topic: Some(child.topic.clone()),
             model_name: Some(row.name.clone()),
             funding: Some("own".into()),
-            trigger: if caller.unattended { "monitor" } else { "user" }.into(),
+            trigger: if caller.monitor { "monitor" } else { "user" }.into(),
             companion_revision: None,
         };
         match crate::turn_tools::scorer_host(
@@ -1857,7 +1861,7 @@ impl ChildRun<'_> {
                 topic: Some(self.topic.clone()),
                 model_name: Some(row.name.clone()),
                 funding: Some("own".into()),
-                trigger: if self.caller.unattended {
+                trigger: if self.caller.monitor {
                     "monitor"
                 } else {
                     "user"

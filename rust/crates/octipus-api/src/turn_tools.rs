@@ -1451,7 +1451,7 @@ async fn runtime_of(
         groups,
         segment,
         workspace: crate::routes::tools::workspace_config(&settings.service),
-        unattended: email || turn.trigger == "monitor",
+        unattended: email || matches!(turn.trigger.as_str(), "monitor" | "schedule"),
         email,
         space,
         space_run,
@@ -1940,6 +1940,14 @@ impl Tools {
         crate::secret_requests::request(&state, who, args, cancel).await
     }
 
+    /// Whether the turn's environment lets background work ask
+    /// (`routeApproval`'s exception for a turn nobody attends).
+    async fn background_asks(&self) -> Result<bool, String> {
+        let selected = self.environment("mcp", &self.agent_id()).await?;
+        Ok(!self.turn.session_id.is_empty()
+            && selected.is_some_and(|s| s.policy.background == "ask"))
+    }
+
     async fn ask_user_approval(
         &self,
         agent_id: &str,
@@ -1997,6 +2005,12 @@ impl Tools {
             if self.turn.trigger == "monitor" {
                 return Err(
                     "This monitor is unattended. Report what still needs the user's approval."
+                        .into(),
+                );
+            }
+            if self.unattended && !self.background_asks().await? {
+                return Err(
+                    "Nobody can answer in this turn. Report what still needs the user's approval."
                         .into(),
                 );
             }

@@ -469,7 +469,7 @@ labels reflect blast radius, not contract guarantees.
   turn.** Open tabs left "Working", dropped the text written so far and showed the
   agents as finished, and a voice conversation could read the answer aloud and
   stop listening for the real one. The answer now carries `control: true`, and the
-  clients let the turn go on. `/help` is also answered at once; it waited for the
+  clients let the turn go on, also in a tab without a gateway connection. `/help` is also answered at once; it waited for the
   turn to end.
 
 - The same answer twice in a row ("Done.", "Done.") is shown twice, also when the
@@ -504,15 +504,21 @@ labels reflect blast radius, not contract guarantees.
   server or of a vendor CLI, and the run goes on. The same applies to evaluation
   runs, MCP clients, `POST /v1/chat/completions` and work Companion delegates to a
   vendor CLI. Runs that nobody attends ask only when their execution environment
-  lets background work ask.
+  lets background work ask. An agent's own question to you, or its request for a
+  secret, is refused the same way; it waited for an hour. An evaluation run with a
+  workspace still reports a missing permission as a setup error, not as a failure
+  of the model: it sends `waitForApproval: true` and looks for the question itself.
 
 - **Several permission questions at once are kept apart.** On a phone call the
   second question replaced the first, which then waited for ever; they are now
   asked one after the other, and what is still open when the call ends, or comes
-  later, is refused. In a vendor CLI run, each question stops only its own call's
+  later, is refused. What you say answers a question only once it was read out to
+  you: one that you talked over, or that came up while you spoke, is asked
+  afterwards. A request for a secret cannot be answered by voice; it is refused,
+  and you are told. In a vendor CLI run, each question stops only its own call's
   time limit. Clients always hear of a question before its answer, and also when
   its record is deleted while it waits. A question whose agent is stopped at that
-  moment is not left open.
+  moment, or whose call ends while it is being stored, is not left open.
 
 - A vendor CLI's permission question is no longer sent as an approval request
   too, which could not be answered. While a question of an Octipus tool that it

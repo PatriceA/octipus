@@ -1,6 +1,7 @@
 //! Turns nobody attends (a hook's, a program's): a tool set to ASK is refused
 //! at once instead of waiting for an answer that cannot come, whether it is
-//! native, of an MCP server or of a vendor CLI. An environment that lets
+//! native, of an MCP server or of a vendor CLI, and so is a question of the
+//! agent's own or its request for a secret. An environment that lets
 //! background work ask is the one exception.
 use super::questions::ASKING_CLAUDE;
 use super::steering::{Live, rows_with};
@@ -87,6 +88,27 @@ async fn ask(pool: &PgPool, rules: &[&str]) {
     setting(pool, "permissions.rules", &rules, "json").await;
 }
 
+/// Answers what the four calls of a run ask, in any order: yes, and no to the
+/// secret.
+async fn answer_all(live: &mut Live, seen: &mut Vec<Value>) {
+    for _ in 0..2 {
+        let asked = live.event("permission.request", seen).await;
+        let request = &asked["payload"]["requestId"];
+        live.send(json!({"type": "permission.respond", "requestId": request, "approved": true}))
+            .await;
+    }
+    let mut own = 0;
+    while own < 2 {
+        let (_, open) = request(&live.app, "GET", "/api/chat/approvals/pending", Value::Null).await;
+        for q in open["approvals"].as_array().unwrap() {
+            let answer = json!({"requestId": q["requestId"], "approved": q["secret"].is_null()});
+            let (status, body) = request(&live.app, "POST", "/api/chat/approve", answer).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            own += 1;
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[allow(clippy::too_many_lines)] // one server, every unattended way in
 async fn unattended_turns_are_refused_at_once() {
@@ -96,12 +118,16 @@ async fn unattended_turns_are_refused_at_once() {
         json!({"when": format!("ASK-RUN-{n}"), "content": "", "tool_calls": [
             call(&format!("s{n}"), "shell__run", &json!({"command": format!("printf ran-%d {}", n + 100)})),
             call(&format!("m{n}"), "mcp__fake__write", &json!({"q": n})),
+            call(&format!("a{n}"), "request_user_approval", &json!({"summary": "s", "question": "Go on?"})),
+            call(&format!("k{n}"), "request_secret", &json!({"name": format!("KEY_{n}"), "reason": "for the service"})),
         ]})
     };
-    let fake = Fake::start((0..5).map(calls).collect()).await;
+    let fake = Fake::start((0..6).map(calls).collect()).await;
     seed(&pool, &fake, root.path()).await;
     ask(&pool, &["shell(*)", "mcp(*)"]).await;
-    // Chosen by the last run's conversation only.
+    // Only the full tool set has the agent's own questions.
+    setting(&pool, "agent.promptTier", "full", "string").await;
+    // The environment is chosen by the last run's conversation only.
     setting(
         &pool,
         "security.executionEnvironments",
@@ -135,14 +161,11 @@ async fn unattended_turns_are_refused_at_once() {
             .map(tool_results)
             .find(|r| r.contains_key(&format!("m{n}")))
             .unwrap_or_else(|| panic!("no results of run {n}"));
-        (
-            results[&format!("s{n}")].clone(),
-            results[&format!("m{n}")].clone(),
-        )
+        ["s", "m", "a", "k"].map(|call| results[&format!("{call}{n}")].clone())
     };
 
     // A hook, and the programs: an eval run, an MCP client, the OpenAI route.
-    let id = hook(&pool, "ASK-RUN-0 please").await;
+    let id = hook(&pool, "ASK-RUN-0").await;
     finish(fire(&pool).await).await;
     answered(&pool, &id).await;
     for (n, path, body) in [
@@ -169,11 +192,19 @@ async fn unattended_turns_are_refused_at_once() {
         assert_eq!(status, StatusCode::OK, "{body}");
     }
     for n in 0..4 {
-        let (shell, mcp) = told(n);
+        let [shell, mcp, question, secret] = told(n);
+        for own in [question, secret] {
+            assert!(own.contains("Nobody can answer in this turn"), "{n}: {own}");
+        }
         assert!(shell.contains("Approval required"), "{n}: {shell}");
         assert!(mcp.contains("Approval required"), "{n}: {mcp}");
     }
     assert_eq!(questions(&pool).await, 0);
+    let own: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_approvals")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(own, 0);
     // The ends of the programs' turns say so; clients do not announce them.
     let mut seen = Vec::new();
     live.drain(&mut seen).await;
@@ -191,21 +222,33 @@ async fn unattended_turns_are_refused_at_once() {
             "UPDATE sessions SET context = coalesce(context, '{{}}'::jsonb) || '{{\"executionEnvironmentId\": \"asks\"}}'
                WHERE id = (SELECT session_id FROM hooks WHERE id = '{id}');
              UPDATE hooks SET next_run_at = now() - interval '1 minute',
-               action_config = jsonb_set(action_config, '{{agentPrompt}}', '\"ASK-RUN-4 please\"') WHERE id = '{id}'"
+               action_config = jsonb_set(action_config, '{{agentPrompt}}', '\"ASK-RUN-4\"') WHERE id = '{id}'"
         ),
     )
     .await;
     let runs = fire(&pool).await;
-    for _ in 0..2 {
-        let asked = live.event("permission.request", &mut seen).await;
-        let request = &asked["payload"]["requestId"];
-        live.send(json!({"type": "permission.respond", "requestId": request, "approved": true}))
-            .await;
-    }
+    answer_all(&mut live, &mut seen).await;
     finish(runs).await;
-    let (shell, mcp) = told(4);
-    assert!(shell.contains("ran-104"), "{shell}");
-    assert!(mcp.contains("mcp-ran"), "{mcp}");
+    // So does a program that looks after the questions itself (an eval run):
+    // its end is marked as a program's all the same.
+    seen.clear();
+    let turn = tokio::spawn({
+        let app = live.app.clone();
+        let body = json!({"message": "ASK-RUN-5", "sessionId": CHAT, "oneShot": true, "waitForApproval": true});
+        async move { request(&app, "POST", "/api/chat", body).await }
+    });
+    answer_all(&mut live, &mut seen).await;
+    let (status, body) = turn.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let end = live.event("chat.response", &mut seen).await;
+    assert_eq!(end["payload"]["oneShot"], true, "{end}");
+    for n in 4..6 {
+        let [shell, mcp, question, secret] = told(n);
+        assert!(shell.contains(&format!("ran-{}", n + 100)), "{shell}");
+        assert!(mcp.contains("mcp-ran"), "{mcp}");
+        assert!(question.contains("\"approved\":true"), "{question}");
+        assert!(!secret.contains("Nobody can answer"), "{secret}");
+    }
     bridge().disconnect("fake").await;
     drop(live);
     drop(fake);

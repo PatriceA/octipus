@@ -191,6 +191,7 @@ async fn pipeline_status(
         workspace_id: workspace,
         parent: AgentRef::Fixed(row.id.clone()),
         original_request: String::new(),
+        monitor: true,
         unattended: true,
     };
     let status = crate::pipeline_tools::call(&caller, "get_pipeline_status", args).await?;

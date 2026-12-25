@@ -1271,7 +1271,8 @@ async fn root_setup(
             workspace_id: workspace.clone(),
             parent: crate::turn_tools::AgentRef::RootOf(session_id.clone()),
             original_request: message,
-            unattended: monitor_delivery,
+            monitor: monitor_delivery,
+            unattended: monitor_delivery || monitor || companion.unattended,
         };
         let executor = crate::turn_tools::executor_with_mode(
             &state,

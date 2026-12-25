@@ -337,7 +337,9 @@ tool permissions.
 
 A hook's agent run has nobody at a client who could answer. A tool set to ASK is
 refused at once, whether it is built in, of an MCP server or of a vendor CLI, and
-the agent goes on without it. Give the run what it needs with a reviewed, scoped
+the agent goes on without it. So is a question of the agent's own, or its request
+for a secret, and a pipeline that the run starts does not wait for a budget or
+quota answer. Give the run what it needs with a reviewed, scoped
 grant or an ALLOW rule. If the conversation has an execution environment whose
 background policy is "ask", the question is asked in the web and mobile apps and
 the run waits for the answer.

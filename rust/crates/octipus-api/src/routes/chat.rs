@@ -67,6 +67,8 @@ struct ChatBody {
     session_id: Option<String>,
     channel: Option<String>,
     one_shot: bool,
+    /// A program that looks after the turn's open questions itself.
+    waits_for_approval: bool,
     output_mode: Option<&'static str>,
     spoken: bool,
     /// `fileRefs`, validated.
@@ -83,6 +85,11 @@ impl ChatBody {
     /// at a client: nobody follows it.
     fn program(&self) -> bool {
         self.one_shot || self.channel.as_deref() == Some("mcp")
+    }
+
+    /// Nobody can answer what the turn asks.
+    fn unattended(&self) -> bool {
+        self.program() && !self.waits_for_approval
     }
 }
 
@@ -154,6 +161,7 @@ fn parse_body(b: &Map<String, Value>) -> Result<ChatBody, Failure> {
         session_id: string("sessionId")?,
         channel: string("channel")?,
         one_shot: boolean("oneShot")?,
+        waits_for_approval: boolean("waitForApproval")?,
         output_mode,
         spoken: boolean("spoken")?,
         file_refs,
@@ -299,7 +307,7 @@ async fn chat_turn(
                 attached_files: body.file_refs.clone(),
                 group_context: None,
                 read_only: false,
-                unattended: body.program(),
+                unattended: body.unattended(),
                 model,
                 internal: octipus_agent::service::InternalTurn::default(),
             },
