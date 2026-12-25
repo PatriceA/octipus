@@ -1,10 +1,13 @@
 'use client';
 
-import { Archive, Briefcase, Check, ChevronDown, Globe, Link2, Plus, Send, Settings, Users, UsersRound } from 'lucide-react';
+import { Archive, Briefcase, Check, ChevronDown, Globe, Link2, Pencil, Plus, Search, Send, Settings, Users, UsersRound, type LucideIcon } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { useWorkspaceOverview } from '@/hooks/useWorkspaceOverview';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
+import { byRecentUse, useRecentWorkspaces } from '@/lib/recent-workspaces';
+import { overlayOpen } from '@/lib/shortcut-guard';
 import { cn } from '@/lib/utils';
 import { type SpaceRole, useWorkspace } from '@/lib/workspace-context';
 
@@ -20,6 +23,40 @@ export function RoleBadge({ role }: { role: SpaceRole }) {
     >
       {role}
     </span>
+  );
+}
+
+const sectionHead = 'flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-on-surface-variant px-3 pt-2 pb-1 border-b border-outline-variant/40 bg-surface-container-low';
+const listAction = 'w-full flex items-center gap-2 px-3 py-2 sm:py-1.5 text-[12px] text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high cursor-pointer transition-colors';
+
+interface Counts { needsYou: number | null; working: number | null }
+
+/** One workspace in the list; `action` stays reachable by keyboard and touch. */
+function Row({ name, note, icon: Icon, active, counts, badge, action, onSelect }: {
+  name: string; note: ReactNode; icon: LucideIcon; active: boolean; counts?: Counts;
+  badge?: ReactNode; action?: ReactNode; onSelect: () => void;
+}) {
+  return (
+    <li className={cn(
+      'flex items-center gap-1 pl-2 pr-2 border-l-2 border-transparent hover:bg-surface-container-high hover:border-primary transition-colors',
+      active && 'border-primary bg-primary-container/30',
+    )}>
+      <button type="button" data-workspace-option aria-current={active || undefined} onClick={onSelect}
+        className="flex items-center gap-2 min-w-0 flex-1 py-2 sm:py-1.5 cursor-pointer text-left">
+        <Icon aria-hidden className="w-3.5 h-3.5 text-on-surface-variant shrink-0" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[13px] text-on-surface truncate">{name}</span>
+          <span className="flex items-center gap-1 text-[11px] text-on-surface-variant truncate">{note}</span>
+        </span>
+        {!!counts?.working && <span className="shrink-0 text-[11px] text-on-surface-variant">{counts.working} working</span>}
+        {!!counts?.needsYou && <span className="shrink-0 rounded-full border border-warning/50 bg-warning-container/40 px-1.5 py-px text-[11px] font-semibold text-on-surface">
+          {counts.needsYou} {counts.needsYou === 1 ? 'needs' : 'need'} you
+        </span>}
+        {badge}
+        {active && <Check aria-hidden className="w-3.5 h-3.5 text-primary shrink-0" />}
+      </button>
+      {action}
+    </li>
   );
 }
 
@@ -43,16 +80,97 @@ export function WorkspacePicker() {
   const [transferUsername, setTransferUsername] = useState('');
   const [transferError, setTransferError] = useState<string | null>(null);
   const [transferring, setTransferring] = useState(false);
+  // Renaming the selected workspace.
+  const [renameName, setRenameName] = useState<string | null>(null);
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [filter, setFilter] = useState('');
   const ref = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+
+  const available = isAuthenticated && !disabled;
+  const overview = useWorkspaceOverview(available);
+  const userId = user?.id;
+  const recent = useRecentWorkspaces(state => userId ? state.users[userId] : undefined);
+  const remember = useRecentWorkspaces(state => state.remember);
+  const activeId = activeWorkspace?.id;
+  useEffect(() => {
+    if (userId && activeId) remember(userId, activeId);
+  }, [userId, activeId, remember]);
+
+  const { refresh: refreshCounts } = overview;
+  function open() {
+    setFilter('');
+    setIsOpen(true);
+    refreshCounts();
+  }
+  function closeForms() {
+    setShowCreate(false);
+    setShowCreateSpace(false);
+    setTransferTarget(null);
+    setTransferError(null);
+    setRenameName(null);
+    setRenameError(null);
+    setCreateError(null);
+  }
+  function close() {
+    setIsOpen(false);
+    closeForms();
+    button.current?.focus();
+  }
+
+  const listShown = isOpen && !transferTarget && !showCreate && !showCreateSpace && renameName === null;
+  // A touch screen would cover the list with its keyboard.
+  useLayoutEffect(() => {
+    if (listShown && !window.matchMedia('(pointer: coarse)').matches) search.current?.focus();
+  }, [listShown]);
+
+  // Bars above the header move the button down. A new function each time, so
+  // that it is measured again when one comes or goes.
+  const belowButton = (panel: HTMLDivElement | null) => {
+    if (panel && button.current) panel.style.setProperty('--below', `${button.current.getBoundingClientRect().bottom}px`);
+  };
+  const byKey = useRef(() => {});
+  useEffect(() => { byKey.current = () => {
+    if (!available || (!isOpen && overlayOpen())) return;
+    closeForms();
+    if (!isOpen) open();
+    search.current?.focus();
+  }; });
+  useEffect(() => {
+    // Ctrl or Cmd + Shift + O. With a modifier it types nothing, so it also works from a text field.
+    function onKey(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || !event.shiftKey
+        || (!event.ctrlKey && !event.metaKey) || event.key.toLowerCase() !== 'o') return;
+      event.preventDefault();
+      byKey.current();
+    }
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
+
+  function onListKey(event: ReactKeyboardEvent) {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      return;
+    }
+    if (!listShown || !['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    const options = [...(ref.current?.querySelectorAll<HTMLElement>('[data-workspace-option]') ?? [])];
+    if (!options.length) return;
+    event.preventDefault();
+    const at = options.indexOf(document.activeElement as HTMLElement);
+    if (event.key === 'ArrowUp' && at <= 0) search.current?.focus();
+    else options[event.key === 'ArrowUp' ? at - 1 : Math.min(at + 1, options.length - 1)].focus();
+  }
 
   useEffect(() => {
     function onClick(e: MouseEvent) {
       if (ref.current && !ref.current.contains(e.target as Node)) {
         setIsOpen(false);
-        setShowCreate(false);
-        setShowCreateSpace(false);
-        setTransferTarget(null);
-        setTransferError(null);
+        closeForms();
       }
     }
     document.addEventListener('mousedown', onClick);
@@ -77,7 +195,34 @@ export function WorkspacePicker() {
     }
   };
 
-  if (!isAuthenticated || disabled) return null;
+  const handleRename = async () => {
+    const name = renameName?.trim();
+    if (!name || activeWorkspace?.kind !== 'personal') return;
+    setSubmitting(true);
+    setRenameError(null);
+    try {
+      await api.patch(`/me/workspaces/${activeWorkspace.id}`, { name });
+      await refresh();
+      setRenameName(null);
+    } catch (err) {
+      setRenameError(err instanceof Error ? err.message : 'Failed to rename');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (!available) return null;
+
+  const words = filter.trim().toLowerCase();
+  const pick = <T extends { id: string; name: string }>(items: T[], also: (item: T) => string = () => '') =>
+    byRecentUse(items, recent).filter(item => `${item.name} ${also(item)}`.toLowerCase().includes(words));
+  const shownWorkspaces = pick(workspaces, w => w.slug);
+  const shownSpaces = pick(spaces);
+  const shownRemote = pick(remoteSpaces.map(r => ({ ...r, name: r.spaceName })), r => r.hostBadge);
+  const first = shownWorkspaces[0] ?? shownSpaces[0] ?? shownRemote[0];
+  const counts = new Map(overview.data?.workspaces.map(w => [w.id, w]));
+  const elsewhere = overview.data?.workspaces.reduce((sum, w) => sum + (w.id === activeId ? 0 : w.needsYou ?? 0), 0) ?? 0;
+  const select = (id: string) => { switchWorkspace(id); close(); };
 
   // For the default workspace show the slug — it corresponds to the main
   // workspace path and is more informative than the generic "Default"
@@ -126,8 +271,13 @@ export function WorkspacePicker() {
   return (
     <div className="relative font-mono" ref={ref}>
       <button
-        onClick={() => setIsOpen((v) => !v)}
-        className="flex items-center gap-1.5 px-2 py-1 bg-surface-container-low border border-outline-variant/60 rounded-xs text-[12px] text-on-surface hover:bg-surface-container hover:border-outline transition-colors cursor-pointer"
+        ref={button}
+        type="button"
+        onClick={() => { if (isOpen) close(); else open(); }}
+        aria-haspopup="dialog"
+        aria-expanded={isOpen}
+        aria-keyshortcuts="Control+Shift+O Meta+Shift+O"
+        className="relative flex items-center gap-1.5 px-2 py-1 bg-surface-container-low border border-outline-variant/60 rounded-xs text-[12px] text-on-surface hover:bg-surface-container hover:border-outline transition-colors cursor-pointer"
       >
         {/* The visible workspace stays part of the name: a label replacing it breaks voice control (WCAG 2.5.3). */}
         <span className="sr-only">Switch workspace: </span>
@@ -139,12 +289,40 @@ export function WorkspacePicker() {
         <span className="max-w-[140px] truncate">{label}</span>
         {activeWorkspace?.kind === 'remote' && <span className="text-[10px] text-outline-variant" data-testid="picker-host-badge">{activeWorkspace.hostBadge}</span>}
         {(activeWorkspace?.kind === 'shared' || activeWorkspace?.kind === 'remote') && <RoleBadge role={activeWorkspace.role} />}
-        <ChevronDown className="w-3 h-3 text-outline-variant" />
+        {elsewhere > 0 && <span data-testid="needs-you-elsewhere" title={`${elsewhere} waiting for you in other workspaces`}
+          className="min-w-4 rounded-full bg-primary px-1 text-center text-[10px] font-bold leading-4 text-on-primary">
+          <span aria-hidden>{elsewhere > 99 ? '99+' : elsewhere}</span>
+          <span className="sr-only">, {elsewhere} waiting for you in other workspaces</span>
+        </span>}
+        <ChevronDown aria-hidden className="w-3 h-3 text-on-surface-variant" />
       </button>
 
       {isOpen && (
-        <div className="absolute right-0 mt-1 w-72 bg-surface-container border border-outline-variant rounded-xs shadow-xl z-50 overflow-hidden">
-          {transferTarget ? (
+        <div role="dialog" aria-label="Workspaces" onKeyDown={onListKey} ref={belowButton}
+          className="fixed inset-x-2 top-[calc(var(--below)+0.25rem)] z-50 flex max-h-[calc(100dvh-var(--below)-0.75rem)] flex-col overflow-hidden rounded-xs border border-outline-variant bg-surface-container shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-1 sm:w-80">
+          {renameName !== null ? (
+            <form className="p-3 space-y-2.5" onSubmit={(e) => { e.preventDefault(); void handleRename(); }}>
+              <label htmlFor="rename-workspace" className="block text-[12px] text-on-surface">rename workspace</label>
+              <input
+                id="rename-workspace"
+                type="text"
+                value={renameName}
+                onChange={(e) => setRenameName(e.target.value)}
+                maxLength={120}
+                autoFocus
+                className="w-full px-2 py-1 bg-surface-container-low border border-outline-variant/60 rounded-xs text-[13px] text-on-surface focus:outline-none focus:border-primary"
+              />
+              {renameError && <p role="alert" className="text-[11px] text-error">! {renameError}</p>}
+              <div className="flex items-center gap-2 justify-end pt-1">
+                <button type="button" onClick={() => { setRenameName(null); setRenameError(null); }}
+                  className="px-2 py-1 text-[12px] text-on-surface-variant hover:text-on-surface cursor-pointer">cancel</button>
+                <button type="submit" disabled={submitting || !renameName.trim()}
+                  className="px-2.5 py-1 text-[12px] bg-primary text-on-primary rounded-xs hover:bg-primary-dim disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer">
+                  {submitting ? 'renaming…' : '❯ rename'}
+                </button>
+              </div>
+            </form>
+          ) : transferTarget ? (
             <div className="p-3 space-y-2.5">
               <div className="text-[12px] text-on-surface flex items-center gap-1.5">
                 <span className="text-primary font-bold">&gt;</span> transfer workspace
@@ -224,177 +402,82 @@ export function WorkspacePicker() {
             </div>
           ) : !showCreate ? (
             <>
-              <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-outline-variant px-3 pt-2 pb-1 border-b border-outline-variant/40 bg-surface-container-low">
-                <span className="text-primary/70">{"// "}</span><span>my workspaces</span>
-                <span className="ml-auto normal-case text-outline-variant">{workspaces.length}</span>
+              <form className="flex items-center gap-2 border-b border-outline-variant/40 px-3 py-2" onSubmit={(e) => {
+                e.preventDefault();
+                if (words && first) select(first.id);
+              }}>
+                <Search aria-hidden className="w-3.5 h-3.5 shrink-0 text-on-surface-variant" />
+                <input ref={search} type="search" value={filter} onChange={(e) => setFilter(e.target.value)}
+                  aria-label="Find a workspace" placeholder="Find a workspace"
+                  className="min-w-0 flex-1 bg-transparent text-[13px] text-on-surface placeholder-on-surface-variant focus:outline-none" />
+                <kbd className="hidden sm:block text-[10px] text-on-surface-variant">Ctrl/⌘ ⇧ O</kbd>
+              </form>
+              <div className="min-h-0 flex-1 overflow-y-auto" data-testid="workspace-list">
+                {(overview.isError || !!overview.data?.warnings.length) && <p role="status" className="px-3 py-1.5 text-[11px] text-on-surface-variant">
+                  {overview.isError ? 'What needs you could not be loaded.' : 'Some counts could not be confirmed.'}{' '}
+                  <button type="button" className="text-primary underline cursor-pointer" onClick={refreshCounts}>Retry</button>
+                </p>}
+                {!first && <p role="status" className="px-3 py-5 text-[12px] text-on-surface-variant text-center">
+                  {words ? 'No workspace matches.' : '-- no workspaces --'}
+                </p>}
+                {shownWorkspaces.length > 0 && <>
+                  <h3 className={sectionHead}>my workspaces<span className="ml-auto">{shownWorkspaces.length}</span></h3>
+                  <ul data-testid="my-workspaces">
+                    {shownWorkspaces.map((w) => <Row key={w.id} name={w.name} icon={Briefcase} active={w.id === activeId} counts={counts.get(w.id)}
+                      note={<>{w.slug}{w.isDefault && ' [default]'}</>} onSelect={() => select(w.id)} />)}
+                  </ul>
+                </>}
+                {/* Shared spaces: no transfer (a space has owners, not one
+                    owner); each row's gear opens the space's settings. */}
+                {(shownSpaces.length > 0 || !words) && <>
+                  <h3 className={sectionHead}>shared spaces<span className="ml-auto">{shownSpaces.length}</span></h3>
+                  <ul data-testid="shared-spaces">
+                    {shownSpaces.length === 0 && <li className="px-3 py-3 text-[12px] text-on-surface-variant text-center">-- no shared spaces --</li>}
+                    {shownSpaces.map((sp) => <Row key={sp.id} name={sp.name} icon={UsersRound} active={sp.id === activeId} counts={counts.get(sp.id)}
+                      note={<>
+                        {sp.memberCount} {sp.memberCount === 1 ? 'member' : 'members'}
+                        {sp.archivedAt && <span className="inline-flex items-center gap-0.5"><Archive aria-hidden className="w-2.5 h-2.5" /> archived</span>}
+                      </>}
+                      badge={<RoleBadge role={sp.role} />}
+                      onSelect={() => select(sp.id)}
+                      action={<button type="button" title="Space settings" aria-label={`Settings for ${sp.name}`}
+                        onClick={() => { router.push(`/spaces/${sp.id}/settings`); setIsOpen(false); }}
+                        className="p-2 sm:p-1 rounded-xs text-on-surface-variant hover:text-primary cursor-pointer"><Settings aria-hidden className="w-3 h-3" /></button>} />)}
+                  </ul>
+                </>}
+                {/* Spaces on other installs (federation §8.3): hosted elsewhere,
+                    reached through this install; each with its host's badge. */}
+                {shownRemote.length > 0 && <>
+                  <h3 className={sectionHead}>on other installs<span className="ml-auto">{shownRemote.length}</span></h3>
+                  <ul data-testid="remote-spaces">
+                    {shownRemote.map((rs) => <Row key={rs.id} name={rs.name} icon={Globe} active={rs.id === activeId}
+                      note={<span title={`hosted by ${rs.hostFingerprint}`}>hosted by {rs.hostBadge}{rs.link === 'down' && ' · not connected'}</span>}
+                      badge={<RoleBadge role={rs.role} />}
+                      onSelect={() => select(rs.id)}
+                      action={<button type="button" title="This space on another install" aria-label={`About ${rs.name}`}
+                        onClick={() => { switchWorkspace(rs.id); router.push('/spaces/remote'); setIsOpen(false); }}
+                        className="p-2 sm:p-1 rounded-xs text-on-surface-variant hover:text-primary cursor-pointer"><Settings aria-hidden className="w-3 h-3" /></button>} />)}
+                  </ul>
+                </>}
               </div>
-              <div className="text-[10px] text-outline px-3 py-1.5 leading-snug">
-                org-level data scope. filesystem folders live in settings → integrations.
-              </div>
-              <div className="max-h-72 overflow-y-auto">
-                {workspaces.length === 0 ? (
-                  <div className="px-3 py-5 text-[12px] text-on-surface-variant text-center">
-                    -- no workspaces --
-                  </div>
-                ) : (
-                  workspaces.map((w) => {
-                    const isActive = w.id === activeWorkspace?.id;
-                    return (
-                      <div
-                        key={w.id}
-                        className={cn(
-                          'group w-full flex items-center gap-2 pl-2 pr-2 py-1.5 border-l-2 border-transparent hover:bg-surface-container-high hover:border-primary transition-colors',
-                          isActive && 'border-primary bg-primary-container/30'
-                        )}
-                      >
-                        <button
-                          onClick={() => { switchWorkspace(w.id); setIsOpen(false); }}
-                          className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer text-left"
-                        >
-                          <span aria-hidden className={cn('w-3 text-center text-primary', isActive ? 'opacity-100' : 'opacity-0')}>
-                            ❯
-                          </span>
-                          <Briefcase className="w-3.5 h-3.5 text-on-surface-variant shrink-0" />
-                          <div className="min-w-0 flex-1">
-                            <p className="text-[13px] text-on-surface truncate">{w.name}</p>
-                            <p className="text-[11px] text-on-surface-variant truncate">
-                              {w.slug}
-                              {w.isDefault && <span className="ml-1.5 text-outline-variant">[default]</span>}
-                            </p>
-                          </div>
-                          {isActive && <Check className="w-3.5 h-3.5 text-primary shrink-0" />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTransferTarget({ id: w.id, slug: w.slug, name: w.name });
-                            setTransferError(null);
-                            setTransferUsername('');
-                          }}
-                          title="Transfer ownership"
-                          className="p-1 rounded-xs text-outline-variant hover:text-primary opacity-0 group-hover:opacity-100 cursor-pointer transition-opacity"
-                        >
-                          <Send className="w-3 h-3" />
-                        </button>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-              {/* Shared spaces: no transfer (a space has owners, not one
-                  owner); each row's gear opens the space's settings. */}
-              <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-outline-variant px-3 pt-2 pb-1 border-y border-outline-variant/40 bg-surface-container-low">
-                <span className="text-primary/70">{"// "}</span><span>shared spaces</span>
-                <span className="ml-auto normal-case text-outline-variant">{spaces.length}</span>
-              </div>
-              <div className="max-h-72 overflow-y-auto" data-testid="shared-spaces">
-                {spaces.length === 0 ? (
-                  <div className="px-3 py-3 text-[12px] text-on-surface-variant text-center">
-                    -- no shared spaces --
-                  </div>
-                ) : (
-                  spaces.map((sp) => {
-                    const isActive = sp.id === activeWorkspace?.id;
-                    return (
-                      <div
-                        key={sp.id}
-                        className={cn(
-                          'group w-full flex items-center gap-2 pl-2 pr-2 py-1.5 border-l-2 border-transparent hover:bg-surface-container-high hover:border-primary transition-colors',
-                          isActive && 'border-primary bg-primary-container/30'
-                        )}
-                      >
-                        <button
-                          onClick={() => { switchWorkspace(sp.id); setIsOpen(false); }}
-                          className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer text-left"
-                        >
-                          <span aria-hidden className={cn('w-3 text-center text-primary', isActive ? 'opacity-100' : 'opacity-0')}>
-                            ❯
-                          </span>
-                          <UsersRound className="w-3.5 h-3.5 text-on-surface-variant shrink-0" />
-                          <div className="min-w-0 flex-1">
-                            <p className="text-[13px] text-on-surface truncate">{sp.name}</p>
-                            <p className="text-[11px] text-on-surface-variant truncate flex items-center gap-1">
-                              {sp.memberCount} {sp.memberCount === 1 ? 'member' : 'members'}
-                              {sp.archivedAt && (
-                                <span className="inline-flex items-center gap-0.5 text-outline-variant">
-                                  <Archive className="w-2.5 h-2.5" /> archived
-                                </span>
-                              )}
-                            </p>
-                          </div>
-                          <RoleBadge role={sp.role} />
-                          {isActive && <Check className="w-3.5 h-3.5 text-primary shrink-0" />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { router.push(`/spaces/${sp.id}/settings`); setIsOpen(false); }}
-                          title="Space settings"
-                          aria-label={`Settings for ${sp.name}`}
-                          className="p-1 rounded-xs text-outline-variant hover:text-primary opacity-0 group-hover:opacity-100 focus:opacity-100 cursor-pointer transition-opacity"
-                        >
-                          <Settings className="w-3 h-3" />
-                        </button>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-              {/* Spaces on other installs (federation §8.3): hosted elsewhere,
-                  reached through this install; each with its host's badge. */}
-              {remoteSpaces.length > 0 && (
-                <>
-                  <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-outline-variant px-3 pt-2 pb-1 border-y border-outline-variant/40 bg-surface-container-low">
-                    <span className="text-primary/70">{"// "}</span><span>on other installs</span>
-                    <span className="ml-auto normal-case text-outline-variant">{remoteSpaces.length}</span>
-                  </div>
-                  <div className="max-h-72 overflow-y-auto" data-testid="remote-spaces">
-                    {remoteSpaces.map((rs) => {
-                      const isActive = rs.id === activeWorkspace?.id;
-                      return (
-                        <div
-                          key={rs.id}
-                          className={cn(
-                            'group w-full flex items-center gap-2 pl-2 pr-2 py-1.5 border-l-2 border-transparent hover:bg-surface-container-high hover:border-primary transition-colors',
-                            isActive && 'border-primary bg-primary-container/30'
-                          )}
-                        >
-                          <button
-                            onClick={() => { switchWorkspace(rs.id); setIsOpen(false); }}
-                            className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer text-left"
-                          >
-                            <span aria-hidden className={cn('w-3 text-center text-primary', isActive ? 'opacity-100' : 'opacity-0')}>
-                              ❯
-                            </span>
-                            <Globe className="w-3.5 h-3.5 text-on-surface-variant shrink-0" />
-                            <div className="min-w-0 flex-1">
-                              <p className="text-[13px] text-on-surface truncate">{rs.spaceName}</p>
-                              <p className="text-[11px] text-on-surface-variant truncate flex items-center gap-1" title={`hosted by ${rs.hostFingerprint}`}>
-                                hosted by {rs.hostBadge}
-                                {rs.link === 'down' && <span className="text-outline-variant">· not connected</span>}
-                              </p>
-                            </div>
-                            <RoleBadge role={rs.role} />
-                            {isActive && <Check className="w-3.5 h-3.5 text-primary shrink-0" />}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => { switchWorkspace(rs.id); router.push('/spaces/remote'); setIsOpen(false); }}
-                            title="This space on another install"
-                            aria-label={`About ${rs.spaceName}`}
-                            className="p-1 rounded-xs text-outline-variant hover:text-primary opacity-0 group-hover:opacity-100 focus:opacity-100 cursor-pointer transition-opacity"
-                          >
-                            <Settings className="w-3 h-3" />
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
               <div className="border-t border-outline-variant/40 py-0.5">
+                {activeWorkspace?.kind === 'personal' && <>
+                  <button type="button" onClick={() => { setRenameName(activeWorkspace.name); setRenameError(null); }} className={listAction}>
+                    <Pencil aria-hidden className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">rename {activeWorkspace.name}…</span>
+                  </button>
+                  <button type="button" title="Transfer ownership" onClick={() => {
+                    setTransferTarget({ id: activeWorkspace.id, slug: activeWorkspace.slug, name: activeWorkspace.name });
+                    setTransferError(null);
+                    setTransferUsername('');
+                  }} className={listAction}>
+                    <Send aria-hidden className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">transfer {activeWorkspace.name}…</span>
+                  </button>
+                </>}
                 <button
                   onClick={() => { router.push('/spaces/join-remote'); setIsOpen(false); }}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 text-[12px] text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high cursor-pointer transition-colors"
+                  className={listAction}
                   data-testid="join-remote-open"
                 >
                   <Link2 className="w-3.5 h-3.5" />
@@ -402,14 +485,14 @@ export function WorkspacePicker() {
                 </button>
                 <button
                   onClick={() => { setShowCreateSpace(true); setCreateError(null); }}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 text-[12px] text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high cursor-pointer transition-colors"
+                  className={listAction}
                 >
                   <UsersRound className="w-3.5 h-3.5" />
                   new shared space…
                 </button>
                 <button
                   onClick={() => setShowCreate(true)}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 text-[12px] text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high cursor-pointer transition-colors"
+                  className={listAction}
                 >
                   <Plus className="w-3.5 h-3.5" />
                   create workspace…
@@ -417,7 +500,7 @@ export function WorkspacePicker() {
                 {user?.isAdmin && (
                   <button
                     onClick={() => { router.push('/admin/orgs'); setIsOpen(false); }}
-                    className="w-full flex items-center gap-2 px-3 py-1.5 text-[12px] text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high cursor-pointer transition-colors"
+                    className={listAction}
                   >
                     <Users className="w-3.5 h-3.5" />
                     manage orgs…

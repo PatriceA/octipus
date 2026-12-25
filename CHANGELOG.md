@@ -229,6 +229,18 @@ labels reflect blast radius, not contract guarantees.
   It replaces the Project desk with its state filters and session inspector. See
   [Project home](docs/WORKSPACE_DESK.md#project-home).
 
+- **Switch workspaces quickly.** The workspace button lists the workspaces you used
+  last first, with how many threads need you or are working in each, and shows a
+  number when something needs you elsewhere. Ctrl+Shift+O (Cmd+Shift+O on Mac)
+  opens it with the search ready, and the launcher finds workspaces by name. A
+  link, notification or request from another workspace now opens there and says
+  that it switched; one you cannot open says so. Text you did not send on the
+  project home stays with its workspace. For integrators:
+  `GET /api/me/workspaces/overview`, `GET /api/me/sessions/:id/workspace`,
+  `GET /api/notifications?workspace=all`, and `workspaceId` and `workspaceName` on
+  notifications, permission requests, approvals and push messages. See
+  [Switching workspaces](docs/WORKSPACE_DESK.md#switching-workspaces).
+
 - **Agent packages.** Share a persona, roles, skills, the connectors they need,
   repeating tasks and sample tasks as one file, under Skills → Packages. You
   review all of it before installing; schedules arrive switched off, connectors
