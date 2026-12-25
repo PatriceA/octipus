@@ -747,7 +747,9 @@ pub(crate) fn same_browser(expected: &str, actual: Option<&str>) -> bool {
     let hex = |s: &str| -> Vec<u8> {
         // Buffer.from(s, 'hex') stops at the first bad pair.
         s.as_bytes()
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map_while(|p| u8::from_str_radix(std::str::from_utf8(p).ok()?, 16).ok())
             .collect()
     };
