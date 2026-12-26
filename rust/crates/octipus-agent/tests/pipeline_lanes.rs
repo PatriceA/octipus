@@ -6166,7 +6166,7 @@ async fn supervise(pool: &PgPool, budget: Option<i32>) {
     sqlx::query(
         "WITH g AS (INSERT INTO companion_goals (user_id, workspace_id, request_key, title, request, outcome,
                       acceptance_criteria, state, token_budget)
-                    VALUES ($1::uuid, $2::uuid, gen_random_uuid(), 't', 'r', 'o', '[]', 'active', $4) RETURNING id)
+                    VALUES ($1::uuid, $2::uuid, gen_random_uuid(), 't', 'r', 'o', '[\"c\"]', 'active', $4) RETURNING id)
          INSERT INTO companion_session_links (goal_id, session_id, purpose, ownership) SELECT id, $3::uuid, 'work', 'owner' FROM g",
     )
     .bind(USER)

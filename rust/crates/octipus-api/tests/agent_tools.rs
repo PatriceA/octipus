@@ -1413,7 +1413,7 @@ async fn maintenance_grant_runs_and_is_revoked_within_one_executor() {
              INSERT INTO companion_goals (id, user_id, workspace_id, request_key, title, request, outcome,
                acceptance_criteria, state)
              VALUES ('77777777-7777-4777-8777-777777777777', '{ALICE}', '{WS_A}', gen_random_uuid(),
-               't', 'r', 'o', '[]', 'active');
+               't', 'r', 'o', '[\"c\"]', 'active');
              INSERT INTO companion_session_links (goal_id, session_id, purpose, ownership)
                VALUES ('77777777-7777-4777-8777-777777777777', '{CHAT}', 'work', 'owner');
              UPDATE sessions SET context = jsonb_build_object('companionMaintenance',
@@ -2707,7 +2707,7 @@ async fn companion_dispatch_runs_delegated_turns_and_keeps_its_journal() {
     assert_eq!(status, "queued");
     assert_eq!(
         wait,
-        "Waiting: explicit goal token budget needs native reservation"
+        "Waiting: work with its own token budget cannot start yet"
     );
 
     sqlx::query("UPDATE companion_goals SET token_budget = NULL WHERE id = $1::uuid")
@@ -2752,7 +2752,7 @@ async fn companion_dispatch_runs_delegated_turns_and_keeps_its_journal() {
         (
             "33333333-3333-4333-8333-333333333333".into(),
             "cancelled".into(),
-            Some("Automatic delegation was revoked or reconfigured.".into())
+            Some("Not started: Companion's settings changed after this was queued. Send the task again in its session.".into())
         )
     );
     let asked = fake.chats.lock().unwrap().clone();
@@ -2770,6 +2770,145 @@ async fn companion_dispatch_runs_delegated_turns_and_keeps_its_journal() {
     .await
     .unwrap();
     assert_eq!(trigger, "monitor");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// Light threads through the dispatcher, with supervision never set up: over
+/// the limit one says what it waits for; a finished run is ready for review;
+/// a cancelled one stops its turn and lets the next one start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[allow(clippy::too_many_lines)] // One dispatcher, two threads end to end.
+async fn light_threads_run_to_review_and_a_cancelled_one_stops() {
+    const THREADS: &str = "/api/companion/threads";
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![
+        json!({"when": "Task 1", "content": "Working on it", "hold": true}),
+        json!({"when": "Task 2", "content": "Looked into it."}),
+        json!({"when": "Task 3", "content": "Mine.", "hold": true}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    exec(&pool, &format!("INSERT INTO companion_settings (user_id, workspace_id, options) VALUES ('{ALICE}', '{WS_A}', '{{\"maxConcurrent\": 1}}')")).await;
+    let st = Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_native(Native::new(pool.clone(), env())),
+    );
+    let app = router(Arc::clone(&st));
+    let mut ids = vec![];
+    for n in 1..=2 {
+        let (status, made) = request(
+            &app,
+            "POST",
+            THREADS,
+            json!({"requestKey": format!("aaaaaaaa-aaaa-4aaa-8aaa-{n:012}"), "title": format!("Task {n}"), "request": "Look into it"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{made}");
+        ids.push(made["id"].as_str().unwrap().to_owned());
+    }
+    // The thread once `done` says so, ticking meanwhile.
+    let until = async |id: &str, done: fn(&Value) -> bool| {
+        let mut last = Value::Null;
+        for _ in 0..300 {
+            octipus_api::companion_dispatch::tick(&st).await.unwrap();
+            let (_, body) = request(&app, "GET", THREADS, Value::Null).await;
+            let all = body["threads"].as_array().unwrap();
+            last = all.iter().find(|t| t["id"] == id).cloned().unwrap();
+            if done(&last) {
+                return last;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("the thread stayed {last}");
+    };
+    let asked = async |n: usize| {
+        for _ in 0..300 {
+            if fake.chats.lock().unwrap().len() >= n {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("the model was not asked {n} times");
+    };
+    let first = until(&ids[0], |t| t["group"] == "working" && t["queued"] == false).await;
+    assert_eq!(first["kind"], "thread");
+    asked(1).await;
+    let second = until(&ids[1], |t| t["activity"] != "Waiting to start").await;
+    assert_eq!(
+        (&second["queued"], &second["activity"]),
+        (
+            &json!(true),
+            &json!("Waiting: Companion already works on as many sessions as you allow at once")
+        )
+    );
+    let done = format!("{THREADS}/{}/done", ids[0]);
+    let (status, _) = request(&app, "POST", &done, json!({"through": null})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "its turn still runs");
+
+    let cancel = format!("{THREADS}/{}/cancel", ids[0]);
+    let (status, ended) = request(&app, "POST", &cancel, json!({})).await;
+    assert_eq!(
+        (status, &ended["state"]),
+        (StatusCode::OK, &json!("cancelled"))
+    );
+    // The model never answered: the turn ended because it was stopped.
+    let reviewed = until(&ids[1], |t| t["group"] == "review").await;
+    assert!(reviewed["finishedAt"].is_string(), "{reviewed}");
+    let run: String = sqlx::query_scalar(
+        "SELECT a.status::text FROM agents a JOIN companion_actions c ON c.session_id = a.session_id WHERE c.goal_id = $1::uuid",
+    )
+    .bind(&ids[0])
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(run, "stopped");
+    let (_, body) = request(&app, "GET", THREADS, Value::Null).await;
+    let listed = body["threads"].as_array().unwrap();
+    assert!(
+        !listed.iter().any(|t| t["id"] == first["sessions"][0]["id"]),
+        "{body}"
+    );
+    let state: String = sqlx::query_scalar("SELECT state FROM companion_goals WHERE id = $1::uuid")
+        .bind(&ids[1])
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "active", "a finished run never completes a thread");
+    let done = format!("{THREADS}/{}/done", ids[1]);
+    let (status, body) = request(
+        &app,
+        "POST",
+        &done,
+        json!({"through": reviewed["finishedAt"]}),
+    )
+    .await;
+    assert_eq!(
+        (status, &body["state"]),
+        (StatusCode::OK, &json!("completed"))
+    );
+
+    // The owner goes on in the cancelled thread's session. Cancelling again,
+    // and the dispatcher, leave that turn alone.
+    let before = fake.chats.lock().unwrap().len();
+    let turn = tokio::spawn({
+        let (app, session) = (app.clone(), first["sessionId"].clone());
+        async move {
+            let body = json!({"message": "Task 3, by myself", "sessionId": session});
+            request(&app, "POST", "/api/chat", body).await
+        }
+    });
+    asked(before + 1).await;
+    let (status, _) = request(&app, "POST", &cancel, json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    octipus_api::companion_dispatch::tick(&st).await.unwrap();
+    // The first permit lets the stopped turn's reply go, if it still waits.
+    fake.release.add_permits(2);
+    let (_, reply) = turn.await.unwrap();
+    assert_eq!(reply["response"], "Mine.", "{reply}");
     drop(fake);
     pool.close().await;
     drop(pg);

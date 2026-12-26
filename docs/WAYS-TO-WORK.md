@@ -8,6 +8,7 @@ chat.
 | An answer, or one bounded change now | **Chat.** The agent brings in others when that helps | Sessions |
 | Fixed stages, with your approval in between | **Pipeline.** Each stage has a role and a prompt, and a failed check can send the work back | Pipelines for the templates; ask for one in a chat to run it |
 | Something done later, by you or an agent role | **To-do.** Assign it to a role, and a role agent picks it up on its next check | To-dos |
+| A separate task done on its own, which you check yourself | **Thread.** It gets its own session; you mark it done | The project home, in a personal workspace |
 | A result looked after until it is verified, across sessions | **Goal.** Your companion starts or adopts sessions, watches them and reports | Goals & reports, in a personal workspace |
 | Something at set times, or when an event arrives | **Schedule or hook** | Schedules & hooks |
 

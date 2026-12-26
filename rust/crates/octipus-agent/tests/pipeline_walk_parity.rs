@@ -260,7 +260,7 @@ fn grant_scenarios() -> Vec<Value> {
              INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id) VALUES ('{OTHER_SESSION}', '{USER}', '{WORKSPACE}', 'api', 'walk-2') ON CONFLICT DO NOTHING;
              UPDATE sessions SET workspace_id = '{WORKSPACE}' WHERE id = '{SESSION}';
              WITH g AS (INSERT INTO companion_goals (user_id, workspace_id, request_key, title, request, outcome, acceptance_criteria, state, token_budget)
-                        VALUES ('{USER}', '{WORKSPACE}', gen_random_uuid(), 't', 'r', 'o', '[]', 'active', {budget}) RETURNING id)
+                        VALUES ('{USER}', '{WORKSPACE}', gen_random_uuid(), 't', 'r', 'o', '[\"c\"]', 'active', {budget}) RETURNING id)
              INSERT INTO companion_session_links (goal_id, session_id, purpose, ownership) SELECT id, '{SESSION}', 'work', 'owner' FROM g;"
         )
     };

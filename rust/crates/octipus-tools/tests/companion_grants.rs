@@ -81,7 +81,7 @@ async fn seed(db: &PgPool) {
                ('{S1}', '{U1}', '{W1}', 'api', 'x'), ('{S2}', '{U1}', '{W1}', 'api', 'y');
              INSERT INTO companion_goals (id, user_id, workspace_id, request_key, title, request, outcome,
                acceptance_criteria, state, execution_policy)
-             VALUES ('{G1}', '{U1}', '{W1}', gen_random_uuid(), 't', 'r', 'o', '[]', 'active',
+             VALUES ('{G1}', '{U1}', '{W1}', gen_random_uuid(), 't', 'r', 'o', '[\"c\"]', 'active',
                '{{\"approvedBy\": \"{U1}\", \"approvedAt\": \"2026-12-14T00:00:00.000Z\",
                  \"profile\": {{\"executionScope\": \"run\", \"repoPath\": \"/repo\"}}}}');
              INSERT INTO companion_session_links (goal_id, session_id, purpose, ownership) VALUES ('{G1}', '{S1}', 'work', 'owner');"

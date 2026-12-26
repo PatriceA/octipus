@@ -4,6 +4,8 @@ export const companionGoalStates = ['queued', 'active', 'waiting', 'needs_decisi
 export type CompanionGoalState = typeof companionGoalStates[number];
 /** Browser-safe wire views; database schemas carry server-only dependencies. */
 export interface CompanionGoalView {
+  /** A light thread has no outcome and no criteria. */
+  kind: 'goal' | 'thread';
   id: string; title: string; request: string; outcome: string; acceptanceCriteria: string[];
   dependencies?: string[]; tokenBudget?: number | null; ownerInputs?: CompanionOwnerInput[];
   executionPolicy?: { profile: unknown; approvedAt: string } | null; completionEvidence?: CompanionCompletionEvidence[];

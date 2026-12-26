@@ -106,7 +106,7 @@ async fn incident_tools_follow_the_state_machine() {
                ('permissions.rules', '{{\"allow\": [\"companion(*)\"]}}', 'json', 'test');
              INSERT INTO companion_settings (user_id, workspace_id, enabled, autonomy, revision) VALUES ('{ALICE}', '{WS}', true, 'repair', 4);
              INSERT INTO companion_goals (id, user_id, workspace_id, request_key, title, request, outcome, acceptance_criteria, state)
-               VALUES ('{GOAL}', '{ALICE}', '{WS}', gen_random_uuid(), 't', 'r', 'o', '[]', 'active');
+               VALUES ('{GOAL}', '{ALICE}', '{WS}', gen_random_uuid(), 't', 'r', 'o', '[\"c\"]', 'active');
              INSERT INTO companion_session_links (goal_id, session_id, purpose, ownership) VALUES ('{GOAL}', '{AFFECTED}', 'work', 'owner');
              INSERT INTO companion_incidents (id, goal_id, session_id, fingerprint, category, summary, state, revision, attempt_limit)
                VALUES ('{INCIDENT}', '{GOAL}', '{AFFECTED}', 'execution:x:0', 'execution', 'failed', 'observed', 0, 5);",

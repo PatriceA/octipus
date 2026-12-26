@@ -23,6 +23,11 @@ export function formatNumber(num: number): string {
   return new Intl.NumberFormat('en-US').format(num);
 }
 
+/** A title from the first line of a request. By whole characters: half an emoji is no valid JSON for the server. */
+export function firstLine(text: string): string {
+  return Array.from(text.trim().split('\n')[0]).slice(0, 100).join('').trim();
+}
+
 export function truncate(str: string, length: number): string {
   if (str.length <= length) return str;
   return str.slice(0, length) + '...';

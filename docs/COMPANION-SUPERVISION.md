@@ -17,6 +17,20 @@ In a workspace other than your default one, the conversation is also on the [pro
 
 Observation cannot dispatch project mutations. Coordination can start and steer owned sessions. Repair can use the configured maintenance runtime and verify an incident in its affected project runtime. Changing or disabling supervision revokes queued automatic actions. A deliberately paused session is never replaced or automatically resumed.
 
+## Light threads
+
+For a task that needs no verified outcome, Companion starts a light thread: a
+title, your request and one session. A message with two tasks becomes two threads,
+each quoting its own part. Quick questions are answered directly, and a follow-up
+goes to the thread that already has the work.
+
+Companion can start threads only on your own message, with supervision on and
+autonomy at coordination or repair. Background check-ins cannot start them.
+Companion can never mark a thread done: a finished run is ready for your review.
+Cancelling one needs your words from the current message, as for a goal. Light
+threads have no token budget of their own. See
+[Project home](WORKSPACE_DESK.md#project-home).
+
 ## Because you said…
 
 Companion's writes are tied to your own words. Creating a goal, adopting work, starting a project or maintenance session, sending a session instructions and continuing paused work each carry a basis: a short quote of what you asked for. The server checks the quote, after folding case, accents and typographic quotes, against one of two sources:
@@ -24,7 +38,7 @@ Companion's writes are tied to your own words. Creating a goal, adopting work, s
 - **Your message.** On a turn you started, the quote must appear in one of your recent messages in the Companion conversation. Assistant replies, tool output, session reports and background check-in prompts never count.
 - **The goal's saved words.** Background check-ins cannot cite chat. They can quote only the words saved with the goal when it was created: what you typed into the goal form, or, for a goal Companion created from chat, your messages from that conversation. Goals saved before this change keep their request, outcome and criteria as their saved words.
 
-Some changes need your words from the message that started the current turn: a new goal, raising a goal's token budget (or removing it), cancelling or resuming a goal and retrying an escalated incident. Background check-ins can lower a budget but never raise it, and cannot cancel or resume a goal. A goal Companion creates from chat saves only the message that asked for it as the goal's words, so background work cannot borrow authority from your other requests.
+Some changes need your words from the message that started the current turn: a new goal or light thread, raising a goal's token budget (or removing it), cancelling or resuming a goal and retrying an escalated incident. Background check-ins can lower a budget but never raise it, and cannot cancel or resume a goal. A goal Companion creates from chat saves only the message that asked for it as the goal's words, so background work cannot borrow authority from your other requests.
 
 For session starts, maintenance starts and instructions, the verified quote is saved with the action and shown under **Activity** as “Because you said …”. Other bases (goal creation, adoption, resume, budget changes, incident retries) are checked but not shown yet. Only your visible messages in the current conversation count: clearing the Companion conversation retires earlier words.
 
@@ -91,7 +105,7 @@ Incidents preserve the affected execution, observed evidence, classification, re
 
 The controller records a strategy before repair dispatch. Reusing a strategy or exhausting the configured limit stops automatic repair and creates one visible decision. The owner can explicitly allow one additional distinct strategy; earlier attempts and that decision remain recorded. Existing maintenance sessions can receive the new strategy without starting another agent solely to repeat approval.
 
-Interrupted receipts are inspected rather than replayed. Unknown observations reconcile against live roots and current journals. Unknown external effects require a fresh check of the exact receipt before later work proceeds. Historical failures remain historical records after recovery.
+Interrupted receipts are inspected rather than replayed. Unknown observations reconcile against live roots and current journals. Unknown external effects require a fresh check of the exact receipt before later work proceeds. Once the goal has ended and nothing runs in the session any more, such a receipt is closed and holds nothing back. Historical failures remain historical records after recovery.
 
 Full requests and acceptance criteria remain available through bounded source paging. Attached document references are validated against their source scope, retained on the goal and initial action, and forwarded to project workers. Only the named source files are added to delegated file access; their directory is not implicitly opened. Protection levels and flow labels follow the source and subsequent results.
 
@@ -99,7 +113,7 @@ Full requests and acceptance criteria remain available through bounded source pa
 
 When a goal is completed or cancelled, one line is added to today's daily note
 (UTC date and time): `Companion goal completed: <title>`. The server writes it,
-not a model. A goal marked private, secret or suspicious appears as
+not a model. For a light thread it says `Companion thread`. A goal marked private, secret or suspicious appears as
 `(protected goal)`. Nothing is written into an archived daily note.
 
 ## Resource controls
@@ -134,4 +148,4 @@ cargo nextest run -p octipus-api --test r1_companion_native
 The [browser suite](../tests/web/companion-supervision.spec.ts) covers
 Companion workflows. See [Testing](TESTING.md#clients) for its setup.
 
-**Last updated 2026-12-25.** Checked against the Rust source. The Companion model rule's unit tests and `r1_companion_native` were run; the browser suite was not.
+**Last updated 2026-12-26.** Checked against the Rust source. The Companion model rule's unit tests and `r1_companion_native` were run; the browser suite was not.

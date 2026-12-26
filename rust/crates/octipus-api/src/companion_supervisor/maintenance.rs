@@ -577,8 +577,7 @@ pub(crate) async fn reserve(
     host: Option<&Host>,
     action: &str,
 ) -> Result<Option<String>, sqlx::Error> {
-    const BUSY: &str =
-        "Waiting: another supervised execution owns this checkout or maintenance runtime";
+    const BUSY: &str = "Waiting: another session is working in the same folder";
     let busy = || Ok(Some(BUSY.to_owned()));
     let found: Option<(String, bool, Option<String>, String)> = sqlx::query_as(
         "SELECT a.session_id::text, coalesce(s.context->>'companionMaintenance', 'false') <> 'false',

@@ -272,6 +272,16 @@ labels reflect blast radius, not contract guarantees.
   messages. See
   [Switching workspaces](docs/WORKSPACE_DESK.md#switching-workspaces).
 
+- **Light threads.** Start a single task from the project home without writing an
+  outcome and criteria, also with Companion off. Tell Companion about two tasks in
+  one message and it starts two threads. A finished run is ready for your review;
+  only you mark a thread done. Cancelling one stops its work, and adding an outcome
+  and criteria makes it a goal that needs evidence. Queued work now says in plain
+  words what it waits for, and a thread that never started says why. For integrators: `POST /api/companion/threads`, its
+  `done`, `cancel` and `promote`, `kind` on goals and threads, and the tool
+  `companion__start_thread`. See
+  [Project home](docs/WORKSPACE_DESK.md#project-home).
+
 - **Agent packages.** Share a persona, roles, skills, the connectors they need,
   repeating tasks and sample tasks as one file, under Skills → Packages. You
   review all of it before installing; schedules arrive switched off, connectors
@@ -489,6 +499,20 @@ labels reflect blast radius, not contract guarantees.
   [Chat continuity](docs/CHAT-CONTINUITY.md#branch).
 
 ### Fixed
+
+- **A goal that ended no longer blocks other Companion work.** When the receipt of
+  its last instruction was lost, for example by a restart, that instruction kept
+  one of the places for sessions at once, held back later work in its session and
+  kept the workspace from being transferred, for good. Work that is stuck this way
+  recovers by itself after the update. For an open goal nothing changes: look at
+  its session first.
+
+- **Forms work over plain HTTP again.** Creating a goal (from a chat or the
+  Companion page), an execution environment or a webhook secret, and MCP apps,
+  failed when Octipus was opened over plain HTTP from another machine, because
+  browsers offer the function they used only over HTTPS or on localhost. The
+  default title of a goal or to-do no longer cuts an emoji in
+  half, which the server refused.
 
 - Schedules that share a session but work in different project folders no longer
   fail now and then with "The session is still working in another folder" just

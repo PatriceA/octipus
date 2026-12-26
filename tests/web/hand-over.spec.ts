@@ -69,3 +69,22 @@ test('a pipeline starts as a message in the same chat', async ({ authenticatedPa
   await expect.poll(() => JSON.stringify(gateway.sent)).toContain('Run this as a pipeline with the template \\"Feature\\"');
   expect(JSON.stringify(gateway.sent)).toContain('Find out why the import is slow');
 });
+
+test('a goal can be made without HTTPS and from a line of emoji', async ({ authenticatedPage: page }) => {
+  // Browsers have no `crypto.randomUUID` on a plain HTTP address.
+  await page.addInitScript(() => { Reflect.deleteProperty(Crypto.prototype, 'randomUUID'); });
+  await stubGateway(page);
+  let goal: Record<string, string> = {};
+  await page.route('**/api/companion/goals', route => { goal = route.request().postDataJSON(); return json(route, 200, { id: GOAL, revision: 0 }); });
+  await page.route(`**/api/companion/goals/${GOAL}/adopt`, route => json(route, 200, {}));
+  const dialog = await openPanel(page);
+  await dialog.getByRole('radio', { name: /^Goal/ }).check();
+  await dialog.getByLabel('What should be done').fill(`a${'🌱'.repeat(120)}`);
+  await dialog.getByLabel('Desired outcome').fill('Green');
+  await dialog.getByLabel('How to tell it is done').fill('It grows');
+  await dialog.getByRole('button', { name: 'Create goal' }).click();
+  await expect(dialog.getByText('Goal created.')).toBeVisible();
+  expect(goal.requestKey).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  // Cut between characters: half an emoji is refused by the server.
+  expect(goal.title).toBe(`a${'🌱'.repeat(99)}`);
+});

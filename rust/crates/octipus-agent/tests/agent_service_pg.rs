@@ -227,7 +227,8 @@ fn python_only_skill_scripts(messages: &mut [Value]) {
     less(&mut tool["tokens"], 6);
 }
 
-/// Differs from Node on purpose: the `propose_schedule` tool, and the 84
+/// Differs from Node on purpose: the `companion__start_thread` and
+/// `propose_schedule` tools, and the 84
 /// characters (21 tokens) of the general prompt that say when to use it.
 fn offers_schedules(messages: &mut [Value]) {
     let composition = messages
@@ -235,7 +236,7 @@ fn offers_schedules(messages: &mut [Value]) {
         .find_map(|m| m.pointer_mut("/metadata/promptComposition"))
         .unwrap();
     let more = |v: &mut Value, n: i64| *v = json!(v.as_i64().unwrap() + n);
-    more(&mut composition["registeredToolCount"], 1);
+    more(&mut composition["registeredToolCount"], 2);
     more(&mut composition["totals"]["tokens"], 21);
     more(&mut composition["totals"]["prefixTokens"], 21);
     let prompt = composition["sections"]

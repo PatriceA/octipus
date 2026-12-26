@@ -11,6 +11,7 @@ import { describeCron, SchedulePicker } from '@/components/schedule-picker';
 import { PageHeader } from '@/components/ui/page-header';
 import { Portal } from '@/components/ui/portal';
 import { api } from '@/lib/api';
+import { randomId } from '@/lib/random-id';
 import { cn } from '@/lib/utils';
 import { useWorkspaceId } from '@/lib/workspace-context';
 import { formatWatchSource, parseWatchLines, type WatchSource } from '../../../src/shared/schedule-watch';
@@ -730,7 +731,7 @@ function CreateHookModal({ open, onClose, onCreated }: CreateHookModalProps) {
                   />
                   <button
                     type="button"
-                    onClick={() => setWebhookSecret(crypto.randomUUID().replace(/-/g, ''))}
+                    onClick={() => setWebhookSecret(randomId())}
                     className="px-3 py-2 text-xs font-medium bg-surface-container-high text-on-surface rounded-lg hover:bg-surface-container-high cursor-pointer whitespace-nowrap"
                   >
                     Generate
@@ -1141,7 +1142,7 @@ function EditHookModal({ hook, onClose, onSaved }: EditHookModalProps) {
                 <label className="block text-xs font-bold text-on-surface-variant uppercase mb-2">Webhook Secret</label>
                 <div className="flex items-center gap-2">
                   <input type="text" value={webhookSecret} onChange={e => setWebhookSecret(e.target.value)} className={inputCls + ' font-mono'} placeholder="Enter or generate a secret..." />
-                  <button type="button" onClick={() => setWebhookSecret(crypto.randomUUID().replace(/-/g, ''))} className="px-3 py-2 text-xs font-medium bg-surface-container-high text-on-surface rounded-lg hover:bg-surface-container-high cursor-pointer whitespace-nowrap">
+                  <button type="button" onClick={() => setWebhookSecret(randomId())} className="px-3 py-2 text-xs font-medium bg-surface-container-high text-on-surface rounded-lg hover:bg-surface-container-high cursor-pointer whitespace-nowrap">
                     Generate
                   </button>
                 </div>

@@ -9,7 +9,10 @@ import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { PageHeader } from '@/components/ui/page-header';
 import { WhichOne } from '@/components/ui/which-one';
 import { api } from '@/lib/api';
+import { randomUuid } from '@/lib/random-id';
+import { firstLine } from '@/lib/utils';
 import { useWorkspace } from '@/lib/workspace-context';
+import { CancelThread } from '@/components/dashboard/thread-dialogs';
 import { GoalRecovery } from '@/components/companion/goal-recovery';
 import { LookAroundSwitch } from '@/components/companion/look-around';
 import { SupervisionSettings } from '@/components/companion/supervision-settings';
@@ -48,11 +51,12 @@ function CompanionWorkspacePage() {
   }
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [cancelling, setCancelling] = useState<CompanionGoal | null>(null);
   const [projectPath, setProjectPath] = useState('');
   const [sessionId, setSessionId] = useState('');
   const [message, setMessage] = useState('');
   const keys = useRef(new Map<string, string>());
-  const key = (intent: unknown) => { const text = JSON.stringify([activeWorkspace?.id, intent]); if (!keys.current.has(text)) keys.current.set(text, crypto.randomUUID()); return keys.current.get(text)!; };
+  const key = (intent: unknown) => { const text = JSON.stringify([activeWorkspace?.id, intent]); if (!keys.current.has(text)) keys.current.set(text, randomUuid()); return keys.current.get(text)!; };
   async function postIntent<T>(path: string, body: Record<string, unknown>, intent: unknown): Promise<T> {
     const text = JSON.stringify([activeWorkspace?.id, intent]);
     const result = await api.post<T>(path, { ...body, requestKey: key(intent) });
@@ -69,6 +73,7 @@ function CompanionWorkspacePage() {
   const models = useQuery({ queryKey: ['models', activeWorkspace?.id], queryFn: () => api.get<{ models: ModelChoice[] }>('/models'), enabled: personal && onSupervision });
   const sessions = useQuery({ queryKey: ['companion-sessions', activeWorkspace?.id], queryFn: () => api.get<{ sessions: { id: string; title: string | null }[] }>('/sessions?limit=100'), enabled: personal && onGoals });
   const goal = detail.data?.goal;
+  const light = goal?.kind === 'thread';
   const editable = goal && !['completed', 'cancelled'].includes(goal.state);
   async function change(run: () => Promise<unknown>) {
     setError(''); setBusy(true);
@@ -77,7 +82,7 @@ function CompanionWorkspacePage() {
     finally { setBusy(false); }
   }
   const newGoalForm = <form className="space-y-3" onSubmit={event => { event.preventDefault(); void change(async () => {
-    const created = await postIntent<CompanionGoal>('/companion/goals', { title: request.trim().slice(0, 100), request,
+    const created = await postIntent<CompanionGoal>('/companion/goals', { title: firstLine(request), request,
       outcome, acceptanceCriteria: criteria.split('\n').map(value => value.trim()).filter(Boolean) }, ['goal', request, outcome, criteria]);
     selectGoal(created.id); setRequest(''); setOutcome(''); setCriteria('');
   }); }}>
@@ -116,24 +121,26 @@ function CompanionWorkspacePage() {
           {goals.isLoading && <p>Loading goals…</p>}
           {goals.data?.goals?.length === 0 && <p>No goals yet.</p>}
           {goals.data?.goals?.map(item => <button key={item.id} className={`${button} block w-full text-left ${item.id === selected ? 'bg-surface-container-high' : ''}`} aria-pressed={selected === item.id} onClick={() => selectGoal(item.id)}>
-            <span className="block">{item.title}</span><span className="text-xs text-on-surface-variant">{item.state.replaceAll('_', ' ')}</span>
+            <span className="block">{item.title}</span><span className="text-xs text-on-surface-variant">{item.kind === 'thread' && 'Thread · '}{item.state.replaceAll('_', ' ')}</span>
           </button>)}
         </div>
         {selected && detail.isLoading && <p role="status">Loading goal…</p>}
-        {goal && <section className="min-w-0 space-y-5 rounded-2xl bg-surface-container p-4" aria-label="Goal details">
+        {goal && <section className="min-w-0 space-y-5 rounded-2xl bg-surface-container p-4" aria-label={light ? 'Thread details' : 'Goal details'}>
           <div><h2 className="text-lg">{goal.title}</h2>
             <p className="mb-2 text-sm font-medium text-primary">{goal.state.replaceAll('_', ' ')}</p>
-            <p className="whitespace-pre-wrap text-sm">{goal.outcome}</p>
+            <p className="whitespace-pre-wrap text-sm">{light ? goal.request : goal.outcome}</p>
           </div>
           <div className="flex flex-wrap gap-3 text-sm">
-            <Link href={viewHref('goals', null)} className="text-primary underline">Close goal</Link>
+            <Link href={viewHref('goals', null)} className="text-primary underline">{light ? 'Close details' : 'Close goal'}</Link>
             {goal.state === 'needs_decision' && <button type="button" className="text-primary underline" onClick={() => goalControls.current?.focus()}>Review your decision</button>}
+            {light && editable && <WorkspaceLink href="/?view=project" className="text-primary underline">Mark as done or turn into a goal on the project home</WorkspaceLink>}
           </div>
-          <ul className="list-disc pl-5 text-sm">{goal.acceptanceCriteria.map((criterion, index) => <li key={`${index}-${criterion}`}>{criterion}</li>)}</ul>
+          {goal.acceptanceCriteria.length > 0 && <ul className="list-disc pl-5 text-sm">{goal.acceptanceCriteria.map((criterion, index) => <li key={`${index}-${criterion}`}>{criterion}</li>)}</ul>}
           <p className="text-xs text-on-surface-variant">Protection level {goal.protectionLevel} · Revision {goal.revision}</p>
           {editable && <div className="flex flex-wrap gap-2">
-            <button className={button} disabled={busy} onClick={() => void change(() => api.patch(`/companion/goals/${goal.id}`, { expectedRevision: goal.revision, state: goal.state === 'paused' ? 'active' : 'paused' }))}>{goal.state === 'paused' ? 'Resume supervision' : 'Pause supervision'}</button>
-            <button className={button} disabled={busy} onClick={() => void change(() => api.patch(`/companion/goals/${goal.id}`, { expectedRevision: goal.revision, state: 'cancelled' }))}>Stop supervision</button>
+            <button className={button} disabled={busy} onClick={() => void change(() => api.patch(`/companion/goals/${goal.id}`, { expectedRevision: goal.revision, state: goal.state === 'paused' ? 'active' : 'paused' }))}>{light ? goal.state === 'paused' ? 'Allow new work' : 'Hold new work' : goal.state === 'paused' ? 'Resume supervision' : 'Pause supervision'}</button>
+            <button className={button} disabled={busy} onClick={() => light ? setCancelling(goal)
+              : void change(() => api.patch(`/companion/goals/${goal.id}`, { expectedRevision: goal.revision, state: 'cancelled' }))}>{light ? 'Cancel thread…' : 'Stop supervision'}</button>
             <label>Priority <select className={button} value={goal.priority} disabled={busy} onChange={event => void change(() => api.patch(`/companion/goals/${goal.id}`, { expectedRevision: goal.revision, priority: Number(event.target.value) }))}>{['Normal', 'Low', 'Medium', 'High'].map((text, index) => <option key={text} value={index}>{text}</option>)}</select></label>
           </div>}
           <div className="space-y-2"><h3>Project sessions</h3>{detail.data?.links?.map(link => <div key={link.id} className="space-x-2 text-sm"><WorkspaceLink className="underline" href={`/chat?session=${link.sessionId}`}>Open session</WorkspaceLink> · {link.purpose} · {link.active ? link.ownership : 'released'}{link.pipelineId && <Link className="ml-2 underline" href={`/pipelines?pipeline=${link.pipelineId}`}>Pipeline</Link>}
@@ -154,7 +161,7 @@ function CompanionWorkspacePage() {
               <label className="block">Project directory (optional)<input className={field} value={projectPath} onChange={event => setProjectPath(event.target.value)} /></label>
               <button className={button} disabled={busy}>Start session</button>
             </form>
-            <form className="space-y-2" onSubmit={event => { event.preventDefault(); void change(() => api.post(`/companion/goals/${goal.id}/adopt`, { expectedRevision: goal.revision, sessionId, purpose: goal.outcome })); }}>
+            <form className="space-y-2" onSubmit={event => { event.preventDefault(); void change(() => api.post(`/companion/goals/${goal.id}/adopt`, { expectedRevision: goal.revision, sessionId, purpose: (goal.outcome || goal.title).slice(0, 2000) })); }}>
               <label className="block">Adopt an existing session<select className={field} value={sessionId} onChange={event => setSessionId(event.target.value)} required><option value="">Choose a session</option>{sessions.data?.sessions?.map(item => <option key={item.id} value={item.id}>{item.title || item.id}</option>)}</select></label>
               <button className={button} disabled={busy || !sessionId}>Adopt session</button>
             </form>
@@ -167,6 +174,7 @@ function CompanionWorkspacePage() {
           {!!reports.data?.reports?.length && <div className="space-y-2"><h3>Reports</h3>{reports.data.reports.map(report => <ReportRow key={report.id} report={report} />)}</div>}
           <div className="space-y-2"><h3>Activity</h3>{actions.data?.actions?.map(action => <div className="border-l-2 border-outline-variant pl-3 text-sm" key={action.id}><p>{action.kind.replaceAll('_', ' ')} · {action.status}</p>{action.basis && <p className="text-on-surface-variant">Because you said “{action.basis.quote}”</p>}{action.result && <p className="whitespace-pre-wrap text-on-surface-variant">{action.result}</p>}</div>)}</div>
         </section>}
+        {cancelling && <CancelThread thread={cancelling} onClose={() => setCancelling(null)} onCancel={() => void change(() => api.post(`/companion/threads/${cancelling.id}/cancel`, {}))} />}
       </div>}
     </>}
   </div>;

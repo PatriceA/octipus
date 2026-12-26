@@ -35,7 +35,7 @@ test.describe('pipelines page', () => {
     const help = page.locator('details').filter({ hasText: 'which one?' });
     await expect(help.getByRole('link', { name: 'Goal' })).toBeHidden();
     await help.locator('summary').click();
-    await expect(help.getByRole('row')).toHaveCount(6);
+    await expect(help.getByRole('row')).toHaveCount(7);
     await help.getByRole('link', { name: 'Goal' }).click();
     await expect(page).toHaveURL(/\/companion/);
     await expect(page.getByText('which one?')).toBeVisible();
