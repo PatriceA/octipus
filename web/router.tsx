@@ -119,6 +119,7 @@ const router = createBrowserRouter([
       { path: 'spaces/:id/settings', element: <Pages.SpaceSettingsPage /> },
       { path: 'spaces/join-remote', element: <Pages.JoinRemoteSpacePage /> },
       { path: 'spaces/remote', element: <Pages.RemoteSpacePage /> },
+      { path: 'workspace-setup', element: <Pages.WorkspaceSetupPage /> },
       { path: 'tasks', element: <Pages.TasksPage /> },
       { path: 'today', element: <Pages.TodayPage /> },
       { path: 'cases', element: <Pages.CasesPage /> },

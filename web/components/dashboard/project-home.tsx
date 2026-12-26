@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, SlidersHorizontal } from 'lucide-react';
 import Link from 'next/link';
 import { useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { companionThreadsSchema, THREADS_LIMIT } from '../../../src/shared/companion-threads';
@@ -57,7 +57,7 @@ function Home({ workspaceId, name }: { workspaceId: string; name: string }) {
     {...(tabbed ? { role: 'tabpanel', 'aria-labelledby': `project-tab-${key}`, hidden: tab !== key } : {})}>{children}</div>;
 
   return <div className="project-home">
-    <PageHeader title={name} />
+    <PageHeader title={name} actions={<Link className="desk-secondary" href="/workspace-setup"><SlidersHorizontal size={16} aria-hidden />Workspace setup</Link>} />
     {tabbed && <div role="tablist" aria-label="Project home" className="project-tabs" onKeyDown={move}>
       {tabs.map(({ key, label }) => <button key={key} id={`project-tab-${key}`} type="button" role="tab" aria-selected={tab === key}
         aria-controls={`project-panel-${key}`} tabIndex={tab === key ? 0 : -1} onClick={() => setTab(key)}>
