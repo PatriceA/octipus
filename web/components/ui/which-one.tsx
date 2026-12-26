@@ -5,6 +5,7 @@ const WAYS = [
   { want: 'An answer, or one bounded change now', use: 'Chat', href: '/chat' },
   { want: 'Fixed stages, with your approval in between', use: 'Pipeline', href: '/pipelines' },
   { want: 'Something done later, by you or an agent role', use: 'To-do', href: '/tasks' },
+  { want: 'A separate task done on its own, which you check yourself', use: 'Thread', href: '/' },
   { want: 'A result looked after until it is verified, across sessions', use: 'Goal', href: '/companion' },
   { want: 'Something at set times, or when an event arrives', use: 'Schedule or hook', href: '/hooks' },
 ];

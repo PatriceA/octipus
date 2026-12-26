@@ -1,7 +1,7 @@
 # Workspaces as projects (2026-12)
 
 Date: 2026-12-23
-Status: phases 0 and 1 built, the rest proposed. Checked by reading the code at `906f86c`; no
+Status: phases 0, 1, 1b and 2 and M1 built, the rest proposed. Checked by reading the code at `906f86c`; no
 tests or app runs were done for this plan.
 
 ## Goal
@@ -158,6 +158,17 @@ sees another user's workspace, and a link from project B opens in B while A is
 selected.
 
 ## Phase 2: light threads
+
+Status: built. See [Project home](../WORKSPACE_DESK.md#project-home) and the
+[API reference](../API.md#companion-threads). What differs or was left open here:
+
+- Marking a thread done names the last result the owner saw (`through`). Newer or
+  unfinished work refuses it.
+- Only the owner promotes a thread; Companion has no tool for it. It can cancel
+  one on the owner's words, as for a goal.
+- The session is not pinned until the thread becomes a goal. Open threads are safe
+  from the cleanup anyway.
+- A thread refuses a token budget, also later.
 
 **Data.** Migration on `companion_goals`: `kind` (`goal` or `thread`, default
 `goal`). Outcome and criteria may be empty only for a thread, enforced by a
@@ -322,6 +333,8 @@ stops after merge. Use a fake GitHub in tests.
 Three steps, each its own pull request in `PatriceA/mobile-octipus`.
 
 ### M1: workspace switcher
+
+Status: built.
 
 Needs the server part of phase 1b and can ship before the project screens.
 

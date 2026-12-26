@@ -329,23 +329,31 @@ not answers that report a problem (a missing parameter, a command's exit code).
 ## Companion threads
 
 The project home's list, for the active personal workspace
-(`X-Octipus-Workspace`). A thread is a Companion goal with its linked sessions,
-or a personal chat that belongs to no goal. Companion's own sessions are never
-listed.
+(`X-Octipus-Workspace`). A thread is a Companion goal with its linked sessions, a
+light thread, or a personal chat that belongs to no goal. A light thread is one
+task in one session, without an outcome or criteria. Companion's own sessions are
+never listed.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/companion/threads?limit=` | The threads, grouped. `limit` (1 to 200, default 50) counts goals and chats separately |
 | POST | `/api/companion/threads/:id/reviewed` | The owner has seen a goal's results: `{ through }`, the thread's `finishedAt`. Returns `{ id, reviewedAt }`. The mark never moves back. Chats have none: `404` |
+| POST | `/api/companion/threads` | Start a light thread: `{ requestKey, title, request, projectPath? }`. `requestKey` is a UUID you choose. Returns `{ id, sessionId, actionId, title, state, revision }`. The same key and body return the same thread; another body gives `409`. Works with Companion off |
+| POST | `/api/companion/threads/:id/done` | The owner marks a light thread done: `{ through }`, the `finishedAt` you saw, or `null`. `409` while work is queued, running or interrupted, or when `finishedAt` is newer or no longer the same kind (`null` or a time) |
+| POST | `/api/companion/threads/:id/cancel` | Cancel a light thread (`{}`). Queued work is dropped and the running turn stops |
+| POST | `/api/companion/threads/:id/promote` | Make a light thread a full goal: `{ outcome, acceptanceCriteria }`. From then on it completes only with evidence |
+
+`done`, `cancel` and `promote` return `{ id, kind, title, state, revision }`, also
+when repeated. A full goal gets `409` for `done` and `cancel`; a chat gets `404`.
 
 `GET` answers `{ observedAt, threads, total, limit, warnings }`. A thread has:
 
 | Field | Meaning |
 |---|---|
-| `id`, `kind`, `title` | The goal's (`goal`) or the session's (`chat`) |
+| `id`, `kind`, `title` | The goal's (`goal`), the light thread's (`thread`) or the session's (`chat`) |
 | `group` | `needs_you`, `review`, `working`, `paused`, `idle` or `done`. The [first rule that matches](WORKSPACE_DESK.md#project-home) decides; threads come sorted in this order, newest first |
 | `queued` | Accepted, but waiting to start. The group is `working` |
-| `activity` | One sentence on why it is in this group |
+| `activity` | One sentence on why it is in this group. For queued work: what it waits for |
 | `sessionId`, `sessions` | The session that decided it, and all of them (`{ id, title }`). `sessionId` is `null` when the goal itself decided, such as a decision it needs: open the goal (`/companion?goal=<id>`) |
 | `finishedAt`, `updatedAt` | The end of the last finished run, and the last change |
 

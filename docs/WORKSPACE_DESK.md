@@ -35,20 +35,35 @@ A personal workspace other than your default one opens on its project home: the
 Companion conversation, and your threads next to it. On a phone these are two
 tabs. The default workspace keeps its desktop; its project home is one link away.
 
-A **thread** is a Companion goal with all its sessions, or one of your own chats
-in this workspace that belongs to no goal. The threads therefore also work with
-Companion off. The first rule that matches decides the group:
+A **thread** is a Companion goal with all its sessions, a light thread, or one of
+your own chats in this workspace that belongs to no goal. The threads therefore
+also work with Companion off. The first rule that matches decides the group:
 
 | Group | When |
 | --- | --- |
-| Done | The goal is completed or cancelled, or the chat is completed |
+| Done | You marked the light thread done, the goal is completed or cancelled, or the chat is completed |
 | Needs you | A request or question waits, the last run failed, a plan step is blocked, or Companion needs a decision |
 | Working | An agent or pipeline runs, or an instruction waits for its turn (shown as **Queued**, with the reason) |
 | Paused | You paused it, or its last run was stopped, also when Companion had started that run |
-| Ready for review | A goal's last run finished after you last reviewed it |
+| Ready for review | The last run of a goal or light thread finished after you last reviewed it |
 | Idle | Everything else |
 
-**Mark reviewed** says you have seen a goal's results. A run that finishes later
+A **light thread** is one task in its own session, without an outcome or criteria.
+Start one yourself, also with Companion off, or tell Companion what you want: it
+starts one thread for each independent task in your message. It can do so only
+with supervision on, at Coordinate or Repair.
+
+- Only you mark a light thread done. That is refused while work is queued or
+  running, or when a run finished after the result you saw.
+- Cancelling one drops its queued work and stops its running turn.
+- Give it an outcome and criteria to make it a goal. It then completes only with
+  evidence, like every goal.
+
+Its session is not pinned. The cleanup leaves it alone while the thread is open;
+after that it ages like any chat. A light thread that becomes a goal gets its
+session pinned.
+
+**Mark reviewed** says you have seen the results of a goal or light thread. A run that finishes later
 puts it back under Ready for review. Chats have no such mark: a finished chat is
 Idle. A finished run never means that the work is done; only you or a verified
 goal decide that.
