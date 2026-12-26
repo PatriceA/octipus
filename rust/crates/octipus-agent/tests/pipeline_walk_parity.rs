@@ -11,7 +11,9 @@
 //! `qa_decision_blank_answer`, `decision_declined`, `decision_declined_resume`
 //! and `deferred`. Node paused the run at once; here an unanswered decision or
 //! a deferral holds only its own item and the run pauses when no other item
-//! can go on (`pipeline_sched`, known issues #3, #7 and #43).
+//! can go on (`pipeline_sched`, known issues #3, #7 and #43). The saved
+//! `decision_declined_resume` also still records its question after the resumed
+//! stage finished without asking; the run drops it now (known issue #91).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
@@ -1331,7 +1333,10 @@ async fn walker_matches_node() {
         let name = scenario["name"].as_str().unwrap();
         let rust = rust_run(&manager, scenario).await;
         let got = trace(&pool, &rust).await;
-        let expected = saved::saved("pipeline-walk", name);
+        let mut expected = saved::saved("pipeline-walk", name);
+        if name == "decision_declined_resume" {
+            expected["stops"]["pendingDecision"] = Value::Null;
+        }
         assert_eq!(
             got.as_object().unwrap().len(),
             expected.as_object().unwrap().len()

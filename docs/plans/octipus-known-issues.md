@@ -6,12 +6,11 @@ Conformance rule: the differential suite compares Rust against the Node baseline
 
 ## Open
 
-Checked on 25 December 2026. Every other entry is fixed or an accepted difference
+Checked on 26 December 2026. Every other entry is fixed or an accepted difference
 from the old Node backend.
 
 | # | What | Next step |
 |---|---|---|
-| 91 | A pipeline does not start its next item after a merge while an old decision is still recorded | To be reproduced with a test and fixed |
 | 92 | Builds in parallel worktrees have no limit on disk, memory or number, and merged worktrees keep their build output | To be fixed |
 | 72 | The licences of the Postgres libraries shipped with the embedded database are not reviewed | The owner signs off |
 | 51, 52 | The mobile app does not show a pipeline's or an agent's question. The backend half is done | Mobile app |
@@ -114,7 +113,7 @@ Status format: `fixed in <commit>` means the Rust fix and its named regression t
 | 88 | The MCP capability path deviation now reaches every recording | deferred: accepted deliberate conformance deviation, wider scope of #79 D-R1-3 (b5fb2e55 W1); nothing to change in Rust |
 | 89 | The backend no longer runs natively on Windows | deferred: user decision of 18 Dec 2026, Windows is supported through WSL2 or Docker only (25b4ec7c); native Windows comes later |
 | 90 | A secret setting's `settings:changed` event carries no value | fixed in `4288d6d0`; tests in `docs/handoffs/ad09077b.md` |
-| 91 | The next item does not start after a lane merges while a stale decision is still recorded | open: found 19 Dec 2026 after the known-issues gate; partly covered since #9 was fixed: editing or skipping an item now withdraws the decision about that item. Still open when the decision is settled another way, such as editing other items or resuming |
+| 91 | The next item does not start after a lane merges while a stale decision is still recorded | fixed: a question goes away once its stage finishes without asking again, or its item is done or skipped. The Rust scheduler already started the next item after a merge; tests ending in `_issue91` in `rust/crates/octipus-agent/tests/pipeline_lanes.rs` |
 | 92 | Fan-out subagents build in separate worktrees with no disk, RAM or concurrency cap | open: found 19 Dec 2026 after the known-issues gate, outside the 66 F1–F8 entries of KI-C `ad09077b`; no limit in the code as of 25 Dec 2026 |
 | 93 | A model with a strict chat template gets several system messages and refuses every turn | fixed; tests `a_custom_model_gets_one_system_message_at_the_front` and the declared deviations in `node_parity.rs` |
 | 94 | A local model searches for its file tools and loses its thinking on every step | fixed; tests `a_local_model_is_shown_the_file_and_shell_tools`, `a_custom_server_gets_the_thinking_of_its_tool_calls_back`, `old_thinking.rs`, and the declared deviations in `node_parity.rs` |

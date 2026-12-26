@@ -415,7 +415,8 @@ async fn a_control_command_does_not_wait_for_the_running_turn() {
 }
 
 /// A `/stop` right after the message: the turn has no agent yet, and still
-/// never asks the model.
+/// never asks the model. A stop that comes before the turn took its message
+/// cancels the message instead, which `chat.error` says.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stop_reaches_a_turn_that_is_still_starting() {
     let (pg, _url, pool) = common::start_pg().await;
@@ -441,6 +442,11 @@ async fn a_stop_reaches_a_turn_that_is_still_starting() {
             } else {
                 turn = Some(answer);
             }
+        } else if event["type"] == "chat.error" {
+            let payload = &event["payload"];
+            assert_eq!(payload["turnId"], "LONG-RUN think", "{payload}");
+            assert_eq!(payload["cancelled"], true, "{payload}");
+            turn = Some(payload["error"].to_string());
         }
     }
     let (stop, turn) = (stop.unwrap(), turn.unwrap());
