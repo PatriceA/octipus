@@ -9,12 +9,13 @@ import { openProject, thread, threadList } from './fixtures/threads';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const light = (id: string, group: CompanionThread['group'], more: Partial<CompanionThread> = {}) => thread(id, group, { kind: 'thread', ...more });
 const FINISHED = '2026-12-20T09:30:00.000Z';
+const STILL = 'This thread still has work that is queued, running or waiting for your answer; let it end or cancel the thread';
 const seen = [
   light('login', 'review', { title: 'Fix the login', activity: 'The last run finished. Its result is in the session.', finishedAt: FINISHED }),
   light('search', 'working', { title: 'Look into slow search', activity: 'Reading the query plan' }),
-  light('docs', 'working', { title: 'Update the docs', queued: true, activity: 'Waiting: two other threads are working.' }),
-  light('logo', 'idle', { title: 'Draw a logo' }),
-  light('old', 'done', { title: 'Old thread' }),
+  light('docs', 'working', { title: 'Update the docs', queued: true, activity: 'Waiting: Companion already works on as many sessions as you allow at once' }),
+  light('logo', 'idle', { title: 'Draw a logo', sessionId: null }),
+  light('old', 'done', { title: 'Old thread', activity: 'You marked this thread done.', sessionId: null }),
   thread('goal-1', 'idle', { kind: 'goal', title: 'Release' }),
   thread('Roof model', 'idle'),
 ];
@@ -51,7 +52,7 @@ const menu = async (page: Page, title: string) => {
   await page.getByRole('button', { name: `More actions: ${title}` }).click();
   return page.getByRole('menu', { name: `Actions: ${title}` });
 };
-const started = ({ body }: Post) => ({ status: 200, body: { id: 'new', sessionId: 'session-new', actionId: 'a', title: body.title, state: 'queued', revision: 0 } });
+const started = ({ body }: Post) => ({ status: 200, body: { id: 'new', sessionId: 'session-new', actionId: 'a', title: body.title, state: 'active', revision: 1 } });
 function held() {
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
@@ -62,7 +63,7 @@ test('a new thread starts from one text, by keyboard and with Companion off', as
   // An install at home may have no HTTPS, and then no `crypto.randomUUID`.
   await page.addInitScript(() => { Reflect.deleteProperty(Crypto.prototype, 'randomUUID'); });
   const { posts, state } = await open(page, post => {
-    state.threads.unshift(light('new', 'working', { title: 'Tidy the garden 🌱', queued: true, activity: 'Waiting: two other threads are working.' }));
+    state.threads.unshift(light('new', 'working', { title: 'Tidy the garden 🌱', queued: true, activity: 'Waiting: Companion already works on as many sessions as you allow at once' }));
     return started(post);
   });
   await expect(page.getByRole('form', { name: 'Let Companion coordinate' })).toBeVisible();
@@ -137,6 +138,70 @@ test('a retry has the same key, a changed text a new one', async ({ authenticate
   expect(keys[2]).not.toBe(keys[0]);
 });
 
+test('a retry of a thread that has ended since starts a new one', async ({ authenticatedPage: page }) => {
+  let lost = true;
+  const { posts } = await open(page, post => {
+    if (lost) return 'lost';
+    const { status, body } = started(post);
+    return { status, body: post.body.requestKey === posts[0]!.body.requestKey ? { ...body, id: 'old', sessionId: 'session-old', state: 'cancelled', revision: 2 } : body };
+  });
+  await newThread(page).click();
+  await request(page).fill('Paint the fence');
+  await start(page).click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  lost = false;
+  await start(page).click();
+  await expect(page.getByRole('link', { name: 'Open it' })).toHaveAttribute('href', '/chat?session=session-new&workspace=ws-solar');
+  const keys = posts.map(post => post.body.requestKey);
+  expect(keys).toHaveLength(3);
+  expect(keys[1]).toBe(keys[0]);
+  expect(keys[2]).not.toBe(keys[0]);
+});
+
+test('a refused key is not sent again', async ({ authenticatedPage: page }) => {
+  let refuse = true;
+  const { posts } = await open(page, post => refuse ? { status: 409, body: { error: 'The session of this thread was deleted; start a new thread', code: 'conflict' } } : started(post));
+  await newThread(page).click();
+  await request(page).fill('Paint the fence');
+  await start(page).click();
+  await expect(page.getByRole('alert')).toHaveText('The session of this thread was deleted; start a new thread');
+  refuse = false;
+  await start(page).click();
+  await expect(page.getByText('“Paint the fence” is started.')).toBeVisible();
+  expect(posts[1]!.body.requestKey).not.toBe(posts[0]!.body.requestKey);
+});
+
+test('a start that fails behind a closed form opens it again', async ({ authenticatedPage: page }) => {
+  let { gate, release } = held();
+  await open(page, async () => { await gate; return { status: 500, body: { error: 'No room' } }; });
+  await newThread(page).click();
+  await request(page).fill('Paint the fence');
+  await start(page).click();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(request(page)).toHaveCount(0);
+  release();
+  await expect(page.getByRole('alert')).toHaveText('No room');
+  await expect(request(page)).toHaveValue('Paint the fence');
+  await expect(request(page)).toBeFocused();
+  // Somebody typing elsewhere keeps the keyboard.
+  ({ gate, release } = held());
+  await start(page).click();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  const idea = page.getByRole('textbox', { name: 'Idea for later' });
+  await idea.fill('Buy');
+  release();
+  await expect(page.getByRole('alert')).toHaveText('No room');
+  await page.keyboard.type(' paint');
+  await expect(idea).toHaveValue('Buy paint');
+});
+
+test('a change whose answer is lost may have been done', async ({ authenticatedPage: page }) => {
+  const { state } = await open(page, () => { state.threads = state.threads.map(item => item.id === 'login' ? { ...item, group: 'done', sessionId: null } : item); return 'lost'; });
+  await (await menu(page, 'Fix the login')).getByRole('menuitem', { name: 'Mark as done' }).click();
+  await expect(list(page).getByRole('alert')).toHaveText('The connection was lost, so this may have been done. The list shows how the thread is now.');
+  await expect(page.getByRole('region', { name: 'Ready for review' })).toHaveCount(0);
+});
+
 test('Escape closes the form and keeps the text', async ({ authenticatedPage: page }) => {
   await open(page, started);
   await newThread(page).click();
@@ -154,7 +219,7 @@ test('only open light threads have actions, and a queued one says what it waits 
   for (const title of ['Release', 'Roof model', 'Old thread']) await expect(list(page).getByRole('button', { name: `More actions: ${title}`, includeHidden: true })).toHaveCount(0);
   const queued = list(page).getByRole('listitem').filter({ hasText: 'Update the docs' });
   await expect(queued).toContainText('Queued');
-  await expect(queued).toContainText('Waiting: two other threads are working.');
+  await expect(queued).toContainText('Waiting: Companion already works on as many sessions as you allow at once');
   await expect(list(page).getByRole('link', { name: 'Thread details: Fix the login' })).toHaveAttribute('href', '/companion?goal=login&workspace=ws-solar');
 
   // The menu works from the keyboard. What is still working cannot be done.
@@ -178,7 +243,7 @@ test('only open light threads have actions, and a queued one says what it waits 
 test('a thread is done up to the run the owner saw', async ({ authenticatedPage: page }) => {
   const { posts, state } = await open(page, () => {
     state.threads = state.threads.map(item => item.id === 'login' ? { ...item, group: 'done' } : item);
-    return { status: 200, body: { id: 'login', state: 'completed' } };
+    return { status: 200, body: { id: 'login', kind: 'thread', title: 'Fix the login', state: 'completed', revision: 2 } };
   });
   await (await menu(page, 'Fix the login')).getByRole('menuitem', { name: 'Mark as done' }).click();
   await expect(page.getByText('“Fix the login” is done.')).toBeVisible();
@@ -237,11 +302,13 @@ test('a thread becomes a goal with an outcome and criteria', async ({ authentica
   await save.click();
   // Refused: the reason is here, the text stays, and the list behind it is fresh.
   await expect(dialog.getByRole('alert')).toHaveText('This thread has ended');
+  await expect(dialog.getByLabel('Desired outcome')).toBeFocused();
   await expect(dialog.getByLabel('Desired outcome')).toHaveValue(' Everyone can sign in ');
   await expect.poll(() => state.reads).toBeGreaterThan(reads);
   refuse = false;
   await save.click();
   await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Threads' })).toBeFocused();
   await expect(page.getByText('“Fix the login” is a goal now.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'More actions: Fix the login' })).toHaveCount(0);
   expect(posts[1]).toMatchObject({ path: '/login/promote', body: { outcome: 'Everyone can sign in', acceptanceCriteria: ['Tests pass', 'Checked on a phone'] } });
@@ -250,10 +317,10 @@ test('a thread becomes a goal with an outcome and criteria', async ({ authentica
 test('a conflict shows the reason and what the thread does now', async ({ authenticatedPage: page }) => {
   const { state } = await open(page, () => {
     state.threads = state.threads.map(item => item.id === 'login' ? { ...item, group: 'working', activity: 'Checking the tests again' } : item);
-    return { status: 409, body: { error: 'This thread is still working.', code: 'conflict' } };
+    return { status: 409, body: { error: STILL, code: 'conflict' } };
   });
   await (await menu(page, 'Fix the login')).getByRole('menuitem', { name: 'Mark as done' }).click();
-  await expect(list(page).getByRole('alert')).toHaveText('This thread is still working.');
+  await expect(list(page).getByRole('alert')).toHaveText(STILL);
   await expect(page.getByRole('region', { name: 'Working' })).toContainText('Checking the tests again');
   await expect(page.getByText('is done.')).toHaveCount(0);
 });

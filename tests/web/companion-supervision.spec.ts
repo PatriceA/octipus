@@ -211,7 +211,21 @@ test('a light thread reads well without an outcome or criteria', async ({ authen
   await expect(page.getByRole('button', { name: /Fix the login/ })).toContainText('Thread · active');
   await expect(details.getByRole('list')).toHaveCount(0);
   await expect(details.getByRole('heading', { name: 'Verified acceptance' })).toHaveCount(0);
-  await expect(details).not.toContainText(/\bgoal\b(?! IDs)/i);
+  await expect(details.getByRole('region', { name: 'Thread execution scope' })).not.toContainText(/\bgoal\b/i);
+  await expect(details.getByRole('link', { name: 'Close details' })).toBeVisible();
+  // It is finished where its last run is shown.
+  await expect(details.getByRole('link', { name: 'Mark as done or turn into a goal on the project home' })).toHaveAttribute('href', '/?view=project&workspace=ws-1');
+  // Pausing keeps new work back; it does not stop the turn that runs.
+  let state: unknown;
+  await page.route(`**/api/companion/goals/${goalId}`, route => {
+    if (route.request().method() === 'PATCH') state = route.request().postDataJSON().state;
+    return json(route, 200, { goal: { ...light, state: state ?? 'active' }, links: [] });
+  });
+  await details.getByRole('button', { name: 'Hold new work' }).click();
+  await expect.poll(() => state).toBe('paused');
+  await details.getByRole('button', { name: 'Allow new work' }).click();
+  await expect.poll(() => state).toBe('active');
+  await expect(details.getByRole('button', { name: 'Hold new work' })).toBeEnabled();
   // A session needs a purpose, which is the outcome of a goal.
   await details.getByLabel('Adopt an existing session').selectOption('existing-session');
   await details.getByRole('button', { name: 'Adopt session' }).click();

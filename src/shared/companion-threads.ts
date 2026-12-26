@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { companionGoalStates } from './companion-supervision';
 
 /** The groups of `GET /api/companion/threads`, in the order they are shown. The server decides. */
 export const THREAD_GROUPS = [
@@ -41,7 +42,7 @@ export const companionThreadsSchema = z.object({
 export type CompanionThreads = z.infer<typeof companionThreadsSchema>;
 
 /** `POST /api/companion/threads`: the light thread a request key stands for. */
-export const startedThreadSchema = z.object({ id: z.string(), sessionId: z.string(), title: z.string() });
+export const startedThreadSchema = z.object({ id: z.string(), sessionId: z.string(), title: z.string(), state: z.enum(companionGoalStates) });
 export type StartedThread = z.infer<typeof startedThreadSchema>;
 
 /** `GET /api/me/needs-you`: the threads of every personal workspace that need you, newest first. */

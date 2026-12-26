@@ -20,11 +20,15 @@ export const REQUEST_FIELD = 'new-thread-request';
  * Starts a thread without Companion. What is typed, and a request under way,
  * stay with the workspace they were made in and outlive the page.
  */
-export function NewThread({ onStarted, onClose }: { onStarted: (thread: StartedThread) => void; onClose: () => void }) {
+export function NewThread({ onStarted, onFailed, onClose }: {
+  onStarted: (thread: StartedThread) => void;
+  /** The reason is in the form, which may have been closed meanwhile. */
+  onFailed: () => void;
+  onClose: () => void;
+}) {
   const [draft, setDraft] = useSessionValue('new-thread', null, EMPTY);
   const { sending } = draft;
   const busy = useRef(false);
-  const field = useRef<HTMLTextAreaElement>(null);
   const request = draft.request.trim();
   const suggested = firstLine(request);
 
@@ -33,26 +37,32 @@ export function NewThread({ onStarted, onClose }: { onStarted: (thread: StartedT
     busy.current = true;
     const body = { title: draft.title.trim() || suggested, request };
     const content = JSON.stringify(body);
-    const requestKey = draft.keys[content] ?? randomUuid();
-    setDraft(current => ({ ...current, error: '', sending: true, keys: { ...current.keys, [content]: requestKey } }));
+    const forget = ({ [content]: _done, ...keys }: Record<string, string>) => keys;
+    const send = async (requestKey: string) => {
+      setDraft(current => ({ ...current, error: '', sending: true, keys: { ...current.keys, [content]: requestKey } }));
+      return startedThreadSchema.parse(await api.post('/companion/threads', { ...body, requestKey }));
+    };
     try {
-      const thread = startedThreadSchema.parse(await api.post('/companion/threads', { ...body, requestKey }));
+      let thread = await send(draft.keys[content] ?? randomUuid());
+      // The earlier try did start one, and it has ended since: this is a new request.
+      if (thread.state === 'completed' || thread.state === 'cancelled') thread = await send(randomUuid());
       // Settled: the same words are a new thread from here on.
-      setDraft(({ keys: { [content]: _done, ...keys } }) => ({ ...EMPTY, keys }));
+      setDraft(({ keys }) => ({ ...EMPTY, keys: forget(keys) }));
       onStarted(thread);
     } catch (reason) {
-      setDraft(current => ({ ...current, sending: false, error: lostAnswer(reason)
+      // A key the server refuses stays refused; the next try needs another.
+      const refused = reason instanceof ApiError && reason.status === 409;
+      setDraft(current => ({ ...current, sending: false, keys: refused ? forget(current.keys) : current.keys, error: lostAnswer(reason)
         ? 'The connection was lost. The thread may have started. Sending the same text again does not start it twice.'
         : reason instanceof Error ? reason.message : String(reason) }));
-      // The button it was sent with was disabled meanwhile.
-      if (document.activeElement === document.body) field.current?.focus();
+      onFailed();
     } finally { busy.current = false; }
   }
 
   return <form id="new-thread" aria-label="New thread" className="project-form" onSubmit={event => { event.preventDefault(); void start(); }}
     onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); onClose(); } }}>
     <label htmlFor={REQUEST_FIELD}>What should be done?</label>
-    <textarea ref={field} id={REQUEST_FIELD} rows={3} required maxLength={20_000} readOnly={sending} value={draft.request}
+    <textarea id={REQUEST_FIELD} rows={3} required maxLength={20_000} readOnly={sending} value={draft.request}
       onChange={event => { const { value } = event.target; setDraft(current => ({ ...current, request: value, error: '' })); }} />
     <label htmlFor="new-thread-title">Title <span>(optional)</span></label>
     <input id="new-thread-title" maxLength={200} readOnly={sending} value={draft.title} placeholder={suggested || 'The first line'}

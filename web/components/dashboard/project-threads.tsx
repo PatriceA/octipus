@@ -1,6 +1,7 @@
 import { useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { ArrowRight, Check, Plus, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
+import { flushSync } from 'react-dom';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { THREAD_GROUPS, type CompanionThread, type CompanionThreads } from '../../../src/shared/companion-threads';
 import { openSessionsLauncher } from '@/components/desktop/launcher-navigation';
@@ -65,7 +66,7 @@ export function ProjectThreads({ workspaceId, threads, onMore }: {
       focus(heading.current);
     } catch (reason) {
       void refresh();
-      return lostAnswer(reason) ? 'The connection was lost. Try again.' : reason instanceof Error ? reason.message : String(reason);
+      return lostAnswer(reason) ? 'The connection was lost, so this may have been done. The list shows how the thread is now.' : reason instanceof Error ? reason.message : String(reason);
     } finally { setPending(null); }
   }
   async function act(...what: Parameters<typeof change>) {
@@ -79,9 +80,15 @@ export function ProjectThreads({ workspaceId, threads, onMore }: {
   const markDone = (thread: CompanionThread) => act(thread, 'done', { through: thread.finishedAt }, `“${thread.title}” is done.`);
   const cancel = (thread: CompanionThread) => act(thread, 'cancel', {}, `“${thread.title}” is cancelled.`);
 
+  const focusForm = () => requestAnimationFrame(() => document.getElementById(REQUEST_FIELD)?.focus());
   function openForm() {
     setStarting(true); setNotice('');
-    requestAnimationFrame(() => document.getElementById(REQUEST_FIELD)?.focus());
+    focusForm();
+  }
+  /** Whether nothing but the form had the keyboard: its button is disabled or gone once it is used. */
+  function formHadFocus() {
+    const at = document.activeElement;
+    return !at || at === document.body || at === newThread.current || !!at.closest('#new-thread');
   }
   function closeForm() {
     setStarting(false);
@@ -122,10 +129,15 @@ export function ProjectThreads({ workspaceId, threads, onMore }: {
       <button ref={newThread} type="button" className="desk-secondary" aria-expanded={starting} aria-controls={starting ? 'new-thread' : undefined}
         onClick={starting ? closeForm : openForm}><Plus size={16} aria-hidden />New thread</button></header>
     {starting && <NewThread onClose={closeForm} onStarted={thread => {
+      const mine = formHadFocus();
       setStarting(false); setError('');
       setNotice(<>“{thread.title}” is started. <SessionLink href={`/chat?session=${encodeURIComponent(thread.sessionId)}`}>Open it</SessionLink></>);
-      focus(newThread.current);
+      if (mine) newThread.current?.focus();
       void refresh();
+    }} onFailed={() => {
+      setStarting(true);
+      // Not for a page or workspace that was left, nor while the user types a title.
+      if (section.current && formHadFocus() && !document.activeElement?.matches('input, textarea')) focusForm();
     }} />}
     {threads.isPending && !offline && <p role="status" className="project-empty">Loading your threads…</p>}
     {(threads.isError || outdated || offline || !!data?.warnings.length) && <div role="status" className="project-note">
@@ -154,6 +166,7 @@ export function ProjectThreads({ workspaceId, threads, onMore }: {
     </footer>}
     {asking?.about === 'cancel' && <CancelThread thread={asking.thread} onClose={() => setAsking(null)} onCancel={() => void cancel(asking.thread)} />}
     {asking?.about === 'promote' && <PromoteThread thread={asking.thread} onClose={() => setAsking(null)} onLateError={setError}
+      onPromoted={() => { flushSync(() => setAsking(null)); focus(heading.current); }}
       onPromote={goal => change(asking.thread, 'promote', goal, `“${asking.thread.title}” is a goal now.`)} />}
   </section>;
 }

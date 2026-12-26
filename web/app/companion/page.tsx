@@ -74,7 +74,6 @@ function CompanionWorkspacePage() {
   const sessions = useQuery({ queryKey: ['companion-sessions', activeWorkspace?.id], queryFn: () => api.get<{ sessions: { id: string; title: string | null }[] }>('/sessions?limit=100'), enabled: personal && onGoals });
   const goal = detail.data?.goal;
   const light = goal?.kind === 'thread';
-  const noun = light ? 'thread' : 'goal';
   const editable = goal && !['completed', 'cancelled'].includes(goal.state);
   async function change(run: () => Promise<unknown>) {
     setError(''); setBusy(true);
@@ -132,13 +131,14 @@ function CompanionWorkspacePage() {
             <p className="whitespace-pre-wrap text-sm">{light ? goal.request : goal.outcome}</p>
           </div>
           <div className="flex flex-wrap gap-3 text-sm">
-            <Link href={viewHref('goals', null)} className="text-primary underline">Close {noun}</Link>
+            <Link href={viewHref('goals', null)} className="text-primary underline">{light ? 'Close details' : 'Close goal'}</Link>
             {goal.state === 'needs_decision' && <button type="button" className="text-primary underline" onClick={() => goalControls.current?.focus()}>Review your decision</button>}
+            {light && editable && <WorkspaceLink href="/?view=project" className="text-primary underline">Mark as done or turn into a goal on the project home</WorkspaceLink>}
           </div>
           {goal.acceptanceCriteria.length > 0 && <ul className="list-disc pl-5 text-sm">{goal.acceptanceCriteria.map((criterion, index) => <li key={`${index}-${criterion}`}>{criterion}</li>)}</ul>}
           <p className="text-xs text-on-surface-variant">Protection level {goal.protectionLevel} · Revision {goal.revision}</p>
           {editable && <div className="flex flex-wrap gap-2">
-            <button className={button} disabled={busy} onClick={() => void change(() => api.patch(`/companion/goals/${goal.id}`, { expectedRevision: goal.revision, state: goal.state === 'paused' ? 'active' : 'paused' }))}>{`${goal.state === 'paused' ? 'Resume' : 'Pause'} ${light ? 'thread' : 'supervision'}`}</button>
+            <button className={button} disabled={busy} onClick={() => void change(() => api.patch(`/companion/goals/${goal.id}`, { expectedRevision: goal.revision, state: goal.state === 'paused' ? 'active' : 'paused' }))}>{light ? goal.state === 'paused' ? 'Allow new work' : 'Hold new work' : goal.state === 'paused' ? 'Resume supervision' : 'Pause supervision'}</button>
             <button className={button} disabled={busy} onClick={() => light ? setCancelling(goal)
               : void change(() => api.patch(`/companion/goals/${goal.id}`, { expectedRevision: goal.revision, state: 'cancelled' }))}>{light ? 'Cancel thread…' : 'Stop supervision'}</button>
             <label>Priority <select className={button} value={goal.priority} disabled={busy} onChange={event => void change(() => api.patch(`/companion/goals/${goal.id}`, { expectedRevision: goal.revision, priority: Number(event.target.value) }))}>{['Normal', 'Low', 'Medium', 'High'].map((text, index) => <option key={text} value={index}>{text}</option>)}</select></label>
