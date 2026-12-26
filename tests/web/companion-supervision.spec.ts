@@ -195,3 +195,32 @@ test('recovery exposes the actual verification record supporting resolution',asy
   await page.getByText('Inspect verification',{exact:true}).click();
   await expect(page.getByText('sdk-runtime-check (exit 0)',{exact:true})).toBeVisible();
 });
+
+test('a light thread reads well without an outcome or criteria', async ({ authenticatedPage: page }) => {
+  await setup(page);
+  const light = { ...goal, kind: 'thread', title: 'Fix the login', request: 'Fix the login\nand tell me why it broke', outcome: '', acceptanceCriteria: [] };
+  await page.route('**/api/companion/goals', route => json(route, 200, { goals: [light] }));
+  await page.route(`**/api/companion/goals/${goalId}`, route => json(route, 200, { goal: light, links: [] }));
+  let adopted: Record<string, unknown> | undefined;
+  await page.route(`**/api/companion/goals/${goalId}/adopt`, route => { adopted = route.request().postDataJSON(); return json(route, 200, light); });
+  let cancelled = 0;
+  await page.route(`**/api/companion/threads/${goalId}/cancel`, route => { cancelled++; return json(route, 200, {}); });
+  await page.goto(`/companion?goal=${goalId}`);
+  const details = page.getByRole('region', { name: 'Thread details' });
+  await expect(details).toContainText('and tell me why it broke');
+  await expect(page.getByRole('button', { name: /Fix the login/ })).toContainText('Thread · active');
+  await expect(details.getByRole('list')).toHaveCount(0);
+  await expect(details.getByRole('heading', { name: 'Verified acceptance' })).toHaveCount(0);
+  await expect(details).not.toContainText(/\bgoal\b(?! IDs)/i);
+  // A session needs a purpose, which is the outcome of a goal.
+  await details.getByLabel('Adopt an existing session').selectOption('existing-session');
+  await details.getByRole('button', { name: 'Adopt session' }).click();
+  await expect.poll(() => adopted).toMatchObject({ purpose: 'Fix the login' });
+  await details.getByRole('button', { name: 'Cancel thread…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Cancel this thread?' });
+  await dialog.getByRole('button', { name: 'Keep it' }).click();
+  expect(cancelled).toBe(0);
+  await details.getByRole('button', { name: 'Cancel thread…' }).click();
+  await dialog.getByRole('button', { name: 'Cancel thread' }).click();
+  await expect.poll(() => cancelled).toBe(1);
+});
