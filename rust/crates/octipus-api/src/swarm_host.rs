@@ -1086,7 +1086,12 @@ async fn run_child(
     for (_, text) in crate::agent_host::plugin_sections(&state, params.role).await {
         system.push_str(&text);
     }
-    let system = without_off_modules(&system, &modules, &caps_ref) + &memory;
+    let instructions =
+        match crate::workspace_project::instructions(&caller.db, &caller.session_id).await {
+            Ok(text) => text,
+            Err(e) => return refused(e),
+        };
+    let system = without_off_modules(&system, &modules, &caps_ref) + &instructions + &memory;
     // The child's tools: plan mode and a space's role strip what a planning
     // or read-only turn may not change (`stripMutatingTools`), a space's
     // personal-only tools go, and a depth-2 child holds no more than its

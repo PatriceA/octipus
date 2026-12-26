@@ -1555,6 +1555,13 @@
       "when": 1797207400000,
       "tag": "0221_companion_threads",
       "breakpoints": true
+    },
+    {
+      "idx": 222,
+      "version": "7",
+      "when": 1797293800000,
+      "tag": "0222_workspace_projects",
+      "breakpoints": true
     }
   ]
 }

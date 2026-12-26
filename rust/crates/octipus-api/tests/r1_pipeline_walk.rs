@@ -998,3 +998,58 @@ async fn a_stage_works_only_in_a_repository_of_the_owners_folders() {
     pool.close().await;
     drop(pg);
 }
+
+/// Every stage gets the instructions of the workspace the run belongs to.
+/// The walker and the parallel lanes start their workers in one place.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stage_gets_the_workspace_instructions() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let files = format!("users/{ALICE}/workspaces/default/files");
+    std::fs::create_dir_all(root.path().join(files)).unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    seed(&pool, &fake, root.path()).await;
+    exec(
+        &pool,
+        "INSERT INTO workspace_projects (workspace_id, instructions) SELECT id, 'Answer in Dutch.' FROM workspaces;
+         INSERT INTO pipeline_templates (name, description, is_preset, steps) VALUES
+           ('told', 'Told', false, '[
+             {\"name\": \"One\", \"topic\": \"walk-auditor\", \"promptTemplate\": \"first stage\"},
+             {\"name\": \"Two\", \"topic\": \"walk-auditor\", \"promptTemplate\": \"second stage\"}
+           ]'::jsonb);",
+    )
+    .await;
+    let app = router(state(&pool));
+    let (status, body) = request(
+        &app,
+        "POST",
+        "/api/pipelines",
+        Some(json!({"templateName": "told", "description": "Check"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let id = body["pipelineId"].as_str().unwrap();
+    let end = wait_for(&pool, id, &["completed", "failed", "paused", "stopped"]).await;
+    let nodes: Vec<String> = sqlx::query_scalar("SELECT n::text FROM pipeline_nodes n")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(end, "completed", "{nodes:?}");
+    let chats = fake.chats.lock().unwrap().clone();
+    for stage in ["first stage", "second stage"] {
+        let sent = chats
+            .iter()
+            .map(|c| c["messages"].to_string())
+            .find(|m| m.contains(stage))
+            .unwrap_or_else(|| panic!("{stage} did not run"));
+        assert_eq!(
+            sent.matches("# Workspace instructions").count(),
+            1,
+            "{sent}"
+        );
+        assert!(sent.contains("Answer in Dutch."), "{sent}");
+    }
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}

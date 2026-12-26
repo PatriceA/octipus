@@ -1867,6 +1867,8 @@ async fn a_toolbox_turn_gets_no_additional_mcp_or_plugin_tools() {
             extra_context: String::new(),
             attached: octipus_agent::service::Attached::default(),
             plugin_sections: Vec::new(),
+            workspace_instructions: String::new(),
+            workspace_repositories: String::new(),
             companion_autonomy: None,
             companion_tools: Some(["companion__allowed".to_owned()].into()),
             executor: None,

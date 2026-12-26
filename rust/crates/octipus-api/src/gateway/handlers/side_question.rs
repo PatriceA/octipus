@@ -134,6 +134,7 @@ impl DirectSide {
             .collect();
         let persona = self.persona(user).await;
         let selected = self.selected_skills(user, sid).await;
+        let instructions = crate::workspace_project::instructions(&self.db, sid).await?;
         let prompt_context = format!(
             "CURRENT DATE/TIME: {}",
             crate::swarm_host::date_time_context()
@@ -162,7 +163,7 @@ impl DirectSide {
         messages.insert(
             0,
             Message::system(format!(
-                "You are {persona}. Answer this side question briefly; the main task keeps running.{selected}{hooks}"
+                "You are {persona}. Answer this side question briefly; the main task keeps running.{instructions}{selected}{hooks}"
             )),
         );
         messages.push(Message::user(format!("{prompt_context}\n\n{content}")));

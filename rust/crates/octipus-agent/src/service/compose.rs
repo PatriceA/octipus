@@ -77,6 +77,11 @@ pub struct PromptBuilder {
     parts: Vec<BuilderPart>,
 }
 
+/// `text` without a date-line marker that would split the prompt inside it.
+pub(crate) fn escape_volatile_marker(text: &str) -> String {
+    VOLATILE_MARKER.replace_all(text, |m| text[m.range()].replacen("\n\n", "\n \n", 1))
+}
+
 fn fingerprint(text: &str) -> String {
     let mut hex = format!("{:x}", Sha256::digest(text.as_bytes()));
     hex.truncate(16);
@@ -101,7 +106,7 @@ impl PromptBuilder {
                 label,
                 "PromptBuilder: a static block contained the date-line marker; escaped so the prompt is not split inside it"
             );
-            VOLATILE_MARKER.replace_all(text, |m| text[m.range()].replacen("\n\n", "\n \n", 1))
+            escape_volatile_marker(text)
         } else {
             text.to_owned()
         };
@@ -369,12 +374,18 @@ fn split_base_prompt(text: &str, role_label: &str) -> Vec<PromptPart> {
 }
 
 /// `BUILDER_LABELS`: inspector category and label of a builder block.
+/// The owner's own text, sent as it was written.
+const INSTRUCTIONS_LABEL: &str = "Workspace instructions";
+const REPOSITORIES_LABEL: &str = "Workspace repositories";
+
 fn builder_label(label: &str) -> Option<(&'static str, &'static str)> {
     Some(match label {
         "role-prompt" => ("role", "Role prompt"),
         "delegation-policy" => ("delegation", "Delegation policy"),
         "delegation-mechanics" => ("delegation", "Delegation guide"),
         "persona" => ("role", "Persona"),
+        "workspace-instructions" => ("workspace", INSTRUCTIONS_LABEL),
+        "workspace-repositories" => ("workspace", REPOSITORIES_LABEL),
         "dev-project" => ("workspace", "Dev-mode project"),
         "workspace-suite" => ("workspace", "Repo map"),
         "workspace-listing" => ("workspace", "Workspace folders"),
@@ -904,6 +915,11 @@ pub struct ComposeInput<'a> {
     pub extra_context: &'a str,
     /// `pluginPromptSections(ROOT_ROLE)`: `(label, fenced text)`, install tier.
     pub plugin_sections: &'a [(String, String)],
+    /// The owner's instructions for the workspace, as
+    /// [`crate::prompt::workspace_instructions_block`]; empty without any.
+    pub workspace_instructions: &'a str,
+    /// The workspace's repositories, for the Companion supervisor only.
+    pub workspace_repositories: &'a str,
     /// The session is the Companion supervisor's, at this autonomy level: its
     /// root prompt is the controller's, not the role's.
     pub companion_autonomy: Option<&'a str>,
@@ -1094,6 +1110,18 @@ pub fn compose_root(input: &ComposeInput<'_>) -> ComposedRoot {
     }
     prompt.add(
         Tier::Session,
+        "workspace-instructions",
+        input.workspace_instructions,
+        false,
+    );
+    prompt.add(
+        Tier::Session,
+        "workspace-repositories",
+        input.workspace_repositories,
+        false,
+    );
+    prompt.add(
+        Tier::Session,
         "workspace-listing",
         &workspace_listing(input.workspace_root),
         true,
@@ -1130,12 +1158,22 @@ pub fn compose_root(input: &ComposeInput<'_>) -> ComposedRoot {
     let filter = |t: &str| without_off_modules(t, input.modules_on, input.capabilities);
     let parts = categorize(prompt.blocks(), &role_label, replayed, &tags)
         .into_iter()
-        .map(|p| PromptPart {
-            text: filter(&p.text),
-            ..p
+        .map(|p| {
+            if [INSTRUCTIONS_LABEL, REPOSITORIES_LABEL].contains(&p.label.as_str()) {
+                return p;
+            }
+            PromptPart {
+                text: filter(&p.text),
+                ..p
+            }
         })
         .collect();
-    for p in &mut prompt.parts {
+    let owners = ["workspace-instructions", "workspace-repositories"];
+    for p in prompt
+        .parts
+        .iter_mut()
+        .filter(|p| !owners.contains(&p.label))
+    {
         p.text = filter(&p.text);
     }
     ComposedRoot {
@@ -1475,6 +1513,10 @@ pub struct TurnSetup<M> {
     pub attached: super::Attached,
     /// [`ComposeInput::plugin_sections`].
     pub plugin_sections: Vec<(String, String)>,
+    /// [`ComposeInput::workspace_instructions`].
+    pub workspace_instructions: String,
+    /// [`ComposeInput::workspace_repositories`].
+    pub workspace_repositories: String,
     /// [`ComposeInput::companion_autonomy`].
     pub companion_autonomy: Option<String>,
     /// [`ComposeInput::companion_tools`].
@@ -1603,6 +1645,8 @@ impl<M: Send + 'static> ComposingFactory<M> {
                 extra_context: String::new(),
                 attached: super::Attached::default(),
                 plugin_sections: Vec::new(),
+                workspace_instructions: String::new(),
+                workspace_repositories: String::new(),
                 companion_autonomy: None,
                 companion_tools: None,
                 executor: None,
@@ -1653,6 +1697,8 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
             extra_context,
             attached,
             plugin_sections,
+            workspace_instructions,
+            workspace_repositories,
             companion_autonomy,
             companion_tools,
             executor,
@@ -1679,6 +1725,8 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
             modules_on: &modules_on,
             extra_context: &extra_context,
             plugin_sections: &plugin_sections,
+            workspace_instructions: &workspace_instructions,
+            workspace_repositories: &workspace_repositories,
             companion_autonomy: companion_autonomy.as_deref(),
             companion_tools: companion_tools.as_ref(),
             now: Utc::now(),

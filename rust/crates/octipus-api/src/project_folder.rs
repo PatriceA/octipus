@@ -61,6 +61,36 @@ pub(crate) async fn resolve(
     within(&allowed(state, &mut db, user, ws).await?, path)
 }
 
+/// [`resolve`] of every one of `paths`, in their order.
+pub(crate) async fn resolve_all(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    paths: Vec<String>,
+) -> Vec<Result<String, Error>> {
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let files = match connection(state).await {
+        Ok(mut db) => allowed(state, &mut db, user, ws).await,
+        Err(e) => Err(e),
+    };
+    let same = |why: &str| {
+        paths
+            .iter()
+            .map(|_| Err(Error::Failed(why.to_owned())))
+            .collect()
+    };
+    let files = match files {
+        Ok(files) => files,
+        Err(e) => return same(&String::from(e)),
+    };
+    let asked = paths.clone();
+    tokio::task::spawn_blocking(move || asked.iter().map(|p| within(&files, p)).collect())
+        .await
+        .unwrap_or_else(|e| same(&e.to_string()))
+}
+
 async fn connection(state: &AppState) -> Result<PoolConnection<Postgres>, Error> {
     let db = state.db().map_err(|e| Error::Failed(e.to_string()))?;
     db.acquire().await.map_err(|e| Error::Failed(e.to_string()))
@@ -394,6 +424,128 @@ fn same_folder(a: &str, b: &str) -> bool {
     std::fs::canonicalize(a).is_ok_and(|a| std::fs::canonicalize(b).is_ok_and(|b| a == b))
 }
 
+/// A folder asked for as the project of a session.
+struct Wanted {
+    folder: String,
+    in_environment: bool,
+    ssh: bool,
+}
+
+impl Wanted {
+    fn is_project_of(&self, context: &Value) -> bool {
+        let now = if self.in_environment {
+            named_in_environment(context)
+        } else {
+            named(context)
+        };
+        // A path on another machine has no links to follow here.
+        now.is_some_and(|now| now == self.folder || !self.ssh && same_folder(now, &self.folder))
+    }
+}
+
+/// `path` as the project of a session with `context`, in its execution
+/// environment when it has one.
+async fn wanted(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    context: &Value,
+    path: &str,
+) -> Result<Wanted, String> {
+    let mut asked = context.clone();
+    asked["projectPath"] = json!(path);
+    let all = configured_environments(state)
+        .await
+        .map_err(|e| e.to_string())?;
+    let environment = environment_for(&all, user, ws, &asked)?;
+    let folder = match environment {
+        Some(env) => {
+            let folder = environment_cwd(env, Some(path), env["authority"] == "account")?;
+            if env["backend"] != "ssh" {
+                in_environment(env, Some(&folder)).map_err(String::from)?;
+            }
+            folder
+        }
+        None => resolve(state, user, ws, path).await.map_err(String::from)?,
+    };
+    Ok(Wanted {
+        folder,
+        in_environment: environment.is_some(),
+        ssh: environment.is_some_and(|env| env["backend"] == "ssh"),
+    })
+}
+
+/// What the context of a new session says about its project `folder`.
+pub(crate) fn context(folder: &str) -> Value {
+    json!({
+        "devMode": true,
+        "projectPath": folder,
+        "projectName": octipus_tools::paths::basename(folder),
+    })
+}
+
+/// A chat message to `session` names `path` as its project folder. A
+/// conversation that has not begun takes it; one that has must already work
+/// there.
+///
+/// # Errors
+/// `Busy` when the conversation has another folder, `Refused` when the folder
+/// is refused.
+pub(crate) async fn for_message(
+    state: &AppState,
+    user: &str,
+    session: &str,
+    path: &str,
+) -> Result<(), NotAssigned> {
+    let db = state.db().map_err(|e| e.to_string())?;
+    let found = sqlx::query_as::<_, (String, Option<String>, String, Option<String>, bool)>(
+        "SELECT s.user_id::text, s.workspace_id::text, s.kind, s.context::text,
+                EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id)
+           FROM sessions s WHERE s.id::text = $1",
+    )
+    .bind(session)
+    .fetch_optional(db)
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some((owner, ws, kind, context, begun)) = found else {
+        return Ok(());
+    };
+    // The turn refuses these itself.
+    if owner != user || kind == "room" {
+        return Ok(());
+    }
+    let ws = ws.as_deref();
+    let context: Value = match context {
+        Some(text) => serde_json::from_str(&text).map_err(|e| e.to_string())?,
+        None => json!({}),
+    };
+    let now = named_in_environment(&context).or_else(|| named(&context));
+    if !begun && now.is_none() {
+        return assign(state, user, ws, session, path).await;
+    }
+    if is_shared_workspace(db, ws)
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        return Err(NotAssigned::Refused(NOT_IN_SPACES.into()));
+    }
+    if wanted(state, user, ws, &context, path)
+        .await?
+        .is_project_of(&context)
+    {
+        return Ok(());
+    }
+    let place = now.map_or_else(
+        || "without a project folder".to_owned(),
+        |now| format!("in {now}"),
+    );
+    Err(NotAssigned::Busy(format!(
+        "This conversation works {place}. Start a new conversation to work in {path}."
+    )))
+}
+
+pub(crate) const NOT_IN_SPACES: &str = "A shared space does not use a personal project folder.";
+
 /// Make `path` the project of `session`, for a schedule that names one. A
 /// path an execution environment takes stays inside that environment's
 /// folders; any other goes through [`resolve`].
@@ -417,37 +569,11 @@ pub(crate) async fn assign(
         .await
         .map_err(|e| e.to_string())?
     {
-        return Err("A shared space does not use a personal project folder."
-            .to_owned()
-            .into());
+        return Err(NOT_IN_SPACES.to_owned().into());
     }
     let context = context_of(db, session).await?;
-    let mut wanted = context.clone();
-    wanted["projectPath"] = json!(path);
-    let all = configured_environments(state)
-        .await
-        .map_err(|e| e.to_string())?;
-    let environment = environment_for(&all, user, ws, &wanted)?;
-    let folder = match environment {
-        Some(env) => {
-            let folder = environment_cwd(env, Some(path), env["authority"] == "account")?;
-            if env["backend"] != "ssh" {
-                in_environment(env, Some(&folder)).map_err(String::from)?;
-            }
-            folder
-        }
-        None => resolve(state, user, ws, path).await.map_err(String::from)?,
-    };
-    let ssh = environment.is_some_and(|env| env["backend"] == "ssh");
-    let there = |context: &Value| {
-        let now = if environment.is_some() {
-            named_in_environment(context)
-        } else {
-            named(context)
-        };
-        // A path on another machine has no links to follow here.
-        now.is_some_and(|now| now == folder || !ssh && same_folder(now, &folder))
-    };
+    let wanted = wanted(state, user, ws, &context, path).await?;
+    let there = |context: &Value| wanted.is_project_of(context);
     if there(&context) {
         return Ok(());
     }
@@ -470,7 +596,6 @@ pub(crate) async fn assign(
             rows.flush().await;
         }
     }
-    let name = octipus_tools::paths::basename(&folder);
     let saved = sqlx::query(
         "UPDATE sessions SET context = coalesce(context, '{}'::jsonb) || $2::jsonb, updated_at = now()
           WHERE id::text = $1
@@ -483,7 +608,7 @@ pub(crate) async fn assign(
                                                    WHERE c.pipeline_id = p.id))))",
     )
     .bind(session)
-    .bind(json!({ "devMode": true, "projectPath": folder, "projectName": name }).to_string())
+    .bind(self::context(&wanted.folder).to_string())
     .execute(db)
     .await
     .map_err(|e| e.to_string())?;

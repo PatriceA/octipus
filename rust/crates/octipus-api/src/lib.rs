@@ -89,6 +89,7 @@ pub use routes::logs::LogSink;
 pub use routes::sessions::pipeline_autonomy;
 pub use routes::tasks::tool::Tasks;
 mod web;
+mod workspace_project;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -1371,6 +1372,14 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("POST", "/api/me/workspaces/{id}/transfer", workspaces),
             post(routes::workspaces::transfer),
+        ),
+        (
+            route("GET", "/api/me/workspaces/{id}/project", workspaces),
+            get(workspace_project::get),
+        ),
+        (
+            route("PUT", "/api/me/workspaces/{id}/project", workspaces),
+            put(workspace_project::put),
         ),
         (
             route("GET", "/api/companion/threads", companion),
