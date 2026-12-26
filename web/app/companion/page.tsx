@@ -9,6 +9,8 @@ import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { PageHeader } from '@/components/ui/page-header';
 import { WhichOne } from '@/components/ui/which-one';
 import { api } from '@/lib/api';
+import { randomUuid } from '@/lib/random-id';
+import { firstLine } from '@/lib/utils';
 import { useWorkspace } from '@/lib/workspace-context';
 import { GoalRecovery } from '@/components/companion/goal-recovery';
 import { LookAroundSwitch } from '@/components/companion/look-around';
@@ -52,7 +54,7 @@ function CompanionWorkspacePage() {
   const [sessionId, setSessionId] = useState('');
   const [message, setMessage] = useState('');
   const keys = useRef(new Map<string, string>());
-  const key = (intent: unknown) => { const text = JSON.stringify([activeWorkspace?.id, intent]); if (!keys.current.has(text)) keys.current.set(text, crypto.randomUUID()); return keys.current.get(text)!; };
+  const key = (intent: unknown) => { const text = JSON.stringify([activeWorkspace?.id, intent]); if (!keys.current.has(text)) keys.current.set(text, randomUuid()); return keys.current.get(text)!; };
   async function postIntent<T>(path: string, body: Record<string, unknown>, intent: unknown): Promise<T> {
     const text = JSON.stringify([activeWorkspace?.id, intent]);
     const result = await api.post<T>(path, { ...body, requestKey: key(intent) });
@@ -77,7 +79,7 @@ function CompanionWorkspacePage() {
     finally { setBusy(false); }
   }
   const newGoalForm = <form className="space-y-3" onSubmit={event => { event.preventDefault(); void change(async () => {
-    const created = await postIntent<CompanionGoal>('/companion/goals', { title: request.trim().slice(0, 100), request,
+    const created = await postIntent<CompanionGoal>('/companion/goals', { title: firstLine(request), request,
       outcome, acceptanceCriteria: criteria.split('\n').map(value => value.trim()).filter(Boolean) }, ['goal', request, outcome, criteria]);
     selectGoal(created.id); setRequest(''); setOutcome(''); setCriteria('');
   }); }}>
