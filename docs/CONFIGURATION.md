@@ -313,6 +313,10 @@ and passkey lockouts, the gateway's cap on unauthenticated connections, and
 the audit log. It never grants anything: there is no "local" trust, so a
 request from loopback is treated like any other.
 
+One address may make 600 API requests a minute; opening a chat takes about 30.
+Set `API_RATE_LIMIT_PER_MINUTE` in the environment and restart to change that, for
+example for a team that shares one address. `0` turns this limit off.
+
 Behind nginx, Caddy or a load balancer, list the proxy, or every client
 shares the proxy's address for those limits:
 

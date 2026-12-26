@@ -2885,13 +2885,14 @@ async fn a_secret_goes_from_its_card_into_the_vault_and_not_to_the_agent() {
     drop(pg);
 }
 
-/// A stdio MCP server in `sh`: one tool with a page, one only its page may call.
+/// A stdio MCP server in `sh`: a tool with a page, one only its page may
+/// call, one only a model may, and one that is denied.
 const APP_SERVER: &str = r#"
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/^{"jsonrpc":"2.0","id":\([0-9]*\).*/\1/p')
   case "$line" in
     *'"method":"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"capabilities":{"tools":{},"resources":{}}}}\n' "$id" ;;
-    *'"method":"tools/list"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"forecast","inputSchema":{},"_meta":{"ui":{"resourceUri":"ui://weather/forecast"}}},{"name":"refresh","inputSchema":{},"_meta":{"ui":{"visibility":["app"]}}}]}}\n' "$id" ;;
+    *'"method":"tools/list"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"forecast","inputSchema":{},"_meta":{"ui":{"resourceUri":"ui://weather/forecast"}}},{"name":"refresh","inputSchema":{},"_meta":{"ui":{"visibility":["app"]}}},{"name":"private","inputSchema":{},"_meta":{"ui":{"visibility":["model"]}}},{"name":"wipe","inputSchema":{}}]}}\n' "$id" ;;
     *'"method":"tools/call"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"sunny"}]}}\n' "$id" ;;
     *'"method":"resources/list"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"resources":[]}}\n' "$id" ;;
     *'"method":"resources/templates/list"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"resourceTemplates":[]}}\n' "$id" ;;
@@ -2915,7 +2916,12 @@ async fn a_tool_with_a_page_leaves_an_app_on_the_answer() {
     setting(
         &pool,
         "permissions.rules",
-        &json!({"allow": ["mcp(*)"]}).to_string(),
+        &json!({
+            "allow": ["mcp(weather.forecast)", "mcp(weather.resources/read)"],
+            "ask": ["mcp(weather.refresh)", "mcp(weather.private)"],
+            "deny": ["mcp(weather.wipe)"],
+        })
+        .to_string(),
         "json",
     )
     .await;
@@ -2924,10 +2930,10 @@ async fn a_tool_with_a_page_leaves_an_app_on_the_answer() {
         .connect(server.as_object().cloned().unwrap())
         .await
         .unwrap();
-    // Only the model's tool is listed to it.
+    // The page's own tool is not listed to a model.
     let listed: Vec<Value> = bridge().all_tools();
-    assert_eq!(listed.len(), 1, "{listed:?}");
-    assert_eq!(listed[0]["name"], "forecast");
+    let names: Vec<&str> = listed.iter().filter_map(|t| t["name"].as_str()).collect();
+    assert_eq!(names, ["forecast", "private", "wipe"]);
     let app = router(Arc::new(
         AppState::new(None, None)
             .unwrap()
@@ -2952,12 +2958,72 @@ async fn a_tool_with_a_page_leaves_an_app_on_the_answer() {
     let (status, _) = request(&app, "GET", &other, Value::Null).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
+    app_calls_are_checked_like_an_agents(&app, &pool, &url).await;
+
     bridge().disconnect("weather").await;
     let (status, gone) = request(&app, "GET", &url, Value::Null).await;
     assert_eq!(status, StatusCode::CONFLICT, "{gone}");
     drop(fake);
     pool.close().await;
     drop(pg);
+}
+
+/// What the page asks of its server: only its own tools, under the same
+/// rules, and put to the person when the rules say so.
+async fn app_calls_are_checked_like_an_agents(app: &Router, pool: &PgPool, page: &str) {
+    let url = format!("{page}/call");
+    let tool = |name: &str| json!({"method": "tools/call", "params": {"name": name}});
+
+    let (status, refused) = request(app, "POST", &url, tool("private")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert!(
+        refused.to_string().contains("not one its app may call"),
+        "{refused}"
+    );
+    let (status, denied) = request(app, "POST", &url, tool("wipe")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{denied}");
+    assert!(denied.to_string().contains("Permission denied"), "{denied}");
+    // Neither was put to the person.
+    let pending = "SELECT id::text FROM permission_requests WHERE status = 'pending'";
+    let asked: Option<String> = sqlx::query_scalar(pending)
+        .fetch_optional(pool)
+        .await
+        .unwrap();
+    assert_eq!(asked, None);
+
+    let (app_, url_, body) = (app.clone(), url.clone(), tool("refresh"));
+    let call = tokio::spawn(async move { request(&app_, "POST", &url_, body).await });
+    let id = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let row: Option<String> = sqlx::query_scalar(pending)
+                .fetch_optional(pool)
+                .await
+                .unwrap();
+            if let Some(id) = row {
+                break id;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the call is put to the person");
+    assert!(!call.is_finished());
+    exec(
+        pool,
+        &format!("UPDATE permission_requests SET status = 'approved' WHERE id = '{id}'"),
+    )
+    .await;
+    let (status, ran) = call.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{ran}");
+    assert_eq!(ran["result"]["content"][0]["text"], "sunny");
+
+    let read = json!({"method": "resources/read", "params": {"uri": "ui://weather/forecast"}});
+    let (status, resource) = request(app, "POST", &url, read).await;
+    assert_eq!(status, StatusCode::OK, "{resource}");
+    assert_eq!(
+        resource["result"]["contents"][0]["text"],
+        "<h1>Forecast</h1>"
+    );
 }
 
 /// An `ask` rule on an MCP tool is put to the person whose chat turn calls it,

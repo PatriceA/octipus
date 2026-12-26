@@ -98,6 +98,7 @@ lockouts and the audit log use the same rule ([client_ip.rs](../../rust/crates/o
 | `chat.send` | Send a chat message to the root agent; optional `mode` (see [Send modes](#send-modes)) and `turnId`, a client id echoed on the turn's `chat.response` / `chat.error` payloads, its `chat.delivery` and the `error` frames answering the send (with `sessionId`) |
 | `chat.interject` | Side-channel question sent while root agent is running (non-blocking) |
 | `chat.steer` | Inject a message into the running root agent turn to change course mid-flight; a text-only `chat.send` with the same `mode` |
+| `chat.queue.list` / `.edit` / `.cancel` / `.reorder` / `.promote` | List, edit, cancel, reorder or steer now your own queued messages of a session ([Queued messages](#queued-messages)) |
 | `command` | Execute a gateway command (e.g., `/persona`, `/status`) |
 | `subscribe` | Subscribe to event patterns over your own events (e.g., `agent.*`) and/or `resources` (e.g., `artifact:<id>`), each access-checked |
 | `unsubscribe` | Remove event patterns and/or resources |
@@ -151,13 +152,49 @@ own messages waiting behind the running turn (and the caller's hook runs);
 the reply says how many (`Stopped 1 running agent; 2 queued messages
 dropped.`). Other members' messages in a group session stay queued, and so do
 monitor and companion wake-ups, which their own services deliver. A dropped
-`chat.send` ends with `error` `CHAT_CANCELLED` and a `chat.error` whose
-payload has `cancelled: true`; it was never stored. `POST /api/chat` answers
+`chat.send` ends with a `chat.error` whose payload has `cancelled: true`, its
+`turnId` and its `followupId`; it was never run. The kept row is cancelled in
+the background, so the stop does not wait for the database (see
+[Queued messages](#queued-messages)). A send whose waiting place is dropped
+without a kept row (no database) also gets `error` `CHAT_CANCELLED`. `POST /api/chat` answers
 409 `{ error, cancelled: true }`, `/v1/chat/completions` 409 with code
 `turn_cancelled`; a channel message gets a "Not run" reply. An orchestrated
 hook run reports `droppedByStop`: it is logged as skipped, its cooldown and
 max-executions reservation is handed back, its webhook delivery is released so
 a redelivery can run it, and it is not retried on its own.
+
+### Queued messages
+
+A `chat.send` that waits for its session's turn is kept in the database
+(`session_followups`) before it waits, so a restart neither loses nor repeats
+it. Session commands and `restart` sends are not kept. Its `chat.delivery`
+carries `followupId`. When your turn comes up, your first queued message by
+position runs: a move changes which one, and an edit saved while it waits is
+what runs. After a restart, waiting messages run again in order. A message
+that was running is marked `interrupted`; it is listed and never run again.
+This happens only when one process holds the sessions (embedded storage or
+`OCTIPUS_SINGLE_PROCESS=1`).
+
+Each frame takes `sessionId` and an optional `requestId`, and acts only on
+your own messages. The answer is `chat.queue.result`
+`{ op, sessionId, id?, result, reason?, requestId?, items? }`, where `result`
+is one of:
+
+- `done`;
+- `dispatched`: it already went out, and nothing changed;
+- `missing`: not yours, or gone;
+- `refused`: a promote that could not steer.
+
+Each change also publishes `chat.queue.updated` `{ sessionId, items }` to your
+connections.
+
+| Frame | What it does |
+|---|---|
+| `chat.queue.list` | `items`: your `pending`, `dispatching` and `interrupted` messages, in order (`id`, `content`, `status`, `position`, `mode`, `hasFiles`, `createdAt`, `turnId?`, `heldUntil?`) |
+| `chat.queue.edit` | `{ id, action, content? }`: `hold` keeps it from starting while you edit, for up to two minutes; your turn waits for it. `save` replaces the text and ends the hold. `release` ends the hold and keeps the text |
+| `chat.queue.cancel` | `{ id }`: cancel a waiting or interrupted message; its client gets `chat.error` with `cancelled: true` |
+| `chat.queue.reorder` | `{ ids }`: these waiting messages first, the others after them in their order |
+| `chat.queue.promote` | `{ id }`: steer it into the running turn now (published as an `injected` `chat.message`). Refused, and it stays queued, when nothing running takes the steer, for a command and for a message with files |
 
 ### Gateway → Client
 
@@ -173,7 +210,8 @@ a redelivery can run it, and it is not retried on its own.
 | `events_dropped` | Notification that events were dropped from the replay buffer |
 | `permission.pending` | `{ requests, approvals }` — your open permission requests and root-agent approvals. Sent after every `subscribe` with patterns, and again after a `permission.respond` that found the request already answered. Authoritative: the client replaces its list |
 | `replay` | `{ sessionId, events, gap }` — answer to `replay`; `gap: true` when `afterEventId` is missing or no longer buffered and the client must reload from REST |
-| `chat.delivery` | `{ sessionId, mode, outcome, ahead?, reason? }` — what became of a `chat.send` / `chat.steer` ([Send modes](#send-modes)) |
+| `chat.delivery` | `{ sessionId, mode, outcome, ahead?, reason?, followupId? }` — what became of a `chat.send` / `chat.steer` ([Send modes](#send-modes)); `followupId` names a kept queued message |
+| `chat.queue.result` | Answer to a `chat.queue.*` frame ([Queued messages](#queued-messages)) |
 
 ### Pending snapshot
 
@@ -311,4 +349,4 @@ The [channel adapters](../../rust/crates/octipus-api/src/routes/channels) handle
 - [Gateway status routes](../../rust/crates/octipus-api/src/routes/gateway_routes.rs) expose the HTTP endpoints above. See the [native route inventory](../../rust/crates/octipus-api/native-routes.json) and [OpenAPI contract](../../contract/openapi.json).
 - [Web gateway client](../../web/lib/gateway.ts), [terminal chat client](../../src/tui-pi) and [terminal editor](../../src/tui-editor) use the gateway protocol.
 
-**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.
+**Last updated 2026-12-25.** Checked against the Rust source and local documentation links. Runtime examples were not executed.

@@ -4,9 +4,10 @@ use super::*;
 use futures_util::SinkExt;
 use tokio_tungstenite::tungstenite::Message;
 
-/// The app behind a real socket, with Alice signed in.
-struct Chat {
-    app: Router,
+/// The app behind a real socket, with Alice signed in and in `session`.
+pub(super) struct Chat {
+    pub(super) app: Router,
+    pub(super) session: String,
     ws: GatewaySocket,
     server: tokio::task::JoinHandle<()>,
 }
@@ -18,7 +19,7 @@ impl Drop for Chat {
 }
 
 impl Chat {
-    async fn open(pool: &PgPool) -> Self {
+    pub(super) async fn open(pool: &PgPool) -> Self {
         let app = app(pool, &["agents", "chat", "gateway", "sessions"]);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -29,7 +30,12 @@ impl Chat {
         let (ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/gateway"))
             .await
             .unwrap();
-        let mut chat = Self { app, ws, server };
+        let mut chat = Self {
+            app,
+            session: CHAT.to_owned(),
+            ws,
+            server,
+        };
         chat.frame(json!({"type": "auth", "method": "session_token", "credentials": {"token": "alice"}, "clientType": "webchat"})).await;
         gateway_frame(&mut chat.ws, |v| v["type"] == "auth_ok").await;
         chat.frame(json!({"type": "subscribe", "patterns": ["*"]}))
@@ -57,16 +63,15 @@ impl Chat {
         if f["type"] == "chat.delivery" {
             return ("chat.delivery".into(), f);
         }
-        assert_eq!(f["event"]["sessionId"], CHAT, "{f}");
+        assert_eq!(f["event"]["sessionId"], self.session, "{f}");
         let kind = f["event"]["type"].as_str().unwrap().to_owned();
         (kind, f["event"]["payload"].clone())
     }
 
     /// Sends `text` (with `more`) and returns its stored row's id and its
     /// answer, once the turn is over.
-    async fn say(&mut self, text: &str, more: Value) -> (String, String) {
-        let mut send =
-            json!({"type": "chat.send", "sessionId": CHAT, "content": text, "turnId": text});
+    pub(super) async fn say(&mut self, text: &str, more: Value) -> (String, String) {
+        let mut send = json!({"type": "chat.send", "sessionId": self.session, "content": text, "turnId": text});
         send.as_object_mut()
             .unwrap()
             .extend(more.as_object().cloned().unwrap_or_default());
@@ -84,8 +89,8 @@ impl Chat {
     }
 
     /// The chat as a reload shows it: each message's role and content.
-    async fn shown(&self) -> Vec<(String, String)> {
-        let uri = format!("/api/sessions/{CHAT}/messages");
+    pub(super) async fn shown(&self) -> Vec<(String, String)> {
+        let uri = format!("/api/sessions/{}/messages", self.session);
         let (status, body) = call(&self.app, "GET", &uri, Some("alice")).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let text = |v: &Value| v.as_str().unwrap().to_owned();
@@ -99,7 +104,7 @@ impl Chat {
 }
 
 /// What the model was sent for the message `text`.
-fn asked(fake: &FakeProvider, text: &str) -> String {
+pub(super) fn asked(fake: &FakeProvider, text: &str) -> String {
     let calls = fake.calls();
     let call = calls
         .iter()

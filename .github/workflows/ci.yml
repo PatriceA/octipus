@@ -137,6 +137,37 @@ jobs:
         env:
           OCTIPUS_CARGO_PROFILE: ${{ github.event_name == 'pull_request' && 'smoke' || 'release' }}
 
+      # The browser tests against that image, with no answer invented. Node
+      # only drives the browser; the image has none.
+      - name: Setup Rust for the scripted model provider
+        uses: dtolnay/rust-toolchain@1.101.0
+
+      - name: Setup Node (+ npm cache)
+        uses: ./.github/actions/node-setup
+
+      - name: Install root deps
+        run: npm ci
+
+      - name: Prepare Ubuntu package sources
+        uses: ./.github/actions/ubuntu-apt
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Web app on the real backend
+        run: rust/scripts/web-live.sh
+        env:
+          OCTIPUS_SKIP_BUILD: 1
+
+      - name: Upload what a failed browser test left
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-live
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
   clients:
     name: TypeScript clients (typecheck · lint · test)
     runs-on: ubuntu-latest

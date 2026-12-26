@@ -1,9 +1,11 @@
 # Steering v2: messages sent while a CLI turn runs (2026-11)
 
-Date: 2026-11-25, updated 2026-12-23
-Status: next in line now that the Rust backend is on `main` (PR #634; `v0.8.0`
-is the last Node.js release). Checked against `main` at `095edf6` on
-2026-12-23: **no item is started.** The port carried the Node behaviour over
+Date: 2026-11-25, updated 2026-12-25
+Status, 2026-12-25: S1, S5 and S6 are built. S3 and S4 are partly built (see
+their sections), and S2 grows with each adapter. Next is S7, the composer on
+top of the S5/S6 queue. When the work started on 2026-12-23 (`main` at
+`095edf6`, after the Rust backend landed in PR #634; `v0.8.0` is the last
+Node.js release), no item was started. The port carried the Node behaviour over
 almost unchanged, including the double-send race (G4/S1). One thing is
 different by design: Companion and monitor wake-ups do not steer a running
 turn. They wait in the turn queue, and monitor wakes run as their own
@@ -284,6 +286,46 @@ Change:
 
 Effort: medium.
 
+**Built on 2026-12-25** (points 1 to 4). Point 5 is not built: a steer that
+finds no vendor turn id is still refused or queued as in S1.
+
+- Migration `0220_session_followups` adds the table. It also has `turn_id`,
+  `spoken`, `output_mode`, `has_files` and `file_refs`, so a restored message
+  answers its client as the original send would and its turn gets the same
+  files. A `replaces` send (edit and resend) runs as a `restart` and is not
+  kept. `held_until` holds S6 edits. The store
+  is `rust/crates/octipus-agent/src/service/followups.rs`: `PgFollowups` in
+  production, `MemFollowups` for tests.
+- A `chat.send` that waits for the session's turn is written before its place
+  is reserved. Session commands (`/stop`, `/status`, ...) and `restart` sends
+  are not written. Every other send is, including one that starts at once, so
+  a crash during its turn leaves it `interrupted`. The `chat.delivery` for a
+  written send carries `followupId`.
+- A place does not own a row. When the owner's turn comes up, the place
+  claims the owner's first `pending` row by position (`pending` →
+  `dispatching`), runs it and marks it `dispatched`. Reorder therefore only
+  changes positions, and an edit saved while the message waits is what runs.
+  A place whose row was cancelled or promoted finds no row and runs nothing.
+- `/stop`, `session.stop` and the root `agent.stop` call
+  `AgentService::stop_queued`. These frames are handled without waiting, so
+  the call does not wait for the database. It records a fence at the owner's
+  last written position and drops the waiting places. In the background it
+  then cancels the rows up to the fence and answers each one with
+  `chat.error` (`cancelled: true`, its `turnId` and `followupId`) and a
+  `chat.queue.updated`. A claim skips rows behind the fence, so a message
+  sent during the stop runs and a stopped one does not. The stop reply keeps
+  its count (`droppedQueued`); the rows themselves arrive as those events,
+  not in the reply.
+- At boot, and only when no other process can hold sessions (embedded
+  storage or `OCTIPUS_SINGLE_PROCESS=1`), `boot_workers::boot` calls
+  `restore_followups`:
+  - `dispatching` rows become `interrupted`; they are listed and never rerun;
+  - `dispatched` and `cancelled` rows older than a day are deleted;
+  - `pending` rows get their places back in order and run.
+- Known limit: with several processes, rows are not replayed at boot. A row
+  left behind by a crashed process runs at its owner's next message in that
+  session, since that message's place claims the oldest pending row.
+
 ## S6. Queue operations (fixes G6)
 
 Change: gateway messages `chat.queue.list`, `chat.queue.edit`,
@@ -297,6 +339,33 @@ commands are never promoted to a steer. Each answer is `done | dispatched |
 missing`.
 
 Effort: medium.
+
+**Built on 2026-12-25**, on the S5 table. The frames are validated in
+`rust/crates/octipus-api/src/gateway/protocol.rs` and typed in
+`src/shared/gateway-protocol.ts`. `contract/ws-messages.schema.json` has them
+too.
+
+- Each frame takes `sessionId` and an optional `requestId`. It acts only on
+  the caller's own rows of a session they may use; any other row is
+  `missing`. The answer is `chat.queue.result` with `op`, `result`, the `id`
+  it named and the echoed `requestId`.
+- `chat.queue.list` answers with `items`: the caller's `pending`,
+  `dispatching` and `interrupted` rows, in order.
+- `chat.queue.edit` takes `action: hold | save | release`.
+  - `hold` sets `held_until` to now plus two minutes. A claim that finds a
+    held head waits, holding the turn, until the hold ends or lapses.
+  - `save` replaces the text and ends the hold.
+  - `release` ends the hold and keeps the text, so the original stands.
+  - On a row that already went out, each answers `dispatched`. The composer
+    then gives the draft its text back (S7).
+- `chat.queue.cancel` cancels a `pending` or `interrupted` row and publishes
+  `chat.error` for its `turnId`.
+- `chat.queue.reorder` takes `ids`. Those pending rows go first and the
+  others follow in their order, on the positions they already had.
+- `chat.queue.promote` claims the row and steers it into the running root
+  turn. It answers `refused` with a `reason`, and the row stays queued, when
+  no turn takes the steer, for a slash command, and for a message with files.
+- Each change publishes `chat.queue.updated` with the caller's list.
 
 ## S7. Composer UX (fixes G7)
 

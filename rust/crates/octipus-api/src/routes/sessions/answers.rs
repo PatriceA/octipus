@@ -22,6 +22,7 @@ use super::{
 use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply};
+use crate::turn_tools::{AgentRef, Turn, app_call};
 
 /// `personalChatOf(m.session_id)`.
 const PERSONAL_CHAT: &str = "EXISTS (SELECT 1 FROM sessions ps WHERE ps.id = m.session_id AND ps.kind <> 'room'
@@ -274,58 +275,159 @@ pub(crate) async fn mcp_app(
 ) -> Result<Response, Failure> {
     no_store(done(
         async {
-            let user = user_of(&p)?;
-            if !is_uuid(&id) || !is_uuid(&app) {
-                return Err(app_not_found());
-            }
-            let db = state.db()?;
-            // The same readers as an interactive answer: the scoped chat,
-            // else a room the caller may read.
-            let workspace = match find_scoped(db, &p, &id).await? {
-                Some(s) => s.workspace_id().map(str::to_owned),
-                None => Some(
-                    super::super::rooms::room_workspace_for(&state, &user.id, &id)
-                        .await?
-                        .ok_or_else(app_not_found)?,
-                ),
-            };
-            let stored: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-                "SELECT (m.metadata->'mcpApps')::text FROM messages m
-                  WHERE m.session_id = $1::uuid AND {}
-                    AND m.metadata->'mcpApps' @> jsonb_build_array(jsonb_build_object('id', $2::text))
-                  LIMIT 1",
-                super::VISIBLE
-            )))
-            .bind(&id)
-            .bind(&app)
-            .fetch_optional(db)
+            let found = app_of(&state, &p, &id, &app).await?;
+            let shared: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM workspaces WHERE id::text = $1 AND kind = 'shared')",
+            )
+            .bind(&found.workspace)
+            .fetch_one(state.db()?)
             .await?;
-            let apps: Value = stored.map(|s| parse_row(&s)).transpose()?.unwrap_or_default();
-            let call = apps
-                .as_array()
-                .and_then(|a| a.iter().find(|a| a["id"] == app.as_str()))
-                .ok_or_else(app_not_found)?;
-            let text = |k: &str| call[k].as_str().unwrap_or_default();
+            let (server, resource) = (found.text("serverId"), found.text("resourceUri"));
             let context = ToolContext {
-                user_id: user.id.clone(),
+                user_id: found.user.clone(),
                 session_id: id.clone(),
-                agent_id: text("agentId").to_owned(),
-                workspace_id: workspace,
+                agent_id: found.text("agentId"),
+                in_space: shared,
+                workspace_id: found.workspace.clone(),
                 ..ToolContext::default()
             };
-            match bridge()
-                .app_page(text("serverId"), text("resourceUri"), &context)
-                .await
-            {
+            match bridge().app_page(&server, &resource, &context).await {
                 Ok(html) => Ok(Reply::ok(json!({ "html": html }))),
-                Err(err) => Ok(Reply::status(
-                    StatusCode::CONFLICT,
-                    json!({ "error": err.message() }),
-                )),
+                Err(err) => Ok(app_refused(err.message())),
             }
         }
         .await,
     ))
+}
+
+/// `POST /api/sessions/{id}/apps/{appId}/call`: what the page asks of its
+/// server, `{method: "tools/call", params: {name, arguments}}` or
+/// `{method: "resources/read", params: {uri}}`. It runs as a tool call of the
+/// person who asks: allowed, refused or put to them like an agent's.
+pub(crate) async fn mcp_app_call(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path((id, app)): Path<(String, String)>,
+    bytes: Bytes,
+) -> Result<Response, Failure> {
+    no_store(done(
+        async {
+            if !has_chat_scope(&p) {
+                return Err(reply(
+                    StatusCode::FORBIDDEN,
+                    json!({ "error": "Calling a tool needs the chat scope" }),
+                ));
+            }
+            let found = app_of(&state, &p, &id, &app).await?;
+            let body = body_object(&bytes)?;
+            let invalid = || Refusal::from(Failure::Validation("body".into()));
+            let params = body.get("params").cloned().unwrap_or_default();
+            let server = found.text("serverId");
+            let text = |key: &str| {
+                params[key]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(invalid)
+            };
+            let (name, args) = match body.get("method").and_then(Value::as_str) {
+                Some("tools/call") => {
+                    let arguments = match &params["arguments"] {
+                        Value::Null => json!({}),
+                        v if v.is_object() => v.clone(),
+                        _ => return Err(invalid()),
+                    };
+                    let tool = text("name")?;
+                    (
+                        "mcp_app_call",
+                        json!({"server_id": server, "tool_name": tool, "arguments": arguments}),
+                    )
+                }
+                Some("resources/read") => (
+                    "mcp_read_resource",
+                    json!({"server_id": server, "uri": text("uri")?}),
+                ),
+                _ => return Err(invalid()),
+            };
+            let turn = Turn {
+                agent: AgentRef::Fixed(found.text("agentId")),
+                user_id: found.user,
+                session_id: id.clone(),
+                workspace_id: found.workspace,
+                role: "general".into(),
+                root: true,
+                topic: None,
+                model_name: None,
+                funding: None,
+                trigger: "user".into(),
+                companion_revision: None,
+            };
+            match app_call(&state, turn, name, args).await {
+                Ok(result) => Ok(Reply::ok(json!({ "result": result }))),
+                Err(message) => Ok(app_refused(&message)),
+            }
+        }
+        .await,
+    ))
+}
+
+/// An app call of a conversation the caller may read.
+struct AppOf {
+    user: String,
+    workspace: Option<String>,
+    call: Value,
+}
+
+impl AppOf {
+    fn text(&self, key: &str) -> String {
+        self.call[key].as_str().unwrap_or_default().to_owned()
+    }
+}
+
+async fn app_of(state: &AppState, p: &Principal, id: &str, app: &str) -> Out<AppOf> {
+    let user = user_of(p)?;
+    if !is_uuid(id) || !is_uuid(app) {
+        return Err(app_not_found());
+    }
+    let db = state.db()?;
+    // The same readers as an interactive answer: the scoped chat, else a
+    // room the caller may read.
+    let workspace = match find_scoped(db, p, id).await? {
+        Some(s) => s.workspace_id().map(str::to_owned),
+        None => Some(
+            super::super::rooms::room_workspace_for(state, &user.id, id)
+                .await?
+                .ok_or_else(app_not_found)?,
+        ),
+    };
+    let stored: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT (m.metadata->'mcpApps')::text FROM messages m
+          WHERE m.session_id = $1::uuid AND {}
+            AND m.metadata->'mcpApps' @> jsonb_build_array(jsonb_build_object('id', $2::text))
+          LIMIT 1",
+        super::VISIBLE
+    )))
+    .bind(id)
+    .bind(app)
+    .fetch_optional(db)
+    .await?;
+    let apps: Value = stored
+        .map(|s| parse_row(&s))
+        .transpose()?
+        .unwrap_or_default();
+    let call = apps
+        .as_array()
+        .and_then(|a| a.iter().find(|a| a["id"] == app))
+        .cloned()
+        .ok_or_else(app_not_found)?;
+    Ok(AppOf {
+        user: user.id.clone(),
+        workspace,
+        call,
+    })
+}
+
+fn app_refused(message: &str) -> Reply {
+    Reply::status(StatusCode::CONFLICT, json!({ "error": message }))
 }
 
 fn app_not_found() -> Refusal {

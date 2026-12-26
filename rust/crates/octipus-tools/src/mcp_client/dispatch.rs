@@ -404,7 +404,10 @@ impl Bridge {
         match name {
             "mcp_list_tools" => self.discover_tools(args, context, codemode).await,
             "mcp_list_resources" => Ok(self.discover_resources(args, context).await),
-            "mcp_call_tool" => {
+            // `mcp_app_call` is a page's call of its own server. It is not a
+            // meta tool: an agent's calls never carry that name.
+            "mcp_call_tool" | "mcp_app_call" => {
+                let from_app = name == "mcp_app_call";
                 let id = required(args, "server_id")?;
                 let tool = required(args, "tool_name")?;
                 let remote = optional_arguments(args)?.cloned().unwrap_or_default();
@@ -414,14 +417,19 @@ impl Bridge {
                     )));
                 }
                 self.check_access(id, Some(context)).await?;
+                if from_app {
+                    self.check_app_tool(id, tool).await?;
+                }
                 authorization
                     .authorize(context, &format!("{id}.{tool}"), &remote)
                     .await?;
                 let remote = Value::Object(remote);
                 let result = self
-                    .call_tool_checked(id, tool, remote.clone(), Some(context))
+                    .call_tool_checked(id, tool, remote.clone(), Some(context), from_app)
                     .await?;
-                self.record_app(context, id, tool, &remote, &result);
+                if !from_app {
+                    self.record_app(context, id, tool, &remote, &result);
+                }
                 Ok(result)
             }
             "mcp_read_resource" | "mcp_get_prompt" => {

@@ -71,8 +71,10 @@ Order:
 3. **Steering v2.**
    - A three-state steer result, which fixes a possible double send.
    - An adapter capability contract.
-   - A durable, editable queue.
-   - Composer keys, queued cards and delivery badges.
+   - A durable, editable queue. Built on 2026-12-25 (S5/S6): queued messages
+     survive a restart, and `chat.queue.*` lists, edits, cancels, reorders
+     and promotes them.
+   - Composer keys, queued cards and delivery badges. This is next (S7).
    - Claude delivery without an interrupt.
 4. **Adoption.**
    - Onboarding ends with a first real task.

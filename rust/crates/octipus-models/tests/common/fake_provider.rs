@@ -59,6 +59,10 @@ struct Seen {
 
 impl FakeProvider {
     pub async fn start(script: Value) -> Self {
+        Self::start_on("127.0.0.1:0", script).await
+    }
+
+    pub async fn start_on(address: &str, script: Value) -> Self {
         let rules = script["rules"].as_array().map_or(0, Vec::len);
         let shared = Arc::new(Shared {
             script,
@@ -67,7 +71,7 @@ impl FakeProvider {
                 ..Seen::default()
             }),
         });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener = tokio::net::TcpListener::bind(address).await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let app = Router::new().fallback(answer).with_state(shared.clone());
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });

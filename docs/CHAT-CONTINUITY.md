@@ -30,6 +30,12 @@ a turn of that chat is running, it is stopped first. Commands, answers to an
 interactive view and room messages have no Edit. The TUI and the mobile app do
 not offer it yet.
 
+**Try again** under the last answer sends the same question in its own place,
+with its files and the chat's current model and output setting. It is under the
+question itself when its turn failed or was stopped without an answer. It is not
+offered while the chat is working, or when something else, such as a reminder,
+came after the answer.
+
 What was done in the replaced part stays done: changed files, sent mail, saved
 memories and token usage are not undone.
 
@@ -49,6 +55,33 @@ chat, or is from before the conversation was cleared. Otherwise:
 `chat.sent { messageId, turnId }` follows when the new message is stored. It is
 sent for every message that carries a `turnId`, so that a client learns the id
 it needs to edit a message it has just sent.
+
+## Branch
+
+**Branch** under a message in the web chat starts a new chat with the
+conversation up to and including that message, and opens it. The original stays
+as it is, also while it is working. The Companion chat, rooms and the views of
+another install have no Branch. The TUI and the mobile app do not offer it yet.
+
+Both chats work with the same files: a branch copies the conversation, not the
+workspace. A file changed in one chat is changed in the other.
+
+The client calls `POST /api/sessions/{id}/branch` with `{ messageId }`. The
+server copies in one transaction:
+
+- the messages since the conversation was last cleared, with new ids and their
+  own times; messages that were replaced are left out
+- the interactive answers in them
+- the project, execution environment, plan mode, token budget, CLI model
+  settings and `/model` choice
+- the protection level and flow label, so a branch is guarded like its original
+- the compaction summary, when it ends within the copied part
+
+It does not copy saved CLI conversations (the CLI starts a new one from the
+copied messages), running work, work plans, monitors or skill offers.
+
+A message from before the conversation was cleared, or one that is no longer in
+the chat, is refused with `409` and the reason.
 
 ## CLI compaction
 

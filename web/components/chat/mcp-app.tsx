@@ -2,8 +2,9 @@
 
 /**
  * The apps a tool call of an answer came with (MCP Apps). The page is the
- * server's: it runs in `buildAppHostDocument`'s frames, and anything it wants
- * done outside them waits for a click in this card.
+ * server's: it runs in `buildAppHostDocument`'s frames. A link or a suggested
+ * message waits for a click in this card; a call of its server's tools goes
+ * through the backend's permission check, which asks as it does for an agent.
  */
 import { AppWindow, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -33,6 +34,8 @@ function McpAppCard({ app, sessionId, live }: { app: McpAppCall; sessionId: stri
   const [ask, setAsk] = useState<McpAppStep['ask']>(undefined);
   const frame = useRef<HTMLIFrameElement | null>(null);
   const asking = useRef(false);
+  const [calling, setCalling] = useState<string | null>(null);
+  const busy = useRef(false);
   const title = `${app.serverId} · ${app.tool}`;
 
   useEffect(() => {
@@ -58,6 +61,22 @@ function McpAppCard({ app, sessionId, live }: { app: McpAppCall; sessionId: stri
     // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration -- target is our own sandboxed host frame
     frame.current?.contentWindow?.postMessage({ v: 1, ch: channel, type: 'rpc', message }, '*');
   };
+  // One at a time: a page cannot stack up approval prompts.
+  const call = async ({ id, method, params }: NonNullable<McpAppStep['call']>) => {
+    const refused = host?.impersonating ? 'Not while acting as another user.' : busy.current ? 'Another call is running.' : null;
+    if (refused) { post(appAnswer(id, false, refused)); return; }
+    busy.current = true;
+    setCalling(method === 'tools/call' ? String(params.name) : String(params.uri));
+    try {
+      const { result } = await api.post<{ result: unknown }>(`/sessions/${sessionId}/apps/${app.id}/call`, { method, params });
+      post({ jsonrpc: '2.0', id, result });
+    } catch (error) {
+      post(appAnswer(id, false, error instanceof Error ? error.message : 'The call failed.'));
+    } finally {
+      busy.current = false;
+      setCalling(null);
+    }
+  };
   const onFrame = useRef<(data: Record<string, unknown>) => void>(() => {});
   useEffect(() => {
     onFrame.current = (data) => {
@@ -71,6 +90,7 @@ function McpAppCard({ app, sessionId, live }: { app: McpAppCall; sessionId: stri
       });
       step.send.forEach(post);
       if (step.height !== undefined) setHeight(Math.min(HEIGHT.max, Math.max(HEIGHT.min, step.height)));
+      if (step.call) void call(step.call);
       if (!step.ask) return;
       // One question at a time, and no suggestions while an admin acts as the user.
       if (asking.current) post(appAnswer(step.ask.id, false, 'Another request is waiting.'));
@@ -119,6 +139,7 @@ function McpAppCard({ app, sessionId, live }: { app: McpAppCall; sessionId: stri
           style={{ width: '100%', height: `${height}px`, border: 0, display: 'block' }}
         />
       )}
+      {calling && <p role="status" className="border-t border-outline-variant px-3 py-1.5">Calling {calling}…</p>}
       {ask && (
         <div className="border-t border-outline-variant px-3 py-2 space-y-2" role="group" aria-label="The app asks">
           <p>{'link' in ask ? 'The app wants to open this address:' : 'The app suggests this message:'}</p>

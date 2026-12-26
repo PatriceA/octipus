@@ -218,11 +218,19 @@ writes itself. Browsers have no policy to close that. What could leave this way
 is what the page was given: its own server's call and result, and what you type
 into it.
 
-Tools a server marks for its page only (`_meta.ui.visibility: ["app"]`) are not
-offered to agents and cannot be called by them.
+A page can call its own server's tools and read its resources. Each call runs
+as a tool call of yours: your [permission rules](#execution-permissions), the
+roles of a shared space and the audit log apply as they do to an agent, and
+when a rule says to ask, the usual approval card appears. One call runs at a
+time per page. If you close the card or reload while a call waits for your
+approval, the approval card stays: approving it may still run the call, and the
+page will not see the result. Deny it if you no longer want it.
 
-Not there yet: a page cannot call tools or read resources (the request is
-refused), and pages are shown in the web chat only.
+Tools a server marks for its page only (`_meta.ui.visibility: ["app"]`) are not
+offered to agents and cannot be called by them. A page cannot call a tool the
+server marks for models only.
+
+Pages are shown in the web chat only.
 
 ## Execution permissions
 

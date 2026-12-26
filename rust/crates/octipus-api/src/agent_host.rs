@@ -30,7 +30,7 @@ use octipus_agent::persistence::AgentPersistence;
 use octipus_agent::root_turn::{RootTurnRunner, bridge_agent_events};
 use octipus_agent::service::compose::{registered_root_tools, select_lane, worker_global_tools};
 use octipus_agent::service::{
-    AgentService, ChatStore, ComposingFactory, PgChatStore, RootModel, ToolExecutor,
+    AgentService, ChatStore, ComposingFactory, PgChatStore, RootModel, SessionTurns, ToolExecutor,
     TrajectorySink, TurnSetup, UsageContext, executed_tools,
 };
 use octipus_agent::{Agent, AgentError, ChatModel, DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig};
@@ -1834,18 +1834,19 @@ fn close_tabs_when_agents_end(manager: &AgentManager) {
 }
 
 impl AgentHost {
-    /// The runtime over `db`, on `shared` (the dark gateway's hub and agent
-    /// manager) when there is one.
+    /// The runtime over `db`, on `shared` (the gateway's hub, agent manager and
+    /// turn queue, which its stop commands act on) when there is one.
     #[allow(clippy::too_many_lines)] // the service's wiring, one builder chain
     pub(crate) fn new(
         state: &Arc<AppState>,
         db: PgPool,
-        shared: Option<(Arc<Hub>, AgentManager)>,
+        shared: Option<(Arc<Hub>, AgentManager, SessionTurns)>,
     ) -> Arc<Self> {
-        let (hub, manager) = shared.unwrap_or_else(|| {
+        let (hub, manager, turns) = shared.unwrap_or_else(|| {
             (
                 Hub::new(DEFAULT_MAX_SESSIONS),
                 AgentManager::new(MAX_AGENTS),
+                SessionTurns::default(),
             )
         });
         bridge_agent_events(&manager, &hub);
@@ -1943,6 +1944,7 @@ impl AgentHost {
         Arc::new(Self {
             service: Arc::new(
                 AgentService::new(runner, Arc::clone(&store), factory)
+                    .with_turns(turns)
                     .with_session_budget_default(Arc::new(move || {
                         let state = budget_state.upgrade();
                         Box::pin(async move {
@@ -1980,7 +1982,8 @@ impl AgentHost {
                         }),
                         mask: crate::trace_store::mask_host(Arc::downgrade(state)),
                     })
-                    .with_traces(crate::trace_store::host(Arc::downgrade(state), db.clone())),
+                    .with_traces(crate::trace_store::host(Arc::downgrade(state), db.clone()))
+                    .with_followups(Arc::new(octipus_agent::service::PgFollowups(db.clone()))),
             ),
             store,
             state: Arc::downgrade(state),

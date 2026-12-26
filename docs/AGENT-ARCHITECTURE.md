@@ -411,8 +411,11 @@ running root takes input mid-turn, else queue), `queue`, `steer` (refused when
 nothing running takes it) or `restart` (stop the running turn, run this message
 next, ahead of the queued turns). A buffered CLI root (Vibe, Antigravity)
 cannot take input mid-turn, so `auto` queues for it. `/stop` and `agent.stop` on
-the running root drop the caller's messages queued behind the running turn. See
-[architecture/gateway.md](architecture/gateway.md#send-modes).
+the running root drop the caller's messages queued behind the running turn.
+Queued messages are kept in the database, so they survive a restart, and
+`chat.queue.*` lists, edits, cancels, reorders or steers them. See
+[architecture/gateway.md](architecture/gateway.md#send-modes) and
+[Queued messages](architecture/gateway.md#queued-messages).
 
 ### When to Use
 
@@ -552,4 +555,4 @@ See [Execution reliability audit](EXECUTION-RELIABILITY.md) for cancellation,
 shutdown, approval and restart-reconciliation checks, their regression tests,
 and remaining limits around external side effects and shared-database recovery.
 
-**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.
+**Last updated 2026-12-25.** Checked against the Rust source and local documentation links. Runtime examples were not executed.
