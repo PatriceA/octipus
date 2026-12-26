@@ -92,6 +92,7 @@ runs; a crashed run frees its key after 15 minutes.
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/sessions` | List sessions |
+| GET | `/api/sessions/search?q=<words>&limit=<1-50>` | Your chats of the current workspace whose title or messages contain every word ([rules](CHAT-CONTINUITY.md#search)): `{results: [{session: {id, title, updatedAt}, count, messages: [{id, role, createdAt, snippet: [{text, match}]}]}], hasMore}`, newest match first. `messages` holds at most the 3 newest of `count`, and is empty when only the title matches. `limit` defaults to 20. `422` without `q`, or over 200 characters |
 | GET | `/api/sessions/:id` | Get session details |
 | PATCH | `/api/sessions/:id` | Change `title`, `status`, `context`, `metadata`, `pinned`, or [set it aside](#snooze-and-settle): `snoozedUntil`, `settled` |
 | GET | `/api/sessions/:id/messages` | Get session messages. A row's `metadata.attachments` lists its files: `{type: image\|audio\|file, path, filename, mimeType, size, source: user\|assistant}` |

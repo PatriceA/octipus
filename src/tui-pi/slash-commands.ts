@@ -34,6 +34,7 @@ export const OCTIPUS_SLASH_COMMANDS: OctipusSlashCommand[] = [
   tui({ name: 'export', description: 'Write the transcript to a Markdown file', argumentHint: '[path]' }),
   tui({ name: 'scrollback', description: 'Show the transcript in the terminal scrollback; any key returns' }),
   tui({ name: 'theme', description: 'Switch the theme and save it (auto follows the terminal background)', argumentHint: '[auto|dark|light|high-contrast]' }),
+  tui({ name: 'find', description: 'Find messages in all your chats and open the chat there', argumentHint: '<words>' }),
   tui({ name: 'search', description: 'Search the transcript (also Ctrl+F); Enter / Shift+Enter move, Esc returns' }),
   tui({ name: 'exit',     description: 'Quit the TUI' }),
   tui({ name: 'quit',     description: 'Quit the TUI' }),

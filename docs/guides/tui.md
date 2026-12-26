@@ -72,6 +72,7 @@ Sessions, models, skills, commands, themes and input history are chosen from the
 | `/model` alone | The enabled models you may use, the default and this session's choice marked | Switches the root agent to it for this session (`/model <name>`; agents it delegates to keep their lane's model); with a choice set, the first entry, **Configured default**, drops it (`/model clear`) |
 | `/edit` | The newest messages you wrote in this chat | Puts it in the composer to change (see [below](#changing-an-earlier-message)) |
 | `/branch` | The newest messages of this chat | Opens a new chat with the conversation up to it; the original stays as it is |
+| `/find <words>` | Messages with every word, in all your chats (`"in quotes"` is one phrase); typing narrows them | Opens the chat with that message at the top, loading older turns as needed; `End` returns to the latest. See [Search](../CHAT-CONTINUITY.md#search) |
 | `/skills` alone | Your skills and how each is used now | Then pick Automatic, Always or This session; sent as `/skills <id> <mode>` |
 | `Ctrl+P` / `F4` | Every command, with what it does and where it runs | Runs it |
 | `/theme` alone | `auto`, `dark`, `light`, `high-contrast` | Switches and saves |
@@ -174,7 +175,7 @@ Typing `/` opens command completion. `/help` lists available commands. Common ga
 
 Typing `@` opens mention completion: the agents the root agent can delegate to (`@agent:coding`), your skills (`@skill:Tech-Writing`, the name with spaces as `-`) and your recent sessions (`@session:1a2b3c4d`, shown with their title), listed above the matching project files (`@src/app.ts`, as before). Keep typing to filter; `Tab` or `Enter` inserts the token. A mention is text in your message: it names the agent, skill or session for the agent reading it, which decides what to do with it — the server does not run the agent, turn the skill on or attach the session by itself (use `/skills` to turn a skill on). The lists come from the same routes the web reads (`/api/roles`, `/api/skills`, `/api/sessions`), are fetched on the first `@` and kept for a minute — fetched again sooner after `/workspace`, `/login` or `/resume`. A list that cannot be loaded (no answer in 10 s counts) is reported in the transcript, at most once a minute, and left out; file completion never waits more than 1.5 s for the lists. Names, descriptions and titles are shown as plain text: escape sequences and control characters in them are removed, and an entry whose token would still hold one is not offered.
 
-The standalone chat shell also handles `/login`, `/logout` (sign out and disconnect), `/whoami`, `/project`, `/workspace`, `/resume`, `/edit`, `/retry`, `/branch`, `/theme`, `/search`, `/export` and `/scrollback` locally. These local commands are not all implemented by the editor; its palette includes the shared gateway commands, plan controls and editor shortcuts.
+The standalone chat shell also handles `/login`, `/logout` (sign out and disconnect), `/whoami`, `/project`, `/workspace`, `/resume`, `/edit`, `/retry`, `/branch`, `/theme`, `/find`, `/search`, `/export` and `/scrollback` locally. These local commands are not all implemented by the editor; its palette includes the shared gateway commands, plan controls and editor shortcuts.
 
 To resume a chat session:
 

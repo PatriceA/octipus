@@ -91,6 +91,24 @@ copied messages), running work, work plans, monitors or skill offers.
 A message from before the conversation was cleared, or one that is no longer in
 the chat, is refused with `409` and the reason.
 
+## Search
+
+A search finds what was said in your chats, not only their names. In the web
+app it is the search field of **Sessions**: matching messages are listed under
+**In conversations**, and one opens its chat at that message, which is outlined.
+In the terminal app it is `/find <words>`. The mobile app does not offer it yet.
+
+- Every word must be in the same message, or in the chat's title. Case does not
+  matter, and a part of a word is enough. `"in quotes"` is one phrase.
+- It covers your own chats of the current workspace: your messages and the
+  answers. Rooms, tool output and messages of replaced parts are not searched.
+- The newest matches come first, at most three messages for each chat.
+
+Clients call `GET /api/sessions/search` ([API](API.md#sessions)). It reads the
+stored messages without an index of its own: 50,000 messages (about 100 MB)
+took 0.4 to 0.8 seconds in a test. To open a chat at a message, the web app
+takes `/chat?session=<id>&message=<message id>`.
+
 ## CLI compaction
 
 For a session with a saved root CLI conversation, `/compact` compacts that vendor

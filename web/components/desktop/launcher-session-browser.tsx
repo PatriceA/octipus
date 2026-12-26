@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { deliveryActivity, updateActivity } from '@/components/chat/activity-state';
 import type { SessionActivity } from '@/components/chat/activity-strip';
 import { SessionList, type SessionInfo, type SessionLifecycle, type SessionListStatus } from '@/components/chat/session-list';
+import { SessionMatches } from '@/components/chat/session-matches';
 import { useGatewayMessages, useGatewayStatus } from '@/lib/gateway-context';
 import { api } from '@/lib/api';
 import { usePermissions } from '@/lib/permission-context';
@@ -18,7 +19,8 @@ export function LauncherSessionBrowser({
   retentionDays?: number;
   canWrite: boolean;
   activeSessionId: string | null;
-  onSelect: (id: string) => void;
+  /** `messageId`: open the conversation at that message. */
+  onSelect: (id: string, messageId?: string) => void;
   onCreate: () => void;
   onDeleted: (id: string) => void;
 }) {
@@ -98,6 +100,7 @@ export function LauncherSessionBrowser({
   return <>
     {error && <p role="alert" className="px-3 py-2 text-sm text-error">{error}</p>}
     <SessionList sessions={sessions} activeSessionId={activeSessionId} statuses={statuses} retentionDays={retentionDays} onSelect={onSelect}
+      matches={(query, listed) => <SessionMatches workspaceId={workspaceId} query={query} listed={listed} onOpen={onSelect} />}
       onCreate={canWrite ? onCreate : undefined}
       onRename={canWrite ? (id, title) => { void change(id, { title }); } : undefined}
       onTogglePin={canWrite ? (id, pinned) => { void change(id, { pinned }); } : undefined}

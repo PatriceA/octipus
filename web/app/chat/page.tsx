@@ -277,6 +277,7 @@ export default function ChatPage() {
   const requestedTool = search.get('tool');
   const linkPrompt = search.get('prompt');
   const linkSkill = search.get('skill');
+  const linkMessage = search.get('message');
   const companionChat = useCompanionChat();
   const [toolSelection, setToolSelection] = useState<{ sessionId: string; tool: SessionTool } | null>(null);
   const toolsButton = useRef<HTMLButtonElement>(null);
@@ -2737,6 +2738,22 @@ export default function ChatPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSessionId, destinationReady, linkPrompt, linkSkill, sessionParam, showNewSessionDialog]);
 
+  // A link to a message (a search result) opens the transcript there: like a
+  // kept reading position, it loads older pages until the message is shown.
+  const [linked, setLinked] = useState<{ sessionId: string; messageId: string; jump: number } | null>(null);
+  useEffect(() => {
+    if (linkMessage === null || !destinationReady || !activeSessionId || activeSessionId !== sessionParam || positions === NO_TRANSCRIPT_POSITIONS) return;
+    // An answer that arrived live is shown under an id of its own.
+    const messageId = sessionStates.get(activeSessionId)?.messages.find(message => message.messageId === linkMessage)?.id ?? linkMessage;
+    positions.set(activeSessionId, { top: 0, following: false, anchor: { id: messageId, offset: 48 } });
+    setLinked(previous => ({ sessionId: activeSessionId, messageId, jump: (previous?.jump ?? 0) + 1 }));
+    const next = new URLSearchParams(search);
+    next.delete('message');
+    router.replace(`/chat?${next}`);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSessionId, destinationReady, linkMessage, sessionParam, positions]);
+  const linkedHere = linked && linked.sessionId === activeSessionId ? linked : null;
+
   // Interactive answers of the open conversation (src/shared/inline-ui):
   // how a block is fetched, and what its buttons do. Stable across renders
   // (the handlers read the latest `sendMessage` through a ref).
@@ -2839,7 +2856,8 @@ export default function ChatPage() {
         {/* Message timeline */}
         <InlineUiProvider host={inlineUiHost}>
           <MessageTimeline
-            key={activeSessionId ?? 'new'}
+            key={`${activeSessionId ?? 'new'}:${linkedHere?.jump ?? 0}`}
+            linkedMessageId={linkedHere?.messageId}
             messages={messages}
             trackedAgents={trackedAgents}
             selfChanges={selfChanges}

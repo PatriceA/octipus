@@ -1050,6 +1050,8 @@ interface MessageTimelineProps {
   older?: 'more' | 'loading' | 'failed';
   onLoadOlder?: () => void;
   transcriptPositions?: Map<string, TranscriptPosition>;
+  /** The message a link opened the transcript at: marked. */
+  linkedMessageId?: string;
   historyReady?: boolean;
   separateActivity?: boolean;
   avatarMotionPaused?: boolean;
@@ -1124,6 +1126,7 @@ export default function MessageTimeline({
   onBranch,
   sessionId,
   transcriptPositions,
+  linkedMessageId,
   historyReady,
   older,
   onLoadOlder,
@@ -1352,7 +1355,7 @@ export default function MessageTimeline({
         if (separateActivity && (entry.kind === 'agent' || entry.kind === 'team' || (entry.kind === 'message' && (entry.data.role === 'narration' || entry.data.activityOnly)))) return null;
         switch (entry.kind) {
           case 'message':
-            return <div key={`msg-${entry.data.id}`} data-message-id={entry.data.id} tabIndex={-1}><MemoMessageBubble message={entry.data} retry={!isLoading && !backgroundWorkRunning && retry?.under === entry.data.id ? retry.question : undefined} sessionId={sessionId} untrusted={untrusted} onOpenFile={onOpenFile} onResend={onResend} onRetry={onRetry} onBranch={onBranch} companionName={companionName} companionAppearance={companionAppearance} ownCompanion={ownCompanion} motionPaused={motionPaused} /></div>;
+            return <div key={`msg-${entry.data.id}`} data-message-id={entry.data.id} tabIndex={-1} className={entry.data.id === linkedMessageId ? 'rounded-lg outline-2 outline-offset-2 outline-primary/60' : undefined}><MemoMessageBubble message={entry.data} retry={!isLoading && !backgroundWorkRunning && retry?.under === entry.data.id ? retry.question : undefined} sessionId={sessionId} untrusted={untrusted} onOpenFile={onOpenFile} onResend={onResend} onRetry={onRetry} onBranch={onBranch} companionName={companionName} companionAppearance={companionAppearance} ownCompanion={ownCompanion} motionPaused={motionPaused} /></div>;
           case 'agent':
             return <MemoAgentActivityInline key={`agent-${entry.data.id}`} agent={entry.data} onOpenFile={onOpenFile} />;
           case 'team':
