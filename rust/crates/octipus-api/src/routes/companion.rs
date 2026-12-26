@@ -516,15 +516,20 @@ fn start_schema(v: Option<&Value>) -> Result<Value, Vec<Issue>> {
         &[
             ("requestKey", Field::Required(uuid)),
             ("expectedRevision", Field::Required(non_negative)),
-            (
-                "projectPath",
-                Field::Optional(|v| z::string(v, &[S::Min(1), S::Max(2000)])),
-            ),
+            ("projectPath", Field::Optional(folder)),
             ("sourceSessionId", Field::Optional(uuid)),
         ],
         |_| vec![],
     )
     .result()
+}
+
+/// A `projectPath`: a folder, or null for none.
+fn folder(v: Option<&Value>) -> Parsed {
+    match v {
+        Some(Value::Null) => Parsed::ok(Value::Null),
+        _ => z::string(v, &[S::Min(1), S::Max(2000)]),
+    }
 }
 
 /// `companionSessionMessageSchema`.
@@ -2421,7 +2426,17 @@ pub(crate) async fn start_session_with(
         let s = scope(&p, true)?;
         let data = start_schema(b.as_ref()).map_err(|i| zod(&i))?;
         no_templates(&data)?;
-        let project_path = project_folder(&state, &s, &data).await?;
+        // A repeated request is answered with its session, whatever the default
+        // repository has become since.
+        let again: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM companion_actions WHERE goal_id = $1::uuid AND request_key = $2::uuid)",
+        )
+        .bind(&id)
+        .bind(st(&data, "requestKey"))
+        .fetch_one(state.db().map_err(|e| internal(&e.to_string()))?)
+        .await?;
+        // Maintenance works in the maintenance runtime's own folders.
+        let place = project_folder(&state, &s, &data, !again && maintenance.is_none()).await?;
         let mut tx = begin(&state, &s).await?;
         let repair_revision: Option<i32> = if maintenance.is_some() {
             let found: Option<(bool, String, i32)> = sqlx::query_as(
@@ -2462,7 +2477,7 @@ pub(crate) async fn start_session_with(
                 .and_then(|c| serde_json::from_str(&c).ok())
                 .unwrap_or(Value::Null);
             if st(&action, "kind") != "start_session"
-                || context.get("projectPath") != project_path.as_ref()
+                || !place.is_of(&context)
                 || context.get("companionMaintenance").is_some_and(js::truthy)
                     != maintenance.is_some()
             {
@@ -2535,7 +2550,7 @@ pub(crate) async fn start_session_with(
             labels.push(source["flowLabel"].clone());
         }
         let labels = merged(&labels).to_string();
-        let mut context = session_context(&g, project_path);
+        let mut context = session_context(&g, &place);
         if let (Some(m), Some(revision)) = (maintenance, repair_revision) {
             context["companion"]["modelName"] = json!(m.model);
             context["companionMaintenance"] = json!({ "binding": m.binding, "authorityRevision": revision });
@@ -2570,27 +2585,56 @@ pub(crate) async fn start_session_with(
     .await)
 }
 
-/// The request's `projectPath`, resolved to a folder its owner may use.
-async fn project_folder(state: &AppState, s: &Scope, data: &Value) -> R<Option<Value>> {
-    let Some(path) = data.get("projectPath").and_then(Value::as_str) else {
-        return Ok(None);
+/// Where a new session of a goal works.
+struct Place {
+    /// Its project folder, resolved.
+    path: Option<String>,
+    /// The request named none: the workspace's default repository, if any.
+    default: bool,
+}
+
+impl Place {
+    /// Whether the session with `context` was started by the same request.
+    /// The default repository may be another one now.
+    fn is_of(&self, context: &Value) -> bool {
+        let at = context.get("projectPath").and_then(Value::as_str);
+        if self.default {
+            at.is_none() || context["companion"]["defaultRepository"] == true
+        } else {
+            at == self.path.as_deref()
+        }
+    }
+}
+
+/// The request's `projectPath`, resolved to a folder its owner may use: null
+/// for none, and without one, if `by_default`, the default repository.
+async fn project_folder(state: &AppState, s: &Scope, data: &Value, by_default: bool) -> R<Place> {
+    use crate::project_folder::{Error, resolve};
+    let default = data.get("projectPath").is_none();
+    let found = match data.get("projectPath").and_then(Value::as_str) {
+        Some(path) => resolve(state, &s.user, Some(&s.ws), path).await.map(Some),
+        None if default && by_default => {
+            crate::workspace_project::default_folder(state, &s.user, &s.ws).await
+        }
+        None => Ok(None),
     };
-    let folder = crate::project_folder::resolve(state, &s.user, Some(&s.ws), path)
-        .await
-        .map_err(|why| match why {
-            crate::project_folder::Error::Refused(m) => fail("scope_unavailable", &m),
-            crate::project_folder::Error::Failed(m) => internal(&m),
-        })?;
-    Ok(Some(Value::String(folder)))
+    let path = found.map_err(|why| match why {
+        Error::Refused(m) => fail("scope_unavailable", &m),
+        Error::Failed(m) => internal(&m),
+    })?;
+    Ok(Place { path, default })
 }
 
 /// The context of a session that works for goal `g`.
-fn session_context(g: &Value, project_path: Option<Value>) -> Value {
+fn session_context(g: &Value, place: &Place) -> Value {
     let mut context =
         json!({ "companion": { "goalId": g["id"], "sourceFiles": g["attachments"] } });
-    if let Some(project_path) = project_path {
-        context["projectPath"] = project_path;
+    if let Some(path) = &place.path {
+        context["projectPath"] = json!(path);
         context["devMode"] = json!(true);
+        if place.default {
+            context["companion"]["defaultRepository"] = json!(true);
+        }
     }
     context
 }
