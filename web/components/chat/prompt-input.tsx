@@ -11,6 +11,7 @@ import {
   Square,
   X,
 } from 'lucide-react';
+import { composerAction, FOLLOW_UP_DESCRIPTION, FOLLOW_UP_LABEL, type FollowUpDefault, type FollowUpMode, LONG_PRESS_MS, modKeyLabel, MODIFIER_PREVIEW_MS, otherMode } from '@/lib/follow-up';
 import { type Ref, useCallback, useEffect, useId, useImperativeHandle, useRef, useState, useSyncExternalStore } from 'react';
 import type { RealtimeState } from '@/hooks/useVoiceRealtime';
 import { randomId } from '@/lib/random-id';
@@ -73,7 +74,19 @@ export interface PromptInputHandle {
 }
 
 interface PromptInputProps {
-  onSend: (message: string, attachments?: Attachment[], options?: { inlineUiProvenance?: string; attachmentProtectionLevel?: ProtectionLevel; onUnsent?: () => void }) => void;
+  onSend: (message: string, attachments?: Attachment[], options?: { inlineUiProvenance?: string; attachmentProtectionLevel?: ProtectionLevel; onUnsent?: () => void; followUp?: FollowUpMode }) => void;
+  /**
+   * A turn of this conversation runs (steering v2, S7): Enter sends with
+   * `followUp.mode`, Mod+Enter with the other one, Mod+Shift+Enter steers
+   * the first queued message, and Stop is offered.
+   */
+  turnRunning?: boolean;
+  followUp?: FollowUpDefault;
+  onFollowUpChange?: (scope: 'device' | 'session', mode: FollowUpMode | null) => void;
+  /** Mod+Shift+Enter: steer the first queued message. Absent: none can be. */
+  onSteerFirstQueued?: () => void;
+  /** Stop the running turn. */
+  onStop?: () => void;
   /** Files already attached from the workspace file viewer. */
   hasAttachedFiles?: boolean;
   /** The composer handle (`insertDraft`). */
@@ -180,7 +193,42 @@ export default function PromptInput({
   voiceAvailable = null,
   composerRef,
   sessionId = null,
+  turnRunning = false,
+  followUp,
+  onFollowUpChange,
+  onSteerFirstQueued,
+  onStop,
 }: PromptInputProps) {
+  const followUpMode: FollowUpMode = followUp?.mode ?? 'steer';
+  // Holding the modifier shows what Mod+Enter would do (after a short hold,
+  // so a shortcut that is only passing through does not flash the button).
+  const [modifierHeld, setModifierHeld] = useState(false);
+  const [sendMenu, setSendMenu] = useState(false);
+  const longPress = useRef<{ timer: ReturnType<typeof setTimeout> | null; fired: boolean }>({ timer: null, fired: false });
+  useEffect(() => {
+    if (!turnRunning) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const down = (event: KeyboardEvent) => {
+      if ((event.key === 'Meta' || event.key === 'Control') && !timer) timer = setTimeout(() => setModifierHeld(true), MODIFIER_PREVIEW_MS);
+    };
+    const up = (event: KeyboardEvent) => {
+      if (event.key !== 'Meta' && event.key !== 'Control') return;
+      if (timer) clearTimeout(timer);
+      timer = null;
+      setModifierHeld(false);
+    };
+    const reset = () => { if (timer) clearTimeout(timer); timer = null; setModifierHeld(false); };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', reset);
+    return () => {
+      reset();
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', reset);
+    };
+  }, [turnRunning]);
+  const shownMode: FollowUpMode = modifierHeld ? otherMode(followUpMode) : followUpMode;
   const [text, setText] = useSessionValue('text', sessionId, '');
   // The interactive answer a suggestion in the draft came from; sent with the
   // message (its chip in the transcript). Removable before sending.
@@ -191,6 +239,7 @@ export default function PromptInput({
   const [commandIndex, setCommandIndex] = useState(0);
   const [commandsDismissed, setCommandsDismissed] = useState(false);
   const commandListId = useId();
+  const sendHintId = useId();
   const showCommands = !disabled && !commandsDismissed && /^\/[^\s]*$/.test(text);
   const matchingCommands = commands.filter(command => command.name.startsWith(text.slice(1).toLowerCase()));
   const selectedCommand = matchingCommands[commandIndex] ?? matchingCommands[0];
@@ -294,7 +343,7 @@ export default function PromptInput({
     });
   }, [previewUrls, setAttachments]);
 
-  const handleSend = useCallback(() => {
+  const handleSend = useCallback((followUpChoice?: FollowUpMode) => {
     const trimmed = text.trim();
     if (!trimmed && !hasFiles) return;
     if (disabled || sendBlocked || needsSensitivity && attachmentProtectionLevel === '') return;
@@ -311,6 +360,7 @@ export default function PromptInput({
     onSend(trimmed, attachments.length > 0 ? attachments : undefined, {
       ...(inlineUiSource ? { inlineUiProvenance: inlineUiSource.inlineUiId } : {}),
       ...(needsSensitivity && attachmentProtectionLevel !== '' ? { attachmentProtectionLevel } : {}),
+      ...(followUpChoice ? { followUp: followUpChoice } : {}),
       onUnsent: () => queueMicrotask(() => {
         setText(current => trimmed && current ? `${trimmed}\n\n${current}` : trimmed || current);
         setAttachments(current => [...attachments.map(attachment => {
@@ -381,10 +431,13 @@ export default function PromptInput({
           return;
         }
       }
-      // Send on Enter (without Shift)
-      if (e.key === 'Enter' && !e.shiftKey) {
+      // Enter sends; while a turn runs Mod+Enter does the other follow-up
+      // and Mod+Shift+Enter steers the first queued message.
+      const action = composerAction(e, turnRunning, followUpMode);
+      if (action) {
         e.preventDefault();
-        handleSend();
+        if (action === 'steer-first-queued') onSteerFirstQueued?.();
+        else handleSend(action === 'send' ? undefined : action);
         return;
       }
 
@@ -419,7 +472,7 @@ export default function PromptInput({
         }
       }
     },
-    [handleSend, history, historyIndex, text, browsingHistory, showCommands, matchingCommands, selectedCommand, selectCommand, setText]
+    [handleSend, history, historyIndex, text, browsingHistory, showCommands, matchingCommands, selectedCommand, selectCommand, setText, turnRunning, followUpMode, onSteerFirstQueued]
   );
 
   // Paste handler for images
@@ -850,21 +903,67 @@ export default function PromptInput({
           </div>
         )}
 
-        {/* Send button */}
-        <button
-          type="button"
-          onClick={handleSend}
-          disabled={!canSend}
-          className={cn(
-            'rounded-lg p-2 transition-colors',
-            canSend
-              ? 'bg-primary text-on-primary hover:bg-primary-dim'
-              : 'bg-surface-container-high text-on-surface-variant'
+        {/* Stop the running turn (its unread steers come back to the composer). */}
+        {turnRunning && onStop && (
+          <button type="button" onClick={onStop} aria-label="Stop" title="Stop the running turn"
+            className="rounded-lg p-2 text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface">
+            <Square className="h-4 w-4 fill-current" aria-hidden />
+          </button>
+        )}
+
+        {/* What Enter does while a turn runs, and where to change it. */}
+        {turnRunning && onFollowUpChange && (
+          <FollowUpSetting followUp={followUp} onChange={onFollowUpChange} />
+        )}
+
+        {/* Send button. While a turn runs it says what it will do; a long
+            press on touch offers both. */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              if (longPress.current.fired) { longPress.current.fired = false; return; }
+              handleSend(turnRunning ? shownMode : undefined);
+            }}
+            onPointerDown={(event) => {
+              if (!turnRunning || event.pointerType !== 'touch') return;
+              longPress.current.fired = false;
+              longPress.current.timer = setTimeout(() => { longPress.current.fired = true; setSendMenu(true); }, LONG_PRESS_MS);
+            }}
+            onPointerUp={() => { if (longPress.current.timer) clearTimeout(longPress.current.timer); longPress.current.timer = null; }}
+            onPointerCancel={() => { if (longPress.current.timer) clearTimeout(longPress.current.timer); longPress.current.timer = null; }}
+            onContextMenu={(event) => { if (turnRunning) event.preventDefault(); }}
+            disabled={!canSend}
+            data-follow-up={turnRunning ? shownMode : undefined}
+            aria-label="Send message"
+            aria-describedby={turnRunning ? sendHintId : undefined}
+            className={cn(
+              'flex items-center gap-1 rounded-lg p-2 transition-colors',
+              canSend
+                ? 'bg-primary text-on-primary hover:bg-primary-dim'
+                : 'bg-surface-container-high text-on-surface-variant'
+            )}
+            title={turnRunning ? `${FOLLOW_UP_LABEL[shownMode]}: ${FOLLOW_UP_DESCRIPTION[shownMode].toLowerCase()} (${modKeyLabel()}+Enter: ${FOLLOW_UP_LABEL[otherMode(shownMode)].toLowerCase()})` : 'Send message'}
+          >
+            <ArrowUp className="h-4 w-4" aria-hidden />
+            {turnRunning && <span className="pr-0.5 text-xs font-medium" aria-hidden>{FOLLOW_UP_LABEL[shownMode]}</span>}
+          </button>
+          {turnRunning && <span id={sendHintId} className="sr-only">{`${FOLLOW_UP_LABEL[shownMode]}: ${FOLLOW_UP_DESCRIPTION[shownMode]}`}</span>}
+          {sendMenu && (
+            <div role="menu" aria-label="Send as" className="absolute bottom-full right-0 z-20 mb-2 w-56 rounded-xl border border-outline-variant/40 bg-surface-container-high p-1 shadow-lg">
+              {(['steer', 'queue'] as const).map((mode) => (
+                <button key={mode} type="button" role="menuitem" disabled={!canSend}
+                  onClick={() => { setSendMenu(false); handleSend(mode); }}
+                  className="flex w-full flex-col items-start rounded-lg px-3 py-2 text-left hover:bg-surface-container-highest disabled:opacity-50">
+                  <span className="text-sm text-on-surface">{FOLLOW_UP_LABEL[mode]}</span>
+                  <span className="text-xs text-on-surface-variant">{FOLLOW_UP_DESCRIPTION[mode]}</span>
+                </button>
+              ))}
+              <button type="button" role="menuitem" onClick={() => setSendMenu(false)}
+                className="w-full rounded-lg px-3 py-1.5 text-left text-xs text-on-surface-variant hover:bg-surface-container-highest">Cancel</button>
+            </div>
           )}
-          title="Send message"
-        >
-          <ArrowUp className="h-4 w-4" aria-hidden />
-        </button>
+        </div>
       </div>
 
       {(dictationError || voiceError) && (
@@ -874,6 +973,47 @@ export default function PromptInput({
             <button type="button" onClick={() => setDictationError(null)} className="shrink-0 underline" aria-label="Dismiss the dictation error">dismiss</button>
           )}
         </p>
+      )}
+    </div>
+  );
+}
+
+/** What Enter does while a turn runs: on this device, or for this conversation only. */
+function FollowUpSetting({ followUp, onChange }: { followUp?: FollowUpDefault; onChange: (scope: 'device' | 'session', mode: FollowUpMode | null) => void }) {
+  const [open, setOpen] = useState(false);
+  const mode = followUp?.mode ?? 'steer';
+  const scope = followUp?.session ? 'session' : 'device';
+  return (
+    <div className="relative">
+      <button type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((v) => !v)}
+        title="What Enter does while a turn runs"
+        className="rounded-lg px-2 py-1.5 text-xs text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface">
+        Enter: {FOLLOW_UP_LABEL[mode]}
+      </button>
+      {open && (
+        <div role="dialog" aria-label="Follow-up default" className="absolute bottom-full right-0 z-20 mb-2 w-72 rounded-xl border border-outline-variant/40 bg-surface-container-high p-3 text-sm shadow-lg"
+          onKeyDown={(event) => { if (event.key === 'Escape') setOpen(false); }}>
+          <fieldset>
+            <legend className="mb-1 text-xs font-medium text-on-surface-variant">While a turn runs, Enter</legend>
+            {(['steer', 'queue'] as const).map((value) => (
+              <label key={value} className="flex items-start gap-2 py-1">
+                <input type="radio" name="follow-up-mode" checked={mode === value}
+                  onChange={() => onChange(scope, value)} className="mt-1" />
+                <span><span className="text-on-surface">{FOLLOW_UP_LABEL[value]}</span>
+                  <span className="block text-xs text-on-surface-variant">{FOLLOW_UP_DESCRIPTION[value]}</span></span>
+              </label>
+            ))}
+          </fieldset>
+          <label className="mt-2 flex items-center gap-2 text-xs text-on-surface-variant">
+            <input type="checkbox" checked={scope === 'session'}
+              onChange={(event) => {
+                if (event.target.checked) onChange('session', mode);
+                else onChange('session', null);
+              }} />
+            Only for this conversation
+          </label>
+          <p className="mt-2 text-xs text-on-surface-variant">{modKeyLabel()}+Enter does the other one. {modKeyLabel()}+Shift+Enter steers the first queued message.</p>
+        </div>
       )}
     </div>
   );

@@ -27,6 +27,9 @@ import MessageTimeline, {
 } from '@/components/chat/message-timeline';
 import { NewSessionDialog, type NewSessionOptions } from '@/components/chat/new-session-dialog';
 import PromptInput, { type Attachment, type PromptInputHandle } from '@/components/chat/prompt-input';
+import { QueuedMessages } from '@/components/chat/queued-messages';
+import { type FollowUpDefault, type FollowUpMode, readFollowUpDefault, sendModeOf, SteerReceipts, type SteerState, writeFollowUpDefault } from '@/lib/follow-up';
+import type { QueuedChatMessage } from '../../../src/shared/gateway-protocol';
 import { type InlineUiBlockData, type InlineUiHost, InlineUiProvider, type InlineUiSendAction, refreshInlineUiBlock } from '@/components/chat/inline-ui/context';
 import { inlineUiMarkerIds } from '../../../src/shared/inline-ui/fence';
 import type { InlineUiReport } from '../../../src/shared/inline-ui/bridge';
@@ -248,6 +251,7 @@ function latestUserMessageTime(messages: ChatMessageData[]): number {
 }
 
 
+const NO_QUEUE: QueuedChatMessage[] = [];
 const NO_FILE_REFS: Array<{ path: string; version: string }> = [];
 const NO_TRANSCRIPT_POSITIONS = new Map<string, TranscriptPosition>();
 const chatInboxUsers = new WeakMap<WebGateway, number>();
@@ -386,6 +390,35 @@ export default function ChatPage() {
   const refreshDistillNudge = (sessionId: string | undefined | null) => {
     if (sessionId) setDistillNudgeRefresh((prev) => ({ ...prev, [sessionId]: (prev[sessionId] ?? 0) + 1 }));
   };
+  /**
+   * Steering v2 (S7): each session's kept messages (`chat.queue.*`), the
+   * ones the running turn could not take as a steer (id → why), and the
+   * read receipts of this tab's steers.
+   */
+  const [queues, setQueues] = useState<Record<string, QueuedChatMessage[]>>({});
+  const [cannotSteer, setCannotSteer] = useState<Record<string, Record<string, string>>>({});
+  const steerReceiptsRef = useRef(new Map<string, SteerReceipts>());
+  const receiptsOf = (sessionId: string) => {
+    let receipts = steerReceiptsRef.current.get(sessionId);
+    if (!receipts) steerReceiptsRef.current.set(sessionId, receipts = new SteerReceipts());
+    return receipts;
+  };
+  /** Turns of this tab that were kept in the queue: they join the transcript when they start. */
+  const keptTurnsRef = useRef(new Set<string>());
+  /** Kept messages this tab asked to steer now: id → turnId, for their badge. */
+  const promotedRef = useRef(new Map<string, string>());
+  /** Edits this tab saved, until answered: a late one goes back to the composer. */
+  const savedEditsRef = useRef(new Map<string, string>());
+  /** Kept messages this tab deleted: their cancellation is not an error. */
+  const deletedQueuedRef = useRef(new Set<string>());
+  /** The session this tab asked to stop: what it had not read comes back to the composer. */
+  const stoppingRef = useRef<string | null>(null);
+  const [followUp, setFollowUp] = useState<FollowUpDefault>(() => readFollowUpDefault(null));
+  useEffect(() => { setFollowUp(readFollowUpDefault(activeSessionId)); }, [activeSessionId]);
+  const changeFollowUp = useCallback((scope: 'device' | 'session', mode: FollowUpMode | null) => {
+    writeFollowUpDefault(scope, activeSessionId, mode);
+    setFollowUp(readFollowUpDefault(activeSessionId));
+  }, [activeSessionId]);
   /** Root reply text streamed so far for one session/iteration; superseded by chat_response. */
   const [streaming, setStreaming] = useState<{ sessionId: string; iteration: number; text: string } | null>(null);
   // In-chat file view (Thread 2): the path currently open in the FileViewer.
@@ -444,7 +477,13 @@ export default function ChatPage() {
     // The DOM check also covers a pane removed before its effects are cleaned up.
     return !!paneRoot.current?.isConnected && !paneRoot.current.closest('[data-desktop-pane][hidden]');
   }
-  const messages = activeState?.messages || [welcomeMessage()];
+  const activeQueue = useMemo(() => (activeSessionId ? queues[activeSessionId] : undefined) ?? NO_QUEUE, [queues, activeSessionId]);
+  // A kept message shows as its card above the composer until it starts.
+  const messages = useMemo(() => {
+    const all = activeState?.messages || [welcomeMessage()];
+    const waiting = new Set(activeQueue.map(item => item.turnId).filter(Boolean));
+    return waiting.size ? all.filter(m => !(m.role === 'user' && m.turnId && waiting.has(m.turnId))) : all;
+  }, [activeState?.messages, activeQueue]);
   const activityUpdates = useMemo(() => activeState?.messages.filter(message =>
     message.activityOnly || message.role === 'narration'
   ) ?? [], [activeState?.messages]);
@@ -459,6 +498,13 @@ export default function ChatPage() {
       return next;
     });
   }, []);
+
+  /** How this tab's messages of `turnIds` stand as steers (their badge). */
+  const setSteerState = useCallback((sessionId: string, turnIds: string[], state: SteerState | undefined) => {
+    if (!turnIds.length) return;
+    updateSessionState(sessionId, prev => ({ ...prev, messages: prev.messages.map(message =>
+      message.role === 'user' && message.steerTurn && turnIds.includes(message.steerTurn) ? { ...message, steer: state } : message) }));
+  }, [updateSessionState]);
 
   /** Says in a chat why something asked for there did not happen. */
   const noteInChat = useCallback((sessionId: string, content: string) => {
@@ -928,6 +974,10 @@ export default function ChatPage() {
 
   // The open session's missed events are replayed after a reconnect.
   useEffect(() => (activeSessionId ? gateway.watchSession(activeSessionId) : undefined), [gateway, activeSessionId]);
+  // Its kept messages (S7), read again on every (re)connect.
+  useEffect(() => {
+    if (activeSessionId && gatewayStatus === 'connected' && !remoteWorkspace) gateway.send({ type: 'chat.queue.list', sessionId: activeSessionId });
+  }, [gateway, gatewayStatus, activeSessionId, remoteWorkspace]);
 
   useGatewayMessages((message: GatewayMessage) => {
     if (message.type === 'event') {
@@ -942,8 +992,24 @@ export default function ChatPage() {
       if (message.outcome === 'steered' && message.reason) {
         const text = message.reason;
         if (message.sessionId === activeSessionId) setIsLoading(false);
-        updateSessionState(message.sessionId, prev => ({ ...prev, messages: [...prev.messages,
-          { id: `unconfirmed-${message.turnId ?? Date.now()}`, role: 'system', content: text, timestamp: new Date() }] }));
+        updateSessionState(message.sessionId, prev => ({ ...prev, messages: [...prev.messages.map(m =>
+          m.role === 'user' && message.turnId && m.turnId === message.turnId ? { ...m, steer: 'unconfirmed' as const, steerTurn: message.turnId } : m),
+        { id: `unconfirmed-${message.turnId ?? Date.now()}`, role: 'system', content: text, timestamp: new Date() }] }));
+      } else if (message.outcome === 'steered' && message.turnId && ownTurnsRef.current.has(message.turnId)) {
+        // Joined the running turn: waiting to be read until the root says so.
+        const turnId = message.turnId;
+        updateSessionState(message.sessionId, prev => ({ ...prev, messages: prev.messages.map(m =>
+          m.role === 'user' && m.turnId === turnId ? { ...m, steer: 'waiting' as const, steerTurn: turnId } : m) }));
+        setSteerState(message.sessionId, receiptsOf(message.sessionId).steered(turnId), 'read');
+      }
+      if (message.outcome === 'queued' && message.followupId) {
+        if (message.turnId) keptTurnsRef.current.add(message.turnId);
+        // Asked to steer, but the running turn takes none: Stop & send is offered.
+        const why = message.reason;
+        if (why && message.mode !== 'queue') {
+          const id = message.followupId;
+          setCannotSteer(prev => ({ ...prev, [message.sessionId]: { ...prev[message.sessionId], [id]: why } }));
+        }
       }
       clearPendingDraft(message.sessionId);
       // The server took this tab's send (steered, queued, started): a later
@@ -952,10 +1018,121 @@ export default function ChatPage() {
       const pending = pendingSendRef.current;
       if (message.sessionId === pending?.sid && message.turnId === pending.turnId) pendingSendRef.current = null;
       if (message.sessionId === pendingActionRef.current?.sid) pendingActionRef.current = null;
+    } else if (message.type === 'chat.queue.result') {
+      handleQueueResult(message);
     } else if (message.type === 'error') {
       handleSendRefused(message);
     }
   });
+
+  /** The answer to this tab's `chat.queue.*` frame (S7). */
+  const handleQueueResult = (message: Extract<GatewayMessage, { type: 'chat.queue.result' }>) => {
+    const sessionId = message.sessionId;
+    if (message.op === 'chat.queue.list' && message.items) {
+      const items = message.items;
+      for (const item of items) if (item.turnId) keptTurnsRef.current.add(item.turnId);
+      setQueues(prev => ({ ...prev, [sessionId]: items }));
+      return;
+    }
+    const id = message.id;
+    if (message.op === 'chat.queue.promote' && message.result === 'refused' && id) {
+      const why = message.reason ?? 'The running turn takes no steer.';
+      setCannotSteer(prev => ({ ...prev, [sessionId]: { ...prev[sessionId], [id]: why } }));
+      return;
+    }
+    if (message.op === 'chat.queue.promote' && message.result === 'done' && id && promotedRef.current.has(id)) {
+      // Steered now: it joins the running turn, at the end of the transcript.
+      const turnId = promotedRef.current.get(id)!;
+      promotedRef.current.delete(id);
+      keptTurnsRef.current.delete(turnId);
+      updateSessionState(sessionId, prev => {
+        const moved = prev.messages.find(m => m.role === 'user' && m.turnId === turnId);
+        if (!moved) return prev;
+        return { ...prev, messages: [...prev.messages.filter(m => m !== moved), { ...moved, steer: 'waiting', steerTurn: turnId }] };
+      });
+      setSteerState(sessionId, receiptsOf(sessionId).steered(turnId), 'read');
+      return;
+    }
+    if (id) promotedRef.current.delete(id);
+    const saved = id ? savedEditsRef.current.get(id) : undefined;
+    if (id) savedEditsRef.current.delete(id);
+    if (message.result === 'dispatched' && saved !== undefined) {
+      // The edit came too late: the message went out as it was. The edited text is not lost.
+      composerRef.current?.appendText(saved);
+      noteInChat(sessionId, 'That message had already started, so the edit was not applied. The edited text is back in the composer.');
+    } else if (message.result === 'dispatched') noteInChat(sessionId, 'That message had already started; nothing was changed.');
+  };
+
+  /** Send a `chat.queue.*` frame for the open session. */
+  const queueOp = (frame: Record<string, unknown>) => {
+    const sessionId = activeSessionId;
+    if (!sessionId) return;
+    if (!gateway.send({ ...frame, sessionId } as ClientMessage)) noteInChat(sessionId, 'Not connected. The queue was not changed.');
+  };
+  const queueActions = {
+    onHold: (id: string) => queueOp({ type: 'chat.queue.edit', id, action: 'hold' }),
+    onSave: (id: string, content: string) => {
+      savedEditsRef.current.set(id, content);
+      queueOp({ type: 'chat.queue.edit', id, action: 'save', content });
+      const turnId = queues[activeSessionId ?? '']?.find(item => item.id === id)?.turnId;
+      if (turnId && activeSessionId) updateSessionState(activeSessionId, prev => ({ ...prev, messages: prev.messages.map(m => m.turnId === turnId ? { ...m, content } : m) }));
+    },
+    onRelease: (id: string) => queueOp({ type: 'chat.queue.edit', id, action: 'release' }),
+    onDelete: (id: string) => {
+      const turnId = queues[activeSessionId ?? '']?.find(item => item.id === id)?.turnId;
+      if (turnId) deletedQueuedRef.current.add(turnId);
+      queueOp({ type: 'chat.queue.cancel', id });
+    },
+    onSteer: (id: string) => {
+      const turnId = queues[activeSessionId ?? '']?.find(item => item.id === id)?.turnId;
+      if (turnId) promotedRef.current.set(id, turnId);
+      queueOp({ type: 'chat.queue.promote', id });
+    },
+    onStopAndSend: (id: string) => queueOp({ type: 'chat.queue.promote', id, restart: true }),
+    onReorder: (ids: string[]) => {
+      // Shown in the new order at once; the server's list follows.
+      if (activeSessionId) setQueues(prev => {
+        const items = prev[activeSessionId] ?? [];
+        const ordered = ids.map(id => items.find(item => item.id === id)).filter((item): item is QueuedChatMessage => !!item);
+        return { ...prev, [activeSessionId]: [...ordered, ...items.filter(item => !ids.includes(item.id))] };
+      });
+      queueOp({ type: 'chat.queue.reorder', ids });
+    },
+  };
+  /** Mod+Shift+Enter: the first queued message that can be a steer. */
+  const steerFirstQueued = () => {
+    const first = (queues[activeSessionId ?? ''] ?? []).find(item => item.status === 'pending' && !item.hasFiles && !item.content.trimStart().startsWith('/'));
+    if (first) queueActions.onSteer(first.id);
+  };
+
+  /**
+   * Stop the running turn. The server drops this tab's queued messages with
+   * it; what the agent had not read yet comes back to the composer
+   * (`session.stopped`), so nothing typed is lost.
+   */
+  const stopTurn = () => {
+    const sessionId = activeSessionId;
+    if (!sessionId) return;
+    stoppingRef.current = sessionId;
+    if (!gateway.send({ type: 'session.stop', sessionId })) {
+      stoppingRef.current = null;
+      noteInChat(sessionId, 'Not connected. Nothing was stopped.');
+    }
+  };
+  /** After a stop: the unread steers and dropped queued messages, back in the composer. */
+  const restoreUnread = (sessionId: string) => {
+    const unread = receiptsOf(sessionId).drain();
+    const state = sessionStates.get(sessionId);
+    const steers = (state?.messages ?? []).filter(m => m.role === 'user' && m.steer === 'waiting' && m.steerTurn && unread.includes(m.steerTurn));
+    const queued = (queues[sessionId] ?? []).filter(item => item.status === 'pending');
+    const texts = [...steers.map(m => m.content), ...queued.map(item => item.content)];
+    if (steers.length) setSteerState(sessionId, steers.map(m => m.steerTurn!), undefined);
+    if (!texts.length) return;
+    for (const item of queued) if (item.turnId) deletedQueuedRef.current.add(item.turnId);
+    composerRef.current?.appendText(texts.join('\n\n'));
+    const quoted = texts.map(text => `> ${text.replace(/\n/g, '\n> ')}`).join('\n\n');
+    noteInChat(sessionId, `Stopped before the agent read ${texts.length === 1 ? 'this message' : 'these messages'}; ${texts.length === 1 ? 'it is' : 'they are'} back in the composer:\n\n${quoted}`);
+  };
 
   // A notification is delivered in-app while any conversation is open in
   // this tab. The last closing pane releases the shared inbox registration.
@@ -1300,6 +1477,9 @@ export default function ChatPage() {
     switch (event.type) {
       case 'chat.response': {
         const result = (payload.response ?? {}) as Record<string, any>;
+        // The turn ended: what it took as steers was handled by it, or is
+        // run next by the server; none waits to be read any more.
+        if (sid && (!payload.turnId || !keptTurnsRef.current.has(payload.turnId))) setSteerState(sid, receiptsOf(sid).drain(), 'read');
         // Answered without replacing anything (a spent budget): the reply says why.
         settleResend(payload.turnId, 'Your message was not sent. The reason is at the end of the chat.');
         handleChatResponse({ ...result, sessionId: eventSessionId ?? result.sessionId }, { id: event.id, timestamp: event.timestamp });
@@ -1326,6 +1506,14 @@ export default function ChatPage() {
       case 'chat.sent': {
         if (!sid || typeof payload.messageId !== 'string') break;
         const stored = payload.messageId;
+        // A kept message starts: it moves to the end, after the turn it waited for.
+        if (typeof payload.turnId === 'string' && keptTurnsRef.current.delete(payload.turnId)) {
+          const turnId = payload.turnId;
+          updateSessionState(sid, prev => {
+            const moved = prev.messages.find(m => m.role === 'user' && m.turnId === turnId);
+            return moved ? { ...prev, messages: [...prev.messages.filter(m => m !== moved), moved] } : prev;
+          });
+        }
         updateSessionState(sid, prev => ({
           ...prev,
           messages: prev.messages.some(message => message.id === stored)
@@ -1337,6 +1525,16 @@ export default function ChatPage() {
       }
 
       case 'chat.error':
+        // A kept message cancelled before it ran (deleted, or dropped by a
+        // stop): not the running turn's error, which goes on.
+        if (payload.cancelled === true && typeof payload.turnId === 'string' && keptTurnsRef.current.has(payload.turnId)) {
+          const turnId = payload.turnId;
+          keptTurnsRef.current.delete(turnId);
+          if (sid && deletedQueuedRef.current.delete(turnId)) {
+            updateSessionState(sid, prev => ({ ...prev, messages: prev.messages.filter(m => !(m.role === 'user' && m.turnId === turnId)) }));
+            break;
+          }
+        }
         settleResend(payload.turnId, String(payload.error ?? 'The turn failed.'));
         if (concernsThisTab(eventSessionId)) {
           setIsLoading(false);
@@ -1391,6 +1589,35 @@ export default function ChatPage() {
 
       case 'rootAgent.status':
         handleTurnEvent({ event: 'status_update', data: payload }, sid);
+        break;
+
+      // Steering v2 (S7): the caller's kept messages, and the root's receipts.
+      case 'chat.queue.updated':
+        if (sid && Array.isArray(payload.items)) {
+          const items = payload.items as QueuedChatMessage[];
+          for (const item of items) if (item.turnId) keptTurnsRef.current.add(item.turnId);
+          setQueues(prev => ({ ...prev, [sid]: items }));
+          setCannotSteer(prev => {
+            const known = prev[sid];
+            if (!known) return prev;
+            return { ...prev, [sid]: Object.fromEntries(Object.entries(known).filter(([id]) => items.some(item => item.id === id))) };
+          });
+        }
+        break;
+      case 'chat.steering': {
+        if (!sid) break;
+        const receipts = receiptsOf(sid);
+        const id = typeof payload.id === 'string' ? payload.id : undefined;
+        const count = typeof payload.count === 'number' ? payload.count : undefined;
+        if (payload.stage === 'submitted' && id) receipts.submitted(id, count ?? 1);
+        if (payload.stage === 'read') setSteerState(sid, receipts.read({ id, count }), 'read');
+        break;
+      }
+      case 'session.stopped':
+        if (sid && stoppingRef.current === sid) {
+          stoppingRef.current = null;
+          restoreUnread(sid);
+        }
         break;
       case 'agent.spawned':
         handleTurnEvent({ event: 'worker_spawned', data: payload }, sid);
@@ -2004,6 +2231,8 @@ export default function ChatPage() {
     attachmentProtectionLevel?: 1 | 2 | 3 | 4;
     onUnsent?: () => void;
     inlineUiAction?: { action: InlineUiSendAction; sent: () => void; notSent: (reason: string) => void; refused: (reason: string) => void };
+    /** While a turn runs: steer it or queue after it (S7). */
+    followUp?: FollowUpMode;
   }) => {
     const sid = activeSessionId;
     const origin = destinationRef.current;
@@ -2086,6 +2315,7 @@ export default function ChatPage() {
       ...(activeWorkspace ? { workspaceId: activeWorkspace.id } : {}),
       ...(fileRefs ? { fileRefs } : {}),
       ...(outputModeOverride ? { outputMode: outputModeOverride } : {}),
+      ...(sendModeOf(options?.followUp) ? { mode: sendModeOf(options?.followUp) } : {}),
       // Said aloud in a voice conversation: the server speaks the reply, and
       // the turn answers the way it would be said.
       ...(options?.spoken ? { spoken: true } : {}),
@@ -2534,9 +2764,17 @@ export default function ChatPage() {
               </button>
             </span>)}
           </div>}
+          {activeSessionId && (
+            <QueuedMessages items={activeQueue} running={isLoading} cannotSteer={cannotSteer[activeSessionId] ?? {}} {...queueActions} />
+          )}
           <PromptInput
             onSend={sendMessage}
             sessionId={activeSessionId}
+            turnRunning={isLoading && !!activeSessionId && !showNewSessionDialog}
+            followUp={followUp}
+            onFollowUpChange={changeFollowUp}
+            onSteerFirstQueued={activeQueue.some(item => item.status === 'pending' && !item.hasFiles && !item.content.trimStart().startsWith('/')) ? steerFirstQueued : undefined}
+            onStop={remoteWorkspace ? undefined : stopTurn}
             hasAttachedFiles={attachedFiles.length > 0}
             composerRef={composerRef}
             /* A running turn can still receive guidance through the composer. */

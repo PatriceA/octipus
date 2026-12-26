@@ -935,9 +935,11 @@
             "chat.delta",
             "chat.error",
             "chat.message",
+            "chat.queue.updated",
             "chat.response",
             "chat.rewound",
             "chat.sent",
+            "chat.steering",
             "document.completed",
             "document.enqueued",
             "document.failed",
@@ -1402,6 +1404,9 @@
             "maxLength": 64,
             "minLength": 1,
             "type": "string"
+          },
+          "restart": {
+            "type": "boolean"
           },
           "sessionId": {
             "format": "uuid",
@@ -4398,6 +4403,7 @@
         "chat.response",
         "chat.rewound",
         "chat.sent",
+        "chat.steering",
         "document.completed",
         "document.enqueued",
         "document.failed",

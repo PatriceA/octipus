@@ -671,7 +671,20 @@ async fn replays_the_node_recorded_steer_into_a_running_turn() {
         };
         tokio::join!(turn, steer);
         rig.wait_for("swarm.narration", 2).await;
-        let frames = rig.frames();
+        let all = rig.frames();
+        // The read receipt (steering v2, S7) is newer than Node's recording:
+        // checked here, then left out of the comparison.
+        let read: Vec<&Value> = all
+            .iter()
+            .filter(|f| f["event"]["type"] == "chat.steering")
+            .collect();
+        assert_eq!(read.len(), 1, "run {run}: one read receipt");
+        assert_eq!(read[0]["event"]["payload"]["stage"], "read");
+        assert_eq!(read[0]["event"]["payload"]["count"], 1);
+        let frames: Vec<Value> = all
+            .into_iter()
+            .filter(|f| f["event"]["type"] != "chat.steering")
+            .collect();
         let id = agent_id(&frames);
         let got = normalize(
             &frames,
@@ -2208,6 +2221,19 @@ async fn queue_operations_refuse_what_they_cannot_do() {
             ("later".to_owned(), FollowupStatus::Pending),
         ]
     );
+    // Stop & send with nothing running: it moves to the front, nothing stops.
+    let restarted = rig
+        .op(json!({"type": "chat.queue.promote", "sessionId": SESSION, "id": id, "restart": true}))
+        .await;
+    assert_eq!(restarted["result"], "done");
+    let listed = rig
+        .op(json!({"type": "chat.queue.list", "sessionId": SESSION}))
+        .await;
+    assert_eq!(listed["items"][0]["content"], "later");
+    let gone = rig
+        .op(json!({"type": "chat.queue.promote", "sessionId": SESSION, "id": "00000000-0000-4000-8000-000000000999", "restart": true}))
+        .await;
+    assert_eq!(gone["result"], "missing");
     // An unknown id is missing, and so is another user's session.
     let unknown = rig
         .op(json!({"type": "chat.queue.cancel", "sessionId": SESSION, "id": "00000000-0000-4000-8000-000000000999"}))
@@ -2221,7 +2247,7 @@ async fn queue_operations_refuse_what_they_cannot_do() {
     assert_eq!(other["code"], "SESSION_NOT_FOUND");
 
     // Cancelling answers each waiting client, and the places run nothing.
-    for row in [&command, &id] {
+    for row in [&id, &command] {
         let cancelled = rig
             .op(json!({"type": "chat.queue.cancel", "sessionId": SESSION, "id": row}))
             .await;
@@ -2234,7 +2260,7 @@ async fn queue_operations_refuse_what_they_cannot_do() {
         .collect();
     assert_eq!(
         turns,
-        [(json!("t1"), json!(true)), (json!("t2"), json!(true))]
+        [(json!("t2"), json!(true)), (json!("t1"), json!(true))]
     );
     drop(held);
     a.await.unwrap();

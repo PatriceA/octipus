@@ -1,5 +1,6 @@
 'use client';
 
+import { STEER_BADGE, type SteerState } from '@/lib/follow-up';
 import type { CompanionAppearance, CompanionIdentity } from '../../../src/shared/companion';
 import {
   Bell,
@@ -95,6 +96,10 @@ export interface ChatMessageData {
   attachments?: UserAttachment[];
   /** The turn this tab sent the message for, until its stored row is known. */
   turnId?: string;
+  /** Sent into a running turn (steering v2, S7): whether the agent has read it. */
+  steer?: SteerState;
+  /** The `turnId` its steer receipts are matched by (kept after `turnId` is cleared). */
+  steerTurn?: string;
 }
 
 /**
@@ -461,6 +466,12 @@ function MessageBubble({ message, retry, sessionId, untrusted, onOpenFile, onRes
           ) : (text || !files) && <div className={cn('chat-user-bubble bg-linear-to-r from-primary to-primary-container text-on-primary px-4 py-2.5 rounded-2xl rounded-br-md shadow-xs', message.pending && 'opacity-60')}>
             <p className="whitespace-pre-wrap text-sm">{text}</p>
           </div>}
+          {message.steer && (
+            <span data-testid="steer-badge" data-state={message.steer}
+              className={cn('px-1 text-[10px]', message.steer === 'unconfirmed' ? 'text-warning' : 'text-on-surface-variant')}>
+              {STEER_BADGE[message.steer]}
+            </span>
+          )}
           {!editing && <div className={cn('flex items-center gap-2 px-1 transition-opacity', !retryButton && 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100')}>
             <span className="text-[10px] text-on-surface-variant/60">{timeStr}</span>
             {canEdit && (

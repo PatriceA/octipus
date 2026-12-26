@@ -408,6 +408,15 @@ impl AgentHandle {
         );
     }
 
+    /// The loop read `count` steered messages before its next model call
+    /// (`thought: steering_delivered`; published as `chat.steer_read`).
+    pub fn steering_read(&self, count: usize) {
+        self.emit(
+            AgentEventKind::Thought,
+            json!({"type": "steering_delivered", "delivery": "next model call", "count": count}),
+        );
+    }
+
     /// The model asked for a tool (`action: tool_call`).
     pub fn tool_call(&self, tool_name: &str, tool_id: Option<&str>) {
         let session_id = lock(&self.state).context.session_id.clone();

@@ -138,6 +138,30 @@ pub fn agent_event_to_gateway(event: &AgentEvent, ctx: &AgentContext) -> Option<
                 payload,
             ));
         }
+        // A root's steering receipts (steering v2, S7): `submitted` names the
+        // batch a CLI took, `read` says the model has it. Children's are not
+        // the person's steers.
+        if ctx.root
+            && let Some(stage) = match sub {
+                Some("steering_submitted") => Some("submitted"),
+                Some("steering_delivered") => Some("read"),
+                _ => None,
+            }
+        {
+            let mut payload = json!({"agentId": event.agent_id, "stage": stage});
+            for key in ["id", "count"] {
+                if let Some(v) = data.get(key).filter(|v| v.is_string() || v.is_u64()) {
+                    payload[key] = v.clone();
+                }
+            }
+            return Some(NewEvent::new(
+                "chat.steering",
+                source,
+                user,
+                session,
+                payload,
+            ));
+        }
         return None;
     }
     let kind = if event.kind == AgentEventKind::Action {
@@ -777,6 +801,68 @@ mod tests {
         assert_eq!(
             (g.kind.as_str(), g.payload),
             ("rootAgent.status", json!({"message": "x"}))
+        );
+    }
+
+    fn context(root: bool) -> AgentContext {
+        let now = chrono::Utc::now();
+        AgentContext {
+            id: "a1".into(),
+            session_id: "s".into(),
+            user_id: "u".into(),
+            workspace_id: None,
+            funding: None,
+            topic: String::new(),
+            model: String::new(),
+            role: String::new(),
+            root,
+            spoken: false,
+            model_name: None,
+            run_id: None,
+            content_storage_off: false,
+            companion_briefing: false,
+            execution_environment_id: None,
+            pipeline_owned: false,
+            status: crate::agent_manager::AgentStatus::Running,
+            created_at: now,
+            updated_at: now,
+            completed_at: None,
+        }
+    }
+
+    fn thought(data: Value) -> AgentEvent {
+        AgentEvent {
+            kind: AgentEventKind::Thought,
+            agent_id: "a1".into(),
+            data,
+            timestamp: chrono::Utc::now(),
+        }
+    }
+
+    #[test]
+    fn a_roots_steering_receipts_are_published() {
+        let submitted = thought(
+            json!({"type": "steering_submitted", "id": "u-1", "count": 2, "delivery": "CLI input stream"}),
+        );
+        let g = agent_event_to_gateway(&submitted, &context(true)).expect("published");
+        assert_eq!(g.kind, "chat.steering");
+        assert_eq!(
+            g.payload,
+            json!({"agentId": "a1", "stage": "submitted", "id": "u-1", "count": 2})
+        );
+        let read = thought(
+            json!({"type": "steering_delivered", "count": 1, "delivery": "next model call"}),
+        );
+        let g = agent_event_to_gateway(&read, &context(true)).expect("published");
+        assert_eq!(
+            g.payload,
+            json!({"agentId": "a1", "stage": "read", "count": 1})
+        );
+        // A child's receipts are not the person's steers.
+        assert!(agent_event_to_gateway(&read, &context(false)).is_none());
+        assert!(
+            agent_event_to_gateway(&thought(json!({"type": "steering_wakeup"})), &context(true))
+                .is_none()
         );
     }
 

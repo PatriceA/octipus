@@ -371,10 +371,18 @@ fn schema(kind: &str) -> Option<Ty> {
             opt("content", s_len(Some(1), Some(CHAT_MESSAGE_MAX_CHARS))),
             opt("requestId", s_len(Some(1), Some(64))),
         ]),
-        "chat.queue.cancel" | "chat.queue.promote" => obj(vec![
+        "chat.queue.cancel" => obj(vec![
             t(),
             req("sessionId", uuid()),
             req("id", uuid()),
+            opt("requestId", s_len(Some(1), Some(64))),
+        ]),
+        // `restart`: Stop & send (S7), for a turn that takes no steer.
+        "chat.queue.promote" => obj(vec![
+            t(),
+            req("sessionId", uuid()),
+            req("id", uuid()),
+            opt("restart", Ty::Bool),
             opt("requestId", s_len(Some(1), Some(64))),
         ]),
         "chat.queue.reorder" => obj(vec![
