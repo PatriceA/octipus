@@ -204,6 +204,12 @@ async fn plan(pool: &PgPool, session: u32, pipeline: Option<u32>, steps: &[Value
 }
 
 async fn setup() -> (common::Pg, PgPool, Router) {
+    let (pg, pool, state) = setup_state().await;
+    (pg, pool, router(state))
+}
+
+/// [`setup`], with the state that the dispatcher ticks on.
+async fn setup_state() -> (common::Pg, PgPool, Arc<AppState>) {
     let (pg, _url, pool) = common::start_pg().await;
     exec(
         &pool,
@@ -236,10 +242,14 @@ async fn setup() -> (common::Pg, PgPool, Router) {
             .await
             .unwrap();
     }
-    let state = AppState::new(None, None)
-        .unwrap()
-        .with_native(Native::new(pool.clone(), Env::default()));
-    (pg, pool, router(Arc::new(state)))
+    let state = AppState::new(None, None).unwrap().with_native(Native::new(
+        pool.clone(),
+        Env::from([(
+            "MASTER_KEY".to_owned(),
+            "test-only-master-key-0123456789abcdef".to_owned(),
+        )]),
+    ));
+    (pg, pool, Arc::new(state))
 }
 
 async fn threads(app: &Router, workspace: &str) -> Value {
@@ -1502,6 +1512,121 @@ async fn notifications_of_every_workspace_are_marked_read() {
         assert_eq!(post(&uri).await.0, StatusCode::BAD_REQUEST);
         assert_eq!(read().await, "");
     }
+}
+
+/// The status of the only action of goal `n` with the message `message`.
+async fn action_status(pool: &PgPool, n: u32, message: &str) -> String {
+    sqlx::query_scalar(
+        "SELECT status FROM companion_actions WHERE goal_id = $1::uuid AND message = $2",
+    )
+    .bind(id(n))
+    .bind(message)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// An action whose receipt was lost holds its place for the owner to look at
+/// it, but not once its goal has ended: also in rows from before this rule.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ended_goals_lost_receipt_holds_nothing_back() {
+    let (_pg, pool, state) = setup_state().await;
+    let app = router(Arc::clone(&state));
+    linked(&pool, 1, "cancelled").await;
+    action(&pool, 1, "unknown", "", 1).await;
+    linked(&pool, 2, "completed").await;
+    action(&pool, 2, "running", "", 1).await;
+    exec(
+        &pool,
+        "UPDATE companion_actions SET lease_token = gen_random_uuid(), lease_until = now() - interval '1 minute' WHERE status = 'running'",
+    )
+    .await;
+    // An open goal's lost receipt still waits for a look.
+    linked(&pool, 3, "active").await;
+    action(&pool, 3, "unknown", "", 1).await;
+    let busy = async || {
+        let uri = format!("/api/me/workspaces/{PROJECT}/transfer");
+        let body = json!({ "recipientUserId": BOB });
+        send(&app, "POST", &uri, "alice", HOME, Some(body)).await.1["code"] == "workspace_busy"
+    };
+    assert!(busy().await, "the open goal's work is unresolved");
+    exec(&pool, "UPDATE companion_actions SET status = 'failed' WHERE goal_id = 'cccccccc-0000-4000-8000-000000000003'").await;
+    // A goal that ended while its agent really works on.
+    linked(&pool, 4, "cancelled").await;
+    action(&pool, 4, "unknown", "", 1).await;
+    exec(
+        &pool,
+        "UPDATE companion_session_links SET active = false, released_at = now() WHERE goal_id IN (SELECT id FROM companion_goals WHERE state IN ('cancelled', 'completed'))",
+    )
+    .await;
+    run(&pool, 4, "running", 1).await;
+    assert!(busy().await, "an agent works");
+
+    // Two goals wait: one in its own session, one in the cancelled goal's.
+    linked(&pool, 5, "active").await;
+    goal(&pool, 6, ALICE, PROJECT, "active").await;
+    link(&pool, 6, 1, "").await;
+    for (goal, session) in [(5, 5), (6, 1)] {
+        exec(
+            &pool,
+            &format!(
+                "INSERT INTO companion_actions (goal_id, request_key, session_id, kind, message) VALUES ('{}', gen_random_uuid(), '{}', 'message_session', 'next')",
+                id(goal),
+                id(session)
+            ),
+        )
+        .await;
+    }
+    // Two sessions at once by default: the agent's, and one of these.
+    octipus_api::companion_dispatch::tick(&state).await.unwrap();
+    assert_eq!(action_status(&pool, 1, "m").await, "cancelled");
+    assert_eq!(action_status(&pool, 2, "m").await, "cancelled");
+    assert_eq!(
+        action_status(&pool, 4, "m").await,
+        "unknown",
+        "still at work"
+    );
+    let waits: Vec<String> = sqlx::query_scalar(
+        "SELECT result FROM companion_actions WHERE message = 'next' AND status = 'queued'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        waits,
+        ["Waiting: Companion already works on as many sessions as you allow at once"]
+    );
+    exec(&pool, "UPDATE agents SET status = 'completed'").await;
+    octipus_api::companion_dispatch::tick(&state).await.unwrap();
+    assert_eq!(action_status(&pool, 4, "m").await, "cancelled");
+    // Taken up; without a model their turns fail.
+    for n in [5, 6] {
+        let mut status = String::new();
+        for _ in 0..200 {
+            octipus_api::companion_dispatch::tick(&state).await.unwrap();
+            status = action_status(&pool, n, "next").await;
+            if status == "failed" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(status, "failed", "{n}");
+    }
+    exec(
+        &pool,
+        "UPDATE companion_actions SET status = 'unknown' WHERE message = 'next'",
+    )
+    .await;
+    octipus_api::companion_dispatch::tick(&state).await.unwrap();
+    assert_eq!(
+        action_status(&pool, 5, "next").await,
+        "unknown",
+        "open: kept"
+    );
+    assert!(busy().await);
+    exec(&pool, "UPDATE companion_goals SET state = 'cancelled'").await;
+    // Before the next tick as well.
+    assert!(!busy().await);
 }
 
 // ── light threads ────────────────────────────────────────────────────────

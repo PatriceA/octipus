@@ -500,6 +500,13 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **A goal that ended no longer blocks other Companion work.** When the receipt of
+  its last instruction was lost, for example by a restart, that instruction kept
+  one of the places for sessions at once, held back later work in its session and
+  kept the workspace from being transferred, for good. Work that is stuck this way
+  recovers by itself after the update. For an open goal nothing changes: look at
+  its session first.
+
 - **Forms work over plain HTTP again.** Creating a goal (from a chat or the
   Companion page), an execution environment or a webhook secret, and MCP apps,
   failed when Octipus was opened over plain HTTP from another machine, because

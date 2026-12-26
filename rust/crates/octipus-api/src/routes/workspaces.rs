@@ -23,6 +23,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{AssertSqlSafe, PgPool, Postgres, Transaction};
 
 use crate::AppState;
+use crate::companion_dispatch::LEFTOVER;
 use crate::pipeline::{Failure, Native, Principal, Reply};
 
 /// One `workspaces` row as Drizzle returns it (schema field order,
@@ -712,17 +713,17 @@ async fn busy(tx: &mut Transaction<'_, Postgres>, ws: &str, actor: &str) -> Resu
             .execute(&mut **tx)
             .await?;
     }
-    let busy: bool = sqlx::query_scalar(
+    let busy: bool = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT EXISTS (SELECT 1 FROM companion_actions a JOIN companion_goals g ON g.id = a.goal_id
-            WHERE g.workspace_id = $1::uuid AND g.user_id = $2::uuid AND a.status IN ('running','unknown'))
+            WHERE g.workspace_id = $1::uuid AND g.user_id = $2::uuid AND a.status IN ('running','unknown') AND ({LEFTOVER}) IS NOT TRUE)
          OR EXISTS (SELECT 1 FROM companion_activations a JOIN companion_goals g ON g.id = a.goal_id
             WHERE g.workspace_id = $1::uuid AND g.user_id = $2::uuid AND a.status IN ('queued','launched','restarted','unknown'))
          OR EXISTS (SELECT 1 FROM companion_wakes w JOIN companion_settings c ON c.id = w.settings_id
             WHERE c.workspace_id = $1::uuid AND c.user_id = $2::uuid AND w.status IN ('running','unknown'))
          OR EXISTS (SELECT 1 FROM agents WHERE workspace_id = $1::uuid AND user_id = $2 AND status = 'running')
          OR EXISTS (SELECT 1 FROM pipelines WHERE workspace_id = $1::uuid AND user_id = $2::uuid
-            AND status IN ('running','awaiting_approval'))",
-    )
+            AND status IN ('running','awaiting_approval'))"
+    )))
     .bind(ws)
     .bind(actor)
     .fetch_one(&mut **tx)

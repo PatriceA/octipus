@@ -105,7 +105,7 @@ Incidents preserve the affected execution, observed evidence, classification, re
 
 The controller records a strategy before repair dispatch. Reusing a strategy or exhausting the configured limit stops automatic repair and creates one visible decision. The owner can explicitly allow one additional distinct strategy; earlier attempts and that decision remain recorded. Existing maintenance sessions can receive the new strategy without starting another agent solely to repeat approval.
 
-Interrupted receipts are inspected rather than replayed. Unknown observations reconcile against live roots and current journals. Unknown external effects require a fresh check of the exact receipt before later work proceeds. Historical failures remain historical records after recovery.
+Interrupted receipts are inspected rather than replayed. Unknown observations reconcile against live roots and current journals. Unknown external effects require a fresh check of the exact receipt before later work proceeds. Once the goal has ended and nothing runs in the session any more, such a receipt is closed and holds nothing back. Historical failures remain historical records after recovery.
 
 Full requests and acceptance criteria remain available through bounded source paging. Attached document references are validated against their source scope, retained on the goal and initial action, and forwarded to project workers. Only the named source files are added to delegated file access; their directory is not implicitly opened. Protection levels and flow labels follow the source and subsequent results.
 
