@@ -53,7 +53,8 @@ Updated 2026-12-24. The table says per item what is built and what is open.
 | C6 links and Try skill | Web part done | `/chat?new=1&prompt=&skill=` and a Try skill button (`web/lib/prompt-link.ts`). Open: the `octipus://` address of the desktop app, `role` and `workspace` in a link, `example-prompt:` in skills (needs a column in `skills`) |
 | D1 "Needs you" and lifecycle | Partial | One list for Today, the bell and the tray (`GET /api/me/needs-you`, the project home's grouping). Keep, snooze and settle in the session list; idle sessions settle after 7 days. Not built: settling on a merged PR (no link from a session to a PR) and the optional per-project settle actions |
 | D2 line comments | Built | Comments on the lines of the Changes view's diffs and of text files, added to the message box as one block (`web/components/chat/line-comments.tsx`). Not built: AI against human line attribution |
-| D3 | Not started | Plan-usage meters still zai and Moonshot only (`octipus-api/src/routes/models_cli.rs`); a side question exists (`gateway/handlers/side_question.rs`) |
+| D3 plan-usage meters | Built | Claude Code and Codex windows as their runs report them, fullest first, warning from 80 % (`octipus-api/src/routes/models_cli.rs`). Not built: a reading without a run |
+| D3 rest | Not started | Element picker, large pastes as attachments; a side question exists (`gateway/handlers/side_question.rs`) |
 | E2 managed policy | Built | `octipus-api/src/policy.rs`, `octi policy check`; [POLICY.md](../POLICY.md). Locks settings, turns off chat bots and browser tools, caps vendor CLIs' permission mode. No relay switch |
 | E1, E3, E5 | Not started | |
 | E4 report a problem | Done | Account menu → draft issue, redacted and editable, submitted by the person on GitHub (`web/components/report-problem.tsx`, `web/lib/problem-report.ts`) |

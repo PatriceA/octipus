@@ -53,6 +53,9 @@ pub enum CliSignal {
     /// `onAllowance({ usedPercent, resetsAt? })`: the vendor's subscription
     /// allowance (Muse Code, Claude Code); `resetsAt` as `JSON.stringify` prints a `Date`.
     Allowance(Value),
+    /// Plan-usage windows the vendor reported (Claude Code, Codex):
+    /// `[{ window, label, usedPercent?, resetsAt? }]`. Rust only.
+    PlanUsage(Vec<Value>),
 }
 
 impl CliSignal {
@@ -84,6 +87,7 @@ impl CliSignal {
             Self::SessionInit => cb("onSessionInit", None),
             Self::VendorReply => cb("onVendorReply", None),
             Self::Allowance(v) => cb("onAllowance", Some(v.clone())),
+            Self::PlanUsage(v) => cb("onPlanUsage", Some(Value::Array(v.clone()))),
         }
     }
 }
@@ -1034,8 +1038,14 @@ impl CliOutputParser {
             }
             Some("result") => self.parse_claude_result(event, vendor),
             Some("rate_limit_event") => {
-                if let Some(a) = event.get("rate_limit_info").and_then(claude_allowance) {
-                    self.signal(CliSignal::Allowance(a));
+                if let Some(info) = event.get("rate_limit_info") {
+                    if let Some(a) = claude_allowance(info) {
+                        self.signal(CliSignal::Allowance(a));
+                    }
+                    let windows = claude_windows(info);
+                    if !windows.is_empty() {
+                        self.signal(CliSignal::PlanUsage(windows));
+                    }
                 }
                 None
             }
@@ -1441,6 +1451,16 @@ impl CliOutputParser {
                 self.signal(CliSignal::Turn);
                 None
             }
+            // Only over the app-server (`CodexApp`); `codex exec` has none.
+            "rate_limits.updated" => {
+                let windows = event
+                    .get("rate_limits")
+                    .map_or_else(Vec::new, codex_windows);
+                if !windows.is_empty() {
+                    self.signal(CliSignal::PlanUsage(windows));
+                }
+                None
+            }
             "item.started" => {
                 if let Some(item) = item {
                     self.emit_codex_item_start(item);
@@ -1843,6 +1863,88 @@ fn claude_allowance(info: &Value) -> Option<Value> {
     ]))
 }
 
+/// The plan windows of a Claude Code `rate_limit_event`. The top-level
+/// fields are about the window that limits now; `unifiedWindows` (marked
+/// internal by Claude Code) holds every window, and wins for the same one.
+/// `utilization` is a fraction. A window without a number is left out, so
+/// that it does not replace an earlier one.
+fn claude_windows(info: &Value) -> Vec<Value> {
+    let current = claude_window(
+        str_of(info, "rateLimitType").unwrap_or("plan"),
+        info,
+        // A rejection is a full window, unless extra usage carries it on.
+        claude_allowance(info).map(|_| 1.0),
+    );
+    let every = info
+        .get("unifiedWindows")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, window)| claude_window(key, window, None));
+    current.into_iter().chain(every).collect()
+}
+
+fn claude_window(key: &str, window: &Value, full: Option<f64>) -> Option<Value> {
+    let label = match key {
+        "five_hour" => "5-hour limit",
+        "seven_day" => "Weekly limit",
+        "seven_day_opus" => "Weekly Opus limit",
+        "seven_day_sonnet" => "Weekly Sonnet limit",
+        "seven_day_overage_included" => "Weekly model limit",
+        "overage" => "Extra usage",
+        _ => "Plan limit",
+    };
+    let used = window.get("utilization").and_then(Value::as_f64).or(full)?;
+    Some(obj([
+        ("window", Some(json!(key))),
+        ("label", Some(json!(label))),
+        ("usedPercent", Some(number(used * 100.0))),
+        (
+            "resetsAt",
+            // Unix seconds.
+            window
+                .get("resetsAt")
+                .and_then(Value::as_f64)
+                .map(|s| js_date(s * 1000.0)),
+        ),
+    ]))
+}
+
+/// The windows of Codex's `account/rateLimits/updated`. An update is sparse:
+/// a window it does not carry is unchanged.
+fn codex_windows(limits: &Value) -> Vec<Value> {
+    let id = str_of(limits, "limitId").unwrap_or("codex");
+    // Another model's limit is named, so it does not pass for the plan's.
+    let of = str_of(limits, "limitName")
+        .filter(|_| id != "codex")
+        .map_or_else(String::new, |name| format!(" ({name})"));
+    ["primary", "secondary"]
+        .iter()
+        .filter_map(|slot| {
+            let window = limits.get(*slot)?;
+            let used = window.get("usedPercent").and_then(Value::as_f64)?;
+            let label = match window.get("windowDurationMins").and_then(Value::as_i64) {
+                Some(10_080) => "Weekly limit".to_owned(),
+                Some(m) if m > 0 && m % 1440 == 0 => format!("{}-day limit", m / 1440),
+                Some(m) if m > 0 && m % 60 == 0 => format!("{}-hour limit", m / 60),
+                _ => format!("{}{} limit", slot[..1].to_uppercase(), &slot[1..]),
+            };
+            Some(obj([
+                ("window", Some(json!(format!("{id}/{slot}")))),
+                ("label", Some(json!(format!("{label}{of}")))),
+                ("usedPercent", Some(number(used))),
+                (
+                    "resetsAt",
+                    window
+                        .get("resetsAt")
+                        .and_then(Value::as_f64)
+                        .map(|s| js_date(s * 1000.0)),
+                ),
+            ]))
+        })
+        .collect()
+}
+
 /// `museAllowance`: the fuller of the `window`/`weekly` periods (`snake_case`
 /// from `muse exec`, camelCase from MSP) as `{ usedPercent, resetsAt? }`.
 #[must_use]
@@ -1883,6 +1985,72 @@ pub fn muse_allowance(allowance: &Value) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_claude_rate_limit_event_gives_every_window_it_knows() {
+        let windows = claude_windows(&json!({
+            "status": "allowed_warning", "rateLimitType": "five_hour",
+            "utilization": 0.8, "resetsAt": 1_800_000_000,
+            "unifiedWindows": {
+                "five_hour": { "utilization": 0.82, "resetsAt": 1_800_000_000 },
+                "seven_day": { "utilization": 0.41 },
+                "seven_day_overage_included": { "status": "allowed" },
+            },
+        }));
+        let got: Vec<(&str, f64)> = windows
+            .iter()
+            .map(|w| {
+                (
+                    w["window"].as_str().unwrap(),
+                    w["usedPercent"].as_f64().unwrap(),
+                )
+            })
+            .collect();
+        // In this order the map's number is the one kept.
+        assert_eq!(
+            got,
+            [
+                ("five_hour", 80.0),
+                ("five_hour", 82.0),
+                ("seven_day", 41.0)
+            ]
+        );
+        assert_eq!(windows[1]["resetsAt"], "2027-01-15T08:00:00.000Z");
+    }
+
+    #[test]
+    fn a_claude_event_without_a_number_reports_no_window() {
+        assert!(
+            claude_windows(&json!({ "status": "allowed", "rateLimitType": "five_hour" }))
+                .is_empty()
+        );
+        // Refused is full, unless paid extra usage carries the requests on.
+        let spent = json!({ "status": "rejected", "rateLimitType": "seven_day" });
+        assert_eq!(claude_windows(&spent)[0]["usedPercent"], 100);
+        let paid = json!({ "status": "rejected", "overageStatus": "allowed" });
+        assert!(claude_windows(&paid).is_empty());
+    }
+
+    #[test]
+    fn codex_windows_are_named_by_length_and_model() {
+        let windows = codex_windows(&json!({
+            "limitId": "codex",
+            "primary": { "usedPercent": 12, "windowDurationMins": 300, "resetsAt": 1_800_000_000 },
+            "secondary": { "usedPercent": 90, "windowDurationMins": 10_080 },
+        }));
+        assert_eq!(windows[0]["window"], "codex/primary");
+        assert_eq!(windows[0]["label"], "5-hour limit");
+        assert_eq!(windows[1]["label"], "Weekly limit");
+        assert_eq!(windows[1]["usedPercent"], 90);
+        let other = codex_windows(&json!({
+            "limitId": "codex_mini", "limitName": "Mini",
+            "primary": { "usedPercent": 3 }, "secondary": null,
+        }));
+        assert_eq!(other[0]["window"], "codex_mini/primary");
+        assert_eq!(other[0]["label"], "Primary limit (Mini)");
+        // The update is sparse: nothing to say is no report.
+        assert!(codex_windows(&json!({ "primary": null, "secondary": null })).is_empty());
+    }
 
     #[test]
     fn claude_reports_a_spent_subscription() {

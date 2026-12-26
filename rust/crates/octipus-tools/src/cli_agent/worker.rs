@@ -855,6 +855,10 @@ pub trait WorkerHost: Send + Sync {
         key: &str,
         resets_at: Option<String>,
     ) -> BoxFuture<'_, Result<(), String>>;
+    /// The plan-usage windows a run's CLI reported, for the status panel.
+    fn record_plan_usage(&self, _key: &str, _windows: Vec<Value>) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
     /// `checkSpend`: `Err(Some(message))` refuses the run; `Err(None)` is an
     /// unavailable check, which does not block.
     fn check_spend(&self) -> BoxFuture<'_, Result<(), Option<String>>> {
@@ -1457,6 +1461,8 @@ struct Invocation {
     cli_run: Map<String, Value>,
     /// The vendor's last reported subscription allowance (Muse Code).
     allowance: Option<Value>,
+    /// The latest report of each plan-usage window, by its `window` key.
+    plan_usage: Map<String, Value>,
 }
 
 #[derive(Clone)]
@@ -1736,6 +1742,13 @@ impl Invocation {
                 self.record_session(&id, ack.as_ref());
             }
             CliSignal::Allowance(a) => self.allowance = Some(a),
+            CliSignal::PlanUsage(windows) => {
+                for window in windows {
+                    if let Some(key) = window["window"].as_str() {
+                        self.plan_usage.insert(key.to_owned(), window);
+                    }
+                }
+            }
             CliSignal::VendorReply => {
                 if self.vendor_replied {
                     return;
@@ -3142,6 +3155,7 @@ impl CliWorker {
             commentary: Effects::new(),
             cli_run,
             allowance: None,
+            plan_usage: Map::new(),
         };
         if adapter == "Codex CLI" {
             let defaults = self.host.codex_runtime_info(&env, &cwd).await;
@@ -3244,6 +3258,7 @@ impl CliWorker {
             captured_vendor_id,
             vendor_session_started,
             allowance,
+            plan_usage,
             ..
         } = inv;
         let mut usage = usage;
@@ -3328,6 +3343,11 @@ impl CliWorker {
         self.host
             .record_usage(record, code != Some(0) || aborted || run_error.is_some())
             .await;
+        // Only the install's login has a status panel to show it on.
+        if owner.is_none() && !plan_usage.is_empty() {
+            let windows = plan_usage.into_iter().map(|(_, w)| w).collect();
+            self.host.record_plan_usage(&quota_key, windows).await;
+        }
         // The vendor said its subscription allowance is spent (muse): the next
         // run would fail, so the quota is marked now, until the reported reset.
         let allowance_spent = allowance
