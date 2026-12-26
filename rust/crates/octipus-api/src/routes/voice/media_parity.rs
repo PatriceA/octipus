@@ -385,9 +385,9 @@ async fn rust_assistant(input: &Value) -> Value {
         while let Some(p) = rx.recv().await {
             match p {
                 ReplyPiece::Delta(d) => parts.push_str(&d),
-                ReplyPiece::Question { id, line } => {
-                    parts.push_str(&line);
-                    a.playing(&id, Instant::now());
+                ReplyPiece::Question { id, what, how } => {
+                    parts.extend([what.as_str(), " ", how]);
+                    a.told(&id, Instant::now());
                     a.finished(&id);
                 }
                 ReplyPiece::Done { .. } => break,
@@ -481,7 +481,7 @@ async fn phone_assistant_matches_node() {
 ///
 /// Eight cases have an answer of Rust's own (`rust`): Node took what the
 /// caller said as the answer to a question that was raised but never read out
-/// to them. Here only a question that has begun to play can be answered; until
+/// to them. Here only a question that was read out can be answered; until
 /// then a yes or no sends nothing, and the question is asked.
 #[tokio::test]
 async fn phone_assistant_lifecycle_boundaries_match_node() {
@@ -637,7 +637,9 @@ async fn phone_assistant_lifecycle_boundaries_match_node() {
                 while let Some(piece) = rx.recv().await {
                     match piece {
                         ReplyPiece::Delta(part) => text.push_str(&part),
-                        ReplyPiece::Question { line, .. } => text.push_str(&line),
+                        ReplyPiece::Question { what, how, .. } => {
+                            text.extend([what.as_str(), " ", how]);
+                        }
                         ReplyPiece::Done { end_call } => {
                             assert!(!end_call);
                             break;
@@ -689,9 +691,9 @@ async fn heard(
     while let Some(piece) = rx.recv().await {
         match piece {
             ReplyPiece::Delta(part) => text.push_str(&part),
-            ReplyPiece::Question { id, line } => {
-                text.push_str(&line);
-                a.playing(&id, Instant::now());
+            ReplyPiece::Question { id, what, how } => {
+                text.extend([what.as_str(), " ", how]);
+                a.told(&id, Instant::now());
                 a.finished(&id);
             }
             ReplyPiece::Done { .. } => break,
@@ -815,16 +817,16 @@ impl Line {
     }
 }
 
-/// An utterance that began before the question played is not its answer, nor
-/// is one that was meant for another question.
+/// An utterance that began before the caller was told what is asked is not its
+/// answer, nor is one that was meant for another question.
 #[tokio::test(start_paused = true)]
-async fn only_what_is_said_after_a_question_played_answers_it() {
+async fn only_what_is_said_after_a_question_was_told_answers_it() {
     let line = Line::new(json!({}));
     let before = Instant::now();
     line.asks("p1");
     assert_eq!(line.a.answers(before), None);
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    line.a.playing("p1", Instant::now());
+    line.a.told("p1", Instant::now());
     assert_eq!(line.a.answers(before), None);
     line.a.heard("yes", line.a.answers(before));
     assert!(heard(&line.a, line.a.reply()).await.contains("p1"));
@@ -843,19 +845,19 @@ async fn only_what_is_said_after_a_question_played_answers_it() {
 
 /// A line that was cut off is read out again; only that reading counts then.
 #[tokio::test(start_paused = true)]
-async fn a_line_cut_off_before_it_plays_was_not_asked() {
+async fn a_question_cut_off_before_it_is_out_was_not_asked() {
     let line = Line::new(json!({}));
     line.asks("p1");
     let soon = Instant::now() + std::time::Duration::from_millis(80);
-    line.a.playing("p1", soon);
+    line.a.told("p1", soon);
     line.a.cut_off();
     assert_eq!(line.a.answers(soon), None);
-    line.a.playing("p1", Instant::now());
+    line.a.told("p1", Instant::now());
     assert_eq!(line.a.answers(soon).as_deref(), Some("p1"));
     line.a.cut_off();
     assert_eq!(line.a.answers(soon), None);
     // Played to its end, it stays asked.
-    line.a.playing("p1", Instant::now());
+    line.a.told("p1", Instant::now());
     line.a.finished("p1");
     line.a.cut_off();
     assert_eq!(line.a.answers(soon).as_deref(), Some("p1"));
@@ -863,11 +865,11 @@ async fn a_line_cut_off_before_it_plays_was_not_asked() {
 
 /// A question that is asked again waits for its new reading.
 #[tokio::test]
-async fn a_question_asked_again_is_not_answered_before_it_plays() {
+async fn a_question_asked_again_is_not_answered_before_it_is_out() {
     let line = Line::new(json!({}));
     // Its first reading broke off halfway: the rest could not be spoken.
     line.asks("p1");
-    line.a.playing("p1", Instant::now());
+    line.a.told("p1", Instant::now());
     let mut again = line.a.reply();
     while !matches!(again.recv().await, Some(ReplyPiece::Question { .. })) {}
     assert_eq!(line.a.answers(Instant::now()), None);
@@ -879,7 +881,7 @@ async fn a_question_asked_again_is_not_answered_before_it_plays() {
 
 /// "yes", begun before the finished line of `id`, up to its next reading.
 async fn said_early(line: &Line, id: &str) {
-    line.a.playing(id, Instant::now());
+    line.a.told(id, Instant::now());
     line.a.finished(id);
     line.a.heard("yes", None);
     let mut rx = line.a.reply();
@@ -891,7 +893,7 @@ async fn said_early(line: &Line, id: &str) {
 async fn an_answer_in_two_parts_is_one_answer() {
     let line = Line::new(json!({}));
     line.asks("p1");
-    line.a.playing("p1", Instant::now());
+    line.a.told("p1", Instant::now());
     line.a.heard("yes", line.a.answers(Instant::now()));
     line.a.cut_off();
     line.a.heard("please", line.a.answers(Instant::now()));
@@ -977,6 +979,21 @@ async fn what_a_voice_cannot_answer_is_refused_and_told() {
         json!([["approval", "a1", false, ""], ["permission", "p1", false]])
     );
     assert!(!line.a.owes());
+}
+
+/// A question of which nothing can be read out is not put as a bare "yes or no".
+#[tokio::test]
+async fn a_question_that_is_only_code_is_refused_and_told() {
+    let line = Line::new(json!({}));
+    line.event(
+        "agent.approval_required",
+        json!({ "requestId": "a1", "question": "```sh\nrm -r build\n```" }),
+    );
+    let told = heard(&line.a, line.a.reply()).await;
+    assert!(told.contains("can't take on the phone"), "{told}");
+    assert!(!told.contains("yes"), "{told}");
+    logged(&line.deps, 1).await;
+    assert_eq!(line.log(), json!([["approval", "a1", false, ""]]));
 }
 
 /// The caller hangs up while their answer is being saved: what they said

@@ -15,6 +15,8 @@ struct Fake {
     spoken: Mutex<Vec<String>>,
     /// Sentences with this in them cannot be spoken.
     broken: Mutex<Option<&'static str>>,
+    /// Sentences with this in them are spoken without a sound.
+    silent: Mutex<Option<&'static str>>,
 }
 
 impl Voice for Arc<Fake> {
@@ -41,6 +43,14 @@ impl Voice for Arc<Fake> {
             .is_some_and(|b| text.contains(b))
         {
             return Box::pin(async { Err("no voice".to_owned()) });
+        }
+        if self
+            .silent
+            .lock()
+            .unwrap()
+            .is_some_and(|b| text.contains(b))
+        {
+            return Box::pin(async { Ok((8000, Vec::new())) });
         }
         self.spoken.lock().unwrap().push(text);
         Box::pin(async { Ok((8000, vec![1; 16_000])) })
@@ -256,13 +266,94 @@ async fn a_yes_before_the_second_reading_does_not_answer_the_question() {
     phone.yes_answers("p1").await;
 }
 
-/// A yes in the middle of the question's line is its answer.
+/// The agent's own question runs straight into that of p1. The yes to the
+/// first comes when the caller has heard "I need" of the second: it does not
+/// allow p1, which is asked again.
 #[tokio::test(start_paused = true)]
-async fn a_yes_into_the_line_answers_the_question() {
+async fn a_yes_into_what_is_asked_does_not_answer_the_question() {
+    let phone = Phone::tidying("Shall I also mail Tom?").await;
+    phone.event("permission.request", "p1");
+    phone.line(false, 1200).await;
+    assert_eq!(phone.asked("p1"), 1);
+    phone.say("yes").await;
+    assert_eq!(phone.log(), json!([]));
+    assert_eq!(phone.asked("p1"), 2);
+    phone.yes_answers("p1").await;
+}
+
+/// How to answer need not have been read out.
+#[tokio::test(start_paused = true)]
+async fn a_yes_into_how_to_answer_answers_the_question() {
     let phone = Phone::tidying("").await;
     phone.event("permission.request", "p1");
-    phone.line(false, 1000).await;
+    phone.line(false, 1500).await;
     phone.say("yes").await;
     assert_eq!(phone.asked("p1"), 1);
     assert_eq!(phone.log(), json!([["permission", "p1", true]]));
+}
+
+/// All of a long question counts, not its first sentence.
+#[tokio::test(start_paused = true)]
+async fn a_yes_into_a_long_question_does_not_answer_it() {
+    let phone = Phone::tidying("").await;
+    phone.a.on_event(&TurnEvent {
+        kind: "agent.approval_required".into(),
+        session_id: Some("s1".into()),
+        user_id: Some("u1".into()),
+        payload: json!({ "requestId": "a1", "question":
+            "The trip to Rome costs 500 francs. The hotel by the river is extra. Shall I book both of them now?" }),
+    });
+    // Into the third sentence.
+    phone.line(false, 2300).await;
+    let spoken = phone.voice.spoken.lock().unwrap().clone();
+    assert_eq!(spoken.len(), 4, "{spoken:?}");
+    phone.say("yes").await;
+    assert_eq!(phone.log(), json!([]));
+    phone.line(false, 6000).await;
+    phone.say("yes").await;
+    assert_eq!(phone.log(), json!([["approval", "a1", true, "yes"]]));
+}
+
+/// The caller knows what is asked when only how to answer cannot be spoken.
+#[tokio::test(start_paused = true)]
+async fn a_question_whose_instruction_cannot_be_spoken_can_be_answered() {
+    let phone = Phone::tidying("").await;
+    *phone.voice.broken.lock().unwrap() = Some("Say yes");
+    phone.event("permission.request", "p1");
+    phone.yes_answers("p1").await;
+    assert_eq!(phone.asked("p1"), 1);
+}
+
+/// An engine that returns no sound has asked nothing.
+#[tokio::test(start_paused = true)]
+async fn a_question_without_a_sound_is_not_answered() {
+    let phone = Phone::tidying("").await;
+    *phone.voice.silent.lock().unwrap() = Some("permission");
+    phone.event("permission.request", "p1");
+    phone.line(false, 3000).await;
+    *phone.voice.silent.lock().unwrap() = None;
+    phone.say("yes").await;
+    assert_eq!(phone.log(), json!([]));
+    phone.yes_answers("p1").await;
+}
+
+/// Who answers too early again and again is not asked for ever: the request
+/// is refused, and they are told.
+#[tokio::test(start_paused = true)]
+async fn early_answers_end_in_a_refusal() {
+    let phone = Phone::tidying("").await;
+    phone.event("permission.request", "p1");
+    phone.line(false, 200).await;
+    for reading in 1..=3 {
+        assert_eq!(phone.log(), json!([]));
+        assert_eq!(phone.asked("p1"), reading);
+        phone.say("yes").await;
+    }
+    assert_eq!(phone.log(), json!([["permission", "p1", false]]));
+    phone.line(false, 9000).await;
+    assert_eq!(phone.asked("p1"), 3);
+    let spoken = phone.voice.spoken.lock().unwrap().join(" ");
+    let told = spoken.matches("before I had finished asking").count();
+    assert_eq!(told, 1, "{spoken}");
+    assert_eq!(phone.log(), json!([["permission", "p1", false]]));
 }

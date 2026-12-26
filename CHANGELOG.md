@@ -537,9 +537,10 @@ labels reflect blast radius, not contract guarantees.
 - **Several permission questions at once are kept apart.** On a phone call the
   second question replaced the first, which then waited for ever; they are now
   asked one after the other, and what is still open when the call ends, or comes
-  later, is refused. What you say answers a question only once it was read out to
-  you: one that you talked over, or that came up while you spoke, is asked
-  afterwards. A request for a secret cannot be answered by voice; it is refused,
+  later, is refused. What you say answers a question only when you had heard all
+  of what it asks before you began to speak: one that you talked over, or that
+  came up while you spoke, is asked again, and refused after three answers that
+  came too early. A request for a secret cannot be answered by voice; it is refused,
   and you are told. In a vendor CLI run, each question stops only its own call's
   time limit. Clients always hear of a question before its answer, and also when
   its record is deleted while it waits. A question whose agent is stopped at that

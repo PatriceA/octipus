@@ -25,7 +25,7 @@ use super::assistant::{AssistantDeps, PhoneAssistant, TurnEvent};
 use super::engines::{SpeechReq, pcm16k_mono_to_wav};
 use super::media::{
     EndpointEvent, Endpointer, FRAME_MS, InboundDecoder, OutboundEncoder, SentenceChunker, Wire,
-    WireEvent,
+    WireEvent, sentences_of,
 };
 use super::reply::{ReplyPiece, stream_phone_reply};
 use super::speech::{Dir, Speech};
@@ -57,8 +57,16 @@ struct Queued {
     seq: u64,
     text: String,
     synth: Option<Synth>,
-    /// The open question whose line this is.
-    question: Option<String>,
+    /// The open question this belongs to.
+    question: Option<Asks>,
+}
+
+/// A sentence of an open question's line.
+#[derive(Clone)]
+struct Asks {
+    id: String,
+    /// With it the caller has been told what is asked.
+    told: bool,
 }
 
 /// `ReplyTurn`, field for field.
@@ -405,14 +413,22 @@ impl MediaCall {
                     let s = t.chunker.push(&d);
                     self.enqueue(&mut g, id, s, None);
                 }
-                ReplyPiece::Question { id: question, line } => {
-                    // Sentences of its own: when they play is known.
+                ReplyPiece::Question {
+                    id: question,
+                    what,
+                    how,
+                } => {
+                    // Sentences of their own: when the caller has been told
+                    // what is asked is known.
                     let s = t.chunker.flush();
                     self.enqueue(&mut g, id, s, None);
-                    let mut own = SentenceChunker::default();
-                    let mut s = own.push(&line);
-                    s.extend(own.flush());
-                    self.enqueue(&mut g, id, s, Some(&question));
+                    for (part, told) in [(what.as_str(), true), (how, false)] {
+                        let asks = Asks {
+                            id: question.clone(),
+                            told,
+                        };
+                        self.enqueue(&mut g, id, sentences_of(part), Some(&asks));
+                    }
                 }
                 ReplyPiece::Done { end_call } => {
                     t.end_call = end_call;
@@ -447,8 +463,10 @@ impl MediaCall {
         }
     }
 
-    fn enqueue(&self, g: &mut Inner, id: u64, sentences: Vec<String>, question: Option<&str>) {
-        for text in sentences.into_iter().filter(|s| !s.is_empty()) {
+    fn enqueue(&self, g: &mut Inner, id: u64, sentences: Vec<String>, question: Option<&Asks>) {
+        let mut sentences = sentences.into_iter().filter(|s| !s.is_empty()).peekable();
+        while let Some(text) = sentences.next() {
+            let last = sentences.peek().is_none();
             g.item_seq += 1;
             let seq = g.item_seq;
             if let Some(t) = g.turn(id) {
@@ -456,7 +474,10 @@ impl MediaCall {
                     seq,
                     text,
                     synth: None,
-                    question: question.map(str::to_owned),
+                    question: question.map(|q| Asks {
+                        id: q.id.clone(),
+                        told: q.told && last,
+                    }),
                 });
             }
         }
@@ -518,6 +539,13 @@ impl MediaCall {
                 Some(h) => h.await.unwrap_or_else(|e| Err(e.to_string())),
                 None => Err("synthesis was not started".into()),
             };
+            // A question's sentence without a sound was not asked.
+            let spoken = match spoken {
+                Ok((_, pcm)) if pcm.is_empty() && question.is_some() => {
+                    Err("the engine returned no sound".into())
+                }
+                other => other,
+            };
             let (rate, pcm) = match spoken {
                 Ok(v) => v,
                 Err(err) => {
@@ -541,13 +569,19 @@ impl MediaCall {
                 };
                 t.spoken.push(text);
             }
-            self.forward(id, rate, &pcm, question.as_deref()).await;
+            self.forward(id, rate, &pcm).await;
             let mut g = self.lock();
+            let over = g.play_cursor.unwrap_or_else(Instant::now);
             if let Some(t) = g.turn(id)
                 && t.queue.front().is_some_and(|q| q.seq == seq)
             {
                 t.queue.pop_front();
-                t.asked = question;
+                if let (Some(a), Some(q)) = (&self.assistant, &question)
+                    && q.told
+                {
+                    a.told(&q.id, over);
+                }
+                t.asked = question.map(|q| q.id);
             }
         }
         let done = {
@@ -564,21 +598,21 @@ impl MediaCall {
     }
 
     /// One sentence's PCM → frames, paced.
-    async fn forward(&self, id: u64, rate: u32, pcm: &[u8], question: Option<&str>) {
+    async fn forward(&self, id: u64, rate: u32, pcm: &[u8]) {
         let frames = {
             let mut g = self.lock();
             let Some(t) = g.turn(id) else { return };
             t.encoder.push(pcm, rate)
         };
         for frame in frames {
-            if !self.emit(id, frame, question).await {
+            if !self.emit(id, frame).await {
                 return;
             }
         }
     }
 
     /// Send one frame and keep at most `LEAD` ahead of real time.
-    async fn emit(&self, id: u64, frame: Vec<u8>, question: Option<&str>) -> bool {
+    async fn emit(&self, id: u64, frame: Vec<u8>) -> bool {
         let ahead = {
             let mut g = self.lock();
             if g.closed || g.turn(id).is_none() {
@@ -595,9 +629,6 @@ impl MediaCall {
             let now = Instant::now();
             let cursor = g.play_cursor.filter(|c| *c >= now).unwrap_or(now);
             let _ = self.out.send(Out::Audio(frame));
-            if let (Some(a), Some(q)) = (&self.assistant, question) {
-                a.playing(q, cursor);
-            }
             let cursor = cursor + Duration::from_millis(FRAME_MS);
             g.play_cursor = Some(cursor);
             cursor.saturating_duration_since(now + LEAD)
@@ -620,7 +651,7 @@ impl MediaCall {
             t.encoder.flush()
         };
         if let Some(tail) = tail {
-            self.emit(id, tail, None).await;
+            self.emit(id, tail).await;
         }
         let mut g = self.lock();
         if g.closed || g.turn(id).is_none() {

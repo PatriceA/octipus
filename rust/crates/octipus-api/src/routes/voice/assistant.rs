@@ -6,11 +6,13 @@
 //! permission or approval question is spoken and the caller's next
 //! utterance answers it: a plain yes allows, anything else refuses.
 //!
-//! What the caller says answers a question only when that question had
-//! started playing before they began to speak, and is still the open one
-//! ([`PhoneAssistant::answers`]). Several questions are asked one after the
-//! other; one that was not read out to its end is asked again. One that yes
-//! or no cannot answer (a secret, a form) is refused, and the caller is told.
+//! What the caller says answers a question only when all that says what is
+//! asked had been played before they began to speak, and the question is still
+//! the open one ([`PhoneAssistant::answers`]); how to answer may still be
+//! playing. Several questions are asked one after the other; one that was not
+//! read out that far is asked again, and refused when the caller keeps
+//! answering too early. One that yes or no cannot answer (a secret, a form) is
+//! refused. The caller is told of both.
 //! When the call is over, those still open are refused, and so is every
 //! later one of its turn.
 
@@ -24,12 +26,15 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
-use super::media::unspoken;
+use super::media::{sentences_of, unspoken};
 use super::reply::ReplyPiece;
 use super::telephony::phrase;
 
 /// `PHONE_CHANNEL`.
 pub(crate) const PHONE_CHANNEL: &str = "phone";
+
+/// Answers that came before the question was out, after which it is refused.
+const EARLY_ANSWERS: u8 = 3;
 
 /// A gateway event the assistant reads (`VoiceTurnEvent`).
 #[derive(Clone, Debug)]
@@ -86,11 +91,43 @@ pub(crate) fn spoken_answer(text: &str) -> Option<bool> {
 struct OpenQuestion {
     permission: bool,
     request_id: String,
-    line: String,
-    /// When its line began to play to the caller; `None`: not yet.
-    played: Option<Instant>,
-    /// Its line was played to the end: the caller is next.
+    /// What is asked.
+    what: String,
+    /// How to answer it; read out after `what`.
+    how: &'static str,
+    /// When this reading of `what` was over for the caller; `None`: not yet.
+    told: Option<Instant>,
+    /// All of it was played to the end: the caller is next.
     finished: bool,
+    /// It has been put into a reply.
+    read: bool,
+    /// How often the caller spoke before `what` was out.
+    early: u8,
+}
+
+impl OpenQuestion {
+    /// `template` (a [`phrase`]) with `value` for `slot`. The sentence that
+    /// `slot` stands in ends what is asked; the rest tells how to answer.
+    fn new(
+        permission: bool,
+        request_id: String,
+        template: &'static str,
+        slot: &str,
+        value: &str,
+    ) -> Self {
+        let (before, after) = template.split_once(slot).unwrap_or((template, ""));
+        let (end, how) = after.split_once(' ').unwrap_or((after, ""));
+        Self {
+            permission,
+            request_id,
+            what: format!("{before}{value}{end}"),
+            how,
+            told: None,
+            finished: false,
+            read: false,
+            early: 0,
+        }
+    }
 }
 
 /// What the caller said, and the question that was put to them before they
@@ -178,12 +215,12 @@ impl PhoneAssistant {
     }
 
     /// The caller began to speak at `began`: the question that this answers,
-    /// if its line was playing or had been played by then.
+    /// if they had been told what it asks by then.
     pub(crate) fn answers(&self, began: Instant) -> Option<String> {
         let s = self.lock();
         let q = s.open.front()?;
-        let played = q.played.is_some_and(|at| at <= began);
-        played.then(|| q.request_id.clone())
+        let told = q.told.is_some_and(|at| at <= began);
+        told.then(|| q.request_id.clone())
     }
 
     /// The caller finished an utterance; `answers` as [`Self::answers`] said
@@ -195,12 +232,12 @@ impl PhoneAssistant {
         });
     }
 
-    /// The line of question `id` begins to play to the caller at `at`.
-    pub(crate) fn playing(&self, id: &str, at: Instant) {
+    /// The caller has heard at `at` all that question `id` asks.
+    pub(crate) fn told(&self, id: &str, at: Instant) {
         if let Some(q) = self.lock().open.front_mut()
             && q.request_id == id
         {
-            q.played.get_or_insert(at);
+            q.told = Some(at);
         }
     }
 
@@ -209,7 +246,7 @@ impl PhoneAssistant {
         if let Some(q) = self.lock().open.front_mut()
             && q.request_id == id
         {
-            q.finished = q.played.is_some();
+            q.finished = q.told.is_some();
         }
     }
 
@@ -220,7 +257,7 @@ impl PhoneAssistant {
         if let Some(q) = self.lock().open.front_mut()
             && !q.finished
         {
-            q.played = None;
+            q.told = None;
         }
     }
 
@@ -256,13 +293,13 @@ impl PhoneAssistant {
                 .map_or_else(|| raw.clone(), |r| r.replace_all(&raw, " ").into_owned());
             self.opened(
                 &mut s,
-                OpenQuestion {
-                    permission: true,
+                OpenQuestion::new(
+                    true,
                     request_id,
-                    line: phrase("askPermission", lang).replace("{tool}", &spaced),
-                    played: None,
-                    finished: false,
-                },
+                    phrase("askPermission", lang),
+                    "{tool}",
+                    &spaced,
+                ),
                 // Its questions need more than yes or no.
                 p["toolId"] != octipus_agent::swarm::CLI_QUESTION_TOOL,
             );
@@ -274,14 +311,15 @@ impl PhoneAssistant {
             let q = if q.is_empty() { "May I go ahead?" } else { q };
             self.opened(
                 &mut s,
-                OpenQuestion {
-                    permission: false,
+                OpenQuestion::new(
+                    false,
                     request_id,
-                    line: phrase("askApproval", lang).replace("{question}", q),
-                    played: None,
-                    finished: false,
-                },
-                p["secret"].is_null(),
+                    phrase("askApproval", lang),
+                    "{question}",
+                    q,
+                ),
+                // Nor can one that has nothing to read out (only code).
+                p["secret"].is_null() && !sentences_of(q).is_empty(),
             );
         } else if matches!(
             event.kind.as_str(),
@@ -340,13 +378,15 @@ impl PhoneAssistant {
             return false;
         };
         // Only this reading counts from here on.
-        q.played = None;
+        q.told = None;
+        q.read = true;
         if !gap.is_empty() {
             let _ = tx.send(ReplyPiece::Delta(gap.to_owned()));
         }
         let _ = tx.send(ReplyPiece::Question {
             id: q.request_id.clone(),
-            line: q.line.clone(),
+            what: q.what.clone(),
+            how: q.how,
         });
         true
     }
@@ -502,7 +542,8 @@ impl PhoneAssistant {
         let texts: Vec<&str> = said.iter().map(|h| h.text.trim()).collect();
         let text = texts.join(" ");
         let plain = spoken_answer(&text);
-        let (question, unsaved) = {
+        // `again`: nothing was said but a yes or no to no question.
+        let (question, refused, again) = {
             let mut s = self.lock();
             if s.closed {
                 return None;
@@ -515,27 +556,28 @@ impl PhoneAssistant {
                     .all(|h| h.answers.is_none() || h.answers.as_ref() == to)
             });
             let all_plain = texts.iter().all(|t| spoken_answer(t).is_some());
-            let question = match s.open.front_mut() {
+            let mut refused = std::mem::take(&mut s.unsaved);
+            let (question, again) = match s.open.front_mut() {
                 // Only what was said to this very question answers it.
-                Some(q) if to == Some(&q.request_id) => s.open.pop_front(),
+                Some(q) if to == Some(&q.request_id) => (s.open.pop_front(), false),
                 Some(q) => {
-                    // Said before it was put to the caller: ask it (again).
+                    // Said before the caller knew what is asked: ask it (again).
                     q.finished = false;
-                    q.played = None;
-                    if all_plain {
-                        return Some((follow(s.turn.clone()), None));
+                    q.told = None;
+                    q.early += u8::from(q.read);
+                    if q.early >= EARLY_ANSWERS {
+                        refused.extend(s.open.pop_front());
+                        s.notices
+                            .push(phrase("answeredTooEarly", self.language.as_deref()));
                     }
-                    None
+                    (None, all_plain)
                 }
                 // To a question that was answered elsewhere meanwhile.
-                None if to.is_some() && all_plain => {
-                    return Some((follow(s.turn.clone()), None));
-                }
-                None => None,
+                None => (None, to.is_some() && all_plain),
             };
-            (question, std::mem::take(&mut s.unsaved))
+            (question, refused, again)
         };
-        for q in unsaved {
+        for q in refused {
             self.refuse(q).await;
         }
         let answered = question.is_some();
@@ -554,7 +596,7 @@ impl PhoneAssistant {
         if s.closed {
             return None;
         }
-        if answered && plain.is_some() {
+        if again || (answered && plain.is_some()) {
             return Some((follow(s.turn.clone()), None));
         }
         // The turn runs whether or not a reply still reads it (Node's promise does).
@@ -625,7 +667,38 @@ static RUNS: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"[_-]+").ok(
 
 #[cfg(test)]
 mod tests {
-    use super::spoken_answer;
+    use super::{OpenQuestion, phrase, spoken_answer};
+
+    /// What is asked and how to answer it are two parts, in every language.
+    #[test]
+    fn a_question_is_what_and_how() {
+        for (lang, how) in [
+            ("en", ["Say yes to allow it, or no.", "Say yes or no."]),
+            (
+                "de",
+                [
+                    "Sagen Sie ja, um es zu erlauben, oder nein.",
+                    "Sagen Sie ja oder nein.",
+                ],
+            ),
+        ] {
+            let q = OpenQuestion::new(
+                true,
+                "p1".into(),
+                phrase("askPermission", Some(lang)),
+                "{tool}",
+                "shell run",
+            );
+            assert!(q.what.ends_with(" shell run."), "{}", q.what);
+            assert_eq!(q.how, how[0]);
+            let asked = "It costs 5. Go on? Really?";
+            let template = phrase("askApproval", Some(lang));
+            let q = OpenQuestion::new(false, "a1".into(), template, "{question}", asked);
+            assert_eq!((q.what.as_str(), q.how), (asked, how[1]));
+        }
+        let q = OpenQuestion::new(false, "a1".into(), "{question}", "{question}", "Go on?");
+        assert_eq!((q.what.as_str(), q.how), ("Go on?", ""));
+    }
 
     #[test]
     fn spoken_answers() {

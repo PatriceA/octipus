@@ -1384,6 +1384,12 @@ pub(crate) fn phrase(key: &str, language: Option<&str>) -> &'static str {
         ("notByVoice", true) => {
             "Ich wurde nach etwas gefragt, das am Telefon nicht geht, und habe es abgelehnt. Sie können es in der App erledigen."
         }
+        ("answeredTooEarly", false) => {
+            "You answered before I had finished asking, so I refused the request. Please ask me again if you want it."
+        }
+        ("answeredTooEarly", true) => {
+            "Sie haben geantwortet, bevor ich fertig gefragt hatte, deshalb habe ich die Anfrage abgelehnt. Bitten Sie mich noch einmal darum, wenn Sie es möchten."
+        }
         ("answerNotSaved", false) => "I couldn't save your answer, so I refused the request.",
         ("answerNotSaved", true) => {
             "Ich konnte Ihre Antwort nicht speichern und habe die Anfrage deshalb abgelehnt."
