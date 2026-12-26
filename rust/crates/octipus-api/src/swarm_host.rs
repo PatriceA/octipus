@@ -584,7 +584,8 @@ pub(crate) struct Caller {
     /// A monitor wake: its children run with the trigger `monitor`.
     pub monitor: bool,
     /// Nobody can answer prompts (a monitor wake, a hook, a program): the
-    /// pipelines it starts refuse them instead of waiting. Its children ask
+    /// pipelines it starts skip their quota and budget prompts. Their approval
+    /// steps still wait, unless they set `autoApproveUnattended`. Its children ask
     /// nothing in any case: they have no tool for it, and an ASK of theirs is
     /// background work's.
     pub unattended: bool,

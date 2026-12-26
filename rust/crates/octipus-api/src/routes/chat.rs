@@ -665,6 +665,7 @@ mod tests {
         }
         for field in [
             "oneShot",
+            "waitForApproval",
             "spoken",
             "routedRoles",
             "toolsUsed",
@@ -683,6 +684,18 @@ mod tests {
                 body[field] = value;
                 assert!(parse_body(body.as_object().unwrap()).is_err(), "{body}");
             }
+        }
+    }
+
+    /// The contract names what the route reads of a program's turn.
+    #[test]
+    fn the_contract_has_the_turn_options() {
+        let contract: Value =
+            serde_json::from_str(include_str!("../../../../../contract/openapi.json")).unwrap();
+        let body = &contract["paths"]["/api/chat"]["post"]["requestBody"]["content"]["application/json"]
+            ["schema"]["properties"];
+        for field in ["oneShot", "waitForApproval", "spoken", "toolsUsed", "usage"] {
+            assert_eq!(body[field]["type"], "boolean", "{field}");
         }
     }
 
@@ -781,6 +794,7 @@ mod tests {
         }
         for field in [
             "oneShot",
+            "waitForApproval",
             "spoken",
             "routedRoles",
             "toolsUsed",

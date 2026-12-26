@@ -1276,7 +1276,9 @@ pub(crate) async fn resume(
 }
 
 /// [`resume`], for a caller nobody attends (a monitor wake) when
-/// `unattended`: the walk then refuses approvals instead of waiting.
+/// `unattended`: the walk then pauses at a quota or budget prompt instead of
+/// asking. An approval step still waits, unless it sets
+/// `autoApproveUnattended`.
 pub(crate) async fn resume_as(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
