@@ -29,6 +29,9 @@ two taps at most.
 5. **The mobile app is part of the plan.** Flutter work happens in
    `PatriceA/mobile-octipus`; this repository supplies the API. The app gets the
    switcher first, then the project screens.
+6. **A process, such as how merge requests are made, is a skill.** Octipus gets
+   no merge request rules or settings. A skill applies to everything or to one
+   workspace, like a memory fact.
 
 ## Where it stands
 
@@ -263,6 +266,27 @@ another workspace does not, and one repository works in two projects.
 - `projectPath` of the first message is honoured. An existing conversation
   refuses another folder.
 
+## Phase 3c: skills for one workspace
+
+Today a skill belongs to a user and is offered in every workspace. A team's merge
+request process should apply at work and not in private repositories.
+
+- A user's own skill gets an optional workspace, as memory facts have. Without one
+  it applies to everything. Existing skills stay that way.
+- Conversations of another workspace do not see it: not in the skill list of the
+  prompt, not by automatic choice, not by name and not as a command. Agents,
+  pipelines, schedules and vendor CLIs follow the workspace of their conversation.
+- "Always on" can be set for everything or for one workspace, so a shipped or
+  shared skill can be on in one workspace only.
+- A skill learned from work in a workspace is proposed for that workspace. The
+  owner can make it apply to everything.
+- The skills page shows where a skill applies and changes it, with the same words
+  as the memory page. Only personal workspaces can be chosen.
+
+**Done when** a skill of workspace A is used there by a chat, a thread and a
+pipeline, workspace B neither lists nor runs it, and skills without a workspace
+work as before.
+
 ## Phase 4: a worktree and branch per coding thread
 
 **Start.** Just before the first turn, the dispatcher creates a worktree named
@@ -435,6 +459,7 @@ stored per server and account so both can exist together.
 | M2 Mobile home and threads | M1, 2 | M |
 | 3a Instructions and repositories (built) | 0 | M |
 | 3b Model settings | 3a | S |
+| 3c Skills for one workspace | 3a | M |
 | 4 Worktree per thread | 0, 2, 3a | L |
 | 5a Schedules | 0, 2 | S |
 | 5b Pull requests | 4 | L |
