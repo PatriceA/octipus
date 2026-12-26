@@ -54,7 +54,9 @@ Text from the agent, tools and the server is reduced to what a terminal draws pr
 
 `Esc` stops the running turn (the root agent is stopped, and with it the messages the server queued behind it; before the agent is known it stops the turn of this session — `session.stop` — and, if nothing had started yet, stops the root as soon as it starts). It never stops your agents in other sessions, as `/abort` does. Disconnected, `Esc` says the turn could not be stopped instead of claiming to. With no turn running, `Esc` twice within a second and a half clears the draft; the first press says so.
 
-A message you send while a turn runs is not pushed into that turn: it waits in the rows above the composer (`⧗ queued 1 · …`) and is sent, as its own turn, when the turn ends — after its reply, which the transcript, `/export` and the exit summary show first; with several, one per turn. A turn ends on its own answer only (the gateway echoes the `turnId` each message carries): a rate limit, an expired approval or a late failure of a turn you stopped is shown without ending the running one. A message typed while the connection is down waits there too (`not connected: sent when the connection is back`) and goes out when it is back. `Alt+E` or a click on its row takes it back into the composer to edit or delete. Stopping a turn with `Esc` puts every queued message back into the composer instead of sending it. Slash commands run at once, turn or not.
+A message you send while a turn runs steers it by default: the agent reads it during the turn (steering v2). A line above the composer says `↳ Steer · waiting to be read` until the agent has read it, then `Sent mid-turn: the agent read it`. A turn that takes no steer (an agent that reads new messages only between turns, or a turn that just ended) queues it instead and says why; a steer the server could not confirm says `Delivery not confirmed`. `Alt+Enter` (`Ctrl+Enter` where the terminal tells it from Enter) sends the other way, and `/followup steer|queue` swaps the two and saves the choice as `followUp` in `~/.octipus/tui.json`. A message with images never steers. `Alt+G` steers the first queued message without images now.
+
+A queued message is not pushed into the turn: it waits in the rows above the composer (`⧗ queued 1 · …`) and is sent, as its own turn, when the turn ends — after its reply, which the transcript, `/export` and the exit summary show first; with several, one per turn. A turn ends on its own answer only (the gateway echoes the `turnId` each message carries): a rate limit, an expired approval or a late failure of a turn you stopped is shown without ending the running one. A message typed while the connection is down waits there too (`not connected: sent when the connection is back`) and goes out when it is back. `Alt+E` or a click on its row takes it back into the composer to edit or delete. Stopping a turn with `Esc` puts every queued message back into the composer instead of sending it, after the steers the agent had not read yet; the transcript quotes those steers. Slash commands run at once, turn or not.
 
 `Ctrl+R` lists what you sent in this run, newest first, with a filter; `Enter` puts the chosen message back in the composer. `Up` / `Down` still step through the composer's history.
 
@@ -161,6 +163,8 @@ The compact details show steps near the active step. The full transcript entry r
 | `Ctrl+Q` | Quit |
 | `Esc` | Stop the running turn; with none, twice clears the draft |
 | `Alt+E` | Take the newest queued message back into the composer |
+| `Alt+Enter` | While a turn runs: send the other way (queue when Enter steers, steer when it queues) |
+| `Alt+G` | Steer the first queued message into the running turn |
 | `Ctrl+O` | Expand or collapse tool calls and thinking |
 | `Ctrl+R` | Search input history |
 | `Up` / `Down` in composer | Input history |

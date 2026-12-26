@@ -2,6 +2,8 @@
 import { afterEach, describe, expect, test } from 'vitest';
 import { KEY, TuiHarness } from './harness';
 
+/** These hold messages typed during a turn: Enter queues (the default steers, see the steering test). */
+const QUEUE = { files: { '.octipus/tui.json': '{ "followUp": "queue" }' } };
 let tui: TuiHarness | undefined;
 afterEach(async () => { await tui?.stop(); tui = undefined; });
 
@@ -9,7 +11,7 @@ const chats = (h: TuiHarness) => h.commands.filter(command => command.type === '
 
 describe.skipIf(process.platform === 'win32')('turn control in a real terminal', () => {
   test('typing during a turn queues visibly; the turn ending sends it as its own turn', async () => {
-    tui = await TuiHarness.start('src/tui-pi/index.ts', 100, 24);
+    tui = await TuiHarness.start('src/tui-pi/index.ts', 100, 24, [], QUEUE);
     await tui.waitFor('connected');
     tui.send('first question'); tui.send(KEY.Enter);
     await tui.waitFor('A streaming reply');
@@ -27,7 +29,7 @@ describe.skipIf(process.platform === 'win32')('turn control in a real terminal',
   });
 
   test('Esc stops the turn by its root agent, returns the queued message, and a second Esc clears the draft', async () => {
-    tui = await TuiHarness.start('src/tui-pi/index.ts', 100, 24);
+    tui = await TuiHarness.start('src/tui-pi/index.ts', 100, 24, [], QUEUE);
     await tui.waitFor('connected');
     tui.send('long task'); tui.send(KEY.Enter);
     await tui.waitFor('A streaming reply');
@@ -47,8 +49,27 @@ describe.skipIf(process.platform === 'win32')('turn control in a real terminal',
     await tui.waitFor('follow-up', true);
   });
 
-  test('a queued message clicked goes back into the composer and is not sent', async () => {
+  test('by default Enter steers the running turn; the read receipt clears the note', async () => {
     tui = await TuiHarness.start('src/tui-pi/index.ts', 100, 24);
+    await tui.waitFor('connected');
+    tui.send('first question'); tui.send(KEY.Enter);
+    await tui.waitFor('A streaming reply');
+    const sessionId = chats(tui)[0]?.sessionId;
+    tui.send('use the other file'); tui.send(KEY.Enter);
+    await tui.waitFor('Steer · waiting to be read');
+    expect(chats(tui).at(-1)).toMatchObject({ content: 'use the other file', mode: 'steer' });
+    tui.frame({ type: 'chat.delivery', sessionId, turnId: chats(tui).at(-1)?.turnId, outcome: 'steered' });
+    tui.event('chat.steering', { stage: 'read', count: 1 }, sessionId as string);
+    await tui.waitFor('Sent mid-turn: the agent read it');
+    await tui.waitFor('waiting to be read', true);
+    // Alt+Enter does the other one: it waits for the turn.
+    tui.send('then summarise'); tui.send('\x1b\r');
+    await tui.waitFor('⧗ queued 1 · then summarise');
+    expect(chats(tui)).toHaveLength(2);
+  });
+
+  test('a queued message clicked goes back into the composer and is not sent', async () => {
+    tui = await TuiHarness.start('src/tui-pi/index.ts', 100, 24, [], QUEUE);
     await tui.waitFor('connected');
     tui.send('first'); tui.send(KEY.Enter);
     await tui.waitFor('A streaming reply');

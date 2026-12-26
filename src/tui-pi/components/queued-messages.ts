@@ -55,6 +55,8 @@ export class QueuedMessages<Extra = unknown> implements Component {
   getHint(): string | null { return this.hint; }
   /** A line that stays until it is taken away: what the composer is doing now. */
   notice: string | null = null;
+  /** Steers of the running turn not read yet (S7b). */
+  steerNote: string | null = null;
   dispose(): void { this.setHint(null); }
 
   render(width: number): string[] {
@@ -68,6 +70,7 @@ export class QueuedMessages<Extra = unknown> implements Component {
         ? `  not connected: sent when the connection is back · ${this.editKey()} or click: edit or remove`
         : `  sent when the turn ends · ${this.editKey()} or click: edit or remove · Esc: stop the turn`), width, ''));
     }
+    if (this.steerNote) rows.push(truncateToWidth(chalk.hex(p.dim)(this.steerNote), width, '…'));
     if (this.notice) rows.push(truncateToWidth(chalk.hex(p.accent)(this.notice), width, '…'));
     if (this.hint) rows.push(truncateToWidth(chalk.hex(p.warn)(this.hint), width, ''));
     return rows;
