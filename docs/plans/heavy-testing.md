@@ -83,7 +83,7 @@ backend again, and correct those that drifted.
 
 **On pull requests:** flows 1, 2 and 5. **At night:** all of them.
 
-Flows 1 and 2 exist: [`tests/web-live`](../../tests/web-live), without the long chat.
+Flows 1 and 2 exist: [`tests/web-live`](../../tests/web-live), without the long chat, and light threads have a spec there too.
 They found that approvals did not appear in an open chat, fixed in #745 in the
 meantime, and the following, which their pull request fixes:
 
