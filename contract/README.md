@@ -9,7 +9,7 @@ The [known-issues record](../docs/plans/octipus-known-issues.md) documents accep
 | Artifact | What it records |
 |---|---|
 | [openapi.json](openapi.json) | 797 HTTP operations, request schemas where declared, and route-level authentication and module annotations. |
-| [ws-messages.schema.json](ws-messages.schema.json) | 31 client-to-server and 25 server-to-client gateway message types, 53 event types, and federation schemas. |
+| [ws-messages.schema.json](ws-messages.schema.json) | 31 client-to-server and 25 server-to-client gateway message types, 55 event types, and federation schemas. |
 | [mcp-tools.json](mcp-tools.json) | The full set of 88 tools advertised by the former MCP server, including tool inputs and grouping. |
 | [db-schema.sql](db-schema.sql) | A schema-only PostgreSQL dump used as a migration compatibility reference. |
 | [seeds.json](seeds.json) | Boot seed inputs and rows produced by the former backend, including role, skill, preset, and skill-topic defaults. |
