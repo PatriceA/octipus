@@ -981,19 +981,24 @@ async fn what_a_voice_cannot_answer_is_refused_and_told() {
     assert!(!line.a.owes());
 }
 
-/// A question of which nothing can be read out is not put as a bare "yes or no".
+/// A question that is not read out in full is not put to the caller at all.
 #[tokio::test]
-async fn a_question_that_is_only_code_is_refused_and_told() {
-    let line = Line::new(json!({}));
-    line.event(
-        "agent.approval_required",
-        json!({ "requestId": "a1", "question": "```sh\nrm -r build\n```" }),
-    );
-    let told = heard(&line.a, line.a.reply()).await;
-    assert!(told.contains("can't take on the phone"), "{told}");
-    assert!(!told.contains("yes"), "{told}");
-    logged(&line.deps, 1).await;
-    assert_eq!(line.log(), json!([["approval", "a1", false, ""]]));
+async fn a_question_with_code_is_refused_and_told() {
+    for question in [
+        "```sh\nrm -r build\n```",
+        "Run this?\n```sh\nrm -r build\n```",
+    ] {
+        let line = Line::new(json!({}));
+        line.event(
+            "agent.approval_required",
+            json!({ "requestId": "a1", "question": question }),
+        );
+        let told = heard(&line.a, line.a.reply()).await;
+        assert!(told.contains("can't take on the phone"), "{told}");
+        assert!(!told.contains("yes"), "{told}");
+        logged(&line.deps, 1).await;
+        assert_eq!(line.log(), json!([["approval", "a1", false, ""]]));
+    }
 }
 
 /// The caller hangs up while their answer is being saved: what they said

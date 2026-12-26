@@ -619,9 +619,9 @@ asked again, and only what you say to the new reading counts. After the third
 answer that comes too early the request is refused, and you are told so.
 Several questions are asked one after the other. One still open when
 you hang up is refused, and so is one that comes later. A request that yes or no
-cannot answer (a secret, a form of a vendor CLI, a question that is only code)
-is refused and you are told so;
-the same goes for a yes that could not be saved. The request also
+cannot answer (a secret, a form of a vendor CLI), or an approval whose question
+cannot be read out in full (it has code, a link or a web address in it), is
+refused and you are told so; the same goes for a yes that could not be saved. The request also
 shows in the web and mobile apps as usual, and answering it there works too.
 If you talk over a reply, the turn still finishes; its answer is in the chat.
 

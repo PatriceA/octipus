@@ -28,6 +28,7 @@ use tokio::time::Instant;
 
 use super::media::{sentences_of, unspoken};
 use super::reply::ReplyPiece;
+use super::speech_text::leaves_out;
 use super::telephony::phrase;
 
 /// `PHONE_CHANNEL`.
@@ -318,8 +319,8 @@ impl PhoneAssistant {
                     "{question}",
                     q,
                 ),
-                // Nor can one that has nothing to read out (only code).
-                p["secret"].is_null() && !sentences_of(q).is_empty(),
+                // Nor can one that is not read out in full (code, a link).
+                p["secret"].is_null() && !leaves_out(q) && !sentences_of(q).is_empty(),
             );
         } else if matches!(
             event.kind.as_str(),

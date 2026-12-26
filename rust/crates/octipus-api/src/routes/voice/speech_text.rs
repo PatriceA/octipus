@@ -216,6 +216,26 @@ fn speak_line(p: &Patterns, line: &str) -> String {
     }
 }
 
+/// Whether [`for_speech`] leaves out something that a person who reads `text`
+/// sees: code, an interactive block, sources, a picture, where a link goes.
+pub(crate) fn leaves_out(text: &str) -> bool {
+    PATTERNS.as_ref().is_none_or(|p| {
+        [
+            &p.marker,
+            &p.fence_run,
+            &p.think,
+            &p.sources_footer,
+            &p.sources_inline,
+            &p.image,
+            &p.link,
+            &p.angle_url,
+            &p.bare_url,
+        ]
+        .iter()
+        .any(|part| part.is_match(text))
+    })
+}
+
 /// `forSpeech(text)`.
 pub(crate) fn for_speech(text: &str) -> String {
     let Some(p) = PATTERNS.as_ref() else {
@@ -259,6 +279,28 @@ mod tests {
         assert_eq!(for_speech("```ts\nconst x = 1;\n```"), "");
         assert_eq!(for_speech("```octi-ui title=\"x\"\n<b>hi</b>\n```"), "");
         assert_eq!(for_speech("Sources: a, b"), "");
+    }
+
+    #[test]
+    fn what_speech_leaves_out_is_known() {
+        for text in [
+            "Run this?\n```sh\nrm -r build\n```",
+            "Run this? ~~~ rm -r build",
+            "<think>it deletes</think>Go on?",
+            "Send it? Sources: a.txt",
+            "Open [the page](https://x.y/delete)?",
+            "Open <https://x.y/delete>?",
+            "Open https://x.y/delete?",
+        ] {
+            assert!(leaves_out(text), "{text}");
+        }
+        for text in [
+            "Shall I mail **Tom**?",
+            "Use `cargo`?",
+            "- one\n- two\nAll of them?",
+        ] {
+            assert!(!leaves_out(text), "{text}");
+        }
     }
 
     #[test]
