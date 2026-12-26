@@ -477,6 +477,10 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- Schedules that share a session but work in different project folders no longer
+  fail now and then with "The session is still working in another folder" just
+  after the earlier run has finished.
+
 - **A chat that is open elsewhere now follows turns sent over `POST /api/chat`.**
   Its other tabs stayed on "Working" and did not show the answer until they were
   reloaded. The route now publishes `chat.response` and `session.stats`, or
