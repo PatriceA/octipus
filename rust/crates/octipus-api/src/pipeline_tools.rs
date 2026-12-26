@@ -210,6 +210,7 @@ async fn create(
     };
     let name = js_str(&matched["name"]);
     let number = |k: &str| args.get(k).and_then(Value::as_f64);
+    let attended = !nobody_answers(c, state).await?;
     let build = || CreateBody {
         template: name.clone(),
         description: js_str(&args["description"]),
@@ -228,8 +229,7 @@ async fn create(
             .filter(|v| !v.is_null())
             .cloned(),
         max_parallel_items: number("maxParallelItems"),
-        // A monitor wake has nobody to answer a stage's approval prompt.
-        attended: !c.unattended,
+        attended,
     };
     // Released on drop unless the pipeline started: any `?` below lets the model retry.
     let mut release = Release(turn.clone());
@@ -839,17 +839,36 @@ async fn resume_from(
     };
     let recovery = recovery_records(c, id).await?;
     let body = from_stage.map_or_else(|| json!({}), |s| json!({ "fromStage": s }));
+    let unattended = nobody_answers(c, state).await?;
     let r = pipelines::resume_as(
         State(state.clone()),
         Extension(principal(c).await),
         AxPath(id.to_owned()),
         NodeBody(body.to_string().into()),
-        c.unattended,
+        unattended,
     )
     .await;
     reply(r)?;
     Ok(json!({ "id": id, "status": "resuming", "fromStage": found, "recoveryRequired": recovery,
         "message": "Resume scheduled. Check get_pipeline_status for replay approval or stage progress." }).to_string())
+}
+
+/// Whether nobody can answer a prompt of a pipeline that `c` starts or
+/// resumes: the rule for the actions of its turn.
+async fn nobody_answers(c: &Caller, state: &Arc<AppState>) -> Result<bool, String> {
+    if !c.unattended || c.monitor {
+        return Ok(c.unattended);
+    }
+    let env = crate::routes::sessions::turn_environment(
+        state,
+        &c.user_id,
+        c.workspace_id.as_deref(),
+        &c.session_id,
+    )
+    .await?;
+    Ok(env.is_none_or(|(profile, _)| {
+        octipus_tools::middleware::EnvironmentPolicy::from_profile(&profile).background != "ask"
+    }))
 }
 
 #[allow(clippy::too_many_lines)] // one port of the resume handler
@@ -1677,3 +1696,7 @@ mod tests {
         assert!(parse_edit(&obj(json!({ "evidence": "e", "add": [{ "title": "" }] }))).is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "pipeline_tools_pg_tests.rs"]
+mod pg_tests;

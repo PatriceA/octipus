@@ -95,7 +95,7 @@ lockouts and the audit log use the same rule ([client_ip.rs](../../rust/crates/o
 | Message Type | Description |
 |---|---|
 | `auth` | Authentication handshake (must be first message) |
-| `chat.send` | Send a chat message to the root agent; optional `mode` (see [Send modes](#send-modes)) and `turnId`, a client id echoed on the turn's `chat.response` / `chat.error` payloads, its `chat.delivery` and the `error` frames answering the send (with `sessionId`) |
+| `chat.send` | Send a chat message to the root agent; optional `mode` (see [Send modes](#send-modes)) and `turnId`, a client id echoed on the turn's `chat.response` / `chat.error` payloads, its `chat.delivery` and the `error` frames answering the send (with `sessionId`). A turn sent over `POST /api/chat` ends with the same events |
 | `chat.interject` | Side-channel question sent while root agent is running (non-blocking) |
 | `chat.steer` | Inject a message into the running root agent turn to change course mid-flight; a text-only `chat.send` with the same `mode` |
 | `chat.queue.list` / `.edit` / `.cancel` / `.reorder` / `.promote` | List, edit, cancel, reorder or steer now your own queued messages of a session ([Queued messages](#queued-messages)) |

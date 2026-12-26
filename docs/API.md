@@ -70,7 +70,7 @@ Keys are per user and per endpoint. Without the header nothing changes.
   `409 { code: "idempotency_in_progress", status: "in_progress", sessionId? }`
   with `Retry-After: 5`. Retry with the same key later for the result.
 - Same key, different request body: `422 { code: "idempotency_key_reused" }`
-  (for sessions, `channelId` is ignored when comparing).
+  (for sessions, `channelId` is ignored when comparing; for a chat, `turnId` is).
 
 The claim lives in the shared kv store (the same mechanism as webhook delivery
 ids, in-process only while the store is down) and is renewed while the work
@@ -281,7 +281,7 @@ filesystem or shell isolation.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| POST | `/api/chat` | Send a chat message. When the turn's own agent needs an action set to ASK, the request waits for an answer (`/api/chat/approve`), also from a client that cannot show the question: such a client needs those actions at ALLOW or DENY first. Interactive answers are replaced unless the body declares `renders: ["inline_ui"]` — a view by its text, an HTML block by a plain line. `model`, `toolsUsed`, `routedRoles` and `usage` are described below |
+| POST | `/api/chat` | Send a chat message. When the turn's own agent needs an action set to ASK, the request waits for an answer (`/api/chat/approve`), also from a client that cannot show the question: such a client needs those actions at ALLOW or DENY first. A program's turn (`oneShot: true` or `channel: "mcp"`) does not wait: ASK is refused at once, unless the chat's execution environment lets background work ask. A program that answers or watches `GET /api/permission-requests/pending` and `GET /api/chat/approvals/pending` itself sends `waitForApproval: true` as well: its turn then waits as any other. Interactive answers are replaced unless the body declares `renders: ["inline_ui"]` — a view by its text, an HTML block by a plain line. Your other connections learn the end of the turn on the gateway, as for `chat.send`: `chat.response` and `session.stats`, or `chat.error` for a message `/stop` dropped before it ran. `turnId` (1 to 64 characters, your own id) is echoed on `chat.sent`, `chat.response` and `chat.error`: a client that sends here and also listens uses it to show the answer once. `messageId` in the answer and in the event is the stored message, when there is one. The end of a program's turn carries `oneShot: true`: do not notify for it. A command that is answered at once (`/status`, `/help`, `/stop`) carries `control: true`, in the answer and on the event: it does not end a turn that runs. An `Idempotency-Key` replay publishes nothing again, and neither does a message that answers an open question. `model`, `toolsUsed`, `routedRoles` and `usage` are described below |
 | POST | `/api/chat/approve` | Respond to an approval request |
 
 `model` (a registry name or a model id) runs this turn's root agent on that
@@ -329,23 +329,31 @@ not answers that report a problem (a missing parameter, a command's exit code).
 ## Companion threads
 
 The project home's list, for the active personal workspace
-(`X-Octipus-Workspace`). A thread is a Companion goal with its linked sessions,
-or a personal chat that belongs to no goal. Companion's own sessions are never
-listed.
+(`X-Octipus-Workspace`). A thread is a Companion goal with its linked sessions, a
+light thread, or a personal chat that belongs to no goal. A light thread is one
+task in one session, without an outcome or criteria. Companion's own sessions are
+never listed.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/companion/threads?limit=` | The threads, grouped. `limit` (1 to 200, default 50) counts goals and chats separately |
 | POST | `/api/companion/threads/:id/reviewed` | The owner has seen a goal's results: `{ through }`, the thread's `finishedAt`. Returns `{ id, reviewedAt }`. The mark never moves back. Chats have none: `404` |
+| POST | `/api/companion/threads` | Start a light thread: `{ requestKey, title, request, projectPath? }`. `requestKey` is a UUID you choose. Returns `{ id, sessionId, actionId, title, state, revision }`. The same key and body return the same thread; another body gives `409`. Works with Companion off |
+| POST | `/api/companion/threads/:id/done` | The owner marks a light thread done: `{ through }`, the `finishedAt` you saw, or `null`. `409` while work is queued, running or interrupted, or when `finishedAt` is newer or no longer the same kind (`null` or a time) |
+| POST | `/api/companion/threads/:id/cancel` | Cancel a light thread (`{}`). Queued work is dropped and the running turn stops. If that fails, repeat the call: it stops what is left of the thread's work, never what you started in its session since |
+| POST | `/api/companion/threads/:id/promote` | Make a light thread a full goal: `{ outcome, acceptanceCriteria }`. From then on it completes only with evidence. Work that has not started yet starts with both. If it has started, send the criteria to its session yourself |
+
+`done`, `cancel` and `promote` return `{ id, kind, title, state, revision }`, also
+when repeated. A full goal gets `409` for `done` and `cancel`; a chat gets `404`.
 
 `GET` answers `{ observedAt, threads, total, limit, warnings }`. A thread has:
 
 | Field | Meaning |
 |---|---|
-| `id`, `kind`, `title` | The goal's (`goal`) or the session's (`chat`) |
+| `id`, `kind`, `title` | The goal's (`goal`), the light thread's (`thread`) or the session's (`chat`) |
 | `group` | `needs_you`, `review`, `working`, `paused`, `idle` or `done`. The [first rule that matches](WORKSPACE_DESK.md#project-home) decides; threads come sorted in this order, newest first |
 | `queued` | Accepted, but waiting to start. The group is `working` |
-| `activity` | One sentence on why it is in this group |
+| `activity` | One sentence on why it is in this group. For queued work: what it waits for |
 | `sessionId`, `sessions` | The session that decided it, and all of them (`{ id, title }`). `sessionId` is `null` when the goal itself decided, such as a decision it needs: open the goal (`/companion?goal=<id>`) |
 | `finishedAt`, `updatedAt` | The end of the last finished run, and the last change |
 
@@ -1314,16 +1322,24 @@ closed (codes 4001 and 4004) and must re-authenticate.
 | `pong` | Heartbeat response with server time |
 | `permission.pending` | `{ requests, approvals }`: your open permission requests and root-agent approvals, after every `subscribe` with patterns (events raised while it is read follow it) and after a `permission.respond` that found the request already answered |
 | `replay` | `{ sessionId, events, gap }`: answer to `replay`; `gap` means the events cannot bridge what was missed — reload from REST |
-| `chat.delivery` | `{ sessionId, mode, outcome, ahead?, reason? }`: what became of a `chat.send` / `chat.steer` — `steered`, `queued` (`ahead` turns first), `restarted` or `refused`. A queued message carries `followupId`; one that `/stop` drops ends with a `chat.error` with `cancelled: true` |
+| `chat.delivery` | `{ sessionId, mode, outcome, ahead?, reason?, control? }`: what became of a `chat.send` / `chat.steer` — `steered`, `queued` (`ahead` turns first), `restarted` or `refused`. A queued message carries `followupId`; one that `/stop` drops ends with a `chat.error` with `cancelled: true`. `control: true` marks a command that is answered at once, beside a running turn |
 | `chat.queue.result` | Answer to a `chat.queue.*` frame |
 
 Events of note for clients (`event.type`): `chat.response`, `chat.delta`,
-`chat.error` (a failed turn, to every connection of the user),
+`chat.error` (a turn dropped before it ran, or your room message that failed,
+to every connection of the user; a chat turn that fails ends with
+`chat.response` and its `outcome`; `control: true` on `chat.response` marks the
+answer to a command such as `/status`, which ends no turn, and `oneShot: true`
+the end of a program's turn, which needs no notification;
+`response.messageId` is the stored message),
 `chat.message` (`injected` steer, `sideChannel` answer, or `proactive` in-app
 delivery to `webchat:<your id>`), `chat.sent` (`{messageId, turnId}`: the message
-of a `chat.send` with a `turnId` is stored), `chat.rewound` (`{messageId,
-turnId?}`: that message and everything after it left the conversation),
-`permission.request` / `permission.resolved`,
+of a `chat.send` or `POST /api/chat` with a `turnId` is stored), `chat.rewound`
+(`{messageId, turnId?}`: that message and everything after it left the
+conversation), `permission.request` (a tool waits for your answer) /
+`permission.resolved` (`status` is `approved`, `denied` or `expired`; a question
+expires when its call is stopped or its record is deleted), each once per request
+and in this order,
 `agent.approval_required` / `approval.resolved`, `document.*`,
 `model.install_progress`, `voice.speak`, `swarm.*`, `agent.*`,
 `tasks.changed` (one of your personal to-dos changed: `{taskId}`). Permission
@@ -1377,7 +1393,7 @@ enforced on completions (unscoped tokens are full-access — see
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/v1/models` | List available models: `octipus/agent` + every registry model. |
-| POST | `/v1/chat/completions` | Chat completion (streaming and non-streaming). |
+| POST | `/v1/chat/completions` | Chat completion (streaming and non-streaming). On `octipus/agent`, an action set to ASK is refused at once: the protocol cannot carry the question. |
 
 ### Model modes
 

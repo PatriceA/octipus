@@ -1,9 +1,11 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { randomUuid } from '@/lib/random-id';
 import { WorkspaceLink } from '@/components/desktop/session-link';
 import { useLocalWorkspaceId } from '@/lib/workspace-context';
 import { sessionHref } from '@/lib/workspace-links';
+import { firstLine } from '@/lib/utils';
 import type { ChatMessageData } from './message-timeline';
 
 const NOTES_LIMIT = 10_000;
@@ -16,7 +18,6 @@ const KINDS = [
 type Kind = (typeof KINDS)[number][0];
 
 const field = 'mt-1 w-full rounded border border-outline-variant bg-surface-container px-3 py-2 text-sm text-on-surface';
-const firstLine = (text: string) => text.trim().split('\n')[0].slice(0, 100);
 
 /** The to-do's notes: the request, the last answer cut to fit, and the way back. */
 export function todoNotes(request: string, answer: string, link: string): string {
@@ -75,7 +76,7 @@ export function HandOver({ sessionId, messages, hasOlder, workspaceKind, running
       const acceptanceCriteria = criteria.split('\n').map((line) => line.trim()).filter(Boolean);
       const body = { title: firstLine(request), request: request.trim(), outcome: outcome.trim(), acceptanceCriteria };
       const intent = JSON.stringify(body);
-      if (requestKey.current?.intent !== intent) requestKey.current = { intent, key: crypto.randomUUID() };
+      if (requestKey.current?.intent !== intent) requestKey.current = { intent, key: randomUuid() };
       const goal = await api.post<{ id: string; revision: number }>('/companion/goals', { ...body, requestKey: requestKey.current.key });
       const made = { text: 'Goal created.', href: `/companion?goal=${goal.id}` };
       try {

@@ -210,6 +210,7 @@ async fn rust(world: &World, db: &PgPool, ops: &[Value]) -> Vec<Value> {
             environment: None,
             environment_now: None,
             space: None,
+            permissions: None,
         };
         let ctx = ToolContext {
             agent_id: caller.agent_id.clone(),

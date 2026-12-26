@@ -425,11 +425,11 @@ async fn act(host: Arc<Host>, t: Value) {
         run.stop();
     }
     if let Some(a) = t["approval"].as_str() {
-        run.approval_wait_changed(a == "wait", t["requestId"].as_str().map(str::to_owned));
+        run.approval_wait_changed(a == "wait", t["requestId"].as_str().unwrap(), true);
     }
     if let Some(ms) = t["resolveAfterMs"].as_u64() {
         tokio::time::sleep(Duration::from_millis(ms)).await;
-        run.approval_wait_changed(false, None);
+        run.approval_wait_changed(false, t["requestId"].as_str().unwrap(), true);
     }
     if let Some(a) = t.get("append") {
         tokio::time::sleep(Duration::from_millis(a["afterMs"].as_u64().unwrap_or(0))).await;

@@ -16,6 +16,7 @@ import { iconDataUrl, iconPngBytes } from './companion-icon';
 import { useGatewayMessages, useGatewayStatus } from './gateway-context';
 import { isDesktop } from './tauri-backend';
 import { notifyDesktop, updateTray } from './tauri-companion';
+import { claim } from './notified';
 import { useTrayRequests } from './tray-requests';
 import { sessionHref } from './workspace-links';
 
@@ -50,8 +51,6 @@ export function useCompanionPresence(): CompanionPresenceValue | null {
 
 /** The chat page's own key for the conversation it has open (`app/chat/page.tsx`). */
 const CHAT_ACTIVE_SESSION_KEY = 'chat_active_session';
-/** Event ids already notified, shared by the user's tabs so only one of them speaks up. */
-const NOTIFIED_KEY = 'octipus.companion.notified';
 
 function browserPermission(): NotificationPermissionState {
   if (isDesktop()) return 'granted';
@@ -69,18 +68,6 @@ function isOnScreen(sessionId: string | undefined): boolean {
     console.warn('could not read the open conversation; treating the moment as off screen', err);
   }
   return window.location.pathname === '/chat' && active === sessionId;
-}
-
-/** First tab to claim an event notifies; the others stay quiet. */
-function claim(eventId: string): boolean {
-  try {
-    const seen = JSON.parse(localStorage.getItem(NOTIFIED_KEY) ?? '[]') as string[];
-    if (seen.includes(eventId)) return false;
-    localStorage.setItem(NOTIFIED_KEY, JSON.stringify([...seen, eventId].slice(-100)));
-  } catch (err) {
-    console.warn('notification de-duplication unavailable; this tab notifies anyway', err);
-  }
-  return true;
 }
 
 let audio: AudioContext | null = null;
@@ -156,7 +143,7 @@ export function CompanionPresenceProvider({ children }: { children: ReactNode })
     if (document.visibilityState !== 'visible' || !document.hasFocus()) setUnseen(count => count + 1);
     if (!current.notify) return;
     const wanted = moment.kind === 'done' ? current.notifyDone : moment.kind === 'needs_input' ? current.notifyInput : current.notifyFailed;
-    if (!wanted || (current.onlyWhenAway && !away) || !claim(moment.eventId)) return;
+    if (!wanted || (current.onlyWhenAway && !away) || !claim(moment.turnId ?? moment.eventId)) return;
     void show(momentTitle(name, moment.kind), moment.detail, moment.sessionId, moment.kind, `${moment.kind}:${moment.sessionId ?? 'all'}`)
       .catch(err => console.warn('companion notification failed', err));
   }, [name, show]);

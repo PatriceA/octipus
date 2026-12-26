@@ -170,3 +170,29 @@ test('a root that finished without an answer ends the turn after a grace period'
   expect(t.chats()).toEqual(['lost answer', 'next']);
   await t.app.stop();
 });
+
+test("a command's answer from another client does not end the running turn", async () => {
+  const t = mount();
+  t.submit('first');
+  t.submit('second');
+  gateway.listener({ kind: 'message', role: 'assistant', content: 'Status: working', turnId: 'other-tab', control: true });
+  expect(t.screen()).toContain('Status: working');
+  expect(t.chats()).toEqual(['first']);
+  gateway.listener({ kind: 'message', role: 'assistant', content: 'Reply one', turnId: t.turnId() });
+  // Its own command is answered like a turn: the queue goes on.
+  gateway.listener({ kind: 'message', role: 'assistant', content: 'Cleared', turnId: t.turnId(), control: true });
+  t.submit('third');
+  expect(t.chats()).toEqual(['first', 'second', 'third']);
+  await t.app.stop();
+});
+
+test("a command's answer does not end a turn another client started", async () => {
+  const t = mount();
+  gateway.listener({ kind: 'agent.start', nodeId: 'root-1', root: true } as AgentSessionEvent);
+  t.submit('next');
+  gateway.listener({ kind: 'message', role: 'assistant', content: 'Status: working', turnId: 'other-tab', control: true });
+  expect(t.chats()).toEqual([]);
+  gateway.listener({ kind: 'message', role: 'assistant', content: 'Reply', turnId: 'their-turn' });
+  expect(t.chats()).toEqual(['next']);
+  await t.app.stop();
+});

@@ -536,6 +536,8 @@ export class OctipusTuiApp {
         return {};
       case 'message': {
         if (event.role !== 'assistant' || event.progress || event.messageId) return {};
+        // A command's own answer ends only the wait for that command, never the turn that runs next to it.
+        if (event.control && this.turn && event.turnId !== this.turn.turnId) return { stale: true };
         const whose = this.answerOf(event.turnId);
         return { stale: whose === 'stale', ...(whose === 'current' ? { end: 'reply' as const } : {}) };
       }

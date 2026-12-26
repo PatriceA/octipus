@@ -3,7 +3,9 @@ import type { SessionActivity } from './activity-strip';
 
 const queueDetail = (ahead: number) => `${ahead} ahead of your new turn`;
 
-export function deliveryActivity(previous: SessionActivity | undefined, message: ChatDeliveryMessage): SessionActivity {
+export function deliveryActivity(previous: SessionActivity | undefined, message: ChatDeliveryMessage): SessionActivity | undefined {
+  // A command is answered at once, next to whatever runs.
+  if (message.control) return previous;
   if (message.outcome === 'refused') return { status: 'failed', detail: message.reason };
   if (message.outcome === 'queued' && (message.ahead ?? 0) > 0) {
     return { ...previous, status: 'queued', ahead: message.ahead, detail: queueDetail(message.ahead!), turnId: message.turnId };
@@ -28,6 +30,8 @@ export function updateActivity(previous: SessionActivity | undefined, event: Gat
   switch (event.type) {
     case 'chat.response':
     case 'chat.error': {
+      // A command's own answer (`/status`) ends no turn.
+      if (payload.control === true) return previous;
       // A completion ahead of the latest queued turn moves it forward.
       // An acknowledgement carrying our turn ID is authoritative even if
       // some preceding events were missed.

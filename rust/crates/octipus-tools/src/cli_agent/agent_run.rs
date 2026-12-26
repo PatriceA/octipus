@@ -374,13 +374,14 @@ struct RunState {
     status: &'static str,
     in_run: bool,
     pauses: HashSet<&'static str>,
-    pause_started: Option<Instant>,
+    pause_started: Option<tokio::time::Instant>,
     paused: Duration,
-    run_started: Option<Instant>,
+    run_started: Option<tokio::time::Instant>,
     /// `metadata.interruption.reason` (`markStopped`): the first stop's reason.
     stop_reason: Option<String>,
-    awaited: Option<String>,
-    approval_epoch: u64,
+    /// The open questions of this agent, oldest first, and whether a bridged
+    /// Octipus tool asks it (else a tool of the CLI itself).
+    questions: Vec<(String, bool)>,
     bridge: Option<Arc<dyn RunBridge>>,
     /// Codex guidance shown but not acknowledged (`pendingCodexGuidance`), in order.
     pending_codex: Vec<(String, Message)>,
@@ -510,7 +511,7 @@ impl CliAgentRun {
             st.pauses.remove(reason);
         }
         if !st.pauses.is_empty() && st.pause_started.is_none() {
-            st.pause_started = Some(Instant::now());
+            st.pause_started = Some(tokio::time::Instant::now());
         }
         if st.pauses.is_empty()
             && let Some(at) = st.pause_started.take()
@@ -602,21 +603,28 @@ impl CliAgentRun {
             .merged_side_effect_counters(&self.host.native_counters())
     }
 
-    /// The permission manager's wait-state change for this agent
-    /// (`onWaitStateChange`): pauses the run clock and arms the approval timeout.
-    pub fn approval_wait_changed(&self, waiting: bool, request_id: Option<String>) {
-        let (bridge, epoch) = {
+    /// One question of this agent opened or ended: the run clock stands
+    /// still while any is open, the clock of the bridged call while a
+    /// `bridged` one is, and each has its own approval timeout.
+    pub fn approval_wait_changed(&self, waiting: bool, request_id: &str, bridged: bool) {
+        let (bridge, any, any_bridged) = {
             let mut st = self.state();
             if !st.in_run {
                 return;
             }
-            st.awaited = if waiting { request_id } else { None };
-            st.approval_epoch += 1;
-            (st.bridge.clone(), st.approval_epoch)
+            st.questions.retain(|(id, _)| id != request_id);
+            if waiting {
+                st.questions.push((request_id.to_owned(), bridged));
+            }
+            (
+                st.bridge.clone(),
+                !st.questions.is_empty(),
+                st.questions.iter().any(|(_, bridged)| *bridged),
+            )
         };
-        self.set_pause("approval", waiting);
-        if let Some(b) = bridge {
-            b.set_approval_waiting(waiting);
+        self.set_pause("approval", any);
+        if let Some(b) = bridge.filter(|_| bridged) {
+            b.set_approval_waiting(any_bridged);
         }
         if waiting {
             self.emit(
@@ -626,34 +634,36 @@ impl CliAgentRun {
             // Human approvals remain mandatory; a CLI subprocess cannot hold a
             // serialized tool call while its MCP client gives up.
             let (me, after) = (self.me.clone(), self.setup.approval_timeout);
+            let request_id = request_id.to_owned();
             tokio::spawn(async move {
                 tokio::time::sleep(after).await;
-                if let Some(run) = me.upgrade()
-                    && run.state().approval_epoch == epoch
-                {
-                    run.end_approval_wait(APPROVAL_TIMEOUT_REASON);
+                if let Some(run) = me.upgrade() {
+                    run.end_approval_wait(APPROVAL_TIMEOUT_REASON, |(id, _)| *id == request_id);
                 }
             });
         }
     }
 
-    /// `endApprovalWait(reason)`.
-    fn end_approval_wait(&self, reason: &str) {
-        let (waiting, awaited, bridge) = {
+    /// `endApprovalWait(reason)` for the oldest open question `which` picks;
+    /// nothing when none does.
+    fn end_approval_wait(&self, reason: &str, which: impl Fn(&(String, bool)) -> bool) {
+        let (question, bridge) = {
             let st = self.state();
-            (
-                st.pauses.contains("approval"),
-                st.awaited.clone(),
-                st.bridge.clone(),
-            )
+            let question = st.questions.iter().find(|q| which(q)).cloned();
+            (question, st.bridge.clone())
         };
-        if !waiting || self.worker.terminal_emitted() || self.aborted() {
+        let Some((awaited, bridged)) = question else {
+            return;
+        };
+        if self.worker.terminal_emitted() || self.aborted() {
             return;
         }
-        let error = approval_wait_reason(reason, awaited.as_deref());
+        let error = approval_wait_reason(reason, Some(&awaited));
         self.worker.set_run_error(error.clone());
         // Flush an explicit not-run result before terminating the CLI transport.
-        if reason == APPROVAL_TIMEOUT_REASON && bridge.is_some_and(|b| b.end_approval_wait(&error))
+        if reason == APPROVAL_TIMEOUT_REASON
+            && bridged
+            && bridge.is_some_and(|b| b.end_approval_wait(&error))
         {
             self.state().status = "failed";
             return;
@@ -1023,7 +1033,7 @@ impl CliAgentRun {
         }));
         let abandon = with.clone();
         options.abandoned = Some(Arc::new(move |_: &str| {
-            abandon(&|run| run.end_approval_wait(APPROVAL_DISCONNECT_REASON));
+            abandon(&|run| run.end_approval_wait(APPROVAL_DISCONNECT_REASON, |q| q.1));
         }));
         let deliver = with.clone();
         options.delivered = Some(Arc::new(move || {
@@ -1246,7 +1256,7 @@ impl CliAgentRun {
         self.worker.close_steering();
         let bridge = {
             let mut st = self.state();
-            st.approval_epoch += 1;
+            st.questions.clear();
             st.in_run = false;
             st.bridge.take()
         };
@@ -1333,7 +1343,7 @@ impl CliAgentRun {
         }
         {
             let mut st = self.state();
-            st.run_started = Some(Instant::now());
+            st.run_started = Some(tokio::time::Instant::now());
             st.in_run = true;
             st.status = "running";
         }
@@ -1501,14 +1511,11 @@ Use list_tools and describe_tool to discover authorized Octipus tools, then call
         if self.aborted() {
             return Err(self.aborted_error());
         }
-        let (waiting, awaited) = {
-            let st = self.state();
-            (st.pauses.contains("approval"), st.awaited.clone())
-        };
-        if waiting {
+        let open = self.state().questions.first().cloned();
+        if let Some((awaited, _)) = open {
             return Err(CliError::plain(approval_wait_reason(
                 APPROVAL_UNFINISHED_REASON,
-                awaited.as_deref(),
+                Some(&awaited),
             )));
         }
 
@@ -1580,7 +1587,251 @@ Use list_tools and describe_tool to discover authorized Octipus tools, then call
 
 #[cfg(test)]
 mod tests {
+    use super::super::args::McpLaunch;
+    use super::super::run::PermissionFn;
+    use super::super::worker::{ContextRow, Cursor, QuotaStatus, ResolvedSettings};
     use super::*;
+
+    type Answer<'a, T> = BoxFuture<'a, Result<T, String>>;
+
+    /// A host and bridge that only record; the run is never started.
+    #[derive(Default)]
+    struct Quiet(Mutex<Vec<bool>>, Mutex<Vec<String>>);
+
+    impl RunBridge for Arc<Quiet> {
+        fn url(&self) -> String {
+            String::new()
+        }
+        fn key(&self) -> String {
+            String::new()
+        }
+        fn tool_names(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn set_approval_waiting(&self, waiting: bool) {
+            self.0.lock().unwrap().push(waiting);
+        }
+        fn end_approval_wait(&self, reason: &str) -> bool {
+            self.1.lock().unwrap().push(reason.to_owned());
+            true
+        }
+        fn close(&self) -> BoxFuture<'_, ()> {
+            Box::pin(async {})
+        }
+    }
+
+    impl WorkerHost for Quiet {
+        fn cli_settings(&self) -> Answer<'_, ResolvedSettings> {
+            unreachable!()
+        }
+        fn quota_status(&self, _: &str) -> Answer<'_, QuotaStatus> {
+            unreachable!()
+        }
+        fn mark_exhausted(&self, _: &str, _: Option<String>) -> Answer<'_, ()> {
+            unreachable!()
+        }
+        fn session_context(&self, _: &str) -> Answer<'_, Option<Value>> {
+            unreachable!()
+        }
+        fn set_cli_session(&self, _: &str, _: &str, _: Option<Value>) -> Answer<'_, ()> {
+            unreachable!()
+        }
+        fn context_messages(
+            &self,
+            _: &str,
+            _: Option<&str>,
+            _: &Cursor,
+            _: &str,
+        ) -> Answer<'_, Vec<ContextRow>> {
+            unreachable!()
+        }
+        fn merge_agent_metadata(&self, _: &str, _: Value) -> Answer<'_, ()> {
+            unreachable!()
+        }
+        fn record_usage(&self, _: Value, _: bool) -> BoxFuture<'_, ()> {
+            unreachable!()
+        }
+        fn redact(&self, _: String, _: Option<String>) -> Answer<'_, (String, Option<String>)> {
+            unreachable!()
+        }
+        fn runtime_env(
+            &self,
+            _: Vec<(String, String)>,
+            _: bool,
+        ) -> Answer<'_, (Vec<(String, String)>, Vec<String>)> {
+            unreachable!()
+        }
+        fn permission(&self) -> Option<PermissionFn> {
+            None
+        }
+        fn commentary(&self, _: String, _: String) -> BoxFuture<'_, ()> {
+            unreachable!()
+        }
+        fn emit(&self, _: &str, _: Value) {}
+    }
+
+    impl RunHost for Quiet {
+        fn session_access(&self) -> Answer<'_, Option<Value>> {
+            unreachable!()
+        }
+        fn history(&self) -> Answer<'_, HistoryLoad> {
+            unreachable!()
+        }
+        fn persist_user_message(&self, _: String) -> Answer<'_, Option<Cursor>> {
+            unreachable!()
+        }
+        fn execute_tool(
+            &self,
+            _: String,
+            _: String,
+            _: Map<String, Value>,
+            _: CancellationToken,
+        ) -> BoxFuture<'_, Result<ToolOutcome, ToolFault>> {
+            unreachable!()
+        }
+        fn skill_index(&self, _: &str, _: Option<&str>) -> Answer<'_, String> {
+            unreachable!()
+        }
+        fn work_plan(&self) -> Answer<'_, Value> {
+            unreachable!()
+        }
+        fn permission_run(&self) -> Answer<'_, Option<PermissionRun>> {
+            unreachable!()
+        }
+        fn detached_count(&self) -> usize {
+            0
+        }
+        fn detached_list(&self) -> Vec<PendingDetached> {
+            Vec::new()
+        }
+        fn take_notices(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn auto_collect_timeout(&self) -> Duration {
+            Duration::ZERO
+        }
+        fn collect_all(&self, _: Duration) -> BoxFuture<'_, Vec<ChildResult>> {
+            unreachable!()
+        }
+        fn cancel_all(&self, _: &str) {}
+        fn redeliver_last(&self) -> usize {
+            0
+        }
+        fn interrupt_waits(&self) {}
+        fn mark_collected(&self, _: String) -> Answer<'_, ()> {
+            unreachable!()
+        }
+        fn inline_ui_repair(&self, _: String) -> Answer<'_, Option<String>> {
+            unreachable!()
+        }
+        fn store_inline_ui(&self, _: String) -> Answer<'_, String> {
+            unreachable!()
+        }
+        fn audit(&self, _: bool, _: Value) -> Answer<'_, ()> {
+            unreachable!()
+        }
+        fn update_status(&self, _: Value) -> Answer<'_, ()> {
+            unreachable!()
+        }
+        fn record_completion(&self, _: Value) -> Answer<'_, ()> {
+            unreachable!()
+        }
+    }
+
+    /// A run in progress, on the test's own clock.
+    fn running(quiet: &Arc<Quiet>) -> Arc<CliAgentRun> {
+        let worker = WorkerSetup {
+            agent_id: "a1".into(),
+            session_id: "s1".into(),
+            model: "claude-code-sonnet".into(),
+            role: "general".into(),
+            root: true,
+            resume_key: None,
+            room: false,
+            space: None,
+            interrupt_ack: Duration::ZERO,
+            max_iterations: 1,
+            max_token_budget: 0,
+            timeout_ms: 0,
+            context_window_size: 0,
+            workspace_cwd: "/".into(),
+            borrowed_project: false,
+            worktree_cwd: None,
+            images: Vec::new(),
+            connection: None,
+            prompt_dumps: false,
+            shell_guard: false,
+            mcp: McpLaunch {
+                command: String::new(),
+                args: Vec::new(),
+            },
+            shell_guard_hook: None,
+            bridge_tool_names: Vec::new(),
+            tmp_dir: "/".into(),
+            home: "/".into(),
+            workspace_root: "/".into(),
+            process_env: Vec::new(),
+        };
+        let setup = RunSetup {
+            user_id: "u".into(),
+            workspace_id: None,
+            topic: "general".into(),
+            attended: true,
+            host_services: false,
+            inline_ui_offered: false,
+            pipeline: false,
+            bridge_helper: Vec::new(),
+            approval_timeout: Duration::from_mins(5),
+            created_at: Instant::now(),
+        };
+        let run = CliAgentRun::new(worker, setup, quiet.clone(), Vec::new());
+        {
+            let mut st = run.state();
+            st.run_started = Some(tokio::time::Instant::now());
+            st.in_run = true;
+            st.bridge = Some(Arc::new(quiet.clone()));
+        }
+        run
+    }
+
+    /// Two questions at once: the clock stands still until both are
+    /// answered, the bridged call's own clock only for its own question, and
+    /// each question has five minutes from when it was asked. Virtual time.
+    #[tokio::test(start_paused = true)]
+    async fn overlapping_questions_each_have_their_own_clock() {
+        let minutes = |n: u64| tokio::time::sleep(Duration::from_mins(n));
+        let quiet = Arc::new(Quiet::default());
+        let run = running(&quiet);
+        minutes(1).await;
+        run.approval_wait_changed(true, "shell", true);
+        minutes(4).await;
+        run.approval_wait_changed(true, "Bash", false);
+        // Approved, so its call runs on: five minutes after the first
+        // question nothing ends.
+        run.approval_wait_changed(false, "shell", true);
+        assert_eq!(*quiet.0.lock().unwrap(), [true, false]);
+        minutes(3).await;
+        assert_eq!(run.worker.snapshot().run_error, None);
+        assert_eq!(run.elapsed(), Duration::from_mins(1));
+        run.approval_wait_changed(false, "Bash", false);
+        minutes(10).await;
+        assert_eq!(run.worker.snapshot().run_error, None);
+        assert_eq!(run.elapsed(), Duration::from_mins(11));
+
+        // The second one is never answered: it has its own five minutes, also
+        // when the first was answered in the last one.
+        run.approval_wait_changed(true, "shell-2", true);
+        minutes(4).await;
+        run.approval_wait_changed(true, "shell-3", true);
+        run.approval_wait_changed(false, "shell-2", true);
+        assert_eq!(quiet.0.lock().unwrap().last(), Some(&true));
+        minutes(4).await;
+        assert_eq!(run.worker.snapshot().run_error, None);
+        minutes(2).await;
+        let error = approval_wait_reason(APPROVAL_TIMEOUT_REASON, Some("shell-3"));
+        assert_eq!(run.worker.snapshot().run_error, Some(error.clone()));
+        assert_eq!(*quiet.1.lock().unwrap(), [error]);
+    }
 
     #[test]
     fn approval_reason_names_the_request() {

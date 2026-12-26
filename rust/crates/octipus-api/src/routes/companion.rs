@@ -32,6 +32,7 @@ use crate::host_schema::{self as z, Field, Issue, Parsed, S};
 use crate::pipeline::{Failure, Principal, Reply, Workspace};
 use crate::routes::notes_write;
 
+pub(crate) mod light;
 pub(crate) mod threads;
 
 type Tx<'a> = Transaction<'a, Postgres>;
@@ -632,6 +633,12 @@ fn merged<'a>(labels: impl IntoIterator<Item = &'a Value>) -> Value {
     Value::Object(out)
 }
 
+/// Whether the goal is a light thread: no outcome or criteria, and only its
+/// owner marks it done.
+fn is_thread(goal: &Value) -> bool {
+    st(goal, "kind") == "thread"
+}
+
 fn terminal(goal: &Value) -> bool {
     matches!(st(goal, "state"), "completed" | "cancelled")
 }
@@ -681,7 +688,7 @@ async fn begin(state: &AppState, s: &Scope) -> R<Tx<'static>> {
 async fn goal(tx: &mut Tx<'_>, s: &Scope, id: &str, lock: bool) -> R<Value> {
     let sql = if lock {
         "SELECT to_jsonb(g)::text FROM companion_goals g
-         WHERE g.id = $1::uuid AND g.user_id = $2::uuid AND g.workspace_id = $3::uuid FOR UPDATE"
+         WHERE g.id = $1::uuid AND g.user_id = $2::uuid AND g.workspace_id = $3::uuid FOR NO KEY UPDATE"
     } else {
         "SELECT to_jsonb(g)::text FROM companion_goals g
          WHERE g.id = $1::uuid AND g.user_id = $2::uuid AND g.workspace_id = $3::uuid"
@@ -780,11 +787,18 @@ async fn read_settings(tx: &mut Tx<'_>, s: &Scope) -> R<Value> {
     Ok(Value::Object(out))
 }
 
-/// `startSession`'s project instruction.
 /// What a maintenance session's first message opens with.
 const MAINTENANCE_NOTE: &str = "MAINTENANCE SESSION: Inspect the linked incident and existing work before repair. Use maintenance_run for the explicitly configured maintenance runtime. Preserve unrelated edits. For source changes run focused tests, independent code review and build. Verify the affected project runtime before resolution. Do not restart without activation policy.\n\n";
 
+/// `startSession`'s project instruction.
 fn start_message(goal: &Value) -> String {
+    if is_thread(goal) {
+        return format!(
+            "Companion thread: {}\n\n{}\n\nContinue within this request. Report actual results and blockers. The owner reviews the result and decides when this is done.",
+            st(goal, "title"),
+            st(goal, "request")
+        );
+    }
     let criteria: Vec<String> = goal
         .get("acceptanceCriteria")
         .and_then(Value::as_array)
@@ -1448,6 +1462,13 @@ pub(crate) async fn update_goal(
     let b = node_body(&headers, &bytes);
     done(async {
         let s = scope(&p, true)?;
+        // Before the request is checked: evidence would not help either.
+        if b.as_ref().is_some_and(|b| b["state"] == "completed") {
+            let mut tx = begin(&state, &s).await?;
+            if goal(&mut tx, &s, &id, false).await.is_ok_and(|g| is_thread(&g)) {
+                return Err(fail("conflict", OWNER_MARKS_DONE));
+            }
+        }
         let data = update_schema(b.as_ref()).map_err(|i| zod(&i))?;
         no_templates(&data)?;
         let mut tx = begin(&state, &s).await?;
@@ -1493,6 +1514,12 @@ pub(crate) async fn update_goal(
         }
         goal(&mut tx, &s, &id, true).await?;
         let g = protect(&mut tx, &s, &id).await?;
+        if is_thread(&g) && st(&g, "state") == "cancelled" && data["state"] == "cancelled" {
+            // Repeated, as `POST …/cancel`: stop what is left of its work.
+            tx.commit().await?;
+            light::stop_work(&state, &s.user, &id, light::Stopping::Again).await?;
+            return Ok(g);
+        }
         if Some(int_of(&g, "revision")) != data["expectedRevision"].as_i64() {
             return Err(fail("conflict", "Goal changed; refresh before updating it"));
         }
@@ -1503,6 +1530,9 @@ pub(crate) async fn update_goal(
             && !can_transition(st(&g, "state"), to)
         {
             return Err(fail("conflict", "Goal state transition is not allowed"));
+        }
+        if is_thread(&g) && data.get("tokenBudget").is_some_and(|b| !b.is_null()) {
+            return Err(fail("conflict", "A thread has no token budget of its own"));
         }
         let evidence = data.get("evidence").and_then(Value::as_array);
         if let Some(evidence) = evidence {
@@ -1536,28 +1566,45 @@ pub(crate) async fn update_goal(
         .await?;
         let updated = goal_row(&t)?;
         if terminal(&updated) {
-            sqlx::query(
-                "UPDATE companion_session_links SET active = false, released_at = now()
-                 WHERE goal_id = $1::uuid AND active = true",
-            )
-            .bind(st(&g, "id"))
-            .execute(&mut *tx)
-            .await?;
-            sqlx::query(
-                "UPDATE companion_actions SET status = 'cancelled', updated_at = now()
-                 WHERE goal_id = $1::uuid AND status = 'queued'",
-            )
-            .bind(st(&g, "id"))
-            .execute(&mut *tx)
-            .await?;
+            release(&mut tx, st(&g, "id"), &["queued"]).await?;
         }
         tx.commit().await?;
         if terminal(&updated) {
+            let stopped = if is_thread(&updated) {
+                light::stop_work(&state, &s.user, &id, light::Stopping::Now).await
+            } else {
+                Ok(())
+            };
             journal_closed_goal(&state, &s, &updated).await;
+            stopped?;
         }
         Ok(updated)
     }
     .await)
+}
+
+/// What a try to complete a light thread as a goal is told.
+const OWNER_MARKS_DONE: &str = "This is a thread: only its owner marks it done. A finished run is ready for the owner's review.";
+
+/// End a goal's hold on its work: its links are released and its actions in
+/// `open` states cancelled.
+async fn release(tx: &mut Tx<'_>, goal: &str, open: &[&str]) -> R<()> {
+    sqlx::query(
+        "UPDATE companion_session_links SET active = false, released_at = now()
+         WHERE goal_id = $1::uuid AND active = true",
+    )
+    .bind(goal)
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "UPDATE companion_actions SET status = 'cancelled', updated_at = now()
+         WHERE goal_id = $1::uuid AND status = ANY($2)",
+    )
+    .bind(goal)
+    .bind(open)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 /// The closed goal's line in today's daily note, written by code: no model
@@ -1570,12 +1617,16 @@ async fn journal_closed_goal(state: &AppState, s: &Scope, goal: &Value) {
             .any(|label| labels.contains_key(*label))
     });
     let title: String = if marked || int_of(goal, "protectionLevel") > 1 {
-        "(protected goal)".to_owned()
+        format!("(protected {})", st(goal, "kind"))
     } else {
         let words: Vec<&str> = st(goal, "title").split_whitespace().collect();
         words.join(" ").chars().take(200).collect()
     };
-    let line = format!("Companion goal {}: {title}", st(goal, "state"));
+    let line = format!(
+        "Companion {} {}: {title}",
+        st(goal, "kind"),
+        st(goal, "state")
+    );
     let Ok(db) = state.db() else { return };
     let Some(day) = notes_write::normalize_day(None) else {
         return;
@@ -2370,18 +2421,7 @@ pub(crate) async fn start_session_with(
         let s = scope(&p, true)?;
         let data = start_schema(b.as_ref()).map_err(|i| zod(&i))?;
         no_templates(&data)?;
-        let project_path = match data.get("projectPath").and_then(Value::as_str) {
-            Some(path) => {
-                let folder = crate::project_folder::resolve(&state, &s.user, Some(&s.ws), path)
-                    .await
-                    .map_err(|why| match why {
-                        crate::project_folder::Error::Refused(m) => fail("scope_unavailable", &m),
-                        crate::project_folder::Error::Failed(m) => internal(&m),
-                    })?;
-                Some(Value::String(folder))
-            }
-            None => None,
-        };
+        let project_path = project_folder(&state, &s, &data).await?;
         let mut tx = begin(&state, &s).await?;
         let repair_revision: Option<i32> = if maintenance.is_some() {
             let found: Option<(bool, String, i32)> = sqlx::query_as(
@@ -2495,8 +2535,7 @@ pub(crate) async fn start_session_with(
             labels.push(source["flowLabel"].clone());
         }
         let labels = merged(&labels).to_string();
-        let gid = st(&g, "id");
-        let mut context = json!({ "companion": { "goalId": gid, "sourceFiles": g["attachments"] } });
+        let mut context = session_context(&g, project_path);
         if let (Some(m), Some(revision)) = (maintenance, repair_revision) {
             context["companion"]["modelName"] = json!(m.model);
             context["companionMaintenance"] = json!({ "binding": m.binding, "authorityRevision": revision });
@@ -2505,73 +2544,134 @@ pub(crate) async fn start_session_with(
                 context["companionMaintenance"]["strategyIndex"] = json!(strategy);
             }
         }
-        if let Some(project_path) = project_path {
-            context["projectPath"] = project_path;
-            context["devMode"] = json!(true);
-        }
-        let sid: String = sqlx::query_scalar(
-            "INSERT INTO sessions (user_id, workspace_id, title, channel_type, channel_id, pinned,
-               protection_level, flow_label, context)
-             VALUES ($1::uuid, $2::uuid, $3, 'webchat', $4, true, $5, $6::jsonb, $7::jsonb) RETURNING id::text",
-        )
-        .bind(&s.user)
-        .bind(&s.ws)
-        .bind(st(&g, "title"))
-        .bind(format!("companion:{gid}"))
-        .bind(i16::try_from(level).unwrap_or(i16::MAX))
-        .bind(&labels)
-        .bind(context.to_string())
-        .fetch_one(&mut *tx)
-        .await?;
-        sqlx::query(
-            "INSERT INTO companion_session_links (goal_id, session_id, origin, ownership, purpose)
-             VALUES ($1::uuid, $2::uuid, 'created', 'owner', $3)",
-        )
-        .bind(&id)
-        .bind(&sid)
-        .bind(st(&g, "outcome"))
-        .execute(&mut *tx)
-        .await?;
-        let t: String = sqlx::query_scalar(
-            "INSERT INTO companion_actions (goal_id, request_key, session_id, kind, basis, attachments,
-               protection_level, flow_label, message, authority_settings_id, authority_revision, incident_id, strategy_index)
-             VALUES ($1::uuid, $2::uuid, $3::uuid, 'start_session', $8::jsonb, $4::jsonb, $5, $6::jsonb, $7, $9::uuid, $10::bigint,
-               $11::uuid, $12::int)
-             RETURNING to_jsonb(companion_actions)::text",
-        )
-        .bind(&id)
-        .bind(key)
-        .bind(&sid)
-        .bind(g["attachments"].to_string())
-        .bind(level)
-        .bind(&labels)
-        .bind(if maintenance.is_some() {
+        let message = if maintenance.is_some() {
             format!("{MAINTENANCE_NOTE}{}", start_message(&g))
         } else {
             start_message(&g)
-        })
-        .bind(&stamp.basis)
-        .bind(&stamp.settings_id)
-        .bind(stamp.revision)
-        .bind(repair.as_ref().map(|r| r.0.as_str()))
-        .bind(repair.as_ref().map(|r| r.1))
-        .fetch_one(&mut *tx)
-        .await?;
-        sqlx::query(
-            "UPDATE companion_goals SET state = 'active', revision = $4, protection_level = $5, updated_at = now()
-             WHERE id = $1::uuid AND user_id = $2::uuid AND workspace_id = $3::uuid",
+        };
+        let action = insert_session(
+            &mut tx,
+            &s,
+            &g,
+            &NewSession {
+                key,
+                context,
+                level,
+                labels,
+                message,
+                stamp,
+                repair,
+            },
         )
-        .bind(&id)
-        .bind(&s.user)
-        .bind(&s.ws)
-        .bind(int_of(&g, "revision") + 1)
-        .bind(level)
-        .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        row(&t)
+        Ok(action)
     }
     .await)
+}
+
+/// The request's `projectPath`, resolved to a folder its owner may use.
+async fn project_folder(state: &AppState, s: &Scope, data: &Value) -> R<Option<Value>> {
+    let Some(path) = data.get("projectPath").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let folder = crate::project_folder::resolve(state, &s.user, Some(&s.ws), path)
+        .await
+        .map_err(|why| match why {
+            crate::project_folder::Error::Refused(m) => fail("scope_unavailable", &m),
+            crate::project_folder::Error::Failed(m) => internal(&m),
+        })?;
+    Ok(Some(Value::String(folder)))
+}
+
+/// The context of a session that works for goal `g`.
+fn session_context(g: &Value, project_path: Option<Value>) -> Value {
+    let mut context =
+        json!({ "companion": { "goalId": g["id"], "sourceFiles": g["attachments"] } });
+    if let Some(project_path) = project_path {
+        context["projectPath"] = project_path;
+        context["devMode"] = json!(true);
+    }
+    context
+}
+
+/// A goal's new session and the action that starts it.
+struct NewSession<'a> {
+    key: &'a str,
+    context: Value,
+    level: i64,
+    /// Flow labels, as JSON.
+    labels: String,
+    message: String,
+    stamp: &'a Stamp,
+    /// The incident and the strategy a maintenance session repairs with.
+    repair: Option<(String, i32)>,
+}
+
+/// The session, its link and its queued `start_session` action, and the goal
+/// `g` made active. Returns the action.
+async fn insert_session(tx: &mut Tx<'_>, s: &Scope, g: &Value, new: &NewSession<'_>) -> R<Value> {
+    let gid = st(g, "id");
+    // A pinned session is never archived or deleted by the cleanup and stays on
+    // top of the session list. A thread is one of many: it is kept while it is
+    // open, as all supervised work, and ages like a chat once it has ended.
+    let sid: String = sqlx::query_scalar(
+        "INSERT INTO sessions (user_id, workspace_id, title, channel_type, channel_id, pinned,
+           protection_level, flow_label, context)
+         VALUES ($1::uuid, $2::uuid, $3, 'webchat', $4, $8, $5, $6::jsonb, $7::jsonb) RETURNING id::text",
+    )
+    .bind(&s.user)
+    .bind(&s.ws)
+    .bind(st(g, "title"))
+    .bind(format!("companion:{gid}"))
+    .bind(i16::try_from(new.level).unwrap_or(i16::MAX))
+    .bind(&new.labels)
+    .bind(new.context.to_string())
+    .bind(!is_thread(g))
+    .fetch_one(&mut **tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO companion_session_links (goal_id, session_id, origin, ownership, purpose)
+         VALUES ($1::uuid, $2::uuid, 'created', 'owner', $3)",
+    )
+    .bind(gid)
+    .bind(&sid)
+    .bind(st(g, if is_thread(g) { "title" } else { "outcome" }))
+    .execute(&mut **tx)
+    .await?;
+    let t: String = sqlx::query_scalar(
+        "INSERT INTO companion_actions (goal_id, request_key, session_id, kind, basis, attachments,
+           protection_level, flow_label, message, authority_settings_id, authority_revision, incident_id, strategy_index)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, 'start_session', $8::jsonb, $4::jsonb, $5, $6::jsonb, $7, $9::uuid, $10::bigint,
+           $11::uuid, $12::int)
+         RETURNING to_jsonb(companion_actions)::text",
+    )
+    .bind(gid)
+    .bind(new.key)
+    .bind(&sid)
+    .bind(g["attachments"].to_string())
+    .bind(new.level)
+    .bind(&new.labels)
+    .bind(&new.message)
+    .bind(&new.stamp.basis)
+    .bind(&new.stamp.settings_id)
+    .bind(new.stamp.revision)
+    .bind(new.repair.as_ref().map(|r| r.0.as_str()))
+    .bind(new.repair.as_ref().map(|r| r.1))
+    .fetch_one(&mut **tx)
+    .await?;
+    sqlx::query(
+        "UPDATE companion_goals SET state = 'active', revision = $4, protection_level = $5, updated_at = now()
+         WHERE id = $1::uuid AND user_id = $2::uuid AND workspace_id = $3::uuid",
+    )
+    .bind(gid)
+    .bind(&s.user)
+    .bind(&s.ws)
+    .bind(int_of(g, "revision") + 1)
+    .bind(new.level)
+    .execute(&mut **tx)
+    .await?;
+    row(&t)
 }
 
 async fn owner_files(
@@ -2920,14 +3020,29 @@ pub(crate) async fn control(
             .await?;
         tx.commit().await?;
         if to == "paused" {
-            pause_owned_session(&state, &s, &session_id).await?;
+            stop_owned_session(
+                &state,
+                &s,
+                &session_id,
+                "companion_pause",
+                "The owner paused this session.",
+            )
+            .await?;
         }
         Ok(json!({ "sessionId": session_id, "state": to }))
     }
     .await)
 }
 
-async fn pause_owned_session(state: &AppState, scope: &Scope, session: &str) -> R<()> {
+/// Stop a session's running turn and pipelines and close its open requests;
+/// `event` and `why` say what stopped them.
+async fn stop_owned_session(
+    state: &AppState,
+    scope: &Scope,
+    session: &str,
+    event: &str,
+    why: &str,
+) -> R<()> {
     let db = state.db().map_err(|error| internal(&error.to_string()))?;
     if let Some(manager) = crate::agent_host::live_manager(state) {
         let _ = manager.stop_session(session, Some(&scope.user));
@@ -2944,7 +3059,7 @@ async fn pause_owned_session(state: &AppState, scope: &Scope, session: &str) -> 
     .await?;
     let actor = octipus_agent::pipeline_walk::StopActor {
         user_id: scope.user.clone(),
-        event: "companion_pause".into(),
+        event: event.into(),
     };
     for run in runs {
         octipus_agent::pipeline_walk::stop_pipeline(db, &run, Some(&actor), || {})
@@ -2953,12 +3068,7 @@ async fn pause_owned_session(state: &AppState, scope: &Scope, session: &str) -> 
     }
     state
         .approvals
-        .expire_session(
-            state,
-            &scope.user,
-            session,
-            "The owner paused this session.",
-        )
+        .expire_session(state, &scope.user, session, why)
         .await
         .map_err(|error| internal(&error.to_string()))?;
     Ok(())

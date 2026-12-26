@@ -165,6 +165,15 @@ async fn a_turn_and_its_child_are_traced_masked_and_deleted_with_the_session() {
     role_tools(&pool, "coding", &json!(["filesystem", "shell"])).await;
     let app = app(&pool);
     opt_in(&app, true).await;
+    // The record's row comes well after its line in the file.
+    exec(
+        &pool,
+        "CREATE FUNCTION late_row() RETURNS trigger LANGUAGE plpgsql AS
+           $$ BEGIN PERFORM pg_sleep(1); RETURN NEW; END $$;
+         CREATE TRIGGER late_row BEFORE INSERT ON trajectory_runs FOR EACH ROW
+           EXECUTE FUNCTION late_row();",
+    )
+    .await;
     // Another agent's check during the turn.
     exec(
         &pool,
@@ -267,10 +276,19 @@ async fn a_turn_and_its_child_are_traced_masked_and_deleted_with_the_session() {
     );
     let path = root.path().join(compact["trace"].as_str().unwrap());
     assert_eq!(lines(&path)[0], parent[0]);
-    let tokens: i32 = sqlx::query_scalar("SELECT total_tokens FROM trajectory_runs")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    // The row follows its line in the file.
+    let mut row: Option<i32> = None;
+    for _ in 0..200 {
+        row = sqlx::query_scalar("SELECT total_tokens FROM trajectory_runs")
+            .fetch_optional(&pool)
+            .await
+            .unwrap();
+        if row.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let tokens = row.expect("the turn's row");
     assert_eq!(compact["totalTokens"], tokens);
     assert!(tokens >= 24, "{tokens}");
     let steps = compact["steps"].to_string();

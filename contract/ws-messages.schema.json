@@ -62,6 +62,11 @@
           "description": "Set for `queued`: turns that run before this one (0 = starts now).",
           "type": "number"
         },
+        "control": {
+          "const": true,
+          "description": "A command (`/status`, `/stop`) that is answered at once: a running turn goes on.",
+          "type": "boolean"
+          },
         "followupId": {
           "description": "Set for `queued` when the server keeps queued messages: the kept message's id, for `chat.queue.*`.",
           "type": "string"

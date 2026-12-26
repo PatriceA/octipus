@@ -5,7 +5,7 @@
 //! `tool_actions` row whose status says how it ended.
 //!
 //! An attended caller is asked through [`crate::approval`] (a pipeline caller
-//! is refused, see [`crate::approval::promptable`]). Not here: pipeline
+//! is refused). Not here: pipeline
 //! replay review (`reviewPipeline`).
 
 use std::collections::{HashMap, HashSet};
@@ -442,7 +442,7 @@ async fn ask_person(
         &format!("Check earlier {first} outcome before continuing"),
     )
     .await?;
-    if !crate::approval::wait(db, &review).await {
+    if !crate::approval::wait(db, caller, &review).await.0 {
         return Err(DispatchError::RecoveryReview("Recovery approval was not granted. Do not repeat the uncertain actions. Read-only checks remain available.".into()));
     }
     // Acknowledge what the person saw; a newer uncertain action is asked

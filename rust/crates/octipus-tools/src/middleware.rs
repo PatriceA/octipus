@@ -81,6 +81,9 @@ pub struct Caller {
     /// requester ([`crate::space_route`]). `None` in a shared workspace is
     /// denied (built without a space scope).
     pub space: Option<crate::space_route::SpaceScope>,
+    /// The process's permission manager, which an ASK is put through
+    /// ([`crate::approval`]).
+    pub permissions: Option<Arc<octipus_agent::permissions::PermissionManager>>,
 }
 
 /// A live `executionEnvironmentFor(context)`; an error refuses the call.
@@ -1097,7 +1100,7 @@ pub async fn dispatch(
         let request_id =
             crate::approval::request(db, caller, id, action, &Value::Object(args.clone()), name)
                 .await?;
-        if !crate::approval::wait(db, &request_id).await {
+        if !crate::approval::wait(db, caller, &request_id).await.0 {
             return Err(DispatchError::Failed(format!(
                 "Approval was not granted for {id}.{action}"
             )));

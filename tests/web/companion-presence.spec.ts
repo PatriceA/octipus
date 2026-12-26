@@ -100,6 +100,62 @@ test('the conversation on screen does not notify; another one does', async ({ au
   await expect(page).toHaveTitle('Octipus');
 });
 
+test('an answer the open Companion conversation shows is not notified as well', async ({ authenticatedPage: page }) => {
+  const gateway = await stubGateway(page);
+  const notifications = await stubNotifications(page);
+  await enableNotifications(page);
+  await page.route('**/api/persona', route => json(route, 200, persona));
+  await page.route('**/api/companion/settings', route => json(route, 200, { enabled: true, modelName: 'm', supervisorSessionId: 'sess-2' }));
+  await page.route('**/api/sessions/sess-2/messages?*', route => json(route, 200, { messages: [] }));
+  const turns: string[] = [];
+  await page.route('**/api/chat', route => {
+    // The server publishes the end of the turn, then answers.
+    turns.push(route.request().postDataJSON().turnId);
+    gateway.event('chat.response', { response: { response: 'All done.' }, turnId: turns.at(-1) }, 'sess-2');
+    return json(route, 200, { response: 'All done.' });
+  });
+  await page.goto('/settings?tab=appearance');
+  await expect.poll(() => gateway.subscribed()).toBe(1);
+  await page.bringToFront();
+  await page.getByRole('button', { name: 'Open Octipus companion' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Octipus companion' });
+  await dialog.getByRole('textbox', { name: 'Message Companion' }).fill('Tidy the notes');
+  await dialog.getByRole('button', { name: 'Send to Companion' }).click();
+  await expect.poll(() => turns.length).toBe(1);
+  // Events arrive in order: only the next one is notified.
+  gateway.event('chat.error', { error: 'Provider timed out' }, 'sess-3');
+  await expect.poll(notifications.shown).toEqual([expect.objectContaining({ body: 'Provider timed out' })]);
+
+  // Closed, the conversation shows nothing: a late answer is notified. The
+  // browser hides the dialog a moment before the page knows, so wait for the
+  // page to give the turn back.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('octipus.companion.notified'))).not.toContain(turns[0]);
+  gateway.event('chat.response', { response: { response: 'And the map.' }, turnId: turns[0] }, 'sess-2');
+  await expect.poll(async () => (await notifications.shown()).map(shown => shown.body)).toEqual(['Provider timed out', 'And the map.']);
+});
+
+test("a program's turn ends the work without a notification", async ({ authenticatedPage: page }) => {
+  const gateway = await stubGateway(page);
+  const notifications = await stubNotifications(page, { away: true });
+  await enableNotifications(page);
+  await page.route('**/api/persona', route => json(route, 200, persona));
+  await page.goto('/settings');
+  await expect.poll(() => gateway.subscribed()).toBe(1);
+  gateway.event('rootAgent.status', { message: 'Case 7' }, 'sess-7');
+  const icon = page.locator('link[rel="icon"][data-companion]');
+  await expect(icon).toHaveAttribute('data-companion', 'working');
+  // An eval run, an MCP call, and a command's answer.
+  gateway.event('chat.response', { oneShot: true, response: { response: 'Case 7 passed.' } }, 'sess-7');
+  await expect(icon).toHaveCount(0);
+  gateway.event('chat.error', { oneShot: true, error: 'Case 8 failed' }, 'sess-8');
+  gateway.event('chat.response', { control: true, response: { response: 'Status: idle.' } }, 'sess-9');
+  // Events arrive in order: only this one is notified.
+  gateway.event('chat.error', { error: 'Provider timed out' }, 'sess-3');
+  await expect.poll(notifications.shown).toEqual([expect.objectContaining({ body: 'Provider timed out' })]);
+});
+
 test('presence settings ask for permission, send a test, and remember choices', async ({ authenticatedPage: page }) => {
   await stubGateway(page);
   const notifications = await stubNotifications(page, { initial: 'default' });

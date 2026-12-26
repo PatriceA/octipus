@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use super::agents::host;
-use super::sessions::{body_object, find_scoped, has_chat_scope, is_shared_workspace};
+use super::sessions::{body_object, find_scoped, has_chat_scope, is_shared_workspace, may_act};
 use crate::AppState;
 use crate::gateway::handlers::commands::{ModelChoice, choose_model, no_text};
 use crate::pipeline::{Failure, Principal, Reply, Workspace};
@@ -68,13 +68,31 @@ struct ChatBody {
     session_id: Option<String>,
     channel: Option<String>,
     one_shot: bool,
+    /// A program that looks after the turn's open questions itself.
+    waits_for_approval: bool,
     output_mode: Option<&'static str>,
     spoken: bool,
     /// `fileRefs`, validated.
     file_refs: Vec<Value>,
     /// The model this turn's root agent runs on, instead of the session's.
     model: Option<String>,
+    /// The client's own id for this turn, echoed on `chat.sent` and on the
+    /// events that end it.
+    turn_id: Option<String>,
     want: Diagnostics,
+}
+
+impl ChatBody {
+    /// A program sends this turn (an eval run, an MCP client), not a person
+    /// at a client: nobody follows it.
+    fn program(&self) -> bool {
+        self.one_shot || self.channel.as_deref() == Some("mcp")
+    }
+
+    /// Nobody can answer what the turn asks.
+    fn unattended(&self) -> bool {
+        self.program() && !self.waits_for_approval
+    }
 }
 
 /// What the caller asked to be told about its turn.
@@ -133,15 +151,24 @@ fn parse_body(b: &Map<String, Value>) -> Result<ChatBody, Failure> {
         }
         Some(_) => return Err(invalid()),
     };
+    let turn_id = string("turnId")?;
+    if turn_id
+        .as_ref()
+        .is_some_and(|t| !(1..=64).contains(&t.chars().count()))
+    {
+        return Err(invalid());
+    }
     Ok(ChatBody {
         message,
         session_id: string("sessionId")?,
         channel: string("channel")?,
         one_shot: boolean("oneShot")?,
+        waits_for_approval: boolean("waitForApproval")?,
         output_mode,
         spoken: boolean("spoken")?,
         file_refs,
         model: string("model")?,
+        turn_id,
         want: Diagnostics {
             tools_used: boolean("toolsUsed")?,
             routed_roles: boolean("routedRoles")?,
@@ -163,7 +190,10 @@ pub(crate) async fn chat(
         return Ok(Reply::ok(json!({ "error": "Not authenticated" })).into_response());
     };
     let db = state.db()?.clone();
-    let fingerprint = Value::Object(b);
+    // A client that retries under its key may well name the turn anew.
+    let mut asked = b;
+    asked.remove("turnId");
+    let fingerprint = Value::Object(asked);
     let parsed = Arc::new(parsed);
     // In a task of its own: a client that hangs up drops this handler, and
     // the turn, its answer and the key's record must not end with it.
@@ -221,14 +251,18 @@ async fn chat_turn(
     };
     // ponytail: devMode / projectPath are dropped (the non-admin rule); an
     // admin's dev session comes with the dev-mode tool group.
+    // An admin also finds another user's chat by id: the turn is refused
+    // there, and as on the socket nobody is told of it.
+    let mut own = true;
     let session_id = match body.session_id.as_ref().filter(|id| !id.is_empty()) {
         Some(id) => {
-            if find_scoped(db, p, id).await?.is_none() {
+            let Some(session) = find_scoped(db, p, id).await? else {
                 return Ok(Reply::status(
                     StatusCode::NOT_FOUND,
                     json!({ "error": "Session not found" }),
                 ));
-            }
+            };
+            own = may_act(Some(&session), &user.id);
             id.clone()
         }
         None => create_session(db, p, &user.id, body).await?,
@@ -255,6 +289,8 @@ async fn chat_turn(
             )
             .await?;
         if matches!(decided, Decision::Resolved(_)) {
+            // No turn ended: the one that asked goes on, and its own end is
+            // what the other clients wait for (`approval.resolved` told them).
             return Ok(Reply::ok(json!({
                 "response": format!("Answered: {answer}"),
                 "sessionId": session_id,
@@ -273,13 +309,25 @@ async fn chat_turn(
                 forced_output_mode: body.output_mode,
                 spoken: body.spoken,
                 attached_files: body.file_refs.clone(),
+                unattended: body.unattended(),
+                turn_id: body.turn_id.clone(),
                 model,
                 ..MessageOptions::default()
             },
         )
         .await;
+    if own {
+        service
+            .publish_turn_end(
+                &user.id,
+                &session_id,
+                body.turn_id.as_deref(),
+                body.program(),
+                &result,
+            )
+            .await;
+    }
     // ponytail: a one-shot caller's hang-up does not stop its run (`chat`).
-    let _ = body.one_shot;
     match result {
         Ok(r) => {
             let mut out = r.to_json();
@@ -296,6 +344,9 @@ async fn chat_turn(
             if let Some(m) = out.as_object_mut() {
                 m.extend(facts);
                 m.remove("spoken");
+                if r.control {
+                    m.insert("control".into(), Value::Bool(true));
+                }
                 // Only what is not a plain success is told (`notStarted` too).
                 if r.outcome == Some(TurnOutcome::Success) {
                     m.remove("outcome");
@@ -603,7 +654,7 @@ mod tests {
 
     #[test]
     fn body_validation_rejects_null_and_wrong_optional_types() {
-        for field in ["sessionId", "channel", "projectPath", "model"] {
+        for field in ["sessionId", "channel", "projectPath", "model", "turnId"] {
             for value in [Value::Null, json!(false), json!(1), json!([]), json!({})] {
                 let mut body = json!({"message": "/help"});
                 body[field] = value;
@@ -612,6 +663,7 @@ mod tests {
         }
         for field in [
             "oneShot",
+            "waitForApproval",
             "spoken",
             "routedRoles",
             "toolsUsed",
@@ -630,6 +682,18 @@ mod tests {
                 body[field] = value;
                 assert!(parse_body(body.as_object().unwrap()).is_err(), "{body}");
             }
+        }
+    }
+
+    /// The contract names what the route reads of a program's turn.
+    #[test]
+    fn the_contract_has_the_turn_options() {
+        let contract: Value =
+            serde_json::from_str(include_str!("../../../../../contract/openapi.json")).unwrap();
+        let body = &contract["paths"]["/api/chat"]["post"]["requestBody"]["content"]["application/json"]
+            ["schema"]["properties"];
+        for field in ["oneShot", "waitForApproval", "spoken", "toolsUsed", "usage"] {
+            assert_eq!(body[field]["type"], "boolean", "{field}");
         }
     }
 
@@ -728,6 +792,7 @@ mod tests {
         }
         for field in [
             "oneShot",
+            "waitForApproval",
             "spoken",
             "routedRoles",
             "toolsUsed",
