@@ -613,7 +613,8 @@ phone, so it is asked aloud ("I need your permission to use … Say yes to allow
 it, or no."): only a plain yes (yes, okay, go ahead, ja) allows it; anything
 else refuses it, and whatever you said beyond a plain no is then your next
 request. What you say answers a question only when its line had begun to play
-before you began to speak; one you did not get to hear is asked (again).
+before you began to speak; one you did not get to hear is asked (again), and
+then only what you say to the new reading counts.
 Several questions are asked one after the other. One still open when
 you hang up is refused, and so is one that comes later. A request that yes or no
 cannot answer (a secret, a form of a vendor CLI) is refused and you are told so;

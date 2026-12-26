@@ -291,16 +291,22 @@ impl MediaCall {
         let was_active = g.endpointer.active();
         let events = g.endpointer.push(&pcm);
         let mut ended = false;
+        let mut barged = false;
         for event in events {
             match event {
+                // The start of the speech that has just barged in.
+                EndpointEvent::SpeechStart if std::mem::take(&mut barged) => {}
                 EndpointEvent::BargeIn | EndpointEvent::SpeechStart => {
-                    self.cancel_reply(&mut g);
+                    barged = matches!(event, EndpointEvent::BargeIn);
+                    // Before the reply is cut off: what is cut off here may be
+                    // the line that this answers.
                     let began = Instant::now().checked_sub(ONSET);
                     g.answers = self
                         .assistant
                         .as_ref()
                         .zip(began)
                         .and_then(|(a, began)| a.answers(began));
+                    self.cancel_reply(&mut g);
                 }
                 EndpointEvent::SpeechEnd(pcm) => {
                     ended = true;

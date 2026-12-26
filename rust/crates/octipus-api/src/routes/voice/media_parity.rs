@@ -841,7 +841,7 @@ async fn only_what_is_said_after_a_question_played_answers_it() {
     assert_eq!(line.log(), json!([["permission", "p3", true]]));
 }
 
-/// A line that was cut off before its scheduled play time was not heard.
+/// A line that was cut off is read out again; only that reading counts then.
 #[tokio::test(start_paused = true)]
 async fn a_line_cut_off_before_it_plays_was_not_asked() {
     let line = Line::new(json!({}));
@@ -851,8 +851,73 @@ async fn a_line_cut_off_before_it_plays_was_not_asked() {
     line.a.cut_off();
     assert_eq!(line.a.answers(soon), None);
     line.a.playing("p1", Instant::now());
+    assert_eq!(line.a.answers(soon).as_deref(), Some("p1"));
+    line.a.cut_off();
+    assert_eq!(line.a.answers(soon), None);
+    // Played to its end, it stays asked.
+    line.a.playing("p1", Instant::now());
+    line.a.finished("p1");
     line.a.cut_off();
     assert_eq!(line.a.answers(soon).as_deref(), Some("p1"));
+}
+
+/// A question that is asked again waits for its new reading.
+#[tokio::test]
+async fn a_question_asked_again_is_not_answered_before_it_plays() {
+    let line = Line::new(json!({}));
+    // Its first reading broke off halfway: the rest could not be spoken.
+    line.asks("p1");
+    line.a.playing("p1", Instant::now());
+    let mut again = line.a.reply();
+    while !matches!(again.recv().await, Some(ReplyPiece::Question { .. })) {}
+    assert_eq!(line.a.answers(Instant::now()), None);
+    // Read out, but the caller had spoken before that.
+    said_early(&line, "p1").await;
+    assert_eq!(line.a.answers(Instant::now()), None);
+    assert_eq!(line.log(), json!([]));
+}
+
+/// "yes", begun before the finished line of `id`, up to its next reading.
+async fn said_early(line: &Line, id: &str) {
+    line.a.playing(id, Instant::now());
+    line.a.finished(id);
+    line.a.heard("yes", None);
+    let mut rx = line.a.reply();
+    while !matches!(rx.recv().await, Some(ReplyPiece::Question { .. })) {}
+}
+
+/// The caller answers into the line and goes on before that is understood.
+#[tokio::test]
+async fn an_answer_in_two_parts_is_one_answer() {
+    let line = Line::new(json!({}));
+    line.asks("p1");
+    line.a.playing("p1", Instant::now());
+    line.a.heard("yes", line.a.answers(Instant::now()));
+    line.a.cut_off();
+    line.a.heard("please", line.a.answers(Instant::now()));
+    heard(&line.a, line.a.reply()).await;
+    assert_eq!(line.log(), json!([["permission", "p1", true]]));
+}
+
+/// A yes to a question that was answered in the app meanwhile is no message.
+#[tokio::test]
+async fn a_yes_to_a_question_that_is_over_sends_nothing() {
+    let line = Line::new(json!({}));
+    line.asks("p1");
+    heard(&line.a, line.a.reply()).await;
+    let answers = line.a.answers(Instant::now());
+    line.event("permission.resolved", json!({ "requestId": "p1" }));
+    line.a.heard("yes", answers.clone());
+    heard(&line.a, line.a.reply()).await;
+    assert_eq!(line.log(), json!([]));
+    // More than that is one, and so is a yes to the agent's own words.
+    line.a.heard("yes and tell me the time", answers);
+    heard(&line.a, line.a.reply()).await;
+    said(&line.a, "yes").await;
+    assert_eq!(
+        line.log(),
+        json!([["send", "yes and tell me the time"], ["send", "yes"]])
+    );
 }
 
 /// A yes that cannot be saved refuses the question and says so. A refusal

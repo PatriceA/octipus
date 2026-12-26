@@ -239,3 +239,30 @@ async fn a_yes_to_one_question_does_not_answer_the_next() {
     assert_eq!(phone.asked("p3"), 1);
     phone.yes_answers("p3").await;
 }
+
+/// The caller answers the agent's own words while the question's line begins:
+/// a yes before that line is read out again is not its answer.
+#[tokio::test(start_paused = true)]
+async fn a_yes_before_the_second_reading_does_not_answer_the_question() {
+    let phone = Phone::tidying("Shall I also mail Tom?").await;
+    phone.event("permission.request", "p1");
+    phone.line(false, 900).await;
+    // Heard 0.2 s into the line of p1, which is then read out again.
+    phone.say("yes").await;
+    assert_eq!(phone.asked("p1"), 2);
+    phone.say("yes please").await;
+    assert_eq!(phone.log(), json!([]));
+    assert_eq!(phone.asked("p1"), 3);
+    phone.yes_answers("p1").await;
+}
+
+/// A yes in the middle of the question's line is its answer.
+#[tokio::test(start_paused = true)]
+async fn a_yes_into_the_line_answers_the_question() {
+    let phone = Phone::tidying("").await;
+    phone.event("permission.request", "p1");
+    phone.line(false, 1000).await;
+    phone.say("yes").await;
+    assert_eq!(phone.asked("p1"), 1);
+    assert_eq!(phone.log(), json!([["permission", "p1", true]]));
+}

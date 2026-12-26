@@ -213,11 +213,12 @@ impl PhoneAssistant {
         }
     }
 
-    /// The reply was cut off: a line that had not begun to play was not heard.
+    /// The reply was cut off: a line that was not played to its end is read
+    /// out again, and what is said before that is not its answer. Take what
+    /// cut it off ([`Self::answers`]) first.
     pub(crate) fn cut_off(&self) {
-        let now = Instant::now();
         if let Some(q) = self.lock().open.front_mut()
-            && q.played.is_some_and(|at| at > now)
+            && !q.finished
         {
             q.played = None;
         }
@@ -335,9 +336,11 @@ impl PhoneAssistant {
             let _ = tx.send(ReplyPiece::Delta(format!("{gap}{notice}\n\n")));
             gap = "";
         }
-        let Some(q) = s.open.front().filter(|q| !q.finished) else {
+        let Some(q) = s.open.front_mut().filter(|q| !q.finished) else {
             return false;
         };
+        // Only this reading counts from here on.
+        q.played = None;
         if !gap.is_empty() {
             let _ = tx.send(ReplyPiece::Delta(gap.to_owned()));
         }
@@ -504,22 +507,29 @@ impl PhoneAssistant {
             if s.closed {
                 return None;
             }
+            // What the caller began with, and went on with before it was
+            // understood: the first of it may have cut the question's line off.
+            let to = said.first().and_then(|h| h.answers.as_ref());
+            let to = to.filter(|_| {
+                said.iter()
+                    .all(|h| h.answers.is_none() || h.answers.as_ref() == to)
+            });
+            let all_plain = texts.iter().all(|t| spoken_answer(t).is_some());
             let question = match s.open.front_mut() {
                 // Only what was said to this very question answers it.
-                Some(q)
-                    if said
-                        .iter()
-                        .all(|h| h.answers.as_ref() == Some(&q.request_id)) =>
-                {
-                    s.open.pop_front()
-                }
+                Some(q) if to == Some(&q.request_id) => s.open.pop_front(),
                 Some(q) => {
                     // Said before it was put to the caller: ask it (again).
                     q.finished = false;
-                    if texts.iter().all(|t| spoken_answer(t).is_some()) {
+                    q.played = None;
+                    if all_plain {
                         return Some((follow(s.turn.clone()), None));
                     }
                     None
+                }
+                // To a question that was answered elsewhere meanwhile.
+                None if to.is_some() && all_plain => {
+                    return Some((follow(s.turn.clone()), None));
                 }
                 None => None,
             };
