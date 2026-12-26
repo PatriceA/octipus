@@ -25,6 +25,8 @@ export interface LineDiff {
   removed: number;
   /** True if the patch was capped (more changes than `maxPatchLines`). */
   truncated: boolean;
+  /** Line number, in both versions, of the patch's first line. */
+  firstLine: number;
 }
 
 interface DiffOptions {
@@ -120,5 +122,5 @@ export function computeLineDiff(before: string, after: string, opts: DiffOptions
   }
 
   const patch = all.map((op) => `${op.t}${op.line}`).join('\n') + (truncated ? '\n… (diff truncated)' : '');
-  return { patch, added, removed, truncated };
+  return { patch, added, removed, truncated, firstLine: Math.max(start - context, 0) + 1 };
 }

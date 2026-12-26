@@ -66,6 +66,44 @@ test('phone session tools search and page recorded files, then review and refres
   await expect(dialog.getByRole('region', { name: 'repo-one' })).toBeVisible();
   await dialog.getByRole('region', { name: 'repo-two' }).getByRole('button', { name: /shared\.ts/ }).click();
   await expect(dialog.getByText('Changed second repo', { exact: false })).toBeVisible();
+
+  // Comments on lines go into the message box as one block.
+  await dialog.getByRole('button', { name: 'Comment on removed line 1' }).click();
+  await dialog.getByRole('textbox', { name: 'Comment on removed line 1' }).fill('keep this');
+  await dialog.getByRole('textbox', { name: 'Comment on removed line 1' }).press('Enter');
+  await dialog.getByRole('button', { name: 'Comment on line 1' }).click();
+  await dialog.getByRole('textbox', { name: 'Comment on line 1' }).press('Escape');
+  await expect(dialog.getByRole('textbox', { name: 'Comment on line 1' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Comment on line 1' }).click();
+  await dialog.getByRole('textbox', { name: 'Comment on line 1' }).fill('name the repo');
+  await dialog.getByRole('button', { name: 'Save comment' }).click();
+  await expect(dialog.getByRole('status').filter({ hasText: '2 line comments' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Add to message' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('textarea')).toHaveValue([
+    'Comments on specific lines:',
+    `- ${secondFile.path}, removed line 1: \`Previous value\``,
+    '  keep this',
+    `- ${secondFile.path}, line 1: \`Changed second repo\``,
+    '  name the repo',
+  ].join('\n'));
+
+  // A file takes them the same way.
+  await page.locator('textarea').fill('');
+  await page.getByRole('button', { name: 'Session tools', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Files', exact: true }).click();
+  await dialog.getByRole('searchbox', { name: 'Search session files' }).fill('repo-two');
+  await dialog.getByRole('region', { name: 'repo-two' }).getByRole('button', { name: /shared\.ts/ }).click();
+  await page.getByRole('button', { name: 'Comment', exact: true }).click();
+  await page.getByRole('button', { name: 'Comment on line 1' }).click();
+  await page.getByRole('textbox', { name: 'Comment on line 1' }).fill('shorter');
+  await page.getByRole('textbox', { name: 'Comment on line 1' }).press('Enter');
+  await page.getByRole('button', { name: 'Add to message' }).click();
+  await expect(page.locator('textarea')).toHaveValue(
+    `Comments on specific lines:\n- ${secondFile.path}, line 1: \`Second repo source text\`\n  shorter`);
+  await page.getByRole('button', { name: 'Session tools', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Changes', exact: true }).click();
+  await dialog.getByRole('region', { name: 'repo-two' }).getByRole('button', { name: /shared\.ts/ }).click();
   cleaned = true;
   await dialog.getByRole('button', { name: 'Refresh changes' }).click();
   await expect(dialog.getByRole('region', { name: 'repo-two' })).toHaveCount(0);
