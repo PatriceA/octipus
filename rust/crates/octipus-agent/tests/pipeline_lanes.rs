@@ -217,6 +217,8 @@ struct Log {
     stage_caps: Vec<(String, Option<i32>, Option<i32>)>,
     /// `Ask::Decision` prompts shown.
     decision_asks: usize,
+    /// The open decisions when an asking item's Implement ran again.
+    open_on_rerun: Vec<Value>,
     /// QA escalations shown.
     escalations: usize,
     /// The feedback each QA escalation carried (#39).
@@ -796,6 +798,8 @@ impl Fx {
                             "need a choice\n```handoff\n{{\"completedWork\": \"nothing\", \"blockedOnDecision\": {{\"itemId\": \"{item_id}\", \"question\": \"Which way?\"{options}}}}}\n```"
                         ));
                     }
+                    let open = open_decisions(&outcome(&self.pool, &run.pipeline_id).await.meta);
+                    self.log.lock().unwrap().open_on_rerun = open;
                     let row: (String, Option<String>, Option<String>) = sqlx::query_as(
                         "SELECT status::text, input, output FROM pipeline_nodes
                           WHERE pipeline_id = $1::uuid AND name = 'Implement'",
@@ -4041,6 +4045,77 @@ async fn editing_the_lane_item_behind_an_open_decision_withdraws_it_issue9() {
     check_withdrawal(true, true).await;
 }
 
+/// Known issue #91: the run paused on an expired question and the owner
+/// settled it with a plan edit and one resume instead of an answer. The
+/// question goes away, also when the edit names other items than the one it
+/// was about, and the item that depends on it starts without another resume.
+async fn check_settled_by_a_plan_edit(lane_path: bool, skip: bool) {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let body = ["Implement", "QA"];
+    let lanes = |own: Value, touches: &str| {
+        let mut own = own;
+        if lane_path {
+            own["touches"] = json!([touches]);
+        }
+        Some(own)
+    };
+    let items = vec![
+        Item {
+            decide: true,
+            ..item("A", lanes(json!({}), "a"))
+        },
+        item("B", lanes(json!({ "dependsOn": ["A"] }), "b")),
+    ];
+    let meta = json!({ "maxParallelItems": if lane_path { 2 } else { 1 }, "decisionExpires": 1 });
+    let (manager, id) = walk(&pool, git, items, meta, &body).await;
+    let o = outcome(&pool, &id).await;
+    assert_eq!(o.status, "paused", "{}", o.summary);
+    assert_eq!(open_decisions(&o.meta).len(), 1, "{}", o.meta);
+    let edit = if skip {
+        json!([{ "skip": [item_id(&o, "A")] }])
+    } else {
+        json!([{ "update": [{ "id": item_id(&o, "B"), "detail": "take the left way" }] }])
+    };
+    sqlx::query("UPDATE pipelines SET metadata = metadata || jsonb_build_object('pendingItemEdits', $2::jsonb) WHERE id = $1::uuid")
+        .bind(&id)
+        .bind(edit.to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    manager
+        .resume(&config(), &id, &specs(&body), None, false)
+        .await
+        .unwrap();
+    let o = settled(&pool, &id).await;
+    assert_eq!(o.status, "completed", "{}", o.summary);
+    assert_eq!(o.items["A"], if skip { "skipped" } else { "done" });
+    assert_eq!(o.items["B"], "done");
+    assert!(open_decisions(&o.meta).is_empty(), "{}", o.meta);
+    assert!(o.meta.get("userDecisions").is_none(), "{}", o.meta);
+    assert_eq!(manager.effects().log.lock().unwrap().decision_asks, 1);
+}
+
+#[tokio::test]
+async fn a_question_settled_by_editing_another_item_goes_away_issue91() {
+    check_settled_by_a_plan_edit(false, false).await;
+}
+
+#[tokio::test]
+async fn a_lane_question_settled_by_editing_another_item_goes_away_issue91() {
+    check_settled_by_a_plan_edit(true, false).await;
+}
+
+#[tokio::test]
+async fn a_question_of_an_item_skipped_while_paused_goes_away_issue91() {
+    check_settled_by_a_plan_edit(false, true).await;
+}
+
+#[tokio::test]
+async fn a_lane_question_of_an_item_skipped_while_paused_goes_away_issue91() {
+    check_settled_by_a_plan_edit(true, true).await;
+}
+
 /// Known issue #9, live answer: the item behind the prompt is edited and
 /// the answer to the old prompt arrives at once, before the withdrawal
 /// poll looks. The answer is refused (the prompt's item revision changed),
@@ -4211,7 +4286,9 @@ async fn a_lane_answer_to_a_replaced_prompt_is_refused_issue9() {
 
 /// Known issue #9, live prompt replaced: a newer question or option set replaces the
 /// prompt shown while the walk waits, and the answer to the shown prompt
-/// arrives. The walk refuses it and the newer question stays open.
+/// arrives. The walk refuses it and the newer question stays open. A lane
+/// starts its stage again at once: the question is still open then, and goes
+/// away when the stage finishes without asking (#91).
 async fn check_live_answer_to_a_replaced_prompt(lane_path: bool, replace_options: bool) {
     let (_pg, pool) = migrated().await;
     let (_dir, git) = repo();
@@ -4238,7 +4315,12 @@ async fn check_live_answer_to_a_replaced_prompt(lane_path: bool, replace_options
     let (manager, id) = walk(&pool, git, items, meta, &body).await;
     let o = outcome(&pool, &id).await;
     assert!(o.meta.get("userDecisions").is_none(), "{}", o.meta);
-    let open = open_decisions(&o.meta);
+    let open = if lane_path {
+        assert!(open_decisions(&o.meta).is_empty(), "{}", o.meta);
+        manager.effects().log.lock().unwrap().open_on_rerun.clone()
+    } else {
+        open_decisions(&o.meta)
+    };
     assert_eq!(open.len(), 1, "{}", o.meta);
     if replace_options {
         assert_eq!(open[0]["options"], json!(["up", "down"]));

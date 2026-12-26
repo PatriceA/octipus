@@ -490,6 +490,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **A pipeline question you settled another way goes away.** When you answered a
+  paused pipeline by changing its plan and resuming it, the old question stayed
+  recorded. The status kept showing it, and the pipeline refused to push or open
+  pull requests for that plan item. The question now goes away when the stage
+  finishes without asking again, or when its plan item is finished or skipped.
+
 - **`/stop` stops at once.** Typed during an answer, `/stop`, `/status` and `/clear`
   waited until the answer was finished. A stop right after a message said that no
   agent was running and let the answer go on, and messages waiting in the queue
