@@ -254,6 +254,9 @@ struct Tools {
     space: Option<octipus_tools::space_route::SpaceScope>,
     /// `context.space` for the handlers (role, guest folders, git author).
     space_run: Option<octipus_tools::environment::SpaceRun>,
+    /// The caller is looking at a page that waits for the answer, so an MCP
+    /// call the rules ask about is put to them.
+    person_waiting: bool,
 }
 
 /// The scorer gate's host for one swarm child (`buildScorerContext`): the
@@ -1455,6 +1458,7 @@ async fn runtime_of(
         email,
         space,
         space_run,
+        person_waiting: false,
     })
 }
 
@@ -1541,16 +1545,8 @@ async fn space_github_token(
     .map(|d| d.plaintext)
 }
 
-/// An unattended collector uses the same per-tool authority as a turn.
-/// Store its structured response as the snapshot rather than model-formatted text.
-pub(crate) async fn artifact_value(
-    state: &Arc<AppState>,
-    owner: &str,
-    workspace: Option<String>,
-    server: Option<&str>,
-    name: &str,
-    args: Value,
-) -> Result<Value, String> {
+/// The tools of a call that no agent loop makes.
+async fn hosted_runtime(state: &Arc<AppState>, turn: Turn) -> Result<Tools, String> {
     let native = state
         .native
         .as_ref()
@@ -1563,6 +1559,32 @@ pub(crate) async fn artifact_value(
     if crate::routes::tools::trusted_extensions(native, &settings.service) {
         return Err(crate::routes::tools::EXTENSION_HOOKS_REFUSAL.into());
     }
+    build_runtime(state, native, &settings, turn, false).await
+}
+
+/// What the page of an MCP App asks of its server, judged as a tool call of
+/// `turn`: `name` is `mcp_app_call` or `mcp_read_resource`.
+pub(crate) async fn app_call(
+    state: &Arc<AppState>,
+    turn: Turn,
+    name: &'static str,
+    args: Value,
+) -> Result<Value, String> {
+    let mut runtime = hosted_runtime(state, turn).await?;
+    runtime.person_waiting = true;
+    runtime.call_raw(None, name, args, false).await
+}
+
+/// An unattended collector uses the same per-tool authority as a turn.
+/// Store its structured response as the snapshot rather than model-formatted text.
+pub(crate) async fn artifact_value(
+    state: &Arc<AppState>,
+    owner: &str,
+    workspace: Option<String>,
+    server: Option<&str>,
+    name: &str,
+    args: Value,
+) -> Result<Value, String> {
     let synthetic = format!("artifact-refresh:{owner}");
     let turn = Turn {
         agent: AgentRef::Fixed(synthetic.clone()),
@@ -1577,7 +1599,7 @@ pub(crate) async fn artifact_value(
         trigger: "schedule".into(),
         companion_revision: None,
     };
-    let runtime = build_runtime(state, native, &settings, turn, false).await?;
+    let runtime = hosted_runtime(state, turn).await?;
     if let Some(server) = server {
         return runtime
             .call_raw(
@@ -2292,7 +2314,11 @@ impl Tools {
             workspace_id: t.workspace_id.clone(),
             role: t.role.clone(),
             root: t.root,
-            attended: (self.email || t.trigger == "monitor").then_some(false),
+            attended: if self.person_waiting {
+                Some(true)
+            } else {
+                (self.email || t.trigger == "monitor").then_some(false)
+            },
             trigger: t.trigger.clone(),
             metadata: stage_metadata(&agent_id),
             companion_maintenance: self.companion_maintenance().await,

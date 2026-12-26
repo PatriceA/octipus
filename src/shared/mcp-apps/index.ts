@@ -139,6 +139,8 @@ export interface McpAppStep {
   height?: number;
   /** Ask the person before doing it; answer the request with [`appAnswer`]. */
   ask?: { id: number | string; link: string } | { id: number | string; message: string };
+  /** For the app's own server, through the backend's permission check. */
+  call?: { id: number | string; method: 'tools/call' | 'resources/read'; params: Record<string, unknown> };
 }
 
 export interface McpAppHostInfo {
@@ -183,7 +185,7 @@ export function appStep(data: unknown, info: McpAppHostInfo): McpAppStep {
       return reply({
         protocolVersion: MCP_APP_PROTOCOL,
         hostInfo: { name: 'Octipus', version: '1' },
-        hostCapabilities: { openLinks: {} },
+        hostCapabilities: { openLinks: {}, serverTools: {}, serverResources: {} },
         hostContext: {
           theme: info.theme,
           locale: info.locale,
@@ -198,6 +200,14 @@ export function appStep(data: unknown, info: McpAppHostInfo): McpAppStep {
       return reply({});
     case 'ui/request-display-mode':
       return reply({ mode: 'inline' });
+    case 'tools/call':
+      return typeof params.name === 'string' && params.name
+        ? { send: [], call: { id, method: data.method, params: { name: params.name, arguments: isObject(params.arguments) ? params.arguments : {} } } }
+        : refuse('The call names no tool.', -32602);
+    case 'resources/read':
+      return typeof params.uri === 'string' && params.uri
+        ? { send: [], call: { id, method: data.method, params: { uri: params.uri } } }
+        : refuse('The read names no resource.', -32602);
     case 'ui/open-link':
       return typeof params.url === 'string' && isSafeInlineUiLink(params.url)
         ? { send: [], ask: { id, link: params.url } }

@@ -22,7 +22,11 @@ test.describe('MCP Apps protocol', () => {
 
   test('what it may not do is refused', () => {
     const error = (data: object) => (appStep({ jsonrpc: '2.0', id: 2, ...data }, info).send[0] as { error: { code: number } }).error.code;
-    expect(error({ method: 'tools/call', params: { name: 'delete' } })).toBe(-32601);
+    expect(error({ method: 'sampling/createMessage', params: {} })).toBe(-32601);
+    expect(error({ method: 'tools/call', params: {} })).toBe(-32602);
+    // A call goes to the app's own server through the backend, never from here.
+    expect(appStep({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'refresh', extra: 1 } }, info))
+      .toEqual({ send: [], call: { id: 3, method: 'tools/call', params: { name: 'refresh', arguments: {} } } });
     expect(error({ method: 'ui/open-link', params: { url: 'http://example.com' } })).toBe(-32000);
     expect(error({ method: 'ui/open-link', params: { url: 'javascript:alert(1)' } })).toBe(-32000);
     expect(appStep('nonsense', info)).toEqual({ send: [] });
@@ -84,6 +88,52 @@ test('an app gets its call, has no network and asks before adding a message', as
   await expect(app.locator('#out')).toContainText('message accepted');
   await expect(page.getByRole('textbox').last()).toHaveValue('Show tomorrow too');
   expect(outside).toEqual([]);
+});
+
+/** Calls a tool of its server twice over and says what came back. */
+const CALLER = `<!doctype html><html><body><pre id="out"></pre><button id="go">Refresh</button><script>
+  const out = document.getElementById('out');
+  const log = (t) => { out.textContent += t + '\\n'; };
+  const send = (m) => window.parent.postMessage({ jsonrpc: '2.0', ...m }, '*');
+  window.addEventListener('message', (e) => {
+    const m = e.data;
+    if (m.id === 1) log('tools ' + !!m.result.hostCapabilities.serverTools);
+    if (m.id > 1) log(m.id + ' ' + (m.error ? m.error.message : m.result.content[0].text));
+  });
+  let id = 1;
+  document.getElementById('go').onclick = () => { for (let i = 0; i < 2; i++) send({ id: ++id, method: 'tools/call', params: { name: 'refresh', arguments: { city: 'Bern' } } }); };
+  send({ id: 1, method: 'ui/initialize', params: {} });
+</script></body></html>`;
+
+test('an app calls its server through the backend, one call at a time', async ({ authenticatedPage: page }) => {
+  const calls: unknown[] = [];
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/sessions/sess-1/messages**', route => json(route, 200, { messages: [answer] }));
+  await page.route('**/api/sessions/sess-1/apps/app-1', route => json(route, 200, { html: CALLER }));
+  await page.route('**/api/sessions/sess-1/apps/app-1/call', async (route) => {
+    calls.push(route.request().postDataJSON());
+    if (calls.length > 1) return json(route, 409, { error: 'Permission denied for mcp.weather.refresh' });
+    await held;
+    return json(route, 200, { result: { content: [{ type: 'text', text: 'rain' }] } });
+  });
+  await page.goto('/chat');
+  await selectChatSession(page, 'sess-1');
+  const card = page.getByTestId('mcp-app');
+  await card.getByRole('button', { name: 'Show' }).click();
+  const app = card.frameLocator('iframe').frameLocator('iframe');
+  await expect(app.locator('#out')).toContainText('tools true');
+
+  await app.getByRole('button', { name: 'Refresh' }).click();
+  await expect(app.locator('#out')).toContainText('3 Another call is running.');
+  await expect(card.getByRole('status')).toHaveText('Calling refresh…');
+  release();
+  await expect(app.locator('#out')).toContainText('2 rain');
+  await expect(card.getByRole('status')).toHaveCount(0);
+  expect(calls).toEqual([{ method: 'tools/call', params: { name: 'refresh', arguments: { city: 'Bern' } } }]);
+
+  await app.getByRole('button', { name: 'Refresh' }).click();
+  await expect(app.locator('#out')).toContainText('4 Permission denied for mcp.weather.refresh');
 });
 
 test('an app that leaves its page is stopped, and a gone server says so', async ({ authenticatedPage: page }) => {
