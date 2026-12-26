@@ -509,6 +509,11 @@ async fn a_stop_reaches_a_turn_that_is_still_starting() {
             } else {
                 turn = Some(answer);
             }
+        } else if event["type"] == "chat.error" {
+            // The stop came before the kept message was taken from the queue.
+            assert_eq!(event["payload"]["turnId"], "LONG-RUN think", "{event}");
+            assert_eq!(event["payload"]["cancelled"], true, "{event}");
+            turn = Some(event["payload"]["error"].to_string());
         }
     }
     let (stop, turn) = (stop.unwrap(), turn.unwrap());
