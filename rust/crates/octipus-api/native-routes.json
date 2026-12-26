@@ -3962,6 +3962,11 @@
     },
     {
       "method": "POST",
+      "path": "/api/sessions/{id}/apps/{appId}/call",
+      "group": "sessions"
+    },
+    {
+      "method": "POST",
       "path": "/api/sessions/{id}/inline-ui/{blockId}/promote",
       "group": "sessions"
     },

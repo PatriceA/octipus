@@ -88,7 +88,7 @@ pub struct Catalog {
     pub instructions: Option<String>,
     pub tools: Vec<Value>,
     /// Names of the tools only the server's app may call.
-    pub app_only: Vec<String>,
+    pub app_only: Vec<Value>,
     pub resources: Vec<Value>,
     pub templates: Vec<Value>,
     pub prompts: Vec<Value>,
@@ -172,15 +172,22 @@ impl Connection {
         let (tools, app_only): (Vec<_>, Vec<_>) = tools.into_iter().partition(apps::model_visible);
         let mut catalog = lock(&self.catalog);
         catalog.tools = tools;
-        catalog.app_only = app_only
-            .iter()
-            .filter_map(|t| t["name"].as_str().map(str::to_owned))
-            .collect();
+        catalog.app_only = app_only;
         Ok(())
     }
 
     fn app_only(&self, tool: &str) -> bool {
-        lock(&self.catalog).app_only.iter().any(|t| t == tool)
+        lock(&self.catalog)
+            .app_only
+            .iter()
+            .any(|t| t["name"] == tool)
+    }
+
+    /// Whether the server's own page may call `tool`: one it lists, for it.
+    fn app_may_call(&self, tool: &str) -> bool {
+        let catalog = lock(&self.catalog);
+        let mut listed = catalog.tools.iter().chain(&catalog.app_only);
+        listed.any(|t| t["name"] == tool && apps::app_visible(t))
     }
 
     /// `drainPages`: every page of a paginated list.
@@ -1166,7 +1173,7 @@ impl Bridge {
         tool: &str,
         args: Value,
     ) -> Result<Value, String> {
-        self.call_tool_checked(id, tool, args, None)
+        self.call_tool_checked(id, tool, args, None, false)
             .await
             .map_err(|e| e.to_string())
     }
@@ -1177,6 +1184,7 @@ impl Bridge {
         tool: &str,
         args: Value,
         context: Option<&crate::ToolContext>,
+        from_app: bool,
     ) -> Result<Value, crate::ToolError> {
         use crate::ToolError;
 
@@ -1212,7 +1220,12 @@ impl Bridge {
             )));
         };
         self.check_current(&conn, context).await?;
-        if resolve_tool_exposure(&conn.server(), tool) == "hidden" || conn.app_only(tool) {
+        let other_audience = if from_app {
+            !conn.app_may_call(tool)
+        } else {
+            conn.app_only(tool)
+        };
+        if resolve_tool_exposure(&conn.server(), tool) == "hidden" || other_audience {
             return Err(hidden());
         }
         match conn

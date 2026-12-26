@@ -30,6 +30,14 @@ pub fn ui_resource(tool: &Value) -> Option<&str> {
         .filter(|uri| uri.starts_with("ui://"))
 }
 
+/// Whether the server's page may call `tool`.
+#[must_use]
+pub fn app_visible(tool: &Value) -> bool {
+    tool["_meta"]["ui"]["visibility"]
+        .as_array()
+        .is_none_or(|v| v.iter().any(|who| who == "app"))
+}
+
 /// Whether the model may see `tool`: some are for the server's app only.
 #[must_use]
 pub fn model_visible(tool: &Value) -> bool {
@@ -39,6 +47,29 @@ pub fn model_visible(tool: &Value) -> bool {
 }
 
 impl Bridge {
+    /// Refuse a page's call of a tool that is not for it, before anyone is
+    /// asked to allow it.
+    ///
+    /// # Errors
+    /// The server is not connected, or the tool is not one its app may call.
+    pub(super) async fn check_app_tool(
+        self: &std::sync::Arc<Self>,
+        server_id: &str,
+        tool: &str,
+    ) -> Result<(), ToolError> {
+        self.ensure_connected(server_id).await;
+        let connection = self.connection(server_id).ok_or_else(|| {
+            ToolError::NotExecuted(format!("MCP server not connected: {server_id}"))
+        })?;
+        if connection.app_may_call(tool) {
+            Ok(())
+        } else {
+            Err(ToolError::NotExecuted(format!(
+                "MCP tool '{tool}' on server '{server_id}' is not one its app may call."
+            )))
+        }
+    }
+
     /// Keep a finished call of a tool with a page for the turn's answer.
     pub(super) fn record_app(
         &self,
