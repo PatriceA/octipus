@@ -68,6 +68,8 @@ pub struct NewFollowup {
     pub owner_id: String,
     pub content: String,
     pub has_files: bool,
+    /// The session files it carries (`fileRefs`), handed to its turn.
+    pub file_refs: Vec<Value>,
     pub mode: String,
     pub turn_id: Option<String>,
     pub spoken: bool,
@@ -84,6 +86,8 @@ pub struct Followup {
     pub owner_id: String,
     pub content: String,
     pub has_files: bool,
+    /// The session files it carries (`fileRefs`), handed to its turn.
+    pub file_refs: Vec<Value>,
     pub mode: String,
     pub turn_id: Option<String>,
     pub spoken: bool,
@@ -244,7 +248,8 @@ pub struct PgFollowups(pub PgPool);
 
 const COLUMNS: &str = "id::text, session_id::text, owner_id::text, content, has_files, mode,
     turn_id, spoken, output_mode, source, position, status,
-    (extract(epoch FROM held_until) * 1000)::int8, (extract(epoch FROM created_at) * 1000)::int8";
+    (extract(epoch FROM held_until) * 1000)::int8, (extract(epoch FROM created_at) * 1000)::int8,
+    file_refs::text";
 
 fn read(r: &sqlx::postgres::PgRow) -> Followup {
     Followup {
@@ -264,6 +269,7 @@ fn read(r: &sqlx::postgres::PgRow) -> Followup {
             .get::<Option<i64>, _>(12)
             .and_then(DateTime::from_timestamp_millis),
         created_at: DateTime::from_timestamp_millis(r.get(13)).unwrap_or_default(),
+        file_refs: serde_json::from_str(r.get::<&str, _>(14)).unwrap_or_default(),
     }
 }
 
@@ -301,8 +307,8 @@ impl FollowupStore for PgFollowups {
                 .map_err(|e| err(&e))?;
             let row = sqlx::query(sqlx::AssertSqlSafe(format!(
                 "INSERT INTO session_followups
-                   (session_id, owner_id, content, has_files, mode, turn_id, spoken, output_mode, source, position)
-                 VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9,
+                   (session_id, owner_id, content, has_files, mode, turn_id, spoken, output_mode, source, file_refs, position)
+                 VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10::jsonb,
                    (SELECT coalesce(max(position), 0) + 1 FROM session_followups WHERE session_id = $1::uuid))
                  RETURNING {COLUMNS}"
             )))
@@ -315,6 +321,7 @@ impl FollowupStore for PgFollowups {
             .bind(new.spoken)
             .bind(&new.output_mode)
             .bind(&new.source)
+            .bind(Value::Array(new.file_refs.clone()).to_string())
             .fetch_one(&mut *tx)
             .await
             .map_err(|e| err(&e))?;
@@ -735,6 +742,7 @@ impl FollowupStore for MemFollowups {
                 owner_id: new.owner_id.clone(),
                 content: new.content.clone(),
                 has_files: new.has_files,
+                file_refs: new.file_refs.clone(),
                 mode: new.mode.clone(),
                 turn_id: new.turn_id.clone(),
                 spoken: new.spoken,

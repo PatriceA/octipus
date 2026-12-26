@@ -147,6 +147,13 @@ export type GatewayEventType =
   // A chat.send turn that failed: every tab of the user showing the session
   // stops its spinner and shows the error.
   | 'chat.error'
+  // The user row of a `chat.send` with a `turnId` is stored: payload
+  // `{ messageId, turnId }`, so the client knows its message by its row.
+  | 'chat.sent'
+  // A message took the place of an earlier one (`chat.send` with `replaces`):
+  // payload `{ messageId, turnId? }`. That message and everything after it left
+  // the conversation; every tab drops them, but for the message of `turnId`.
+  | 'chat.rewound'
   // Approval / permission flows
   | 'agent.approval_required'
   // A root-agent approval left the pending list (answered, timed out,
@@ -413,6 +420,14 @@ export const ChatSendSchema = z.object({
    * up on (stopped, disconnected).
    */
   turnId: z.string().min(1).max(64).optional(),
+  /**
+   * The user's own earlier message this one takes the place of (edit and
+   * resend). A running turn is stopped, that message and everything after it
+   * leave the conversation (`chat.rewound`), and this one runs as a normal
+   * turn; `mode` is ignored. `chat.delivery` refuses a message that cannot be
+   * replaced, and then nothing has changed.
+   */
+  replaces: z.string().uuid().optional(),
 });
 
 export const CommandSchema = z.object({

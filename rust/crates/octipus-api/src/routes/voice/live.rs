@@ -296,8 +296,11 @@ impl Protocol {
 /// `pcm16leResample`: a dangling odd byte is dropped.
 fn resample(pcm: &[u8], r: &mut Resampler) -> Vec<u8> {
     let samples: Vec<i16> = pcm
-        .chunks_exact(2)
-        .map(|b| i16::from_le_bytes([b[0], b[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .copied()
+        .map(i16::from_le_bytes)
         .collect();
     if samples.is_empty() {
         return vec![];

@@ -166,10 +166,8 @@ fn template_value(path: &str, ctx: &Value, now: DateTime<Utc>) -> Option<String>
                     At::Date
                 } else if let Some(v) = m.get(part) {
                     At::Json(v)
-                } else if let Some(p) = OBJECT_PROTO.iter().find(|p| **p == part) {
-                    At::Proto(p)
                 } else {
-                    return None;
+                    At::Proto(OBJECT_PROTO.iter().find(|p| **p == part)?)
                 }
             }
             At::Json(Value::Array(a)) if part == "length" => At::Len(a.len()),

@@ -2840,8 +2840,7 @@ async fn create_task(s: &Scope<'_>, args: &Map<String, Value>, ctx: &ToolContext
 
 /// `checkNewNoteLink` without an anchor: the caller's own note, in reach.
 async fn check_note(s: &Scope<'_>, note: &str) -> R<()> {
-    let found = if is_uuid(note) {
-        sqlx::query_scalar::<_, bool>(
+    let found = is_uuid(note) && sqlx::query_scalar::<_, bool>(
             "SELECT TRUE FROM notes n WHERE n.id = $3::uuid AND n.user_id = $1::uuid
                AND (n.workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspaces pw WHERE pw.id = n.workspace_id AND pw.kind = 'personal'))
                AND ($2::uuid IS NULL OR n.workspace_id = $2::uuid OR n.workspace_id IS NULL)",
@@ -2851,10 +2850,7 @@ async fn check_note(s: &Scope<'_>, note: &str) -> R<()> {
         .bind(note)
         .fetch_optional(s.db)
         .await?
-        .is_some()
-    } else {
-        false
-    };
+        .is_some();
     if found {
         Ok(())
     } else {

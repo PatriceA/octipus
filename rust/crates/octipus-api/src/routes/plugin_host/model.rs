@@ -439,7 +439,7 @@ async fn complete(
             host,
             &row,
             &g.user_id,
-            system.map(&out).as_deref(),
+            system.map(out).as_deref(),
             &out(prompt),
         )
         .await?

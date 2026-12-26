@@ -850,6 +850,8 @@ impl MessageHandler for Dispatcher {
                         if kind == "chat.steer" {
                             send.turn_id = None;
                             send.has_files = false;
+                            send.file_refs.clear();
+                            send.replaces = None;
                         }
                         chat.chat_send(conn, send, reply).await;
                     }

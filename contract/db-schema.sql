@@ -3286,6 +3286,7 @@ CREATE TABLE public.session_followups (
     owner_id uuid NOT NULL,
     content text NOT NULL,
     has_files boolean DEFAULT false NOT NULL,
+    file_refs jsonb DEFAULT '[]'::jsonb NOT NULL,
     mode text DEFAULT 'auto'::text NOT NULL,
     turn_id text,
     spoken boolean DEFAULT false NOT NULL,

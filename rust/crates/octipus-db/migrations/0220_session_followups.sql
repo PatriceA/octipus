@@ -10,6 +10,7 @@ CREATE TABLE session_followups (
   owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   content text NOT NULL,
   has_files boolean NOT NULL DEFAULT false,
+  file_refs jsonb NOT NULL DEFAULT '[]'::jsonb,
   mode text NOT NULL DEFAULT 'auto',
   turn_id text,
   spoken boolean NOT NULL DEFAULT false,

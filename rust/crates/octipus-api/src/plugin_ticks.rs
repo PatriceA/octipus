@@ -76,7 +76,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// input?}`) of `pkg`, run as `actor`; the disposer unbinds it. A cron
 /// expression that does not parse binds nothing (the manifest check
 /// refuses it at install).
-#[must_use]
+#[must_use = "Keep the disposer so the schedule can be cancelled"]
 pub fn bind_schedule(pkg: &str, decl: &Value, actor: Option<&str>) -> Disposer {
     let s = |k: &str| decl[k].as_str().unwrap_or_default().to_owned();
     let spec = match parse_cron(&s("cron")) {

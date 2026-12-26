@@ -2,3 +2,5 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 # Product names that are not code: `..` keeps clippy's defaults.
 doc-valid-idents = ["PGlite", ".."]
+# Keep the existing structured CLI and plugin package errors inline.
+large-error-threshold = 161

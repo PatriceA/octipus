@@ -976,13 +976,11 @@ async fn fcm_send(
             Ok(res) => {
                 let status = res.status().as_u16();
                 let detail = res.text().await.unwrap_or_default();
-                let gone = serde_json::from_str::<Value>(&detail)
-                    .ok()
-                    .is_some_and(|v| {
-                        v["error"]["details"]
-                            .as_array()
-                            .is_some_and(|d| d.iter().any(|d| d["errorCode"] == "UNREGISTERED"))
-                    });
+                let gone = serde_json::from_str::<Value>(&detail).is_ok_and(|v| {
+                    v["error"]["details"]
+                        .as_array()
+                        .is_some_and(|d| d.iter().any(|d| d["errorCode"] == "UNREGISTERED"))
+                });
                 if status == 404 || gone {
                     dead.push(token.clone());
                 } else {

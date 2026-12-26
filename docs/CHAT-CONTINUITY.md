@@ -21,6 +21,35 @@ findings, blockers or changes of direction. There is no timed narration quota.
 User decisions still use `request_user_approval`; a progress message does not
 pause execution or wait for an answer.
 
+## Edit and resend
+
+In the web chat, **Edit** under one of your own messages opens it in place.
+Sending it takes the old message and everything after it out of the
+conversation and answers the new one there, with the files the old one had. If
+a turn of that chat is running, it is stopped first. Commands, answers to an
+interactive view and room messages have no Edit. The TUI and the mobile app do
+not offer it yet.
+
+What was done in the replaced part stays done: changed files, sent mail, saved
+memories and token usage are not undone.
+
+The client sends `chat.send` with `replaces: <message id>`. The server checks
+first and answers `refused` with the reason, leaving the chat and any running
+turn alone, when the message is not one the user wrote, is no longer in the
+chat, or is from before the conversation was cleared. Otherwise:
+
+- the replaced rows stay in the database as internal rows with `replacedAt`;
+  history and later model calls leave them out
+- a compaction summary is kept only when it ends before the edited message
+- a saved CLI conversation is dropped, so the CLI starts a new one from the
+  remaining history
+- `chat.rewound { messageId, turnId }` tells every open tab to drop that
+  message and what follows it
+
+`chat.sent { messageId, turnId }` follows when the new message is stored. It is
+sent for every message that carries a `turnId`, so that a client learns the id
+it needs to edit a message it has just sent.
+
 ## CLI compaction
 
 For a session with a saved root CLI conversation, `/compact` compacts that vendor

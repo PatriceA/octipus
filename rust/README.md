@@ -31,7 +31,7 @@ The [native route inventory](crates/octipus-api/native-routes.json) and
 
 ## Running
 
-Build both binaries with the pinned Rust 1.96 toolchain. From the
+Build both binaries with the pinned Rust 1.101.0 toolchain. From the
 repository root:
 
 ```sh

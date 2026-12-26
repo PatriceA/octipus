@@ -290,8 +290,10 @@ Effort: medium.
 finds no vendor turn id is still refused or queued as in S1.
 
 - Migration `0220_session_followups` adds the table. It also has `turn_id`,
-  `spoken`, `output_mode` and `has_files`, so a restored message answers its
-  client as the original send would. `held_until` holds S6 edits. The store
+  `spoken`, `output_mode`, `has_files` and `file_refs`, so a restored message
+  answers its client as the original send would and its turn gets the same
+  files. A `replaces` send (edit and resend) runs as a `restart` and is not
+  kept. `held_until` holds S6 edits. The store
   is `rust/crates/octipus-agent/src/service/followups.rs`: `PgFollowups` in
   production, `MemFollowups` for tests.
 - A `chat.send` that waits for the session's turn is written before its place

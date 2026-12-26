@@ -192,11 +192,11 @@ fn drive<'js>(
         Function::new(ctx.clone(), move |args: Rest<Value<'js>>| {
             bridge(&args.0, &events, &finished);
         })
-        .map_err(&err)?
+        .map_err(err)?
     };
     let prelude: Function = ctx
         .eval_with_options(PRELUDE, options("codemode-prelude.js"))
-        .map_err(&err)?;
+        .map_err(err)?;
     let api: Object = prelude
         .call((
             bridge_fn,
@@ -204,10 +204,10 @@ fn drive<'js>(
             launch.globals_json.as_str(),
             launch.store_json.as_str(),
         ))
-        .map_err(&err)?;
-    let settle: Function = api.get("settle").map_err(&err)?;
-    let run: Function = api.get("run").map_err(&err)?;
-    let stalled: Function = api.get("stalled").map_err(&err)?;
+        .map_err(err)?;
+    let settle: Function = api.get("settle").map_err(err)?;
+    let run: Function = api.get("run").map_err(err)?;
+    let stalled: Function = api.get("stalled").map_err(err)?;
 
     // The prefix shares the first line with the script, so reported line
     // numbers match the script as written.
@@ -226,10 +226,10 @@ fn drive<'js>(
             Ok(caught) => script_failed(caught),
             Err(_) => "Error: Promise job failed".to_owned(),
         })?;
-        stalled.call::<_, ()>((This(api.clone()),)).map_err(&err)
+        stalled.call::<_, ()>((This(api.clone()),)).map_err(err)
     };
     run.call::<_, ()>((This(api.clone()), script))
-        .map_err(&err)?;
+        .map_err(err)?;
     drain()?;
     while !finished.get() {
         let Ok(reply) = replies.recv() else {
@@ -237,7 +237,7 @@ fn drive<'js>(
         };
         settle
             .call::<_, ()>((This(api.clone()), reply.id, reply.ok, reply.payload))
-            .map_err(&err)?;
+            .map_err(err)?;
         drain()?;
     }
     Ok(())
