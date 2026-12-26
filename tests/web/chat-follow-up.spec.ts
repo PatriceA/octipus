@@ -35,6 +35,8 @@ test('Enter steers, Ctrl+Enter queues, and holding Ctrl shows it on the Send but
   const send = page.getByRole('button', { name: 'Send message', exact: true });
   await input.fill('Also check the logs');
   await expect(send).toHaveAttribute('data-follow-up', 'steer');
+  // The live tests and scripts find it by its title, turn or no turn.
+  await expect(page.getByTitle('Send message', { exact: true })).toBeVisible();
   await page.keyboard.down('Control');
   await expect(send).toHaveAttribute('data-follow-up', 'queue');
   await page.keyboard.up('Control');

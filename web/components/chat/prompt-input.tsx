@@ -943,12 +943,14 @@ export default function PromptInput({
                 ? 'bg-primary text-on-primary hover:bg-primary-dim'
                 : 'bg-surface-container-high text-on-surface-variant'
             )}
-            title={turnRunning ? `${FOLLOW_UP_LABEL[shownMode]}: ${FOLLOW_UP_DESCRIPTION[shownMode].toLowerCase()} (${modKeyLabel()}+Enter: ${FOLLOW_UP_LABEL[otherMode(shownMode)].toLowerCase()})` : 'Send message'}
+            // Stable: scripts and the live tests find the button by it. What it
+            // does while a turn runs is its label and its description.
+            title="Send message"
           >
             <ArrowUp className="h-4 w-4" aria-hidden />
             {turnRunning && <span className="pr-0.5 text-xs font-medium" aria-hidden>{FOLLOW_UP_LABEL[shownMode]}</span>}
           </button>
-          {turnRunning && <span id={sendHintId} className="sr-only">{`${FOLLOW_UP_LABEL[shownMode]}: ${FOLLOW_UP_DESCRIPTION[shownMode]}`}</span>}
+          {turnRunning && <span id={sendHintId} className="sr-only">{`${FOLLOW_UP_LABEL[shownMode]}: ${FOLLOW_UP_DESCRIPTION[shownMode]}. ${modKeyLabel()}+Enter: ${FOLLOW_UP_LABEL[otherMode(shownMode)]}.`}</span>}
           {sendMenu && (
             <div role="menu" aria-label="Send as" className="absolute bottom-full right-0 z-20 mb-2 w-56 rounded-xl border border-outline-variant/40 bg-surface-container-high p-1 shadow-lg">
               {(['steer', 'queue'] as const).map((mode) => (
@@ -986,7 +988,7 @@ function FollowUpSetting({ followUp, onChange }: { followUp?: FollowUpDefault; o
   return (
     <div className="relative">
       <button type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((v) => !v)}
-        title="What Enter does while a turn runs"
+        title={`While a turn runs, Enter: ${FOLLOW_UP_LABEL[mode]} (${FOLLOW_UP_DESCRIPTION[mode].toLowerCase()}). ${modKeyLabel()}+Enter: ${FOLLOW_UP_LABEL[otherMode(mode)]}.`}
         className="rounded-lg px-2 py-1.5 text-xs text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface">
         Enter: {FOLLOW_UP_LABEL[mode]}
       </button>
