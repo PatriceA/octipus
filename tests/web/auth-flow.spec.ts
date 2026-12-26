@@ -42,6 +42,24 @@ test.describe('auth flow', () => {
     await expect(page.locator('body')).toBeVisible();
   });
 
+  test('signing out ends the session on the server, and says so when it cannot', async ({ authenticatedPage: page }) => {
+    let calls = 0;
+    await page.route('**/api/auth/logout', (route) => {
+      calls += 1;
+      return calls === 1
+        ? route.abort()
+        : route.fulfill({ status: 200, contentType: 'application/json', body: '{"success":true}' });
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: /e2etest/ }).first().click();
+    await page.getByRole('button', { name: 'sign out' }).click();
+    await expect(page.getByRole('alert').filter({ hasText: 'You are still signed in' })).toBeVisible();
+    await expect(page).not.toHaveURL(/\/login/);
+    await page.getByRole('button', { name: 'sign out' }).click();
+    await expect(page).toHaveURL(/\/login/);
+    expect(calls).toBe(2);
+  });
+
   test('invalid token redirects back to login', async ({ browser }) => {
     const ctx = await browser.newContext();
     const page = await ctx.newPage();

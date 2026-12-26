@@ -32,7 +32,9 @@ pub(crate) mod files;
 
 pub(crate) use files::changes_command;
 
-pub(crate) use answers::{distill_decide, distill_nudge, inline_ui, inline_ui_promote, mcp_app};
+pub(crate) use answers::{
+    distill_decide, distill_nudge, inline_ui, inline_ui_promote, mcp_app, mcp_app_call,
+};
 pub(crate) use files::{
     attachments, change_diff, changes, check_file_access, read_file, write_file,
 };
@@ -44,6 +46,7 @@ use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
+use octipus_agent::service::BranchError;
 use octipus_agent::work_plan::{WorkPlanState, add_plan_feedback};
 use octipus_models::js;
 use octipus_models::registry::{ModelConfigRow, ModelRegistry};
@@ -652,6 +655,49 @@ async fn create_session(
     .fetch_one(db)
     .await?;
     Ok(Reply::ok(parse_row(&row)?))
+}
+
+/// `POST /api/sessions/{id}/branch` `{ messageId }`: a new chat of the caller
+/// with this one's conversation up to and including that message.
+pub(crate) async fn branch(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    uuid_param(&id)?;
+    let b = body_object(&bytes)?;
+    let message = b
+        .get("messageId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| Failure::Validation("body".into()))?;
+    done(
+        async {
+            let user = user_of(&p)?;
+            let db = state.db()?;
+            // An admin reads other users' chats here, but branches only their own.
+            let session = find_scoped(db, &p, &id).await?;
+            if !may_act(session.as_ref(), &user.id) {
+                return Err(not_found());
+            }
+            repos_can(&p, "run_agent")?;
+            let raised = octipus_tools::session_level::raised_level(&id);
+            let new = octipus_agent::service::branch(db, &id, message, raised)
+                .await
+                .map_err(|e| match e {
+                    BranchError::Refused(why) => {
+                        reply(StatusCode::CONFLICT, json!({ "error": why }))
+                    }
+                    BranchError::Failed(why) => Refusal::Fail(Failure::internal(why)),
+                })?;
+            if let Some(handler) = state.gateway_handler() {
+                handler.copy_session_model(&id, &new, &user.id);
+            }
+            let created = find_scoped(db, &p, &new).await?.ok_or_else(not_found)?;
+            Ok(Reply::ok(created.0))
+        }
+        .await,
+    )
 }
 
 /// The scoped `update(id, patch)`: the declared columns, `updated_at`;

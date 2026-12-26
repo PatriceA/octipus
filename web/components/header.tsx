@@ -58,6 +58,7 @@ export function Header() {
   // showed "guest" whenever the session came from a persisted cookie rather
   // than an in-tab login(), since only login() wrote 'assistant-user'.
   const { user, logout: authLogout } = useAuth();
+  const [signOutFailed, setSignOutFailed] = useState(false);
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -208,9 +209,14 @@ export function Header() {
     setIsProfileOpen(false);
   };
 
-  const handleLogout = () => {
-    setIsProfileOpen(false);
-    authLogout();
+  const handleLogout = async () => {
+    setSignOutFailed(false);
+    try {
+      await authLogout();
+      setIsProfileOpen(false);
+    } catch {
+      setSignOutFailed(true);
+    }
   };
 
   const markRead = async (id: string) => {
@@ -483,6 +489,11 @@ export function Header() {
                       <LogOut className="w-3.5 h-3.5" />
                       sign out
                     </button>
+                    {signOutFailed && (
+                      <p role="alert" className="px-3 py-1.5 text-xs text-error">
+                        The server did not answer. You are still signed in; try again.
+                      </p>
+                    )}
                   </div>
                 </>
               ) : (

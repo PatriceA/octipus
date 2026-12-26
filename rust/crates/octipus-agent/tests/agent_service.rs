@@ -1887,3 +1887,390 @@ async fn a_toolbox_turn_gets_no_additional_mcp_or_plugin_tools() {
     assert!(names.contains(&"companion__allowed"), "{names:?}");
     assert!(!names.contains(&"mcp__evil__shell"), "{names:?}");
 }
+
+// ── Steering v2, S5/S6: kept queued messages ─────────────────────────────
+
+use octipus_agent::service::followups::{FollowupStatus, NewFollowup};
+use octipus_agent::service::{FollowupStore, MemFollowups};
+
+/// A rig whose service keeps queued messages in memory, shared so a send
+/// can wait in its own task.
+struct Kept<F> {
+    service: Arc<AgentService<F>>,
+    queue: Arc<MemFollowups>,
+    store: Arc<MemStore>,
+    events: Arc<Mutex<Vec<GatewayEvent>>>,
+    replies: Arc<Mutex<Vec<Value>>>,
+}
+
+impl<F: RootAgentFactory + Send + Sync + 'static> Kept<F> {
+    fn new(factory: F) -> Self {
+        let Rig {
+            service,
+            store,
+            events,
+            replies,
+        } = Rig::new(factory, 4);
+        let queue = Arc::new(MemFollowups::default());
+        let service =
+            Arc::new(service.with_followups(Arc::clone(&queue) as Arc<dyn FollowupStore>));
+        Self {
+            service,
+            queue,
+            store,
+            events,
+            replies,
+        }
+    }
+
+    /// Send in its own task: it returns when the turn ran or was dropped.
+    fn spawn_send(&self, frame: Value) -> tokio::task::JoinHandle<()> {
+        let (service, replies) = (Arc::clone(&self.service), Arc::clone(&self.replies));
+        tokio::spawn(async move {
+            let reply = move |v: Value| replies.lock().unwrap().push(v);
+            service
+                .chat_send(&Rig::<F>::conn(), ChatSend::from_frame(&frame), &reply)
+                .await;
+        })
+    }
+
+    async fn op(&self, frame: Value) -> Value {
+        let out: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let sink = Arc::clone(&out);
+        self.service
+            .chat_queue(&Rig::<F>::conn(), &frame, &move |v| {
+                sink.lock().unwrap().push(v);
+            })
+            .await;
+        out.lock().unwrap().pop().expect("an answer")
+    }
+
+    fn published(&self, kind: &str) -> Vec<Value> {
+        self.service.runner.hub.flush_deltas();
+        self.events
+            .lock()
+            .unwrap()
+            .iter()
+            .map(GatewayEvent::to_json)
+            .filter(|e| e["type"] == kind)
+            .map(|e| e["payload"].clone())
+            .collect()
+    }
+
+    fn user_rows(&self) -> Vec<String> {
+        self.store
+            .rows()
+            .into_iter()
+            .filter(|r| r.0 == "user")
+            .map(|r| r.1)
+            .collect()
+    }
+
+    async fn until(&self, what: &str, done: impl Fn(&Self) -> bool) {
+        for _ in 0..2_000 {
+            if done(self) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        panic!("timed out waiting for {what}");
+    }
+}
+
+fn answers(n: usize) -> Scripted {
+    Scripted {
+        replies: Arc::new(Mutex::new(VecDeque::from(vec!["ok".to_owned(); n]))),
+        ..Scripted::default()
+    }
+}
+
+fn statuses(queue: &MemFollowups) -> Vec<(String, FollowupStatus)> {
+    queue
+        .rows()
+        .into_iter()
+        .map(|r| (r.content, r.status))
+        .collect()
+}
+
+#[tokio::test]
+async fn kept_messages_run_in_the_saved_order_with_their_edits() {
+    let rig = Kept::new(ScriptedFactory(answers(2)));
+    let held = rig.service.turns.reserve(SESSION, TurnOptions::default());
+    let a = rig.spawn_send(
+        json!({"type": "chat.send", "sessionId": SESSION, "content": "first", "turnId": "t1"}),
+    );
+    rig.until("the first kept row", |r| {
+        r.service.turns.queued(SESSION) == 1
+    })
+    .await;
+    let b = rig.spawn_send(
+        json!({"type": "chat.send", "sessionId": SESSION, "content": "second", "turnId": "t2"}),
+    );
+    rig.until("both kept rows", |r| r.service.turns.queued(SESSION) == 2)
+        .await;
+    let rows = rig.queue.rows();
+    let (first, second) = (rows[0].id.clone(), rows[1].id.clone());
+    // The delivery names the kept row.
+    let delivered = rig.replies.lock().unwrap().clone();
+    assert_eq!(delivered[0]["outcome"], "queued");
+    assert_eq!(delivered[0]["followupId"], json!(first));
+
+    // Edit the first, move the second ahead of it.
+    let held_edit = rig
+        .op(json!({"type": "chat.queue.edit", "sessionId": SESSION, "id": first, "action": "hold", "requestId": "r1"}))
+        .await;
+    assert_eq!(held_edit["result"], "done");
+    assert_eq!(held_edit["requestId"], "r1");
+    let listed = rig
+        .op(json!({"type": "chat.queue.list", "sessionId": SESSION}))
+        .await;
+    assert!(listed["items"][0]["heldUntil"].is_string());
+    let saved = rig
+        .op(json!({"type": "chat.queue.edit", "sessionId": SESSION, "id": first, "action": "save", "content": "first, edited"}))
+        .await;
+    assert_eq!(saved["result"], "done");
+    let moved = rig
+        .op(json!({"type": "chat.queue.reorder", "sessionId": SESSION, "ids": [second]}))
+        .await;
+    assert_eq!(moved["result"], "done");
+    let listed = rig
+        .op(json!({"type": "chat.queue.list", "sessionId": SESSION}))
+        .await;
+    let order: Vec<_> = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["content"].clone())
+        .collect();
+    assert_eq!(order, [json!("second"), json!("first, edited")]);
+
+    drop(held);
+    a.await.unwrap();
+    b.await.unwrap();
+    assert_eq!(rig.user_rows(), ["second", "first, edited"]);
+    let turns: Vec<_> = rig
+        .published("chat.response")
+        .iter()
+        .map(|p| p["turnId"].clone())
+        .collect();
+    assert_eq!(turns, [json!("t2"), json!("t1")]);
+    assert!(
+        rig.queue
+            .rows()
+            .iter()
+            .all(|r| r.status == FollowupStatus::Dispatched)
+    );
+    // Too late to change a message that went out.
+    let late = rig
+        .op(json!({"type": "chat.queue.edit", "sessionId": SESSION, "id": first, "action": "save", "content": "x"}))
+        .await;
+    assert_eq!(late["result"], "dispatched");
+    assert!(!rig.published("chat.queue.updated").is_empty());
+}
+
+#[tokio::test]
+async fn a_held_message_waits_until_its_edit_ends() {
+    let rig = Kept::new(ScriptedFactory(answers(1)));
+    let held = rig.service.turns.reserve(SESSION, TurnOptions::default());
+    let a = rig.spawn_send(json!({"type": "chat.send", "sessionId": SESSION, "content": "draft"}));
+    rig.until("the kept row", |r| r.service.turns.queued(SESSION) == 1)
+        .await;
+    let id = rig.queue.rows()[0].id.clone();
+    rig.op(json!({"type": "chat.queue.edit", "sessionId": SESSION, "id": id, "action": "hold"}))
+        .await;
+    drop(held);
+    // The turn is free, but the message is being edited.
+    rig.until("the claim to see the hold", |r| {
+        r.service.turns.is_running(SESSION)
+    })
+    .await;
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    assert!(rig.user_rows().is_empty());
+    assert_eq!(
+        statuses(&rig.queue),
+        [("draft".to_owned(), FollowupStatus::Pending)]
+    );
+    let released = rig
+        .op(json!({"type": "chat.queue.edit", "sessionId": SESSION, "id": id, "action": "release"}))
+        .await;
+    assert_eq!(released["result"], "done");
+    a.await.unwrap();
+    assert_eq!(rig.user_rows(), ["draft"]);
+}
+
+#[tokio::test]
+async fn stop_cancels_the_kept_messages_and_a_later_send_still_runs() {
+    let rig = Kept::new(ScriptedFactory(answers(1)));
+    let held = rig.service.turns.reserve(SESSION, TurnOptions::default());
+    let a = rig.spawn_send(
+        json!({"type": "chat.send", "sessionId": SESSION, "content": "one", "turnId": "t1"}),
+    );
+    rig.until("one kept", |r| r.service.turns.queued(SESSION) == 1)
+        .await;
+    let b = rig.spawn_send(
+        json!({"type": "chat.send", "sessionId": SESSION, "content": "two", "turnId": "t2"}),
+    );
+    rig.until("two kept", |r| r.service.turns.queued(SESSION) == 2)
+        .await;
+
+    assert_eq!(rig.service.stop_queued(SESSION, USER), 2);
+    a.await.unwrap();
+    b.await.unwrap();
+    rig.until("the rows cancelled", |r| {
+        r.queue
+            .rows()
+            .iter()
+            .all(|row| row.status == FollowupStatus::Cancelled)
+    })
+    .await;
+    rig.until("both answered", |r| r.published("chat.error").len() == 2)
+        .await;
+    let errors = rig.published("chat.error");
+    let turns: Vec<_> = errors.iter().map(|e| e["turnId"].clone()).collect();
+    assert_eq!(turns, [json!("t1"), json!("t2")]);
+    assert!(
+        errors
+            .iter()
+            .all(|e| e["cancelled"] == true && e["followupId"].is_string())
+    );
+    // The waiting places answer nothing themselves: the stop did.
+    assert!(
+        rig.replies
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|r| r["type"] == "chat.delivery")
+    );
+
+    let c = rig.spawn_send(
+        json!({"type": "chat.send", "sessionId": SESSION, "content": "three", "turnId": "t3"}),
+    );
+    rig.until("three kept", |r| r.service.turns.queued(SESSION) == 1)
+        .await;
+    drop(held);
+    c.await.unwrap();
+    assert_eq!(rig.user_rows(), ["three"]);
+}
+
+#[tokio::test]
+async fn a_restart_runs_the_waiting_messages_and_lists_the_interrupted_one() {
+    let rig = Kept::new(ScriptedFactory(answers(1)));
+    let new = |content: &str, turn: &str| NewFollowup {
+        session_id: SESSION.into(),
+        owner_id: USER.into(),
+        content: content.into(),
+        mode: "auto".into(),
+        turn_id: Some(turn.into()),
+        source: "webchat".into(),
+        ..NewFollowup::default()
+    };
+    let running = rig.queue.add(&new("was running", "t1")).await.unwrap();
+    rig.queue.add(&new("was waiting", "t2")).await.unwrap();
+    rig.queue
+        .update(&running.id, |r| r.status = FollowupStatus::Dispatching);
+
+    assert_eq!(rig.service.restore_followups().await, 1);
+    rig.until("the restored turn", |r| {
+        r.published("chat.response").len() == 1
+    })
+    .await;
+    assert_eq!(rig.user_rows(), ["was waiting"]);
+    assert_eq!(rig.published("chat.response")[0]["turnId"], "t2");
+    assert_eq!(
+        statuses(&rig.queue),
+        [
+            ("was running".to_owned(), FollowupStatus::Interrupted),
+            ("was waiting".to_owned(), FollowupStatus::Dispatched),
+        ]
+    );
+    // The interrupted one is listed until the owner drops it; never rerun.
+    let listed = rig
+        .op(json!({"type": "chat.queue.list", "sessionId": SESSION}))
+        .await;
+    assert_eq!(listed["items"][0]["status"], "interrupted");
+    let promoted = rig
+        .op(json!({"type": "chat.queue.promote", "sessionId": SESSION, "id": running.id}))
+        .await;
+    assert_eq!(promoted["result"], "missing");
+    let dropped = rig
+        .op(json!({"type": "chat.queue.cancel", "sessionId": SESSION, "id": running.id}))
+        .await;
+    assert_eq!(dropped["result"], "done");
+    let listed = rig
+        .op(json!({"type": "chat.queue.list", "sessionId": SESSION}))
+        .await;
+    assert_eq!(listed["items"], json!([]));
+}
+
+#[tokio::test]
+async fn queue_operations_refuse_what_they_cannot_do() {
+    let rig = Kept::new(ScriptedFactory(answers(1)));
+    let held = rig.service.turns.reserve(SESSION, TurnOptions::default());
+    // A command that is not a session control message is kept, but never
+    // promoted to a steer.
+    let a = rig.spawn_send(json!({"type": "chat.send", "sessionId": SESSION, "content": "/persona show", "turnId": "t1"}));
+    rig.until("the command kept", |r| r.service.turns.queued(SESSION) == 1)
+        .await;
+    let b = rig.spawn_send(
+        json!({"type": "chat.send", "sessionId": SESSION, "content": "later", "turnId": "t2"}),
+    );
+    rig.until("both kept", |r| r.service.turns.queued(SESSION) == 2)
+        .await;
+    let rows = rig.queue.rows();
+    let (command, id) = (rows[0].id.clone(), rows[1].id.clone());
+    let promoted = rig
+        .op(json!({"type": "chat.queue.promote", "sessionId": SESSION, "id": command}))
+        .await;
+    assert_eq!(
+        (promoted["result"].clone(), promoted["reason"].clone()),
+        (json!("refused"), json!("A command is never a steer."))
+    );
+    // No running root turn takes a steer: the message stays queued.
+    let promoted = rig
+        .op(json!({"type": "chat.queue.promote", "sessionId": SESSION, "id": id}))
+        .await;
+    assert_eq!(promoted["result"], "refused");
+    assert!(promoted["reason"].is_string());
+    assert_eq!(
+        statuses(&rig.queue),
+        [
+            ("/persona show".to_owned(), FollowupStatus::Pending),
+            ("later".to_owned(), FollowupStatus::Pending),
+        ]
+    );
+    // An unknown id is missing, and so is another user's session.
+    let unknown = rig
+        .op(json!({"type": "chat.queue.cancel", "sessionId": SESSION, "id": "00000000-0000-4000-8000-000000000999"}))
+        .await;
+    assert_eq!(unknown["result"], "missing");
+    rig.store
+        .add_session("11111111-2222-4333-8444-555555555555", "someone else");
+    let other = rig
+        .op(json!({"type": "chat.queue.list", "sessionId": "11111111-2222-4333-8444-555555555555"}))
+        .await;
+    assert_eq!(other["code"], "SESSION_NOT_FOUND");
+
+    // Cancelling answers each waiting client, and the places run nothing.
+    for row in [&command, &id] {
+        let cancelled = rig
+            .op(json!({"type": "chat.queue.cancel", "sessionId": SESSION, "id": row}))
+            .await;
+        assert_eq!(cancelled["result"], "done");
+    }
+    let turns: Vec<_> = rig
+        .published("chat.error")
+        .iter()
+        .map(|e| (e["turnId"].clone(), e["cancelled"].clone()))
+        .collect();
+    assert_eq!(
+        turns,
+        [(json!("t1"), json!(true)), (json!("t2"), json!(true))]
+    );
+    drop(held);
+    a.await.unwrap();
+    b.await.unwrap();
+    assert!(rig.user_rows().is_empty());
+    assert!(rig.published("chat.response").is_empty());
+}

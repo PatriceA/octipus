@@ -3831,6 +3831,11 @@
       "group": "sessions"
     },
     {
+      "method": "POST",
+      "path": "/api/sessions/{id}/branch",
+      "group": "sessions"
+    },
+    {
       "method": "GET",
       "path": "/api/sessions/{id}/plan",
       "group": "sessions"
@@ -3953,6 +3958,11 @@
     {
       "method": "GET",
       "path": "/api/sessions/{id}/apps/{appId}",
+      "group": "sessions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sessions/{id}/apps/{appId}/call",
       "group": "sessions"
     },
     {

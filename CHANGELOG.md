@@ -9,6 +9,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Security
 
+- **Signing out of the web app ends the session.** It only forgot the session in
+  the page. The cookie stayed valid, so whoever opened the web app next in the
+  same browser was signed in again. If the server cannot be reached, the page now
+  says that you are still signed in. Update, and on shared computers sign out once
+  more.
+
 - **A CLI agent no longer gets level 3 content.** With
   `protection.remoteAtLevel3` on, a conversation bound to a vendor CLI passed
   confidential content to it as it was, although the docs said it stays local. A
@@ -474,6 +480,13 @@ labels reflect blast radius, not contract guarantees.
   files. Files changed or mail sent by the replaced part are not undone.
   Clients use `replaces` on `chat.send` and the events `chat.rewound` and
   `chat.sent`; see [Chat continuity](docs/CHAT-CONTINUITY.md#edit-and-resend).
+- **Try again** under the last answer in the web chat answers the same question
+  anew, in place of that answer. It is also there when a turn failed or was
+  stopped without an answer.
+- **Branch** under a message in the web chat starts a new chat with the
+  conversation up to that message. The original stays as it is; both chats work
+  with the same files. Clients use `POST /api/sessions/{id}/branch`; see
+  [Chat continuity](docs/CHAT-CONTINUITY.md#branch).
 
 ### Fixed
 
@@ -555,10 +568,16 @@ labels reflect blast radius, not contract guarantees.
   too, which could not be answered. While a question of an Octipus tool that it
   called is open, the time limits of the CLI run and of that call wait as well.
 
-- **Stopping a chat drops the messages that wait in it.** `/stop`, the Stop
-  button and `session.stop` stopped the running turn, but its waiting messages
-  still ran, because the gateway looked at a queue that no turn used. `/stop`
-  over `POST /api/chat` also waited until the turn it should stop had ended.
+- `/stop` over `POST /api/chat` stops the running turn; it waited until that turn
+  had ended.
+
+- **`/stop` stops at once.** Typed during an answer, `/stop`, `/status` and `/clear`
+  waited until the answer was finished. A stop right after a message said that no
+  agent was running and let the answer go on, and messages waiting in the queue
+  were never dropped. The stop key of the terminal client had the last two faults
+  as well.
+- "Try your first chat" at the end of the setup guide opens a chat. It led to a
+  page where nothing could be sent.
 
 - Files uploaded on the Documents page go to the selected workspace. They went to
   the default one, and preview and download looked there too.

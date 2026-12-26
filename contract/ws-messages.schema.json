@@ -66,6 +66,10 @@
           "const": true,
           "description": "A command (`/status`, `/stop`) that is answered at once: a running turn goes on.",
           "type": "boolean"
+          },
+        "followupId": {
+          "description": "Set for `queued` when the server keeps queued messages: the kept message's id, for `chat.queue.*`.",
+          "type": "string"
         },
         "mode": {
           "enum": [
@@ -103,6 +107,55 @@
       "required": [
         "mode",
         "outcome",
+        "sessionId",
+        "type"
+      ],
+      "type": "object"
+    },
+    "ChatQueueResultMessage": {
+      "properties": {
+        "id": {
+          "description": "The queued message the operation named.",
+          "type": "string"
+        },
+        "items": {
+          "description": "`chat.queue.list`: the caller's queued, running and interrupted messages, in order.",
+          "items": {
+            "$ref": "#/$defs/QueuedChatMessage"
+          },
+          "type": "array"
+        },
+        "op": {
+          "description": "The `chat.queue.*` type answered.",
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "requestId": {
+          "description": "Echoed from the request.",
+          "type": "string"
+        },
+        "result": {
+          "description": "`done`; `dispatched`: it already went out, nothing changed; `missing`: not the caller's, or gone; `refused`: a promote that could not steer (see `reason`).",
+          "enum": [
+            "dispatched",
+            "done",
+            "missing",
+            "refused"
+          ],
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "type": {
+          "const": "chat.queue.result"
+        }
+      },
+      "required": [
+        "op",
+        "result",
         "sessionId",
         "type"
       ],
@@ -654,6 +707,53 @@
       ],
       "type": "object"
     },
+    "QueuedChatMessage": {
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "hasFiles": {
+          "type": "boolean"
+        },
+        "heldUntil": {
+          "description": "Set while an edit holds it: it does not start before then.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "position": {
+          "type": "number"
+        },
+        "status": {
+          "enum": [
+            "dispatching",
+            "interrupted",
+            "pending"
+          ],
+          "type": "string"
+        },
+        "turnId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "content",
+        "createdAt",
+        "hasFiles",
+        "id",
+        "mode",
+        "position",
+        "status"
+      ],
+      "type": "object"
+    },
     "RemoteEventMessage": {
       "description": "A message the host of a space on another install sent to this\nconnection (federation §8.2): a gateway server message for the frames\nthis connection sent with `remote.frame`, or a link notice such as\n`space.revoked`. Host content: shown, never stored here.",
       "properties": {
@@ -905,6 +1005,21 @@
           "$ref": "#/x-messages/clientToServer/chat.interject"
         },
         {
+          "$ref": "#/x-messages/clientToServer/chat.queue.cancel"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/chat.queue.edit"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/chat.queue.list"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/chat.queue.promote"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/chat.queue.reorder"
+        },
+        {
           "$ref": "#/x-messages/clientToServer/chat.send"
         },
         {
@@ -982,6 +1097,9 @@
         },
         {
           "$ref": "#/x-messages/serverToClient/chat.delivery"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/chat.queue.result"
         },
         {
           "$ref": "#/x-messages/serverToClient/command.result"
@@ -1180,6 +1298,163 @@
           "type",
           "sessionId",
           "content"
+        ],
+        "type": "object"
+      },
+      "chat.queue.cancel": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "requestId": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sessionId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "type": {
+            "const": "chat.queue.cancel",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "sessionId",
+          "id"
+        ],
+        "type": "object"
+      },
+      "chat.queue.edit": {
+        "properties": {
+          "action": {
+            "enum": [
+              "hold",
+              "save",
+              "release"
+            ],
+            "type": "string"
+          },
+          "content": {
+            "maxLength": 100000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "requestId": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sessionId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "type": {
+            "const": "chat.queue.edit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "sessionId",
+          "id",
+          "action"
+        ],
+        "type": "object"
+      },
+      "chat.queue.list": {
+        "properties": {
+          "requestId": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sessionId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "type": {
+            "const": "chat.queue.list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "sessionId"
+        ],
+        "type": "object"
+      },
+      "chat.queue.promote": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "requestId": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sessionId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "type": {
+            "const": "chat.queue.promote",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "sessionId",
+          "id"
+        ],
+        "type": "object"
+      },
+      "chat.queue.reorder": {
+        "properties": {
+          "ids": {
+            "items": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "requestId": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sessionId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "type": {
+            "const": "chat.queue.reorder",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "sessionId",
+          "ids"
         ],
         "type": "object"
       },
@@ -4124,6 +4399,7 @@
         "chat.delta",
         "chat.error",
         "chat.message",
+        "chat.queue.updated",
         "chat.response",
         "chat.rewound",
         "chat.sent",
@@ -4173,6 +4449,9 @@
       },
       "chat.delivery": {
         "$ref": "#/$defs/ChatDeliveryMessage"
+      },
+      "chat.queue.result": {
+        "$ref": "#/$defs/ChatQueueResultMessage"
       },
       "command.result": {
         "$ref": "#/$defs/CommandResultMessage"

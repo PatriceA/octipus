@@ -556,7 +556,7 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
       <p className="text-sm text-on-surface-variant">For files and installed programs, choose what Octipus may access in <Link href="/settings?tab=environments" className="text-primary underline">Environments &amp; Access</Link>. Your optional <Link href="/companion" className="text-secondary underline">Companion</Link> can coordinate projects once you choose its model. Background work and permissions stay in <Link href="/settings" className="text-primary underline">Settings</Link>.</p>
       {answers['models.embedding'] === 'skip' && <p className="text-sm text-on-surface-variant">Document search is left off for now. Add a search model in <Link href="/models" className="text-primary underline">Models</Link> when you need it.</p>}
       <div className="flex flex-wrap gap-3 text-sm">
-        <Link href="/chat" className="rounded-full bg-primary px-4 py-2 font-semibold text-on-primary">{tasks.length > 0 ? 'Ask something else' : 'Try your first chat'}</Link>
+        <Link href="/chat?new=1" className="rounded-full bg-primary px-4 py-2 font-semibold text-on-primary">{tasks.length > 0 ? 'Ask something else' : 'Try your first chat'}</Link>
         {failed + later > 0 && <button type="button" onClick={() => { setFormProblem(null); setPhase('questions'); setSectionIndex(0); }} className="rounded-full border border-outline-variant px-4 py-2">Change answers</button>}
         {failed + later > 0 && (
           <button type="button" onClick={() => void tryAgain()} className="rounded-full border border-primary/50 px-4 py-2 text-on-surface">Finish the rest</button>

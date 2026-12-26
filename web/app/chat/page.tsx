@@ -2,7 +2,7 @@
 
 import '@/components/chat/session-presentation.css';
 import { EnvironmentSelector } from '@/components/chat/environment-selector';
-import { reconcileChatMessages } from '../../../src/shared/chat-reconciliation';
+import { isStoredMessageId, reconcileChatMessages } from '../../../src/shared/chat-reconciliation';
 import { CHAT_INBOX_RESOURCE, CHAT_MESSAGE_MAX_CHARS, EXTERNAL_CHANNEL_TYPES } from '../../../src/shared/chat-gateway';
 import { SessionCost } from '@/components/chat/session-cost';
 import { SkillUsage } from '@/components/skills/skill-usage';
@@ -217,6 +217,16 @@ function historyMessage(m: HistoryRow): ChatMessageData {
     // What the person attached: shown as files, not as text.
     ...(m.role === 'user' && userMessageView(m.content, m.metadata?.attachments)),
   };
+}
+
+/** The stored row of an answer that arrived in this tab, which only knows its event. */
+async function storedAnswerId(sessionId: string, answer: ChatMessageData): Promise<string> {
+  const { messages } = await api.get<HistoryPage>(historyPath(sessionId));
+  const shown = new Date(answer.timestamp).getTime();
+  const away = (row: HistoryRow) => Math.abs(new Date(row.createdAt).getTime() - shown);
+  const [row] = messages.filter(m => m.role === answer.role && m.content === answer.content).sort((a, b) => away(a) - away(b));
+  if (!row) throw new Error('This answer is not stored in the chat.');
+  return row.id;
 }
 
 function newSessionState(): SessionState {
@@ -465,6 +475,13 @@ export default function ChatPage() {
       return next;
     });
   }, []);
+
+  /** Says in a chat why something asked for there did not happen. */
+  const noteInChat = useCallback((sessionId: string, content: string) => {
+    updateSessionState(sessionId, prev => ({ ...prev, messages: [...prev.messages, {
+      id: `refused-${Date.now()}`, role: 'system', content, timestamp: new Date(),
+    }] }));
+  }, [updateSessionState]);
 
   // Narration messages — root agent dispatch lines and per-tool
   // stream updates ("data arm calls read_file", "data arm · read_file
@@ -1958,6 +1975,45 @@ export default function ChatPage() {
     }
   };
 
+  const branching = useRef(false);
+  /** A new chat with this one's conversation up to `message`, which opens unless the person went elsewhere. */
+  const branchFrom = async (message: ChatMessageData) => {
+    const sid = activeSessionId;
+    if (!sid || branching.current || !destinationReady || !visibleCurrentPane()) return;
+    const branchWorkspace = workspaceId;
+    const revision = destinationRef.current.revision;
+    branching.current = true;
+    try {
+      const messageId = isStoredMessageId(message.id) ? message.id : await storedAnswerId(sid, message);
+      const created = await api.post<{ id: string; title: string | null; updatedAt: string; messageCount: number; context?: { devMode?: boolean; projectName?: string } }>(
+        `/sessions/${sid}/branch`, { messageId });
+      void queryClient.invalidateQueries({
+        queryKey: launcherSessionsKey(branchWorkspace),
+        refetchType: api.getWorkspaceId() === branchWorkspace ? 'active' : 'none',
+      });
+      if (api.getWorkspaceId() !== branchWorkspace || destinationRef.current.revision !== revision || !visibleCurrentPane()) return;
+      ownSessionsRef.current.add(created.id);
+      setSessions(prev => [{
+        id: created.id,
+        title: created.title || 'New Chat',
+        updatedAt: created.updatedAt,
+        messageCount: created.messageCount,
+        tokenCount: 0,
+        status: 'active',
+        devMode: created.context?.devMode,
+        projectName: created.context?.projectName,
+      }, ...prev]);
+      activateSession(created.id, true);
+    } catch (error) {
+      noteInChat(sid, `Could not branch: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      branching.current = false;
+    }
+  };
+  const branchRef = useRef(branchFrom);
+  useEffect(() => { branchRef.current = branchFrom; });
+  const onBranch = useCallback((message: ChatMessageData) => { void branchRef.current(message); }, []);
+
   // The launcher opens the draft flow by route. Session windows have no
   // embedded navigation, and pane URL changes select only this conversation.
   useEffect(() => {
@@ -2005,7 +2061,7 @@ export default function ChatPage() {
   const resendMessage: ResendMessage = async (message, text) => {
     const sid = activeSessionId;
     if (!sid || !destinationReady || !visibleCurrentPane()) return 'This conversation is not ready yet. Try again.';
-    if (pendingResendRef.current) return 'Another edited message is being sent.';
+    if (pendingResendRef.current) return 'Another message is being replaced.';
     if (text.startsWith('/')) return 'A command cannot take the place of a message.';
     const files = message.attachments ?? [];
     const content = text || attachmentsText(files);
@@ -2035,6 +2091,13 @@ export default function ChatPage() {
   const resendRef = useRef(resendMessage);
   useEffect(() => { resendRef.current = resendMessage; });
   const onResend = useCallback<ResendMessage>((message, text) => resendRef.current(message, text), []);
+  /** Try again: the same message in its own place. There is no editor to say why it was not sent, so the chat does. */
+  const onRetry = useCallback((question: ChatMessageData) => {
+    const sid = destinationRef.current.activeSessionId;
+    void resendRef.current(question, question.content).then(refused => {
+      if (refused && sid) noteInChat(sid, `Could not try again: ${refused}`);
+    });
+  }, [noteInChat]);
 
   // Send message
   /**
@@ -2533,6 +2596,8 @@ export default function ChatPage() {
             streamingText={isLoading && streaming?.sessionId === activeSessionId ? streaming.text : null}
             onOpenFile={setOpenFilePath}
             onResend={onResend}
+            onRetry={onRetry}
+            onBranch={isCompanionChat || remoteWorkspace ? undefined : onBranch}
             sessionId={activeSessionId ?? undefined}
             transcriptPositions={positions === NO_TRANSCRIPT_POSITIONS ? undefined : positions}
             historyReady={!!activeSessionId && appliedMessageLoadsRef.current.has(activeSessionId)}
@@ -2600,6 +2665,8 @@ export default function ChatPage() {
             path={openFilePath}
             onClose={() => setOpenFilePath(null)}
             onAttach={attachFile}
+            // The viewer covers the message box on a narrow screen.
+            onReview={impersonating ? undefined : (text) => { setOpenFilePath(null); composerRef.current?.appendText(text); }}
             reloadSignal={(activeState?.fileChanges ?? []).filter(file => file.path.replace(/\\/g, '/') === openFilePath.replace(/\\/g, '/')).length}
           />
         </div>
@@ -2630,7 +2697,8 @@ export default function ChatPage() {
           </label>)}
         </fieldset>}
         {tool === 'files' && <SessionFiles sessionId={activeSessionId} onOpenFile={openFileFromTools} />}
-        {tool === 'changes' && <ChangesTab sessionId={activeSessionId} />}
+        {tool === 'changes' && <ChangesTab sessionId={activeSessionId}
+          onReview={impersonating ? undefined : (text) => { closeTools(); composerRef.current?.appendText(text); }} />}
         {tool === 'plan' && <WorkPlanPanel sessionId={activeSessionId} running={isLoading} onPlanMode={enabled => { void sendMessage(enabled ? '/plan on' : '/plan off'); }} />}
         {tool === 'skills' && <SkillUsage sessionId={activeSessionId} running={isLoading} />}
         {tool === 'monitor' && <MonitorPanel sessionId={activeSessionId} />}

@@ -1158,6 +1158,13 @@ pub async fn boot(state: &Arc<AppState>, all_leases: bool, mcp_token: &std::path
     if let Err(err) = crate::cron::heartbeat::clear_stale_role_turn_leases(&db, all_leases).await {
         tracing::warn!(%err, "Clearing stale role heartbeat leases failed (they lapse on their own)");
     }
+    // Queued chat messages (steering v2, S5): run again after a restart,
+    // only when no other process may still be running them.
+    // ponytail: with several processes they are not replayed at boot; a
+    // left-over row runs at its owner's next message in that session.
+    if all_leases && let Some(host) = state.agents.get() {
+        host.service.restore_followups().await;
+    }
 }
 
 /// The agent cleanup of [`boot`] when no agent host runs here (no swarm to

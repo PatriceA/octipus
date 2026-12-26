@@ -70,10 +70,15 @@ const SCOPE_CHAT: &str = "api:chat";
 const SCOPE_ADMIN: &str = "api:admin";
 
 /// Frames that drive the agent or answer its prompts (`CHAT_FRAMES`).
-const CHAT_FRAMES: [&str; 7] = [
+const CHAT_FRAMES: [&str; 12] = [
     "chat.send",
     "chat.interject",
     "chat.steer",
+    "chat.queue.list",
+    "chat.queue.edit",
+    "chat.queue.cancel",
+    "chat.queue.reorder",
+    "chat.queue.promote",
     "command",
     "permission.respond",
     "approval.respond",
@@ -110,6 +115,28 @@ pub trait ChatFrames: Send + Sync {
         reply: Box<dyn Fn(Value) + Send + Sync>,
     ) -> BoxFut<'static, ()>;
 
+    /// `/stop`'s share of the queue: drop the owner's waiting turns of the
+    /// session and cancel their kept messages. `None`: the caller drops the
+    /// waiting turns itself.
+    fn stop_queued(self: Arc<Self>, _session_id: &str, _owner: &str) -> Option<usize> {
+        None
+    }
+
+    /// `chat.queue.*` (steering v2, S6): the caller's queued messages.
+    fn chat_queue(
+        self: Arc<Self>,
+        _conn: ChatConnection,
+        frame: Value,
+        reply: Box<dyn Fn(Value) + Send + Sync>,
+    ) -> BoxFut<'static, ()> {
+        Box::pin(async move {
+            reply(
+                json!({"type": "chat.queue.result", "op": frame["type"], "sessionId": frame["sessionId"],
+                "result": "missing", "reason": "Queued messages are not kept on this server."}),
+            );
+        })
+    }
+
     /// One spoken turn of a phone call's assistant (`handleMessage(…,
     /// 'phone', …, { spoken: true })`): the turn's final text.
     fn phone_turn(
@@ -123,6 +150,19 @@ pub trait ChatFrames: Send + Sync {
 }
 
 impl<F: RootAgentFactory + 'static> ChatFrames for AgentService<F> {
+    fn stop_queued(self: Arc<Self>, session_id: &str, owner: &str) -> Option<usize> {
+        Some(AgentService::stop_queued(&self, session_id, owner))
+    }
+
+    fn chat_queue(
+        self: Arc<Self>,
+        conn: ChatConnection,
+        frame: Value,
+        reply: Box<dyn Fn(Value) + Send + Sync>,
+    ) -> BoxFut<'static, ()> {
+        Box::pin(async move { AgentService::chat_queue(&self, &conn, &frame, &*reply).await })
+    }
+
     fn phone_turn(
         self: Arc<Self>,
         session_id: String,
@@ -449,6 +489,15 @@ impl Dispatcher {
         ));
     }
 
+    /// Drop the user's waiting turns of the session, and cancel their kept
+    /// messages when the chat service keeps them (S5).
+    pub(crate) fn drop_queued(&self, session: &str, user: &str) -> usize {
+        self.chat
+            .get()
+            .and_then(|chat| Arc::clone(chat).stop_queued(session, user))
+            .unwrap_or_else(|| self.turns.cancel_queued(session, Some(user), None))
+    }
+
     /// `handleAgentStop`.
     fn agent_stop(&self, gw: &Gateway, id: &str, ctx: &ConnectionContext, agent_id: &str) {
         let Some(agent) = self
@@ -469,8 +518,7 @@ impl Dispatcher {
             && agent.status() == AgentStatus::Running
             && self.turns.is_running(&actx.session_id);
         let dropped = if stops_turn {
-            self.turns
-                .cancel_queued(&actx.session_id, Some(&ctx.user_id), None)
+            self.drop_queued(&actx.session_id, &ctx.user_id)
         } else {
             0
         };
@@ -497,19 +545,21 @@ impl Dispatcher {
             );
             return Ok(());
         }
+        // First: a turn that has no agent yet stops when it gets one.
+        let turn = self.turns.stop_running(&ctx.user_id, Some(session)).len();
         let running: Vec<_> = self
             .agents
             .turn_agents(session)
             .into_iter()
-            .filter(|a| a.context().user_id == ctx.user_id && a.status() == AgentStatus::Running)
+            .filter(|a| a.context().user_id == ctx.user_id && !a.status().is_terminal())
             .collect();
         let root = running.iter().find(|a| a.context().root).map(|a| a.id());
-        let dropped = self.turns.cancel_queued(session, Some(&ctx.user_id), None);
+        let dropped = self.drop_queued(session, &ctx.user_id);
         for agent in &running {
             self.agents.stop(&agent.id(), true, Some(&ctx.user_id));
         }
         let mut payload = json!({
-            "sessionId": session, "stopped": running.len(), "droppedQueued": dropped,
+            "sessionId": session, "stopped": running.len().max(turn), "droppedQueued": dropped,
             "stoppedBy": ctx.user_id,
         });
         if let Some(root) = root {
@@ -815,6 +865,18 @@ impl MessageHandler for Dispatcher {
                     Ok(())
                 }));
             }
+            "chat.queue.list" | "chat.queue.edit" | "chat.queue.cancel" | "chat.queue.reorder"
+            | "chat.queue.promote"
+                if self.chat.get().is_some() =>
+            {
+                let chat = Arc::clone(self.chat.get()?);
+                let conn = Self::chat_connection(context);
+                let reply = Self::reply_to(gateway, connection_id);
+                return Some(Box::pin(async move {
+                    chat.chat_queue(conn, message, reply).await;
+                    Ok(())
+                }));
+            }
             "session.stop" | "replay" | "permission.respond" | "approval.respond" | "voice.set"
             | "remote.frame" | "command" => {}
             "doc.join" | "doc.update" | "doc.awareness" | "doc.leave" if self.docs_enabled => {}
@@ -941,7 +1003,7 @@ fn pending_request(r: &octipus_agent::permissions::PendingRequest) -> Value {
 /// `wireMessageHandler`: install the dispatcher, the pending snapshot and
 /// the close hook on `gw`.
 pub(crate) fn install(state: &Arc<AppState>, gw: &Arc<Gateway>, db: PgPool) -> Arc<Dispatcher> {
-    // The AgentService runs on this manager and these queues (`AgentHost`).
+    // The agent host takes its manager, permission manager and turn queue from here.
     let agents = AgentManager::new(MAX_AGENTS);
     let permissions = PermissionManager::new(db);
     bridge_permissions(&permissions, gw.hub(), Some(&agents));

@@ -95,8 +95,10 @@ runs; a crashed run frees its key after 15 minutes.
 | GET | `/api/sessions/:id` | Get session details |
 | PATCH | `/api/sessions/:id` | Change `title`, `status`, `context`, `metadata`, `pinned`, or [set it aside](#snooze-and-settle): `snoozedUntil`, `settled` |
 | GET | `/api/sessions/:id/messages` | Get session messages. A row's `metadata.attachments` lists its files: `{type: image\|audio\|file, path, filename, mimeType, size, source: user\|assistant}` |
+| POST | `/api/sessions/:id/branch` | Start a new chat from a message: `{messageId}`. Answers the new session, which holds a copy of the conversation up to and including that message ([rules](CHAT-CONTINUITY.md#branch)). `409` with the reason when the chat cannot be branched there; `404` when it is not your own |
 | POST | `/api/sessions/:id/attachments` | Upload files for a message (multipart `files`, ≤ 10 files of ≤ 10 MB): `{uploaded: [{path, name, size}]}`. Pass the paths as `fileRefs` of the message |
 | GET | `/api/sessions/:id/apps/:appId` | The page of an [MCP App](MCP-INTEGRATION.md#mcp-apps-a-page-under-the-answer) of an answer (`metadata.mcpApps`): `{ html }`, read from its server; 409 when the server cannot give it |
+| POST | `/api/sessions/:id/apps/:appId/call` | What an app's page asks of its server: `{method: "tools/call", params: {name, arguments}}` or `{method: "resources/read", params: {uri}}` → `{ result }`. Runs under the permission rules and waits for an approval they ask for; 409 when refused. Needs the chat scope |
 | GET | `/api/sessions/:id/files?path=…` | One file of the session's folders. `type` is `text`, `image`, `audio`, `pdf`, `binary` or `too-large`; media come as `dataUrl`. `view=preview` answers a small copy of an image, `view=download` any file up to 10 MB as `type: download`. |
 | GET | `/api/sessions/:id/files/access?path=…` | Check whether a path is readable in this session with `{readable: boolean}`. Uses the same session scope and OS permissions as the file view without reading content or listing directories. |
 
@@ -1286,6 +1288,7 @@ closed (codes 4001 and 4004) and must re-authenticate.
 | `auth` | Authentication handshake |
 | `chat.send` | Send chat message (requires `sessionId`, `content`; optional `workspaceId` — one of yours — for a session the server has not seen yet, `fileRefs`, `outputMode`, `attachments`, `mode`, `replaces`, `turnId` — echoed on the turn's `chat.response` / `chat.error` payloads, its `chat.delivery` and the `error` frames that answer it, with `sessionId`). `mode`: `auto` (default — a text message sent while a turn of that session runs steers it, `chat.message` with `injected: true`, when the running agent takes input mid-turn; otherwise it queues), `queue`, `steer` (refused when nothing running takes it) or `restart` (stop the running turn, run this next). `replaces`: the id of one of your own messages in this chat; it and everything after it leave the conversation and this message is answered in their place, always as `restart` ([Edit and resend](CHAT-CONTINUITY.md#edit-and-resend)). Answered with `chat.delivery` `{ outcome: steered \| queued \| restarted \| refused, ahead?, reason? }` |
 | `chat.steer` | Inject a message into the running turn of one of your sessions (with `mode` `auto`, a normal `chat.send` when nothing running takes it; `mode: 'steer'` refuses instead) |
+| `chat.queue.list` / `.edit` / `.cancel` / `.reorder` / `.promote` | Your own queued messages of a session: list them, hold and edit one (`action: hold \| save \| release`), cancel, reorder (`ids`) or steer one into the running turn now. Answered with `chat.queue.result` `{ op, result: done \| dispatched \| missing \| refused, ... }`; see [Queued messages](architecture/gateway.md#queued-messages) |
 | `chat.interject` | A side question answered alongside a running turn |
 | `command` | Execute gateway command (`name`, optional `args`) |
 | `subscribe` | `patterns`: event-type patterns over the connection's own events (e.g., `["agent.*"]`); `resources`: resources to receive events of (e.g., `["artifact:<id>"]`), each access-checked and answered with `subscribed` or a `FORBIDDEN` error |
@@ -1311,7 +1314,8 @@ closed (codes 4001 and 4004) and must re-authenticate.
 | `pong` | Heartbeat response with server time |
 | `permission.pending` | `{ requests, approvals }`: your open permission requests and root-agent approvals, after every `subscribe` with patterns (events raised while it is read follow it) and after a `permission.respond` that found the request already answered |
 | `replay` | `{ sessionId, events, gap }`: answer to `replay`; `gap` means the events cannot bridge what was missed — reload from REST |
-| `chat.delivery` | `{ sessionId, mode, outcome, ahead?, reason?, control? }`: what became of a `chat.send` / `chat.steer` — `steered`, `queued` (`ahead` turns first), `restarted` or `refused`. A queued message `/stop` drops ends with `error` `CHAT_CANCELLED` and a `chat.error` with `cancelled: true`. `control: true` marks a command that is answered at once, beside a running turn |
+| `chat.delivery` | `{ sessionId, mode, outcome, ahead?, reason?, control? }`: what became of a `chat.send` / `chat.steer` — `steered`, `queued` (`ahead` turns first), `restarted` or `refused`. A queued message carries `followupId`; one that `/stop` drops ends with a `chat.error` with `cancelled: true`. `control: true` marks a command that is answered at once, beside a running turn |
+| `chat.queue.result` | Answer to a `chat.queue.*` frame |
 
 Events of note for clients (`event.type`): `chat.response`, `chat.delta`,
 `chat.error` (a turn dropped before it ran, or your room message that failed,
@@ -1484,4 +1488,4 @@ curl https://your-host/v1/chat/completions \
 - Errors use the OpenAI error envelope (`invalid_request_error`,
   `authentication_error`, `server_error`) so SDK error handling works.
 
-**Last updated 2026-12-21.** Checked the published contracts and the Rust references updated here. API requests were not sent.
+**Last updated 2026-12-25.** Checked the published contracts and the Rust references updated here. API requests were not sent.

@@ -20,6 +20,9 @@ mod limit_wait;
 #[path = "agents_dark/replace.rs"]
 mod replace;
 
+#[path = "agents_dark/branch.rs"]
+mod branch;
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 
