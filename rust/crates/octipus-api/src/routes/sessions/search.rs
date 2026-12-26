@@ -93,7 +93,7 @@ fn snippet(content: &str, terms: &[String]) -> Value {
             .max()
     };
     let first = (0..folded.len()).find(|&i| at(i).is_some()).unwrap_or(0);
-    let start = if first <= BEFORE { 0 } else { first - BEFORE };
+    let start = first.saturating_sub(BEFORE);
     let end = (start + SNIPPET).min(text.len());
 
     let mut parts: Vec<(String, bool)> = Vec::new();
