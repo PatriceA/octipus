@@ -28,19 +28,20 @@ pub struct Replaced {
 
 /// The conversation's rows a turn reads, as `messages m` of the session `$1`
 /// in generation `$2`, cleared at `$3`.
-const IN_CONVERSATION: &str = "coalesce(m.metadata->>'visibility', 'visible') <> 'internal'
+pub(super) const IN_CONVERSATION: &str =
+    "coalesce(m.metadata->>'visibility', 'visible') <> 'internal'
     AND (m.metadata->>'sessionGeneration' = $2
          OR (m.metadata->>'sessionGeneration' IS NULL
              AND ($3::text IS NULL OR m.created_at > $3::timestamptz)))";
 
-struct Session {
-    context: Value,
-    native: Option<Value>,
+pub(super) struct Session {
+    pub(super) context: Value,
+    pub(super) native: Option<Value>,
     protection_level: Option<i64>,
 }
 
 impl Session {
-    fn cleared_at(&self) -> Option<&str> {
+    pub(super) fn cleared_at(&self) -> Option<&str> {
         self.context
             .get("clearedAt")
             .and_then(Value::as_str)
@@ -52,7 +53,11 @@ fn db(e: &sqlx::Error) -> String {
     e.to_string()
 }
 
-async fn session(conn: &mut PgConnection, id: &str, lock: bool) -> Result<Session, String> {
+pub(super) async fn session(
+    conn: &mut PgConnection,
+    id: &str,
+    lock: bool,
+) -> Result<Session, String> {
     let sql = format!(
         "SELECT coalesce(context, '{{}}'::jsonb)::text, native_conversation::text, protection_level::int8
            FROM sessions WHERE id = $1::uuid{}",
@@ -150,7 +155,7 @@ async fn before(
 /// The native snapshot up to the replaced message, acknowledged up to the row
 /// before it. `None` when it does not hold that point: the next turn then
 /// reads the stored rows.
-fn cut_snapshot(
+pub(super) fn cut_snapshot(
     mut snapshot: Value,
     message_id: &str,
     previous: Option<&MessageCursor>,
