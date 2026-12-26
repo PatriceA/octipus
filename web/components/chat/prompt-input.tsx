@@ -71,6 +71,8 @@ export interface PromptInputHandle {
   insertLink: (draft: LinkDraft) => void;
   /** Append plain `text` on a new line after the draft. */
   appendText: (text: string) => void;
+  /** Attach files, as if the person had chosen them. */
+  attachFiles: (files: File[]) => void;
 }
 
 interface PromptInputProps {
@@ -415,7 +417,8 @@ export default function PromptInput({
       setText((prev) => (prev.trim() ? `${prev}\n${inserted}` : inserted));
       setLinkNote(note);
     },
-  }), [setText, setInlineUiSource, setLinkNote]);
+    attachFiles: addFiles,
+  }), [addFiles, setText, setInlineUiSource, setLinkNote]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {

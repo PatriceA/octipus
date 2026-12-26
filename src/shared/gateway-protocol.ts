@@ -945,6 +945,21 @@ export interface RoomCatchupMessage {
  * payload has `cancelled: true`.
  */
 export type SendOutcome = 'steered' | 'queued' | 'restarted' | 'refused';
+/**
+ * An element the user picked in the browser extension, sent to their web app
+ * tabs. Page content: the app shows it, and the user decides whether to use it.
+ */
+export interface BrowserElementMessage {
+  type: 'browser.element';
+  url: string;
+  title: string;
+  selector: string;
+  html: string;
+  styles: string;
+  /** `data:image/png;base64,…` of the element's visible part. */
+  screenshot?: string;
+}
+
 /** The answer to a `chat.interject` with `aside`; a refusal is its answer. */
 export interface ChatAsideMessage {
   type: 'chat.aside';
@@ -1162,6 +1177,7 @@ export type GatewayMessage =
   | RoomCatchupMessage
   | RoomPostedMessage
   | ChatDeliveryMessage
+  | BrowserElementMessage
   | ChatAsideMessage
   | ChatQueueResultMessage
   | DocSyncMessage

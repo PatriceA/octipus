@@ -56,6 +56,66 @@
       ],
       "type": "object"
     },
+    "BrowserElementMessage": {
+      "properties": {
+        "html": {
+          "type": "string"
+        },
+        "screenshot": {
+          "description": "`data:image/png;base64,…` of the element's visible part.",
+          "type": "string"
+        },
+        "selector": {
+          "type": "string"
+        },
+        "styles": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "type": {
+          "const": "browser.element",
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "html",
+        "selector",
+        "styles",
+        "title",
+        "type",
+        "url"
+      ],
+      "type": "object"
+    },
+    "ChatAsideMessage": {
+      "properties": {
+        "answer": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "type": {
+          "const": "chat.aside",
+          "type": "string"
+        }
+      },
+      "required": [
+        "answer",
+        "question",
+        "sessionId",
+        "type"
+      ],
+      "type": "object"
+    },
     "ChatDeliveryMessage": {
       "properties": {
         "ahead": {
@@ -1096,6 +1156,12 @@
         },
         {
           "$ref": "#/x-messages/serverToClient/auth_ok"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/browser.element"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/chat.aside"
         },
         {
           "$ref": "#/x-messages/serverToClient/chat.delivery"
@@ -4452,6 +4518,12 @@
       },
       "auth_ok": {
         "$ref": "#/$defs/AuthOkMessage"
+      },
+      "browser.element": {
+        "$ref": "#/$defs/BrowserElementMessage"
+      },
+      "chat.aside": {
+        "$ref": "#/$defs/ChatAsideMessage"
       },
       "chat.delivery": {
         "$ref": "#/$defs/ChatDeliveryMessage"

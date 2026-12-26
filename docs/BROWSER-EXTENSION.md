@@ -70,6 +70,26 @@ The badge shows **ON** when connected, **OFF** when disconnected.
 
 Load the extension from the checkout using the manual steps below.
 
+## Pick an element for the chat
+
+Connected, open the extension's popup and choose **Pick an element for the chat**.
+The element under the pointer is outlined; click it, or press **Escape** to
+cancel. The click does not reach the page.
+
+Your open Octipus chat shows a card with the screenshot and the selector.
+**Add to message** puts the address, selector, HTML and main computed styles into
+the message box and attaches the screenshot. Nothing is sent until you send it.
+
+- The badge shows ✓ when an Octipus tab got it. Any Octipus page counts, and only
+  a chat shows the card.
+- The HTML is cut at 12,000 characters. Values of password and hidden fields are
+  left out, but other text on the page goes along: look before you send.
+- It is refused while saved-Login protection is on.
+- Elements inside frames cannot be picked; the frame itself can.
+- It needs a personal access token: the legacy master key belongs to no user.
+
+Reload the extension after updating Octipus.
+
 ## Available Commands
 
 ### Navigation & Tabs
@@ -159,6 +179,9 @@ The `browser-ext` tool is available to these roles:
 
 // Tab change notification
 { "type": "tab_update", "tab": { "id": 1, "url": "...", "title": "..." } }
+
+// An element the user picked
+{ "type": "element_picked", "element": { "url": "...", "title": "...", "selector": "...", "html": "...", "styles": "..." }, "screenshot": "data:image/png;base64,..." }
 ```
 
 ### Backend → Extension
@@ -172,6 +195,9 @@ The `browser-ext` tool is available to these roles:
 
 // Pong
 { "type": "pong" }
+
+// A picked element was passed on, to this many Octipus tabs
+{ "type": "element_sent", "tabs": 1 }
 ```
 
 ## Security
@@ -198,4 +224,4 @@ The `browser-ext` tool is available to these roles:
 - Connection error or authentication failure
 - Click the extension icon to see status details
 
-**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
+**Last updated 2026-12-26.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

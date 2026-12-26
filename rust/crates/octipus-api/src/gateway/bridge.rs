@@ -212,6 +212,34 @@ fn reject_all(pending: &mut HashMap<String, Pending>, reason: &str) {
     }
 }
 
+/// The `browser.element` frame for the web app from the extension's
+/// `element_picked`: known fields only, each cut to size. `None` without a
+/// selector. It is page content, so the app shows it and the person decides.
+pub(crate) fn picked_element(parsed: &Value) -> Option<Value> {
+    let text = |key: &str, max: usize| -> String {
+        parsed["element"][key]
+            .as_str()
+            .unwrap_or_default()
+            .chars()
+            .take(max)
+            .collect()
+    };
+    let selector = text("selector", 1_000);
+    if selector.is_empty() {
+        return None;
+    }
+    let mut out = json!({"type": "browser.element", "selector": selector,
+        "url": text("url", 2_000), "title": text("title", 300),
+        "html": text("html", 12_000), "styles": text("styles", 6_000)});
+    if let Some(image) = parsed["screenshot"]
+        .as_str()
+        .filter(|s| s.starts_with("data:image/png;base64,") && s.len() <= 2_000_000)
+    {
+        out["screenshot"] = image.into();
+    }
+    Some(out)
+}
+
 /// The `connect` frame's extension info, validated as websocket.ts does.
 pub(crate) fn connect_info(parsed: &Value, user_id: Option<&str>) -> Map<String, Value> {
     let mut info = Map::new();
@@ -258,6 +286,26 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use tokio::sync::mpsc::unbounded_channel;
+
+    #[test]
+    fn a_picked_element_keeps_only_bounded_known_fields() {
+        let out = picked_element(
+            &json!({"element": {"selector": "#save", "html": "x".repeat(20_000),
+            "url": "https://example.com/", "extra": "no"}, "screenshot": "data:text/html,no"}),
+        )
+        .unwrap();
+        assert_eq!(out["type"], "browser.element");
+        assert_eq!(out["html"].as_str().unwrap().len(), 12_000);
+        assert_eq!(out["title"], "");
+        assert!(out.get("extra").is_none() && out.get("screenshot").is_none());
+        let image =
+            json!({"element": {"selector": "p"}, "screenshot": "data:image/png;base64,AA=="});
+        assert_eq!(
+            picked_element(&image).unwrap()["screenshot"],
+            "data:image/png;base64,AA=="
+        );
+        assert!(picked_element(&json!({"element": {"html": "<p>"}})).is_none());
+    }
 
     #[tokio::test]
     async fn command_round_trip_and_replacement() {
