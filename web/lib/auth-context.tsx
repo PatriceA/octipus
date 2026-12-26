@@ -25,7 +25,8 @@ interface AuthContextValue {
   isAuthenticated: boolean;
   isLoading: boolean;
   login: (token: string, user: User) => void;
-  logout: () => void;
+  /** Rejects when the server could not end the session: the user is still signed in. */
+  logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue>({
@@ -34,7 +35,7 @@ const AuthContext = createContext<AuthContextValue>({
   isAuthenticated: false,
   isLoading: true,
   login: () => {},
-  logout: () => {},
+  logout: async () => {},
 });
 
 export function useAuth() {
@@ -66,7 +67,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem('assistant-user');
   }, [become]);
 
-  const logout = useCallback(() => {
+  const logout = useCallback(async () => {
+    // Only the server can end the session: scripts cannot remove its cookie.
+    await api.post('/auth/logout');
     // Drafts kept in this browser belong to the account leaving.
     clearNoteDrafts();
     clearChatDrafts();

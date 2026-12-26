@@ -1,8 +1,7 @@
 # Heavy testing before the full version
 
-Status: **draft, 2026-12-25**. Nothing here is built yet. The figures come from
-reading the repository and from earlier recorded runs; no new test was run for
-this plan.
+Status: **step 0 done, step 1 started, 2026-12-25**. The figures in "What exists
+today" come from reading the repository and from earlier recorded runs.
 
 ## What we want to know
 
@@ -25,7 +24,7 @@ well. They say little about five questions:
 | Crashes | Clean stop on SIGTERM; restore of a backup; recovery inside pipelines | No test kills a running server in the middle of work |
 | Long runs | One 30-minute run on a copy of the owner's database, 18 December | 0.74% of requests failed with a 5xx or transport error, on Node and Rust alike. The record does not say which |
 | Hostile input | Single cases, such as broken plugin archives | No generated input anywhere |
-| Known issues | 95 entries in [the list](octipus-known-issues.md) | 86 have no status line, so nobody can tell which are open |
+| Known issues | 95 entries in [the list](octipus-known-issues.md) | 6 are open or put off, which only shows after reading all 95 rows |
 
 ## Rules
 
@@ -38,18 +37,21 @@ well. They say little about five questions:
   Everything long runs at night on `main` or by hand.
 - **No real data and no paid models in CI.** The models are played by the scripted
   server the Rust tests already use.
-- **Every bug gets a test that fails first,** and its own pull request.
+- **Every bug gets a test that fails first,** and its own pull request, unless a new
+  test cannot pass without the fix.
 - **Leave nothing behind:** the cleanup rules of [AGENTS.md](../../AGENTS.md) hold,
   also for runs that are killed.
 
 ## Steps
 
-### Step 0. Sort the known issues
+### Step 0. Sort the known issues (done)
 
-Check the 86 entries without a status against the code, and mark each one fixed,
-open or accepted. Open ones that lose data, leak data or block a user go first.
-
-**Done when** every entry has a status and the open ones are listed at the top.
+Every entry already had a status; the open ones are now listed at the
+[top of the file](octipus-known-issues.md#open). Of the regression tests the two
+handoffs name, two were renamed when Node left the tests and the rest exist under
+their name. One known issue blocks work: a pipeline can stop after a merge (#91). It
+gets its own pull request, and so does the missing limit on builds in parallel
+worktrees (#92).
 
 ### Step 1. The web app on the real backend
 
@@ -80,6 +82,15 @@ Also compare the invented answers of the existing browser tests with the real
 backend again, and correct those that drifted.
 
 **On pull requests:** flows 1, 2 and 5. **At night:** all of them.
+
+Flows 1 and 2 exist: [`tests/web-live`](../../tests/web-live), without the long chat.
+They found that approvals did not appear in an open chat, fixed in #745 in the
+meantime, and the following, which their pull request fixes:
+
+- Signing out left the session valid.
+- `/stop` waited for the answer to finish, missed an answer that was just starting,
+  and never dropped waiting messages.
+- The setup guide ended on a page where nothing could be sent.
 
 **Done when** all flows pass 20 times in a row without a retry.
 

@@ -755,6 +755,13 @@ impl<F: RootAgentFactory> AgentService<F> {
         self
     }
 
+    /// Queue turns in `turns`, shared with whoever stops them.
+    #[must_use]
+    pub fn with_turns(mut self, turns: SessionTurns) -> Self {
+        self.turns = turns;
+        self
+    }
+
     /// Compact the session after each answered turn, as Node's
     /// Slash commands a [`commands::CommandPort`] serves (`handleCommand`).
     #[must_use]
@@ -1300,6 +1307,10 @@ impl<F: RootAgentFactory> AgentService<F> {
         // Admitted from here: every early return, error or dropped (cancelled)
         // future below stops it instead of leaving it Running in its slot.
         let _admitted = StopOnDrop(Arc::clone(&handle));
+        // Stopped while it was being prepared, when it had no agent yet.
+        if self.turns.is_stopped(sid) {
+            handle.stop(&format!("user_stop:{user_id}"));
+        }
         // The worker stores the turn's user row once it runs, with what its
         // request carried before the message (`addUserMessage`).
         // `loadHistory`: the session's transcript before this message.

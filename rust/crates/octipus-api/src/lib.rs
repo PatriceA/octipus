@@ -2118,7 +2118,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             .gateway
             .get()
             .zip(state.dispatcher.get())
-            .map(|(gw, d)| (Arc::clone(gw.hub()), d.agents().clone()));
+            .map(|(gw, d)| (Arc::clone(gw.hub()), d.agents().clone(), d.turns().clone()));
         let host = agent_host::AgentHost::new(&state, native.db.clone(), shared);
         // `chat.send`, `chat.steer` and `chat.interject` on the socket run
         // through the same service as `POST /api/chat`.

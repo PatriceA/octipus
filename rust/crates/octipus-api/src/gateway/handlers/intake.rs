@@ -343,6 +343,11 @@ pub(super) async fn step(
     user: &str,
     input: &str,
 ) -> Option<String> {
+    // A running turn holds the conversation: only a message for the
+    // questionnaire may wait for it, or `/stop` would run after the answer.
+    if context(db, session, user).await?["activeCommand"] != "intake" || other_command(input) {
+        return None;
+    }
     octipus_agent::session_compaction::with_session_conversation(
         session,
         step_locked(app, db, session, user, input),
@@ -350,15 +355,8 @@ pub(super) async fn step(
     .await
 }
 
-/// `handleCommand`'s branch for an active `/intake`: `None` when it is not
-/// active, or the message is another known slash command (which runs as usual).
-async fn step_locked(
-    app: &Arc<AppState>,
-    db: &PgPool,
-    session: &str,
-    user: &str,
-    input: &str,
-) -> Option<String> {
+/// The session's stored context.
+async fn context(db: &PgPool, session: &str, user: &str) -> Option<Value> {
     let text: Option<String> = sqlx::query_scalar(
         "SELECT coalesce(context, '{}'::jsonb)::text FROM sessions WHERE id = $1::uuid AND user_id = $2::uuid",
     )
@@ -367,7 +365,28 @@ async fn step_locked(
     .fetch_optional(db)
     .await
     .ok()?;
-    let ctx: Value = serde_json::from_str(&text?).ok()?;
+    serde_json::from_str(&text?).ok()
+}
+
+/// A known slash command that is not the questionnaire's: it runs as usual.
+fn other_command(input: &str) -> bool {
+    js_trim(input)
+        .strip_prefix('/')
+        .and_then(|t| t.split_whitespace().next())
+        .map(str::to_lowercase)
+        .is_some_and(|name| name != "intake" && COMMANDS.iter().any(|(n, _)| *n == name))
+}
+
+/// `handleCommand`'s branch for an active `/intake`: `None` when it is no
+/// longer active.
+async fn step_locked(
+    app: &Arc<AppState>,
+    db: &PgPool,
+    session: &str,
+    user: &str,
+    input: &str,
+) -> Option<String> {
+    let ctx = context(db, session, user).await?;
     if ctx["activeCommand"] != "intake" {
         return None;
     }
@@ -387,9 +406,6 @@ async fn step_locked(
         let cmd = t.split_whitespace().next().unwrap_or(t);
         let name = cmd[1..].to_lowercase();
         if name != "intake" {
-            if COMMANDS.iter().any(|(n, _)| *n == name) {
-                return None;
-            }
             return Some(format!(
                 "Unknown command: `{cmd}`. Type `/help` to see available commands.\n\n_Note: `/intake` is still active. Send `/cancel` to abort it._"
             ));

@@ -9,6 +9,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Security
 
+- **Signing out of the web app ends the session.** It only forgot the session in
+  the page. The cookie stayed valid, so whoever opened the web app next in the
+  same browser was signed in again. If the server cannot be reached, the page now
+  says that you are still signed in. Update, and on shared computers sign out once
+  more.
+
 - **A CLI agent no longer gets level 3 content.** With
   `protection.remoteAtLevel3` on, a conversation bound to a vendor CLI passed
   confidential content to it as it was, although the docs said it stays local. A
@@ -470,6 +476,14 @@ labels reflect blast radius, not contract guarantees.
   will read the image. Before, the server refused images from the terminal app.
 
 ### Fixed
+
+- **`/stop` stops at once.** Typed during an answer, `/stop`, `/status` and `/clear`
+  waited until the answer was finished. A stop right after a message said that no
+  agent was running and let the answer go on, and messages waiting in the queue
+  were never dropped. The stop key of the terminal client had the last two faults
+  as well.
+- "Try your first chat" at the end of the setup guide opens a chat. It led to a
+  page where nothing could be sent.
 
 - Files uploaded on the Documents page go to the selected workspace. They went to
   the default one, and preview and download looked there too.
