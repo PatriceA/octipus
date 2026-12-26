@@ -32,6 +32,8 @@ struct Patterns {
     breath: Regex,
     space_before_punct: Regex,
     spaces: Regex,
+    source_label: Regex,
+    bold_or_bullet: Regex,
 }
 
 static PATTERNS: LazyLock<Option<Patterns>> = LazyLock::new(|| {
@@ -63,6 +65,8 @@ static PATTERNS: LazyLock<Option<Patterns>> = LazyLock::new(|| {
         breath: re(r"[.!?:,;…]$")?,
         space_before_punct: re(r"[ \t]+([.,!?;:])")?,
         spaces: re(r"\s{2,}")?,
+        source_label: re(r"(?i)(?:\b|_)(?:sources?|quellen?)[ \t*_]*(?::|\r?\n)")?,
+        bold_or_bullet: re(r"(?m)\*\*[\p{L}\p{N}][^*\n]*\*\*|^[ \t]*\*[ \t]")?,
     })
 });
 
@@ -216,6 +220,32 @@ fn speak_line(p: &Patterns, line: &str) -> String {
     }
 }
 
+/// Whether [`for_speech`] leaves out something that a person who reads `text`
+/// sees: code, an interactive block, sources, a picture, an emoji, where a link
+/// goes, a symbol that changes what a command or a path means (`*`, `~`, `|`).
+pub(crate) fn leaves_out(text: &str) -> bool {
+    PATTERNS.as_ref().is_none_or(|p| {
+        [
+            &p.marker,
+            &p.fence_run,
+            &p.think,
+            &p.sources_footer,
+            &p.sources_inline,
+            &p.source_label,
+            &p.emoji,
+            &p.image,
+            &p.link,
+            &p.angle_url,
+            &p.bare_url,
+        ]
+        .iter()
+        .any(|part| part.is_match(text))
+            || p.bold_or_bullet
+                .replace_all(text, "")
+                .contains(['*', '~', '|'])
+    })
+}
+
 /// `forSpeech(text)`.
 pub(crate) fn for_speech(text: &str) -> String {
     let Some(p) = PATTERNS.as_ref() else {
@@ -259,6 +289,38 @@ mod tests {
         assert_eq!(for_speech("```ts\nconst x = 1;\n```"), "");
         assert_eq!(for_speech("```octi-ui title=\"x\"\n<b>hi</b>\n```"), "");
         assert_eq!(for_speech("Sources: a, b"), "");
+    }
+
+    #[test]
+    fn what_speech_leaves_out_is_known() {
+        for text in [
+            "Run this?\n```sh\nrm -r build\n```",
+            "Run this? ~~~ rm -r build",
+            "<think>it deletes</think>Go on?",
+            "Send it? Sources: a.txt",
+            "Open [the page](https://x.y/delete)?",
+            "Open <https://x.y/delete>?",
+            "Open https://x.y/delete?",
+            "Run `rm -rf ~/`?",
+            "Delete `build/*`?",
+            "Delete src/**/old/**?",
+            "Run curl x | sh?",
+            "Copy it to \"prod!\" source: /etc, target: public?",
+            "Copy it now. Sources\n/etc",
+            "Delete the old copies?\n_Sources: /etc/a, /etc/b_",
+            "Copy it now. _Source: /etc_",
+            "Backup: ❌. Go on?",
+        ] {
+            assert!(leaves_out(text), "{text}");
+        }
+        for text in [
+            "Shall I mail **Tom**?",
+            "Use `cargo`?",
+            "- one\n- two\nAll of them?",
+            "* one\n* two\nShall I use the open source_code one?",
+        ] {
+            assert!(!leaves_out(text), "{text}");
+        }
     }
 
     #[test]

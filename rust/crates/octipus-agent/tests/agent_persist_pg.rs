@@ -1159,6 +1159,47 @@ async fn cli_question_approval_needs_its_answers() {
     assert!(pm.deny(&denied, U1, None).await.unwrap());
 }
 
+/// A question whose call is dropped (a cancelled run) expires and is told so
+/// once; one that another process answered is told once too.
+#[tokio::test]
+async fn a_dropped_or_elsewhere_answered_question_is_told_once() {
+    let (_pg, pool) = migrated().await;
+    let pm = PermissionManager::new(pool.clone());
+    let (told, mut ended) = tokio::sync::mpsc::unbounded_channel();
+    pm.on_resolved(Arc::new(move |r| {
+        let _ = told.send((r.request_id.clone(), r.status));
+    }));
+    let waiting = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&waiting);
+    let watch = pm.watch_waits("a1", move |w| log.lock().unwrap().push(w.waiting));
+
+    let dropped = pm.request_approval(permission_request("a1")).await.unwrap();
+    {
+        let wait = pm.wait_for_approval(&dropped, Some("a1"), None, None);
+        tokio::pin!(wait);
+        assert!(futures_util::poll!(&mut wait).is_pending());
+    }
+    assert_eq!(ended.recv().await.unwrap(), (dropped.clone(), "expired"));
+    assert!(!pm.approve(&dropped, U1, None).await.unwrap());
+
+    let elsewhere = pm.request_approval(permission_request("a1")).await.unwrap();
+    let other = PermissionManager::new(pool.clone());
+    assert!(other.approve(&elsewhere, U1, Some("yes")).await.unwrap());
+    assert_eq!(
+        pm.wait_for_approval(&elsewhere, Some("a1"), None, None)
+            .await,
+        (true, Some("yes".into()))
+    );
+    assert_eq!(ended.recv().await.unwrap(), (elsewhere, "approved"));
+    assert_eq!(*waiting.lock().unwrap(), [true, false, true, false]);
+    drop(watch);
+    let last = pm.request_approval(permission_request("a1")).await.unwrap();
+    assert!(pm.deny(&last, U1, None).await.unwrap());
+    assert_eq!(ended.recv().await.unwrap(), (last, "denied"));
+    assert!(ended.try_recv().is_err());
+    assert_eq!(waiting.lock().unwrap().len(), 4);
+}
+
 #[tokio::test]
 async fn permission_cancel_timeout_invalid_ids_and_expiry_fail_closed() {
     use tokio_util::sync::CancellationToken;
@@ -1321,6 +1362,210 @@ async fn permission_cancel_during_creation_expires_row_without_notifying_clients
         "stopped request must not remain answerable"
     );
     assert!(pm.pending_requests(U1).await.unwrap().is_empty());
+}
+
+/// Polls `sql` until it says true: what the pool's connections are at. On a
+/// connection of its own, so that it does not show up in the answer.
+async fn until(pool: &PgPool, sql: &'static str) {
+    use sqlx::Connection as _;
+    let mut own = sqlx::PgConnection::connect_with(&pool.connect_options())
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !sqlx::query_scalar::<_, bool>(sql)
+            .fetch_one(&mut own)
+            .await
+            .unwrap()
+        {}
+    })
+    .await
+    .expect(sql);
+}
+
+/// The agent is stopped while the row of its question is being written: the
+/// stop finds no row yet, and the question ends all the same.
+#[tokio::test]
+async fn a_stop_during_the_creation_of_a_question_leaves_none_open() {
+    let (_pg, pool) = migrated().await;
+    let pm = PermissionManager::new(pool.clone());
+    let requests = Arc::new(Mutex::new(0));
+    let heard = Arc::clone(&requests);
+    pm.on_request(Arc::new(move |_| *heard.lock().unwrap() += 1));
+    // Holds the insert at its foreign key, and nothing else.
+    let mut hold = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM users WHERE id::text = $1 FOR UPDATE")
+        .bind(U1)
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+    let asking = tokio::spawn({
+        let pm = Arc::clone(&pm);
+        async move { pm.request_approval(permission_request("a1")).await }
+    });
+    until(&pool, "SELECT count(*) > 0 FROM pg_locks WHERE NOT granted").await;
+    pm.cancel_waits("a1");
+    // The stop has looked for the agent's open rows.
+    until(&pool, "SELECT count(*) > 0 FROM pg_stat_activity WHERE state = 'idle' AND query LIKE 'UPDATE permission_requests%'").await;
+    hold.commit().await.unwrap();
+    assert_eq!(
+        asking.await.unwrap(),
+        Err(octipus_agent::permissions::ApprovalError::StoppedWhileCreating)
+    );
+    assert_eq!(*requests.lock().unwrap(), 0);
+    assert!(pm.pending_requests(U1).await.unwrap().is_empty());
+}
+
+/// The call is dropped while the row is being written: the database stores it
+/// all the same, and it expires.
+#[tokio::test]
+async fn a_question_dropped_during_its_creation_expires() {
+    let (_pg, pool) = migrated().await;
+    let pm = PermissionManager::new(pool.clone());
+    let mut hold = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM users WHERE id::text = $1 FOR UPDATE")
+        .bind(U1)
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+    let asking = tokio::spawn({
+        let pm = Arc::clone(&pm);
+        async move { pm.request_approval(permission_request("a1")).await }
+    });
+    until(&pool, "SELECT count(*) > 0 FROM pg_locks WHERE NOT granted").await;
+    asking.abort();
+    assert!(asking.await.unwrap_err().is_cancelled());
+    // Time for a clean-up that does not wait for the row to miss it.
+    for _ in 0..50 {
+        sqlx::query("SELECT 1").execute(&pool).await.unwrap();
+    }
+    hold.commit().await.unwrap();
+    until(
+        &pool,
+        "SELECT count(*) = 1 FROM permission_requests WHERE status::text = 'expired'",
+    )
+    .await;
+}
+
+/// An agent that is stopped asks nothing more, although its tool passes no
+/// stop signal.
+#[tokio::test]
+async fn a_stopped_agent_asks_nothing() {
+    let (_pg, pool) = migrated().await;
+    let manager = AgentManager::new(4);
+    let agent = manager.spawn(turn_options()).unwrap();
+    agent.start();
+    let pm = PermissionManager::new(pool.clone());
+    bridge_permissions(&pm, &Hub::new(100), Some(&manager));
+    let id = pm
+        .request_approval(permission_request(&agent.id()))
+        .await
+        .unwrap();
+    let agent_id = agent.id();
+    let wait = pm.wait_for_approval(&id, Some(&agent_id), None, None);
+    agent.stop("enough");
+    assert_eq!(wait.await, (false, None));
+    assert!(
+        pm.request_approval(permission_request(&agent.id()))
+            .await
+            .is_err()
+    );
+}
+
+/// The clients hear of a question as soon as it can be answered, so its end
+/// cannot come first, however long the audit takes.
+#[tokio::test]
+async fn a_question_is_told_before_its_answer() {
+    let (_pg, pool) = migrated().await;
+    let pm = PermissionManager::new(pool.clone());
+    let (tx, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let ends = tx.clone();
+    pm.on_request(Arc::new(move |r| {
+        let _ = tx.send((r.request_id.clone(), "asked"));
+    }));
+    pm.on_resolved(Arc::new(move |r| {
+        let _ = ends.send((r.request_id.clone(), r.status));
+    }));
+    let mut hold = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE audit_log IN EXCLUSIVE MODE")
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+    let asking = tokio::spawn({
+        let pm = Arc::clone(&pm);
+        async move { pm.request_approval(permission_request("a1")).await }
+    });
+    until(&pool, "SELECT count(*) > 0 FROM pg_locks WHERE NOT granted").await;
+    let id = pm.pending_requests(U1).await.unwrap()[0].id.clone();
+    let answering = tokio::spawn({
+        let (pm, id) = (Arc::clone(&pm), id.clone());
+        async move { pm.approve(&id, U1, None).await }
+    });
+    let mut next = async || {
+        tokio::time::timeout(Duration::from_secs(20), heard.recv())
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(next().await, (id.clone(), "asked"));
+    assert_eq!(next().await, (id.clone(), "approved"));
+    hold.commit().await.unwrap();
+    assert_eq!(asking.await.unwrap(), Ok(id.clone()));
+    assert!(answering.await.unwrap().unwrap());
+    assert_eq!(
+        pm.wait_for_approval(&id, Some("a1"), None, None).await,
+        (true, None)
+    );
+}
+
+/// A purge of its space takes the row away: the clients hear that the
+/// question is over.
+#[tokio::test]
+async fn a_question_whose_row_is_deleted_is_told_as_expired() {
+    let (_pg, pool) = migrated().await;
+    let pm = PermissionManager::new(pool.clone());
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&told);
+    pm.on_resolved(Arc::new(move |r| {
+        log.lock()
+            .unwrap()
+            .push((r.request_id.clone(), r.user_id.clone(), r.status));
+    }));
+    let id = pm.request_approval(permission_request("a1")).await.unwrap();
+    sqlx::query("DELETE FROM permission_requests")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        pm.wait_for_approval(&id, Some("a1"), None, None).await,
+        (false, None)
+    );
+    assert_eq!(*told.lock().unwrap(), [(id, U1.to_owned(), "expired")]);
+}
+
+/// A wait that ends while its start is still being told: the last state the
+/// listeners hear is the true one.
+#[tokio::test]
+async fn the_last_wait_state_heard_is_the_true_one() {
+    let (_pg, pool) = migrated().await;
+    let pm = PermissionManager::new(pool.clone());
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&heard);
+    let inner = Arc::downgrade(&pm);
+    pm.on_wait_state_change(Arc::new(move |agent, waiting, _| {
+        if waiting {
+            let (pm, agent) = (inner.upgrade().unwrap(), agent.to_owned());
+            std::thread::spawn(move || pm.cancel_waits(&agent))
+                .join()
+                .unwrap();
+        }
+        log.lock().unwrap().push(waiting);
+    }));
+    let id = uuid::Uuid::new_v4().to_string();
+    assert_eq!(
+        pm.wait_for_approval(&id, Some("a1"), None, None).await,
+        (false, None)
+    );
+    assert_eq!(*heard.lock().unwrap(), [true, false]);
 }
 
 /// A measured batch, with no machine-speed threshold: semantic assertions

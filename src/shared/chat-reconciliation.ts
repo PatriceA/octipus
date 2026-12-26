@@ -1,4 +1,6 @@
-type Message = { id: string; role: string; content: string; timestamp: Date | string };
+type Message = { id: string; role: string; content: string; timestamp: Date | string;
+  /** The stored row of an answer that arrived live, when the server named it. */
+  messageId?: string };
 
 /**
  * Rows shown before REST had them: this tab's optimistic sends (numeric ids)
@@ -15,12 +17,16 @@ export function isStoredMessageId(id: string): boolean {
 /** REST can lag live delivery. Consume matching provisional rows one-for-one. */
 export function reconcileChatMessages<T extends Message>(persisted: T[], visible: T[]): T[] {
   const ids = new Set(persisted.map(message => message.id));
+  // A row named by a live answer is that answer's, whatever else has its text.
+  const named = new Set(visible.map(message => message.messageId));
   const visibleIds = new Set(visible.map(message => message.id));
-  const unmatched = persisted.filter(message => !visibleIds.has(message.id));
+  const unmatched = persisted.filter(message => !visibleIds.has(message.id) && !named.has(message.id));
   const anchors = new Map(visible.map(message => [message.id, message.timestamp]));
   const retained = visible.filter(message => {
     if (message.id === '0' || ids.has(message.id)) return false;
-    if (PROVISIONAL_ID.test(message.id)) {
+    if (message.messageId) {
+      if (ids.has(message.messageId)) { anchors.set(message.messageId, message.timestamp); return false; }
+    } else if (PROVISIONAL_ID.test(message.id)) {
       const index = unmatched.findIndex(row => row.role === message.role && row.content === message.content
         && Math.abs(new Date(row.timestamp).getTime() - new Date(message.timestamp).getTime()) < 60_000);
       if (index >= 0) {

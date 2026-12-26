@@ -490,6 +490,87 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- Schedules that share a session but work in different project folders no longer
+  fail now and then with "The session is still working in another folder" just
+  after the earlier run has finished.
+
+- **A chat that is open elsewhere now follows turns sent over `POST /api/chat`.**
+  Its other tabs stayed on "Working" and did not show the answer until they were
+  reloaded. The route now publishes `chat.response` and `session.stats`, or
+  `chat.error`, as a turn sent over the gateway does, and takes an optional
+  `turnId` that comes back on these events. The answer is shown once, and there
+  is no notification for an answer that the quick-ask panel or an open Companion
+  conversation shows already. Other clients that send over REST and listen on the
+  gateway can compare `turnId` to do the same. A retry with the same
+  `Idempotency-Key` may carry another `turnId`.
+
+- **The answer to `/status` or `/help` no longer looks like the end of a running
+  turn.** Open tabs left "Working", dropped the text written so far and showed the
+  agents as finished, and a voice conversation could read the answer aloud and
+  stop listening for the real one. The answer now carries `control: true`, and the
+  clients let the turn go on, also in a tab without a gateway connection. `/help`
+  is also answered at once; it waited for the turn to end.
+
+- The same answer twice in a row ("Done.", "Done.") is shown twice, also when the
+  question was sent from another device. The event names the stored message
+  (`messageId`), so nothing has to be guessed from text and time.
+
+- You are notified of an answer you did not see: one for a project conversation
+  that is hidden behind the project home on a narrow screen, and one for a
+  quick-ask panel that was hidden before the answer came. An answer that Companion
+  shows after you left and came back is not notified as well.
+
+- A turn sent by an evaluation or an MCP client no longer notifies you when it
+  ends. Its end is marked `oneShot: true`.
+
+- Companion work that `/stop` drops before it starts is recorded as cancelled. It
+  was recorded as unknown, and held back later work in that session.
+
+- **A tool that needs your permission asks at once.** The question was stored,
+  but no open client heard of it: the web app and the terminal showed it only
+  after they reconnected, and a chat channel or a phone call never asked.
+  `permission.request` now arrives when the question is stored, and
+  `permission.resolved` when it is answered, expires or its call is stopped, also
+  when another process answered. A question that cannot be posted in the chat
+  channel its conversation belongs to is denied, so the turn does not hang.
+
+- An MCP tool set to ASK asks in your own chat, as a built-in tool does; it was
+  refused with "this run has no approval channel".
+
+- **A scheduled or webhook run no longer waits for a permission nobody can
+  give.** When its agent used a tool set to ASK, the run hung until it was
+  stopped. The tool is now refused at once, whether it is built in, of an MCP
+  server or of a vendor CLI, and the run goes on. The same applies to evaluation
+  runs, MCP clients, `POST /v1/chat/completions` and work Companion delegates to a
+  vendor CLI. Runs that nobody attends ask only when their execution environment
+  lets background work ask. An agent's own question to you, or its request for a
+  secret, is refused the same way; it waited for an hour. An evaluation run with a
+  workspace still reports a missing permission as a setup error, not as a failure
+  of the model: it sends `waitForApproval: true` and looks for the question itself.
+  A pipeline that a schedule or webhook starts now counts as unattended: a step
+  with `autoApproveUnattended` goes on without you, other approval steps still
+  wait for you.
+
+- **Several permission questions at once are kept apart.** On a phone call the
+  second question replaced the first, which then waited for ever; they are now
+  asked one after the other, and what is still open when the call ends, or comes
+  later, is refused. What you say answers a question only when you had heard all
+  of what it asks before you began to speak: one that you talked over, or that
+  came up while you spoke, is asked again, and refused after three answers that
+  came too early. An approval is read out with its summary. A request for a
+  secret, a choice between options, or an approval that is long or has code or a
+  link in it cannot be answered by voice; it is refused, and you are told. In a
+  vendor CLI run, each question stops only its own call's time limit. Clients always hear of a question before its answer, and also when
+  its record is deleted while it waits. A question whose agent is stopped at that
+  moment, or whose call ends while it is being stored, is not left open.
+
+- A vendor CLI's permission question is no longer sent as an approval request
+  too, which could not be answered. While a question of an Octipus tool that it
+  called is open, the time limits of the CLI run and of that call wait as well.
+
+- `/stop` over `POST /api/chat` stops the running turn; it waited until that turn
+  had ended.
+
 - **`/stop` stops at once.** Typed during an answer, `/stop`, `/status` and `/clear`
   waited until the answer was finished. A stop right after a message said that no
   agent was running and let the answer go on, and messages waiting in the queue

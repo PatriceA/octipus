@@ -8,9 +8,11 @@ import { CompanionAvatar } from '@/components/companion/companion-avatar';
 import { useCompanionChat } from '@/hooks/useCompanionChat';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
+import { useAnswerShownHere } from '@/lib/notified';
 import { usePermissions } from '@/lib/permission-context';
 import { type Waiting, waitingApproval, waitingPermission } from '@/lib/pending-requests';
 import { useWorkspace } from '@/lib/workspace-context';
+import { randomId } from '@/lib/random-id';
 import { focusQuickAsk, hideQuickAsk, onShortcut, openFromQuickAsk, quickAskHeld } from '@/lib/tauri-quick-ask';
 import type { TranscribeAnswer, VoiceStatus } from '@/lib/types/voice';
 import { audioFormatOf, blobToBase64, type ClipRecorder, microphoneError, startClipRecorder } from '@/lib/voice-audio';
@@ -79,23 +81,23 @@ export function QuickAskPanel() {
   );
 }
 
-function Frame({ state, children, onHover }: { state: CompanionState; children: React.ReactNode; onHover?: (over: boolean) => void }) {
+function Frame({ state, children, onHover, onHide = hideQuickAsk }: { state: CompanionState; children: React.ReactNode; onHover?: (over: boolean) => void; onHide?: () => Promise<void> }) {
   const persona = useQuery({
     queryKey: ['persona', 'me'],
     queryFn: () => api.get<{ name?: string; appearance?: CompanionAppearance }>('/persona'),
     enabled: useAuth().isAuthenticated,
   });
   useEffect(() => {
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') void hideQuickAsk(); };
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') void onHide(); };
     window.addEventListener('keydown', escape);
     return () => window.removeEventListener('keydown', escape);
-  }, []);
+  }, [onHide]);
   return (
     <main aria-label="Quick ask" className="flex h-screen items-center gap-3 overflow-hidden border border-outline-variant bg-surface-container p-4 text-sm text-on-surface"
       onPointerEnter={() => onHover?.(true)} onPointerLeave={() => onHover?.(false)}>
       <CompanionAvatar own appearance={persona.data?.appearance} state={state} animated size={44} />
       <div className="flex min-w-0 flex-1 flex-col items-start gap-2" role="status">{children}</div>
-      <button type="button" aria-label="Close quick ask" className="self-start text-on-surface-variant" onClick={() => void hideQuickAsk()}>×</button>
+      <button type="button" aria-label="Close quick ask" className="self-start text-on-surface-variant" onClick={() => void onHide()}>×</button>
     </main>
   );
 }
@@ -145,6 +147,13 @@ function Ask({ session }: { session: string }) {
   /** Bumped when the shortcut shows the panel again, to restart its timer. */
   const [shown, setShown] = useState(0);
   const busy = useRef(false);
+  /** The turn whose answer the panel shows; the main window does not notify of it too. */
+  const [turnId, setTurnId] = useState<string | null>(null);
+  /** Hidden by the panel itself: not every webview tells a page that its window is hidden. */
+  const [hidden, setHidden] = useState(false);
+  useAnswerShownHere(hidden ? null : turnId, { focused: false });
+  const hide = useCallback(() => { setHidden(true); return hideQuickAsk(); }, []);
+  const openChat = (id: string) => { setHidden(true); void openFromQuickAsk(id); };
   const release = useRef<() => void>(() => {});
   const pending = [...permissions.map(waitingPermission), ...approvals.map(waitingApproval)]
     .filter(request => !later.includes(request.id));
@@ -163,9 +172,11 @@ function Ask({ session }: { session: string }) {
     busy.current = true;
     setSlow(false);
     setPhase({ name: 'thinking' });
+    const turnId = randomId();
+    setTurnId(turnId);
     const timer = setTimeout(() => setSlow(true), STILL_WORKING_MS);
     try {
-      const answer = await api.post<{ response?: string }>('/chat', { sessionId: session, message, outputMode: 'inline' });
+      const answer = await api.post<{ response?: string }>('/chat', { sessionId: session, message, outputMode: 'inline', turnId });
       setPhase({ name: 'reply', text: plainText(answer.response ?? '') || 'Done.' });
     } catch (reason) {
       setPhase({ name: 'failed', text: reason instanceof Error ? reason.message : String(reason) });
@@ -220,6 +231,7 @@ function Ask({ session }: { session: string }) {
     let gone = false;
     const press = () => {
       setShown(n => n + 1);
+      setHidden(false);
       // Still busy with the last one: the panel only shows where it is.
       if (!busy.current) void talk();
     };
@@ -236,18 +248,18 @@ function Ask({ session }: { session: string }) {
   const fading = !hovered && (phase.name === 'reply' || phase.name === 'failed' || (phase.name === 'thinking' && slow && !needsYou));
   useEffect(() => {
     if (!fading) return;
-    const timer = setTimeout(() => void hideQuickAsk(), HIDE_MS);
+    const timer = setTimeout(() => void hide(), HIDE_MS);
     return () => clearTimeout(timer);
-  }, [fading, shown]);
+  }, [fading, hide, shown]);
 
-  const open = () => void openFromQuickAsk(session);
+  const open = () => openChat(session);
   return (
-    <Frame state={needsYou ? 'waiting' : AVATAR[phase.name]} onHover={setHovered}>
+    <Frame state={needsYou ? 'waiting' : AVATAR[phase.name]} onHover={setHovered} onHide={hide}>
       {approvalNotice ? <button type="button" className="line-clamp-4 text-left text-error" title="Dismiss" onClick={dismissApprovalNotice}>{approvalNotice}</button>
         : request ? <Request key={request.id} request={request}
           onApprove={() => request.kind === 'permission' ? approvePermission(request.id) : approveApproval(request.id)}
           onDeny={() => request.kind === 'permission' ? denyPermission(request.id) : denyApproval(request.id)}
-          onOpen={() => void openFromQuickAsk(request.sessionId ?? session)}
+          onOpen={() => openChat(request.sessionId ?? session)}
           onLater={() => setLater(ids => [...ids, request.id])} />
         : phase.name === 'thinking' && slow ? <button type="button" className="text-left underline" onClick={open}>Still working · Open chat</button>
           : phase.name === 'reply' ? <button type="button" className="line-clamp-6 text-left" title="Open chat" onClick={open}>{phase.text}</button>

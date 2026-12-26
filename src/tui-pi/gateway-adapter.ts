@@ -57,8 +57,8 @@ export interface SessionStats {
 
 export type AgentSessionEvent =
   | { kind: 'status';         status: ConnectionStatus }
-  /** `turnId`: on a turn's reply, the id its `chat.send` carried (echoed by the server). */
-  | { kind: 'message';        role: Role; content: string; messageId?: string; progress?: boolean; turnId?: string }
+  /** `turnId`: on a turn's reply, the id its `chat.send` carried (echoed by the server). `control`: the reply is a command's own (`/status`). */
+  | { kind: 'message';        role: Role; content: string; messageId?: string; progress?: boolean; turnId?: string; control?: boolean }
   | { kind: 'delta';          delta: string; iteration: number }
   | { kind: 'permission';     requestId: string; toolName: string; detail: string }
   | { kind: 'permission.resolved'; requestId: string; status: 'approved' | 'denied' | 'expired' }
@@ -604,7 +604,7 @@ export function decodeGatewayEvent(event: { type: string; payload?: unknown }): 
       const response = payload.response;
       const content = typeof response === 'string' ? response : response && typeof response === 'object' ? (response as { response?: unknown }).response : '';
       const turnId = pickString(payload, 'turnId');
-      if (typeof content === 'string') out.push({ kind: 'message', role: 'assistant', content, ...(turnId ? { turnId } : {}) });
+      if (typeof content === 'string') out.push({ kind: 'message', role: 'assistant', content, ...(turnId ? { turnId } : {}), ...(payload.control === true ? { control: true } : {}) });
       return out;
     }
   }

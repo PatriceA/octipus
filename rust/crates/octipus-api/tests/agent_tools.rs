@@ -13,8 +13,12 @@ mod common;
 mod full_traces;
 #[path = "agent_tools/project_folder.rs"]
 mod project_folder;
+#[path = "agent_tools/questions.rs"]
+mod questions;
 #[path = "agent_tools/steering.rs"]
 mod steering;
+#[path = "agent_tools/unattended.rs"]
+mod unattended;
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;

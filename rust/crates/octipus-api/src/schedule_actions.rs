@@ -881,6 +881,7 @@ pub(crate) async fn spawn_agent(
                 MessageOptions {
                     channel: Some("hook".into()),
                     read_only,
+                    unattended: true,
                     internal: octipus_agent::service::InternalTurn {
                         prepare,
                         ..octipus_agent::service::InternalTurn::default()

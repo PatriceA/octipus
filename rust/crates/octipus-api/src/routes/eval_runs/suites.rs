@@ -1472,6 +1472,7 @@ async fn run_integration(
         "routedRoles": true,
         "toolsUsed": true,
         "usage": true,
+        "oneShot": true,
     });
     if let Some(sid) = c["sessionId"].as_str() {
         body["sessionId"] = sid.into();
@@ -1484,6 +1485,9 @@ async fn run_integration(
     }
     let (sent, latency) = if let Some((w, copy)) = &copy {
         body["message"] = input.replace(PLACEHOLDER, &copy.agent_path).into();
+        // `Workspaces::turn` looks for open questions: a missing permission is
+        // an error of the setup, not a failure of the model.
+        body["waitForApproval"] = true.into();
         match w.turn(i, body).await? {
             (Turn::Reply(data), took) => (Ok(data), took),
             (Turn::Cut { flag, reason }, took) => {

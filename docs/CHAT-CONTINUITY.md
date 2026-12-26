@@ -53,8 +53,10 @@ chat, or is from before the conversation was cleared. Otherwise:
   message and what follows it
 
 `chat.sent { messageId, turnId }` follows when the new message is stored. It is
-sent for every message that carries a `turnId`, so that a client learns the id
-it needs to edit a message it has just sent.
+sent for every message that carries a `turnId`, over the gateway or
+`POST /api/chat`, so that a client learns the id it needs to edit a message it
+has just sent. An answer of a replaced turn that arrives after `chat.rewound`
+(a late REST response) is not shown.
 
 ## Branch
 

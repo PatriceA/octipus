@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use futures_util::future::BoxFuture;
 use octipus_agent::ToolExecutor;
 use octipus_agent::agent_manager::{AgentContext, AgentEvent, AgentEventKind, AgentStatus};
+use octipus_agent::permissions::{PermissionManager, WaitWatch};
 use octipus_agent::root_turn::{
     TurnEvent, TurnEventKind, agent_event_to_gateway, turn_event_to_gateway,
 };
@@ -44,11 +45,15 @@ use tokio_util::sync::CancellationToken;
 
 use crate::AppState;
 
+/// The permission tool id of a tool of the CLI itself (`cli-native:Bash`).
+const NATIVE: &str = "cli-native:";
+
 type Env = Vec<(String, String)>;
 
 /// The turn a CLI row serves: its executor, and whether it is the session's
 /// root (resumes the session's vendor conversation and stores its record).
 #[derive(Clone)]
+#[allow(clippy::struct_excessive_bools)] // independent facts of the turn
 pub(crate) struct CliTurn {
     pub(crate) executor: Option<ToolExecutor>,
     pub(crate) root: bool,
@@ -62,12 +67,15 @@ pub(crate) struct CliTurn {
     pub(crate) agent_id: Option<String>,
     pub(crate) topic: String,
     pub(crate) role: String,
-    /// `Caller::attended`: `Some(false)` for an e-mail or monitor turn;
+    /// `Caller::attended`: `Some(false)` for an unattended turn (e-mail,
+    /// monitor, hook, one-shot call);
     /// `None` is Node's fallback (only the root can be asked).
     pub(crate) attended: Option<bool>,
     /// The turn came in by e-mail (flow guard's `isEmailRun`: the channel, not
     /// unattendedness; a monitor wake is unattended but not e-mail).
     pub(crate) email: bool,
+    /// A monitor's turn: never asks, whatever its environment allows.
+    pub(crate) monitor: bool,
     /// The conversation waits for a usage limit to reset (`limit_wait`).
     pub(crate) waits_for_reset: bool,
 }
@@ -588,6 +596,9 @@ async fn agent_run(
         created_at: Instant::now(),
     };
     let (system, history) = split(req);
+    let permissions = state
+        .permission_manager()
+        .unwrap_or_else(|| PermissionManager::new(db.clone()));
     let host = Arc::new_cyclic(|me| Host {
         me: me.clone(),
         state: Arc::downgrade(state),
@@ -606,9 +617,12 @@ async fn agent_run(
         root,
         attended: turn.and_then(|t| t.attended),
         email: turn.is_some_and(|t| t.email),
+        monitor: turn.is_some_and(|t| t.monitor),
         history: Mutex::new(history),
         executor: turn.and_then(|t| t.executor.clone()),
         run: OnceLock::new(),
+        permissions: permissions.clone(),
+        waits: OnceLock::new(),
         usage: Mutex::new(Usage::default()),
     });
     let tools = req
@@ -623,6 +637,15 @@ async fn agent_run(
         .collect();
     let run = CliAgentRun::new(worker_setup, run_setup, host.clone(), tools);
     let _ = host.run.set(Arc::downgrade(&run));
+    let waiting = Arc::downgrade(&run);
+    let _ = host
+        .waits
+        .set(permissions.watch_waits(&agent_id, move |wait| {
+            if let Some(run) = waiting.upgrade() {
+                let bridged = !wait.tool_id.starts_with(NATIVE);
+                run.approval_wait_changed(wait.waiting, &wait.request_id, bridged);
+            }
+        }));
     if !system.is_empty() {
         run.worker().update_turn(|t| {
             t.system_messages.push(system.clone());
@@ -837,9 +860,15 @@ struct Host {
     root: bool,
     attended: Option<bool>,
     email: bool,
+    monitor: bool,
     history: Mutex<Vec<CliMessage>>,
     executor: Option<ToolExecutor>,
     run: OnceLock<Weak<CliAgentRun>>,
+    /// Where this run's questions go ([`AppState::permission_manager`]).
+    permissions: Arc<PermissionManager>,
+    /// Pauses the run's clock while one of them waits, also one a bridged
+    /// Octipus tool asked.
+    waits: OnceLock<WaitWatch>,
     usage: Mutex<Usage>,
 }
 
@@ -903,8 +932,9 @@ impl Host {
             role: self.role.clone(),
             root: self.root,
             attended: self.attended,
-            trigger: "user".into(),
+            trigger: if self.monitor { "monitor" } else { "user" }.into(),
             flow: Some(self.flow_mode().await),
+            permissions: Some(Arc::clone(&self.permissions)),
             ..Caller::default()
         }
     }
@@ -972,7 +1002,7 @@ impl Host {
                     &self.db,
                     &self.rules,
                     &scope,
-                    &format!("cli-native:{name}"),
+                    &format!("{NATIVE}{name}"),
                     &name,
                     &input,
                     None,
@@ -997,7 +1027,7 @@ impl Host {
             ));
         }
         let denied = "Octipus permission was denied or not granted. Do not bypass this decision.";
-        let tool_id = format!("cli-native:{name}");
+        let tool_id = format!("{NATIVE}{name}");
         // A read-only turn refuses before anyone is asked.
         if let Some(r) = octipus_tools::read_only_turn::refusal(
             &self.session_id,
@@ -1070,7 +1100,7 @@ impl Host {
             .await
             .map_err(|e| e.message().to_owned())?;
         let mut input = input;
-        let mut asked = None;
+        let mut resolution = None;
         let mut allowed = match routed.route {
             Route::Execute => true,
             Route::AskHuman => {
@@ -1084,35 +1114,14 @@ impl Host {
                 )
                 .await
                 .map_err(|e| e.message().to_owned())?;
-                self.publish(TurnEventKind::ApprovalRequired, json!({ "requestId": id, "toolName": format!("CLI: {name}"), "args": input, "toolId": tool_id }));
-                let run = self.run.get().and_then(Weak::upgrade);
-                if let Some(r) = &run {
-                    r.approval_wait_changed(true, Some(id.clone()));
-                }
-                let ok = octipus_tools::approval::wait(&self.db, &id).await;
-                if let Some(r) = &run {
-                    r.approval_wait_changed(false, None);
-                }
-                asked = Some(id);
+                let (ok, answer) = octipus_tools::approval::wait(&self.db, &caller, &id).await;
+                resolution = answer;
                 ok
             }
             Route::Deny | Route::Blocked => false,
         };
         if allowed && question {
             // `parseCliAnswers` over the approval's resolution.
-            let resolution: Option<String> = match &asked {
-                Some(id) => sqlx::query_scalar(
-                    "SELECT resolution FROM permission_requests
-                      WHERE id = $1::uuid AND user_id::text = $2 AND status = 'approved'",
-                )
-                .bind(id)
-                .bind(&self.user)
-                .fetch_optional(&self.db)
-                .await
-                .map_err(|e| e.to_string())?
-                .flatten(),
-                None => None,
-            };
             match octipus_agent::permissions::parse_cli_answers(
                 &Value::Object(input.clone()),
                 resolution.as_deref(),
@@ -1763,12 +1772,7 @@ impl RunHost for Host {
     /// `cancelWaits(agentId)`: the run's pending approvals expire, which
     /// releases their waiters as unapproved.
     fn cancel_waits(&self) {
-        let (db, agent) = (self.db.clone(), self.agent_id.clone());
-        tokio::spawn(async move {
-            if let Err(err) = octipus_tools::approval::cancel_waits(&db, &agent).await {
-                tracing::warn!(%err, %agent, "Could not cancel pending approvals");
-            }
-        });
+        self.permissions.cancel_waits(&self.agent_id);
     }
     fn redeliver_last(&self) -> usize {
         self.children().map_or(0, |c| c.redeliver_last())
@@ -1828,6 +1832,7 @@ mod tests {
             role: "coding".into(),
             attended: None,
             email: false,
+            monitor: false,
         };
         assert_eq!(turn.tree(), None);
         let _scope = crate::turn_tools::stage_scope(

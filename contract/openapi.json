@@ -12021,6 +12021,7 @@
                     "type": "string"
                   },
                   "oneShot": {
+                    "description": "A program's single turn: an action set to ASK and a question of the agent's own are refused instead of waiting, unless `waitForApproval` is set or the chat's execution environment lets background work ask. The event that ends the turn is marked `oneShot`",
                     "type": "boolean"
                   },
                   "outputMode": {
@@ -12059,8 +12060,18 @@
                   "toolsUsed": {
                     "type": "boolean"
                   },
+                  "turnId": {
+                    "description": "The client's own id for this turn, echoed as `turnId` on the gateway events `chat.sent` (its message is stored) and `chat.response` or `chat.error` (its end)",
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
                   "usage": {
                     "description": "Report the turn's token, model call and tool call counts, child agents included",
+                    "type": "boolean"
+                  },
+                  "waitForApproval": {
+                    "description": "For a program that answers or watches the turn's open questions itself: the turn waits for them as any other, also with `oneShot` or `channel: \"mcp\"`",
                     "type": "boolean"
                   }
                 },

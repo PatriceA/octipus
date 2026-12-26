@@ -409,7 +409,8 @@ async fn run(state: &AppState, db: &PgPool, id: &str, token: &str) -> Result<(),
             )
             .await
         }
-        Err(cancelled) => save(db, id, token, "unknown", &cancelled.reason).await,
+        // Dropped from the session's queue by a stop: it never ran.
+        Err(cancelled) => save(db, id, token, "cancelled", &cancelled.reason).await,
     }
 }
 

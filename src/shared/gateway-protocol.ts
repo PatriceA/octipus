@@ -147,8 +147,9 @@ export type GatewayEventType =
   // A chat.send turn that failed: every tab of the user showing the session
   // stops its spinner and shows the error.
   | 'chat.error'
-  // The user row of a `chat.send` with a `turnId` is stored: payload
-  // `{ messageId, turnId }`, so the client knows its message by its row.
+  // The user row of a turn with a `turnId` is stored (`chat.send`,
+  // `POST /api/chat`): payload `{ messageId, turnId }`, so the client knows its
+  // message by its row.
   | 'chat.sent'
   // A message took the place of an earlier one (`chat.send` with `replaces`):
   // payload `{ messageId, turnId? }`. That message and everything after it left
@@ -413,9 +414,10 @@ export const ChatSendSchema = z.object({
   /** What to do when a turn is running (`SEND_MODES`); `auto` when omitted. */
   mode: SendModeSchema.optional(),
   /**
-   * The client's own id for this turn, echoed on what ends it — its
-   * `chat.response` and `chat.error` payloads, its `chat.delivery`, and the
-   * `error` frames this send gets (with `sessionId`) — so a client can tell
+   * The client's own id for this turn, echoed on `chat.sent` once its
+   * message is stored and on what ends it — its `chat.response` and
+   * `chat.error` payloads, its `chat.delivery`, and the `error` frames this
+   * send gets (with `sessionId`) — so a client can tell
    * the answer it waits for from the late answer of a turn it already gave
    * up on (stopped, disconnected).
    */
@@ -944,6 +946,8 @@ export interface ChatDeliveryMessage {
   reason?: string;
   /** The send's `turnId`, when it carried one. */
   turnId?: string;
+  /** The message is a command (`/status`): answered at once, next to a turn that runs. */
+  control?: boolean;
   /** Set for `queued` when the server keeps it: its id for `chat.queue.*`. */
   followupId?: string;
 }
