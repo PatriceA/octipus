@@ -90,6 +90,13 @@ export type GatewayEventType =
   | 'agent.spawned'
   | 'agent.completed'
   | 'agent.stopped'
+  // A root's steering receipt (steering v2, S7): `stage` `submitted` (a
+  // CLI took `count` steers as batch `id`) or `read` (the model has batch
+  // `id`, or the next `count` steers). Envelope `sessionId`.
+  | 'chat.steering'
+  // The caller's kept messages of a session changed (S6): `items` in queue
+  // order, as `chat.queue.list` answers. Envelope `sessionId`.
+  | 'chat.queue.updated'
   // A `session.stop` was handled: how many of the caller's running agents of
   // the session it stopped and how many of their queued messages it dropped
   // (both 0: nothing of theirs had started yet). Envelope `sessionId`.
@@ -515,6 +522,8 @@ export const ChatInterjectSchema = z.object({
   type: z.literal('chat.interject'),
   sessionId: z.string().uuid(),
   content: z.string().min(1).max(20_000),
+  /** `/btw`: nothing is stored, and only this connection gets `chat.aside`. */
+  aside: z.boolean().optional(),
 });
 
 /**
@@ -587,12 +596,16 @@ export const ChatQueueReorderSchema = z.object({
 /**
  * `chat.queue.promote` — steer a queued message into the running turn now.
  * Refused (it stays queued) with no running turn, for a command, or for a
- * message with files.
+ * message with files. `restart: true` is Stop & send: the message moves to
+ * the front and the running turn stops, so it runs next (any message, files
+ * and commands included); refused only when the running turn is another
+ * member's.
  */
 export const ChatQueuePromoteSchema = z.object({
   type: z.literal('chat.queue.promote'),
   sessionId: z.string().uuid(),
   id: z.string().uuid(),
+  restart: z.boolean().optional(),
   requestId: QueueRequestIdSchema.optional(),
 });
 
@@ -947,6 +960,14 @@ export interface BrowserElementMessage {
   screenshot?: string;
 }
 
+/** The answer to a `chat.interject` with `aside`; a refusal is its answer. */
+export interface ChatAsideMessage {
+  type: 'chat.aside';
+  sessionId: string;
+  question: string;
+  answer: string;
+}
+
 export interface ChatDeliveryMessage {
   type: 'chat.delivery';
   sessionId: string;
@@ -1157,6 +1178,7 @@ export type GatewayMessage =
   | RoomPostedMessage
   | ChatDeliveryMessage
   | BrowserElementMessage
+  | ChatAsideMessage
   | ChatQueueResultMessage
   | DocSyncMessage
   | DocUpdateMessage

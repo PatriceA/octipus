@@ -6957,7 +6957,7 @@
   },
   {
     "ok": true,
-    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"a\"}"
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"restart\":true,\"requestId\":\"a\"}"
   },
   {
     "ok": true,
@@ -7009,11 +7009,11 @@
   },
   {
     "ok": true,
-    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123E4567-E89B-12D3-A456-426614174000\",\"requestId\":\"a\"}"
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123E4567-E89B-12D3-A456-426614174000\",\"restart\":true,\"requestId\":\"a\"}"
   },
   {
     "ok": true,
-    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"00000000-0000-0000-0000-000000000000\",\"requestId\":\"a\"}"
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"00000000-0000-0000-0000-000000000000\",\"restart\":true,\"requestId\":\"a\"}"
   },
   {
     "ok": false,
@@ -7045,7 +7045,7 @@
   },
   {
     "ok": true,
-    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"x\"}"
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"restart\":true,\"requestId\":\"x\"}"
   },
   {
     "ok": false,
@@ -7069,7 +7069,7 @@
   },
   {
     "ok": true,
-    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\"}"
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"restart\":true,\"requestId\":\"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\"}"
   },
   {
     "ok": false,
@@ -7081,35 +7081,67 @@
   },
   {
     "ok": true,
-    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"not-a-uuid\"}"
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"restart\":true,\"requestId\":\"not-a-uuid\"}"
   },
   {
     "ok": true,
-    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"123e4567-e89b-02d3-a456-426614174000\"}"
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"restart\":true,\"requestId\":\"123e4567-e89b-02d3-a456-426614174000\"}"
   },
   {
     "ok": true,
-    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"123E4567-E89B-12D3-A456-426614174000\"}"
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"restart\":true,\"requestId\":\"123E4567-E89B-12D3-A456-426614174000\"}"
   },
   {
     "ok": true,
-    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"00000000-0000-0000-0000-000000000000\"}"
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"restart\":true,\"requestId\":\"00000000-0000-0000-0000-000000000000\"}"
   },
   {
     "ok": true,
-    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"a=b\"}"
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"restart\":true,\"requestId\":\"a=b\"}"
   },
   {
     "ok": true,
-    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"QUJD===\"}"
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"restart\":true,\"requestId\":\"QUJD===\"}"
   },
   {
     "ok": true,
-    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"Ab:x\"}"
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"restart\":true,\"requestId\":\"Ab:x\"}"
   },
   {
     "ok": false,
     "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: restart — Invalid input: expected boolean, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: restart — Invalid input: expected boolean, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: restart — Invalid input: expected boolean, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: restart — Invalid input: expected boolean, received string"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: restart — Invalid input: expected boolean, received string"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"restart\":true,\"requestId\":\"a\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: restart — Invalid input: expected boolean, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: restart — Invalid input: expected boolean, received object"
   },
   {
     "ok": false,
@@ -7157,11 +7189,11 @@
   },
   {
     "ok": true,
-    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123E4567-E89B-12D3-A456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"a\"}"
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123E4567-E89B-12D3-A456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"restart\":true,\"requestId\":\"a\"}"
   },
   {
     "ok": true,
-    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"00000000-0000-0000-0000-000000000000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"a\"}"
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"00000000-0000-0000-0000-000000000000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"restart\":true,\"requestId\":\"a\"}"
   },
   {
     "ok": false,
@@ -7181,7 +7213,7 @@
   },
   {
     "ok": true,
-    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"a\"}"
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"restart\":true,\"requestId\":\"a\"}"
   },
   {
     "ok": false,
@@ -7333,6 +7365,38 @@
   },
   {
     "ok": false,
+    "error": "Invalid message: restart — Invalid input: expected boolean, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: restart — Invalid input: expected boolean, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: restart — Invalid input: expected boolean, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: restart — Invalid input: expected boolean, received string"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: restart — Invalid input: expected boolean, received string"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"restart\":true}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: restart — Invalid input: expected boolean, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: restart — Invalid input: expected boolean, received object"
+  },
+  {
+    "ok": false,
     "error": "Invalid message: sessionId — Invalid input: expected string, received undefined"
   },
   {
@@ -7409,6 +7473,10 @@
   },
   {
     "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
     "error": "Invalid message: sessionId — Invalid input: expected string, received number"
   },
   {
@@ -7417,7 +7485,27 @@
   },
   {
     "ok": false,
+    "error": "Invalid message: restart — Invalid input: expected boolean, received number"
+  },
+  {
+    "ok": false,
     "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: restart — Invalid input: expected boolean, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received null"
   },
   {
     "ok": false,

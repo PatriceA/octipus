@@ -152,6 +152,25 @@ test.describe('models page', () => {
     expect((saved?.metadata as { cliAgent: Record<string, unknown> }).cliAgent).not.toHaveProperty('permissionMode');
   });
 
+  test('plan usage lists the fullest window first and warns from 80 %', async ({ authenticatedPage: page }) => {
+    await page.route('**/api/models', route => json(route, 200, { models: [] }));
+    await page.route('**/api/models/cli/status', route => json(route, 200, { tools: [{
+      name: 'Claude Code', available: true, modelPatterns: ['cli/claude'], modelProvider: 'anthropic',
+      adapter: 'Claude Code', modelFlag: '--model', quota: null,
+      planUsage: { checkedAt: '2026-12-26T10:00:00Z', windows: [
+        { label: 'Weekly limit', usedPercent: 41 },
+        { label: '5-hour limit', usedPercent: 85, at: '2026-12-26T09:00:00Z' },
+      ] },
+    }] }));
+    await page.goto('/models');
+    await page.getByText('CLI tools · configuration and status', { exact: true }).click();
+    const windows = page.getByText(/limit: \d+% used/);
+    await expect(windows).toHaveText(['5-hour limit: 85% used', 'Weekly limit: 41% used']);
+    await expect(windows.first()).toHaveClass(/text-warning/);
+    await expect(windows.first()).toHaveAttribute('title', /Reported/);
+    await expect(windows.last()).not.toHaveClass(/text-warning/);
+  });
+
   for (const spec of [
     { name: 'Claude Code (z.ai GLM)', modelId: 'cli/glm', provider: 'zai' },
     { name: 'Claude Code (Moonshot Kimi)', modelId: 'cli/kimi', provider: 'moonshot' },

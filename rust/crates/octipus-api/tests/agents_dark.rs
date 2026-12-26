@@ -17,6 +17,9 @@ mod chat_qa;
 #[path = "agents_dark/limit_wait.rs"]
 mod limit_wait;
 
+#[path = "agents_dark/plan_usage.rs"]
+mod plan_usage;
+
 #[path = "agents_dark/replace.rs"]
 mod replace;
 

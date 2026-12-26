@@ -274,6 +274,17 @@ pub trait SideQuestion: Send + Sync {
         user_id: &'a str,
         content: &'a str,
     ) -> BoxFuture<'a, Result<String, String>>;
+    /// As [`SideQuestion::answer`], for `/btw`: nothing of the question or the
+    /// reply is kept in the conversation.
+    ///
+    /// # Errors
+    /// As [`SideQuestion::answer`].
+    fn aside<'a>(
+        &'a self,
+        session_id: &'a str,
+        user_id: &'a str,
+        content: &'a str,
+    ) -> BoxFuture<'a, Result<String, String>>;
 }
 
 /// A [`SideQuestion`] answered by one tool-less completion on `model`.
@@ -314,6 +325,16 @@ impl<M: ChatModel> SideQuestion for ModelSideQuestion<M> {
                 .map(|c| c.content)
                 .map_err(|e| e.message)
         })
+    }
+
+    // It reads and writes no rows, so an aside is the same call.
+    fn aside<'a>(
+        &'a self,
+        session_id: &'a str,
+        user_id: &'a str,
+        content: &'a str,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        self.answer(session_id, user_id, content)
     }
 }
 
@@ -2324,6 +2345,54 @@ impl<F: RootAgentFactory> AgentService<F> {
         why
     }
 
+    /// `chat.queue.edit`: `hold`, `save` (with `content`) or `release`.
+    async fn edit_queued(
+        &self,
+        store: &dyn FollowupStore,
+        frame: &Value,
+        id: &str,
+        owner: &str,
+    ) -> Result<followups::Answer, StoreError> {
+        let done = match frame.get("action").and_then(Value::as_str) {
+            Some("hold") => store.hold(id, owner).await,
+            Some("save") => {
+                let content = frame.get("content").and_then(Value::as_str);
+                store.release(id, owner, content).await
+            }
+            _ => store.release(id, owner, None).await,
+        };
+        self.queue_changed.notify_waiters();
+        done
+    }
+
+    /// Stop & send (S7): the caller's pending row `id` goes to the front and
+    /// their running turn stops, so the row runs next. `Ok(Some(why))`: the
+    /// running turn is another member's. `Err(None)`: no such pending row.
+    async fn stop_and_send(
+        &self,
+        store: &dyn FollowupStore,
+        sid: &str,
+        owner: &str,
+        id: &str,
+    ) -> Result<Option<&'static str>, Option<StoreError>> {
+        let rows = store.list(sid, owner).await.map_err(Some)?;
+        if !rows
+            .iter()
+            .any(|r| r.id == id && r.status == followups::FollowupStatus::Pending)
+        {
+            return Err(None);
+        }
+        if !store
+            .reorder(sid, owner, &[id.to_owned()])
+            .await
+            .map_err(Some)?
+        {
+            return Err(None);
+        }
+        Ok((self.interrupt(sid, owner) == "not_yours")
+            .then_some("The running turn is another member's; this message waits its turn."))
+    }
+
     /// `chat.queue.list` / `edit` / `cancel` / `reorder` / `promote` (S6):
     /// the caller's own kept messages of a session they may use. Answers
     /// `chat.queue.result` with `result` `done | dispatched | missing`, or
@@ -2378,22 +2447,10 @@ impl<F: RootAgentFactory> AgentService<F> {
                 }
                 Err(err) => failed(err),
             },
-            "chat.queue.edit" => {
-                let done = match field("action") {
-                    "hold" => store.hold(id, owner).await,
-                    "save" => {
-                        store
-                            .release(id, owner, frame.get("content").and_then(Value::as_str))
-                            .await
-                    }
-                    _ => store.release(id, owner, None).await,
-                };
-                self.queue_changed.notify_waiters();
-                match done {
-                    Ok(a) => answer(a.as_str(), None),
-                    Err(err) => failed(err),
-                }
-            }
+            "chat.queue.edit" => match self.edit_queued(store.as_ref(), frame, id, owner).await {
+                Ok(a) => answer(a.as_str(), None),
+                Err(err) => failed(err),
+            },
             "chat.queue.cancel" => match store.cancel(id, owner).await {
                 Ok((a, row)) => {
                     if let Some(row) = row {
@@ -2411,6 +2468,12 @@ impl<F: RootAgentFactory> AgentService<F> {
                     Ok(true) => answer("done", None),
                     Ok(false) => answer("missing", None),
                     Err(err) => failed(err),
+                }
+            }
+            "chat.queue.promote" if frame.get("restart") == Some(&json!(true)) => {
+                match self.stop_and_send(store.as_ref(), sid, owner, id).await {
+                    Ok(why) => answer(if why.is_some() { "refused" } else { "done" }, why),
+                    Err(err) => err.map_or_else(|| answer("missing", None), failed),
                 }
             }
             "chat.queue.promote" => match store.claim(id, owner).await {
@@ -2476,6 +2539,33 @@ impl<F: RootAgentFactory> AgentService<F> {
         }
         history.push(now);
         true
+    }
+
+    /// `/btw`: a side question only the asking connection sees, kept out of
+    /// the conversation. Refusals arrive as the answer too.
+    pub async fn chat_aside(
+        &self,
+        conn: &ChatConnection,
+        session_id: &str,
+        question: &str,
+        reply: &(dyn Fn(Value) + Sync),
+    ) {
+        let answer = if !self.allow_interject(session_id) {
+            format!(
+                "Too many side questions ({INTERJECT_MAX} per {}s). Try again shortly.",
+                INTERJECT_WINDOW.as_secs()
+            )
+        } else if let Some(refused) = self.access_error(session_id, &conn.user_id).await {
+            refused.to_owned()
+        } else if let Some(side) = &self.side {
+            match side.aside(session_id, &conn.user_id, question).await {
+                Ok(t) | Err(t) => t,
+            }
+        } else {
+            "Side questions are not configured.".to_owned()
+        };
+        reply(json!({"type": "chat.aside", "sessionId": session_id,
+            "question": question, "answer": answer}));
     }
 
     /// `handleChatInterject`: a side question beside the running turn,

@@ -1164,6 +1164,18 @@ impl ChatFrames for Recorder {
         })
     }
 
+    fn chat_aside(
+        self: Arc<Self>,
+        _conn: ChatConnection,
+        session_id: String,
+        question: String,
+        reply: Box<dyn Fn(Value) + Send + Sync>,
+    ) -> BoxFut<'static, ()> {
+        Box::pin(async move {
+            reply(json!({"type": "chat.aside", "sessionId": session_id, "question": question}));
+        })
+    }
+
     fn chat_interject(
         self: Arc<Self>,
         _conn: ChatConnection,

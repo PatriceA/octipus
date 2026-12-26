@@ -1220,6 +1220,35 @@ impl WorkerHost for Host {
             })
         })
     }
+    /// The `usage:<key>` entry: one object per window, the newest report of
+    /// each, kept for a week after the last run that reported any.
+    fn record_plan_usage(&self, key: &str, windows: Vec<Value>) -> BoxFuture<'_, ()> {
+        let key = format!("usage:{key}");
+        Box::pin(async move {
+            let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            let value: serde_json::Map<String, Value> = windows
+                .into_iter()
+                .filter_map(|mut w| {
+                    let id = w.as_object_mut()?.remove("window")?.as_str()?.to_owned();
+                    w["at"] = json!(at);
+                    Some((id, w))
+                })
+                .collect();
+            let written = sqlx::query(
+                "INSERT INTO kv_store (key, value, expires_at)
+                 VALUES ($1, $2, now() + interval '8 days')
+                 ON CONFLICT (key) DO UPDATE SET expires_at = EXCLUDED.expires_at,
+                   value = (kv_store.value::jsonb || EXCLUDED.value::jsonb)::text",
+            )
+            .bind(&key)
+            .bind(Value::Object(value).to_string())
+            .execute(&self.db)
+            .await;
+            if let Err(err) = written {
+                tracing::warn!(%err, %key, "Could not save plan usage");
+            }
+        })
+    }
     /// `QuotaTracker.markExhausted`: kept until the reset, else an hour.
     fn mark_exhausted(
         &self,

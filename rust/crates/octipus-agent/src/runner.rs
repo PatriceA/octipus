@@ -601,6 +601,9 @@ impl<M: ChatModel> Agent<M> {
         let guidance = self.steering.drain();
         if !guidance.is_empty() {
             tracing::debug!(count = guidance.len(), "Steering messages injected");
+            if let Some(handle) = &self.handle {
+                handle.steering_read(guidance.len());
+            }
             self.messages.extend(guidance);
         }
     }
