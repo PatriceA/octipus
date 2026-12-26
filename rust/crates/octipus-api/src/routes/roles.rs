@@ -638,6 +638,15 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
+    /// The one line a model reads when choosing the role.
+    pub(crate) fn description(&self) -> Option<&str> {
+        self.row
+            .as_ref()?
+            .description
+            .as_deref()
+            .filter(|d| !d.is_empty())
+    }
+
     pub(crate) const fn loaded(&self) -> bool {
         self.problems.is_none()
     }

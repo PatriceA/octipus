@@ -243,6 +243,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Triage on the to-do board.** A to-do assigned to the `pm` role is now broken
+  into steps for the fitting roles, handed to one, or unassigned with a comment
+  when it is too vague; a parent comes back to `pm` to be judged once its steps
+  are finished. An optional **Triage column** shows what still waits. If you have
+  to-dos assigned to `pm` today, its heartbeat handles them this way.
+
 - **Managed policy file.** An operator can lock settings and turn off the chat
   bots or the browser tools, and cap the permission mode of vendor CLIs, with
   `/etc/octipus/policy.toml`; nobody can lift these from inside Octipus. Check a

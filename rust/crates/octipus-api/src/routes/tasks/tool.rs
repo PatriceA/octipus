@@ -2781,6 +2781,24 @@ async fn today_view(s: &Scope<'_>) -> R<Value> {
 
 /// `create_task` (its `try`: every failure is answered as `{ error }`).
 async fn create_task(s: &Scope<'_>, args: &Map<String, Value>, ctx: &ToolContext) -> R<Value> {
+    // A sub-task made outside any workspace (a heartbeat) belongs where its
+    // parent does, not in every workspace.
+    let parent = id_or_null(args.get("parentId"));
+    let inherited: Option<String> = match parent.as_str().filter(|p| is_uuid(p)) {
+        Some(parent) if s.ws.is_none() && s.space.is_none() => sqlx::query_scalar(
+            "SELECT workspace_id::text FROM tasks WHERE id = $1::uuid AND user_id = $2::uuid",
+        )
+        .bind(parent)
+        .bind(s.user)
+        .fetch_optional(s.db)
+        .await?
+        .flatten(),
+        _ => None,
+    };
+    let s = &Scope {
+        ws: s.ws.or(inherited.as_deref()),
+        ..*s
+    };
     let note = id_or_null(args.get("noteId"));
     let note = note.as_str();
     if let Some(note) = note {
