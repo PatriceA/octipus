@@ -222,7 +222,7 @@ fn summary(g: &Value) -> Value {
 async fn locked(tx: &mut Tx<'_>, s: &Scope, id: &str) -> R<Value> {
     let found: Option<String> = sqlx::query_scalar(
         "SELECT to_jsonb(g)::text FROM companion_goals g
-         WHERE g.id = $1::uuid AND g.user_id = $2::uuid AND g.workspace_id = $3::uuid FOR UPDATE",
+         WHERE g.id = $1::uuid AND g.user_id = $2::uuid AND g.workspace_id = $3::uuid FOR NO KEY UPDATE",
     )
     .bind(id)
     .bind(&s.user)
@@ -386,13 +386,17 @@ pub(crate) async fn cancel(
 }
 
 /// Whether the root run `run` carries out an instruction of the goal `goal`:
-/// it began with the words of one of its actions.
+/// it began with exactly one of its actions, as that was sent, before the
+/// action ended. Another goal may work in the same session later on.
 pub(super) fn runs_for(run: &str, goal: &str) -> String {
+    let header = DELEGATED_HEADER.replace('\'', "''");
     format!(
         "EXISTS (SELECT 1 FROM messages m JOIN companion_actions c ON c.session_id = m.session_id
            WHERE m.agent_id = {run}.id AND m.session_id = {run}.session_id AND m.role = 'user'
-             AND c.goal_id = {goal} AND starts_with(m.content, '{}') AND strpos(m.content, c.message) > 0)",
-        DELEGATED_HEADER.replace('\'', "''")
+             AND c.goal_id = {goal}
+             AND m.content = CASE WHEN starts_with(c.message, '{header}') THEN c.message
+               ELSE '{header}' || E'\\n\\n' || c.message END
+             AND (c.status = 'running' OR {run}.created_at <= c.updated_at))"
     )
 }
 

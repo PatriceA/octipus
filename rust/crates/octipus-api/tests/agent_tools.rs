@@ -2752,7 +2752,7 @@ async fn companion_dispatch_runs_delegated_turns_and_keeps_its_journal() {
         (
             "33333333-3333-4333-8333-333333333333".into(),
             "cancelled".into(),
-            Some("Not started: Companion's settings changed after this was queued. Write in the session to start it.".into())
+            Some("Not started: Companion's settings changed after this was queued. Send the task again in its session.".into())
         )
     );
     let asked = fake.chats.lock().unwrap().clone();

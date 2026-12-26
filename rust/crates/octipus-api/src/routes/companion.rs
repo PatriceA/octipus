@@ -688,7 +688,7 @@ async fn begin(state: &AppState, s: &Scope) -> R<Tx<'static>> {
 async fn goal(tx: &mut Tx<'_>, s: &Scope, id: &str, lock: bool) -> R<Value> {
     let sql = if lock {
         "SELECT to_jsonb(g)::text FROM companion_goals g
-         WHERE g.id = $1::uuid AND g.user_id = $2::uuid AND g.workspace_id = $3::uuid FOR UPDATE"
+         WHERE g.id = $1::uuid AND g.user_id = $2::uuid AND g.workspace_id = $3::uuid FOR NO KEY UPDATE"
     } else {
         "SELECT to_jsonb(g)::text FROM companion_goals g
          WHERE g.id = $1::uuid AND g.user_id = $2::uuid AND g.workspace_id = $3::uuid"
