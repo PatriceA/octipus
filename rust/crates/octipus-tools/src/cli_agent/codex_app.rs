@@ -281,6 +281,14 @@ impl CodexApp {
             return step;
         }
         match method {
+            // Sparse: an update can carry neither window.
+            "account/rateLimits/updated" => {
+                let limits = &params["rateLimits"];
+                if limits["primary"].is_object() || limits["secondary"].is_object() {
+                    step.events
+                        .push(json!({ "type": "rate_limits.updated", "rate_limits": limits }));
+                }
+            }
             "turn/started" => {
                 step.events.push(json!({ "type": "turn.started" }));
                 // The message a turn starts with is read by definition; older
@@ -630,6 +638,19 @@ mod tests {
         let step = app.step(&end);
         assert_eq!(step.events, [failed("You’ve hit your usage limit.")]);
         assert!(step.write.is_empty(), "nothing new starts: {step:?}");
+    }
+
+    #[test]
+    fn a_rate_limit_update_reaches_the_parser() {
+        let limits = json!({ "limitId": "codex", "primary": { "usedPercent": 12 } });
+        let step = running().step(
+            &json!({ "method": "account/rateLimits/updated", "params": { "rateLimits": limits } }),
+        );
+        assert_eq!(
+            step.events,
+            [json!({ "type": "rate_limits.updated", "rate_limits": limits })]
+        );
+        assert!(step.write.is_empty());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { json } from './fixtures/api-stubs';
-import { expect, test } from './fixtures/auth';
+import { expect, stubTab, test } from './fixtures/auth';
 import { type GatewayStub, stubGateway } from './fixtures/gateway';
 
 test.use({ launchOptions: { args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] } });
@@ -59,12 +59,69 @@ test('a tap opens typing; the reply is plain text and opens its conversation', a
   await page.keyboard.press('Enter');
   const reply = panel.getByRole('button', { name: 'Done The release notes are in the draft.' });
   await expect(reply).toBeVisible();
-  expect(sent).toEqual([{ sessionId: 'sess-1', message: 'write the notes', outputMode: 'inline' }]);
+  expect(sent).toEqual([{ sessionId: 'sess-1', message: 'write the notes', outputMode: 'inline', turnId: expect.any(String) }]);
   expect(await asked(page, 'quick_ask_focus')).toHaveLength(1);
   await reply.click();
   await expect.poll(() => asked(page, 'quick_ask_open')).toEqual([{ session: 'sess-1' }]);
   // The panel is the whole window: no app shell around it.
   await expect(page.getByRole('button', { name: 'Open Octipus companion' })).toHaveCount(0);
+});
+
+test('an answer the panel shows is not notified by the main window as well', async ({ authenticatedPage: page }) => {
+  const gateway = await stubGateway(page.context());
+  // The main window, behind other apps.
+  const main = await page.context().newPage();
+  await stubTab(main);
+  await main.addInitScript(() => {
+    const shown: string[] = [];
+    class Recording { static permission = 'granted'; constructor(_title: string, options: NotificationOptions) { shown.push(options.body ?? ''); } close() {} }
+    Object.defineProperty(window, 'Notification', { value: Recording, configurable: true });
+    Object.assign(window, { __shown: shown });
+    document.hasFocus = () => false;
+    localStorage.setItem('octipus.companion.prefs', JSON.stringify({ notify: true }));
+  });
+  await main.goto('/settings');
+  await expect.poll(() => gateway.subscribed()).toBe(1);
+
+  await desktop(page, false);
+  const sent = await server(page, true);
+  await page.goto('/quick-ask');
+  await page.getByRole('textbox', { name: 'Ask your companion' }).fill('write the notes');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: /release notes/ })).toBeVisible();
+  const { turnId } = sent[0] as { turnId: string };
+  gateway.event('chat.response', { response: { response: 'The release notes are in the draft.' }, turnId }, 'sess-1');
+  gateway.event('chat.response', { response: { response: 'Another chat is done.' } }, 'sess-2');
+  await expect.poll(() => main.evaluate(() => (window as unknown as { __shown: string[] }).__shown)).toEqual(['Another chat is done.']);
+});
+
+test('a panel hidden while it waits leaves the answer to the main window, in a webview that keeps quiet about it', async ({ authenticatedPage: page }) => {
+  await stubGateway(page);
+  await desktop(page, false);
+  await server(page, true);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let turnId = '';
+  await page.route('**/api/chat', async route => {
+    turnId = route.request().postDataJSON().turnId;
+    await gate;
+    return json(route, 200, { response: 'Done.' });
+  });
+  await page.goto('/quick-ask');
+  await page.getByRole('textbox', { name: 'Ask your companion' }).fill('write the notes');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => turnId).not.toBe('');
+  const claimed = async () => (await page.evaluate(() => localStorage.getItem('octipus.companion.notified') ?? '')).includes(turnId);
+  await expect.poll(claimed).toBe(true);
+  // The page stays "visible" throughout, as in such a webview.
+  await page.keyboard.press('Escape');
+  await expect.poll(claimed).toBe(false);
+  await expect.poll(async () => (await asked(page, 'quick_ask_hide')).length).toBe(1);
+  await shortcut(page, 'press');
+  await expect.poll(claimed).toBe(true);
+  await page.getByRole('button', { name: 'Close quick ask' }).click();
+  await expect.poll(claimed).toBe(false);
+  release();
 });
 
 test('holding the shortcut records, and releasing it sends what was said', async ({ authenticatedPage: page }) => {
@@ -83,7 +140,7 @@ test('holding the shortcut records, and releasing it sends what was said', async
   await expect(panel.getByRole('button', { name: /release notes/ })).toBeVisible();
   expect(clips).toHaveLength(1);
   expect(clips[0].audio.length).toBeGreaterThan(0);
-  expect(sent).toEqual([{ sessionId: 'sess-1', message: 'what is left to do', outputMode: 'inline' }]);
+  expect(sent).toEqual([{ sessionId: 'sess-1', message: 'what is left to do', outputMode: 'inline', turnId: expect.any(String) }]);
 });
 
 test('a waiting request is answered in the panel, and only a complete one can be approved', async ({ authenticatedPage: page }) => {

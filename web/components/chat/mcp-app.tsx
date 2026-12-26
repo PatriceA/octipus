@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react';
 import { appAnswer, appStep, buildAppHostDocument, type McpAppCall, type McpAppStep } from '../../../src/shared/mcp-apps';
 import { useInlineUiHost } from '@/components/chat/inline-ui/context';
 import { api } from '@/lib/api';
+import { randomUuid } from '@/lib/random-id';
 import { useFrameFocusGuard } from '@/lib/frame-focus-guard';
 import { useTheme } from '@/lib/theme';
 
@@ -44,7 +45,7 @@ function McpAppCard({ app, sessionId, live }: { app: McpAppCall; sessionId: stri
     let stale = false;
     api.get<{ html: string }>(`/sessions/${sessionId}/apps/${app.id}`).then(({ html }) => {
       if (stale) return;
-      const channel = crypto.randomUUID();
+      const channel = randomUuid();
       setState({ kind: 'running', channel, doc: buildAppHostDocument({ channel, title, html }) });
     }).catch((error: unknown) => {
       if (!stale) setState({ kind: 'stopped', why: error instanceof Error ? error.message : 'It could not be loaded.' });

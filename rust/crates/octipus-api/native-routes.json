@@ -867,6 +867,26 @@
     },
     {
       "method": "POST",
+      "path": "/api/companion/threads",
+      "group": "companion"
+    },
+    {
+      "method": "POST",
+      "path": "/api/companion/threads/{id}/done",
+      "group": "companion"
+    },
+    {
+      "method": "POST",
+      "path": "/api/companion/threads/{id}/cancel",
+      "group": "companion"
+    },
+    {
+      "method": "POST",
+      "path": "/api/companion/threads/{id}/promote",
+      "group": "companion"
+    },
+    {
+      "method": "POST",
       "path": "/api/companion/threads/{id}/reviewed",
       "group": "companion"
     },

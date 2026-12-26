@@ -17,7 +17,7 @@ export function useNeedsYou(enabled = true, inBackground = false) {
   });
 }
 
-/** Where an item is answered: its session, or the goal when the goal itself is what waits. */
+/** Where an item is answered: its session, or the page of the goal or thread that itself waits. */
 export function needsYouHref(item: NeedsYouItem): string {
   return item.sessionId
     ? sessionHref(item.sessionId, item.workspaceId)

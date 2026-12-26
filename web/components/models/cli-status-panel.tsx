@@ -107,6 +107,7 @@ export function CLIStatusPanel({ tools, registeredModels, onAdd, onUpdate }: CLI
         These vendor CLIs were detected on your system. Billing and quota are vendor-managed —
         provider permission, subscription coverage and extra charges are provider decisions. Octipus uses the CLI’s existing login/configuration.
         Quota badges show blocks recorded by Octipus, not live remaining subscription allowance.
+        Claude Code and Codex usage is what the CLI reported during its latest runs here.
         See <a className="underline" href={PROVIDER_TERMS_URL} target="_blank" rel="noreferrer">Subscription logins and provider terms</a>.
       </p>
       <div className="space-y-3">
@@ -120,8 +121,11 @@ export function CLIStatusPanel({ tools, registeredModels, onAdd, onUpdate }: CLI
             <div key={tool.name} className="space-y-2 border-b border-outline-variant/5 pb-3 last:border-0 last:pb-0">
               {tool.modelCatalogError && <p className="text-xs text-warning">{tool.modelCatalogError}</p>}
               {tool.planUsage && <div className="text-xs text-on-surface-variant">
-                {tool.planUsage.error ? <span>{tool.planUsage.error}</span> : tool.planUsage.windows.map(window => (
-                  <span key={window.label} className={`mr-3 ${window.usedPercent >= 100 ? 'text-error' : ''}`} title={window.resetsAt ? `Resets ${new Date(window.resetsAt).toLocaleString()}` : undefined}>
+                {tool.planUsage.error ? <span>{tool.planUsage.error}</span> : [...tool.planUsage.windows].sort((a, b) => b.usedPercent - a.usedPercent).map(window => (
+                  <span key={window.label} className={`mr-3 ${window.usedPercent >= 100 ? 'text-error' : window.usedPercent >= 80 ? 'text-warning' : ''}`} title={[
+                    window.resetsAt && `Resets ${new Date(window.resetsAt).toLocaleString()}`,
+                    window.at && `Reported ${new Date(window.at).toLocaleString()}`,
+                  ].filter(Boolean).join(' · ') || undefined}>
                     {window.label}: {Math.round(window.usedPercent)}% used
                   </span>
                 ))}

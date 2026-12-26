@@ -555,6 +555,12 @@ fn normalize(frames: &[Value], subst: &[(&str, &str)]) -> Vec<String> {
         if f["type"] != "event" {
             continue;
         }
+        // Rust names the stored answer; Node's event did not.
+        if f["event"]["type"] == "chat.response"
+            && let Some(r) = f.pointer_mut("/event/payload/response")
+        {
+            r.as_object_mut().unwrap().remove("messageId");
+        }
         let e = &mut f["event"];
         e["timestamp"] = json!("<time>");
         let p = &mut e["payload"];
@@ -671,7 +677,20 @@ async fn replays_the_node_recorded_steer_into_a_running_turn() {
         };
         tokio::join!(turn, steer);
         rig.wait_for("swarm.narration", 2).await;
-        let frames = rig.frames();
+        let all = rig.frames();
+        // The read receipt (steering v2, S7) is newer than Node's recording:
+        // checked here, then left out of the comparison.
+        let read: Vec<&Value> = all
+            .iter()
+            .filter(|f| f["event"]["type"] == "chat.steering")
+            .collect();
+        assert_eq!(read.len(), 1, "run {run}: one read receipt");
+        assert_eq!(read[0]["event"]["payload"]["stage"], "read");
+        assert_eq!(read[0]["event"]["payload"]["count"], 1);
+        let frames: Vec<Value> = all
+            .into_iter()
+            .filter(|f| f["event"]["type"] != "chat.steering")
+            .collect();
         let id = agent_id(&frames);
         let got = normalize(
             &frames,
@@ -949,7 +968,7 @@ async fn refusals_budgets_guards_and_fallbacks_answer_like_node() {
         .unwrap();
     assert_eq!(
         r.to_json(),
-        json!({"response": "Concurrent agent quota reached (1/1).", "sessionId": SESSION, "outcome": "failed",
+        json!({"response": "Concurrent agent quota reached (1/1).", "sessionId": SESSION, "messageId": "m2", "outcome": "failed",
                "classification": {"type": "casual", "confidence": 0}, "metadata": {"limit": {"code": "QUOTA_EXCEEDED"}}})
     );
     assert_eq!(
@@ -1740,6 +1759,32 @@ async fn an_internal_turn_whose_before_start_fails_never_starts() {
     assert!(rig.store.rows().is_empty());
 }
 
+/// Companion's private turns end untold, whoever hands them to the publisher;
+/// the user's own turn is told.
+#[tokio::test]
+async fn a_private_turn_is_not_told_when_it_ends() {
+    for hidden in [true, false] {
+        let model = Scripted {
+            replies: Arc::new(Mutex::new(VecDeque::from(["answer".to_owned()]))),
+            ..Scripted::default()
+        };
+        let rig = Rig::new(ScriptedFactory(model), 4);
+        let ended = rig
+            .service
+            .handle_message(SESSION, USER, "check in", internal(hidden, None))
+            .await;
+        rig.service
+            .publish_turn_end(USER, SESSION, Some("t"), false, &ended)
+            .await;
+        let told: Vec<_> = rig
+            .published()
+            .into_iter()
+            .filter(|e| e["type"] == "chat.response" || e["type"] == "session.stats")
+            .collect();
+        assert_eq!(told.len(), if hidden { 0 } else { 2 }, "{told:?}");
+    }
+}
+
 /// A briefing is private: a view of the user's work must not show it, but a
 /// message waiting behind it still counts as waiting.
 #[tokio::test]
@@ -2208,6 +2253,19 @@ async fn queue_operations_refuse_what_they_cannot_do() {
             ("later".to_owned(), FollowupStatus::Pending),
         ]
     );
+    // Stop & send with nothing running: it moves to the front, nothing stops.
+    let restarted = rig
+        .op(json!({"type": "chat.queue.promote", "sessionId": SESSION, "id": id, "restart": true}))
+        .await;
+    assert_eq!(restarted["result"], "done");
+    let listed = rig
+        .op(json!({"type": "chat.queue.list", "sessionId": SESSION}))
+        .await;
+    assert_eq!(listed["items"][0]["content"], "later");
+    let gone = rig
+        .op(json!({"type": "chat.queue.promote", "sessionId": SESSION, "id": "00000000-0000-4000-8000-000000000999", "restart": true}))
+        .await;
+    assert_eq!(gone["result"], "missing");
     // An unknown id is missing, and so is another user's session.
     let unknown = rig
         .op(json!({"type": "chat.queue.cancel", "sessionId": SESSION, "id": "00000000-0000-4000-8000-000000000999"}))
@@ -2221,7 +2279,7 @@ async fn queue_operations_refuse_what_they_cannot_do() {
     assert_eq!(other["code"], "SESSION_NOT_FOUND");
 
     // Cancelling answers each waiting client, and the places run nothing.
-    for row in [&command, &id] {
+    for row in [&id, &command] {
         let cancelled = rig
             .op(json!({"type": "chat.queue.cancel", "sessionId": SESSION, "id": row}))
             .await;
@@ -2234,7 +2292,7 @@ async fn queue_operations_refuse_what_they_cannot_do() {
         .collect();
     assert_eq!(
         turns,
-        [(json!("t1"), json!(true)), (json!("t2"), json!(true))]
+        [(json!("t2"), json!(true)), (json!("t1"), json!(true))]
     );
     drop(held);
     a.await.unwrap();

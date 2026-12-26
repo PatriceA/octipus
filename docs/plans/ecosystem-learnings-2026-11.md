@@ -52,9 +52,12 @@ Updated 2026-12-24. The table says per item what is built and what is open.
 | C5 request card, secret references | Built | `request_secret` (`octipus-api/src/secret_requests.rs`, `web/components/secret-request-form.tsx`; [AUTHENTICATED-CONNECTIONS.md](../AUTHENTICATED-CONNECTIONS.md#an-agent-asks-for-a-key)). 1Password and Bitwarden references: `octipus-api/src/secret_refs.rs` ([how to](../AUTHENTICATED-CONNECTIONS.md#keep-the-value-in-1password-or-bitwarden)). The tools `op` and `bws` are not in the Docker image, and no real account was tried yet |
 | C6 links and Try skill | Web part done | `/chat?new=1&prompt=&skill=` and a Try skill button (`web/lib/prompt-link.ts`). Open: the `octipus://` address of the desktop app, `role` and `workspace` in a link, `example-prompt:` in skills (needs a column in `skills`) |
 | D1 "Needs you" and lifecycle | Partial | One list for Today, the bell and the tray (`GET /api/me/needs-you`, the project home's grouping). Keep, snooze and settle in the session list; idle sessions settle after 7 days. Not built: settling on a merged PR (no link from a session to a PR) and the optional per-project settle actions |
+| D3 large pastes | Built | Pasted text of 32 KiB or more becomes a `.txt` attachment, except while a turn runs (`web/components/chat/prompt-input.tsx`) |
 | D2 line comments | Built | Comments on the lines of the Changes view's diffs and of text files, added to the message box as one block (`web/components/chat/line-comments.tsx`). Not built: AI against human line attribution |
-| D3 | Not started | Plan-usage meters still zai and Moonshot only (`octipus-api/src/routes/models_cli.rs`); a side question exists (`gateway/handlers/side_question.rs`) |
+| D3 plan-usage meters | Built | Claude Code and Codex windows as their runs report them, fullest first, warning from 80 % (`octipus-api/src/routes/models_cli.rs`). Not built: a reading without a run |
+| D3 rest | Not started | Element picker, large pastes as attachments; a side question exists (`gateway/handlers/side_question.rs`) |
 | E2 managed policy | Built | `octipus-api/src/policy.rs`, `octi policy check`; [POLICY.md](../POLICY.md). Locks settings, turns off chat bots and browser tools, caps vendor CLIs' permission mode. No relay switch |
+| D3 side question | Built | `/btw` in the web chat, answered beside the conversation and not stored (`web/components/chat/side-question.tsx`). The terminal has no `/btw` |
 | E1, E3, E5 | Not started | |
 | E4 report a problem | Done | Account menu → draft issue, redacted and editable, submitted by the person on GitHub (`web/components/report-problem.tsx`, `web/lib/problem-report.ts`) |
 | F2 Codex app-server | Live messages done; limits, login and the end of `codex exec` open | `octipus-tools/src/cli_agent/codex_app.rs`; what is left is in [steering v2](steering-v2-2026-11.md), S3 |
@@ -67,7 +70,9 @@ Updated 2026-12-24. The table says per item what is built and what is open.
 | G1 proposed schedules | Done | `propose_schedule` in `octipus-tools/src/scheduling.rs` stores the offer switched off; the card is `web/components/chat/schedule-proposal.tsx`. The tool permission `propose` turns offers off |
 | G2 first real task | Done | `src/shared/onboarding/first-tasks.ts`, offered at the end of the guide as chat drafts |
 | G4 which way to work | Done, except one status vocabulary (waits for D1) | `docs/WAYS-TO-WORK.md`, also on the Pipelines and Goals pages (`web/components/ui/which-one.tsx`); actions in `web/components/chat/hand-over.tsx` |
-| G5, G6 | Not started | |
+| G5 | Not started | |
+| G6 reply to a routine's result | Built in the app | A routine's chat is named after it, linked from its row on the Hooks page, and holds direct runs' exchange too (`schedule_actions.rs`), so a reply there continues it |
+| G6 rest | Not started | Replying from a linked channel: delivery would have to keep the sent message's id, and each adapter's inbound would have to read the reply-to |
 | G3 import | Done for Claude Code, Codex and Cursor | `octipus-api/src/routes/onboarding_import.rs` lists MCP servers and instructions (admins, no credentials); **Import** creates the ticked ones, switched off. Not covered: OpenClaw, and `octipus setup` in the terminal |
 
 Found in the check and not in the known-issues register:

@@ -561,7 +561,8 @@ test('a link whose workspace list cannot be read says so and opens on a second t
 test('switching while a session is looked up asks again instead of opening it in the wrong one', async ({ authenticatedPage: page }) => {
   const { asked, reads } = await setup(page);
   const { gate, release } = held();
-  await page.route('**/api/me/sessions/plan/workspace', async route => { await gate; return route.fallback(); }, { times: 1 });
+  // Every lookup waits: one asked again would switch back before 'default' is seen.
+  await page.route('**/api/me/sessions/plan/workspace', async route => { await gate; return route.fallback(); });
   const first = page.waitForRequest('**/api/me/sessions/plan/workspace');
   await page.goto('/chat?session=plan');
   await first;

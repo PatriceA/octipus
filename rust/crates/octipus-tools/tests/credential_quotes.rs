@@ -47,6 +47,7 @@ fn caller() -> Caller {
         environment: None,
         environment_now: None,
         space: None,
+        permissions: None,
     }
 }
 

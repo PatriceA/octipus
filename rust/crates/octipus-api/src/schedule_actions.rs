@@ -439,17 +439,19 @@ async fn notify_owner_with_result(db: PgPool, user: String, result: String) {
 // ── sessions ────────────────────────────────────────────────────────────
 
 /// `resolveSession(id, user, 'hook')` for a fresh uuid: a `hook` session in
-/// the user's default workspace.
-async fn create_hook_session(db: &PgPool, id: &str, user: &str) -> Result<(), sqlx::Error> {
+/// the user's default workspace, named after the routine so it can be found
+/// and answered there.
+async fn create_hook_session(db: &PgPool, id: &str, hook: &DueHook) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, title, status)
          VALUES ($1::uuid, $2::uuid,
                  (SELECT id FROM workspaces WHERE user_id = $2::uuid AND is_default = true LIMIT 1),
-                 'hook', $1, 'hook conversation', 'active')
+                 'hook', $1, left('Routine: ' || $3, 200), 'active')
          ON CONFLICT (id) DO NOTHING",
     )
     .bind(id)
-    .bind(user)
+    .bind(&hook.user_id)
+    .bind(&hook.name)
     .execute(db)
     .await
     .map(drop)
@@ -491,7 +493,7 @@ async fn hook_session(db: &PgPool, hook: &DueHook) -> Result<Option<String>, sql
         return Ok(Some(uuid::Uuid::new_v4().to_string()));
     }
     let minted = uuid::Uuid::new_v4().to_string();
-    create_hook_session(db, &minted, &hook.user_id).await?;
+    create_hook_session(db, &minted, hook).await?;
     let saved: Option<i32> = sqlx::query_scalar(
         "UPDATE hooks SET session_id = $2::uuid WHERE id = $1::uuid AND session_id IS NULL RETURNING 1",
     )
@@ -699,9 +701,7 @@ async fn resolve_thread(
     }
     // The first turn creates the row in Node (`resolveSession`); a deleted
     // session is recreated under the same id.
-    create_hook_session(db, &session, &hook.user_id)
-        .await
-        .map_err(e)?;
+    create_hook_session(db, &session, hook).await.map_err(e)?;
     Ok(Some(Thread {
         key: Some(key.to_owned()),
         session: Some(session),
@@ -812,7 +812,7 @@ pub(crate) async fn spawn_agent(
     let mut assign: Option<Assign> = None;
     if let Some(folder) = folder {
         // The first turn creates a fresh session's row; the project needs it now.
-        if let Err(e) = create_hook_session(db, &session, &user).await {
+        if let Err(e) = create_hook_session(db, &session, &hook).await {
             return failed(e.to_string());
         }
         let ws = match workspace(db, Some(&session), &user).await {
@@ -881,6 +881,7 @@ pub(crate) async fn spawn_agent(
                 MessageOptions {
                     channel: Some("hook".into()),
                     read_only,
+                    unattended: true,
                     internal: octipus_agent::service::InternalTurn {
                         prepare,
                         ..octipus_agent::service::InternalTurn::default()
@@ -1088,18 +1089,25 @@ pub(crate) async fn spawn_agent(
     };
     let agent_id = handle.id();
     if !message.is_empty() {
+        let asked = message.clone();
         host.run_worker_with(Arc::clone(&handle), message, hooks)
             .await;
         drop(place);
-        if truthy(config.get("notifyOwner")) {
-            let (db, manager) = (db.clone(), host.manager().clone());
-            let id = agent_id.clone();
-            tokio::spawn(async move {
-                if let Some(result) = completed_result(&manager, &id).await {
+        let notify = truthy(config.get("notifyOwner"));
+        let (db, manager) = (db.clone(), host.manager().clone());
+        let id = agent_id.clone();
+        tokio::spawn(async move {
+            if let Some(result) = completed_result(&manager, &id).await {
+                // A worker writes no transcript, and a reply in the run's
+                // session needs one.
+                if let Err(err) = record_exchange(&db, &session, &asked, &result).await {
+                    tracing::warn!(%err, session_id = %session, "Could not store a hook run's result");
+                }
+                if notify {
                     notify_owner_with_result(db, user, result).await;
                 }
-            });
-        }
+            }
+        });
     }
     ActionResult {
         success: true,
@@ -1112,6 +1120,33 @@ pub(crate) async fn spawn_agent(
 }
 
 /// The `complete` event's result of `agent_id` once it ends (30 min at most).
+/// Store what a directly spawned worker was asked and answered in its session.
+async fn record_exchange(
+    db: &PgPool,
+    session: &str,
+    asked: &str,
+    answered: &str,
+) -> Result<(), sqlx::Error> {
+    let mut tx = db.begin().await?;
+    for (role, content) in [("user", asked), ("assistant", answered)] {
+        // Postgres text takes no NUL. `clock_timestamp` keeps the two in order.
+        sqlx::query(
+            "INSERT INTO messages (session_id, role, content, created_at)
+             VALUES ($1::uuid, $2::message_role, $3, clock_timestamp())",
+        )
+        .bind(session)
+        .bind(role)
+        .bind(content.replace('\0', ""))
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query("UPDATE sessions SET updated_at = now() WHERE id = $1::uuid")
+        .bind(session)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await
+}
+
 async fn completed_result(
     manager: &octipus_agent::agent_manager::AgentManager,
     agent_id: &str,

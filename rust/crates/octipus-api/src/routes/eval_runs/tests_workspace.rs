@@ -98,6 +98,9 @@ async fn chat(State(fake): State<Arc<Fake>>, Json(body): Json<Value>) -> Respons
             let error = json!({ "error": "no model gone", "code": "model_unavailable" });
             return (StatusCode::BAD_REQUEST, Json(error)).into_response();
         }
+        // As the real route: a program's turn is refused what it would have to
+        // ask for, unless the program says that it looks after the questions.
+        "waits" | "asks" if body["oneShot"] == true && body["waitForApproval"] != true => false,
         "waits" | "asks" | "sleeps" => std::future::pending().await,
         _ => false,
     };

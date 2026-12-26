@@ -207,6 +207,7 @@ pub struct Attached {
 
 /// What the factory builds a root agent from.
 #[derive(Debug)]
+#[allow(clippy::struct_excessive_bools)] // independent facts of the turn
 pub struct TurnPlan<'a> {
     pub session: &'a SessionRow,
     pub user_id: &'a str,
@@ -231,6 +232,9 @@ pub struct TurnPlan<'a> {
     /// A read-only hook turn (`security/read-only-turn.ts`): the factory
     /// marks the session for the turn's length.
     pub read_only: bool,
+    /// An ASK of this turn is refused at once instead of waiting for an
+    /// answer, unless the session's environment lets background work ask.
+    pub unattended: bool,
     /// The `model_config.name` the caller asked for, over the session's
     /// `/model` and the lane's binding. The factory runs it or fails.
     pub model: Option<&'a str>,
@@ -265,6 +269,17 @@ pub trait SideQuestion: Send + Sync {
     /// # Errors
     /// The model call failed; the text is shown instead of a reply.
     fn answer<'a>(
+        &'a self,
+        session_id: &'a str,
+        user_id: &'a str,
+        content: &'a str,
+    ) -> BoxFuture<'a, Result<String, String>>;
+    /// As [`SideQuestion::answer`], for `/btw`: nothing of the question or the
+    /// reply is kept in the conversation.
+    ///
+    /// # Errors
+    /// As [`SideQuestion::answer`].
+    fn aside<'a>(
         &'a self,
         session_id: &'a str,
         user_id: &'a str,
@@ -311,6 +326,16 @@ impl<M: ChatModel> SideQuestion for ModelSideQuestion<M> {
                 .map_err(|e| e.message)
         })
     }
+
+    // It reads and writes no rows, so an aside is the same call.
+    fn aside<'a>(
+        &'a self,
+        session_id: &'a str,
+        user_id: &'a str,
+        content: &'a str,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        self.answer(session_id, user_id, content)
+    }
 }
 
 /// The service's settings.
@@ -333,6 +358,7 @@ impl Default for ServiceConfig {
 
 /// `TurnResult`: what a message was answered.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::struct_excessive_bools)] // independent facts of the answer
 pub struct MessageResult {
     pub response: String,
     pub session_id: Option<String>,
@@ -351,6 +377,11 @@ pub struct MessageResult {
     pub apps: Vec<Value>,
     /// An observation or briefing turn: never learned from.
     pub internal: bool,
+    /// The stored row of the answer, which a client that has both shows once.
+    pub message_id: Option<String>,
+    /// The answer of a control command (`/status`, `/help`): it did not wait
+    /// for the session's turn, and a running one goes on.
+    pub control: bool,
 }
 
 impl MessageResult {
@@ -372,7 +403,14 @@ impl MessageResult {
             media: Vec::new(),
             apps: Vec::new(),
             internal: false,
+            message_id: None,
+            control: false,
         }
+    }
+
+    fn stored_as(mut self, id: Option<String>) -> Self {
+        self.message_id = id;
+        self
     }
 
     fn failed(mut self) -> Self {
@@ -390,6 +428,9 @@ impl MessageResult {
         }
         if let Some(a) = &self.agent_id {
             m.insert("agentId".into(), json!(a));
+        }
+        if let Some(id) = &self.message_id {
+            m.insert("messageId".into(), json!(id));
         }
         if let Some(o) = self.outcome {
             m.insert("outcome".into(), json!(o.as_str()));
@@ -442,6 +483,9 @@ pub struct MessageOptions {
     pub group_context: Option<String>,
     /// The turn may only read (a `readOnly` hook): see [`TurnPlan::read_only`].
     pub read_only: bool,
+    /// Nobody who could answer a permission question follows this turn (a
+    /// hook, a program's one-shot call): see [`TurnPlan::unattended`].
+    pub unattended: bool,
     /// The model this turn's root agent must run on: see [`TurnPlan::model`].
     pub model: Option<String>,
     /// Companion's own background turns (`handleMessage`'s `internal`).
@@ -893,6 +937,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             && let Some(mut done) = self.port_command(session_id, user_id, message, &opts).await
         {
             done.spoken = spoken;
+            done.control = true;
             if let Some(finished) = &self.finished {
                 finished(session_id, &done);
             }
@@ -1027,21 +1072,35 @@ impl<F: RootAgentFactory> AgentService<F> {
         {
             return None;
         }
-        let reply = port.run(session_id, user_id, message).await?;
+        let reply = match port.run(session_id, user_id, message).await {
+            Some(reply) => reply,
+            // `/help` and `/cancel` are nobody's: they too answer at once,
+            // not after the running turn.
+            None if is_session_control_message(message) => commands::answer(message)?,
+            None => return None,
+        };
+        let mut stored = None;
         for (role, content) in [("user", message), ("assistant", reply.as_str())] {
-            if let Err(err) = self
+            stored = match self
                 .store
                 .create_message(row(session_id, role, content, None, json!({})), None)
                 .await
             {
-                tracing::warn!(?err, session_id, "Command reply not stored");
-            }
+                Ok(cursor) => cursor.map(|c| c.id),
+                Err(err) => {
+                    tracing::warn!(?err, session_id, "Command reply not stored");
+                    None
+                }
+            };
         }
-        Some(MessageResult::plain(
-            reply,
-            Some(session_id),
-            Classification::fixed("casual", 1.0),
-        ))
+        Some(
+            MessageResult::plain(
+                reply,
+                Some(session_id),
+                Classification::fixed("casual", 1.0),
+            )
+            .stored_as(stored),
+        )
     }
 
     async fn handle_locked(
@@ -1215,8 +1274,9 @@ impl<F: RootAgentFactory> AgentService<F> {
         if guard.action == GuardAction::Block {
             tracing::warn!(flags = ?guard.flags, session_id = sid, "Input guard blocked message");
             let reply = block_response(guard.block_reason.unwrap_or_default());
+            let mut stored = None;
             for (role, content) in [("user", message), ("assistant", reply.as_str())] {
-                store
+                stored = store
                     .create_message(row(sid, role, content, None, json!({})), monitor_generation)
                     .await
                     .map_err(fail)?;
@@ -1229,6 +1289,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                     ..Classification::fixed("casual", 1.0)
                 },
             )
+            .stored_as(stored.map(|c| c.id))
             .failed());
         }
 
@@ -1237,8 +1298,9 @@ impl<F: RootAgentFactory> AgentService<F> {
             && opts.group_context.is_none()
             && let Some(reply) = commands::answer(message)
         {
+            let mut stored = None;
             for (role, content) in [("user", message), ("assistant", reply.as_str())] {
-                store
+                stored = store
                     .create_message(row(sid, role, content, None, json!({})), None)
                     .await
                     .map_err(fail)?;
@@ -1247,7 +1309,8 @@ impl<F: RootAgentFactory> AgentService<F> {
                 reply,
                 Some(sid),
                 Classification::fixed("casual", 1.0),
-            ));
+            )
+            .stored_as(stored.map(|c| c.id)));
         }
 
         // From here the message runs: what it replaces leaves the conversation
@@ -1327,6 +1390,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 channel: opts.channel.as_deref(),
                 group_context: opts.group_context.as_deref(),
                 read_only: opts.read_only,
+                unattended: opts.unattended,
                 model: opts.model.as_deref(),
                 monitor_generation,
                 trigger,
@@ -1677,6 +1741,8 @@ impl<F: RootAgentFactory> AgentService<F> {
             media,
             apps,
             internal: false,
+            message_id: Some(answer_cursor.id),
+            control: false,
         })
     }
 
@@ -1726,13 +1792,20 @@ impl<F: RootAgentFactory> AgentService<F> {
         let mut meta = json!({"limit": limit});
         hide(&mut meta, hidden);
         rows.push(row(session_id, "assistant", &text, None, meta));
+        let mut stored = None;
         for r in rows {
-            if let Err(err) = self.store.create_message(r, monitor_generation).await {
-                tracing::warn!(%err, session_id, "Could not persist the limit refusal");
-                break;
+            match self.store.create_message(r, monitor_generation).await {
+                Ok(cursor) => stored = cursor.map(|c| c.id),
+                Err(err) => {
+                    tracing::warn!(%err, session_id, "Could not persist the limit refusal");
+                    stored = None;
+                    break;
+                }
             }
         }
-        let mut r = MessageResult::plain(text, Some(session_id), fixed).failed();
+        let mut r = MessageResult::plain(text, Some(session_id), fixed)
+            .stored_as(stored)
+            .failed();
         r.limit = Some(limit);
         r
     }
@@ -1839,8 +1912,8 @@ impl<F: RootAgentFactory> AgentService<F> {
     }
 
     /// `handleChatSend` (and `handleChatSteer`, a text-only send): steer,
-    /// queue or restart, run the turn, publish `chat.response` and
-    /// `session.stats`. Frames for this connection only go to `reply`.
+    /// queue or restart, run the turn, tell its end
+    /// ([`Self::publish_turn_end`]). Frames for this connection only go to `reply`.
     #[allow(clippy::too_many_lines)] // one port of handleChatSend
     pub async fn chat_send(
         &self,
@@ -1875,6 +1948,9 @@ impl<F: RootAgentFactory> AgentService<F> {
             }
             if let Some(r) = reason {
                 f["reason"] = json!(r);
+            }
+            if is_session_control_message(&send.content) {
+                f["control"] = json!(true);
             }
             reply(with_turn(f));
         };
@@ -2051,20 +2127,55 @@ impl<F: RootAgentFactory> AgentService<F> {
             ..MessageOptions::default()
         };
         // Boxed: the turn's future (the whole agent loop) is large.
-        match Box::pin(self.handle_message(sid, &conn.user_id, &send.content, opts)).await {
-            Ok(result) => {
-                let payload = with_turn(json!({"response": result.to_json()}));
-                self.publish("chat.response", "rootAgent", &conn.user_id, sid, payload);
-                self.publish_session_stats(&conn.user_id, sid).await;
-            }
-            Err(cancelled) => {
-                tracing::info!(connection_id = %conn.connection_id, session_id = sid, "Queued chat message dropped by stop");
-                reply(with_turn(
-                    json!({"type": "error", "code": "CHAT_CANCELLED", "message": cancelled.reason, "sessionId": sid}),
-                ));
-                let payload = with_turn(json!({"error": cancelled.reason, "cancelled": true}));
-                self.publish("chat.error", "rootAgent", &conn.user_id, sid, payload);
-            }
+        let ended = Box::pin(self.handle_message(sid, &conn.user_id, &send.content, opts)).await;
+        if let Err(cancelled) = &ended {
+            tracing::info!(connection_id = %conn.connection_id, session_id = sid, "Queued chat message dropped by stop");
+            reply(with_turn(
+                json!({"type": "error", "code": "CHAT_CANCELLED", "message": cancelled.reason, "sessionId": sid}),
+            ));
+        }
+        self.publish_turn_end(&conn.user_id, sid, send.turn_id.as_deref(), false, &ended)
+            .await;
+    }
+
+    /// What every connection of the user is told when a turn ends, whichever
+    /// way it was sent (`chat.send`, `POST /api/chat`): `chat.response` and
+    /// `session.stats`, or `chat.error` for one dropped from the queue. A
+    /// turn whose rows stay out of the chat (`InternalTurn::hidden`) is never
+    /// told. The caller has checked that the session is the user's.
+    ///
+    /// Two marks tell the clients what this end is not. `control`: the answer
+    /// of a command that did not wait for the running turn, which goes on.
+    /// `oneShot`: a program asked (an eval run, an MCP client), so nobody is
+    /// to be notified.
+    pub async fn publish_turn_end(
+        &self,
+        user_id: &str,
+        session_id: &str,
+        turn_id: Option<&str>,
+        one_shot: bool,
+        ended: &Result<MessageResult, TurnCancelled>,
+    ) {
+        let (kind, mut payload) = match ended {
+            Ok(result) if result.internal => return,
+            Ok(result) => ("chat.response", json!({"response": result.to_json()})),
+            Err(cancelled) => (
+                "chat.error",
+                json!({"error": cancelled.reason, "cancelled": true}),
+            ),
+        };
+        if let Some(turn) = turn_id {
+            payload["turnId"] = json!(turn);
+        }
+        if ended.as_ref().is_ok_and(|r| r.control) {
+            payload["control"] = json!(true);
+        }
+        if one_shot {
+            payload["oneShot"] = json!(true);
+        }
+        self.publish(kind, "rootAgent", user_id, session_id, payload);
+        if ended.is_ok() {
+            self.publish_session_stats(user_id, session_id).await;
         }
     }
 
@@ -2123,13 +2234,9 @@ impl<F: RootAgentFactory> AgentService<F> {
             tracing::warn!(%err, session_id = sid, followup_id = %row.id, "Queued message not marked as sent");
         }
         self.publish_queue(sid, owner).await;
-        let result = ran?;
-        let mut payload = json!({"response": result.to_json()});
-        if let Some(t) = &row.turn_id {
-            payload["turnId"] = json!(t);
-        }
-        self.publish("chat.response", "rootAgent", owner, sid, payload);
-        self.publish_session_stats(owner, sid).await;
+        self.publish_turn_end(owner, sid, row.turn_id.as_deref(), false, &ran)
+            .await;
+        ran?;
         Ok(())
     }
 
@@ -2238,6 +2345,54 @@ impl<F: RootAgentFactory> AgentService<F> {
         why
     }
 
+    /// `chat.queue.edit`: `hold`, `save` (with `content`) or `release`.
+    async fn edit_queued(
+        &self,
+        store: &dyn FollowupStore,
+        frame: &Value,
+        id: &str,
+        owner: &str,
+    ) -> Result<followups::Answer, StoreError> {
+        let done = match frame.get("action").and_then(Value::as_str) {
+            Some("hold") => store.hold(id, owner).await,
+            Some("save") => {
+                let content = frame.get("content").and_then(Value::as_str);
+                store.release(id, owner, content).await
+            }
+            _ => store.release(id, owner, None).await,
+        };
+        self.queue_changed.notify_waiters();
+        done
+    }
+
+    /// Stop & send (S7): the caller's pending row `id` goes to the front and
+    /// their running turn stops, so the row runs next. `Ok(Some(why))`: the
+    /// running turn is another member's. `Err(None)`: no such pending row.
+    async fn stop_and_send(
+        &self,
+        store: &dyn FollowupStore,
+        sid: &str,
+        owner: &str,
+        id: &str,
+    ) -> Result<Option<&'static str>, Option<StoreError>> {
+        let rows = store.list(sid, owner).await.map_err(Some)?;
+        if !rows
+            .iter()
+            .any(|r| r.id == id && r.status == followups::FollowupStatus::Pending)
+        {
+            return Err(None);
+        }
+        if !store
+            .reorder(sid, owner, &[id.to_owned()])
+            .await
+            .map_err(Some)?
+        {
+            return Err(None);
+        }
+        Ok((self.interrupt(sid, owner) == "not_yours")
+            .then_some("The running turn is another member's; this message waits its turn."))
+    }
+
     /// `chat.queue.list` / `edit` / `cancel` / `reorder` / `promote` (S6):
     /// the caller's own kept messages of a session they may use. Answers
     /// `chat.queue.result` with `result` `done | dispatched | missing`, or
@@ -2292,22 +2447,10 @@ impl<F: RootAgentFactory> AgentService<F> {
                 }
                 Err(err) => failed(err),
             },
-            "chat.queue.edit" => {
-                let done = match field("action") {
-                    "hold" => store.hold(id, owner).await,
-                    "save" => {
-                        store
-                            .release(id, owner, frame.get("content").and_then(Value::as_str))
-                            .await
-                    }
-                    _ => store.release(id, owner, None).await,
-                };
-                self.queue_changed.notify_waiters();
-                match done {
-                    Ok(a) => answer(a.as_str(), None),
-                    Err(err) => failed(err),
-                }
-            }
+            "chat.queue.edit" => match self.edit_queued(store.as_ref(), frame, id, owner).await {
+                Ok(a) => answer(a.as_str(), None),
+                Err(err) => failed(err),
+            },
             "chat.queue.cancel" => match store.cancel(id, owner).await {
                 Ok((a, row)) => {
                     if let Some(row) = row {
@@ -2325,6 +2468,12 @@ impl<F: RootAgentFactory> AgentService<F> {
                     Ok(true) => answer("done", None),
                     Ok(false) => answer("missing", None),
                     Err(err) => failed(err),
+                }
+            }
+            "chat.queue.promote" if frame.get("restart") == Some(&json!(true)) => {
+                match self.stop_and_send(store.as_ref(), sid, owner, id).await {
+                    Ok(why) => answer(if why.is_some() { "refused" } else { "done" }, why),
+                    Err(err) => err.map_or_else(|| answer("missing", None), failed),
                 }
             }
             "chat.queue.promote" => match store.claim(id, owner).await {
@@ -2390,6 +2539,33 @@ impl<F: RootAgentFactory> AgentService<F> {
         }
         history.push(now);
         true
+    }
+
+    /// `/btw`: a side question only the asking connection sees, kept out of
+    /// the conversation. Refusals arrive as the answer too.
+    pub async fn chat_aside(
+        &self,
+        conn: &ChatConnection,
+        session_id: &str,
+        question: &str,
+        reply: &(dyn Fn(Value) + Sync),
+    ) {
+        let answer = if !self.allow_interject(session_id) {
+            format!(
+                "Too many side questions ({INTERJECT_MAX} per {}s). Try again shortly.",
+                INTERJECT_WINDOW.as_secs()
+            )
+        } else if let Some(refused) = self.access_error(session_id, &conn.user_id).await {
+            refused.to_owned()
+        } else if let Some(side) = &self.side {
+            match side.aside(session_id, &conn.user_id, question).await {
+                Ok(t) | Err(t) => t,
+            }
+        } else {
+            "Side questions are not configured.".to_owned()
+        };
+        reply(json!({"type": "chat.aside", "sessionId": session_id,
+            "question": question, "answer": answer}));
     }
 
     /// `handleChatInterject`: a side question beside the running turn,

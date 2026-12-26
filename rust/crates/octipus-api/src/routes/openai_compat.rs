@@ -423,6 +423,9 @@ async fn agent_mode(
             &prompt,
             MessageOptions {
                 channel: Some("api".into()),
+                // The protocol cannot carry a permission question: the
+                // calling program would wait for an answer it cannot give.
+                unattended: true,
                 ..MessageOptions::default()
             },
         )

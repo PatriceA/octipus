@@ -57,8 +57,8 @@ export interface SessionStats {
 
 export type AgentSessionEvent =
   | { kind: 'status';         status: ConnectionStatus }
-  /** `turnId`: on a turn's reply, the id its `chat.send` carried (echoed by the server). */
-  | { kind: 'message';        role: Role; content: string; messageId?: string; progress?: boolean; turnId?: string }
+  /** `turnId`: on a turn's reply, the id its `chat.send` carried (echoed by the server). `control`: the reply is a command's own (`/status`). */
+  | { kind: 'message';        role: Role; content: string; messageId?: string; progress?: boolean; turnId?: string; control?: boolean }
   | { kind: 'delta';          delta: string; iteration: number }
   | { kind: 'permission';     requestId: string; toolName: string; detail: string }
   | { kind: 'permission.resolved'; requestId: string; status: 'approved' | 'denied' | 'expired' }
@@ -77,6 +77,10 @@ export type AgentSessionEvent =
   | { kind: 'chat.error';     message: string; cancelled: boolean; turnId?: string }
   /** What became of this client's `chat.send` (`chat.delivery`). */
   | { kind: 'delivery';       outcome: SendOutcome; turnId?: string; reason?: string }
+  /** The message sent with `turnId` is stored as `messageId` (`chat.sent`). */
+  | { kind: 'sent';           messageId: string; turnId: string }
+  /** `messageId` and everything after it left the conversation; the message of `turnId` takes its place (`chat.rewound`). */
+  | { kind: 'rewound';        messageId: string; turnId?: string }
   /**
    * A `session.stop` was handled: `stopped` running agents of this user in the
    * session, `droppedQueued` of their queued messages (both 0: nothing had started).
@@ -204,8 +208,8 @@ export class GatewayAdapter {
   // ── Outgoing messages ───────────────────────────────────────────
 
   /** False when the message did not go out (not connected, or over the frame cap — `onError` said why). */
-  sendChat(sessionId: string, content: string, projectPath?: string, fileRefs?: FileRef[], mode?: SendMode, turnId?: string): boolean {
-    return this.client.sendChat(sessionId, content, projectPath, fileRefs, mode, turnId);
+  sendChat(sessionId: string, content: string, projectPath?: string, fileRefs?: FileRef[], mode?: SendMode, turnId?: string, replaces?: string): boolean {
+    return this.client.sendChat(sessionId, content, projectPath, fileRefs, mode, turnId, replaces);
   }
 
   isConnected(): boolean { return this.client.getStatus() === 'connected'; }
@@ -228,6 +232,11 @@ export class GatewayAdapter {
   /** Read a REST resource as the signed-in user (`GatewayClient.getJson`). */
   getJson<T>(path: string): Promise<T> {
     return this.client.getJson<T>(path);
+  }
+
+  /** Write a REST resource as the signed-in user (`GatewayClient.postJson`). */
+  postJson<T>(path: string, body: unknown): Promise<T> {
+    return this.client.postJson<T>(path, body);
   }
 
   sendCommand(name: string, args?: Record<string, string>): boolean {
@@ -599,12 +608,26 @@ export function decodeGatewayEvent(event: { type: string; payload?: unknown }): 
       if (payload.injected === true) out.push({ kind: 'message', role: 'system', content: 'Steering the running turn with your message.' });
       return out;
 
+    case 'chat.sent': {
+      const messageId = pickString(payload, 'messageId');
+      const turnId = pickString(payload, 'turnId');
+      if (messageId && turnId) out.push({ kind: 'sent', messageId, turnId });
+      return out;
+    }
+
+    case 'chat.rewound': {
+      const messageId = pickString(payload, 'messageId');
+      const turnId = pickString(payload, 'turnId');
+      if (messageId) out.push({ kind: 'rewound', messageId, ...(turnId ? { turnId } : {}) });
+      return out;
+    }
+
     // Decode after the session filter, just like streamed chunks.
     case 'chat.response': {
       const response = payload.response;
       const content = typeof response === 'string' ? response : response && typeof response === 'object' ? (response as { response?: unknown }).response : '';
       const turnId = pickString(payload, 'turnId');
-      if (typeof content === 'string') out.push({ kind: 'message', role: 'assistant', content, ...(turnId ? { turnId } : {}) });
+      if (typeof content === 'string') out.push({ kind: 'message', role: 'assistant', content, ...(turnId ? { turnId } : {}), ...(payload.control === true ? { control: true } : {}) });
       return out;
     }
   }

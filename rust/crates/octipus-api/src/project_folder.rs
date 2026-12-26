@@ -456,13 +456,19 @@ pub(crate) async fn assign(
             "The session is still working in another folder, or has a pipeline there that can be resumed; project folder {path} was not selected."
         ))
     };
-    // An agent's row is written shortly after the agent starts.
-    if crate::agent_host::live_manager(state).is_some_and(|m| {
-        m.get_by_session(session)
+    // An agent's row follows the agent: it is written shortly after the start
+    // and still says `running` shortly after the end.
+    if let Some(manager) = crate::agent_host::live_manager(state) {
+        if manager
+            .get_by_session(session)
             .iter()
             .any(|a| a.status() == octipus_agent::agent_manager::AgentStatus::Running)
-    }) {
-        return Err(busy());
+        {
+            return Err(busy());
+        }
+        if let Some(rows) = manager.persistence() {
+            rows.flush().await;
+        }
     }
     let name = octipus_tools::paths::basename(&folder);
     let saved = sqlx::query(

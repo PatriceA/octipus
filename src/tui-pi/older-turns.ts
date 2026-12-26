@@ -40,10 +40,11 @@ export const MAX_PREVIEWS = 10;
 
 export const toChatMessage = (row: HistoryRow): ChatMessage => {
   const timestamp = new Date(row.at);
-  if (row.role !== 'user') return { role: row.role, content: row.content, timestamp };
+  const id = row.id !== undefined ? { id: row.id } : {};
+  if (row.role !== 'user') return { ...id, role: row.role, content: row.content, timestamp };
   const view = userMessageView(row.content, row.attachments);
   return {
-    role: row.role, content: shownText(view.content, view.attachments), timestamp,
+    ...id, role: row.role, content: shownText(view.content, view.attachments), timestamp,
     ...(view.attachments && { attachments: view.attachments.map(({ kind, path, filename, size }) => ({ kind, path, filename, size })) }),
   };
 };
@@ -139,7 +140,7 @@ export class OlderTurns {
     this.cursor = page.messages[0]?.id ?? null;
     const rows = page.messages
       .filter(m => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
-      .map(m => toChatMessage({ role: m.role as HistoryRow['role'], content: m.content, at: m.createdAt, attachments: m.metadata?.attachments }));
+      .map(m => toChatMessage({ id: m.id, role: m.role as HistoryRow['role'], content: m.content, at: m.createdAt, attachments: m.metadata?.attachments }));
     this.pane.prependMessages(rows);
     this.pane.setOlder({ state: page.hasMore && this.cursor ? 'more' : 'none' });
     this.changed();

@@ -27,8 +27,13 @@ In the web chat, **Edit** under one of your own messages opens it in place.
 Sending it takes the old message and everything after it out of the
 conversation and answers the new one there, with the files the old one had. If
 a turn of that chat is running, it is stopped first. Commands, answers to an
-interactive view and room messages have no Edit. The TUI and the mobile app do
-not offer it yet.
+interactive view and room messages have no Edit.
+
+The terminal app has `/edit`, a picker of your messages that puts the chosen one
+in the composer, and `/retry` for the last question. The mobile app has Edit in
+the menu of your message and Try again under the last answer. Both offer them
+only while the chat is not working. The terminal editor (`octi edit`) has
+neither.
 
 **Try again** under the last answer sends the same question in its own place,
 with its files and the chat's current model and output setting. It is under the
@@ -53,15 +58,18 @@ chat, or is from before the conversation was cleared. Otherwise:
   message and what follows it
 
 `chat.sent { messageId, turnId }` follows when the new message is stored. It is
-sent for every message that carries a `turnId`, so that a client learns the id
-it needs to edit a message it has just sent.
+sent for every message that carries a `turnId`, over the gateway or
+`POST /api/chat`, so that a client learns the id it needs to edit a message it
+has just sent. An answer of a replaced turn that arrives after `chat.rewound`
+(a late REST response) is not shown.
 
 ## Branch
 
 **Branch** under a message in the web chat starts a new chat with the
 conversation up to and including that message, and opens it. The original stays
 as it is, also while it is working. The Companion chat, rooms and the views of
-another install have no Branch. The TUI and the mobile app do not offer it yet.
+another install have no Branch. In the terminal app `/branch` picks the message;
+the mobile app has Branch under answers and in the menu of your own messages.
 
 Both chats work with the same files: a branch copies the conversation, not the
 workspace. A file changed in one chat is changed in the other.
@@ -118,6 +126,12 @@ attachments per message and 10 MiB per file; the composer says which files it
 left out and why. Generated directories prevent name collisions. If an upload
 fails, the message and its files return to the composer.
 
+Pasted text of 32 KiB or more is attached as `pasted-text.txt` instead of being
+typed into the composer. It is then a file like any other: it asks for a
+sensitivity where those are on, the model gets its first 64 KiB with the turn and
+reads the rest from the workspace, and later turns do not carry the text. While a
+turn runs, a large paste stays text, because only text steers a running turn.
+
 The files belong to the message (`metadata.attachments` of the user's row), not
 to its text. The chat shows images as thumbnails, recordings with a player and
 other files as cards. Each opens in the chat's file view: text, Markdown, images
@@ -165,4 +179,4 @@ The web composer keeps unsent text per user, workspace and chat in the browser's
 local storage. It survives a reload or a closed tab until you send it, clear it or
 sign out, for 30 days at most. Attached files last only as long as the page.
 
-**Last updated 2026-12-25.** Checked against the Rust source and local documentation links. Runtime examples were not executed.
+**Last updated 2026-12-26.** Checked against the Rust source and local documentation links. Runtime examples were not executed.

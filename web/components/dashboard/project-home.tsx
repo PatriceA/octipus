@@ -65,7 +65,7 @@ function Home({ workspaceId, name }: { workspaceId: string; name: string }) {
       </button>)}
     </div>}
     <div className="project-layout">
-      {panel('companion', <ProjectConversation workspaceId={workspaceId} />)}
+      {panel('companion', <ProjectConversation workspaceId={workspaceId} shown={!tabbed || tab === 'companion'} />)}
       {panel('threads', <ProjectThreads workspaceId={workspaceId} threads={threads} onMore={limit < THREADS_LIMIT.max ? () => setLimit(THREADS_LIMIT.max) : undefined} />)}
     </div>
     <nav aria-label="More in this workspace" className="project-links">

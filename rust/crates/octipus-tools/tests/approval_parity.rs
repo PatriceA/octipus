@@ -140,6 +140,7 @@ fn caller(c: &Value) -> (Caller, ToolContext) {
         environment: None,
         environment_now: None,
         space: None,
+        permissions: None,
     };
     let ctx = ToolContext {
         agent_id: caller.agent_id.clone(),
@@ -332,7 +333,9 @@ async fn cancelled_wait_is_not_granted() {
     let db = PgPool::connect(&rust_url).await.unwrap();
     let world = World::new();
     world.reset();
-    let (caller, ctx) = caller(&json!({ "userId": U1 }));
+    let (mut caller, ctx) = caller(&json!({ "userId": U1 }));
+    let pm = octipus_agent::permissions::PermissionManager::new(db.clone());
+    caller.permissions = Some(Arc::clone(&pm));
     let group: Arc<dyn ToolGroup> = Arc::new(Filesystem::new(world.config()));
     let (db2, args) = (
         db.clone(),
@@ -351,12 +354,7 @@ async fn cancelled_wait_is_not_granted() {
         .await
     });
     next_prompt(&db, &[]).await;
-    assert_eq!(
-        octipus_tools::approval::cancel_waits(&db, "agent-1")
-            .await
-            .unwrap(),
-        1
-    );
+    assert_eq!(pm.cancel_waits("agent-1"), 1);
     assert_eq!(
         run.await.unwrap(),
         Err(DispatchError::Failed(
@@ -662,11 +660,14 @@ fn mcp_missing_workspace_and_utf16_limits_match_node() {
 /// Cancellation is agent-scoped, idempotent and preserves resolved requests.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancellation_preserves_other_agents_and_resolved_rows() {
+    use octipus_agent::permissions::PermissionManager;
     use octipus_tools::approval;
     let (_pg, url, pool) = common::start_pg().await;
     let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
+    let pm = PermissionManager::new(db.clone());
     let (mut owner, _) = caller(&json!({"userId": U1}));
+    owner.permissions = Some(pm.clone());
     owner.agent_id = "cancelled-agent".into();
     let args = json!({"path": "a.txt"});
     let pending = approval::request(&db, &owner, "filesystem", "delete", &args, "delete_file")
@@ -684,25 +685,14 @@ async fn cancellation_preserves_other_agents_and_resolved_rows() {
     let other = approval::request(&db, &owner, "filesystem", "delete", &args, "delete_file")
         .await
         .unwrap();
-    assert_eq!(
-        approval::cancel_waits(&db, "unknown-agent").await.unwrap(),
-        0
-    );
-    assert_eq!(
-        approval::cancel_waits(&db, "cancelled-agent")
-            .await
-            .unwrap(),
-        1
-    );
-    assert_eq!(
-        approval::cancel_waits(&db, "cancelled-agent")
-            .await
-            .unwrap(),
-        0
-    );
-    assert!(!approval::wait(&db, &pending).await);
-    assert!(approval::wait(&db, &approved).await);
-    assert!(!approval::wait(&db, "00000000-0000-4000-8000-000000000000").await);
+    owner.agent_id = "cancelled-agent".into();
+    assert!(approval::wait(&db, &owner, &approved).await.0);
+    assert_eq!(pm.cancel_waits("unknown-agent"), 0);
+    assert_eq!(pm.cancel_waits("cancelled-agent"), 1);
+    assert_eq!(pm.cancel_waits("cancelled-agent"), 0);
+    assert!(!approval::wait(&db, &owner, &pending).await.0);
+    let unknown = "00000000-0000-4000-8000-000000000000";
+    assert!(!approval::wait(&db, &owner, unknown).await.0);
     let status: String =
         sqlx::query_scalar("SELECT status FROM permission_requests WHERE id = $1::uuid")
             .bind(&other)
@@ -710,8 +700,50 @@ async fn cancellation_preserves_other_agents_and_resolved_rows() {
             .await
             .unwrap();
     assert_eq!(status, "pending");
-    assert_eq!(approval::cancel_waits(&db, "other-agent").await.unwrap(), 1);
-    assert!(!approval::wait(&db, &other).await);
+    assert_eq!(pm.cancel_waits("other-agent"), 1);
+    owner.agent_id = "other-agent".into();
+    assert!(!approval::wait(&db, &owner, &other).await.0);
+}
+
+/// An MCP tool set to ASK asks the person of an attended chat, as a built-in
+/// tool does; a worker nobody can be asked for is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_mcp_tool_asks_in_an_attended_chat() {
+    use octipus_agent::permissions::PermissionManager;
+    use octipus_tools::mcp_client::dispatch::{Authorization as _, TurnAuthorization};
+    let (_pg, url, pool) = common::start_pg().await;
+    let rust_url = seeded_database(&url, pool).await;
+    let db = PgPool::connect(&rust_url).await.unwrap();
+    let pm = PermissionManager::new(db.clone());
+    let answer = pm.clone();
+    pm.on_request(std::sync::Arc::new(move |r| {
+        assert_eq!(
+            (r.tool_id.as_str(), r.action.as_str()),
+            ("mcp", "srv.write")
+        );
+        let (pm, id, user) = (answer.clone(), r.request_id.clone(), r.user_id.clone());
+        tokio::spawn(async move { pm.approve(&id, &user, None).await.unwrap() });
+    }));
+    let rules = octipus_tools::permissions::Rules::from_setting(Some(&json!({"ask": ["mcp(*)"]})));
+    for (root, allowed) in [(true, true), (false, false)] {
+        // A chat turn leaves `attended` open: its root can be asked.
+        let (mut c, ctx) = caller(&json!({"userId": U1}));
+        (c.root, c.attended, c.permissions) = (root, None, Some(pm.clone()));
+        let turn = TurnAuthorization {
+            db: &db,
+            rules: &rules,
+            caller: &c,
+        };
+        let done = turn
+            .authorize(&ctx, "srv.write", &serde_json::Map::new())
+            .await;
+        assert_eq!(done.is_ok(), allowed, "root {root}: {done:?}");
+    }
+    let asked: i64 = sqlx::query_scalar("SELECT count(*) FROM permission_requests")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(asked, 1);
 }
 
 /// Observational benchmark: deterministic assertions, no timing threshold.

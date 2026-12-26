@@ -1387,7 +1387,10 @@ CREATE TABLE public.companion_goals (
     attachments jsonb DEFAULT '[]'::jsonb NOT NULL,
     owner_inputs jsonb DEFAULT '[]'::jsonb NOT NULL,
     reviewed_at timestamp with time zone,
+    kind text DEFAULT 'goal'::text NOT NULL,
+    CONSTRAINT companion_goals_acceptance_chk CHECK (((kind = 'thread'::text) OR ((outcome <> ''::text) AND ((acceptance_criteria -> 0) IS NOT NULL)))),
     CONSTRAINT companion_goals_budget_chk CHECK (((token_budget IS NULL) OR ((token_budget >= 1) AND (token_budget <= 1000000000)))),
+    CONSTRAINT companion_goals_kind_chk CHECK ((kind = ANY (ARRAY['goal'::text, 'thread'::text]))),
     CONSTRAINT companion_goals_priority_chk CHECK (((priority >= 0) AND (priority <= 3))),
     CONSTRAINT companion_goals_protection_chk CHECK (((protection_level >= 1) AND (protection_level <= 4))),
     CONSTRAINT companion_goals_state_chk CHECK ((state = ANY (ARRAY['queued'::text, 'active'::text, 'waiting'::text, 'needs_decision'::text, 'paused'::text, 'completed'::text, 'cancelled'::text])))

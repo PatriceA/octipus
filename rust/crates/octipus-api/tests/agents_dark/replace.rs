@@ -265,6 +265,23 @@ async fn a_message_that_cannot_be_replaced_is_refused_and_changes_nothing() {
         id("content = 'woken'").await,
         id("content = 'private'").await,
     );
+    // A turn's agent is saved after its reply, and that writes `activeAgentId`
+    // and `currentTopic` into the context compared below.
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM agents WHERE session_id = $1::uuid AND status <> 'running'",
+        )
+        .bind(CHAT)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+            < 2
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("both turns are saved");
     let before = (chat.shown().await, context(&pool).await, fake.calls().len());
     for (target, text, why) in [
         (old.as_str(), "x", "before this conversation was cleared"),

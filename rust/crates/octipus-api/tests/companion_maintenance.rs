@@ -99,7 +99,7 @@ async fn acceptance_is_bound_to_the_source_and_inspect_stays_in_the_roots() {
                VALUES ('{ALICE}', '{WS}', true, 'repair', 4);
              INSERT INTO companion_goals (id, user_id, workspace_id, request_key, title, request, outcome,
                acceptance_criteria, state)
-               VALUES ('{GOAL}', '{ALICE}', '{WS}', gen_random_uuid(), 't', 'r', 'o', '[]', 'active');
+               VALUES ('{GOAL}', '{ALICE}', '{WS}', gen_random_uuid(), 't', 'r', 'o', '[\"c\"]', 'active');
              INSERT INTO companion_session_links (goal_id, session_id, purpose, ownership)
                VALUES ('{GOAL}', '{MAINT}', 'work', 'owner');
              INSERT INTO companion_actions (goal_id, request_key, session_id, kind, message, status, lease_token, lease_until)
@@ -308,7 +308,7 @@ async fn dispatch_claims_a_checkout_until_it_is_released() {
             "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, kind, title, context) VALUES
                ('{s}', '{ALICE}', '{WS}', 'webchat', 'p{i}', 'chat', 'Project', '{{\"devMode\": true, \"projectPath\": \"{p}\"}}');
              INSERT INTO companion_goals (id, user_id, workspace_id, request_key, title, request, outcome,
-               acceptance_criteria, state, priority) VALUES ('{g}', '{ALICE}', '{WS}', gen_random_uuid(), 't', 'r', 'o', '[]', 'active', {pri});
+               acceptance_criteria, state, priority) VALUES ('{g}', '{ALICE}', '{WS}', gen_random_uuid(), 't', 'r', 'o', '[\"c\"]', 'active', {pri});
              INSERT INTO companion_session_links (goal_id, session_id, purpose, ownership) VALUES ('{g}', '{s}', 'work', 'owner');
              INSERT INTO companion_actions (goal_id, request_key, session_id, kind, message) VALUES ('{g}', gen_random_uuid(), '{s}', {BOTH});",
             s = sessions[i], g = goals[i], p = paths[i].display(), pri = 3 - i
@@ -343,7 +343,7 @@ async fn dispatch_claims_a_checkout_until_it_is_released() {
     assert_ne!(status(0).await.0, "queued");
     let (waiting, why) = status(1).await;
     assert_eq!(waiting, "queued");
-    assert!(why.unwrap().contains("owns this checkout"));
+    assert!(why.unwrap().contains("working in the same folder"));
     assert_ne!(status(2).await.0, "queued");
     let claims: Vec<String> =
         sqlx::query_scalar("SELECT resource FROM companion_claims ORDER BY 1")
@@ -390,7 +390,7 @@ async fn dispatch_claims_a_checkout_until_it_is_released() {
             "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, kind, title, context) VALUES
                ('{s}', '{ALICE}', '{WS}', 'webchat', 'p4', 'chat', 'Project', '{{\"devMode\": true, \"projectPath\": \"{gone}\"}}');
              INSERT INTO companion_goals (id, user_id, workspace_id, request_key, title, request, outcome,
-               acceptance_criteria, state, priority) VALUES ('{g}', '{ALICE}', '{WS}', gen_random_uuid(), 't', 'r', 'o', '[]', 'active', 1);
+               acceptance_criteria, state, priority) VALUES ('{g}', '{ALICE}', '{WS}', gen_random_uuid(), 't', 'r', 'o', '[\"c\"]', 'active', 1);
              INSERT INTO companion_session_links (goal_id, session_id, purpose, ownership) VALUES ('{g}', '{s}', 'work', 'owner');
              INSERT INTO companion_actions (goal_id, request_key, session_id, kind, message) VALUES ('{g}', gen_random_uuid(), '{s}', {BOTH});"
         ),
@@ -463,7 +463,7 @@ async fn a_project_path_outside_the_owners_folders_claims_nothing() {
             "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, kind, title, context) VALUES
                ('{s}', '{user}', '{ws}', 'webchat', 'p{n}', 'chat', 'Project', '{{\"devMode\": true, \"projectPath\": \"{path}\"}}');
              INSERT INTO companion_goals (id, user_id, workspace_id, request_key, title, request, outcome,
-               acceptance_criteria, state, priority) VALUES ('{g}', '{user}', '{ws}', gen_random_uuid(), 't', 'r', 'o', '[]', 'active', 1);
+               acceptance_criteria, state, priority) VALUES ('{g}', '{user}', '{ws}', gen_random_uuid(), 't', 'r', 'o', '[\"c\"]', 'active', 1);
              INSERT INTO companion_session_links (goal_id, session_id, purpose, ownership) VALUES ('{g}', '{s}', 'work', 'owner');"
         )
         .unwrap();
@@ -552,7 +552,7 @@ async fn claims_need_one_connection_and_cover_remote_checkouts() {
             "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, kind, title, context)
                VALUES ('{s}', '{ALICE}', '{WS}', 'webchat', 'p{n}', 'chat', 'Project', '{context}');
              INSERT INTO companion_goals (id, user_id, workspace_id, request_key, title, request, outcome,
-               acceptance_criteria, state, priority) VALUES ('{g}', '{ALICE}', '{WS}', gen_random_uuid(), 't', 'r', 'o', '[]', 'active', 3 - {n});
+               acceptance_criteria, state, priority) VALUES ('{g}', '{ALICE}', '{WS}', gen_random_uuid(), 't', 'r', 'o', '[\"c\"]', 'active', 3 - {n});
              INSERT INTO companion_session_links (goal_id, session_id, purpose, ownership) VALUES ('{g}', '{s}', 'work', 'owner');
              INSERT INTO companion_actions (goal_id, request_key, session_id, kind, message) VALUES ('{g}', gen_random_uuid(), '{s}', {BOTH});"
         )

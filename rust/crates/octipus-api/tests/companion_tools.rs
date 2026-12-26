@@ -331,7 +331,7 @@ async fn supervisor_turns_pass_the_mutation_checks_and_stamp_their_authority() {
         &pool,
         &format!(
             "INSERT INTO companion_goals (id, user_id, workspace_id, request_key, title, request, outcome, acceptance_criteria, state, owner_inputs)
-               VALUES ('{gid}', '{ALICE}', '{WS}', gen_random_uuid(), 't', 'r', 'o', '[]', 'active',
+               VALUES ('{gid}', '{ALICE}', '{WS}', gen_random_uuid(), 't', 'r', 'o', '[\"c\"]', 'active',
                  '[{{\"text\": \"Keep the release notes moving\", \"origin\": \"message\", \"at\": \"2026-01-01T00:00:00.000Z\"}}]');
              INSERT INTO companion_session_links (goal_id, session_id, purpose, ownership) VALUES ('{gid}', '{OTHER}', 'work', 'owner');"
         ),
@@ -588,6 +588,209 @@ async fn a_briefing_turn_only_reads_and_may_read_the_report() {
     let text = format!("{read:?}");
     assert!(!text.contains("read-only turn"), "{text}");
     octipus_tools::read_only_turn::end(CHAT);
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_message_with_two_tasks_starts_two_threads() {
+    const BOTH: &str = "Please fix the login bug and look into the slow search";
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    seed(&pool, root.path()).await;
+    let state = Arc::new(AppState::new(None, None).unwrap().with_native(Native::new(
+        pool.clone(),
+        HashMap::from([(
+            "MASTER_KEY".to_owned(),
+            "test-only-master-key-0123456789abcdef".to_owned(),
+        )]),
+    )));
+    let k = |n: u8| format!("dddddddd-dddd-4ddd-8ddd-{n:012}");
+    let task = |n: u8, title: &str, quote: &str| {
+        json!({ "requestKey": k(n), "title": title, "request": format!("{title}, nothing else"),
+                "basis": { "source": "owner_message", "quote": quote } })
+    };
+    let login = || task(1, "Fix the login bug", "fix the login bug");
+    let asked = async |n: u8| {
+        let session = controller(&pool, n).await;
+        sql(&pool, &format!("UPDATE sessions SET protection_level = 2 WHERE id = '{session}';
+            INSERT INTO messages (session_id, role, content) VALUES ('{session}', 'user', '{BOTH}')")).await;
+        session
+    };
+    let threads = async || -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM companion_goals")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+
+    // Supervision off, then on but only observing.
+    let settings = [
+        None,
+        Some((false, "coordinate")),
+        Some((true, "observe")),
+        Some((true, "coordinate")),
+    ];
+    for (n, setting) in (1u8..).zip(settings) {
+        if let Some((enabled, autonomy)) = setting {
+            sql(&pool, &format!("INSERT INTO companion_settings (user_id, workspace_id, enabled, autonomy, revision) VALUES ('{ALICE}', '{WS}', {enabled}, '{autonomy}', 4)
+                ON CONFLICT (user_id, workspace_id) DO UPDATE SET enabled = {enabled}, autonomy = '{autonomy}'")).await;
+        }
+        let trigger = if n == 4 { "schedule" } else { "user" };
+        let refused = run(
+            &state,
+            &asked(n).await,
+            trigger,
+            "companion__start_thread",
+            login(),
+        )
+        .await
+        .expect_err("refused");
+        let why = if n == 4 {
+            "requires an owner request"
+        } else {
+            "observation mode"
+        };
+        assert!(refused.contains(why), "{n}: {refused}");
+    }
+    // Words the owner did not say now, or only saved with a goal.
+    let invented = task(1, "Deploy", "deploy the search tonight");
+    let refused = run(
+        &state,
+        &asked(5).await,
+        "user",
+        "companion__start_thread",
+        invented,
+    )
+    .await;
+    assert!(
+        refused
+            .expect_err("invented")
+            .contains("not in the owner's current message")
+    );
+    let mut saved = login();
+    saved["basis"]["source"] = json!("goal");
+    let refused = run(
+        &state,
+        &asked(6).await,
+        "user",
+        "companion__start_thread",
+        saved,
+    )
+    .await;
+    assert!(
+        refused
+            .expect_err("saved words")
+            .contains("current message")
+    );
+    assert_eq!(threads().await, 0);
+
+    let sup = asked(7).await;
+    let first = run(&state, &sup, "user", "companion__start_thread", login())
+        .await
+        .unwrap();
+    let second = task(2, "Look into slow search", "look into the slow search");
+    let second = run(&state, &sup, "user", "companion__start_thread", second)
+        .await
+        .unwrap();
+    let retry = run(&state, &sup, "user", "companion__start_thread", login())
+        .await
+        .unwrap();
+    assert_ne!(first["id"], second["id"]);
+    assert_ne!(first["sessionId"], second["sessionId"]);
+    assert_eq!(first, retry);
+    assert!(first["deliveryNote"].is_string(), "{first}");
+    assert_eq!(threads().await, 2);
+    let id = first["id"].as_str().unwrap();
+    let (quote, revision, level, source, said): (String, i64, i32, String, String) = sqlx::query_as(
+        "SELECT a.basis->>'quote', a.authority_revision::int8, g.protection_level, g.source_session_id::text, g.owner_inputs->0->>'text'
+           FROM companion_actions a JOIN companion_goals g ON g.id = a.goal_id WHERE g.id = $1::uuid",
+    )
+    .bind(id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (
+            quote.as_str(),
+            revision,
+            level,
+            source.as_str(),
+            said.as_str()
+        ),
+        ("fix the login bug", 4, 2, sup.as_str(), BOTH)
+    );
+
+    // What the model reads of it, and that it cannot end it.
+    let list = run(&state, &sup, "user", "companion__list", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(list[0]["kind"], "thread");
+    let read = run(&state, &sup, "user", "companion__read", json!({ "id": id }))
+        .await
+        .unwrap();
+    assert_eq!(read["goal"]["kind"], "thread");
+    assert!(read["goal"].get("outcome").is_none() && read["goal"].get("criteriaCount").is_none());
+    assert!(
+        read["kindNote"]
+            .as_str()
+            .unwrap()
+            .contains("only the owner")
+    );
+    let part = run(
+        &state,
+        &sup,
+        "user",
+        "companion__read_part",
+        json!({ "id": id, "field": "outcome" }),
+    )
+    .await
+    .unwrap();
+    assert!(part["error"].is_string(), "{part}");
+    let complete = json!({ "id": id, "input": { "expectedRevision": first["revision"], "state": "completed" } });
+    let ended = run(&state, &sup, "user", "companion__update", complete)
+        .await
+        .unwrap();
+    assert!(
+        ended["error"]
+            .as_str()
+            .unwrap()
+            .contains("only its owner marks it done"),
+        "{ended}"
+    );
+
+    // A follow-up of a background check-in quotes the saved words.
+    let follow = json!({ "id": id, "input": { "requestKey": k(3), "sessionId": first["sessionId"], "message": "Test it too" },
+        "basis": { "source": "goal", "quote": "fix the login bug" } });
+    let sent = run(
+        &state,
+        &controller(&pool, 8).await,
+        "schedule",
+        "companion__message_session",
+        follow,
+    )
+    .await
+    .unwrap();
+    assert_eq!(sent["status"], "queued", "{sent}");
+
+    // Cancelling needs the owner's words from this message, as for a goal.
+    let cancel = |basis: Value| json!({ "id": id, "input": { "expectedRevision": first["revision"], "state": "cancelled" }, "basis": basis });
+    let sup = asked(9).await;
+    let unasked = cancel(json!({ "source": "owner_message", "quote": "cancel the login thread" }));
+    let refused = run(&state, &sup, "user", "companion__update", unasked).await;
+    assert!(
+        refused
+            .expect_err("unasked")
+            .contains("not in the owner's current message")
+    );
+    let sup = controller(&pool, 10).await;
+    sql(&pool, &format!("INSERT INTO messages (session_id, role, content) VALUES ('{sup}', 'user', 'Cancel the login thread')")).await;
+    let asked = cancel(json!({ "source": "owner_message", "quote": "cancel the login thread" }));
+    let ended = run(&state, &sup, "user", "companion__update", asked)
+        .await
+        .unwrap();
+    assert_eq!(ended["state"], "cancelled", "{ended}");
+
     pool.close().await;
     drop(pg);
 }

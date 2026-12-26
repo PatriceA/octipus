@@ -436,6 +436,37 @@ async fn spawn_agent_hooks_run_root_and_direct_turns() {
         );
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+    // Its session holds what it was asked and answered, so a reply there
+    // continues from the run; the session is named after the routine.
+    let stored = async || -> Vec<(String, String, String)> {
+        sqlx::query_as(
+            "SELECT m.role::text, m.content, s.title FROM messages m
+               JOIN sessions s ON s.id = m.session_id JOIN hooks h ON h.session_id = s.id
+              WHERE h.id = $1::uuid ORDER BY m.created_at",
+        )
+        .bind(&direct)
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    let mut rows = stored().await;
+    while rows.len() < 2 {
+        assert!(tokio::time::Instant::now() < deadline, "{rows:?}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        rows = stored().await;
+    }
+    let title = "Routine: direct".to_owned();
+    assert_eq!(
+        rows,
+        [
+            (
+                "user".into(),
+                "You are the direct worker".into(),
+                title.clone()
+            ),
+            ("assistant".into(), "done".into(), title),
+        ]
+    );
     {
         let bodies = chats.lock().unwrap();
         let text: Vec<String> = bodies.iter().map(Value::to_string).collect();
@@ -772,6 +803,16 @@ async fn queued_runs_each_work_in_their_own_folder() {
     let dir = tempfile::tempdir().unwrap();
     let base = std::fs::canonicalize(dir.path()).unwrap();
     let (session, [one, two]) = two_folders(&pool, &base).await;
+    // An agent's end reaches its row well after its turn is over.
+    exec(
+        &pool,
+        "CREATE FUNCTION late_end() RETURNS trigger LANGUAGE plpgsql AS
+           $$ BEGIN PERFORM pg_sleep(1); RETURN NEW; END $$;
+         CREATE TRIGGER late_end BEFORE UPDATE ON agents FOR EACH ROW
+           WHEN (OLD.status = 'running' AND NEW.status <> 'running')
+           EXECUTE FUNCTION late_end();",
+    )
+    .await;
     let _state = bound_state(&pool);
     let env = Arc::new(Env::new());
 

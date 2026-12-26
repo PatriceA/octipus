@@ -90,6 +90,13 @@ export type GatewayEventType =
   | 'agent.spawned'
   | 'agent.completed'
   | 'agent.stopped'
+  // A root's steering receipt (steering v2, S7): `stage` `submitted` (a
+  // CLI took `count` steers as batch `id`) or `read` (the model has batch
+  // `id`, or the next `count` steers). Envelope `sessionId`.
+  | 'chat.steering'
+  // The caller's kept messages of a session changed (S6): `items` in queue
+  // order, as `chat.queue.list` answers. Envelope `sessionId`.
+  | 'chat.queue.updated'
   // A `session.stop` was handled: how many of the caller's running agents of
   // the session it stopped and how many of their queued messages it dropped
   // (both 0: nothing of theirs had started yet). Envelope `sessionId`.
@@ -147,8 +154,9 @@ export type GatewayEventType =
   // A chat.send turn that failed: every tab of the user showing the session
   // stops its spinner and shows the error.
   | 'chat.error'
-  // The user row of a `chat.send` with a `turnId` is stored: payload
-  // `{ messageId, turnId }`, so the client knows its message by its row.
+  // The user row of a turn with a `turnId` is stored (`chat.send`,
+  // `POST /api/chat`): payload `{ messageId, turnId }`, so the client knows its
+  // message by its row.
   | 'chat.sent'
   // A message took the place of an earlier one (`chat.send` with `replaces`):
   // payload `{ messageId, turnId? }`. That message and everything after it left
@@ -413,9 +421,10 @@ export const ChatSendSchema = z.object({
   /** What to do when a turn is running (`SEND_MODES`); `auto` when omitted. */
   mode: SendModeSchema.optional(),
   /**
-   * The client's own id for this turn, echoed on what ends it — its
-   * `chat.response` and `chat.error` payloads, its `chat.delivery`, and the
-   * `error` frames this send gets (with `sessionId`) — so a client can tell
+   * The client's own id for this turn, echoed on `chat.sent` once its
+   * message is stored and on what ends it — its `chat.response` and
+   * `chat.error` payloads, its `chat.delivery`, and the `error` frames this
+   * send gets (with `sessionId`) — so a client can tell
    * the answer it waits for from the late answer of a turn it already gave
    * up on (stopped, disconnected).
    */
@@ -513,6 +522,8 @@ export const ChatInterjectSchema = z.object({
   type: z.literal('chat.interject'),
   sessionId: z.string().uuid(),
   content: z.string().min(1).max(20_000),
+  /** `/btw`: nothing is stored, and only this connection gets `chat.aside`. */
+  aside: z.boolean().optional(),
 });
 
 /**
@@ -585,12 +596,16 @@ export const ChatQueueReorderSchema = z.object({
 /**
  * `chat.queue.promote` — steer a queued message into the running turn now.
  * Refused (it stays queued) with no running turn, for a command, or for a
- * message with files.
+ * message with files. `restart: true` is Stop & send: the message moves to
+ * the front and the running turn stops, so it runs next (any message, files
+ * and commands included); refused only when the running turn is another
+ * member's.
  */
 export const ChatQueuePromoteSchema = z.object({
   type: z.literal('chat.queue.promote'),
   sessionId: z.string().uuid(),
   id: z.string().uuid(),
+  restart: z.boolean().optional(),
   requestId: QueueRequestIdSchema.optional(),
 });
 
@@ -930,6 +945,14 @@ export interface RoomCatchupMessage {
  * payload has `cancelled: true`.
  */
 export type SendOutcome = 'steered' | 'queued' | 'restarted' | 'refused';
+/** The answer to a `chat.interject` with `aside`; a refusal is its answer. */
+export interface ChatAsideMessage {
+  type: 'chat.aside';
+  sessionId: string;
+  question: string;
+  answer: string;
+}
+
 export interface ChatDeliveryMessage {
   type: 'chat.delivery';
   sessionId: string;
@@ -944,6 +967,8 @@ export interface ChatDeliveryMessage {
   reason?: string;
   /** The send's `turnId`, when it carried one. */
   turnId?: string;
+  /** The message is a command (`/status`): answered at once, next to a turn that runs. */
+  control?: boolean;
   /** Set for `queued` when the server keeps it: its id for `chat.queue.*`. */
   followupId?: string;
 }
@@ -1137,6 +1162,7 @@ export type GatewayMessage =
   | RoomCatchupMessage
   | RoomPostedMessage
   | ChatDeliveryMessage
+  | ChatAsideMessage
   | ChatQueueResultMessage
   | DocSyncMessage
   | DocUpdateMessage

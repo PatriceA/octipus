@@ -95,7 +95,7 @@ lockouts and the audit log use the same rule ([client_ip.rs](../../rust/crates/o
 | Message Type | Description |
 |---|---|
 | `auth` | Authentication handshake (must be first message) |
-| `chat.send` | Send a chat message to the root agent; optional `mode` (see [Send modes](#send-modes)) and `turnId`, a client id echoed on the turn's `chat.response` / `chat.error` payloads, its `chat.delivery` and the `error` frames answering the send (with `sessionId`) |
+| `chat.send` | Send a chat message to the root agent; optional `mode` (see [Send modes](#send-modes)) and `turnId`, a client id echoed on the turn's `chat.response` / `chat.error` payloads, its `chat.delivery` and the `error` frames answering the send (with `sessionId`). A turn sent over `POST /api/chat` ends with the same events |
 | `chat.interject` | Side-channel question sent while root agent is running (non-blocking) |
 | `chat.steer` | Inject a message into the running root agent turn to change course mid-flight; a text-only `chat.send` with the same `mode` |
 | `chat.queue.list` / `.edit` / `.cancel` / `.reorder` / `.promote` | List, edit, cancel, reorder or steer now your own queued messages of a session ([Queued messages](#queued-messages)) |
@@ -194,7 +194,13 @@ connections.
 | `chat.queue.edit` | `{ id, action, content? }`: `hold` keeps it from starting while you edit, for up to two minutes; your turn waits for it. `save` replaces the text and ends the hold. `release` ends the hold and keeps the text |
 | `chat.queue.cancel` | `{ id }`: cancel a waiting or interrupted message; its client gets `chat.error` with `cancelled: true` |
 | `chat.queue.reorder` | `{ ids }`: these waiting messages first, the others after them in their order |
-| `chat.queue.promote` | `{ id }`: steer it into the running turn now (published as an `injected` `chat.message`). Refused, and it stays queued, when nothing running takes the steer, for a command and for a message with files |
+| `chat.queue.promote` | `{ id }`: steer it into the running turn now (published as an `injected` `chat.message`). Refused, and it stays queued, when nothing running takes the steer, for a command and for a message with files. `{ id, restart: true }` is Stop & send: it moves to the front and your running turn stops, so it runs next (any message); refused only when the running turn is another member's |
+
+A root agent's steering receipts are published as `chat.steering` events
+`{ agentId, stage, id?, count? }`. `stage: submitted` means a CLI took `count`
+steers as batch `id`. `stage: read` means the model has batch `id`, or (from
+the built-in loop) the next `count` steers. The web composer shows them as
+badges ([steering v2 S7](../plans/steering-v2-2026-11.md#s7-composer-ux-fixes-g7)).
 
 ### Gateway → Client
 

@@ -16,8 +16,9 @@
 //! calls; every other advertised tool answers "not available on this
 //! backend yet" (c9da4a2d deviation; owner items in docs/handoffs/48067d3b.md).
 //!
-//! The host shares the gateway's hub and agent manager when the gateway is
-//! dark in the same process, so a socket sees these agents' events.
+//! The host shares the gateway's hub, agent manager, turn queues and permission
+//! manager when the gateway is dark in the same process, so a socket sees these
+//! agents' events and questions, and a stop reaches the messages that wait.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -26,6 +27,7 @@ use std::time::Duration;
 
 use octipus_agent::agent_manager::{AgentHandle, AgentManager, AgentStatus, SpawnOptions};
 use octipus_agent::hub::{DEFAULT_MAX_SESSIONS, Hub};
+use octipus_agent::permissions::{PermissionManager, bridge_permissions};
 use octipus_agent::persistence::AgentPersistence;
 use octipus_agent::root_turn::{RootTurnRunner, bridge_agent_events};
 use octipus_agent::service::compose::{registered_root_tools, select_lane, worker_global_tools};
@@ -450,6 +452,7 @@ impl KeyedProvider {
             role: "general".into(),
             attended: None,
             email: false,
+            monitor: false,
             waits_for_reset: false,
         });
         self
@@ -469,12 +472,18 @@ impl KeyedProvider {
     }
 
     /// Whether anyone can answer the CLI run's approvals (after
-    /// [`Self::with_cli_turn`]): `Some(false)` for an e-mail or monitor turn;
-    /// `email` for the one that came in by e-mail.
-    pub(crate) fn with_cli_attended(mut self, attended: Option<bool>, email: bool) -> Self {
+    /// [`Self::with_cli_turn`]): `Some(false)` for an e-mail, monitor or
+    /// other unattended turn; `email` and `monitor` for those two.
+    pub(crate) fn with_cli_attended(
+        mut self,
+        attended: Option<bool>,
+        email: bool,
+        monitor: bool,
+    ) -> Self {
         if let Some(c) = self.cli.as_mut() {
             c.attended = attended;
             c.email = email;
+            c.monitor = monitor;
         }
         self
     }
@@ -918,6 +927,8 @@ struct CompanionTurn {
     /// `companionBoundModel` (or the briefing's model): no topic lane.
     bound_model: Option<String>,
     trigger: &'static str,
+    /// [`octipus_agent::service::TurnPlan::unattended`].
+    unattended: bool,
     internal: octipus_agent::service::InternalTurn,
 }
 
@@ -944,6 +955,7 @@ impl CompanionTurn {
                 .map(|b| b.model.clone())
                 .or(bound),
             trigger: plan.trigger,
+            unattended: plan.unattended,
             internal: plan.internal.clone(),
         }
     }
@@ -1024,6 +1036,7 @@ async fn root_setup(
     companion: CompanionTurn,
 ) -> Result<TurnSetup<KeyedProvider>, String> {
     let monitor_delivery = monitor_generation.is_some();
+    let monitor = companion.trigger == "monitor";
     // A conversation waits for a usage limit. A schedule has its own next run,
     // and an API caller its own retry.
     let waits_for_reset = !group
@@ -1265,7 +1278,8 @@ async fn root_setup(
             workspace_id: workspace.clone(),
             parent: crate::turn_tools::AgentRef::RootOf(session_id.clone()),
             original_request: message,
-            unattended: monitor_delivery,
+            monitor: monitor_delivery,
+            unattended: monitor_delivery || monitor || companion.unattended,
         };
         let executor = crate::turn_tools::executor_with_mode(
             &state,
@@ -1285,6 +1299,7 @@ async fn root_setup(
                     .map(|s| companion.internal.authority_revision.unwrap_or(s.revision)),
             },
             email,
+            companion.unattended,
         )
         .await
         .inspect_err(|err| tracing::warn!(%err, "native tool groups unavailable for this turn"))
@@ -1305,7 +1320,11 @@ async fn root_setup(
         .with_read_only_mark(ro_session.as_deref().map(ReadOnlyMark::begin))
         .with_cli_turn(executor.clone(), true)
         .with_cli_scope(None, lane, "general")
-        .with_cli_attended((email || monitor_delivery).then_some(false), email)
+        .with_cli_attended(
+            (email || monitor || companion.unattended).then_some(false),
+            email,
+            monitor,
+        )
         .with_cli_limit_wait(waits_for_reset);
     // Unattended Companion turns stay bounded (`companionControllerLimits`).
     let (mut max_iterations, mut budget) = (
@@ -1392,10 +1411,20 @@ pub(crate) async fn tools(
 type Worker = Arc<tokio::sync::Mutex<Agent<KeyedProvider>>>;
 
 /// The process's agent runtime.
+/// What the gateway and the agent runtime of one process have in common.
+pub(crate) struct Shared {
+    pub(crate) hub: Arc<Hub>,
+    pub(crate) manager: AgentManager,
+    pub(crate) turns: SessionTurns,
+    pub(crate) permissions: Arc<PermissionManager>,
+}
+
 pub(crate) struct AgentHost {
     /// Shared with the gateway's chat frames (`Dispatcher::set_chat`).
     pub(crate) service: Arc<AgentService<ComposingFactory<KeyedProvider>>>,
     pub(crate) store: Arc<dyn ChatStore>,
+    /// Where these agents' tools ask ([`AppState::permission_manager`]).
+    pub(crate) permissions: Arc<PermissionManager>,
     state: Weak<AppState>,
     db: PgPool,
     workers: Mutex<HashMap<String, Worker>>,
@@ -1834,20 +1863,28 @@ fn close_tabs_when_agents_end(manager: &AgentManager) {
 }
 
 impl AgentHost {
-    /// The runtime over `db`, on `shared` (the gateway's hub, agent manager and
-    /// turn queue, which its stop commands act on) when there is one.
+    /// The runtime over `db`, on what it shares with the dark gateway when
+    /// there is one.
     #[allow(clippy::too_many_lines)] // the service's wiring, one builder chain
-    pub(crate) fn new(
-        state: &Arc<AppState>,
-        db: PgPool,
-        shared: Option<(Arc<Hub>, AgentManager, SessionTurns)>,
-    ) -> Arc<Self> {
-        let (hub, manager, turns) = shared.unwrap_or_else(|| {
-            (
+    pub(crate) fn new(state: &Arc<AppState>, db: PgPool, shared: Option<Shared>) -> Arc<Self> {
+        let Shared {
+            hub,
+            manager,
+            turns,
+            permissions,
+        } = shared.unwrap_or_else(|| {
+            let (hub, manager) = (
                 Hub::new(DEFAULT_MAX_SESSIONS),
                 AgentManager::new(MAX_AGENTS),
-                SessionTurns::default(),
-            )
+            );
+            let permissions = PermissionManager::new(db.clone());
+            bridge_permissions(&permissions, &hub, Some(&manager));
+            Shared {
+                hub,
+                manager,
+                turns: SessionTurns::default(),
+                permissions,
+            }
         });
         bridge_agent_events(&manager, &hub);
         close_tabs_when_agents_end(&manager);
@@ -1986,6 +2023,7 @@ impl AgentHost {
                     .with_followups(Arc::new(octipus_agent::service::PgFollowups(db.clone()))),
             ),
             store,
+            permissions,
             state: Arc::downgrade(state),
             db,
             workers: Mutex::default(),

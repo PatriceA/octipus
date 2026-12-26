@@ -11,7 +11,7 @@ export function NeedsYouList({ items, onOpen }: { items: NeedsYouItem[]; onOpen?
   return (
     <ul>
       {items.map((item) => {
-        // A goal that waits by itself has a page, not a session to open beside this one.
+        // A goal or thread that waits by itself has a page, not a session to open beside this one.
         const Link = item.sessionId ? SessionLink : WorkspaceLink;
         return (
         <li key={item.id} className="border-b border-outline-variant/30 last:border-b-0">
