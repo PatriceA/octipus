@@ -612,8 +612,18 @@ your permission, or an approval the agent asks for, cannot be shown on a
 phone, so it is asked aloud ("I need your permission to use … Say yes to allow
 it, or no."): only a plain yes (yes, okay, go ahead, ja) allows it; anything
 else refuses it, and whatever you said beyond a plain no is then your next
-request. A question still open when you hang up is refused. The request also
-shows in the web and mobile apps as usual, and answering it there works too.
+request. What you say answers a question only when you had heard all of what is
+asked (the tool, or the approval's question) before you began to speak; you need
+not wait for "Say yes to allow it, or no." If you spoke earlier, the question is
+asked again, and only what you say to the new reading counts. After the third
+answer that comes too early the request is refused, and you are told so.
+Several questions are asked one after the other. One still open when
+you hang up is refused, and so is one that comes later. A request that yes or no
+cannot answer (a secret, a form of a vendor CLI, a choice between options) is
+refused and you are told so. An approval is read out with its summary; one that
+cannot be read out in full (code, a link, a web address, a symbol such as `*`) or
+that is longer than 600 characters is refused as well. The same goes for a yes
+that could not be saved. The request also shows in the web and mobile apps as usual, and answering it there works too.
 If you talk over a reply, the turn still finishes; its answer is in the chat.
 
 Code: `rust/crates/octipus-api/src/routes/voice/assistant.rs` (who gets it, the conversation with

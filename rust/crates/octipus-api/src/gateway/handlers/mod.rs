@@ -31,12 +31,11 @@ use base64::Engine;
 
 use octipus_agent::agent_manager::{AgentManager, AgentStatus};
 use octipus_agent::hub::NewEvent;
-use octipus_agent::permissions::{PermissionManager, REQUESTED_CHANNEL, bridge_permissions};
+use octipus_agent::permissions::{PermissionManager, bridge_permissions};
 use octipus_agent::service::{
     AgentService, ChatConnection, ChatSend, RootAgentFactory, SessionTurns,
 };
 use octipus_agent::session_workspace::name_workspaces;
-use octipus_db::pubsub::Subscriber;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
@@ -403,14 +402,14 @@ impl Dispatcher {
         out.map_err(|e| e.to_string())
     }
 
-    /// The turn queue the stop commands act on.
-    pub(crate) fn turns(&self) -> &SessionTurns {
-        &self.turns
-    }
-
     /// The agents of this process (`getAgentManager()`).
     pub(crate) fn agents(&self) -> &AgentManager {
         &self.agents
+    }
+
+    /// The turn queues of this process, which `/stop` empties.
+    pub(crate) fn turns(&self) -> &SessionTurns {
+        &self.turns
     }
 
     /// The process's permission manager (`getPermissionManager()`).
@@ -1004,13 +1003,11 @@ fn pending_request(r: &octipus_agent::permissions::PendingRequest) -> Value {
 /// `wireMessageHandler`: install the dispatcher, the pending snapshot and
 /// the close hook on `gw`.
 pub(crate) fn install(state: &Arc<AppState>, gw: &Arc<Gateway>, db: PgPool) -> Arc<Dispatcher> {
-    // The agent host takes its manager and turn queue from here.
+    // The agent host takes its manager, permission manager and turn queue from here.
     let agents = AgentManager::new(MAX_AGENTS);
-    let listen_db = db.clone();
     let permissions = PermissionManager::new(db);
     bridge_permissions(&permissions, gw.hub(), Some(&agents));
     crate::routes::channels::permission_prompts::listen(state, &permissions);
-    announce_tool_requests(Arc::downgrade(&permissions), listen_db);
     let dispatcher = Dispatcher::new(state, agents, permissions, SessionTurns::default());
     let _ = dispatcher.gateway.set(Arc::downgrade(gw));
     if dispatcher.docs_enabled {
@@ -1026,41 +1023,6 @@ pub(crate) fn install(state: &Arc<AppState>, gw: &Arc<Gateway>, db: PgPool) -> A
         }
     }));
     dispatcher
-}
-
-/// Announce the approval requests tool calls write themselves
-/// ([`octipus_tools::approval::request`]), while `permissions` lives.
-fn announce_tool_requests(permissions: Weak<PermissionManager>, db: PgPool) {
-    let Ok(rt) = tokio::runtime::Handle::try_current() else {
-        return;
-    };
-    rt.spawn(async move {
-        while let Err(err) = announce_until_dropped(&permissions, &db).await {
-            tracing::warn!(%err, "Approval requests: listener failed; retrying");
-            tokio::time::sleep(Duration::from_secs(5)).await;
-        }
-    });
-}
-
-async fn announce_until_dropped(
-    permissions: &Weak<PermissionManager>,
-    db: &PgPool,
-) -> Result<(), sqlx::Error> {
-    let mut sub = Subscriber::connect(db).await?;
-    sub.subscribe(REQUESTED_CHANNEL).await?;
-    loop {
-        // `None`: reconnected; the pending list has what was missed.
-        let Some((_, id)) = sub.try_recv().await? else {
-            continue;
-        };
-        let Some(permissions) = permissions.upgrade() else {
-            return Ok(());
-        };
-        let id = id.as_str().unwrap_or_default();
-        if let Err(err) = permissions.announce(id).await {
-            tracing::warn!(%err, request_id = id, "Approval request not announced");
-        }
-    }
 }
 
 /// Service the live documents' deadlines for as long as the dispatcher

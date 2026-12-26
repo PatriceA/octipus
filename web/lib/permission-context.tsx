@@ -121,8 +121,6 @@ export function PermissionProvider({ children }: { children: ReactNode }) {
         setPermissions((prev) => prev.filter((p) => p.requestId !== requestId));
         break;
       case 'agent.approval_required': {
-        // A CLI agent's tool ask: a permission request, which `permission.request` carries.
-        if (typeof payload.toolId === 'string') break;
         const approval: ApprovalRequest = {
           requestId,
           sessionId: event.sessionId ?? (typeof payload.sessionId === 'string' ? payload.sessionId : undefined),

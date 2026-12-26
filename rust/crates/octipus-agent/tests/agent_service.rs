@@ -555,6 +555,12 @@ fn normalize(frames: &[Value], subst: &[(&str, &str)]) -> Vec<String> {
         if f["type"] != "event" {
             continue;
         }
+        // Rust names the stored answer; Node's event did not.
+        if f["event"]["type"] == "chat.response"
+            && let Some(r) = f.pointer_mut("/event/payload/response")
+        {
+            r.as_object_mut().unwrap().remove("messageId");
+        }
         let e = &mut f["event"];
         e["timestamp"] = json!("<time>");
         let p = &mut e["payload"];
@@ -949,7 +955,7 @@ async fn refusals_budgets_guards_and_fallbacks_answer_like_node() {
         .unwrap();
     assert_eq!(
         r.to_json(),
-        json!({"response": "Concurrent agent quota reached (1/1).", "sessionId": SESSION, "outcome": "failed",
+        json!({"response": "Concurrent agent quota reached (1/1).", "sessionId": SESSION, "messageId": "m2", "outcome": "failed",
                "classification": {"type": "casual", "confidence": 0}, "metadata": {"limit": {"code": "QUOTA_EXCEEDED"}}})
     );
     assert_eq!(
@@ -1738,6 +1744,32 @@ async fn an_internal_turn_whose_before_start_fails_never_starts() {
     assert!(r.agent_id.is_none());
     assert!(model.seen.lock().unwrap().is_empty());
     assert!(rig.store.rows().is_empty());
+}
+
+/// Companion's private turns end untold, whoever hands them to the publisher;
+/// the user's own turn is told.
+#[tokio::test]
+async fn a_private_turn_is_not_told_when_it_ends() {
+    for hidden in [true, false] {
+        let model = Scripted {
+            replies: Arc::new(Mutex::new(VecDeque::from(["answer".to_owned()]))),
+            ..Scripted::default()
+        };
+        let rig = Rig::new(ScriptedFactory(model), 4);
+        let ended = rig
+            .service
+            .handle_message(SESSION, USER, "check in", internal(hidden, None))
+            .await;
+        rig.service
+            .publish_turn_end(USER, SESSION, Some("t"), false, &ended)
+            .await;
+        let told: Vec<_> = rig
+            .published()
+            .into_iter()
+            .filter(|e| e["type"] == "chat.response" || e["type"] == "session.stats")
+            .collect();
+        assert_eq!(told.len(), if hidden { 0 } else { 2 }, "{told:?}");
+    }
 }
 
 /// A briefing is private: a view of the user's work must not show it, but a

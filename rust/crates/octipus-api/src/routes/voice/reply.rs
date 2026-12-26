@@ -310,6 +310,13 @@ async fn phone_completion(
 #[derive(Debug)]
 pub(crate) enum ReplyPiece {
     Delta(String),
+    /// Question `id` is put to the caller: what is asked, then how to answer
+    /// it. The last of its reply.
+    Question {
+        id: String,
+        what: String,
+        how: &'static str,
+    },
     /// The reply is complete; `end_call` as the marker said.
     Done {
         end_call: bool,

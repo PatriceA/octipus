@@ -376,12 +376,16 @@ async fn agent_history_paging_and_foreign_mutations_preserve_scope() {
     drop(pg);
 }
 
+const GATE: u32 = 1000;
+
 /// A fake OpenAI-compatible provider: every chat call is recorded and
 /// answered with `reply-<n>`, as JSON or as one SSE chunk. A call whose last
 /// message says `HANG` gets no answer before its caller gives up.
 pub(super) struct FakeProvider {
     v1: String,
     seen: Arc<std::sync::Mutex<Vec<Value>>>,
+    /// Every answer passes here; [`FakeProvider::hold`] closes it.
+    gate: Arc<tokio::sync::Semaphore>,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
@@ -390,16 +394,19 @@ impl FakeProvider {
         use axum::response::IntoResponse;
         let seen: Arc<std::sync::Mutex<Vec<Value>>> = Arc::default();
         let rec = Arc::clone(&seen);
+        let gate = Arc::new(tokio::sync::Semaphore::new(GATE as usize));
+        let pass = Arc::clone(&gate);
         let provider = Router::new().route(
             "/v1/chat/completions",
             axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
-                let rec = Arc::clone(&rec);
+                let (rec, pass) = (Arc::clone(&rec), Arc::clone(&pass));
                 async move {
                     let n = {
                         let mut seen = rec.lock().unwrap();
                         seen.push(body.clone());
                         seen.len()
                     };
+                    drop(pass.acquire().await.unwrap());
                     let last = body["messages"].as_array().and_then(|m| m.last());
                     if last.is_some_and(|m| m.to_string().contains("HANG")) {
                         tokio::time::sleep(std::time::Duration::from_mins(1)).await;
@@ -449,8 +456,28 @@ impl FakeProvider {
         Self {
             v1,
             seen,
+            gate,
             stop: Some(stop),
         }
+    }
+
+    /// Holds every answer until the permit is dropped.
+    async fn hold(&self) -> tokio::sync::OwnedSemaphorePermit {
+        Arc::clone(&self.gate)
+            .acquire_many_owned(GATE)
+            .await
+            .unwrap()
+    }
+
+    /// Waits until the model was asked `n` times in all.
+    async fn asked(&self, n: usize) {
+        tokio::time::timeout(std::time::Duration::from_mins(1), async {
+            while self.seen.lock().unwrap().len() < n {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the model was not asked");
     }
 
     pub(super) fn calls(&self) -> Vec<Value> {
@@ -2101,6 +2128,7 @@ async fn a_chat_answer_says_when_its_turn_did_not_succeed() {
             "response",
             "sessionId",
             "agentId",
+            "messageId",
             "metadata",
             "classification"
         ],
@@ -2151,6 +2179,7 @@ async fn a_lost_connection_neither_loses_the_answer_nor_repeats_the_turn() {
     let fake = FakeProvider {
         v1: format!("http://{}/v1", listener.local_addr().unwrap()),
         seen: Arc::default(),
+        gate: Arc::new(tokio::sync::Semaphore::new(1)),
         stop: None,
     };
     let provider = tokio::spawn(async move { axum::serve(listener, slow).await });
@@ -2195,6 +2224,575 @@ async fn a_server_error_frees_the_retry_key() {
     exec(&pool, "ALTER TABLE sessions_away RENAME TO sessions").await;
     let (status, reply) = keyed(&app, "alice", body).await;
     assert_eq!(status, StatusCode::OK, "{reply}");
+    pool.close().await;
+    drop(pg);
+}
+
+type Told = Arc<std::sync::Mutex<Vec<Value>>>;
+
+/// `chat_app`, and what its gateway tells of turns that ended, in order.
+fn told_app(pool: &PgPool) -> (Router, Told) {
+    let (_, app, told) = told_state(pool);
+    (app, told)
+}
+
+fn told_state(pool: &PgPool) -> (Arc<AppState>, Router, Told) {
+    let state = Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_dark_groups(
+                ["gateway", "agents", "chat", "sessions"]
+                    .map(str::to_owned)
+                    .to_vec(),
+            )
+            .with_native(Native::new(pool.clone(), Env::default())),
+    );
+    let app = router(Arc::clone(&state));
+    let told = Told::default();
+    for kind in ["chat.response", "chat.error", "session.stats"] {
+        let log = Arc::clone(&told);
+        state.gateway().unwrap().hub().bus().subscribe(
+            kind,
+            Arc::new(move |e| {
+                log.lock().unwrap().push(json!({
+                    "type": e.event.kind, "source": e.event.source, "user": e.event.user_id,
+                    "session": e.event.session_id, "payload": e.event.payload,
+                }));
+            }),
+        );
+    }
+    (state, app, told)
+}
+
+fn take(told: &Told) -> Vec<Value> {
+    std::mem::take(&mut *told.lock().unwrap())
+}
+
+/// What a turn sent over REST is told as: the events of a `chat.send` turn.
+fn assert_told(events: &[Value], reply: &Value, turn: Option<&str>) {
+    let kinds: Vec<_> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["chat.response", "session.stats"], "{events:?}");
+    for e in events {
+        assert_eq!(
+            (&e["source"], &e["user"], &e["session"]),
+            (&json!("rootAgent"), &json!(ALICE), &reply["sessionId"])
+        );
+    }
+    let payload = &events[0]["payload"];
+    assert_eq!(payload.get("turnId").and_then(Value::as_str), turn);
+    assert_eq!(payload["response"]["response"], reply["response"]);
+    assert_eq!(payload["response"]["sessionId"], reply["sessionId"]);
+}
+
+/// The client of a REST turn with an id learns, once, which stored row its
+/// message became, before the turn ends. Without an id, for a command and for
+/// a refused turn there is nothing to tell.
+#[tokio::test]
+async fn a_rest_message_is_told_by_its_stored_row() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "first-model", "cloud", true).await;
+    let (state, app, told) = told_state(&pool);
+    let log = Arc::clone(&told);
+    state.gateway().unwrap().hub().bus().subscribe(
+        "chat.sent",
+        Arc::new(move |e| {
+            log.lock().unwrap().push(json!({
+                "type": e.event.kind, "user": e.event.user_id,
+                "session": e.event.session_id, "payload": e.event.payload,
+            }));
+        }),
+    );
+
+    let asked = json!({"message": "hello there", "sessionId": CHAT, "turnId": "turn-1"});
+    let first = keyed(&app, "alice", asked.clone()).await;
+    assert_eq!(first.0, StatusCode::OK, "{first:?}");
+    let row: String = sqlx::query_scalar(
+        "SELECT id::text FROM messages WHERE role = 'user' AND content = 'hello there'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let events = take(&told);
+    let kinds: Vec<_> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["chat.sent", "chat.response", "session.stats"]);
+    assert_eq!(
+        events[0],
+        json!({"type": "chat.sent", "user": ALICE, "session": CHAT,
+               "payload": {"messageId": row, "turnId": "turn-1"}})
+    );
+    assert_eq!(keyed(&app, "alice", asked).await, first);
+    assert_eq!(take(&told), Vec::<Value>::new());
+
+    for body in [
+        json!({"message": "and now", "sessionId": CHAT}),
+        json!({"message": "/help", "sessionId": CHAT, "turnId": "turn-2"}),
+    ] {
+        turn(&app, body.clone()).await;
+        let events = take(&told);
+        assert!(
+            !events.is_empty() && events.iter().all(|e| e["type"] != "chat.sent"),
+            "{body}: {events:?}"
+        );
+    }
+    // An admin finds the chat; the turn is refused and nobody is told.
+    let body = json!({"message": "mine now", "sessionId": CHAT, "turnId": "turn-3"});
+    send(&app, "POST", "/api/chat", "admin", body).await;
+    assert_eq!(take(&told), Vec::<Value>::new());
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A tab open on the conversation learns the end of a turn sent over REST;
+/// a replay of its key tells nothing again.
+#[tokio::test]
+async fn a_rest_turn_is_told_on_the_gateway_once() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "first-model", "cloud", true).await;
+    let (app, told) = told_app(&pool);
+
+    let asked = json!({"message": "hello there", "sessionId": CHAT, "turnId": "turn-1"});
+    let first = keyed(&app, "alice", asked.clone()).await;
+    assert_eq!(first.0, StatusCode::OK, "{first:?}");
+    // The answer over REST is what it was: no marker, no id.
+    for key in ["turnId", "outcome", "spoken"] {
+        assert!(first.1.get(key).is_none(), "{first:?}");
+    }
+    let events = take(&told);
+    assert_told(&events, &first.1, Some("turn-1"));
+    assert_eq!(events[0]["payload"]["response"]["outcome"], "success");
+    assert_eq!(keyed(&app, "alice", asked).await, first);
+    assert_eq!(take(&told), Vec::<Value>::new());
+
+    // Without an id, spoken, a command, and a one-shot session's own chat.
+    for (body, spoken) in [
+        (json!({"message": "and now", "sessionId": CHAT}), false),
+        (
+            json!({"message": "say it", "sessionId": CHAT, "spoken": true}),
+            true,
+        ),
+        (json!({"message": "/help", "sessionId": CHAT}), false),
+        (json!({"message": "once", "oneShot": true}), false),
+    ] {
+        let reply = turn(&app, body.clone()).await;
+        assert!(reply.get("spoken").is_none(), "{reply}");
+        let events = take(&told);
+        assert_told(&events, &reply, None);
+        assert_eq!(
+            events[0]["payload"]["response"]["spoken"] == true,
+            spoken,
+            "{body}"
+        );
+    }
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A client that lost the connection sends the message again while its turn
+/// runs, under the same key and with a new turn id: it is the same request,
+/// answered with the same reply, and the end is told once.
+#[tokio::test]
+async fn a_retry_while_the_turn_runs_is_told_once() {
+    use sqlx::Connection as _;
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "first-model", "cloud", true).await;
+    let (app, told) = told_app(&pool);
+    let held = fake.hold().await;
+    let send = |id: &'static str| {
+        let app = app.clone();
+        tokio::spawn(async move {
+            let body = json!({"message": "hello there", "sessionId": CHAT, "turnId": id});
+            keyed(&app, "alice", body).await
+        })
+    };
+    let first = send("turn-1");
+    fake.asked(1).await;
+    // The retry has arrived once it waits for the key's row.
+    let mut row = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM kv_store WHERE key LIKE 'idempotency:%' FOR UPDATE")
+        .fetch_one(&mut *row)
+        .await
+        .unwrap();
+    let retry = send("turn-2");
+    let mut own = sqlx::PgConnection::connect_with(&pool.connect_options())
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_mins(1), async {
+        while !sqlx::query_scalar::<_, bool>(
+            "SELECT count(*) > 0 FROM pg_stat_activity
+              WHERE wait_event_type = 'Lock' AND query LIKE 'INSERT INTO kv_store%'",
+        )
+        .fetch_one(&mut own)
+        .await
+        .unwrap()
+        {}
+    })
+    .await
+    .expect("the retry did not arrive");
+    row.commit().await.unwrap();
+    drop(held);
+    let first = first.await.unwrap();
+    assert_eq!(first.0, StatusCode::OK, "{first:?}");
+    assert_eq!(retry.await.unwrap(), first);
+    // And after it, with one more id.
+    assert_eq!(send("turn-3").await.unwrap(), first);
+    let events = take(&told);
+    assert_told(&events, &first.1, Some("turn-1"));
+    assert_eq!(fake.calls().len(), 1);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// `/status` while a turn runs: answered at once and marked as a command's
+/// answer, so that no client takes it for the end of the turn. Every answer
+/// names its stored row, and a program's turn says that it is one.
+#[tokio::test]
+async fn a_command_during_a_turn_is_told_as_a_command() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "first-model", "cloud", true).await;
+    let (app, told) = told_app(&pool);
+    let held = fake.hold().await;
+    let running = {
+        let app = app.clone();
+        tokio::spawn(async move {
+            turn(
+                &app,
+                json!({"message": "hello there", "sessionId": CHAT, "turnId": "running"}),
+            )
+            .await
+        })
+    };
+    fake.asked(1).await;
+    for (command, id) in [("/status", "c1"), ("/help", "c2")] {
+        let reply = turn(
+            &app,
+            json!({"message": command, "sessionId": CHAT, "turnId": id}),
+        )
+        .await;
+        assert_eq!(reply["control"], true, "{reply}");
+        let events = take(&told);
+        assert_told(&events, &reply, Some(id));
+        assert_eq!(events[0]["payload"]["control"], true, "{events:?}");
+    }
+    drop(held);
+    let reply = running.await.unwrap();
+    assert!(reply.get("control").is_none(), "{reply}");
+    let events = take(&told);
+    assert_told(&events, &reply, Some("running"));
+    for mark in ["control", "oneShot"] {
+        assert!(events[0]["payload"].get(mark).is_none(), "{events:?}");
+    }
+    let row: String = sqlx::query_scalar(
+        "SELECT id::text FROM messages WHERE session_id = $1::uuid AND role = 'assistant' AND content = $2",
+    )
+    .bind(CHAT)
+    .bind(reply["response"].as_str())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(reply["messageId"], row, "{reply}");
+    assert_eq!(events[0]["payload"]["response"]["messageId"], row);
+
+    for program in [
+        json!({"message": "once", "oneShot": true}),
+        json!({"message": "from a client", "sessionId": CHAT, "channel": "mcp"}),
+    ] {
+        turn(&app, program).await;
+        assert_eq!(take(&told)[0]["payload"]["oneShot"], true);
+    }
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// `/stop` reaches the running turn also while the questions of `/intake`
+/// are open: it does not wait for the turn it stops.
+#[tokio::test]
+async fn a_stop_during_an_active_intake_stops_the_turn() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "first-model", "cloud", true).await;
+    let (app, told) = told_app(&pool);
+    turn(&app, json!({"message": "/intake", "sessionId": CHAT})).await;
+    let context = async |change: &'static str| {
+        sqlx::query(change).bind(CHAT).execute(&pool).await.unwrap();
+    };
+    // A turn that began before the intake did.
+    context("UPDATE sessions SET context = context - 'activeCommand' WHERE id = $1::uuid").await;
+    let _held = fake.hold().await;
+    let running = {
+        let app = app.clone();
+        tokio::spawn(async move {
+            turn(
+                &app,
+                json!({"message": "hello there", "sessionId": CHAT, "turnId": "running"}),
+            )
+            .await
+        })
+    };
+    fake.asked(1).await;
+    context("UPDATE sessions SET context = context || '{\"activeCommand\": \"intake\"}' WHERE id = $1::uuid").await;
+    take(&told);
+    let stop = tokio::time::timeout(
+        std::time::Duration::from_mins(1),
+        turn(
+            &app,
+            json!({"message": "/stop", "sessionId": CHAT, "turnId": "stop"}),
+        ),
+    )
+    .await
+    .expect("/stop waits for the turn it stops");
+    assert_eq!(stop["control"], true, "{stop}");
+    let stopped = tokio::time::timeout(std::time::Duration::from_mins(1), running)
+        .await
+        .expect("not stopped")
+        .unwrap();
+    assert_eq!(stopped["outcome"], "cancelled", "{stopped}");
+    let ends: Vec<_> = take(&told)
+        .into_iter()
+        .filter(|e| e["type"] == "chat.response")
+        .map(|e| {
+            (
+                e["payload"]["turnId"].clone(),
+                e["payload"]["control"] == true,
+            )
+        })
+        .collect();
+    assert_eq!(ends.len(), 2, "{ends:?}");
+    assert!(ends.contains(&(json!("running"), false)), "{ends:?}");
+    assert!(ends.contains(&(json!("stop"), true)), "{ends:?}");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// Delegated Companion work that waits behind a turn and is dropped by
+/// `/stop` never ran: it is cancelled, and holds back no later work of that
+/// session as an unknown outcome would.
+#[tokio::test]
+async fn delegated_work_dropped_by_a_stop_is_cancelled() {
+    const GOAL: &str = "77777777-7777-4777-8777-777777777777";
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO companion_settings (user_id, workspace_id, enabled, autonomy, revision, options)
+               VALUES ('{ALICE}', '{WS_A}', true, 'coordinate', 1, '{{\"maxConcurrent\": 10}}');
+             INSERT INTO companion_goals (id, user_id, workspace_id, request_key, title, request, outcome,
+               acceptance_criteria, state) VALUES ('{GOAL}', '{ALICE}', '{WS_A}', gen_random_uuid(), 't', 'r', 'o', '[]', 'active');
+             INSERT INTO companion_session_links (goal_id, session_id, purpose, ownership)
+               VALUES ('{GOAL}', '{CHAT}', 'work', 'owner');
+             INSERT INTO companion_actions (goal_id, request_key, session_id, kind, message)
+               VALUES ('{GOAL}', gen_random_uuid(), '{CHAT}', 'message_session', 'run the work');"
+        ),
+    )
+    .await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "first-model", "cloud", true).await;
+    let (state, app, _told) = told_state(&pool);
+    let action = async |done: fn(&str) -> bool| {
+        tokio::time::timeout(std::time::Duration::from_mins(1), async {
+            loop {
+                let (status, why): (String, Option<String>) = sqlx::query_as(
+                    "SELECT status, result FROM companion_actions ORDER BY created_at DESC LIMIT 1",
+                )
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+                if done(&status) {
+                    return (status, why);
+                }
+            }
+        })
+        .await
+        .expect("the action did not end")
+    };
+    let held = fake.hold().await;
+    let running = {
+        let app = app.clone();
+        tokio::spawn(async move {
+            turn(&app, json!({"message": "hello there", "sessionId": CHAT})).await
+        })
+    };
+    fake.asked(1).await;
+    octipus_api::companion_dispatch::tick(&state).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_mins(1), async {
+        loop {
+            let (_, desk) = call(&app, "GET", "/api/sessions/desk?view=live", Some("alice")).await;
+            if desk["sessions"][0]["queued"] == 1 {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the action does not wait behind the turn");
+    turn(&app, json!({"message": "/stop", "sessionId": CHAT})).await;
+    let (status, why) = action(|s| s != "queued" && s != "running").await;
+    assert_eq!(status, "cancelled", "{why:?}");
+    running.await.unwrap();
+    drop(held);
+    assert_eq!(fake.calls().len(), 1, "the dropped work ran");
+
+    // The next work of the session starts.
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO companion_actions (goal_id, request_key, session_id, kind, message)
+               VALUES ('{GOAL}', gen_random_uuid(), '{CHAT}', 'message_session', 'once more')"
+        ),
+    )
+    .await;
+    octipus_api::companion_dispatch::tick(&state).await.unwrap();
+    let (status, why) = action(|s| s != "queued" && s != "running").await;
+    assert_eq!(status, "completed", "{why:?}");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// No model: the turn fails, and both answers say so.
+#[tokio::test]
+async fn a_failed_rest_turn_is_told_with_its_outcome() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let (app, told) = told_app(&pool);
+    let reply = turn(
+        &app,
+        json!({"message": "hello there", "sessionId": CHAT, "turnId": "t"}),
+    )
+    .await;
+    assert_eq!(reply["outcome"], "failed", "{reply}");
+    let events = take(&told);
+    assert_eq!(events[0]["type"], "chat.response", "{events:?}");
+    assert_eq!(events[0]["session"], CHAT);
+    assert_eq!(events[0]["payload"]["turnId"], "t");
+    assert_eq!(events[0]["payload"]["response"]["outcome"], "failed");
+    assert_eq!(
+        events[0]["payload"]["response"]["response"],
+        reply["response"]
+    );
+    pool.close().await;
+    drop(pg);
+}
+
+/// A room, a chat of a space and another user's chat take no REST turn;
+/// nobody is told of the refusal. An admin finds the other user's chat by id.
+#[tokio::test]
+async fn a_refused_rest_turn_is_told_to_nobody() {
+    const ROOM: &str = "cccccccc-0000-4000-8000-0000000000aa";
+    const LOOSE: &str = "cccccccc-0000-4000-8000-0000000000ab";
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, kind, room_visibility)
+             VALUES ('{ROOM}', '{ALICE}', '{SPACE}', 'webchat', 'r1', 'room', 'space'),
+                    ('{LOOSE}', '{BOB}', NULL, 'webchat', 'r2', 'chat', NULL)"
+        ),
+    )
+    .await;
+    let (app, told) = told_app(&pool);
+    for (token, session, expected) in [
+        ("alice", ROOM, StatusCode::NOT_FOUND),
+        ("alice", SPACE_CHAT, StatusCode::NOT_FOUND),
+        ("bob", CHAT, StatusCode::NOT_FOUND),
+        ("admin", ROOM, StatusCode::NOT_FOUND),
+        ("alice", LOOSE, StatusCode::NOT_FOUND),
+        ("admin", LOOSE, StatusCode::OK),
+    ] {
+        let body = json!({"message": "hello there", "sessionId": session, "turnId": "t"});
+        let (status, reply) = send(&app, "POST", "/api/chat", token, body).await;
+        assert_eq!(status, expected, "{token} {session}: {reply}");
+        assert_eq!(take(&told), Vec::<Value>::new(), "{token} {session}");
+    }
+    for bad in [json!(""), json!("x".repeat(65)), json!(1), Value::Null] {
+        let body = json!({"message": "/help", "sessionId": CHAT, "turnId": bad});
+        let (status, _) = send(&app, "POST", "/api/chat", "alice", body).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        assert_eq!(take(&told), Vec::<Value>::new());
+    }
+    pool.close().await;
+    drop(pg);
+}
+
+/// `/stop` while one turn runs and one waits does not wait for the turn it
+/// stops: the first is told as cancelled, the second as dropped before it ran.
+#[tokio::test]
+async fn stopped_and_dropped_rest_turns_are_told() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let mut fake = FakeProvider::start().await;
+    // A provider that takes the request and never answers.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    fake.v1 = format!("http://{}/v1", silent.local_addr().unwrap());
+    model_row(&pool, &fake, "silent-model", "cloud", true).await;
+    let (app, told) = told_app(&pool);
+    let say = |message: &'static str, id: &'static str| {
+        let app = app.clone();
+        tokio::spawn(async move {
+            let body = json!({"message": message, "sessionId": CHAT, "turnId": id});
+            send(&app, "POST", "/api/chat", "alice", body).await
+        })
+    };
+    let running = say("hello there", "running");
+    let held = tokio::time::timeout(std::time::Duration::from_mins(1), silent.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    let waiting = say("and then", "waiting");
+    tokio::time::timeout(std::time::Duration::from_mins(1), async {
+        loop {
+            let (_, desk) = call(&app, "GET", "/api/sessions/desk?view=live", Some("alice")).await;
+            if desk["sessions"][0]["queued"] == 1 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let (status, stop) =
+        tokio::time::timeout(std::time::Duration::from_mins(1), say("/stop", "stop"))
+            .await
+            .expect("/stop waits for the turn it stops")
+            .unwrap();
+    assert_eq!(status, StatusCode::OK, "{stop}");
+    let (_, stopped) = tokio::time::timeout(std::time::Duration::from_mins(1), running)
+        .await
+        .unwrap_or_else(|_| panic!("not stopped: {stop}"))
+        .unwrap();
+    assert_eq!(stopped["outcome"], "cancelled", "{stopped}");
+    let (status, dropped) = waiting.await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{dropped}");
+    let events = take(&told);
+    let of = |id: &str| {
+        let mut found = events.iter().filter(|e| e["payload"]["turnId"] == id);
+        let first = found.next().unwrap_or_else(|| panic!("{id}: {events:?}"));
+        assert!(found.next().is_none(), "{id}: {events:?}");
+        first
+    };
+    assert_eq!(of("running")["payload"]["response"]["outcome"], "cancelled");
+    assert_eq!(of("waiting")["type"], "chat.error");
+    assert_eq!(
+        of("waiting")["payload"],
+        json!({"error": dropped["error"], "cancelled": true, "turnId": "waiting"})
+    );
+    assert_eq!(of("stop")["type"], "chat.response");
+    drop(held);
+    drop(fake);
     pool.close().await;
     drop(pg);
 }

@@ -81,6 +81,14 @@ export interface ChatMessageData {
   inlineUiAction?: Pick<InlineUiViewAction, 'blockId' | 'name' | 'context'>;
   /** A reply received in this open tab, never reconstructed from history. */
   arrivedLiveAt?: number;
+  /**
+   * An answer: the turn it ends, in the tab that saw it end (the gateway and
+   * REST may both bring it). A user message: the turn this tab sent it for,
+   * until its stored row is known.
+   */
+  turnId?: string;
+  /** The stored row of an answer that arrived live. */
+  messageId?: string;
   activityOnly?: boolean;
   monitorWake?: boolean;
   /**
@@ -93,8 +101,6 @@ export interface ChatMessageData {
   apps?: McpAppCall[];
   /** The files the person sent with this message. See `@/lib/user-attachments`. */
   attachments?: UserAttachment[];
-  /** The turn this tab sent the message for, until its stored row is known. */
-  turnId?: string;
 }
 
 /**

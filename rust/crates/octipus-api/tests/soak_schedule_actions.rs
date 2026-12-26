@@ -772,6 +772,16 @@ async fn queued_runs_each_work_in_their_own_folder() {
     let dir = tempfile::tempdir().unwrap();
     let base = std::fs::canonicalize(dir.path()).unwrap();
     let (session, [one, two]) = two_folders(&pool, &base).await;
+    // An agent's end reaches its row well after its turn is over.
+    exec(
+        &pool,
+        "CREATE FUNCTION late_end() RETURNS trigger LANGUAGE plpgsql AS
+           $$ BEGIN PERFORM pg_sleep(1); RETURN NEW; END $$;
+         CREATE TRIGGER late_end BEFORE UPDATE ON agents FOR EACH ROW
+           WHEN (OLD.status = 'running' AND NEW.status <> 'running')
+           EXECUTE FUNCTION late_end();",
+    )
+    .await;
     let _state = bound_state(&pool);
     let env = Arc::new(Env::new());
 

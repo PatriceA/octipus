@@ -18,6 +18,8 @@ export interface PresenceMoment {
   kind: PresenceMomentKind;
   /** The gateway event that caused it: one notification per event, across tabs. */
   eventId: string;
+  /** The client's own id of the turn that ended, when it gave one. */
+  turnId?: string;
   sessionId?: string;
   /** One line about what happened, already trimmed for a notification body. */
   detail: string;
@@ -102,10 +104,16 @@ function withoutKey<T>(map: Record<string, T>, key: string): Record<string, T> {
   return next;
 }
 
+/** A turn a program sent (an eval run, an MCP call) is over: no longer working, and nothing to tell anybody. */
+function endedByProgram(state: PresenceState, sessionId: string | undefined, now: number): PresenceState {
+  return { ...state, working: sessionId ? withoutKey(state.working, sessionId) : state.working, activeAt: now };
+}
+
 /** Apply one gateway event. */
 export function reducePresence(state: PresenceState, event: PresenceEvent, now: number): { state: PresenceState; moment: PresenceMoment | null } {
   const payload = record(event.payload);
   const sessionId = event.sessionId ?? (typeof payload.sessionId === 'string' ? payload.sessionId : undefined);
+  const turn = typeof payload.turnId === 'string' ? { turnId: payload.turnId } : {};
   const requestId = typeof payload.requestId === 'string' ? payload.requestId : '';
 
   if (WORKING_EVENTS.has(event.type)) {
@@ -115,17 +123,21 @@ export function reducePresence(state: PresenceState, event: PresenceEvent, now: 
 
   switch (event.type) {
     case 'chat.response': {
+      // A command's own answer (`/status`): the session's turn, if any, runs on.
+      if (payload.control === true) return { state, moment: null };
+      if (payload.oneShot === true) return { state: endedByProgram(state, sessionId, now), moment: null };
       const response = record(payload.response);
       const text = firstString(response.response, response.content, response.text, payload.content);
       return {
         state: { ...state, working: sessionId ? withoutKey(state.working, sessionId) : state.working, last: { kind: 'done', at: now }, activeAt: now },
-        moment: { kind: 'done', eventId: event.id, sessionId, detail: presenceDetail(text) || 'Your answer is ready.' },
+        moment: { kind: 'done', eventId: event.id, sessionId, detail: presenceDetail(text) || 'Your answer is ready.', ...turn },
       };
     }
     case 'chat.error':
+      if (payload.oneShot === true) return { state: endedByProgram(state, sessionId, now), moment: null };
       return {
         state: { ...state, working: sessionId ? withoutKey(state.working, sessionId) : state.working, last: { kind: 'failed', at: now }, activeAt: now },
-        moment: { kind: 'failed', eventId: event.id, sessionId, detail: presenceDetail(firstString(payload.error)) || 'The turn stopped with an error.' },
+        moment: { kind: 'failed', eventId: event.id, sessionId, detail: presenceDetail(firstString(payload.error)) || 'The turn stopped with an error.', ...turn },
       };
     case 'permission.request':
     case 'agent.approval_required': {

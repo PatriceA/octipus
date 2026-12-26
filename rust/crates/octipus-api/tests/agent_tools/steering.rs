@@ -47,20 +47,29 @@ result(text)
 type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-struct Live {
-    app: Router,
-    server: tokio::task::JoinHandle<()>,
+pub(super) struct Live {
+    pub(super) app: Router,
+    addr: SocketAddr,
+    server: Option<tokio::task::JoinHandle<()>>,
     ws: Socket,
 }
 
 impl Live {
-    async fn start(pool: &PgPool) -> Self {
-        let app = router(Arc::new(
+    pub(super) async fn start(pool: &PgPool) -> Self {
+        Self::serve(&Self::state(pool)).await
+    }
+
+    pub(super) fn state(pool: &PgPool) -> Arc<AppState> {
+        Arc::new(
             AppState::new(None, None)
                 .unwrap()
                 .with_dark_groups(vec!["agents".into(), "chat".into(), "gateway".into()])
                 .with_native(Native::new(pool.clone(), env())),
-        ));
+        )
+    }
+
+    pub(super) async fn serve(state: &Arc<AppState>) -> Self {
+        let app = router(Arc::clone(state));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let service = app
@@ -69,10 +78,28 @@ impl Live {
         let server = tokio::spawn(async move {
             axum::serve(listener, service).await.unwrap();
         });
+        Self::connect(app, addr, Some(server)).await
+    }
+
+    /// One more client of the same server.
+    pub(super) async fn again(&self) -> Self {
+        Self::connect(self.app.clone(), self.addr, None).await
+    }
+
+    async fn connect(
+        app: Router,
+        addr: SocketAddr,
+        server: Option<tokio::task::JoinHandle<()>>,
+    ) -> Self {
         let (ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/gateway"))
             .await
             .unwrap();
-        let mut live = Self { app, server, ws };
+        let mut live = Self {
+            app,
+            addr,
+            server,
+            ws,
+        };
         live.send(json!({"type": "auth", "method": "session_token",
             "credentials": {"token": "alice"}, "clientType": "webchat"}))
             .await;
@@ -80,7 +107,14 @@ impl Live {
         live
     }
 
-    async fn send(&mut self, frame: Value) {
+    /// Subscribe to every event; the snapshot of open questions it brings.
+    pub(super) async fn subscribe(&mut self) -> Value {
+        self.send(json!({"type": "subscribe", "patterns": ["*"]}))
+            .await;
+        self.until("permission.pending").await
+    }
+
+    pub(super) async fn send(&mut self, frame: Value) {
         self.ws
             .send(Message::Text(frame.to_string().into()))
             .await
@@ -88,18 +122,40 @@ impl Live {
     }
 
     async fn until(&mut self, kind: &str) -> Value {
-        tokio::time::timeout(Duration::from_secs(10), async {
+        self.frame(kind, &mut Vec::new(), |f| f["type"] == kind)
+            .await
+    }
+
+    /// The next event of `kind`; every frame read goes into `seen`.
+    pub(super) async fn event(&mut self, kind: &str, seen: &mut Vec<Value>) -> Value {
+        self.frame(kind, seen, |f| f["event"]["type"] == kind).await["event"].take()
+    }
+
+    /// Everything the server has sent so far.
+    pub(super) async fn drain(&mut self, seen: &mut Vec<Value>) {
+        self.send(json!({"type": "ping"})).await;
+        self.frame("pong", seen, |f| f["type"] == "pong").await;
+    }
+
+    async fn frame(
+        &mut self,
+        what: &str,
+        seen: &mut Vec<Value>,
+        wanted: impl Fn(&Value) -> bool,
+    ) -> Value {
+        let found = tokio::time::timeout(Duration::from_secs(30), async {
             loop {
                 let m = self.ws.next().await.unwrap().unwrap();
-                if let Ok(v) = serde_json::from_str::<Value>(m.to_text().unwrap_or_default())
-                    && v["type"] == kind
-                {
-                    return v;
+                if let Ok(v) = serde_json::from_str::<Value>(m.to_text().unwrap_or_default()) {
+                    seen.push(v.clone());
+                    if wanted(&v) {
+                        return v;
+                    }
                 }
             }
         })
-        .await
-        .unwrap_or_else(|_| panic!("no {kind} frame"))
+        .await;
+        found.unwrap_or_else(|_| panic!("no {what} frame after {}", json!(seen)))
     }
 
     async fn steer(&mut self, text: &str) {
@@ -110,7 +166,7 @@ impl Live {
     }
 
     /// A turn of the row `root-model`, running in the background.
-    fn turn(&self, message: &str) -> tokio::task::JoinHandle<(StatusCode, Value)> {
+    pub(super) fn turn(&self, message: &str) -> tokio::task::JoinHandle<(StatusCode, Value)> {
         let (app, body) = (
             self.app.clone(),
             json!({"message": message, "sessionId": CHAT, "model": "root-model"}),
@@ -121,15 +177,27 @@ impl Live {
 
 impl Drop for Live {
     fn drop(&mut self) {
-        self.server.abort();
+        if let Some(server) = &self.server {
+            server.abort();
+        }
     }
 }
 
 /// `root-model` beside the lanes' `chat-model`; `cli` names the row that runs
 /// the stand-in `claude`.
 async fn rows(pool: &PgPool, bin: &std::path::Path, cli: &str) -> std::path::PathBuf {
+    rows_with(pool, bin, cli, CLAUDE).await
+}
+
+/// [`rows`], with `script` as the stand-in.
+pub(super) async fn rows_with(
+    pool: &PgPool,
+    bin: &std::path::Path,
+    cli: &str,
+    script: &str,
+) -> std::path::PathBuf {
     let claude = bin.join("claude");
-    std::fs::write(&claude, CLAUDE).unwrap();
+    std::fs::write(&claude, script).unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     setting(
         pool,
@@ -441,6 +509,11 @@ async fn a_stop_reaches_a_turn_that_is_still_starting() {
             } else {
                 turn = Some(answer);
             }
+        } else if event["type"] == "chat.error" {
+            // The stop came before the kept message was taken from the queue.
+            assert_eq!(event["payload"]["turnId"], "LONG-RUN think", "{event}");
+            assert_eq!(event["payload"]["cancelled"], true, "{event}");
+            turn = Some(event["payload"]["error"].to_string());
         }
     }
     let (stop, turn) = (stop.unwrap(), turn.unwrap());

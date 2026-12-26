@@ -1,5 +1,5 @@
 import { type BrowserContext, expect, type Page, test as base } from '@playwright/test';
-import { stubAllDefaults } from './api-stubs';
+import { json, stubAllDefaults } from './api-stubs';
 
 /**
  * Authentication fixture.
@@ -31,6 +31,13 @@ export const STUB_USER = {
 };
 
 const MASTER_KEY = process.env.MASTER_KEY || null;
+
+/** The page-level stubs the auth fixture installs, for a second tab of the same context. */
+export async function stubTab(tab: Page): Promise<void> {
+  await tab.route('**/api/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+  await tab.route('**/api/auth/me', (route) => json(route, 200, STUB_USER));
+  await stubAllDefaults(tab);
+}
 
 type AuthFixtures = {
   authenticatedPage: Page;

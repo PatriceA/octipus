@@ -1,6 +1,5 @@
-import type { Page } from '@playwright/test';
-import { json, openChatTool, selectChatSession, stubAllDefaults } from './fixtures/api-stubs';
-import { expect, STUB_USER, test } from './fixtures/auth';
+import { json, openChatTool, selectChatSession } from './fixtures/api-stubs';
+import { expect, STUB_USER, stubTab, test } from './fixtures/auth';
 import { stubGateway } from './fixtures/gateway';
 
 /**
@@ -8,13 +7,6 @@ import { stubGateway } from './fixtures/gateway';
  * shared by the chat page and the permission prompts; the account's
  * connection cap; and the workspace header on a switch.
  */
-
-/** The page-level stubs the auth fixture installs, for a second tab of the same context. */
-async function stubTab(tab: Page): Promise<void> {
-  await tab.route('**/api/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
-  await tab.route('**/api/auth/me', (route) => json(route, 200, STUB_USER));
-  await stubAllDefaults(tab);
-}
 
 test('two tabs of one user both receive the user\'s events', async ({ authenticatedPage: page }) => {
   const gateway = await stubGateway(page.context());

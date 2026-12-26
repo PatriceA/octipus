@@ -335,7 +335,9 @@ pub(super) async fn start(db: &PgPool, session: &str, user: &str) -> String {
 }
 
 /// [`step_locked`] under the session's conversation lock, so two quick answers
-/// (or an answer and `/cancel`) never read the same state.
+/// (or an answer and `/cancel`) never read the same state. A running turn
+/// holds that lock: without an active `/intake`, and for `/stop` and the other
+/// session controls, nothing waits for it. They are how that turn is stopped.
 pub(super) async fn step(
     app: &Arc<AppState>,
     db: &PgPool,

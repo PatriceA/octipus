@@ -249,6 +249,8 @@ struct Tools {
     /// `workspace.*` settings, for the spill's save path.
     workspace: WorkspaceConfig,
     email: bool,
+    /// Nobody can answer an ASK of this turn.
+    unattended: bool,
     /// `context.space`: the turn runs in a shared space (a room turn), so
     /// the approval route takes the space branch for its requester.
     space: Option<octipus_tools::space_route::SpaceScope>,
@@ -308,6 +310,7 @@ pub(crate) async fn scorer_host(
         environment: selected.as_ref().map(|s| s.policy.clone()),
         environment_now: tools.space.is_none().then(|| tools.environment_lookup()),
         space: tools.space.clone(),
+        permissions: state.permission_manager(),
     };
     let flow_guard = !tools.flow_mode().await.off;
     let mut ctx = tools.context(agent_id, selected).await?;
@@ -1239,6 +1242,7 @@ pub(crate) async fn run_shell_checked(
         environment: selected.as_ref().map(|s| s.policy.clone()),
         environment_now: t.space.is_none().then(|| t.environment_lookup()),
         space: t.space.clone(),
+        permissions: t.permissions(),
     };
     let mut ctx = t.context(agent_id, selected).await.map_err(fail)?;
     let scope = octipus_tools::permissions::Scope {
@@ -1289,13 +1293,14 @@ pub(crate) async fn run_shell_checked(
 /// # Errors
 /// No database, settings or vault to build the groups from.
 pub async fn executor(state: &Arc<AppState>, turn: Turn) -> Result<ToolExecutor, String> {
-    executor_with_mode(state, turn, false).await
+    executor_with_mode(state, turn, false, false).await
 }
 
 pub(crate) async fn executor_with_mode(
     state: &Arc<AppState>,
     turn: Turn,
     email: bool,
+    unattended: bool,
 ) -> Result<ToolExecutor, String> {
     let native = state
         .native
@@ -1324,7 +1329,9 @@ pub(crate) async fn executor_with_mode(
             })
         }));
     }
-    let tools = Arc::new(build_runtime(state, native, &settings, turn, email).await?);
+    let mut tools = build_runtime(state, native, &settings, turn, email).await?;
+    tools.unattended |= unattended;
+    let tools = Arc::new(tools);
     Ok(Arc::new(move |name: &str, args: Value| {
         if email && !octipus_agent::service::EMAIL_TOOLS.contains(&name) {
             return None;
@@ -1452,13 +1459,14 @@ async fn runtime_of(
         db,
         rules: Rules::from_setting(Some(&settings.permission_rules)),
         groups,
-        turn,
         segment,
         workspace: crate::routes::tools::workspace_config(&settings.service),
+        unattended: email || matches!(turn.trigger.as_str(), "monitor" | "schedule"),
         email,
         space,
         space_run,
         person_waiting: false,
+        turn,
     })
 }
 
@@ -1812,6 +1820,11 @@ impl Tools {
         .await
     }
 
+    /// Where an ASK of this turn's tools goes.
+    fn permissions(&self) -> Option<Arc<octipus_agent::permissions::PermissionManager>> {
+        self.state.upgrade()?.permission_manager()
+    }
+
     /// The agent running the call.
     fn agent_id(&self) -> String {
         match &self.turn.agent {
@@ -1956,6 +1969,14 @@ impl Tools {
         crate::secret_requests::request(&state, who, args, cancel).await
     }
 
+    /// Whether the turn's environment lets background work ask
+    /// (`routeApproval`'s exception for a turn nobody attends).
+    async fn background_asks(&self) -> Result<bool, String> {
+        let selected = self.environment("mcp", &self.agent_id()).await?;
+        Ok(!self.turn.session_id.is_empty()
+            && selected.is_some_and(|s| s.policy.background == "ask"))
+    }
+
     async fn ask_user_approval(
         &self,
         agent_id: &str,
@@ -2013,6 +2034,12 @@ impl Tools {
             if self.turn.trigger == "monitor" {
                 return Err(
                     "This monitor is unattended. Report what still needs the user's approval."
+                        .into(),
+                );
+            }
+            if self.unattended && !self.background_asks().await? {
+                return Err(
+                    "Nobody can answer in this turn. Report what still needs the user's approval."
                         .into(),
                 );
             }
@@ -2195,6 +2222,7 @@ impl Tools {
             environment: selected.as_ref().map(|s| s.policy.clone()),
             environment_now: self.space.is_none().then(|| self.environment_lookup()),
             space: self.space.clone(),
+            permissions: self.permissions(),
         };
         let ctx = self
             .context(agent_id, selected)
@@ -2317,7 +2345,7 @@ impl Tools {
             attended: if self.person_waiting {
                 Some(true)
             } else {
-                (self.email || t.trigger == "monitor").then_some(false)
+                self.unattended.then_some(false)
             },
             trigger: t.trigger.clone(),
             metadata: stage_metadata(&agent_id),
@@ -2326,6 +2354,7 @@ impl Tools {
             environment: selected.as_ref().map(|s| s.policy.clone()),
             environment_now: self.space.is_none().then(|| self.environment_lookup()),
             space: self.space.clone(),
+            permissions: self.permissions(),
         };
         let ctx = self.context(agent_id, selected).await?;
         if let Some(group) = group {

@@ -14,13 +14,13 @@ import { STILL_RUNNING, useCompanionConversation } from '@/hooks/useCompanionCon
 import { api } from '@/lib/api';
 import { useGatewayStatus } from '@/lib/gateway-context';
 
-export function ProjectConversation({ workspaceId }: { workspaceId: string }) {
+export function ProjectConversation({ workspaceId, shown }: { workspaceId: string; /** Whether its tab is the open one. */ shown: boolean }) {
   const settings = useCompanionChat();
   const connection = useGatewayStatus();
   const { data: persona } = useQuery({ queryKey: ['persona', 'me'], queryFn: () => api.get<{ appearance?: CompanionAppearance }>('/persona') });
   const on = !!settings.data?.enabled && !!settings.data.supervisorSessionId;
   const sessionId = settings.data?.supervisorSessionId;
-  const { conversation, messages, text: message, setText: setMessage, sending, unsent, stillRunning, error: unsentReason, send } = useCompanionConversation({ workspaceId, sessionId, active: on, limit: 30 });
+  const { conversation, messages, text: message, setText: setMessage, sending, unsent, stillRunning, error: unsentReason, send } = useCompanionConversation({ workspaceId, sessionId, active: on, shown: on && shown, limit: 30 });
   // Without Companion the box takes ideas for the to-dos. They are no messages
   // to it: only turning it on makes one of what is still in the box.
   const [idea, setIdea] = useSessionValue('project-idea', null, '');

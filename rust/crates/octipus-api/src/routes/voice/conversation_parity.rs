@@ -289,3 +289,28 @@ async fn conversation_replies_match_node() {
         }
     }
 }
+
+/// A command typed in the chat while a reply is spoken (`/status`): its
+/// answer is neither spoken nor the end of the reply.
+#[tokio::test]
+async fn a_commands_answer_leaves_the_spoken_reply_alone() {
+    let steps = [
+        delta("root", 0, "One moment. ", true),
+        ev(
+            "chat.response",
+            &json!({ "control": true, "response": { "agentId": "command", "response": "Status: idle." } }),
+        ),
+        delta("root", 0, "It is sunny. ", true),
+        response("root", "One moment. It is sunny.", true),
+    ];
+    let out =
+        rust_session(&json!({ "speak": true, "audio": "pcm", "tickMs": TICK_MS, "steps": steps }))
+            .await;
+    let spoken: Vec<&str> = out
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|x| x["speak"].as_str())
+        .collect();
+    assert_eq!(spoken, ["One moment.", "It is sunny."], "{out:#}");
+}

@@ -46,18 +46,11 @@ impl TurnAuthorization<'_> {
                 "MCP execution context changed".into(),
             ));
         }
-        let mut caller = self
+        let caller = self
             .caller
             .with_environment_now()
             .await
             .map_err(ToolError::NotExecuted)?;
-        // Only a turn a person started can ask them: a scheduled collection
-        // must not wait on a card nobody sees.
-        caller.attended = Some(
-            caller
-                .attended
-                .unwrap_or(caller.root && matches!(caller.trigger.as_str(), "user" | "room")),
-        );
         let scope = Scope {
             user_id: caller.user_id.clone(),
             session_id: caller.session_id.clone(),
@@ -158,7 +151,7 @@ impl Authorization for TurnAuthorization<'_> {
                     )
                     .await
                     .map_err(|e| ToolError::NotExecuted(e.message().to_owned()))?;
-                    if !crate::approval::wait(self.db, &request).await {
+                    if !crate::approval::wait(self.db, &caller, &request).await.0 {
                         return Err(ToolError::NotExecuted(
                             "MCP approval was not granted".into(),
                         ));
