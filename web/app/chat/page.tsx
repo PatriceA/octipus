@@ -56,6 +56,7 @@ import { fetchPersistedAgentEvents } from '@/hooks/useAgentEvents';
 import { linkDraft } from '@/lib/prompt-link';
 import { api, ApiError, getApiUrl } from '@/lib/api';
 import { mediaFromAttachments, mediaFromResult } from '@/lib/turn-media';
+import { mcpAppsFrom } from '../../../src/shared/mcp-apps';
 import { useModuleOn, usePageOn } from '@/lib/modules';
 import type { ClientMessage, GatewayEvent, GatewayMessage, WebGateway } from '@/lib/gateway';
 import { useGateway, useGatewayMessages, useGatewayStatus } from '@/lib/gateway-context';
@@ -63,7 +64,7 @@ import { useWorkspace } from '@/lib/workspace-context';
 import type { ToolInputPreview, ToolResultPreview } from '../../../src/shared/work-stream';
 import SessionModelControlsPanel from '@/components/chat/session-model-controls';
 import { useSessionValue } from '@/components/chat/use-session-value';
-import type { TranscriptPosition } from '@/components/chat/message-timeline';
+import type { ResendMessage, TranscriptPosition } from '@/components/chat/message-timeline';
 import type { AgentCompletionReason } from '../../../src/shared/agent-completion';
 
 function isMonitorWake(role: string, content: string, trigger?: string): boolean {
@@ -131,7 +132,7 @@ interface HistoryRow {
     limit?: MessageMetadata['limit'];
     inlineUiProvenance?: { id: string };
     inlineUiAction?: Pick<InlineUiViewAction, 'blockId' | 'name' | 'context'>;
-    attachments?: unknown;
+    attachments?: unknown; mcpApps?: unknown;
   } | null;
 }
 
@@ -212,6 +213,7 @@ function historyMessage(m: HistoryRow): ChatMessageData {
     ...(m.metadata?.inlineUiAction && { inlineUiAction: m.metadata.inlineUiAction }),
     // The answer's images and speech (generate_image, speak).
     ...withMedia(mediaFromAttachments(m.metadata?.attachments)),
+    apps: mcpAppsFrom(m.metadata?.mcpApps),
     // What the person attached: shown as files, not as text.
     ...(m.role === 'user' && userMessageView(m.content, m.metadata?.attachments)),
   };
@@ -341,6 +343,11 @@ export default function ChatPage() {
 
   function activateSession(id: string, write = false) {
     selectionVersion.current++;
+    if (pendingResendRef.current && pendingResendRef.current.sid !== id) {
+      // Its events are not followed here; the chat is read again when it opens.
+      pendingResendRef.current.done('You left this chat while the message was being sent.');
+      pendingResendRef.current = null;
+    }
     setSelectionWorkspaceId(workspaceId);
     setActiveSessionId(id);
     setToolSelection(null);
@@ -410,6 +417,14 @@ export default function ChatPage() {
    * `error` frame only (no `chat.error`); this is where it is reported.
    */
   const pendingSendRef = useRef<{ sid: string; turnId: string } | null>(null);
+  /** The turns this tab sent whose message it already shows in full. */
+  const ownTurnsRef = useRef(new Set<string>());
+  /** The turns whose message is stored: turn → session. An edit of that message or an earlier one replaces them. */
+  const storedTurnsRef = useRef(new Map<string, string>());
+  /** The turns an edit replaced: their answer, when it still comes, is part of what left the chat. */
+  const replacedTurnsRef = useRef(new Set<string>());
+  /** An edited message sent in place of `message`, until the server took that one out or refused. */
+  const pendingResendRef = useRef<{ sid: string; turnId: string; message: ChatMessageData; done: (refused?: string) => void } | null>(null);
   /** A view's answer in that send: told when the server refuses it, so the block says why and opens again. */
   const pendingActionRef = useRef<{ sid: string; refused: (message: string) => void } | null>(null);
   /** Sessions this tab created: the only ones an event may open while no session is. */
@@ -497,20 +512,22 @@ export default function ChatPage() {
   }, [queryClient, setPendingDraft]);
 
   // Load messages for a session
-  const loadSessionMessages = useCallback(async function loadHistory(sessionId: string, monitorCompleted = false) {
-    if (monitorCompleted && !paneRoot.current?.isConnected) return;
+  // `mustLoad`: while a load is running or paused, run once more after it
+  // instead of skipping.
+  const loadSessionMessages = useCallback(async function loadHistory(sessionId: string, mustLoad = false) {
+    if (mustLoad && !paneRoot.current?.isConnected) return;
     const workspaceId = api.getWorkspaceId();
     const scope = JSON.stringify([workspaceId, sessionId]);
     const destination = destinationRef.current;
     if (destination.workspaceId !== workspaceId || destination.activeSessionId !== sessionId) return;
     if (workspaceLoadingRef.current) return;
     if (historyInFlightRef.current.has(scope)) {
-      if (monitorCompleted) monitorHistoryRefreshRef.current.add(scope);
+      if (mustLoad) monitorHistoryRefreshRef.current.add(scope);
       return;
     }
     const pauseFor = (historyPauseUntilRef.current.get(scope) ?? 0) - Date.now();
     if (pauseFor > 0) {
-      if (monitorCompleted && !monitorHistoryTimersRef.current.has(scope)) {
+      if (mustLoad && !monitorHistoryTimersRef.current.has(scope)) {
         const timer = setTimeout(() => {
           monitorHistoryTimersRef.current.delete(scope);
           if (api.getWorkspaceId() === workspaceId) void loadHistory(sessionId, true);
@@ -760,7 +777,7 @@ export default function ChatPage() {
       if (api.getWorkspaceId() !== workspaceId || (error instanceof ApiError && error.body.code === 'read_scope_changed')) return;
       if (error instanceof ApiError && error.status === 429) {
         historyPauseUntilRef.current.set(scope, Date.now() + error.retryAfterMs);
-        if (monitorCompleted) monitorHistoryRefreshRef.current.add(scope);
+        if (mustLoad) monitorHistoryRefreshRef.current.add(scope);
         setHistoryErrors(prev => ({ ...prev, [sessionId]: 'Chat sync is taking a short pause because the server limited automatic refreshes. Your agent continues working. Sync resumes automatically.' }));
       } else {
         setHistoryErrors(prev => ({ ...prev, [sessionId]: 'Chat sync is temporarily unavailable. Your displayed messages are kept; Octipus will retry automatically.' }));
@@ -839,6 +856,8 @@ export default function ChatPage() {
       pendingSendRef.current = null;
       unansweredSendRef.current = null;
       pendingActionRef.current = null;
+      pendingResendRef.current?.done('The workspace changed before your message was sent.');
+      pendingResendRef.current = null;
     } else if (activeSessionId && !isSidePane) {
       localStorage.setItem(STORAGE_KEY_ACTIVE, activeSessionId);
     }
@@ -918,8 +937,10 @@ export default function ChatPage() {
       // session live): reload the transcript.
       if (message.sessionId === activeSessionId) void loadSessionMessages(message.sessionId);
     } else if (message.type === 'chat.delivery') {
+      // A refused resend leaves what runs alone.
+      const untouched = message.outcome === 'refused' && settleResend(message.turnId, message.reason ?? 'The server refused it.') && stillBusy();
       if (message.sessionId === activeSessionId) {
-        changeActivity(message.sessionId, previous => deliveryActivity(previous, message));
+        if (!untouched) changeActivity(message.sessionId, previous => deliveryActivity(previous, message));
         if (!message.control && message.outcome !== 'refused' && !(message.outcome === 'steered' && message.reason)) {
           // A turn runs now, or one took the message: a command sent since goes next to it.
           if (message.turnId === unansweredSendRef.current) unansweredSendRef.current = null;
@@ -981,12 +1002,19 @@ export default function ChatPage() {
    */
   const handleSendRefused = (message: Extract<GatewayMessage, { type: 'error' }>) => {
     const pending = pendingSendRef.current;
-    if (!pending) return;
-    const { sid, turnId } = pending;
+    // A resend waits on its own: a command may be sent after it. One dropped
+    // from the queue is told by the `chat.error` that follows.
+    const resend = message.code === 'CHAT_CANCELLED' ? null : pendingResendRef.current;
     // A send's correlation ID distinguishes it from refusals for other turns.
-    if (message.sessionId !== sid || message.turnId !== turnId) return;
+    const refused = [pending, resend].find(send => send && message.sessionId === send.sid && message.turnId === send.turnId);
+    if (!refused) return;
+    const { sid, turnId } = refused;
     const text = message.message;
-    pendingSendRef.current = null;
+    if (pending?.turnId === turnId) pendingSendRef.current = null;
+    if (settleResend(turnId, text)) {
+      if (!stillBusy()) changeActivity(sid, () => ({ status: 'failed', detail: text }));
+      return;
+    }
     unansweredSendRef.current = null;
     changeActivity(sid, () => ({ status: message.code === 'CHAT_CANCELLED' ? 'stopped' : 'failed', detail: text }));
     if (pendingActionRef.current?.sid === sid) {
@@ -1016,15 +1044,94 @@ export default function ChatPage() {
     setStatusMessage(null);
   };
 
+  /** The latest send over REST in `sid` that still has no answer, `except` aside. */
+  const unansweredRestSend = (sid: string, except: string | null) =>
+    [...restSendsRef.current].findLast(([turnId, session]) => session === sid && turnId !== except)?.[0] ?? null;
+
+  /** Does something else than the send that just ended still run? */
+  const stillBusy = () => loadingBeforeSendRef.current || busyBeforeSendRef.current || unansweredSendRef.current !== null;
+
   /** This tab's command is answered: back to what the session did before it. */
   const commandAnswered = (sid: string, result: Parameters<typeof responseActivity>[0]) => {
     const command = unansweredSendRef.current;
     // Sent over REST before it, and still running: that one's answer ends the work.
-    unansweredSendRef.current = [...restSendsRef.current].findLast(([turnId, session]) => session === sid && turnId !== command)?.[0] ?? null;
+    unansweredSendRef.current = unansweredRestSend(sid, command);
     if (sid !== activeSessionIdRef.current || loadingBeforeSendRef.current || unansweredSendRef.current) return;
     setIsLoading(false);
     setStatusMessage(null);
     if (!busyBeforeSendRef.current) changeActivity(sid, () => responseActivity(result));
+  };
+
+  /** This tab's resend `turnId` was not done: its editor says why and keeps the text. */
+  const settleResend = (turnId: unknown, refused: string): boolean => {
+    const resend = pendingResendRef.current;
+    if (!resend || resend.turnId !== turnId) return false;
+    pendingResendRef.current = null;
+    if (!unansweredSendRef.current || unansweredSendRef.current === resend.turnId) unansweredSendRef.current = unansweredRestSend(resend.sid, resend.turnId);
+    if (resend.sid === activeSessionId) {
+      const running = loadingBeforeSendRef.current || unansweredSendRef.current !== null;
+      setIsLoading(running);
+      if (!running) setStatusMessage(null);
+    }
+    resend.done(refused);
+    return true;
+  };
+
+  // The server may or may not have the frame: if it does, `chat.rewound` is
+  // replayed on reconnect and removes the message together with its editor.
+  useEffect(() => {
+    if (gatewayStatus === 'connected' || !pendingResendRef.current) return;
+    const { sid, turnId } = pendingResendRef.current;
+    if (pendingSendRef.current?.turnId === turnId) pendingSendRef.current = null;
+    changeActivity(sid, () => ({ status: 'failed', detail: 'The connection was lost.' }));
+    settleResend(turnId, 'The connection was lost while sending. If the chat does not change once you are connected again, send it again.');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gatewayStatus]);
+
+  /**
+   * An earlier message was replaced (`chat.rewound`), from any tab: it and
+   * everything after it leave the transcript, and a turn runs for the new one.
+   */
+  const handleRewound = (sid: string, messageId: string, turnId: unknown) => {
+    const resend = pendingResendRef.current?.turnId === turnId ? pendingResendRef.current : null;
+    if (resend) pendingResendRef.current = null;
+    // Turns run one after the other: those that got as far as storing their
+    // message ran before this one. What was sent over REST and is no longer
+    // provisional here was stored too. A turn that still waits is answered later.
+    const waits = new Set(sessionStates.get(sid)?.messages.map(message => message.role === 'user' && message.turnId));
+    for (const [turn, session] of [...storedTurnsRef.current, ...[...restSendsRef.current].filter(([turn]) => !waits.has(turn))]) {
+      if (session !== sid || turn === turnId) continue;
+      replacedTurnsRef.current.add(turn);
+      storedTurnsRef.current.delete(turn);
+      restSendsRef.current.delete(turn);
+      if (unansweredSendRef.current === turn) unansweredSendRef.current = null;
+    }
+    // A history request already on its way would bring the old part back.
+    const revision = (messageLoadsRef.current.get(sid) ?? 0) + 1;
+    messageLoadsRef.current.set(sid, revision);
+    appliedMessageLoadsRef.current.set(sid, revision);
+    updateSessionState(sid, prev => {
+      const at = prev.messages.findIndex(message => message.id === messageId);
+      const kept = prev.messages.slice(0, Math.max(at, 0));
+      return {
+        ...prev,
+        messages: resend ? [...kept, resend.message] : kept,
+        // Nothing left to page back from (or the message was further back
+        // than this tab has loaded): the next load starts anew.
+        older: kept.length ? prev.older : undefined,
+      };
+    });
+    changeActivity(sid, () => ({ status: 'working', ...(typeof turnId === 'string' ? { turnId } : {}) }));
+    if (concernsThisTab(sid)) {
+      if (unansweredSendRef.current === turnId) unansweredSendRef.current = null;
+      else if (unansweredSendRef.current) loadingBeforeSendRef.current = true;
+      setIsLoading(true);
+      setStatusMessage(null);
+    }
+    setStreaming(prev => (prev && prev.sessionId !== sid ? prev : null));
+    resend?.done();
+    // The message was further back than this tab had loaded.
+    if (sessionStates.get(sid)?.messages.every(message => message.id !== messageId)) void loadSessionMessages(sid, true);
   };
 
   /**
@@ -1033,7 +1140,7 @@ export default function ChatPage() {
    * bring the same one, in any order. `messageId` names the row. The answer to
    * a command (`control`) leaves the agents of the turn that runs alone.
    */
-  const addReply = (sid: string, data: { response?: string; messageId?: string; control?: boolean; agentId?: string; classification?: { type?: string }; metadata?: Record<string, any>; content?: unknown; media?: unknown }, turnId: string | undefined, event?: { id: string; timestamp: number }) => {
+  const addReply = (sid: string, data: { response?: string; messageId?: string; control?: boolean; agentId?: string; classification?: { type?: string }; metadata?: Record<string, any>; content?: unknown; media?: unknown; apps?: unknown }, turnId: string | undefined, event?: { id: string; timestamp: number }) => {
     const meta: MessageMetadata | undefined = data.metadata ? {
       model: data.metadata.model,
       tokens: data.metadata.tokens,
@@ -1113,6 +1220,7 @@ export default function ChatPage() {
           classification: data.classification?.type,
           metadata: meta,
           ...withMedia(mediaFromResult(data.media)),
+          apps: mcpAppsFrom(data.apps),
           arrivedLiveAt: now,
           ...(turnId ? { turnId } : {}),
           ...(data.messageId ? { messageId: data.messageId } : {}),
@@ -1127,7 +1235,7 @@ export default function ChatPage() {
    * of the same event, or the persisted copy REST brings back, is not shown
    * twice.
    */
-  const handleChatResponse = (data: { response?: string; messageId?: string; control?: boolean; sessionId?: string; agentId?: string; classification?: { type?: string }; metadata?: Record<string, any>; content?: unknown; media?: unknown }, turnId?: string, event?: { id: string; timestamp: number }) => {
+  const handleChatResponse = (data: { response?: string; messageId?: string; control?: boolean; sessionId?: string; agentId?: string; classification?: { type?: string }; metadata?: Record<string, any>; content?: unknown; media?: unknown; apps?: unknown }, turnId?: string, event?: { id: string; timestamp: number }) => {
     // Interactive answers in a reply that arrives now may start at once (D10).
     if (typeof data.response === 'string') for (const id of inlineUiMarkerIds(data.response)) liveInlineUiRef.current.add(id);
     const streamSid = data.sessionId || activeSessionId;
@@ -1256,6 +1364,9 @@ export default function ChatPage() {
     const eventSessionId = event.sessionId;
     if (eventSessionId && eventSessionId !== activeSessionId && !(activeSessionId === null && ownSessionsRef.current.has(eventSessionId))) return;
     if (!eventSessionId && isSidePane) return;
+    // The answer of a turn an edit replaced left the chat with it.
+    if ((event.type === 'chat.response' || event.type === 'chat.error')
+      && replacedTurnsRef.current.has((event.payload as { turnId?: string } | undefined)?.turnId ?? '')) return;
     if (eventSessionId) changeActivity(eventSessionId, previous => updateActivity(previous, event));
     const sid = eventSessionId || activeSessionId;
     const payload = (event.payload ?? {}) as Record<string, any>;
@@ -1263,6 +1374,8 @@ export default function ChatPage() {
     switch (event.type) {
       case 'chat.response': {
         const result = (payload.response ?? {}) as Record<string, any>;
+        // Answered without replacing anything (a spent budget): the reply says why.
+        settleResend(payload.turnId, 'Your message was not sent. The reason is at the end of the chat.');
         handleChatResponse({ ...result, control: payload.control === true, sessionId: eventSessionId ?? result.sessionId }, typeof payload.turnId === 'string' ? payload.turnId : undefined, { id: event.id, timestamp: event.timestamp });
         refreshDistillNudge(eventSessionId ?? result.sessionId);
         void queryClient.invalidateQueries({ queryKey: selfChangesKey(sid) });
@@ -1278,8 +1391,33 @@ export default function ChatPage() {
         refreshDistillNudge(eventSessionId);
         break;
 
+      case 'chat.rewound':
+        if (sid && typeof payload.messageId === 'string') handleRewound(sid, payload.messageId, payload.turnId);
+        break;
+
+      // A message is stored: this tab's own now goes by its row. One sent
+      // elsewhere is fetched, and so is what is left above a resent one.
+      case 'chat.sent': {
+        if (!sid || typeof payload.messageId !== 'string') break;
+        const stored = payload.messageId;
+        if (typeof payload.turnId === 'string') storedTurnsRef.current.set(payload.turnId, sid);
+        // Its answer carries the turn's id too.
+        const sent = (message: ChatMessageData) => message.role === 'user' && message.turnId === payload.turnId;
+        const shown = sessionStates.get(sid)?.messages.some(message => message.id === stored || sent(message));
+        updateSessionState(sid, prev => ({
+          ...prev,
+          messages: prev.messages.some(message => message.id === stored)
+            ? prev.messages.filter(message => !sent(message))
+            : prev.messages.map(message => sent(message) ? { ...message, id: stored, turnId: undefined } : message),
+        }));
+        // An own one is missing when it still waited while an edit took the end of the chat.
+        if (!shown || !ownTurnsRef.current.has(payload.turnId)) void loadSessionMessages(sid, true);
+        break;
+      }
+
       case 'chat.error':
-        if (concernsThisTab(eventSessionId)) turnOver();
+        // A resend that was still in the queue: what ran before it goes on.
+        if (!settleResend(payload.turnId, String(payload.error ?? 'The turn failed.')) && concernsThisTab(eventSessionId)) turnOver();
         setStreaming((prev) => (prev && prev.sessionId !== sid ? prev : null));
         // The voice hook unsticks itself from 'thinking' on isLoading's falling edge.
         if (sid) {
@@ -1835,6 +1973,65 @@ export default function ChatPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionParam, newSessionParam]);
 
+  /**
+   * What the server would refuse, said before sending: a message over the
+   * length limit is refused, and a frame over the size cap closes the socket.
+   */
+  const unsendable = (text: string, frame: ClientMessage): string | null => text.length > CHAT_MESSAGE_MAX_CHARS
+    ? `it is ${text.length.toLocaleString()} characters and the limit is ${CHAT_MESSAGE_MAX_CHARS.toLocaleString()}. Shorten it, or attach the text as a file.`
+    : gateway.frameTooLarge(frame);
+
+  /** This tab waits for `turnId`, a message or an edited one, from now on. */
+  const beginSend = (sid: string, turnId: string) => {
+    // Still waiting for the last send's answer: what ran before that one counts.
+    if (!unansweredSendRef.current) {
+      loadingBeforeSendRef.current = isLoading;
+      busyBeforeSendRef.current = ['working', 'queued'].includes(activityBySession[sid]?.status ?? '');
+    }
+    unansweredSendRef.current = turnId;
+    changeActivity(sid, previous => previous?.status === 'queued' ? previous : { ...previous, status: 'working', detail: undefined });
+    setIsLoading(true);
+  };
+
+  /**
+   * Edit and resend: `text`, with the files of `message`, in its place. The
+   * transcript changes when the server says so (`handleRewound`); until then,
+   * or when it refuses, the text stays in the editor. Over the gateway only.
+   */
+  const resendMessage: ResendMessage = async (message, text) => {
+    const sid = activeSessionId;
+    if (!sid || !destinationReady || !visibleCurrentPane()) return 'This conversation is not ready yet. Try again.';
+    if (pendingResendRef.current) return 'Another edited message is being sent.';
+    if (text.startsWith('/')) return 'A command cannot take the place of a message.';
+    const files = message.attachments ?? [];
+    const content = text || attachmentsText(files);
+    const turnId = randomId();
+    const frame: ClientMessage = {
+      type: 'chat.send',
+      sessionId: sid,
+      content,
+      turnId,
+      replaces: message.id,
+      ...(files.length ? { fileRefs: files.map(file => ({ path: file.path })) } : {}),
+      ...(outputMode === 'auto' ? {} : { outputMode: outputMode === 'chat' ? 'inline' : 'file' }),
+      renders: ['inline_ui', 'skill_nudge'],
+    };
+    const refusal = unsendable(content, frame);
+    if (refusal) return `Not sent: ${refusal}`;
+    if (!gateway.send(frame)) return 'Not connected. Your message was not sent.';
+    beginSend(sid, turnId);
+    pendingSendRef.current = { sid, turnId };
+    return new Promise<string | undefined>(done => {
+      pendingResendRef.current = {
+        sid, turnId, done,
+        message: { id: Date.now().toString(), turnId, role: 'user', content, timestamp: new Date(), ...(files.length ? { attachments: files } : {}) },
+      };
+    });
+  };
+  const resendRef = useRef(resendMessage);
+  useEffect(() => { resendRef.current = resendMessage; });
+  const onResend = useCallback<ResendMessage>((message, text) => resendRef.current(message, text), []);
+
   // Send message
   /**
    * `inlineUiAction`: a view's answer (docs/plans/inline-ui-views-spec.md §4).
@@ -1894,8 +2091,11 @@ export default function ChatPage() {
     // The server takes no empty message: one made only of files names them.
     if (!userInput && sentFiles.length) userInput = attachmentsText(sentFiles);
 
+    const turnId = randomId();
+    ownTurnsRef.current.add(turnId);
     const userMessage: ChatMessageData = {
       id: Date.now().toString(),
+      turnId,
       role: 'user',
       content: userInput,
       timestamp: new Date(),
@@ -1917,7 +2117,6 @@ export default function ChatPage() {
       // flicker when the 10s poll later re-hydrated them from the DB.
     }));
 
-    const turnId = randomId();
     const frame: ClientMessage = {
       type: 'chat.send',
       sessionId: sid,
@@ -1941,11 +2140,7 @@ export default function ChatPage() {
         } }
         : {}),
     };
-    // What the server would refuse, said before sending: a message over the
-    // length limit is refused, and a frame over the size cap closes the socket.
-    const refusal = userInput.length > CHAT_MESSAGE_MAX_CHARS
-      ? `it is ${userInput.length.toLocaleString()} characters and the limit is ${CHAT_MESSAGE_MAX_CHARS.toLocaleString()}. Shorten it, or attach the text as a file.`
-      : gateway.frameTooLarge(frame);
+    const refusal = unsendable(userInput, frame);
     if (refusal) {
       const refusedSid = sid;
       updateSessionState(refusedSid, (prev) => ({
@@ -1961,14 +2156,7 @@ export default function ChatPage() {
       return;
     }
 
-    // Still waiting for the last send's answer: what ran before that one counts.
-    if (!unansweredSendRef.current) {
-      loadingBeforeSendRef.current = isLoading;
-      busyBeforeSendRef.current = ['working', 'queued'].includes(activityBySession[sid]?.status ?? '');
-    }
-    unansweredSendRef.current = turnId;
-    changeActivity(sid, previous => previous?.status === 'queued' ? previous : { ...previous, status: 'working', detail: undefined });
-    setIsLoading(true);
+    beginSend(sid, turnId);
 
     // The gateway is the primary transport. Not signed in yet (reconnecting)
     // → wait up to 10 s for it, then send. This avoids a race where we fall
@@ -2032,6 +2220,7 @@ export default function ChatPage() {
         classification?: { type: string };
         metadata?: MessageMetadata;
         media?: unknown;
+        apps?: unknown;
       }>('/chat', { message: userInput, sessionId: sid, fileRefs, outputMode: outputModeOverride, turnId })
         .finally(() => restSendsRef.current.delete(turnId));
       if (api.getWorkspaceId() !== origin.workspaceId) return;
@@ -2040,6 +2229,7 @@ export default function ChatPage() {
       const responseSid = result.sessionId || sid;
       if (responseSid) {
         clearPendingDraft(responseSid);
+        if (replacedTurnsRef.current.has(turnId)) return;
         if (!result.control) changeActivity(responseSid, () => responseActivity(result));
       }
       if (responseSid) {
@@ -2079,7 +2269,7 @@ export default function ChatPage() {
         }
       }
 
-      if (api.getWorkspaceId() !== origin.workspaceId) return;
+      if (api.getWorkspaceId() !== origin.workspaceId || replacedTurnsRef.current.has(turnId)) return;
       if (!backendReachable) {
         changeActivity(sid, () => ({ status: 'failed', detail: (error as Error).message }));
         updateSessionState(sid, (prev) => ({
@@ -2255,6 +2445,7 @@ export default function ChatPage() {
       },
       sendSuggestion: impersonating ? undefined : (text, blockId) => { void sendMessageRef.current(text, undefined, { inlineUiProvenance: blockId }); },
       editSuggestion: impersonating ? undefined : (text, blockId) => composerRef.current?.insertDraft(text, { inlineUiId: blockId }),
+      appendToComposer: impersonating ? undefined : (text) => composerRef.current?.appendText(text),
       // A view's answer: sent at once (steering a running turn, like a suggestion's Send).
       sendAction: impersonating ? undefined : (action, onRefused) => new Promise<void>((resolve, reject) => {
         sendMessageRef.current(action.text, undefined, {
@@ -2337,6 +2528,7 @@ export default function ChatPage() {
             statusMessage={statusMessage}
             streamingText={isLoading && streaming?.sessionId === activeSessionId ? streaming.text : null}
             onOpenFile={setOpenFilePath}
+            onResend={onResend}
             sessionId={activeSessionId ?? undefined}
             transcriptPositions={positions === NO_TRANSCRIPT_POSITIONS ? undefined : positions}
             historyReady={!!activeSessionId && appliedMessageLoadsRef.current.has(activeSessionId)}

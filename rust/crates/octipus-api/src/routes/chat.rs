@@ -76,7 +76,8 @@ struct ChatBody {
     file_refs: Vec<Value>,
     /// The model this turn's root agent runs on, instead of the session's.
     model: Option<String>,
-    /// The client's own id for this turn, echoed on the events that end it.
+    /// The client's own id for this turn, echoed on `chat.sent` and on the
+    /// events that end it.
     turn_id: Option<String>,
     want: Diagnostics,
 }
@@ -307,14 +308,11 @@ async fn chat_turn(
                 channel: body.channel.clone(),
                 forced_output_mode: body.output_mode,
                 spoken: body.spoken,
-                closing: None,
-                reservation: None,
                 attached_files: body.file_refs.clone(),
-                group_context: None,
-                read_only: false,
                 unattended: body.unattended(),
+                turn_id: body.turn_id.clone(),
                 model,
-                internal: octipus_agent::service::InternalTurn::default(),
+                ..MessageOptions::default()
             },
         )
         .await;

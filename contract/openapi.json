@@ -12061,7 +12061,7 @@
                     "type": "boolean"
                   },
                   "turnId": {
-                    "description": "The client's own id for this turn, echoed as `turnId` on the gateway events that end it (`chat.response`, `chat.error`)",
+                    "description": "The client's own id for this turn, echoed as `turnId` on the gateway events `chat.sent` (its message is stored) and `chat.response` or `chat.error` (its end)",
                     "maxLength": 64,
                     "minLength": 1,
                     "type": "string"

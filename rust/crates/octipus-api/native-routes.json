@@ -3951,6 +3951,11 @@
       "group": "sessions"
     },
     {
+      "method": "GET",
+      "path": "/api/sessions/{id}/apps/{appId}",
+      "group": "sessions"
+    },
+    {
       "method": "POST",
       "path": "/api/sessions/{id}/inline-ui/{blockId}/promote",
       "group": "sessions"

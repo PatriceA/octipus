@@ -313,6 +313,7 @@ fn schema(kind: &str) -> Option<Ty> {
             ),
             opt("mode", Ty::Enum(SEND_MODES)),
             opt("turnId", s_len(Some(1), Some(64))),
+            opt("replaces", uuid()),
         ]),
         "command" => obj(vec![
             t(),

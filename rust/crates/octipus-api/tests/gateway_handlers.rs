@@ -1861,3 +1861,58 @@ async fn compact_with_a_session_matches_node() {
     assert_eq!(entry["trigger"], "force");
     rust.close(None).await.unwrap();
 }
+
+/// A tool call that needs approval asks through the process's manager: the
+/// open socket hears of it once, and its answer resumes the call.
+#[tokio::test]
+async fn a_tool_approval_reaches_the_open_socket() {
+    let (_pg, pool) = world().await;
+    let f = front(&pool, &[]).await;
+    let mut got = vec![];
+    let mut ws = open(&f, "admin-token", &mut got).await;
+    let caller = octipus_tools::middleware::Caller {
+        user_id: ADMIN.into(),
+        agent_id: "agent-tool".into(),
+        session_id: SESSION.into(),
+        permissions: f
+            .state
+            .gateway_handler()
+            .map(|d| Arc::clone(d.permissions())),
+        ..Default::default()
+    };
+    assert!(caller.permissions.is_some());
+    let id = octipus_tools::approval::request(
+        &pool,
+        &caller,
+        "shell",
+        "execute",
+        &json!({"command": "ls"}),
+        "shell__execute",
+    )
+    .await
+    .unwrap();
+    let frame = until(&mut ws, &mut got, |v| {
+        v["event"]["type"] == "permission.request"
+    })
+    .await;
+    let asked = &frame["event"]["payload"];
+    assert_eq!(asked["requestId"], id.as_str(), "{frame}");
+    assert_eq!(asked["toolName"], "shell__execute");
+    assert_eq!(asked["args"], json!({"command": "ls"}));
+    send(
+        &mut ws,
+        json!({"type": "permission.respond", "requestId": id, "approved": true}),
+    )
+    .await;
+    let (approved, _) = octipus_tools::approval::wait(&pool, &caller, &id).await;
+    assert!(approved);
+    until(&mut ws, &mut got, |v| {
+        v["event"]["type"] == "permission.resolved"
+    })
+    .await;
+    settle(&mut ws, &mut got).await;
+    for kind in ["permission.request", "permission.resolved"] {
+        let told = got.iter().filter(|v| v["event"]["type"] == kind).count();
+        assert_eq!(told, 1, "{kind}: {got:?}");
+    }
+}

@@ -96,6 +96,7 @@ runs; a crashed run frees its key after 15 minutes.
 | PATCH | `/api/sessions/:id` | Change `title`, `status`, `context`, `metadata`, `pinned`, or [set it aside](#snooze-and-settle): `snoozedUntil`, `settled` |
 | GET | `/api/sessions/:id/messages` | Get session messages. A row's `metadata.attachments` lists its files: `{type: image\|audio\|file, path, filename, mimeType, size, source: user\|assistant}` |
 | POST | `/api/sessions/:id/attachments` | Upload files for a message (multipart `files`, ≤ 10 files of ≤ 10 MB): `{uploaded: [{path, name, size}]}`. Pass the paths as `fileRefs` of the message |
+| GET | `/api/sessions/:id/apps/:appId` | The page of an [MCP App](MCP-INTEGRATION.md#mcp-apps-a-page-under-the-answer) of an answer (`metadata.mcpApps`): `{ html }`, read from its server; 409 when the server cannot give it |
 | GET | `/api/sessions/:id/files?path=…` | One file of the session's folders. `type` is `text`, `image`, `audio`, `pdf`, `binary` or `too-large`; media come as `dataUrl`. `view=preview` answers a small copy of an image, `view=download` any file up to 10 MB as `type: download`. |
 | GET | `/api/sessions/:id/files/access?path=…` | Check whether a path is readable in this session with `{readable: boolean}`. Uses the same session scope and OS permissions as the file view without reading content or listing directories. |
 
@@ -278,7 +279,7 @@ filesystem or shell isolation.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| POST | `/api/chat` | Send a chat message. When the turn's own agent needs an action set to ASK, the request waits for an answer (`/api/chat/approve`), also from a client that cannot show the question: such a client needs those actions at ALLOW or DENY first. A program's turn (`oneShot: true` or `channel: "mcp"`) does not wait: ASK is refused at once, unless the chat's execution environment lets background work ask. A program that answers or watches `GET /api/permission-requests/pending` and `GET /api/chat/approvals/pending` itself sends `waitForApproval: true` as well: its turn then waits as any other. Interactive answers are replaced unless the body declares `renders: ["inline_ui"]` — a view by its text, an HTML block by a plain line. Your other connections learn the end of the turn on the gateway, as for `chat.send`: `chat.response` and `session.stats`, or `chat.error` for a message `/stop` dropped before it ran. `turnId` (1 to 64 characters, your own id) is echoed on `chat.response` and `chat.error`: a client that sends here and also listens uses it to show the answer once. `messageId` in the answer and in the event is the stored message, when there is one. The end of a program's turn carries `oneShot: true`: do not notify for it. A command that is answered at once (`/status`, `/help`, `/stop`) carries `control: true`, in the answer and on the event: it does not end a turn that runs. An `Idempotency-Key` replay publishes nothing again, and neither does a message that answers an open question. `model`, `toolsUsed`, `routedRoles` and `usage` are described below |
+| POST | `/api/chat` | Send a chat message. When the turn's own agent needs an action set to ASK, the request waits for an answer (`/api/chat/approve`), also from a client that cannot show the question: such a client needs those actions at ALLOW or DENY first. A program's turn (`oneShot: true` or `channel: "mcp"`) does not wait: ASK is refused at once, unless the chat's execution environment lets background work ask. A program that answers or watches `GET /api/permission-requests/pending` and `GET /api/chat/approvals/pending` itself sends `waitForApproval: true` as well: its turn then waits as any other. Interactive answers are replaced unless the body declares `renders: ["inline_ui"]` — a view by its text, an HTML block by a plain line. Your other connections learn the end of the turn on the gateway, as for `chat.send`: `chat.response` and `session.stats`, or `chat.error` for a message `/stop` dropped before it ran. `turnId` (1 to 64 characters, your own id) is echoed on `chat.sent`, `chat.response` and `chat.error`: a client that sends here and also listens uses it to show the answer once. `messageId` in the answer and in the event is the stored message, when there is one. The end of a program's turn carries `oneShot: true`: do not notify for it. A command that is answered at once (`/status`, `/help`, `/stop`) carries `control: true`, in the answer and on the event: it does not end a turn that runs. An `Idempotency-Key` replay publishes nothing again, and neither does a message that answers an open question. `model`, `toolsUsed`, `routedRoles` and `usage` are described below |
 | POST | `/api/chat/approve` | Respond to an approval request |
 
 `model` (a registry name or a model id) runs this turn's root agent on that
@@ -1283,7 +1284,7 @@ closed (codes 4001 and 4004) and must re-authenticate.
 | Type | Description |
 |------|-------------|
 | `auth` | Authentication handshake |
-| `chat.send` | Send chat message (requires `sessionId`, `content`; optional `workspaceId` — one of yours — for a session the server has not seen yet, `fileRefs`, `outputMode`, `attachments`, `mode`, `turnId` — echoed on the turn's `chat.response` / `chat.error` payloads, its `chat.delivery` and the `error` frames that answer it, with `sessionId`). `mode`: `auto` (default — a text message sent while a turn of that session runs steers it, `chat.message` with `injected: true`, when the running agent takes input mid-turn; otherwise it queues), `queue`, `steer` (refused when nothing running takes it) or `restart` (stop the running turn, run this next). Answered with `chat.delivery` `{ outcome: steered \| queued \| restarted \| refused, ahead?, reason? }` |
+| `chat.send` | Send chat message (requires `sessionId`, `content`; optional `workspaceId` — one of yours — for a session the server has not seen yet, `fileRefs`, `outputMode`, `attachments`, `mode`, `replaces`, `turnId` — echoed on the turn's `chat.response` / `chat.error` payloads, its `chat.delivery` and the `error` frames that answer it, with `sessionId`). `mode`: `auto` (default — a text message sent while a turn of that session runs steers it, `chat.message` with `injected: true`, when the running agent takes input mid-turn; otherwise it queues), `queue`, `steer` (refused when nothing running takes it) or `restart` (stop the running turn, run this next). `replaces`: the id of one of your own messages in this chat; it and everything after it leave the conversation and this message is answered in their place, always as `restart` ([Edit and resend](CHAT-CONTINUITY.md#edit-and-resend)). Answered with `chat.delivery` `{ outcome: steered \| queued \| restarted \| refused, ahead?, reason? }` |
 | `chat.steer` | Inject a message into the running turn of one of your sessions (with `mode` `auto`, a normal `chat.send` when nothing running takes it; `mode: 'steer'` refuses instead) |
 | `chat.interject` | A side question answered alongside a running turn |
 | `command` | Execute gateway command (`name`, optional `args`) |
@@ -1320,10 +1321,13 @@ answer to a command such as `/status`, which ends no turn, and `oneShot: true`
 the end of a program's turn, which needs no notification;
 `response.messageId` is the stored message),
 `chat.message` (`injected` steer, `sideChannel` answer, or `proactive` in-app
-delivery to `webchat:<your id>`), `permission.request` (a tool waits for your
-answer) / `permission.resolved` (`status` is `approved`, `denied` or `expired`;
-a question expires when its call is stopped or its record is deleted), each once
-per request and in this order,
+delivery to `webchat:<your id>`), `chat.sent` (`{messageId, turnId}`: the message
+of a `chat.send` or `POST /api/chat` with a `turnId` is stored), `chat.rewound`
+(`{messageId, turnId?}`: that message and everything after it left the
+conversation), `permission.request` (a tool waits for your answer) /
+`permission.resolved` (`status` is `approved`, `denied` or `expired`; a question
+expires when its call is stopped or its record is deleted), each once per request
+and in this order,
 `agent.approval_required` / `approval.resolved`, `document.*`,
 `model.install_progress`, `voice.speak`, `swarm.*`, `agent.*`,
 `tasks.changed` (one of your personal to-dos changed: `{taskId}`). Permission

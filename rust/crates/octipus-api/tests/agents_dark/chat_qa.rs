@@ -379,8 +379,9 @@ async fn agent_history_paging_and_foreign_mutations_preserve_scope() {
 const GATE: u32 = 1000;
 
 /// A fake OpenAI-compatible provider: every chat call is recorded and
-/// answered with `reply-<n>`, as JSON or as one SSE chunk.
-struct FakeProvider {
+/// answered with `reply-<n>`, as JSON or as one SSE chunk. A call whose last
+/// message says `HANG` gets no answer before its caller gives up.
+pub(super) struct FakeProvider {
     v1: String,
     seen: Arc<std::sync::Mutex<Vec<Value>>>,
     /// Every answer passes here; [`FakeProvider::hold`] closes it.
@@ -389,7 +390,7 @@ struct FakeProvider {
 }
 
 impl FakeProvider {
-    async fn start() -> Self {
+    pub(super) async fn start() -> Self {
         use axum::response::IntoResponse;
         let seen: Arc<std::sync::Mutex<Vec<Value>>> = Arc::default();
         let rec = Arc::clone(&seen);
@@ -406,6 +407,10 @@ impl FakeProvider {
                         seen.len()
                     };
                     drop(pass.acquire().await.unwrap());
+                    let last = body["messages"].as_array().and_then(|m| m.last());
+                    if last.is_some_and(|m| m.to_string().contains("HANG")) {
+                        tokio::time::sleep(std::time::Duration::from_mins(1)).await;
+                    }
                     let reply = format!("reply-{n}");
                     let model = body["model"].clone();
                     let usage =
@@ -475,7 +480,7 @@ impl FakeProvider {
         .expect("the model was not asked");
     }
 
-    fn calls(&self) -> Vec<Value> {
+    pub(super) fn calls(&self) -> Vec<Value> {
         self.seen.lock().unwrap().clone()
     }
 }
@@ -489,7 +494,13 @@ impl Drop for FakeProvider {
 }
 
 /// A custom-openai row on the fake provider, `hosting` its data policy.
-async fn model_row(pool: &PgPool, fake: &FakeProvider, name: &str, hosting: &str, default: bool) {
+pub(super) async fn model_row(
+    pool: &PgPool,
+    fake: &FakeProvider,
+    name: &str,
+    hosting: &str,
+    default: bool,
+) {
     sqlx::query(
         "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, is_default, supports_tools)
          VALUES ($1, 'custom-openai', $1, $2, $3::jsonb, true, $4, true)",
@@ -827,10 +838,13 @@ async fn boot_workers_check_and_deliver_session_monitors() {
     );
 }
 
-type GatewaySocket =
+pub(super) type GatewaySocket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-async fn gateway_frame(ws: &mut GatewaySocket, matches: impl Fn(&Value) -> bool) -> Value {
+pub(super) async fn gateway_frame(
+    ws: &mut GatewaySocket,
+    matches: impl Fn(&Value) -> bool,
+) -> Value {
     use futures_util::StreamExt;
     use tokio_tungstenite::tungstenite::Message;
 
@@ -971,7 +985,7 @@ async fn gateway_chat_honors_a_live_zero_session_token_budget() {
 }
 
 /// Every message text the provider was sent on call `i`.
-fn sent_text(call: &Value) -> String {
+pub(super) fn sent_text(call: &Value) -> String {
     call["messages"]
         .as_array()
         .into_iter()
@@ -2268,6 +2282,67 @@ fn assert_told(events: &[Value], reply: &Value, turn: Option<&str>) {
     assert_eq!(payload.get("turnId").and_then(Value::as_str), turn);
     assert_eq!(payload["response"]["response"], reply["response"]);
     assert_eq!(payload["response"]["sessionId"], reply["sessionId"]);
+}
+
+/// The client of a REST turn with an id learns, once, which stored row its
+/// message became, before the turn ends. Without an id, for a command and for
+/// a refused turn there is nothing to tell.
+#[tokio::test]
+async fn a_rest_message_is_told_by_its_stored_row() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "first-model", "cloud", true).await;
+    let (state, app, told) = told_state(&pool);
+    let log = Arc::clone(&told);
+    state.gateway().unwrap().hub().bus().subscribe(
+        "chat.sent",
+        Arc::new(move |e| {
+            log.lock().unwrap().push(json!({
+                "type": e.event.kind, "user": e.event.user_id,
+                "session": e.event.session_id, "payload": e.event.payload,
+            }));
+        }),
+    );
+
+    let asked = json!({"message": "hello there", "sessionId": CHAT, "turnId": "turn-1"});
+    let first = keyed(&app, "alice", asked.clone()).await;
+    assert_eq!(first.0, StatusCode::OK, "{first:?}");
+    let row: String = sqlx::query_scalar(
+        "SELECT id::text FROM messages WHERE role = 'user' AND content = 'hello there'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let events = take(&told);
+    let kinds: Vec<_> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["chat.sent", "chat.response", "session.stats"]);
+    assert_eq!(
+        events[0],
+        json!({"type": "chat.sent", "user": ALICE, "session": CHAT,
+               "payload": {"messageId": row, "turnId": "turn-1"}})
+    );
+    assert_eq!(keyed(&app, "alice", asked).await, first);
+    assert_eq!(take(&told), Vec::<Value>::new());
+
+    for body in [
+        json!({"message": "and now", "sessionId": CHAT}),
+        json!({"message": "/help", "sessionId": CHAT, "turnId": "turn-2"}),
+    ] {
+        turn(&app, body.clone()).await;
+        let events = take(&told);
+        assert!(
+            !events.is_empty() && events.iter().all(|e| e["type"] != "chat.sent"),
+            "{body}: {events:?}"
+        );
+    }
+    // An admin finds the chat; the turn is refused and nobody is told.
+    let body = json!({"message": "mine now", "sessionId": CHAT, "turnId": "turn-3"});
+    send(&app, "POST", "/api/chat", "admin", body).await;
+    assert_eq!(take(&told), Vec::<Value>::new());
+    drop(fake);
+    pool.close().await;
+    drop(pg);
 }
 
 /// A tab open on the conversation learns the end of a turn sent over REST;

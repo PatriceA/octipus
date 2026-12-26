@@ -6,7 +6,8 @@
 //! Node's `parseClientMessage` and through `octipus_api::gateway::protocol`.
 //! Accept/reject, the `INVALID_MESSAGE` text and the parsed message must be
 //! equal. `gateway_protocol_fixture.json` is Node's answer, recorded from the
-//! pinned reference.
+//! pinned reference; it has no answers for the fields added since
+//! (`ADDED_SINCE`), which the corpus leaves out and a test here covers.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
@@ -20,6 +21,9 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 const U: &str = "123e4567-e89b-12d3-a456-426614174000";
+
+/// Client fields the recorded reference never had: message type and field.
+const ADDED_SINCE: [(&str, &str); 1] = [("chat.send", "replaces")];
 
 fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/gateway_protocol_fixture.json")
@@ -225,8 +229,13 @@ fn apply(root: &Value, path: &[String], to: Option<&Value>) -> Value {
 }
 
 fn corpus() -> Vec<String> {
-    let schema = contract();
-    let messages = &schema["x-messages"]["clientToServer"];
+    let mut schema = contract();
+    let messages = &mut schema["x-messages"]["clientToServer"];
+    for (kind, field) in ADDED_SINCE {
+        let fields = messages[kind]["properties"].as_object_mut().unwrap();
+        fields.shift_remove(field).expect("a field of the contract");
+    }
+    let messages = &*messages;
     let mut frames: Vec<String> = [
         "", "{x", "null", "[]", "1", "\"x\"", "true", "{}", r#"{"type":5}"#, r#"{"type":"nope"}"#,
         r#"{"type":null}"#, r#"{"type":"ping","type":"auth"}"#, r#"{"type":"ping"} "#,
@@ -337,6 +346,21 @@ fn assert_equal(got: &[Value], want: &[Value], frames: &[String], what: &str) {
 fn rust_matches_the_recorded_fixture() {
     let frames = corpus();
     assert_equal(&run_rust(&frames), &recorded(), &frames, "fixture");
+}
+
+#[test]
+fn a_message_to_replace_is_named_by_its_id() {
+    let send = |replaces: &Value| {
+        parse_client_message(
+            &json!({"type": "chat.send", "sessionId": U, "content": "a", "replaces": replaces})
+                .to_string(),
+        )
+    };
+    assert_eq!(send(&json!(U)).unwrap()["replaces"], U);
+    for bad in [json!(null), json!(5), json!(""), json!("1766000000000")] {
+        let why = send(&bad).unwrap_err();
+        assert!(why.starts_with("Invalid message: replaces"), "{why}");
+    }
 }
 
 /// The corpus reaches every message type, accepted and refused.

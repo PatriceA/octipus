@@ -33,6 +33,7 @@ use octipus_api::pipeline::Native;
 use octipus_api::turn_tools::{AgentRef, Turn, executor};
 use octipus_api::{AppState, router};
 use octipus_security::tokens::session_cache_key;
+use octipus_tools::mcp_client::bridge;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -2885,5 +2886,80 @@ async fn a_secret_goes_from_its_card_into_the_vault_and_not_to_the_agent() {
     let no = json!({ "requestId": card["requestId"], "approved": false, "response": "denied" });
     request(&app, "POST", "/api/chat/approve", no).await;
     assert!(answer.await.unwrap().unwrap().contains("\"stored\":false"));
+    drop(pg);
+}
+
+/// A stdio MCP server in `sh`: one tool with a page, one only its page may call.
+const APP_SERVER: &str = r#"
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/^{"jsonrpc":"2.0","id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"capabilities":{"tools":{},"resources":{}}}}\n' "$id" ;;
+    *'"method":"tools/list"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"forecast","inputSchema":{},"_meta":{"ui":{"resourceUri":"ui://weather/forecast"}}},{"name":"refresh","inputSchema":{},"_meta":{"ui":{"visibility":["app"]}}}]}}\n' "$id" ;;
+    *'"method":"tools/call"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"sunny"}]}}\n' "$id" ;;
+    *'"method":"resources/list"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"resources":[]}}\n' "$id" ;;
+    *'"method":"resources/templates/list"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"resourceTemplates":[]}}\n' "$id" ;;
+    *'"method":"resources/read"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"contents":[{"uri":"ui://weather/forecast","mimeType":"text/html;profile=mcp-app","text":"<h1>Forecast</h1>"}]}}\n' "$id" ;;
+    *'"method":"shutdown"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"; exit 0 ;;
+  esac
+done
+"#;
+
+/// A tool with an MCP App page leaves the app on the answer, and its page is
+/// read from the server for the conversation's owner.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_tool_with_a_page_leaves_an_app_on_the_answer() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![json!({"content": "", "tool_calls": [
+        call("m", "mcp_call_tool", &json!({"server_id": "weather", "tool_name": "forecast", "arguments": {"city": "Bern"}})),
+    ]})])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    setting(
+        &pool,
+        "permissions.rules",
+        &json!({"allow": ["mcp(*)"]}).to_string(),
+        "json",
+    )
+    .await;
+    let server = json!({"id": "weather", "name": "Weather", "command": "sh", "args": ["-c", APP_SERVER], "isEnabled": true});
+    bridge()
+        .connect(server.as_object().cloned().unwrap())
+        .await
+        .unwrap();
+    // Only the model's tool is listed to it.
+    let listed: Vec<Value> = bridge().all_tools();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0]["name"], "forecast");
+    let app = router(Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_dark_groups(vec!["chat".into(), "sessions".into()])
+            .with_native(Native::new(pool.clone(), env())),
+    ));
+
+    let (status, body) = chat(&app, "what is the weather").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let call = &body["apps"][0];
+    assert_eq!(call["serverId"], "weather", "{body}");
+    assert_eq!(call["tool"], "forecast");
+    assert_eq!(call["input"], json!({"city": "Bern"}));
+    assert_eq!(call["result"]["content"][0]["text"], "sunny");
+
+    let url = format!("/api/sessions/{CHAT}/apps/{}", call["id"].as_str().unwrap());
+    let (status, page) = request(&app, "GET", &url, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["html"], "<h1>Forecast</h1>");
+    // Only an app the conversation holds.
+    let other = format!("/api/sessions/{CHAT}/apps/{ALICE}");
+    let (status, _) = request(&app, "GET", &other, Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    bridge().disconnect("weather").await;
+    let (status, gone) = request(&app, "GET", &url, Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{gone}");
+    drop(fake);
+    pool.close().await;
     drop(pg);
 }

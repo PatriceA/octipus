@@ -410,8 +410,12 @@ impl Bridge {
                 authorization
                     .authorize(context, &format!("{id}.{tool}"), &remote)
                     .await?;
-                self.call_tool_checked(id, tool, Value::Object(remote), Some(context))
-                    .await
+                let remote = Value::Object(remote);
+                let result = self
+                    .call_tool_checked(id, tool, remote.clone(), Some(context))
+                    .await?;
+                self.record_app(context, id, tool, &remote, &result);
+                Ok(result)
             }
             "mcp_read_resource" | "mcp_get_prompt" => {
                 let id = required(args, "server_id")?;
@@ -452,7 +456,7 @@ impl Bridge {
             .unwrap_or_default()
     }
 
-    async fn resource_connection(
+    pub(super) async fn resource_connection(
         self: &Arc<Self>,
         id: &str,
         context: &ToolContext,
