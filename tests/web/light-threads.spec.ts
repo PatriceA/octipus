@@ -79,7 +79,7 @@ test('a new thread starts from one text, by keyboard and with Companion off', as
   await expect(list(page).getByRole('link', { name: 'Tidy the garden 🌱', exact: true })).toHaveAttribute('href', '/chat?session=session-new&workspace=ws-solar');
   await expect(request(page)).toHaveCount(0);
   await expect(newThread(page)).toBeFocused();
-  expect(posts).toEqual([{ path: '', workspace: 'ws-solar', body: { title: 'Tidy the garden 🌱', request: 'Tidy the garden 🌱\nand water it', requestKey: expect.stringMatching(UUID) } }]);
+  expect(posts).toEqual([{ path: '', workspace: 'ws-solar', body: { title: 'Tidy the garden 🌱', request: 'Tidy the garden 🌱\nand water it', projectPath: null, requestKey: expect.stringMatching(UUID) } }]);
 
   // Started: the same words are another thread, here under a title of its own.
   await newThread(page).click();

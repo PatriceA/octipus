@@ -46,12 +46,12 @@ export function NewThread({ onStarted, onFailed, onClose }: {
   async function start() {
     if (!request || sending || busy.current || !project.data) return;
     busy.current = true;
-    const body = { title: draft.title.trim() || suggested, request, ...(offered ? { projectPath: folder } : {}) };
+    const body = { title: draft.title.trim() || suggested, request, projectPath: folder };
     const content = JSON.stringify(body);
     const forget = ({ [content]: _done, ...keys }: Record<string, string>) => keys;
     const send = async (requestKey: string) => {
-      // Chosen from here on, so that another default does not turn a retry into a second thread.
-      setDraft(current => ({ ...current, ...(offered ? { folder } : {}), error: '', sending: true, keys: { ...current.keys, [content]: requestKey } }));
+      // Chosen from here on, so that another default, or a first repository, does not turn a retry into a second thread.
+      setDraft(current => ({ ...current, folder, error: '', sending: true, keys: { ...current.keys, [content]: requestKey } }));
       return startedThreadSchema.parse(await api.post('/companion/threads', { ...body, requestKey }));
     };
     try {

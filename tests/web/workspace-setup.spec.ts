@@ -384,13 +384,23 @@ test('a thread starts in the default repository, another one, or none', async ({
   expect(posts.map(post => post.projectPath)).toEqual(['/srv/app', '/srv/docs', null]);
 });
 
-test('without repositories a thread says nothing about a folder', async ({ authenticatedPage: page }) => {
-  const { posts } = await openForm(page, {});
+test('without repositories a thread has no folder, and a retry stays the same request when some are added', async ({ authenticatedPage: page }) => {
+  let lost = true;
+  const { posts, elsewhere } = await openForm(page, {}, () => lost);
   await request(page).fill('Paint the fence');
   await startThread(page).click();
-  await expect.poll(() => posts.length).toBe(1);
+  await expect(page.getByRole('alert')).toContainText('does not start it twice');
   await expect(folder(page)).toHaveCount(0);
-  expect(Object.keys(posts[0]!).sort()).toEqual(['request', 'requestKey', 'title']);
+  elsewhere({ repos: [app] });
+  await page.getByRole('link', { name: 'To-dos', exact: true }).last().click();
+  await expect(page.getByRole('heading', { name: 'My Day' })).toBeVisible();
+  await page.goBack();
+  await expect(folder(page)).toHaveValue('');
+  lost = false;
+  await startThread(page).click();
+  await expect(request(page)).toHaveCount(0);
+  expect(posts.map(post => post.projectPath)).toEqual([null, null]);
+  expect(posts[1]!.requestKey).toBe(posts[0]!.requestKey);
 });
 
 test('the folder is part of the request, so another one gets another key', async ({ authenticatedPage: page }) => {
