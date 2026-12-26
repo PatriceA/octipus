@@ -799,6 +799,66 @@ async fn approval_respond(state: &AppState, gw: &Gateway, id: &str, user: &str, 
     gw.send_to_connection(id, &error_frame(code, &message, Map::new()));
 }
 
+/// Before a `chat.send` starts its turn: the terminal app picks the id of a
+/// conversation itself, so its first message makes the conversation; and the
+/// project folder a message names must be the conversation's.
+///
+/// The web app makes a conversation before its first message. An id it sends
+/// that is not stored belongs to a deleted one, which stays deleted.
+async fn ready_session(
+    state: &AppState,
+    conn: &ChatConnection,
+    workspace: Option<&str>,
+    frame: &Value,
+) -> Result<(), (&'static str, String)> {
+    let text = |k: &str| {
+        frame
+            .get(k)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    };
+    let session = text("sessionId").unwrap_or_default();
+    let message = text("content").unwrap_or_default();
+    if !is_uuid(session) || octipus_agent::service::is_session_control_message(message) {
+        return Ok(());
+    }
+    let project = text("projectPath");
+    if conn.client_type != "webchat" && text("replaces").is_none() {
+        let db = state.db().map_err(|e| ("SESSION_ERROR", e.to_string()))?;
+        let known: Option<bool> =
+            sqlx::query_scalar("SELECT true FROM sessions WHERE id = $1::uuid")
+                .bind(session)
+                .fetch_optional(db)
+                .await
+                .map_err(|e| ("SESSION_ERROR", e.to_string()))?;
+        if known.is_none() {
+            commands::resolve_session(
+                state,
+                db,
+                session,
+                &conn.user_id,
+                &conn.client_type,
+                workspace,
+                project,
+            )
+            .await
+            .map_err(|why| ("SESSION_NOT_STARTED", why))?;
+        }
+    }
+    let Some(path) = project else {
+        return Ok(());
+    };
+    crate::project_folder::for_message(state, &conn.user_id, session, path)
+        .await
+        .map_err(|why| {
+            let code = match &why {
+                crate::project_folder::NotAssigned::Busy(_) => "PROJECT_CONFLICT",
+                crate::project_folder::NotAssigned::Refused(_) => "PROJECT_UNAVAILABLE",
+            };
+            (code, why.message().to_owned())
+        })
+}
+
 fn no_handler(gw: &Gateway, id: &str, kind: &str) {
     gw.send_to_connection(
         id,
@@ -845,7 +905,19 @@ impl MessageHandler for Dispatcher {
                 let chat = Arc::clone(self.chat.get()?);
                 let conn = Self::chat_connection(context);
                 let reply = Self::reply_to(gateway, connection_id);
+                let state = self.state.clone();
+                let workspace = context.workspace_id.clone();
                 return Some(Box::pin(async move {
+                    if kind == "chat.send"
+                        && let Some(state) = state.upgrade()
+                        && let Err((code, why)) =
+                            Box::pin(ready_session(&state, &conn, workspace.as_deref(), &message))
+                                .await
+                    {
+                        let extra = super::protocol::chat_send_echo(Some(&message));
+                        reply(error_frame(code, &why, extra));
+                        return Ok(());
+                    }
                     if kind == "chat.interject" {
                         let session = message["sessionId"].as_str().unwrap_or_default();
                         let text = message["content"].as_str().unwrap_or_default();
