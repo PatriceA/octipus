@@ -436,6 +436,37 @@ async fn spawn_agent_hooks_run_root_and_direct_turns() {
         );
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+    // Its session holds what it was asked and answered, so a reply there
+    // continues from the run; the session is named after the routine.
+    let stored = async || -> Vec<(String, String, String)> {
+        sqlx::query_as(
+            "SELECT m.role::text, m.content, s.title FROM messages m
+               JOIN sessions s ON s.id = m.session_id JOIN hooks h ON h.session_id = s.id
+              WHERE h.id = $1::uuid ORDER BY m.created_at",
+        )
+        .bind(&direct)
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    let mut rows = stored().await;
+    while rows.len() < 2 {
+        assert!(tokio::time::Instant::now() < deadline, "{rows:?}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        rows = stored().await;
+    }
+    let title = "Routine: direct".to_owned();
+    assert_eq!(
+        rows,
+        [
+            (
+                "user".into(),
+                "You are the direct worker".into(),
+                title.clone()
+            ),
+            ("assistant".into(), "done".into(), title),
+        ]
+    );
     {
         let bodies = chats.lock().unwrap();
         let text: Vec<String> = bodies.iter().map(Value::to_string).collect();
