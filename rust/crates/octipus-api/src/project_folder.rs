@@ -515,7 +515,7 @@ pub(crate) async fn for_message(
         return Ok(());
     }
     let ws = ws.as_deref();
-    let context: Value = match context {
+    let mut context: Value = match context {
         Some(text) => serde_json::from_str(&text).map_err(|e| e.to_string())?,
         None => json!({}),
     };
@@ -525,9 +525,8 @@ pub(crate) async fn for_message(
         let Err(NotAssigned::Busy(_)) = taken else {
             return taken;
         };
-        // Another first message was faster.
-        let context = context_of(db, session).await?;
-        return Err(elsewhere(&context, path));
+        // Another first message was faster, perhaps with the same folder.
+        context = context_of(db, session).await?;
     }
     if is_shared_workspace(db, ws)
         .await

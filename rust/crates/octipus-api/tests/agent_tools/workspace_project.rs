@@ -625,6 +625,24 @@ async fn one_of_two_first_messages_decides_the_folder() {
         );
         assert!(lost["error"].as_str().unwrap().contains(&works), "{lost}");
     }
+    // With the same folder none is refused.
+    for n in 7..=12 {
+        let session = format!("eeeeeeee-0000-4000-8000-{n:012}");
+        exec(
+            &pool,
+            &format!("INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id) VALUES ('{session}', '{ALICE}', '{WS_A}', 'webchat', 'e{n}')"),
+        )
+        .await;
+        let all = (0..4).map(|_| {
+            new_chat(
+                &app,
+                json!({"message": "SAME", "sessionId": session, "projectPath": folders[0]}),
+            )
+        });
+        for (status, body) in futures_util::future::join_all(all).await {
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+    }
     drop(fake);
     pool.close().await;
     drop(pg);
