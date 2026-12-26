@@ -30,6 +30,7 @@ fn goal(state: &str) -> GoalFacts<'_> {
         state,
         reviewed: 0,
         actions: &[],
+        dropped: None,
     }
 }
 

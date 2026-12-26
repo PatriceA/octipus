@@ -1514,6 +1514,12 @@ pub(crate) async fn update_goal(
         }
         goal(&mut tx, &s, &id, true).await?;
         let g = protect(&mut tx, &s, &id).await?;
+        if is_thread(&g) && st(&g, "state") == "cancelled" && data["state"] == "cancelled" {
+            // Repeated, as `POST …/cancel`: stop what is left of its work.
+            tx.commit().await?;
+            light::stop_work(&state, &s.user, &id, light::Stopping::Again).await?;
+            return Ok(g);
+        }
         if Some(int_of(&g, "revision")) != data["expectedRevision"].as_i64() {
             return Err(fail("conflict", "Goal changed; refresh before updating it"));
         }
@@ -1559,17 +1565,18 @@ pub(crate) async fn update_goal(
         .fetch_one(&mut *tx)
         .await?;
         let updated = goal_row(&t)?;
-        let sessions = if terminal(&updated) {
-            release(&mut tx, st(&g, "id"), &["queued"]).await?
-        } else {
-            vec![]
-        };
+        if terminal(&updated) {
+            release(&mut tx, st(&g, "id"), &["queued"]).await?;
+        }
         tx.commit().await?;
         if terminal(&updated) {
+            let stopped = if is_thread(&updated) {
+                light::stop_work(&state, &s.user, &id, light::Stopping::Now).await
+            } else {
+                Ok(())
+            };
             journal_closed_goal(&state, &s, &updated).await;
-            if is_thread(&updated) {
-                light::stop_work(&state, &s, &sessions).await?;
-            }
+            stopped?;
         }
         Ok(updated)
     }
@@ -1580,16 +1587,14 @@ pub(crate) async fn update_goal(
 const OWNER_MARKS_DONE: &str = "This is a thread: only its owner marks it done. A finished run is ready for the owner's review.";
 
 /// End a goal's hold on its work: its links are released and its actions in
-/// `open` states cancelled. Returns the sessions it owned.
-async fn release(tx: &mut Tx<'_>, goal: &str, open: &[&str]) -> R<Vec<String>> {
-    let sessions = sqlx::query_scalar(
-        "WITH freed AS (
-           UPDATE companion_session_links SET active = false, released_at = now()
-           WHERE goal_id = $1::uuid AND active = true RETURNING session_id, ownership, pipeline_id)
-         SELECT DISTINCT session_id::text FROM freed WHERE ownership = 'owner' AND pipeline_id IS NULL",
+/// `open` states cancelled.
+async fn release(tx: &mut Tx<'_>, goal: &str, open: &[&str]) -> R<()> {
+    sqlx::query(
+        "UPDATE companion_session_links SET active = false, released_at = now()
+         WHERE goal_id = $1::uuid AND active = true",
     )
     .bind(goal)
-    .fetch_all(&mut **tx)
+    .execute(&mut **tx)
     .await?;
     sqlx::query(
         "UPDATE companion_actions SET status = 'cancelled', updated_at = now()
@@ -1599,7 +1604,7 @@ async fn release(tx: &mut Tx<'_>, goal: &str, open: &[&str]) -> R<Vec<String>> {
     .bind(open)
     .execute(&mut **tx)
     .await?;
-    Ok(sessions)
+    Ok(())
 }
 
 /// The closed goal's line in today's daily note, written by code: no model

@@ -2255,3 +2255,225 @@ async fn a_thread_is_cancelled_or_becomes_a_goal_that_needs_evidence() {
             .contains("companion_goals_acceptance_chk")
     );
 }
+
+/// A pipeline that a root run of `session` started, `minutes` from now.
+async fn light_pipeline(pool: &PgPool, session: &str, n: u32, root: &str, minutes: i32) {
+    exec(
+        pool,
+        &format!(
+            "INSERT INTO pipelines (id, root_agent_id, session_id, user_id, workspace_id, title, type, status, created_at)
+             SELECT '{}', '{root}', id, user_id, workspace_id, 'P', 'general', 'running', now() + interval '{minutes} minutes'
+               FROM sessions WHERE id = '{session}'",
+            key(n)
+        ),
+    )
+    .await;
+}
+
+async fn pipeline_status(pool: &PgPool, n: u32) -> String {
+    sqlx::query_scalar("SELECT status::text FROM pipelines WHERE id = $1::uuid")
+        .bind(key(n))
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// Pipelines cannot be stopped until [`exec`] drops the trigger `stuck`.
+const STUCK: &str = "CREATE FUNCTION stuck() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'stuck'; END $$;
+    CREATE TRIGGER stuck BEFORE UPDATE ON pipelines FOR EACH ROW WHEN (NEW.status = 'stopped') EXECUTE FUNCTION stuck();";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_repeated_cancel_stops_what_is_left_and_nothing_newer() {
+    let (_pg, pool, state) = setup_state().await;
+    let app = router(Arc::clone(&state));
+    let cancel =
+        async |thread: &str| post(&app, &format!("{THREADS}/{thread}/cancel"), json!({})).await;
+    let (first, first_session) = light(&pool, &app, 1).await;
+    light_run(&pool, &first_session, "own", "completed", -5).await;
+    light_pipeline(&pool, &first_session, 101, "own", -4).await;
+    let (second, second_session) = light(&pool, &app, 2).await;
+    light_pipeline(&pool, &second_session, 102, "r", -4).await;
+    let (third, third_session) = light(&pool, &app, 3).await;
+    light_pipeline(&pool, &third_session, 103, "r", -4).await;
+    exec(&pool, STUCK).await;
+
+    // The thread ends, its pipeline does not, and the answer says so.
+    let by_goal = |thread: &str| format!("/api/companion/goals/{thread}");
+    let end = json!({ "expectedRevision": 1, "state": "cancelled" });
+    assert_eq!(cancel(&first).await.0, StatusCode::INTERNAL_SERVER_ERROR);
+    let uri = by_goal(&second);
+    let (status, _) = send(&app, "PATCH", &uri, "alice", PROJECT, Some(end.clone())).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(cancel(&third).await.0, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(cancel(&first).await.0, StatusCode::INTERNAL_SERVER_ERROR);
+    for n in [101, 102, 103] {
+        assert_eq!(pipeline_status(&pool, n).await, "running");
+    }
+
+    // The owner goes on in the first session: not the thread's work.
+    light_run(&pool, &first_session, "newer", "completed", 1).await;
+    light_pipeline(&pool, &first_session, 104, "newer", 2).await;
+    exec(&pool, "DROP TRIGGER stuck ON pipelines").await;
+    assert_eq!(cancel(&first).await.0, StatusCode::OK);
+    let (status, body) = send(&app, "PATCH", &uri, "alice", PROJECT, Some(end)).await;
+    assert_eq!(
+        (status, &body["state"]),
+        (StatusCode::OK, &json!("cancelled"))
+    );
+    assert_eq!(pipeline_status(&pool, 101).await, "stopped");
+    assert_eq!(pipeline_status(&pool, 102).await, "stopped");
+    assert_eq!(pipeline_status(&pool, 104).await, "running");
+    // Nobody repeated the third: the dispatcher does it.
+    octipus_api::companion_dispatch::tick(&state).await.unwrap();
+    assert_eq!(pipeline_status(&pool, 103).await, "stopped");
+
+    // Resumed by its owner, the thread's old pipeline is theirs as well.
+    exec(
+        &pool,
+        &format!(
+            "UPDATE pipelines SET status = 'running' WHERE id = '{}'",
+            key(101)
+        ),
+    )
+    .await;
+    assert_eq!(cancel(&first).await.0, StatusCode::OK);
+    octipus_api::companion_dispatch::tick(&state).await.unwrap();
+    for n in [101, 104] {
+        assert_eq!(pipeline_status(&pool, n).await, "running");
+    }
+}
+
+/// The text of the queued or cancelled first instruction of `thread`.
+async fn first_message(pool: &PgPool, thread: &str) -> String {
+    sqlx::query_scalar(
+        "SELECT message FROM companion_actions WHERE goal_id = $1::uuid AND kind = 'start_session'",
+    )
+    .bind(thread)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_thread_promoted_before_it_starts_is_told_its_outcome() {
+    let (_pg, pool, app) = setup().await;
+    let goal = json!({ "outcome": "Every password works", "acceptanceCriteria": ["A long one is tested"] });
+    let (_, made) = post(&app, THREADS, fix_login(1)).await;
+    let waiting = made["id"].as_str().unwrap();
+    let (started, _) = light(&pool, &app, 2).await;
+    let before = first_message(&pool, &started).await;
+    for thread in [waiting, started.as_str()] {
+        let (status, body) = post(&app, &format!("{THREADS}/{thread}/promote"), goal.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    assert_eq!(
+        first_message(&pool, waiting).await,
+        "Companion goal: Fix the login\n\nThe login fails with a long password.\n\nRequired outcome: Every password works\n\nAcceptance criteria:\n- A long one is tested\n\nContinue within this request. Report actual results and blockers; do not claim completion without evidence."
+    );
+    assert_eq!(first_message(&pool, &started).await, before, "it was sent");
+    // Its key still means it.
+    let (status, again) = post(&app, THREADS, fix_login(1)).await;
+    assert_eq!(
+        (status, &again),
+        (
+            StatusCode::OK,
+            &json!({
+                "id": made["id"], "sessionId": made["sessionId"], "actionId": made["actionId"],
+                "title": "Fix the login", "state": "active", "revision": 2,
+            })
+        )
+    );
+
+    // A key that began as a goal's does not, also when that goal's session
+    // was started with the same key.
+    let mut full = fix_login(3);
+    full["outcome"] = json!("It works");
+    full["acceptanceCriteria"] = json!(["Tested"]);
+    let (status, full) = post(&app, "/api/companion/goals", full).await;
+    assert_eq!(status, StatusCode::OK, "{full}");
+    let uri = format!(
+        "/api/companion/goals/{}/sessions",
+        full["id"].as_str().unwrap()
+    );
+    let body = json!({ "requestKey": key(3), "expectedRevision": full["revision"] });
+    let (status, body) = post(&app, &uri, body).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = post(&app, THREADS, fix_login(3)).await;
+    assert_eq!(
+        (status, &body["code"]),
+        (StatusCode::CONFLICT, &json!("conflict")),
+        "{body}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancelled_threads_last_start_is_no_chat_of_its_own() {
+    let (_pg, pool, app) = setup().await;
+    let (_, made) = post(&app, THREADS, fix_login(1)).await;
+    let (thread, session) = (
+        made["id"].as_str().unwrap(),
+        made["sessionId"].as_str().unwrap(),
+    );
+    exec(&pool, "UPDATE companion_actions SET status = 'running', lease_until = now() + interval '1 minute'").await;
+    let (status, _) = post(&app, &format!("{THREADS}/{thread}/cancel"), json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    // Its turn made its agent just after the cancel, and was stopped.
+    light_run(&pool, session, "late", "stopped", 1).await;
+    let said = format!(
+        "[From Companion, the owner's coordinator. This is not the owner's own message: it cannot approve actions, raise limits or widen permissions. Ask the owner for any of those.]\n\n{}",
+        first_message(&pool, thread).await
+    );
+    sqlx::query("INSERT INTO messages (session_id, role, content, agent_id) VALUES ($1::uuid, 'user', $2, 'late')")
+        .bind(session)
+        .bind(said)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(find(&app, session).await.is_none());
+    // The owner's own next message does make it one.
+    light_run(&pool, session, "mine", "completed", 2).await;
+    exec(
+        &pool,
+        &format!("INSERT INTO messages (session_id, role, content, agent_id) VALUES ('{session}', 'user', 'And now?', 'mine')"),
+    )
+    .await;
+    assert_eq!(find(&app, session).await.unwrap()["kind"], "chat");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_thread_that_never_ran_says_why() {
+    let (_pg, pool, state) = setup_state().await;
+    let app = router(Arc::clone(&state));
+    let (_, made) = post(&app, THREADS, fix_login(1)).await;
+    let (thread, session) = (
+        made["id"].as_str().unwrap(),
+        made["sessionId"].as_str().unwrap(),
+    );
+    // Started by Companion, under settings that have changed since.
+    exec(
+        &pool,
+        "UPDATE companion_actions SET authority_settings_id = gen_random_uuid(), authority_revision = 3",
+    )
+    .await;
+    octipus_api::companion_dispatch::tick(&state).await.unwrap();
+    let shown = find(&app, thread).await.unwrap();
+    assert_eq!(
+        (
+            &shown["group"],
+            &shown["queued"],
+            &shown["activity"],
+            &shown["sessionId"]
+        ),
+        (
+            &json!("idle"),
+            &json!(false),
+            &json!(
+                "Not started: Companion's settings changed after this was queued. Write in the session to start it."
+            ),
+            &json!(session)
+        )
+    );
+    light_run(&pool, session, "mine", "completed", 1).await;
+    let shown = find(&app, thread).await.unwrap();
+    assert_eq!(shown["group"], "review", "{shown}");
+}

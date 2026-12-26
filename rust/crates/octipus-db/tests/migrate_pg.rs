@@ -468,6 +468,44 @@ async fn fresh_database_migrated_by_rust_equals_the_contract_dump() {
     assert_eq!(again.previous, migrations.last().map(|m| m.when));
 }
 
+/// A goal without an outcome or criteria can still be changed afterwards.
+#[tokio::test]
+async fn an_old_goal_without_criteria_becomes_a_thread() {
+    let pg = Pg::start();
+    let migrations = read_migrations(&migrations_dir()).unwrap();
+    let end = migrations
+        .iter()
+        .position(|migration| migration.tag == "0221_companion_threads")
+        .unwrap();
+    let mut conn = pg.conn().await;
+    migrate(&mut conn, &migrations[..end]).await.unwrap();
+    sqlx::raw_sql(
+        r#"INSERT INTO users (id, username) VALUES ('11111111-1111-4111-8111-111111111111', 'goals');
+           INSERT INTO workspaces (id, user_id, slug, name, files_dir, is_default, kind) VALUES
+             ('11111111-1111-4111-8111-111111111112', '11111111-1111-4111-8111-111111111111', 'default', 'D', 'd', true, 'personal');
+           INSERT INTO companion_goals (user_id, workspace_id, request_key, title, request, outcome, acceptance_criteria)
+           SELECT '11111111-1111-4111-8111-111111111111', '11111111-1111-4111-8111-111111111112', gen_random_uuid(), t, 'r', o, c::jsonb
+             FROM (VALUES ('full', 'o', '["c"]'), ('no criteria', 'o', '[]'), ('no list', 'o', '{}'), ('no outcome', '', '["c"]')) v(t, o, c);"#,
+    ).execute(&mut conn).await.unwrap();
+    migrate(&mut conn, &migrations[..=end]).await.unwrap();
+    let kinds: Vec<(String, String, String)> = sqlx::query_as(
+        "UPDATE companion_goals SET protection_level = 2 RETURNING title, kind, outcome",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .unwrap();
+    let is = |t: &str, k: &str, o: &str| (t.to_owned(), k.to_owned(), o.to_owned());
+    assert_eq!(
+        kinds,
+        [
+            is("full", "goal", "o"),
+            is("no criteria", "thread", "o"),
+            is("no list", "thread", "o"),
+            is("no outcome", "thread", "")
+        ]
+    );
+}
+
 #[tokio::test]
 async fn file_product_migration_backfills_latest_events_for_existing_sessions() {
     let pg = Pg::start();

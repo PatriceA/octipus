@@ -277,7 +277,7 @@ labels reflect blast radius, not contract guarantees.
   one message and it starts two threads. A finished run is ready for your review;
   only you mark a thread done. Cancelling one stops its work, and adding an outcome
   and criteria makes it a goal that needs evidence. Queued work now says in plain
-  words what it waits for. For integrators: `POST /api/companion/threads`, its
+  words what it waits for, and a thread that never started says why. For integrators: `POST /api/companion/threads`, its
   `done`, `cancel` and `promote`, `kind` on goals and threads, and the tool
   `companion__start_thread`. See
   [Project home](docs/WORKSPACE_DESK.md#project-home).

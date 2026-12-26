@@ -56,8 +56,11 @@ with supervision on, at Coordinate or Repair.
 - Only you mark a light thread done. That is refused while work is queued or
   running, or when a run finished after the result you saw.
 - Cancelling one drops its queued work and stops its running turn.
+- If it never started, for example because Companion's settings changed, the list
+  says why.
 - Give it an outcome and criteria to make it a goal. It then completes only with
-  evidence, like every goal.
+  evidence, like every goal. If its work has already started, tell its session the
+  criteria.
 
 Its session is not pinned. The cleanup leaves it alone while the thread is open;
 after that it ages like any chat. A light thread that becomes a goal gets its

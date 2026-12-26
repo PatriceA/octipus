@@ -8,8 +8,10 @@ use super::{
     R, Reply, S, Scope, Stamp, State, Tx, Value, begin, check_id, done, fail, goal, goal_row,
     insert_session, internal, is_thread, journal_closed_goal, json, member, merged, no_templates,
     node_body, now_iso, object_body, project_folder, release, row, scope, session, session_context,
-    st, start_message, stop_owned_session, terminal, uuid, z, zod,
+    st, start_message, terminal, uuid, z, zod,
 };
+
+use crate::companion_dispatch::DELEGATED_HEADER;
 
 fn create_schema(v: Option<&Value>) -> Result<Value, Vec<Issue>> {
     z::object(
@@ -167,6 +169,8 @@ async fn started(
     let (g, action, context): (String, Option<String>, Option<String>) = sqlx::query_as(
         "SELECT to_jsonb(g)::text, to_jsonb(a)::text, se.context::text FROM companion_goals g
            LEFT JOIN companion_actions a ON a.goal_id = g.id AND a.request_key = g.request_key AND a.kind = 'start_session'
+             -- Made with its thread. A goal's own first session comes later.
+             AND a.created_at = g.created_at
            LEFT JOIN sessions se ON se.id = a.session_id
           WHERE g.user_id = $1::uuid AND g.workspace_id = $2::uuid AND g.request_key = $3::uuid",
     )
@@ -233,8 +237,8 @@ async fn locked(tx: &mut Tx<'_>, s: &Scope, id: &str) -> R<Value> {
     })
 }
 
-/// End the thread `g` in `state`. Returns it and the sessions it owned.
-async fn end(tx: &mut Tx<'_>, g: &Value, state: &str) -> R<(Value, Vec<String>)> {
+/// End the thread `g` in `state`. Returns it.
+async fn end(tx: &mut Tx<'_>, g: &Value, state: &str) -> R<Value> {
     let t: String = sqlx::query_scalar(
         "UPDATE companion_goals g SET state = $2, revision = revision + 1, updated_at = now(),
            completed_at = CASE WHEN $2 = 'completed' THEN now() END
@@ -245,8 +249,8 @@ async fn end(tx: &mut Tx<'_>, g: &Value, state: &str) -> R<(Value, Vec<String>)>
     .fetch_one(&mut **tx)
     .await?;
     // An interrupted action would hold a place among the running ones for good.
-    let sessions = release(tx, st(g, "id"), &["queued", "unknown"]).await?;
-    Ok((goal_row(&t)?, sessions))
+    release(tx, st(g, "id"), &["queued", "unknown"]).await?;
+    goal_row(&t)
 }
 
 /// `POST /companion/threads/{id}/done` `{through}`: the owner marks a thread
@@ -294,7 +298,7 @@ pub(crate) async fn mark_done(
                     "This thread has newer work than you saw; refresh and look at it first",
                 ));
             }
-            let (g, _) = end(&mut tx, &g, "completed").await?;
+            let g = end(&mut tx, &g, "completed").await?;
             tx.commit().await?;
             journal_closed_goal(&state, &s, &g).await;
             Ok(summary(&g))
@@ -343,6 +347,7 @@ async fn unfinished(
 }
 
 /// `POST /companion/threads/{id}/cancel`: the thread ends and its work stops.
+/// Repeated, it stops what is left of that work.
 pub(crate) async fn cancel(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
@@ -361,37 +366,145 @@ pub(crate) async fn cancel(
                 ));
             }
             match st(&g, "state") {
-                "cancelled" => return Ok(summary(&g)),
+                "cancelled" => {
+                    drop(tx);
+                    stop_work(&state, &s.user, &id, Stopping::Again).await?;
+                    return Ok(summary(&g));
+                }
                 "completed" => return Err(fail("conflict", "This thread is already done")),
                 _ => {}
             }
-            let (g, sessions) = end(&mut tx, &g, "cancelled").await?;
+            let g = end(&mut tx, &g, "cancelled").await?;
             tx.commit().await?;
+            let stopped = stop_work(&state, &s.user, &id, Stopping::Now).await;
             journal_closed_goal(&state, &s, &g).await;
-            stop_work(&state, &s, &sessions).await?;
+            stopped?;
             Ok(summary(&g))
         }
         .await,
     )
 }
 
-/// Stop what runs or waits in a cancelled thread's `sessions`. A turn that
-/// the dispatcher is only just starting is stopped by its next tick.
-pub(super) async fn stop_work(state: &AppState, s: &Scope, sessions: &[String]) -> R<()> {
-    for session in sessions {
-        if let Some(host) = state.agents.get() {
-            // The mark reaches a turn whose agent has not started yet.
-            let _ = host.service.turns.stop_running(&s.user, Some(session));
-            host.service.stop_queued(session, &s.user);
-        }
-        stop_owned_session(
-            state,
-            s,
-            session,
-            "companion_cancel",
-            "The owner cancelled this thread.",
-        )
+/// Whether the root run `run` carries out an instruction of the goal `goal`:
+/// it began with the words of one of its actions.
+pub(super) fn runs_for(run: &str, goal: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM messages m JOIN companion_actions c ON c.session_id = m.session_id
+           WHERE m.agent_id = {run}.id AND m.session_id = {run}.session_id AND m.role = 'user'
+             AND c.goal_id = {goal} AND starts_with(m.content, '{}') AND strpos(m.content, c.message) > 0)",
+        DELEGATED_HEADER.replace('\'', "''")
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Stopping {
+    /// The thread has just ended: all that runs or waits in its sessions.
+    Now,
+    /// Later: only what is left of the thread's own work, for its owner may
+    /// have gone on in those sessions.
+    Again,
+}
+
+/// Stop the work of the cancelled thread `goal`. It tries everything and
+/// returns the first failure.
+pub(super) async fn stop_work(state: &AppState, user: &str, goal: &str, when: Stopping) -> R<()> {
+    let db = state.db().map_err(|e| internal(&e.to_string()))?;
+    let its_run = format!(
+        "(a.created_at <= l.released_at OR {})",
+        runs_for("a", "l.goal_id")
+    );
+    let open_pipe = "p.session_id = l.session_id AND p.user_id::text = $2
+        AND p.status IN ('planning', 'running', 'awaiting_approval')";
+    // One that was interrupted since runs again because someone resumed it.
+    let its_pipe = format!(
+        "(coalesce((p.metadata->'interruption'->>'at')::timestamptz <= l.released_at, true)
+          AND (p.created_at <= l.released_at
+            OR EXISTS (SELECT 1 FROM agents a WHERE a.id = p.root_agent_id AND {its_run})))"
+    );
+    let live = "a.session_id = l.session_id AND a.user_id = $2 AND a.status = 'running'
+        AND a.parent_agent_id IS NULL";
+    let left: Vec<(String, Vec<String>, Vec<String>, bool)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT l.session_id::text,
+               ARRAY(SELECT a.id FROM agents a WHERE {live} AND {its_run}),
+               ARRAY(SELECT p.id::text FROM pipelines p WHERE {open_pipe} AND {its_pipe}),
+               EXISTS (SELECT 1 FROM agents a WHERE {live} AND a.metadata->>'root' = 'true' AND NOT {its_run})
+                 OR EXISTS (SELECT 1 FROM pipelines p WHERE {open_pipe} AND NOT {its_pipe})
+             FROM companion_session_links l
+             WHERE l.goal_id = $1::uuid AND NOT l.active AND l.ownership = 'owner' AND l.pipeline_id IS NULL"
+        )))
+        .bind(goal)
+        .bind(user)
+        .fetch_all(db)
         .await?;
+    let now = when == Stopping::Now;
+    if let (true, Some(host)) = (now, state.agents.get()) {
+        for (session, ..) in &left {
+            // The mark reaches a turn whose agent has not started yet.
+            let _ = host.service.turns.stop_running(user, Some(session));
+            host.service.stop_queued(session, user);
+        }
+    }
+    let actor = octipus_agent::pipeline_walk::StopActor {
+        user_id: user.to_owned(),
+        event: "companion_cancel".into(),
+    };
+    let mut failed = None;
+    for (session, runs, pipelines, others) in left {
+        let anything = !(runs.is_empty() && pipelines.is_empty());
+        if let Some(manager) = crate::agent_host::live_manager(state) {
+            if now || (anything && !others) {
+                let _ = manager.stop_session(&session, Some(user));
+            } else {
+                for run in runs.iter().filter(|run| manager.get(run).is_some()) {
+                    manager.stop(run, true, Some(user));
+                }
+            }
+        }
+        for run in pipelines {
+            if let Err(e) =
+                octipus_agent::pipeline_walk::stop_pipeline(db, &run, Some(&actor), || {}).await
+            {
+                failed.get_or_insert(internal(&e.to_string()));
+            }
+        }
+        if (now || !others)
+            && let Err(e) = state
+                .approvals
+                .expire_session(state, user, &session, "The owner cancelled this thread.")
+                .await
+        {
+            failed.get_or_insert(internal(&e.to_string()));
+        }
+    }
+    failed.map_or(Ok(()), Err)
+}
+
+/// Each dispatcher tick: stop what still runs for a cancelled thread, such as
+/// a turn that was only just starting, or work whose stop failed.
+pub(crate) async fn stop_leftovers(state: &AppState, db: &sqlx::PgPool) -> Result<(), sqlx::Error> {
+    let threads: Vec<(String, String)> = sqlx::query_as(
+        "SELECT DISTINCT g.id::text, g.user_id::text FROM companion_goals g
+           JOIN companion_session_links l ON l.goal_id = g.id
+          WHERE g.kind = 'thread' AND g.state = 'cancelled'
+            AND NOT l.active AND l.ownership = 'owner' AND l.pipeline_id IS NULL
+            AND (EXISTS (SELECT 1 FROM agents a WHERE a.session_id = l.session_id AND a.status = 'running')
+              OR EXISTS (SELECT 1 FROM pipelines p WHERE p.session_id = l.session_id
+                AND p.status IN ('planning', 'running', 'awaiting_approval')))
+          LIMIT 100",
+    )
+    .fetch_all(db)
+    .await?;
+    for (goal, user) in threads {
+        if stop_work(state, &user, &goal, Stopping::Again)
+            .await
+            .is_err()
+        {
+            tracing::warn!(
+                goal,
+                "Work of a cancelled thread was not stopped; trying again"
+            );
+        }
     }
     Ok(())
 }
@@ -447,6 +560,17 @@ pub(crate) async fn promote(
             .bind(Value::Array(written).to_string())
             .fetch_one(&mut *tx)
             .await?;
+            let promoted = goal_row(&t)?;
+            // Work that has not started yet starts with the outcome and criteria.
+            sqlx::query(
+                "UPDATE companion_actions SET message = replace(message, $2, $3)
+                  WHERE goal_id = $1::uuid AND kind = 'start_session' AND status = 'queued'",
+            )
+            .bind(&id)
+            .bind(start_message(&g))
+            .bind(start_message(&promoted))
+            .execute(&mut *tx)
+            .await?;
             // Kept like the session of any goal.
             sqlx::query(
                 "UPDATE sessions SET pinned = true WHERE id IN (SELECT session_id FROM companion_session_links
@@ -456,7 +580,7 @@ pub(crate) async fn promote(
             .execute(&mut *tx)
             .await?;
             tx.commit().await?;
-            Ok(summary(&goal_row(&t)?))
+            Ok(summary(&promoted))
         }
         .await,
     )

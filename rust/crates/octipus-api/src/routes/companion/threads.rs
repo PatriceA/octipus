@@ -206,6 +206,8 @@ struct GoalRow {
     reviewed: Option<i64>,
     links: Vec<Link>,
     actions: Vec<Action>,
+    /// What became of a light thread's last cancelled action.
+    dropped: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -279,6 +281,8 @@ struct GoalFacts<'a> {
     /// Finished work after this moment waits for the owner's review.
     reviewed: i64,
     actions: &'a [Action],
+    /// Why its last cancelled action did not run.
+    dropped: Option<&'a str>,
 }
 
 #[derive(Debug)]
@@ -436,6 +440,12 @@ fn place(goal: Option<&GoalFacts>, work: &[Work]) -> Placed {
             put(Group::Review, text(Activity::Finished), session)
         }
         (_, Some(_)) => put(Group::Idle, text(Activity::Finished), session),
+        // It never ran: say why instead of nothing.
+        (Some(g), None) if g.dropped.is_some() && work.iter().all(|w| w.run.is_none()) => put(
+            Group::Idle,
+            g.dropped.unwrap_or_default().to_owned(),
+            work.first().map(|w| w.session_id.as_str()),
+        ),
         _ => put(Group::Idle, text(Activity::Idle), None),
     }
 }
@@ -522,7 +532,10 @@ async fn read_goals(
                  'created', {action_from}, 'updated', {action_at}) ORDER BY a.created_at DESC, a.id)
                FROM (SELECT DISTINCT ON (session_id, status IN ('queued', 'running')) * FROM companion_actions
                  WHERE goal_id = g.id AND status <> 'cancelled' AND kind <> 'request_briefing'
-                 ORDER BY session_id, status IN ('queued', 'running'), (status = 'running') DESC, created_at DESC, id) a), '[]'))::text,
+                 ORDER BY session_id, status IN ('queued', 'running'), (status = 'running') DESC, created_at DESC, id) a), '[]'),
+             'dropped', CASE WHEN g.kind = 'thread' THEN (SELECT c.result FROM companion_actions c
+               WHERE c.goal_id = g.id AND c.status = 'cancelled' AND c.kind <> 'request_briefing'
+               ORDER BY c.created_at DESC, c.id LIMIT 1) END)::text,
            f.total
          FROM first f JOIN goal g ON g.id = f.id
          ORDER BY f.place",
@@ -577,6 +590,8 @@ async fn read_sessions(
                  -- with its work, which may take a moment to stop.
                  AND (l.active OR ((g.kind = 'thread' OR (s.id::text <> ALL($4) AND NOT coalesce(piped.at > l.released_at, false)))
                    AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.session_id = s.id AND {ROOT_RUN}
+                     -- Its last instruction may only just have been starting.
+                     AND NOT (g.kind = 'thread' AND {its_run})
                      AND greatest(a.created_at, CASE WHEN g.kind <> 'thread' THEN a.completed_at END) > l.released_at))))
            ORDER BY (s.id::text = ANY($4) OR coalesce(piped.held, false)) DESC, s.updated_at DESC, s.id
            LIMIT $5
@@ -603,6 +618,7 @@ async fn read_sessions(
            ORDER BY a.created_at DESC, a.id DESC LIMIT 1) r ON true
          WHERE {OWN_CHAT}",
         picked = pick.chats(),
+        its_run = super::light::runs_for("a", "g.id"),
         updated = ms("s.updated_at"),
         run_start = ms("r.created_at"),
         run_end = ms("r.completed_at"),
@@ -910,6 +926,7 @@ fn group_all(goals: &[GoalRow], sessions: &[SessionRow], seen: &mut Observed) ->
                 state: &g.state,
                 reviewed: g.reviewed.unwrap_or(g.created),
                 actions: &g.actions,
+                dropped: g.dropped.as_deref(),
             }),
             &work,
         );

@@ -1388,6 +1388,7 @@ CREATE TABLE public.companion_goals (
     owner_inputs jsonb DEFAULT '[]'::jsonb NOT NULL,
     reviewed_at timestamp with time zone,
     kind text DEFAULT 'goal'::text NOT NULL,
+    CONSTRAINT companion_goals_acceptance_chk CHECK (((kind = 'thread'::text) OR ((outcome <> ''::text) AND ((acceptance_criteria -> 0) IS NOT NULL)))),
     CONSTRAINT companion_goals_budget_chk CHECK (((token_budget IS NULL) OR ((token_budget >= 1) AND (token_budget <= 1000000000)))),
     CONSTRAINT companion_goals_kind_chk CHECK ((kind = ANY (ARRAY['goal'::text, 'thread'::text]))),
     CONSTRAINT companion_goals_priority_chk CHECK (((priority >= 0) AND (priority <= 3))),
@@ -4295,14 +4296,6 @@ ALTER TABLE ONLY public.companion_claims
 
 ALTER TABLE ONLY public.companion_events
     ADD CONSTRAINT companion_events_pkey PRIMARY KEY (seq);
-
-
---
--- Name: companion_goals companion_goals_acceptance_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE public.companion_goals
-    ADD CONSTRAINT companion_goals_acceptance_chk CHECK (((kind = 'thread'::text) OR ((outcome <> ''::text) AND ((acceptance_criteria -> 0) IS NOT NULL)))) NOT VALID;
 
 
 --

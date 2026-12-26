@@ -2752,7 +2752,7 @@ async fn companion_dispatch_runs_delegated_turns_and_keeps_its_journal() {
         (
             "33333333-3333-4333-8333-333333333333".into(),
             "cancelled".into(),
-            Some("Automatic delegation was revoked or reconfigured.".into())
+            Some("Not started: Companion's settings changed after this was queued. Write in the session to start it.".into())
         )
     );
     let asked = fake.chats.lock().unwrap().clone();
@@ -2787,6 +2787,7 @@ async fn light_threads_run_to_review_and_a_cancelled_one_stops() {
     let fake = Fake::start(vec![
         json!({"when": "Task 1", "content": "Working on it", "hold": true}),
         json!({"when": "Task 2", "content": "Looked into it."}),
+        json!({"when": "Task 3", "content": "Mine.", "hold": true}),
     ])
     .await;
     seed(&pool, &fake, root.path()).await;
@@ -2889,7 +2890,25 @@ async fn light_threads_run_to_review_and_a_cancelled_one_stops() {
         (status, &body["state"]),
         (StatusCode::OK, &json!("completed"))
     );
-    fake.release.add_permits(1);
+
+    // The owner goes on in the cancelled thread's session. Cancelling again,
+    // and the dispatcher, leave that turn alone.
+    let before = fake.chats.lock().unwrap().len();
+    let turn = tokio::spawn({
+        let (app, session) = (app.clone(), first["sessionId"].clone());
+        async move {
+            let body = json!({"message": "Task 3, by myself", "sessionId": session});
+            request(&app, "POST", "/api/chat", body).await
+        }
+    });
+    asked(before + 1).await;
+    let (status, _) = request(&app, "POST", &cancel, json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    octipus_api::companion_dispatch::tick(&st).await.unwrap();
+    // The first permit lets the stopped turn's reply go, if it still waits.
+    fake.release.add_permits(2);
+    let (_, reply) = turn.await.unwrap();
+    assert_eq!(reply["response"], "Mine.", "{reply}");
     drop(fake);
     pool.close().await;
     drop(pg);
