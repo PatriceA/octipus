@@ -54,6 +54,7 @@ import { GatewayAdapter, type AgentSessionEvent } from './gateway-adapter';
 import { createOverlayController, type OverlayController } from './overlays/registry';
 import { OCTIPUS_APP_KEYBINDINGS } from './keybindings';
 import { findSlashCommand, OCTIPUS_SLASH_COMMANDS } from './slash-commands';
+import { questionToRetry, storedItems, storedMessages, storedPreview, type StoredMessage } from './stored-messages';
 import type { VoiceService } from './voice';
 import { inlineUiFallbackText } from '@/shared/inline-ui/fence';
 
@@ -136,6 +137,9 @@ interface RunningTurn {
   stopWhenRootStarts?: boolean;
 }
 
+/** A message sent in place of `question`; the transcript changes when the server says it took it (`chat.rewound`). */
+interface Replacement { question: StoredMessage; text: string; turnId: string; retry: boolean }
+
 export class OctipusTuiApp {
   readonly tui: TUI;
   private readonly session: ChatSessionPresenter;
@@ -207,6 +211,12 @@ export class OctipusTuiApp {
   /** A message with images waits for their sensitivity. */
   private askingSensitivity = false;
   private imageCounter = 0;
+  /** The earlier message the composer changes (`/edit`). */
+  private editing: StoredMessage | null = null;
+  /** Sent in place of an earlier message, not yet taken or refused by the server. */
+  private replacement: Replacement | null = null;
+  /** A turn that took the place of a message, and whose stored history is to be shown: another client's, or further back than what is here. */
+  private replayAfter: string | null = null;
 
   constructor(tui: TUI, options: OctipusTuiAppOptions) {
     this.tui = tui;
@@ -385,14 +395,20 @@ export class OctipusTuiApp {
     const again = now - this.lastEscape < DOUBLE_ESCAPE_MS;
     this.lastEscape = now;
     if (this.turn) { this.interrupt(); return { consume: true }; }
-    if (!this.composer.getText()) return undefined;
+    if (!this.composer.getText()) {
+      if (!this.editing) return undefined;
+      this.setEditing(null);
+      this.tui.requestRender();
+      return { consume: true };
+    }
     if (again) {
       this.composer.setText('');
+      this.setEditing(null);
       this.pendingImages = [];
       this.lastEscape = 0;
       this.queue.setHint(null);
     } else {
-      this.queue.setHint('Esc again to clear the draft', DOUBLE_ESCAPE_MS);
+      this.queue.setHint(this.editing ? 'Esc again to leave the message as it was' : 'Esc again to clear the draft', DOUBLE_ESCAPE_MS);
     }
     this.tui.requestRender();
     return { consume: true };
@@ -442,6 +458,7 @@ export class OctipusTuiApp {
   private endTurn(outcome: 'reply' | 'error' | 'stopped' = 'reply'): void {
     if (!this.turn) return;
     this.forgetTurn();
+    this.notReplaced(outcome === 'stopped' ? 'it was stopped' : 'the turn failed');
     this.showState();
     if (!this.queue.size) this.attention?.notify(outcome === 'reply' ? 'The reply is ready' : outcome === 'error' ? 'The turn failed' : 'The turn was stopped');
     if (this.lastStatus === 'connected') this.sendNextQueued();
@@ -572,6 +589,10 @@ export class OctipusTuiApp {
         // Folded into a turn already running (another tab's): no answer of
         // its own comes; the running turn's answer ends this one.
         if (event.outcome === 'steered') this.turn.turnId = null;
+        if (event.outcome === 'refused' && this.replacement) {
+          this.notReplaced(event.reason ?? 'the gateway refused it');
+          return { end: 'error' };
+        }
         if (event.outcome === 'refused') {
           this.pushMessage('system', `Error: Message not delivered: ${event.reason ?? 'the gateway refused it'}.`);
           return { end: 'error' };
@@ -581,6 +602,7 @@ export class OctipusTuiApp {
         if (event.status === 'connected') { this.queue.waitingFor = 'turn'; if (!this.turn) this.sendNextQueued(); }
         else {
           this.forgetTurn();
+          this.notReplaced('the connection was lost while sending. The server may have taken it: check with /history once connected');
           this.queue.waitingFor = 'connection';
         }
         return {};
@@ -709,14 +731,14 @@ export class OctipusTuiApp {
     this.pushMessage('system', `${greeting}  Type a message or /help. ${mouse}/copy last: copy reply.`);
   }
 
-  private pushMessage(role: 'user' | 'assistant' | 'system', content: string): void {
+  private pushMessage(role: 'user' | 'assistant' | 'system', content: string, turnId?: string): void {
     // Live-tail rule: only auto-pin to the bottom when the user is
     // already there. Mid-scroll messages stay out of view until the
     // user explicitly returns to the latest.
     const wasAtBottom = this.messages.getScrollOffset() === 0;
     // Interactive answers render only in the web app: a plain line here.
     const text = role === 'assistant' ? inlineUiFallbackText(content) : content;
-    this.messages.push({ role, content: text.replace(/^Error: /, ''), tone: /^Error:|^✗/.test(content) ? 'error' : 'notice', timestamp: new Date() });
+    this.messages.push({ role, content: text.replace(/^Error: /, ''), tone: /^Error:|^✗/.test(content) ? 'error' : 'notice', timestamp: new Date(), ...(turnId ? { turnId } : {}) });
     if (wasAtBottom) this.messages.scrollToBottom();
     this.tui.requestRender();
   }
@@ -741,6 +763,11 @@ export class OctipusTuiApp {
         // Reconnect bookkeeping (subagent reset, plan poll) lives in the presenter.
         if (event.status === 'connected' && this.resumePending) this.resumePending = !this.adapter.sendCommand('history');
         this.lastStatus = event.status;
+        return;
+      case 'rewound': this.rewound(event.messageId, event.turnId); return;
+      case 'sent':
+        this.messages.identify(event.turnId, event.messageId);
+        if (this.replayAfter === event.turnId) this.replay();
         return;
       case 'permission.resolved': this.decisions.resolve(event.requestId, event.status); return;
       case 'login_required':
@@ -809,6 +836,7 @@ export class OctipusTuiApp {
           else this.tui.terminal.clearScreen();
           this.messages.reset();
           this.older.reset();
+          this.setEditing(null);
           // Turns counted in THIS client reset; tokens and cost do not. They
           // come from the session's cost log, which /clear does not touch, so
           // zeroing them here just made the next turn's `session.stats` snap
@@ -865,6 +893,7 @@ export class OctipusTuiApp {
       this.tui.requestRender();
       return;
     }
+    if (this.editing) { this.sendInPlaceOf(this.editing, text, false); return; }
     const images = this.pendingImages.filter(image => text.includes(image.marker));
     this.pendingImages = [];
     // Not connected: asked when it goes out (`sendNow`).
@@ -916,7 +945,7 @@ export class OctipusTuiApp {
   }
 
   private startTurn(text: string, turnId: string): void {
-    this.pushMessage('user', text);
+    this.pushMessage('user', text, turnId);
     this.sessionUsed = true;
     this.turn = { rootAgentId: null, stopping: false, turnId };
     this.showState();
@@ -1005,8 +1034,131 @@ export class OctipusTuiApp {
     this.notSent(text, images);
   }
 
+  // ── Edit, try again, branch ────────────────────────────────────
+
+  /** `/edit`: pick one of the user's own messages and change it in the composer. */
+  private openEditPicker(): void {
+    if (!this.mayReplace()) return;
+    this.pickStored('Edit a message', message => message.replaceable, 'Enter edits it. Sending it takes this message and everything after it out of the chat.', 'No message of yours here can be edited.', message => {
+      const draft = this.composer.getText().trim();
+      if (draft) this.remember(draft);
+      this.pendingImages = [];
+      this.setEditing(message);
+      this.composer.setText(message.content);
+      if (draft) this.queue.setHint('Your draft is in the input history (Ctrl+R)', 4000);
+      this.tui.requestRender();
+    });
+  }
+
+  /** `/retry`: the last question once more, in its own place. */
+  private async tryAgain(): Promise<void> {
+    if (!this.mayReplace()) return;
+    const from = this.sessionId;
+    try {
+      const question = questionToRetry(await storedMessages(path => this.adapter.getJson(path), from));
+      if (this.sessionId !== from || !this.mayReplace()) return;
+      if (!question) throw new Error('the chat does not end with a message of yours and its answer');
+      this.sendInPlaceOf(question, question.content, true);
+    } catch (error) {
+      this.pushMessage('system', `Error: Could not try again: ${error instanceof Error ? error.message : String(error)}.`);
+    }
+  }
+
+  /** `/branch`: a new chat with this one's conversation up to a message, which opens here. */
+  private openBranchPicker(): void {
+    if (!this.sessionUsed) { this.pushMessage('system', 'Nothing was said in this chat yet.'); return; }
+    this.pickStored('Branch from', () => true, 'Enter starts a new chat with the conversation up to here. This one stays as it is.', 'No messages yet.', message => { void this.branchFrom(message); });
+  }
+
+  private async branchFrom(message: StoredMessage): Promise<void> {
+    const from = this.sessionId;
+    try {
+      const branch = await this.adapter.postJson<{ id: string; title: string | null }>(`/sessions/${encodeURIComponent(from)}/branch`, { messageId: message.id });
+      const name = `"${branch.title || 'New Chat'}"`;
+      if (this.sessionId !== from) { this.pushMessage('system', `Branched as ${name}: /resume ${branch.id} opens it.`); return; }
+      this.resumeSession(branch.id);
+      this.queue.setHint(`Now in ${name}; /resume ${from} goes back`, 8000);
+      this.tui.requestRender();
+    } catch (error) {
+      this.pushMessage('system', `Error: Could not branch: ${error instanceof Error ? error.message : String(error)}.`);
+    }
+  }
+
+  /** A picker over the stored messages `offered`, newest first. */
+  private pickStored(title: string, offered: (message: StoredMessage) => boolean, enter: string, none: string, choose: (message: StoredMessage) => void): void {
+    const from = this.sessionId;
+    const list = this.openPicker<StoredMessage>(title, [], message => { if (this.sessionId === from) choose(message); }, message => storedPreview(message, enter), 'Loading messages…');
+    if (!list) return;
+    storedMessages(path => this.adapter.getJson(path), from)
+      .then(messages => list.setItems(storedItems(messages.filter(offered)), none))
+      .catch((error: unknown) => list.setItems([], `Could not load the messages: ${error instanceof Error ? error.message : String(error)}`))
+      .finally(() => this.tui.requestRender());
+  }
+
+  /** Can a message be sent in place of an earlier one now? Says why not. */
+  private mayReplace(): boolean {
+    const why = !this.sessionUsed ? 'Nothing was said in this chat yet.'
+      : !this.adapter.isConnected() ? 'Not connected: try again once the status bar says connected.'
+        : this.turn ? 'The chat is still working: wait for the answer, or stop it with Esc first.' : null;
+    if (why) this.pushMessage('system', why);
+    return !why;
+  }
+
+  private setEditing(message: StoredMessage | null): void {
+    this.editing = message;
+    this.queue.notice = message && `✎ Editing an earlier message · Enter: send it, dropping everything after it${message.files.length ? ' (its files go along)' : ''} · Esc Esc: leave it`;
+  }
+
+  /** Send `text`, with the files of `question`, in its place. */
+  private sendInPlaceOf(question: StoredMessage, text: string, retry: boolean): void {
+    const turnId = randomUUID();
+    if (!this.mayReplace() || !this.adapter.sendChat(this.sessionId, text, this.projectPath, question.files.map(path => ({ path })), undefined, turnId, question.id)) {
+      if (!retry) this.backToComposer(text, []);
+      return;
+    }
+    this.setEditing(null);
+    this.replacement = { question, text, turnId, retry };
+    this.turn = { rootAgentId: null, stopping: false, turnId };
+    this.showState();
+    this.tui.requestRender();
+  }
+
+  /** The replacement on its way, if any, did not go through: the chat is as it was, and an edited text is back in the composer. */
+  private notReplaced(reason: string): void {
+    const replacement = this.replacement;
+    if (!replacement) return;
+    this.replacement = null;
+    this.pushMessage('system', `Error: ${replacement.retry ? 'Could not try again' : 'Message not changed'}: ${reason.replace(/\.$/, '')}.`);
+    if (replacement.retry) return;
+    this.setEditing(replacement.question);
+    this.backToComposer(replacement.text, []);
+  }
+
+  /** A message was replaced, here or by another client: it and what follows leave the transcript. */
+  private rewound(messageId: string, turnId: string | undefined): void {
+    const mine = this.replacement && this.replacement.turnId === turnId ? this.replacement : null;
+    if (mine) this.replacement = null;
+    if (this.editing?.id === messageId) {
+      this.setEditing(null);
+      this.queue.setHint('The message you were editing was replaced: what you send now is a new message', 5000);
+    }
+    const found = this.messages.rewind(messageId);
+    if (mine) this.pushMessage('user', mine.text, mine.turnId);
+    if (!mine || !found) this.replayAfter = turnId ?? null;
+    this.tui.requestRender();
+  }
+
+  /** Show the stored conversation again. */
+  private replay(): void {
+    this.replayAfter = null;
+    // Refused, it stays this session.
+    this.sessionBeforeResume = this.sessionId;
+    this.command('history');
+  }
+
   private async attachImage(path?: string): Promise<void> {
     if (this.imageBusy) return;
+    if (this.editing) { this.pushMessage('system', 'An edited message keeps the files it had; it takes no new ones. Send it, or leave it with Esc Esc.'); return; }
     if (this.pendingImages.length >= 10) { this.pushMessage('system', 'Attach at most 10 images per message.'); return; }
     this.imageBusy = true;
     const sessionId = this.sessionId;
@@ -1199,6 +1351,9 @@ export class OctipusTuiApp {
   private resumeSession(id: string): void {
     this.sessionBeforeResume = this.sessionId;
     this.pendingImages = [];
+    this.replacement = null;
+    this.replayAfter = null;
+    this.setEditing(null);
     this.forgetTurn();
     if (this.queue.size) this.pushMessage('system', `${this.queue.drain().length} queued message(s) dropped: they were for the previous session.`);
     this.sessionId = id;
@@ -1309,6 +1464,12 @@ export class OctipusTuiApp {
     switch (name) {
       case 'attach':
         void this.attachImage(value || undefined); return;
+      case 'edit':
+        this.openEditPicker(); return;
+      case 'retry':
+        void this.tryAgain(); return;
+      case 'branch':
+        this.openBranchPicker(); return;
       case 'plan-hide':
         this.status.setPlanDetails(null); this.tui.requestRender(); return;
       case 'exit':

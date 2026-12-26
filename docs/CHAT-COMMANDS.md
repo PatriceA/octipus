@@ -85,6 +85,9 @@ Handled by `octi tui` itself ([guide](guides/tui.md#chat-shortcuts-and-commands)
 | Command | Description |
 |---------|-------------|
 | `/resume [n\|id]` | Alone: a session picker. With a number or id: reopen that session |
+| `/edit` | Pick one of your messages, change it in the composer and send it in its place; everything after it leaves the chat |
+| `/retry` | Answer your last message again, in place of the last answer |
+| `/branch` | Pick a message; a new chat with the conversation up to it opens |
 | `/skills` (alone) | A skill picker, then how the skill is used (Automatic, Always, This session); with arguments it is the gateway command above |
 | `/theme [auto\|dark\|light\|high-contrast]` | Switch the theme and save it in `~/.octipus/tui.json`; alone, a picker |
 | `/search` | Search the transcript (also `Ctrl+F`) |

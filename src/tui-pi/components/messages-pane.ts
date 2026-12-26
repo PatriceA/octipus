@@ -48,6 +48,10 @@ export interface ChatMessage {
   markdown?: boolean;
   tone?: 'error' | 'notice';
   attachments?: MessageAttachment[];
+  /** The id the server stores it under, once known. */
+  id?: string;
+  /** The turn this client sent it for, by which its id arrives. */
+  turnId?: string;
 }
 /** A dim line that belongs to no one: what the transcript itself has to say (dropped history, more above). */
 export interface TranscriptNotice { kind: 'notice'; text: string }
@@ -248,6 +252,23 @@ export class MessagesPane implements Component {
   reset(): void {
     this.history = []; this.live = null; this.liveRaw = null; this.liveSettled = null; this.offset = 0; this.windowStart = 0; this.dropped = 0;
     this.frozen = null; this.frozenMessages = []; this.newer = 0; this.older = { state: 'none' }; this.topAnchor = null; this.changed();
+  }
+  /** The message sent for `turnId` is stored as `id`. */
+  identify(turnId: string, id: string): void {
+    const message = this.history.findLast((item): item is ChatMessage => isMessage(item) && item.turnId === turnId);
+    if (message) message.id = id;
+  }
+  /** Drop the stored message `id` and everything after it. False when it is not in memory. */
+  rewind(id: string): boolean {
+    const at = this.history.findIndex(item => isMessage(item) && item.id === id);
+    if (at < 0) return false;
+    this.history.splice(at);
+    this.windowStart = Math.min(this.windowStart, Math.max(0, at - this.windowSize));
+    this.topAnchor = null;
+    this.setLive(null);
+    this.scrollToBottom();
+    this.changed();
+    return true;
   }
   /** Whether older turns are on the server; shown in the notice at the top. */
   setOlder(older: OlderState): void {

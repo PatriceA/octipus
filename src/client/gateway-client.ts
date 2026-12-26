@@ -216,9 +216,10 @@ export class GatewayClient {
    * Send a chat message. Files go up first with `uploadAttachments`; the
    * turn names them in `fileRefs`, so the frame carries no file bytes.
    * `mode` says what to do when a turn is running (`SEND_MODES`); the server
-   * defaults to `auto`. `turnId` is echoed on what ends the turn.
+   * defaults to `auto`. `turnId` is echoed on what ends the turn. `replaces`
+   * is the user's earlier message this one takes the place of.
    */
-  sendChat(sessionId: string, content: string, projectPath?: string, fileRefs?: FileRef[], mode?: SendMode, turnId?: string): boolean {
+  sendChat(sessionId: string, content: string, projectPath?: string, fileRefs?: FileRef[], mode?: SendMode, turnId?: string, replaces?: string): boolean {
     const message: ClientMessage = {
       type: 'chat.send',
       sessionId,
@@ -227,6 +228,7 @@ export class GatewayClient {
       ...(fileRefs?.length ? { fileRefs } : {}),
       ...(mode ? { mode } : {}),
       ...(turnId ? { turnId } : {}),
+      ...(replaces ? { replaces } : {}),
     };
     // A frame over the server's cap would close the socket mid-send; say so
     // instead, with the setting that governs it.
@@ -287,7 +289,16 @@ export class GatewayClient {
    * `path` is under the API base (`/api`). Throws with the server's reason
    * when the answer is not a success.
    */
-  async getJson<T>(path: string, limits: { timeoutMs?: number; maxBytes?: number } = {}): Promise<T> {
+  getJson<T>(path: string, limits: { timeoutMs?: number; maxBytes?: number } = {}): Promise<T> {
+    return this.requestJson<T>(path, {}, limits);
+  }
+
+  /** `POST` a JSON body to a REST route, as `getJson` reads one. */
+  postJson<T>(path: string, body: unknown): Promise<T> {
+    return this.requestJson<T>(path, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
+  }
+
+  private async requestJson<T>(path: string, init: { method?: string; body?: string; headers?: Record<string, string> }, limits: { timeoutMs?: number; maxBytes?: number } = {}): Promise<T> {
     const { timeoutMs = GET_JSON_TIMEOUT_MS, maxBytes = GET_JSON_MAX_BYTES } = limits;
     const session = readCliSession();
     if (!session) throw new Error('Not signed in');
@@ -297,7 +308,8 @@ export class GatewayClient {
     let response: Response;
     try {
       response = await fetch(`${base}${path}`, {
-        headers: { Authorization: `Bearer ${session.token}`, ...(workspace ? { 'X-Octipus-Workspace': workspace } : {}) },
+        ...init,
+        headers: { ...init.headers, Authorization: `Bearer ${session.token}`, ...(workspace ? { 'X-Octipus-Workspace': workspace } : {}) },
         signal: AbortSignal.timeout(timeoutMs),
       });
       text = await readBounded(response, maxBytes);

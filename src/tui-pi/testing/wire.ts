@@ -71,6 +71,12 @@ export const wire = {
   /** message-handler.ts `handleChatSend` catch: `chat.error` to every tab of the user. */
   chatError: (sessionId: string, error: string, opts: { cancelled?: boolean; turnId?: string } = {}): WireEvent =>
     ({ type: 'chat.error', sessionId, payload: { error, ...(opts.cancelled ? { cancelled: true } : {}), ...(opts.turnId ? { turnId: opts.turnId } : {}) } }),
+  /** octipus-agent `service/mod.rs`: the user row of the turn `turnId` is stored. */
+  chatSent: (sessionId: string, messageId: string, turnId: string): WireEvent =>
+    ({ type: 'chat.sent', sessionId, payload: { messageId, turnId } }),
+  /** octipus-agent `service/mod.rs`: `messageId` and what follows it left the chat for the turn `turnId`. */
+  chatRewound: (sessionId: string, messageId: string, turnId?: string): WireEvent =>
+    ({ type: 'chat.rewound', sessionId, payload: { messageId, ...(turnId ? { turnId } : {}) } }),
   /** message-handler.ts `handleAgentStop` / `handleSessionStop`. */
   agentStopped: (sessionId: string | undefined, agentId: string, root: boolean): WireEvent =>
     ({ type: 'agent.stopped', ...(sessionId ? { sessionId } : {}), payload: { agentId, stoppedBy: 'user-1', root } }),

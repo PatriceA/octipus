@@ -27,8 +27,13 @@ In the web chat, **Edit** under one of your own messages opens it in place.
 Sending it takes the old message and everything after it out of the
 conversation and answers the new one there, with the files the old one had. If
 a turn of that chat is running, it is stopped first. Commands, answers to an
-interactive view and room messages have no Edit. The TUI and the mobile app do
-not offer it yet.
+interactive view and room messages have no Edit.
+
+The terminal app has `/edit`, a picker of your messages that puts the chosen one
+in the composer, and `/retry` for the last question. The mobile app has Edit in
+the menu of your message and Try again under the last answer. Both offer them
+only while the chat is not working. The terminal editor (`octi edit`) has
+neither.
 
 **Try again** under the last answer sends the same question in its own place,
 with its files and the chat's current model and output setting. It is under the
@@ -61,7 +66,8 @@ it needs to edit a message it has just sent.
 **Branch** under a message in the web chat starts a new chat with the
 conversation up to and including that message, and opens it. The original stays
 as it is, also while it is working. The Companion chat, rooms and the views of
-another install have no Branch. The TUI and the mobile app do not offer it yet.
+another install have no Branch. In the terminal app `/branch` picks the message;
+the mobile app has Branch under answers and in the menu of your own messages.
 
 Both chats work with the same files: a branch copies the conversation, not the
 workspace. A file changed in one chat is changed in the other.

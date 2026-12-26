@@ -487,6 +487,10 @@ labels reflect blast radius, not contract guarantees.
   conversation up to that message. The original stays as it is; both chats work
   with the same files. Clients use `POST /api/sessions/{id}/branch`; see
   [Chat continuity](docs/CHAT-CONTINUITY.md#branch).
+- The terminal app has `/edit`, `/retry` and `/branch`: change an earlier message
+  and send it in its place, answer the last one again, or start a new chat from
+  any message. A message replaced in another client leaves the terminal
+  transcript as well.
 
 ### Fixed
 

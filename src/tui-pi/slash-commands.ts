@@ -28,6 +28,9 @@ export const OCTIPUS_SLASH_COMMANDS: OctipusSlashCommand[] = [
   // ── TUI-local ───────────────────────────────────────────────────
   tui({ name: 'attach', description: 'Attach an image from clipboard or file', argumentHint: '[image-path]' }),
   tui({ name: 'copy', description: 'Copy the last response or the loaded transcript to the clipboard', argumentHint: '[last|transcript|code]' }),
+  tui({ name: 'edit', description: 'Change one of your messages and send it again; everything after it leaves the chat' }),
+  tui({ name: 'retry', description: 'Answer your last message again, in place of the last answer' }),
+  tui({ name: 'branch', description: 'Start a new chat with this one up to a message you pick' }),
   tui({ name: 'export', description: 'Write the transcript to a Markdown file', argumentHint: '[path]' }),
   tui({ name: 'scrollback', description: 'Show the transcript in the terminal scrollback; any key returns' }),
   tui({ name: 'theme', description: 'Switch the theme and save it (auto follows the terminal background)', argumentHint: '[auto|dark|light|high-contrast]' }),
