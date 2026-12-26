@@ -92,6 +92,21 @@ The default browser suite serves a production Vite build on port 3017 and
 stubs API requests in Chromium. It can run without a backend, database or
 provider credentials.
 
+### The web app on the real backend
+
+The tests in `tests/web-live` invent nothing: they drive the web app served by the
+shipped image, on an empty database, with a scripted model provider. CI runs them
+in the fresh-image job. They need Docker, the pinned Rust and `npm ci`:
+
+```bash
+rust/scripts/web-live.sh
+```
+
+The [script](../rust/scripts/web-live.sh) uses port 3005, because the web app has
+the port of its live connection built in, and removes everything it started. The
+model's answers are in `tests/web-live/model-script.json`; a request without an
+answer there fails and ends up in `test-results/live-model.log`.
+
 ## Model evaluations
 
 Use `octipus eval --help` for the native harness options. For example,

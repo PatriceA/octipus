@@ -403,6 +403,11 @@ impl Dispatcher {
         out.map_err(|e| e.to_string())
     }
 
+    /// The turn queue the stop commands act on.
+    pub(crate) fn turns(&self) -> &SessionTurns {
+        &self.turns
+    }
+
     /// The agents of this process (`getAgentManager()`).
     pub(crate) fn agents(&self) -> &AgentManager {
         &self.agents
@@ -541,11 +546,13 @@ impl Dispatcher {
             );
             return Ok(());
         }
+        // First: a turn that has no agent yet stops when it gets one.
+        let turn = self.turns.stop_running(&ctx.user_id, Some(session)).len();
         let running: Vec<_> = self
             .agents
             .turn_agents(session)
             .into_iter()
-            .filter(|a| a.context().user_id == ctx.user_id && a.status() == AgentStatus::Running)
+            .filter(|a| a.context().user_id == ctx.user_id && !a.status().is_terminal())
             .collect();
         let root = running.iter().find(|a| a.context().root).map(|a| a.id());
         let dropped = self.drop_queued(session, &ctx.user_id);
@@ -553,7 +560,7 @@ impl Dispatcher {
             self.agents.stop(&agent.id(), true, Some(&ctx.user_id));
         }
         let mut payload = json!({
-            "sessionId": session, "stopped": running.len(), "droppedQueued": dropped,
+            "sessionId": session, "stopped": running.len().max(turn), "droppedQueued": dropped,
             "stoppedBy": ctx.user_id,
         });
         if let Some(root) = root {
@@ -997,8 +1004,7 @@ fn pending_request(r: &octipus_agent::permissions::PendingRequest) -> Value {
 /// `wireMessageHandler`: install the dispatcher, the pending snapshot and
 /// the close hook on `gw`.
 pub(crate) fn install(state: &Arc<AppState>, gw: &Arc<Gateway>, db: PgPool) -> Arc<Dispatcher> {
-    // ponytail: the dark process runs no agents of its own; c9764a53 passes
-    // the AgentService's manager and turn queue here instead.
+    // The agent host takes its manager and turn queue from here.
     let agents = AgentManager::new(MAX_AGENTS);
     let listen_db = db.clone();
     let permissions = PermissionManager::new(db);

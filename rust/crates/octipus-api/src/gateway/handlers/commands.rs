@@ -781,11 +781,13 @@ impl Dispatcher {
 
     /// `/abort`: the caller's running agents, and their queued messages.
     fn abort(&self, ctx: &Ctx<'_>) -> String {
+        // First: a turn that has no agent yet stops when it gets one.
+        let turns = self.turns.stop_running(ctx.user, None);
         let running: Vec<_> = self
             .agents
             .get_by_user(ctx.user)
             .into_iter()
-            .filter(|a| a.status() == AgentStatus::Running)
+            .filter(|a| !a.status().is_terminal())
             .collect();
         let mut sessions: Vec<String> = running
             .iter()
@@ -793,6 +795,8 @@ impl Dispatcher {
             .filter(|c| c.root)
             .map(|c| c.session_id)
             .collect();
+        let starting = turns.iter().filter(|s| !sessions.contains(s)).count();
+        sessions.extend(turns);
         sessions.extend(ctx.session.map(str::to_owned));
         sessions.sort_unstable();
         sessions.dedup();
@@ -802,7 +806,7 @@ impl Dispatcher {
         } else {
             self.agents.stop_user(ctx.user, Some(ctx.user))
         };
-        stop_reply(stopped, dropped, "No running agents to stop")
+        stop_reply(stopped + starting, dropped, "No running agents to stop")
     }
 
     /// `/history`: the owner's conversation, last 50 rows.

@@ -1,0 +1,199 @@
+# Heavy testing before the full version
+
+Status: **step 0 done, step 1 started, 2026-12-25**. The figures in "What exists
+today" come from reading the repository and from earlier recorded runs.
+
+## What we want to know
+
+Octipus has about 3,900 Rust tests and 850 browser tests. They check the parts
+well. They say little about five questions:
+
+1. Does the web app work with the real backend?
+2. Can one user reach another user's data?
+3. What is lost when something crashes?
+4. Does it stay healthy for days, with a lot of data and several users?
+5. What does it do with hostile or broken input?
+
+## What exists today
+
+| Area | Today | Gap |
+|---|---|---|
+| Web app | 850 browser tests, every `/api` answer invented in the browser | No test uses the real backend. An older run did (83 tests), but it was part of the Node comparison and went with it in #717 |
+| Invented answers | Last compared with the real backend in November: 14 of 59 had drifted | No check since |
+| Permissions | Single tests per feature | No sweep over all 797 operations, 430 of which take an id |
+| Crashes | Clean stop on SIGTERM; restore of a backup; recovery inside pipelines | No test kills a running server in the middle of work |
+| Long runs | One 30-minute run on a copy of the owner's database, 18 December | 0.74% of requests failed with a 5xx or transport error, on Node and Rust alike. The record does not say which |
+| Hostile input | Single cases, such as broken plugin archives | No generated input anywhere |
+| Known issues | 95 entries in [the list](octipus-known-issues.md) | 6 are open or put off, which only shows after reading all 95 rows |
+
+## Rules
+
+- **Find failures, not speed.** Load here looks for errors, hangs and leaks.
+  Measuring and tuning performance is separate and not part of this plan.
+- **No Node in the backend.** The server under test is the shipped Docker image,
+  which has none. Playwright drives the browser from outside; it needs Node, as the
+  web app's own tools do.
+- **Pull requests stay fast.** Only a short part of step 1 runs on pull requests.
+  Everything long runs at night on `main` or by hand.
+- **No real data and no paid models in CI.** The models are played by the scripted
+  server the Rust tests already use.
+- **Every bug gets a test that fails first,** and its own pull request, unless a new
+  test cannot pass without the fix.
+- **Leave nothing behind:** the cleanup rules of [AGENTS.md](../../AGENTS.md) hold,
+  also for runs that are killed.
+
+## Steps
+
+### Step 0. Sort the known issues (done)
+
+Every entry already had a status; the open ones are now listed at the
+[top of the file](octipus-known-issues.md#open). Of the regression tests the two
+handoffs name, two were renamed when Node left the tests and the rest exist under
+their name. One known issue blocks work: a pipeline can stop after a merge (#91). It
+gets its own pull request, and so does the missing limit on builds in parallel
+worktrees (#92).
+
+### Step 1. The web app on the real backend
+
+Start the shipped image and a fresh database, as `rust/scripts/install-fresh.sh`
+does, plus the scripted model server, and drive the web app with nothing invented.
+The model server is test code inside `octipus-models` today; it needs a small
+program around it so that it can run on its own.
+
+These flows, each checked again after a page reload:
+
+1. First start: create the admin, set up a model, sign out, sign in, wrong password.
+2. Chat: a streamed answer, a tool that asks for approval, stop, a lost connection
+   during an answer, a long chat.
+3. Files: attach, open, download, and one that is too large.
+4. Notes, to-dos and calendar: create, change, delete.
+5. Plugins: install from a test store, enable, use a tool, upgrade, uninstall. This
+   includes an old Node plugin that is upgraded to its WebAssembly version, which
+   nobody has tested.
+6. Two users: invite, share a space, remove the member, and see that access ends.
+7. A pipeline from start to finish with one approval.
+8. A schedule that fires, and settings that survive a restart.
+
+The test store is signed with a throwaway key. First find out whether a server can be
+pointed at one without weakening the check of the real store; if not, flow 5 installs
+from a folder and the store part stays with the Rust tests.
+
+Also compare the invented answers of the existing browser tests with the real
+backend again, and correct those that drifted.
+
+**On pull requests:** flows 1, 2 and 5. **At night:** all of them.
+
+Flows 1 and 2 exist: [`tests/web-live`](../../tests/web-live), without the long chat.
+They found that approvals did not appear in an open chat, fixed in #745 in the
+meantime, and the following, which their pull request fixes:
+
+- Signing out left the session valid.
+- `/stop` waited for the answer to finish, missed an answer that was just starting,
+  and never dropped waiting messages.
+- The setup guide ended on a page where nothing could be sent.
+
+**Done when** all flows pass 20 times in a row without a retry.
+
+### Step 2. Permissions between users
+
+Create an admin, two normal users, a guest and a signed-out visitor, and give the
+first user one of everything. Then call every operation in `contract/openapi.json`
+as each of the others, with the first user's ids. The same for the messages of the
+`/gateway` socket and the MCP tools.
+
+Each operation gets an expected answer in a table: refused, or allowed and why.
+A new operation without an entry fails the test, so the table stays complete.
+
+This is a Rust test and runs with the others.
+
+**Done when** the table covers all operations, and every wrong answer is fixed.
+
+### Step 3. Crashes and failures
+
+Kill the server with SIGKILL in the middle of: a chat answer, a tool call, a file
+upload, a plugin install, a pipeline stage, a backup and a migration. Start it again
+and check:
+
+- Everything that was confirmed to the user is still there.
+- Nothing is stuck as "running", and nothing ran twice, such as a sent mail.
+- No process, container or temporary file is left.
+
+Then the same questions while the database restarts, the disk is full, a model
+answers half and stops, or a model never answers.
+
+**Done when** each case passes, and the state after it is what the docs promise.
+
+### Step 4. Long runs with a lot of data
+
+A generator fills a database with invented data: 20 users, 100,000 messages, 10,000
+notes and documents, 200 plugin calls an hour. These numbers are a first guess at
+several times a busy install. A scripted crowd then works on it: chats, searches,
+uploads, schedules and open web pages that disconnect and come back.
+
+- **One hour every night, 24 hours by hand before a release.**
+- Watch memory, open files, database connections, disk use, temporary files,
+  queues and log errors. After a warm-up none may keep growing.
+- First find out what the 0.74% failed requests of December were.
+
+**Done when** 24 hours pass with no crash, no unexplained 5xx and no steady growth.
+
+### Step 5. Hostile and broken input
+
+Generated input for everything that reads data from outside: plugin archives,
+manifests and signatures, `/gateway` messages, mail, calendar files, uploaded
+documents, model streams, web pages and backup archives.
+
+It uses `proptest`, which runs with the pinned Rust as normal tests, with a small
+number of cases on pull requests and many at night. `cargo-fuzz` needs a nightly
+compiler and comes later, only for parsers where `proptest` finds something.
+
+**Done when** each reader refuses bad input with an error: no panic, no hang, no
+unbounded memory.
+
+### Step 6. Real use
+
+What only a person and real services can show. [docs/QA.md](../QA.md) says itself that it is
+historical; replace it with one checklist of about an hour:
+
+- Fresh install with Docker, and on Windows through WSL2.
+- Upgrade of a copy of the owner's install, then backup and restore on another machine.
+- One real model of each kind: an API, a CLI agent and a local one.
+- Real mail, calendar and one chat channel.
+- Desktop app, and the web app on a phone.
+- The plugin store, and the renewal of its key file.
+
+Then the owner uses that version daily for two weeks.
+
+**Done when** the checklist passes and two weeks bring no data loss and no blocker.
+
+## Order
+
+Step 0 and step 1 first: step 1 builds the running system that steps 3 and 4 need.
+Step 2 needs nothing and can go in between. Step 6 comes last, on a version that
+passed the others.
+
+| Step | Pull requests | Runs |
+|---|---|---|
+| 0. Known issues | 1 | – |
+| 1. Web app on the real backend | 2: the frame with flows 1 and 2, then the rest | pull requests (part), night |
+| 2. Permissions | 1, plus fixes | pull requests |
+| 3. Crashes | 1 or 2, plus fixes | night |
+| 4. Long runs | 1, plus fixes | night, by hand |
+| 5. Hostile input | 1 or 2, plus fixes | pull requests (few cases), night |
+| 6. Real use | 1 for the checklist | by hand |
+
+## When it is a full version
+
+- Steps 1 to 5 are green for seven nights in a row on `main`.
+- No open known issue loses data, leaks data or blocks a user.
+- Step 6 is done.
+
+## Decisions for the owner
+
+1. **Data for step 4.** Recommended: invented data only. A copy of the real database
+   finds more, but it holds private data, so that run would happen on the owner's own
+   machine and only its totals would be shared.
+2. **Paid models in step 6.** Recommended: by hand, with the owner's own keys and a
+   spending limit. No paid run is planned before that.
+3. **A nightly run on `main`.** It adds a scheduled workflow. The repository is public,
+   so GitHub's standard runners cost nothing. Recommended: yes, from step 1.

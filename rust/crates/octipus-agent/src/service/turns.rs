@@ -62,6 +62,8 @@ struct Lane {
     running: bool,
     running_owner: Option<String>,
     running_private: bool,
+    /// The running turn was stopped, perhaps before it had an agent.
+    stopped: bool,
     waiters: Vec<Waiter>,
 }
 
@@ -150,6 +152,7 @@ impl SessionTurns {
             if next.tx.send(Ok(())).is_ok() {
                 lane.running_owner = next.owner;
                 lane.running_private = next.private;
+                lane.stopped = false;
                 return;
             }
         }
@@ -185,6 +188,36 @@ impl SessionTurns {
             }));
         }
         n
+    }
+
+    /// Stop `owner`'s running turn in `session`, or in every session without
+    /// one. A turn takes a while to start its agent: the mark reaches it
+    /// there ([`SessionTurns::is_stopped`]). Call this before looking for
+    /// agents to stop, so none is missed. Returns the sessions.
+    #[must_use = "the sessions whose turn was stopped"]
+    pub fn stop_running(&self, owner: &str, session: Option<&str>) -> Vec<String> {
+        self.state()
+            .lanes
+            .iter_mut()
+            .filter(|(id, lane)| {
+                lane.running
+                    && lane.running_owner.as_deref() == Some(owner)
+                    && session.is_none_or(|s| s == id.as_str())
+            })
+            .map(|(id, lane)| {
+                lane.stopped = true;
+                id.clone()
+            })
+            .collect()
+    }
+
+    /// Was the session's running turn stopped?
+    #[must_use]
+    pub fn is_stopped(&self, session_id: &str) -> bool {
+        self.state()
+            .lanes
+            .get(session_id)
+            .is_some_and(|l| l.stopped)
     }
 
     /// Is a turn of this session running (holding the lock)?
@@ -301,6 +334,25 @@ impl Drop for TurnReservation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_stop_marks_the_owners_running_turn_and_not_the_next_one() {
+        let turns = SessionTurns::default();
+        let of = |user: &str| TurnOptions {
+            owner: Some(user.into()),
+            ..TurnOptions::default()
+        };
+        let a = turns.reserve("s", of("u1"));
+        let mut b = turns.reserve("s", of("u1"));
+        let _other = turns.reserve("t", of("u2"));
+        assert!(turns.stop_running("u2", Some("s")).is_empty());
+        assert!(!turns.is_stopped("s"));
+        assert_eq!(turns.stop_running("u1", None), ["s"]);
+        assert!(turns.is_stopped("s") && !turns.is_stopped("t"));
+        drop(a);
+        b.ready().await.unwrap();
+        assert!(!turns.is_stopped("s"));
+    }
 
     #[tokio::test]
     async fn runs_in_order_with_front_waiters_first_and_cancels_messages() {

@@ -1,0 +1,12 @@
+{
+  "models": ["fake-model"],
+  "rules": [
+    {"match": {"lastUser": "^Say ok$"}, "reply": {"text": "ok"}},
+    {"match": {"lastUser": "Ask for the service manager", "tool": "shell__run", "afterTool": false}, "reply": {"toolCalls": [{"name": "shell__run", "arguments": {"command": "systemctl --version"}}]}},
+    {"match": {"lastUser": "Ask for the service manager again", "afterTool": true, "anyText": "Approval was not granted"}, "reply": {"text": "The command was refused."}},
+    {"match": {"lastUser": "Ask for the service manager", "afterTool": true}, "reply": {"text": "The command was started."}},
+    {"match": {"lastUser": "Think for a long time"}, "reply": {"text": "This answer came too late.", "delayMs": 20000}},
+    {"match": {"lastUser": "Answer after a while"}, "reply": {"text": "The answer after the break.", "delayMs": 4000}},
+    {"match": {"lastUser": "Greet me"}, "reply": {"text": "Hello from the scripted model."}}
+  ]
+}

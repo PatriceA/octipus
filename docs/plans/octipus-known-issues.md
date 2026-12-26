@@ -4,6 +4,20 @@ This file collects defects in the current Node/TypeScript Octipus that were obse
 
 Conformance rule: the differential suite compares Rust against the Node baseline. Where a fix below changes observable behaviour, the scenario records a deliberate deviation in the plan's handoff instead of expecting byte equality.
 
+## Open
+
+Checked on 25 December 2026. Every other entry is fixed or an accepted difference
+from the old Node backend.
+
+| # | What | Next step |
+|---|---|---|
+| 91 | A pipeline does not start its next item after a merge while an old decision is still recorded | To be reproduced with a test and fixed |
+| 92 | Builds in parallel worktrees have no limit on disk, memory or number, and merged worktrees keep their build output | To be fixed |
+| 72 | The licences of the Postgres libraries shipped with the embedded database are not reviewed | The owner signs off |
+| 51, 52 | The mobile app does not show a pipeline's or an agent's question. The backend half is done | Mobile app |
+| 38 | A terminal test sometimes misses the last frame after a resize | Terminal client |
+| 89 | No native Windows; WSL2 and Docker work | Later, by the owner's decision of 18 December 2026 |
+
 Source references point to upstream `PatriceA/octipus` at `9f45b3bf`.
 
 Status format: `fixed in <commit>` means the Rust fix and its named regression test are on `rust-port` and the test passed in the latest known-issues gate; `deferred: <reason>` names why the entry is open and which follow-up item owns it. All open Rust gaps are owned by item KI-C (`ad09077b`), which closes them in one item; the group names F1–F8 match the sections of the gate handoff. The known-issues gate (item `7b18a5ce`, 19 Dec 2026, at `213400ae`) set every status below; its evidence and the per-entry gaps are in `docs/handoffs/7b18a5ce.md`. A later item that fixes an entry updates its row. KI-C (`ad09077b`, 19 Dec 2026) closed every entry it owned. Its per-entry commits, regression tests and gate record are in `docs/handoffs/ad09077b.md`. Only the mobile-client halves of #51 and #52 remain deferred.
@@ -100,8 +114,8 @@ Status format: `fixed in <commit>` means the Rust fix and its named regression t
 | 88 | The MCP capability path deviation now reaches every recording | deferred: accepted deliberate conformance deviation, wider scope of #79 D-R1-3 (b5fb2e55 W1); nothing to change in Rust |
 | 89 | The backend no longer runs natively on Windows | deferred: user decision of 18 Dec 2026, Windows is supported through WSL2 or Docker only (25b4ec7c); native Windows comes later |
 | 90 | A secret setting's `settings:changed` event carries no value | fixed in `4288d6d0`; tests in `docs/handoffs/ad09077b.md` |
-| 91 | The next item does not start after a lane merges while a stale decision is still recorded | open: found 19 Dec 2026 after the known-issues gate; belongs with group F1/F5 of KI-C `ad09077b` if that item takes it, otherwise the final summary lists it |
-| 92 | Fan-out subagents build in separate worktrees with no disk, RAM or concurrency cap | open: found 19 Dec 2026 after the known-issues gate, outside the 66 F1–F8 entries of KI-C `ad09077b`; host-side mitigation in place, the final summary lists it |
+| 91 | The next item does not start after a lane merges while a stale decision is still recorded | open: found 19 Dec 2026 after the known-issues gate; partly covered since #9 was fixed: editing or skipping an item now withdraws the decision about that item. Still open when the decision is settled another way, such as editing other items or resuming |
+| 92 | Fan-out subagents build in separate worktrees with no disk, RAM or concurrency cap | open: found 19 Dec 2026 after the known-issues gate, outside the 66 F1–F8 entries of KI-C `ad09077b`; no limit in the code as of 25 Dec 2026 |
 | 93 | A model with a strict chat template gets several system messages and refuses every turn | fixed; tests `a_custom_model_gets_one_system_message_at_the_front` and the declared deviations in `node_parity.rs` |
 | 94 | A local model searches for its file tools and loses its thinking on every step | fixed; tests `a_local_model_is_shown_the_file_and_shell_tools`, `a_custom_server_gets_the_thinking_of_its_tool_calls_back`, `old_thinking.rs`, and the declared deviations in `node_parity.rs` |
 | 95 | Without a project, the shell does not start where the file tools write | fixed; tests in `shell_session_folder.rs` |

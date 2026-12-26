@@ -359,3 +359,96 @@ async fn a_parents_message_reaches_a_child_inside_its_cli_run() {
     pool.close().await;
     drop(pg);
 }
+
+/// `/stop` and `/status` from the web chat reach a running turn at once, not
+/// after its answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_control_command_does_not_wait_for_the_running_turn() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let (root, bin) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let fake = Fake::start(vec![
+        json!({"when": "LONG-RUN", "delay_ms": 30_000, "content": "TOO-LATE"}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    rows(&pool, bin.path(), "none").await;
+    let mut live = Live::start(&pool).await;
+    let turn = live.turn("LONG-RUN think");
+    until("the model call", async || {
+        !fake.chats.lock().unwrap().is_empty()
+    })
+    .await;
+    live.send(json!({"type": "chat.send", "sessionId": CHAT, "content": "NEXT", "mode": "queue"}))
+        .await;
+    live.until("chat.delivery").await;
+    for (command, says) in [
+        ("/status", "running"),
+        (
+            "/stop",
+            "Stopped 1 running agent; 1 queued message dropped.",
+        ),
+    ] {
+        live.send(
+            json!({"type": "chat.send", "sessionId": CHAT, "content": command, "turnId": command}),
+        )
+        .await;
+        // Other events of the turn pass by until the command's own answer.
+        let answer = loop {
+            let event = live.until("event").await;
+            if event["event"]["type"] == "chat.response"
+                && event["event"]["payload"]["turnId"] == command
+            {
+                break event["event"]["payload"]["response"].to_string();
+            }
+        };
+        assert!(answer.contains(says), "{command}: {answer}");
+    }
+    let (_, body) = tokio::time::timeout(Duration::from_secs(10), turn)
+        .await
+        .expect("the stopped turn ends")
+        .unwrap();
+    assert!(!body.to_string().contains("TOO-LATE"), "{body}");
+    drop(live);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A `/stop` right after the message: the turn has no agent yet, and still
+/// never asks the model.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_reaches_a_turn_that_is_still_starting() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let (root, bin) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let fake = Fake::start(vec![json!({"when": "LONG-RUN", "content": "TOO-LATE"})]).await;
+    seed(&pool, &fake, root.path()).await;
+    rows(&pool, bin.path(), "none").await;
+    let mut live = Live::start(&pool).await;
+    for text in ["LONG-RUN think", "/stop"] {
+        live.send(json!({"type": "chat.send", "sessionId": CHAT, "content": text, "turnId": text}))
+            .await;
+        if text != "/stop" {
+            live.until("chat.delivery").await;
+        }
+    }
+    let (mut stop, mut turn) = (None, None);
+    while stop.is_none() || turn.is_none() {
+        let event = live.until("event").await["event"].take();
+        if event["type"] == "chat.response" {
+            let answer = event["payload"]["response"].to_string();
+            if event["payload"]["turnId"] == "/stop" {
+                stop = Some(answer);
+            } else {
+                turn = Some(answer);
+            }
+        }
+    }
+    let (stop, turn) = (stop.unwrap(), turn.unwrap());
+    assert!(stop.contains("Stopped 1 running agent"), "{stop}");
+    assert!(!turn.contains("TOO-LATE"), "{turn}");
+    assert!(fake.chats.lock().unwrap().is_empty(), "{turn}");
+    drop(live);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
