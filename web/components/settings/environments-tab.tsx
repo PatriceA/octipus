@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { workstationAutomationPreset, type ExecutionEnvironment, type EnvironmentReadiness } from '../../../src/shared/execution-environment';
 import { api } from '@/lib/api';
+import { randomUuid } from '@/lib/random-id';
 import { CliToolsTab } from './cli-tools-tab';
 
 type Setup = { environments: ExecutionEnvironment[]; userId: string; machine: string; account: string;
@@ -27,7 +28,7 @@ export function EnvironmentsTab() {
   const edit = (entry: ExecutionEnvironment) => { setDraft(entry); setFolders(entry.roots.join('\n')); setToolFolders((entry.pathDirectories ?? []).join('\n')); setAcknowledged(false); setMessage(''); };
   const create = (backend: ExecutionEnvironment['backend']) => {
     if (!data) return;
-    edit({ id: crypto.randomUUID(), revision: 0, name: backend === 'host' ? 'This computer' : backend === 'sandbox' ? 'Isolated workspace' : 'Remote machine', userId: data.userId, workspaceId: null,
+    edit({ id: randomUuid(), revision: 0, name: backend === 'host' ? 'This computer' : backend === 'sandbox' ? 'Isolated workspace' : 'Remote machine', userId: data.userId, workspaceId: null,
       backend, authority: 'tools', pipelineAutonomy: false, installedPrograms: 'approved', pathDirectories: [], credentials: [], roots: [], enabled: true, isDefault: data.environments.length === 0, network: true,
       hostIdentity: backend === 'host', hostServices: backend === 'host', approval: 'ask', background: 'ask', allowDataTransfer: false,
       ...(backend === 'ssh' ? { ssh: { host: '', user: '', port: 22 } } : {}) });
@@ -63,7 +64,7 @@ export function EnvironmentsTab() {
     <section className="rounded border border-primary p-4 space-y-2">
       <h3 className="font-bold">Workstation automation</h3>
       <p>Use installed commands such as gh, oc, tea and any other program on PATH without registering each one. Reuse this account’s CLI logins, SSH configuration and access to multiple machines. Approve the policy once for interactive work and overnight pipelines.</p>
-      <button type="button" disabled={busy || !data} className="rounded bg-primary text-on-primary px-4 py-2" onClick={() => { if (!data) return; edit({ ...workstationAutomationPreset(data.userId, crypto.randomUUID(), []), isDefault: data.environments.length === 0 }); }}>Set up workstation automation</button>
+      <button type="button" disabled={busy || !data} className="rounded bg-primary text-on-primary px-4 py-2" onClick={() => { if (!data) return; edit({ ...workstationAutomationPreset(data.userId, randomUuid(), []), isDefault: data.environments.length === 0 }); }}>Set up workstation automation</button>
       <p className="text-xs">To keep existing projects bound, edit their current environment and choose full account access and automatic work below. A new preset does not rebind existing sessions. Choose the local project starting folders below. Account authority includes the OS account’s filesystem access, including worktrees and other project folders. Deployment hosts are reached through workstation SSH and CLI contexts; you do not need to switch the whole project to another environment for each machine.</p>
     </section>
     {!!data?.denials?.length && <section role="note" className="rounded border border-outline-variant p-3 text-sm">

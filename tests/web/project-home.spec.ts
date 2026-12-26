@@ -10,7 +10,7 @@ const all = [
   thread('goal-4', 'needs_you', { kind: 'goal', title: 'Choose a supplier', activity: 'Companion needs your decision.', sessionId: null }),
   thread('goal-1', 'review', { kind: 'goal', title: 'Release notes', activity: 'The last run finished. Its result is in the session.', finishedAt: '2026-12-20T09:30:00.000Z', sessions: [{ id: 'a', title: 'Draft' }, { id: 'b', title: 'Review' }] }),
   thread('Roof model', 'working', { activity: 'Measure the south side' }),
-  thread('goal-2', 'working', { kind: 'goal', title: 'Import the map', queued: true, activity: 'Waiting: supervised concurrency limit' }),
+  thread('goal-2', 'working', { kind: 'goal', title: 'Import the map', queued: true, activity: 'Waiting: Companion already works on as many sessions as you allow at once' }),
   thread('Colours', 'paused', { activity: 'This session is paused.' }),
   thread('goal-3', 'idle', { kind: 'goal', title: 'Later idea', sessionId: null, sessions: [] }),
   thread('Old plan', 'done', { activity: 'This session is complete.' }),

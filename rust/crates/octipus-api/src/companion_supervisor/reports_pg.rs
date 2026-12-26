@@ -169,7 +169,7 @@ async fn briefing_is_queued_once_and_refused_for_created_sessions() {
            VALUES ('{adopted}', '{U}', 'webchat', 'a', '{W}'), ('{created}', '{U}', 'webchat', 'c', '{W}');
          INSERT INTO companion_settings (user_id, workspace_id, enabled, model_name) VALUES ('{U}', '{W}', true, 'some-model');
          INSERT INTO companion_goals (id, user_id, workspace_id, request_key, title, request, outcome, acceptance_criteria, state)
-           VALUES ('{goal}', '{U}', '{W}', gen_random_uuid(), 't', 'r', 'o', '[]', 'active');
+           VALUES ('{goal}', '{U}', '{W}', gen_random_uuid(), 't', 'r', 'o', '[\"c\"]', 'active');
          INSERT INTO companion_session_links (goal_id, session_id, purpose, origin)
            VALUES ('{goal}', '{adopted}', 'p', 'adopted'), ('{goal}', '{created}', 'p', 'created');"
     )))

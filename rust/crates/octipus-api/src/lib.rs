@@ -1377,6 +1377,22 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             get(routes::companion::threads::list),
         ),
         (
+            route("POST", "/api/companion/threads", companion),
+            post(routes::companion::light::create),
+        ),
+        (
+            route("POST", "/api/companion/threads/{id}/done", companion),
+            post(routes::companion::light::mark_done),
+        ),
+        (
+            route("POST", "/api/companion/threads/{id}/cancel", companion),
+            post(routes::companion::light::cancel),
+        ),
+        (
+            route("POST", "/api/companion/threads/{id}/promote", companion),
+            post(routes::companion::light::promote),
+        ),
+        (
             route("POST", "/api/companion/threads/{id}/reviewed", companion),
             post(routes::companion::threads::reviewed),
         ),

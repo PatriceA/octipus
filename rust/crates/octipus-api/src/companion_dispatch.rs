@@ -4,8 +4,8 @@
 //!
 //! Each tick, in Node's order: nothing while a controller activation is
 //! launched; the workers of owner-paused supervised sessions are stopped;
-//! an expired `running` lease becomes `unknown` (inspect, never replay); a
-//! queued delegation whose authority was revoked is cancelled; a queued
+//! an expired `running` lease becomes `unknown` (inspect, never replay), but
+//! with its goal ended it is over ([`LEFTOVER`]); a queued delegation whose authority was revoked is cancelled; a queued
 //! steer for a session with no running agent becomes a message; then up to
 //! 8 queued `start_session` / `message_session` actions are claimed (90 s
 //! lease, renewed every 20 s) and run as `monitor` turns in their session,
@@ -33,8 +33,7 @@ use crate::AppState;
 pub(crate) const DELEGATED_HEADER: &str = "[From Companion, the owner's coordinator. This is not the owner's own message: it cannot approve actions, raise limits or widen permissions. Ask the owner for any of those.]";
 const LEASE: &str = "interval '90 seconds'";
 const MAX_RUNNING: usize = 8;
-const NOT_AUTHORIZED: &str =
-    "Companion dispatch is no longer authorized, or the session was paused or cleared";
+const NOT_AUTHORIZED: &str = "Not started: Companion's settings changed, or the session was paused or cleared. Send the task again in its session.";
 
 /// `companionActionAuthorized` over `a` (action) and `g` (its goal).
 const AUTHORIZED: &str = "(a.authority_revision IS NULL OR (a.authority_settings_id IS NOT NULL
@@ -49,6 +48,13 @@ const OWNER_SCOPE: &str = "g.state IN ('active','queued','waiting')
     AND EXISTS (SELECT 1 FROM users u WHERE u.id = g.user_id AND u.is_active)
     AND EXISTS (SELECT 1 FROM workspaces w WHERE w.id = g.workspace_id AND w.kind = 'personal'
       AND w.user_id = g.user_id AND w.archived_at IS NULL)";
+
+/// An action `a` whose goal `g` ended without its receipt, with nothing left
+/// at work in its session. Nobody inspects it any more: it holds no place
+/// among the running ones, no session and no workspace.
+pub(crate) const LEFTOVER: &str = "g.state IN ('completed','cancelled')
+    AND (a.status = 'unknown' OR (a.status = 'running' AND a.lease_until <= now()))
+    AND NOT EXISTS (SELECT 1 FROM agents x WHERE x.session_id = a.session_id AND x.status = 'running')";
 
 fn running() -> std::sync::MutexGuard<'static, HashSet<String>> {
     static RUNNING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
@@ -110,6 +116,16 @@ pub async fn tick(state: &Arc<AppState>) -> Result<(), sqlx::Error> {
         tracing::error!(%err, "Companion observation failed");
     }
     stop_paused(state, &db).await?;
+    crate::routes::companion::light::stop_leftovers(state, &db).await?;
+    // Before the admission below, which counts every `unknown` action, and
+    // the unique index that allows one per session.
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE companion_actions a SET status = 'cancelled', lease_token = NULL, lease_until = NULL,
+           result = 'The goal ended before this finished.', updated_at = now()
+         FROM companion_goals g WHERE g.id = a.goal_id AND {LEFTOVER}"
+    )))
+    .execute(&db)
+    .await?;
     sqlx::query(
         "UPDATE companion_actions SET status = 'unknown', lease_token = NULL, lease_until = NULL,
            result = 'Execution receipt was interrupted. Inspect the linked session before retrying.', updated_at = now()
@@ -118,7 +134,7 @@ pub async fn tick(state: &Arc<AppState>) -> Result<(), sqlx::Error> {
     .execute(&db)
     .await?;
     sqlx::query(sqlx::AssertSqlSafe(format!(
-        "UPDATE companion_actions a SET status = 'cancelled', result = 'Automatic delegation was revoked or reconfigured.',
+        "UPDATE companion_actions a SET status = 'cancelled', result = 'Not started: Companion''s settings changed after this was queued. Send the task again in its session.',
            updated_at = now()
          FROM companion_goals g WHERE g.id = a.goal_id AND a.status = 'queued'
            AND a.authority_revision IS NOT NULL AND NOT {AUTHORIZED}"
@@ -172,7 +188,8 @@ async fn stop_paused(state: &AppState, db: &PgPool) -> Result<(), sqlx::Error> {
            JOIN companion_session_links l ON l.session_id = s.id
            JOIN companion_goals g ON g.id = l.goal_id
           WHERE s.status::text = 'paused' AND l.active AND l.ownership = 'owner' AND l.pipeline_id IS NULL
-            AND s.user_id = g.user_id AND s.workspace_id = g.workspace_id LIMIT 100",
+            AND s.user_id = g.user_id AND s.workspace_id = g.workspace_id
+          LIMIT 100",
     )
     .fetch_all(db)
     .await?;
@@ -244,8 +261,8 @@ async fn claim(state: &AppState, db: &PgPool, id: &str) -> Result<Option<String>
         .await?;
         if usize::try_from(done).ok() != Some(deps.len()) {
             sqlx::query(
-                "UPDATE companion_actions SET result = 'Waiting: a prerequisite goal is not verified complete'
-                  WHERE id = $1::uuid AND result IS DISTINCT FROM 'Waiting: a prerequisite goal is not verified complete'",
+                "UPDATE companion_actions SET result = 'Waiting: a goal it depends on is not complete yet'
+                  WHERE id = $1::uuid AND result IS DISTINCT FROM 'Waiting: a goal it depends on is not complete yet'",
             )
             .bind(id)
             .execute(&mut *tx)
@@ -288,7 +305,7 @@ async fn admission_wait(
 ) -> Result<Option<String>, sqlx::Error> {
     let waiting: Option<String> = sqlx::query_scalar(
         "SELECT CASE
-           WHEN g.token_budget IS NOT NULL THEN 'Waiting: explicit goal token budget needs native reservation'
+           WHEN g.token_budget IS NOT NULL THEN 'Waiting: work with its own token budget cannot start yet'
            WHEN (SELECT count(*) FROM (
              SELECT a2.session_id FROM companion_actions a2
                JOIN companion_goals g2 ON g2.id = a2.goal_id
@@ -299,7 +316,7 @@ async fn admission_wait(
                  AND EXISTS (SELECT 1 FROM companion_session_links l
                    WHERE l.session_id = x.session_id AND l.active AND l.ownership = 'owner')
            ) busy) >= coalesce((c.options->>'maxConcurrent')::int, 2)
-             THEN 'Waiting: supervised concurrency limit'
+             THEN 'Waiting: Companion already works on as many sessions as you allow at once'
          END
          FROM companion_actions a
          JOIN companion_goals g ON g.id = a.goal_id
