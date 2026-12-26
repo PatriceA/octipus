@@ -18,7 +18,8 @@ use axum::response::IntoResponse;
 use chrono::{DateTime, Utc};
 use octipus_api::cron::heartbeat::{self, BoxFut, Probes};
 use octipus_api::pipeline::Native;
-use octipus_api::{AppState, router};
+use octipus_api::{AppState, Tasks, router};
+use octipus_tools::{ToolContext, ToolGroup, call};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -50,13 +51,14 @@ impl Probes for NoProbes {
 }
 
 /// First chat call: check the task out; then "done". Records the bodies.
-async fn fake(task: String) -> (String, Arc<Mutex<Vec<Value>>>) {
+/// A model whose first answer calls `tool` with `args`, then says it is done.
+async fn fake(tool: &'static str, args: Value) -> (String, Arc<Mutex<Vec<Value>>>) {
     let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
     let rec = Arc::clone(&seen);
     let app = Router::new().route(
         "/v1/chat/completions",
         axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
-            let (rec, task) = (Arc::clone(&rec), task.clone());
+            let (rec, args) = (Arc::clone(&rec), args.clone());
             async move {
                 let first = {
                     let mut r = rec.lock().unwrap();
@@ -64,7 +66,7 @@ async fn fake(task: String) -> (String, Arc<Mutex<Vec<Value>>>) {
                     r.len() == 1
                 };
                 let calls = first.then(|| json!([{"id": "t1", "type": "function", "function": {
-                    "name": "tasks__checkout_task", "arguments": json!({"id": task}).to_string()}}]));
+                    "name": tool, "arguments": args.to_string()}}]));
                 let usage = json!({"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12});
                 let finish = if calls.is_some() { "tool_calls" } else { "stop" };
                 let content = if calls.is_some() { "" } else { "done" };
@@ -196,7 +198,7 @@ fn noon() -> DateTime<Utc> {
 async fn heartbeat_tick_gates_digests_and_runs_role_turns_natively() {
     let (_pg, _url, pool) = common::start_pg().await;
     let task = "33333333-3333-4333-8333-333333333333";
-    let (root, chats) = fake(task.into()).await;
+    let (root, chats) = fake("tasks__checkout_task", json!({"id": task})).await;
     exec(
         &pool,
         &format!(
@@ -398,4 +400,146 @@ async fn heartbeat_tick_gates_digests_and_runs_role_turns_natively() {
         last_reason(&pool, &plain).await,
         (false, Some("quiet_hours".into()))
     );
+}
+
+/// A model, Bob with board writes, and a heartbeat that is on all day.
+async fn bob_with_a_model(pool: &PgPool, root: &str) {
+    exec(
+        pool,
+        &format!(
+            "INSERT INTO users (id, username, is_admin) VALUES ('{BOB}', 'bob', false);
+             INSERT INTO skill_permissions (user_id, skill_id, action, level) VALUES ('{BOB}', 'tasks', 'write', 'ALLOW');"
+        ),
+    )
+    .await;
+    sqlx::query(
+        "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, is_default, supports_tools)
+         VALUES ('chat-model', 'custom-openai', 'chat-model', $1, $2::jsonb, true, true, true)",
+    )
+    .bind(format!("{root}/v1"))
+    .bind(json!({"customProvider": {"auth": {"type": "none"}, "pathOverride": "/chat/completions"},
+                 "dataPolicy": {"hosting": "cloud"}}).to_string())
+    .execute(pool)
+    .await
+    .unwrap();
+    setting(pool, "heartbeat.enabled", "true", "boolean").await;
+    setting(pool, "heartbeat.quietHoursStart", "0", "number").await;
+    setting(pool, "heartbeat.quietHoursEnd", "0", "number").await;
+}
+
+async fn tick(st: &Arc<AppState>) {
+    for turn in heartbeat::maybe_run(st, noon(), &NoProbes).await.unwrap() {
+        tokio::time::timeout(std::time::Duration::from_mins(1), turn)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+}
+
+/// Under the personal heartbeat (no `pm` hook) a task the run split into
+/// steps stays with `pm` to be judged; it is not handed back as unfinished.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_task_split_into_steps_stays_with_pm() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    let parent = "44444444-4444-4444-8444-444444444444";
+    let step = json!({"title": "Draft it", "parentId": parent, "assigneeKind": "role", "assigneeRef": "writing"});
+    let (root, _) = fake("tasks__create_task", step).await;
+    bob_with_a_model(&pool, &root).await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO tasks (id, user_id, title, assignee_kind, assignee_ref)
+               VALUES ('{parent}', '{BOB}', 'Ship the newsletter', 'role', 'pm');"
+        ),
+    )
+    .await;
+    let st = state(&pool);
+    hook(&pool, BOB, &json!({})).await;
+    tick(&st).await;
+    let (status, assignee): (String, Option<String>) = sqlx::query_as(
+        "SELECT status::text, assignee_ref FROM tasks WHERE id = $1::uuid AND checked_out_by IS NULL",
+    )
+    .bind(parent)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((status.as_str(), assignee.as_deref()), ("open", Some("pm")));
+    let steps: i64 = one(
+        &pool,
+        &format!("SELECT count(*) FROM tasks WHERE parent_id = '{parent}'"),
+    )
+    .await;
+    assert_eq!(steps, 1);
+}
+
+/// The `pm` role triages: a few to-dos a heartbeat, a parent whose steps are
+/// finished marked for judging, and the roles to hand steps to. A step it
+/// makes belongs to the parent's workspace.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_pm_heartbeat_triages_a_few_tasks_at_a_time() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    let parent = "44444444-4444-4444-8444-444444444444";
+    let (root, chats) = fake("tasks__checkout_task", json!({"id": parent})).await;
+    bob_with_a_model(&pool, &root).await;
+    let workspace = "55555555-5555-4555-8555-555555555555";
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO workspaces (id, user_id, slug, name, files_dir) VALUES ('{workspace}', '{BOB}', 'w', 'W', 'w');
+             INSERT INTO tasks (id, user_id, workspace_id, title, assignee_kind, assignee_ref, priority)
+               VALUES ('{parent}', '{BOB}', '{workspace}', 'Ship the newsletter', 'role', 'pm', 3);
+             INSERT INTO tasks (user_id, title, status, parent_id) VALUES ('{BOB}', 'Draft it', 'done', '{parent}');
+             INSERT INTO tasks (user_id, title, assignee_kind, assignee_ref)
+               SELECT '{BOB}', 'Item ' || n, 'role', 'pm' FROM generate_series(1, 3) n;"
+        ),
+    )
+    .await;
+    let st = state(&pool);
+    hook(&pool, BOB, &json!({"role": "pm"})).await;
+    tick(&st).await;
+    let asked = {
+        let calls = chats.lock().unwrap();
+        calls[0]["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(asked.contains("assigned to you for triage"), "{asked}");
+    assert!(
+        asked.contains(&format!(
+            "- {parent} — Ship the newsletter (its sub-tasks are finished)"
+        )),
+        "{asked}"
+    );
+    assert_eq!(asked.matches("— Item ").count(), 2, "{asked}");
+    assert!(asked.contains("(1 more;"), "{asked}");
+    assert!(
+        asked.contains("- research") && !asked.contains("\n- pm"),
+        "{asked}"
+    );
+
+    let tasks: Arc<dyn ToolGroup> = Arc::new(Tasks::new(pool.clone()));
+    let args = json!({"title": "Send it", "parentId": parent, "assigneeKind": "role", "assigneeRef": "writing"});
+    let ctx = ToolContext {
+        user_id: BOB.into(),
+        role: "pm".into(),
+        ..ToolContext::default()
+    };
+    tokio::task::spawn_blocking(move || {
+        call(
+            tasks.as_ref(),
+            "create_task",
+            args.as_object().unwrap(),
+            &ctx,
+        )
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let placed: String = one(
+        &pool,
+        "SELECT workspace_id::text FROM tasks WHERE title = 'Send it'",
+    )
+    .await;
+    assert_eq!(placed, workspace);
 }

@@ -71,7 +71,7 @@ Updated 2026-12-24. The table says per item what is built and what is open.
 | G1 proposed schedules | Done | `propose_schedule` in `octipus-tools/src/scheduling.rs` stores the offer switched off; the card is `web/components/chat/schedule-proposal.tsx`. The tool permission `propose` turns offers off |
 | G2 first real task | Done | `src/shared/onboarding/first-tasks.ts`, offered at the end of the guide as chat drafts |
 | G4 which way to work | Done, except one status vocabulary (waits for D1) | `docs/WAYS-TO-WORK.md`, also on the Pipelines and Goals pages (`web/components/ui/which-one.tsx`); actions in `web/components/chat/hand-over.tsx` |
-| G5 | Not started | |
+| G5 | Built | Assigning to `pm` is triage: its heartbeat splits, hands over or judges, at most three a run. Optional Triage column on the board (`docs/HEARTBEAT.md`). |
 | G6 reply to a routine's result | Built in the app | A routine's chat is named after it, linked from its row on the Hooks page, and holds direct runs' exchange too (`schedule_actions.rs`), so a reply there continues it |
 | G6 rest | Not started | Replying from a linked channel: delivery would have to keep the sent message's id, and each adapter's inbound would have to read the reply-to |
 | G3 import | Done for Claude Code, Codex and Cursor | `octipus-api/src/routes/onboarding_import.rs` lists MCP servers and instructions (admins, no credentials); **Import** creates the ticked ones, switched off. Not covered: OpenClaw, and `octipus setup` in the terminal |
