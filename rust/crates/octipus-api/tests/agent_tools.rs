@@ -2959,3 +2959,71 @@ async fn a_tool_with_a_page_leaves_an_app_on_the_answer() {
     pool.close().await;
     drop(pg);
 }
+
+/// An `ask` rule on an MCP tool is put to the person whose chat turn calls it,
+/// and the call runs once they approve.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_turn_asks_before_an_mcp_tool_that_needs_it() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let forecast = json!({"server_id": "weather", "tool_name": "forecast", "arguments": {}});
+    let fake = Fake::start(vec![json!({"content": "", "tool_calls": [
+        call("m", "mcp_call_tool", &forecast),
+    ]})])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    let rules = json!({"ask": ["mcp(weather.forecast)"]}).to_string();
+    setting(&pool, "permissions.rules", &rules, "json").await;
+    let server = json!({"id": "weather", "name": "Weather", "command": "sh",
+        "args": ["-c", APP_SERVER], "isEnabled": true});
+    bridge()
+        .connect(server.as_object().cloned().unwrap())
+        .await
+        .unwrap();
+    let app = router(Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_dark_groups(vec!["chat".into(), "sessions".into()])
+            .with_native(Native::new(pool.clone(), env())),
+    ));
+    let turn = tokio::spawn(async move { chat(&app, "what is the weather").await });
+    let pending = "SELECT id::text FROM permission_requests WHERE status = 'pending'";
+    let id = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let row: Option<String> = sqlx::query_scalar(pending)
+                .fetch_optional(&pool)
+                .await
+                .unwrap();
+            if let Some(id) = row {
+                break id;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the call is put to the person");
+    assert!(!turn.is_finished());
+    exec(
+        &pool,
+        &format!("UPDATE permission_requests SET status = 'approved' WHERE id = '{id}'"),
+    )
+    .await;
+    turn.await.unwrap();
+    let results: Vec<_> = fake
+        .chats
+        .lock()
+        .unwrap()
+        .iter()
+        .map(tool_results)
+        .collect();
+    assert!(
+        results
+            .iter()
+            .any(|r| r.get("m").is_some_and(|m| m.contains("sunny"))),
+        "{results:?}"
+    );
+    bridge().disconnect("weather").await;
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}

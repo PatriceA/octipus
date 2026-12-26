@@ -228,8 +228,9 @@ refused), and pages are shown in the web chat only.
 
 Tool discovery does not authorize execution. The bridge checks each outbound
 call using tool ID `mcp` and action `<serverId>.<remoteToolName>`, including lazy
-calls and artifact refresh/collection. ASK prompts through an attended session;
-unattended calls are blocked. Stored DENY takes precedence. Reviewed grants can
+calls and artifact refresh/collection. ASK asks you when your chat or a room
+turn makes the call. A call from a sub-agent or a scheduled, monitor or email
+run is blocked, unless its execution environment allows background approvals. Stored DENY takes precedence. Reviewed grants can
 be limited by session, workspace, argument patterns, and expiry; see
 [Tools API](API.md#tools).
 

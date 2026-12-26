@@ -51,7 +51,13 @@ impl TurnAuthorization<'_> {
             .with_environment_now()
             .await
             .map_err(ToolError::NotExecuted)?;
-        caller.attended = Some(caller.attended.unwrap_or(false));
+        // Only a turn a person started can ask them: a scheduled collection
+        // must not wait on a card nobody sees.
+        caller.attended = Some(
+            caller
+                .attended
+                .unwrap_or(caller.root && matches!(caller.trigger.as_str(), "user" | "room")),
+        );
         let scope = Scope {
             user_id: caller.user_id.clone(),
             session_id: caller.session_id.clone(),
