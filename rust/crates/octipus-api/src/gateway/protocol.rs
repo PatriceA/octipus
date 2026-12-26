@@ -350,6 +350,7 @@ fn schema(kind: &str) -> Option<Ty> {
             t(),
             req("sessionId", uuid()),
             req("content", s_len(Some(1), Some(20_000))),
+            opt("aside", Ty::Bool),
         ]),
         "chat.steer" => obj(vec![
             t(),

@@ -515,6 +515,8 @@ export const ChatInterjectSchema = z.object({
   type: z.literal('chat.interject'),
   sessionId: z.string().uuid(),
   content: z.string().min(1).max(20_000),
+  /** `/btw`: nothing is stored, and only this connection gets `chat.aside`. */
+  aside: z.boolean().optional(),
 });
 
 /**
@@ -932,6 +934,14 @@ export interface RoomCatchupMessage {
  * payload has `cancelled: true`.
  */
 export type SendOutcome = 'steered' | 'queued' | 'restarted' | 'refused';
+/** The answer to a `chat.interject` with `aside`; a refusal is its answer. */
+export interface ChatAsideMessage {
+  type: 'chat.aside';
+  sessionId: string;
+  question: string;
+  answer: string;
+}
+
 export interface ChatDeliveryMessage {
   type: 'chat.delivery';
   sessionId: string;
@@ -1141,6 +1151,7 @@ export type GatewayMessage =
   | RoomCatchupMessage
   | RoomPostedMessage
   | ChatDeliveryMessage
+  | ChatAsideMessage
   | ChatQueueResultMessage
   | DocSyncMessage
   | DocUpdateMessage

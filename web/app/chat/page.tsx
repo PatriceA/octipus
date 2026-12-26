@@ -64,6 +64,7 @@ import { useWorkspace } from '@/lib/workspace-context';
 import type { ToolInputPreview, ToolResultPreview } from '../../../src/shared/work-stream';
 import SessionModelControlsPanel from '@/components/chat/session-model-controls';
 import { useSessionValue } from '@/components/chat/use-session-value';
+import { type SideAnswer, SideQuestionCard } from '@/components/chat/side-question';
 import type { ResendMessage, TranscriptPosition } from '@/components/chat/message-timeline';
 import type { AgentCompletionReason } from '../../../src/shared/agent-completion';
 
@@ -372,6 +373,8 @@ export default function ChatPage() {
   const activeSessionIdRef = useRef<string | null>(null);
   useEffect(() => { activeSessionIdRef.current = activeSessionId; }, [activeSessionId]);
   const [sessionStates, setSessionStates] = useState<Map<string, SessionState>>(new Map());
+  /** The last `/btw` of each session, until it is closed. */
+  const [sideAnswers, setSideAnswers] = useState<Record<string, SideAnswer | undefined>>({});
   const [isLoading, setIsLoading] = useState(false);
   // Interactive answers (docs/plans/inline-ui-spec.md): blocks that arrived
   // in a reply while this page was open (they may start at once), what
@@ -953,6 +956,11 @@ export default function ChatPage() {
       // More was missed than the server kept (or this tab saw nothing of the
       // session live): reload the transcript.
       if (message.sessionId === activeSessionId) void loadSessionMessages(message.sessionId);
+    } else if (message.type === 'chat.aside') {
+      // A closed card, or an earlier question's late answer, stays away.
+      setSideAnswers(previous => previous[message.sessionId]?.question === message.question
+        ? { ...previous, [message.sessionId]: { question: message.question, answer: message.answer } }
+        : previous);
     } else if (message.type === 'chat.delivery') {
       // A refused resend leaves what runs alone.
       const untouched = message.outcome === 'refused' && settleResend(message.turnId, message.reason ?? 'The server refused it.') && stillBusy();
@@ -2126,6 +2134,20 @@ export default function ChatPage() {
       cancelSend();
       return;
     }
+    // `/btw <question>` is answered beside the conversation and starts no turn.
+    const aside = /^\/btw(?:\s+([\s\S]*))?$/.exec(userInput);
+    if (aside) {
+      const question = aside[1]?.trim() ?? '';
+      const show = (answer: string | null) => setSideAnswers(previous => ({ ...previous, [sid]: { question, answer } }));
+      const refusal = !question ? 'Type your question after /btw.'
+        : attachments?.length ? 'A side question takes no files.'
+          : gateway.send({ type: 'chat.interject', sessionId: sid, content: question, aside: true }) ? null : 'Not connected.';
+      show(refusal);
+      // The draft stays, so nothing typed or attached is lost.
+      if (refusal) options?.onUnsent?.();
+      return;
+    }
+
     // Snapshot edit-and-continue attachments for this turn; cleared once sent.
     let fileRefs: Array<{ path: string; version?: string; protectionLevel?: 1 | 2 | 3 | 4 }> | undefined = attachedFiles.length ? attachedFiles : undefined;
     let sentFiles: UserAttachment[] = attachedFiles.map(file => attachmentOf(file.path));
@@ -2620,6 +2642,8 @@ export default function ChatPage() {
 
         {/* Prompt input */}
         <div className="session-composer order-3 shrink-0">
+          {activeSessionId && sideAnswers[activeSessionId] && <SideQuestionCard {...sideAnswers[activeSessionId]}
+            onClose={() => setSideAnswers(previous => ({ ...previous, [activeSessionId]: undefined }))} />}
           {activeSessionId && !remoteWorkspace && (
             <ScheduleProposal key={activeSessionId} sessionId={activeSessionId} refreshKey={distillNudgeRefresh[activeSessionId] ?? 0} />
           )}

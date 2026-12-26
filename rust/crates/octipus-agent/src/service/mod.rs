@@ -274,6 +274,17 @@ pub trait SideQuestion: Send + Sync {
         user_id: &'a str,
         content: &'a str,
     ) -> BoxFuture<'a, Result<String, String>>;
+    /// As [`SideQuestion::answer`], for `/btw`: nothing of the question or the
+    /// reply is kept in the conversation.
+    ///
+    /// # Errors
+    /// As [`SideQuestion::answer`].
+    fn aside<'a>(
+        &'a self,
+        session_id: &'a str,
+        user_id: &'a str,
+        content: &'a str,
+    ) -> BoxFuture<'a, Result<String, String>>;
 }
 
 /// A [`SideQuestion`] answered by one tool-less completion on `model`.
@@ -314,6 +325,16 @@ impl<M: ChatModel> SideQuestion for ModelSideQuestion<M> {
                 .map(|c| c.content)
                 .map_err(|e| e.message)
         })
+    }
+
+    // It reads and writes no rows, so an aside is the same call.
+    fn aside<'a>(
+        &'a self,
+        session_id: &'a str,
+        user_id: &'a str,
+        content: &'a str,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        self.answer(session_id, user_id, content)
     }
 }
 
@@ -2476,6 +2497,33 @@ impl<F: RootAgentFactory> AgentService<F> {
         }
         history.push(now);
         true
+    }
+
+    /// `/btw`: a side question only the asking connection sees, kept out of
+    /// the conversation. Refusals arrive as the answer too.
+    pub async fn chat_aside(
+        &self,
+        conn: &ChatConnection,
+        session_id: &str,
+        question: &str,
+        reply: &(dyn Fn(Value) + Sync),
+    ) {
+        let answer = if !self.allow_interject(session_id) {
+            format!(
+                "Too many side questions ({INTERJECT_MAX} per {}s). Try again shortly.",
+                INTERJECT_WINDOW.as_secs()
+            )
+        } else if let Some(refused) = self.access_error(session_id, &conn.user_id).await {
+            refused.to_owned()
+        } else if let Some(side) = &self.side {
+            match side.aside(session_id, &conn.user_id, question).await {
+                Ok(t) | Err(t) => t,
+            }
+        } else {
+            "Side questions are not configured.".to_owned()
+        };
+        reply(json!({"type": "chat.aside", "sessionId": session_id,
+            "question": question, "answer": answer}));
     }
 
     /// `handleChatInterject`: a side question beside the running turn,

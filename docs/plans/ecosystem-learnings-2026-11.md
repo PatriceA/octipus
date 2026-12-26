@@ -55,6 +55,7 @@ Updated 2026-12-24. The table says per item what is built and what is open.
 | D2 line comments | Built | Comments on the lines of the Changes view's diffs and of text files, added to the message box as one block (`web/components/chat/line-comments.tsx`). Not built: AI against human line attribution |
 | D3 | Not started | Plan-usage meters still zai and Moonshot only (`octipus-api/src/routes/models_cli.rs`); a side question exists (`gateway/handlers/side_question.rs`) |
 | E2 managed policy | Built | `octipus-api/src/policy.rs`, `octi policy check`; [POLICY.md](../POLICY.md). Locks settings, turns off chat bots and browser tools, caps vendor CLIs' permission mode. No relay switch |
+| D3 side question | Built | `/btw` in the web chat, answered beside the conversation and not stored (`web/components/chat/side-question.tsx`). The terminal has no `/btw` |
 | E1, E3, E5 | Not started | |
 | E4 report a problem | Done | Account menu → draft issue, redacted and editable, submitted by the person on GitHub (`web/components/report-problem.tsx`, `web/lib/problem-report.ts`) |
 | F2 Codex app-server | Live messages done; limits, login and the end of `codex exec` open | `octipus-tools/src/cli_agent/codex_app.rs`; what is left is in [steering v2](steering-v2-2026-11.md), S3 |

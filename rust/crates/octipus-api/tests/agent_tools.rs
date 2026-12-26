@@ -8,6 +8,8 @@
 //! on drop.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "agent_tools/aside.rs"]
+mod aside;
 mod common;
 #[path = "agent_tools/full_traces.rs"]
 mod full_traces;
