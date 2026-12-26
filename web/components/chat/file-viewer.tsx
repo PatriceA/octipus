@@ -7,6 +7,7 @@ import {
   FileText,
   FolderOpen,
   Loader2,
+  MessageSquare,
   Paperclip,
   Pencil,
   RotateCcw,
@@ -16,6 +17,7 @@ import {
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { computeLineDiff } from '../../../src/shared/diff';
 import DiffView from '@/components/chat/diff-view';
+import { LineCommentBar, ReviewableLines } from '@/components/chat/line-comments';
 import { api } from '@/lib/api';
 import { dataUrlToBlob, sessionFileApiPath } from '@/lib/turn-media';
 
@@ -51,6 +53,8 @@ interface FileViewerProps {
    * stale transcript copy.
    */
   onAttach?: (ref: { path: string; version: string }) => void;
+  /** Puts line comments into the message box. Without it, lines take none. */
+  onReview?: (message: string) => void;
   /**
    * Bumped whenever the agent writes the open file (e.g. a count of file-change
    * events for this path) so the panel can live-refresh to show the agent's
@@ -77,7 +81,7 @@ function PdfView({ dataUrl, name }: { dataUrl: string; name: string }) {
   return url && <iframe src={url} title={name} data-testid="file-view-pdf" className="min-h-0 w-full flex-1 border-0 bg-white" />;
 }
 
-export default function FileViewer({ sessionId, path: initialPath, onClose, onAttach, reloadSignal = 0 }: FileViewerProps) {
+export default function FileViewer({ sessionId, path: initialPath, onClose, onAttach, onReview, reloadSignal = 0 }: FileViewerProps) {
   const [path, setPath] = useState(initialPath);
   const [data, setData] = useState<FileResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -91,6 +95,7 @@ export default function FileViewer({ sessionId, path: initialPath, onClose, onAt
   const [downloadError, setDownloadError] = useState<string | null>(null);
   // While editing: show a diff of unsaved changes vs the loaded baseline.
   const [showDiff, setShowDiff] = useState(false);
+  const [commenting, setCommenting] = useState(false);
   // Brief flash after the agent writes the open file (live-work indicator).
   const [justUpdated, setJustUpdated] = useState(false);
 
@@ -233,6 +238,17 @@ export default function FileViewer({ sessionId, path: initialPath, onClose, onAt
                 <Paperclip className="h-3.5 w-3.5" /> Attach to chat
               </button>
             )}
+            {onReview && data?.type === 'text' && !editing && (
+              <button
+                type="button"
+                aria-pressed={commenting}
+                onClick={() => setCommenting((v) => !v)}
+                title="Comment on lines"
+                className={`flex items-center gap-1 rounded px-2 py-1 text-xs ${commenting ? 'bg-surface-container-high text-on-surface' : 'text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'}`}
+              >
+                <MessageSquare className="h-3.5 w-3.5" /> Comment
+              </button>
+            )}
             {data?.type === 'text' && !editing && (
               <button
                 type="button"
@@ -338,6 +354,9 @@ export default function FileViewer({ sessionId, path: initialPath, onClose, onAt
             <div className="flex min-h-0 flex-1 flex-col">
               {editing && showDiff ? (
                 <DiffView patch={computeLineDiff(data.content, draft).patch} className="min-h-0 flex-1 p-2" />
+              ) : commenting && onReview && !editing ? (
+                <ReviewableLines sessionId={sessionId} path={path} firstLine={1} wrap className="min-h-0 flex-1 p-2"
+                  patch={data.content.split('\n').map((line) => ` ${line}`).join('\n')} />
               ) : (
                 <Suspense fallback={<div className="flex items-center justify-center gap-2 py-12 text-sm text-on-surface-variant"><Loader2 className="h-4 w-4 animate-spin" /> Loading editor…</div>}>
                   <CodeEditor
@@ -404,6 +423,7 @@ export default function FileViewer({ sessionId, path: initialPath, onClose, onAt
             </div>
           )}
         </div>
+        {onReview && <LineCommentBar sessionId={sessionId} onAdd={onReview} />}
     </div>
   );
 }

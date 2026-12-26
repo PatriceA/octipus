@@ -2500,6 +2500,8 @@ export default function ChatPage() {
             path={openFilePath}
             onClose={() => setOpenFilePath(null)}
             onAttach={attachFile}
+            // The viewer covers the message box on a narrow screen.
+            onReview={impersonating ? undefined : (text) => { setOpenFilePath(null); composerRef.current?.appendText(text); }}
             reloadSignal={(activeState?.fileChanges ?? []).filter(file => file.path.replace(/\\/g, '/') === openFilePath.replace(/\\/g, '/')).length}
           />
         </div>
@@ -2530,7 +2532,8 @@ export default function ChatPage() {
           </label>)}
         </fieldset>}
         {tool === 'files' && <SessionFiles sessionId={activeSessionId} onOpenFile={openFileFromTools} />}
-        {tool === 'changes' && <ChangesTab sessionId={activeSessionId} />}
+        {tool === 'changes' && <ChangesTab sessionId={activeSessionId}
+          onReview={impersonating ? undefined : (text) => { closeTools(); composerRef.current?.appendText(text); }} />}
         {tool === 'plan' && <WorkPlanPanel sessionId={activeSessionId} running={isLoading} onPlanMode={enabled => { void sendMessage(enabled ? '/plan on' : '/plan off'); }} />}
         {tool === 'skills' && <SkillUsage sessionId={activeSessionId} running={isLoading} />}
         {tool === 'monitor' && <MonitorPanel sessionId={activeSessionId} />}

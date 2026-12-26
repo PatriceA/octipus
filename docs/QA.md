@@ -1400,6 +1400,12 @@ edits/creates at least one file.
 4. **Isolation:** a file edited outside the session's workspace must **not**
    appear (scope is the session workspace, not the whole disk).
 
+5. In an open diff, click a line number, write a comment and press Enter; add a
+   second one, then **Add to message**. **Expect** the panel to close and one
+   block in the message box naming each file, line and comment. Sending it is
+   up to you. In the file view, **Comment** does the same for any text file.
+   Pending comments are not kept across a reload.
+
 ### 11.2 `/changes` — TUI
 
 1. In `octi tui`, run `/changes` after an editing turn. **Expect** a fenced
