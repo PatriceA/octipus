@@ -123,6 +123,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
+- **`projectPath` of a chat message counts.** `POST /api/chat` and the gateway's
+  `chat.send` ignored it. A new conversation now works in that folder. A folder
+  outside the allowed ones is refused, and so is another folder for an existing
+  conversation. The terminal app sends the folder it was started in: start it in a
+  folder of `workspace.additionalPaths` or the workspace files.
+
 - Build the backend with Rust 1.101.0 in development, CI, and Docker.
 - **Plugins that need Node.js are refused.** A package whose server starts with
   Node.js, Bun or Deno can no longer be installed. One you already have stays
@@ -242,6 +248,13 @@ labels reflect blast radius, not contract guarantees.
   package with a `.js` page was refused.
 
 ### Added
+
+- **Instructions and repositories for a workspace.** The owner of a personal
+  workspace can give it instructions that every new conversation there follows,
+  including child agents, pipeline stages, vendor CLIs and Companion, and a list of
+  repositories. New threads start in the default repository. An existing
+  conversation keeps the instructions it began with. See
+  [Multi-repo workflows](docs/MULTI-REPO.md#instructions-and-repositories-of-a-workspace).
 
 - **Managed policy file.** An operator can lock settings and turn off the chat
   bots or the browser tools, and cap the permission mode of vendor CLIs, with
@@ -503,6 +516,9 @@ labels reflect blast radius, not contract guarantees.
   transcript as well.
 
 ### Fixed
+
+- The first message of a new conversation in the terminal app got "Session not
+  found" from the Rust backend.
 
 - **A goal that ended no longer blocks other Companion work.** When the receipt of
   its last instruction was lost, for example by a restart, that instruction kept
