@@ -1,6 +1,7 @@
 //! `GET /api/companion/threads`: the project home's thread list. A thread is
-//! a Companion goal with its linked sessions and runs, or a personal chat of
-//! the workspace that belongs to no goal. The server decides the group.
+//! a Companion goal, full or light, with its linked sessions and runs, or a
+//! personal chat of the workspace that belongs to no goal. The server decides
+//! the group.
 //!
 //! `GET /api/me/workspaces/overview` counts the same groups for every
 //! workspace at once, so all reading here takes a set of workspaces.
@@ -53,18 +54,20 @@ const MAY_COUNT_GOAL: &str = "state NOT IN ('completed', 'cancelled')";
 
 /// Which goals and chats to read.
 #[derive(Clone, Copy)]
-enum Pick {
+enum Pick<'a> {
     /// The first so many of each.
     First(i64),
     /// All that may need the owner or be working.
     Counted,
+    /// One goal, by its checked id.
+    One(&'a str),
 }
 
-impl Pick {
+impl Pick<'_> {
     fn limit(self) -> Option<i64> {
         match self {
             Self::First(n) => Some(n),
-            Self::Counted => None,
+            Self::Counted | Self::One(_) => None,
         }
     }
     /// Whether Postgres may keep the plan. A kept plan does not know the
@@ -73,10 +76,18 @@ impl Pick {
     fn planned_once(self) -> bool {
         matches!(self, Self::First(_))
     }
-    fn or_all(self, filter: &'static str) -> &'static str {
+    fn goals(self) -> String {
+        match self {
+            Self::First(_) => "true".into(),
+            Self::Counted => MAY_COUNT_GOAL.into(),
+            Self::One(id) => format!("id = '{id}'::uuid"),
+        }
+    }
+    fn chats(self) -> &'static str {
         match self {
             Self::First(_) => "true",
-            Self::Counted => filter,
+            Self::Counted => MAY_COUNT_CHAT,
+            Self::One(_) => "false",
         }
     }
 }
@@ -185,6 +196,8 @@ impl Action {
 #[serde(rename_all = "camelCase")]
 struct GoalRow {
     id: String,
+    /// `goal`, or `thread` for a light one.
+    kind: String,
     workspace: String,
     title: String,
     state: String,
@@ -261,6 +274,7 @@ impl Work {
 /// The goal side of a thread; `None` for a plain chat.
 #[derive(Debug)]
 struct GoalFacts<'a> {
+    kind: &'a str,
     state: &'a str,
     /// Finished work after this moment waits for the owner's review.
     reviewed: i64,
@@ -295,9 +309,20 @@ fn place(goal: Option<&GoalFacts>, work: &[Work]) -> Placed {
         })
     };
     let state = goal.map(|g| g.state);
+    let kind = goal.map_or("goal", |g| g.kind);
+    let light = kind == "thread";
     match state {
-        Some("completed") => return put(Group::Done, "This goal is complete.".into(), None),
-        Some("cancelled") => return put(Group::Done, "This goal was cancelled.".into(), None),
+        Some("completed") => {
+            let text = if light {
+                "You marked this thread done."
+            } else {
+                "This goal is complete."
+            };
+            return put(Group::Done, text.into(), None);
+        }
+        Some("cancelled") => {
+            return put(Group::Done, format!("This {kind} was cancelled."), None);
+        }
         None if work.iter().any(|w| w.session == "completed") => {
             return put(Group::Done, "This session is complete.".into(), None);
         }
@@ -370,11 +395,11 @@ fn place(goal: Option<&GoalFacts>, work: &[Work]) -> Placed {
     }
     let queued = actions.iter().find(|a| a.status == "queued").map(|a| {
         let text = if state == Some("paused") {
-            "Waiting: this goal is paused"
+            format!("Waiting: this {kind} is paused")
         } else {
-            a.result.as_deref().unwrap_or("Waiting to start")
+            a.result.as_deref().unwrap_or("Waiting to start").to_owned()
         };
-        put(Group::Working, text.to_owned(), Some(&a.session_id))
+        put(Group::Working, text, Some(&a.session_id))
     });
     let waiting = || {
         let w = work.iter().find(|w| w.waiting)?;
@@ -387,7 +412,7 @@ fn place(goal: Option<&GoalFacts>, work: &[Work]) -> Placed {
 
     // ── paused ──
     if state == Some("paused") {
-        return put(Group::Paused, "You paused this goal.".into(), None);
+        return put(Group::Paused, format!("You paused this {kind}."), None);
     }
     if let Some(p) = found(Group::Paused, |e| {
         if e.owner_paused() {
@@ -430,7 +455,7 @@ async fn read_goals(
     user: &str,
     workspaces: &[String],
     urgent: &[String],
-    pick: Pick,
+    pick: Pick<'_>,
 ) -> R<(Vec<GoalRow>, i64)> {
     let sql = format!(
         "WITH goal AS MATERIALIZED (
@@ -483,7 +508,7 @@ async fn read_goals(
            FROM goal g LEFT JOIN sums w ON w.goal_id = g.id
            ORDER BY place LIMIT $4
          )
-         SELECT json_build_object('id', g.id, 'workspace', g.workspace_id, 'title', g.title, 'state', g.state,
+         SELECT json_build_object('id', g.id, 'kind', g.kind, 'workspace', g.workspace_id, 'title', g.title, 'state', g.state,
              'created', {created}, 'updated', {updated}, 'reviewed', {reviewed},
              'links', coalesce((
                SELECT json_agg(json_build_object('sessionId', l.session_id, 'pipelineId', l.pipeline_id, 'active', l.active,
@@ -501,7 +526,7 @@ async fn read_goals(
            f.total
          FROM first f JOIN goal g ON g.id = f.id
          ORDER BY f.place",
-        picked = pick.or_all(MAY_COUNT_GOAL),
+        picked = pick.goals(),
         created = ms("g.created_at"),
         updated = ms("g.updated_at"),
         reviewed = ms("g.reviewed_at"),
@@ -534,7 +559,7 @@ async fn read_sessions(
     workspaces: &[String],
     linked: &[&str],
     urgent: &[String],
-    pick: Pick,
+    pick: Pick<'_>,
 ) -> R<(Vec<SessionRow>, i64)> {
     let sql = format!(
         "WITH piped AS (
@@ -548,10 +573,11 @@ async fn read_sessions(
              AND NOT EXISTS (SELECT 1 FROM companion_session_links l JOIN companion_goals g ON g.id = l.goal_id
                WHERE l.session_id = s.id AND g.user_id = $1::uuid AND g.workspace_id = {HOME}
                  -- A chat its goal let go is its own thread again once it is
-                 -- used, or work from before that ends.
-                 AND (l.active OR (s.id::text <> ALL($4) AND NOT coalesce(piped.at > l.released_at, false)
+                 -- used, or work from before that ends. A light thread ends
+                 -- with its work, which may take a moment to stop.
+                 AND (l.active OR ((g.kind = 'thread' OR (s.id::text <> ALL($4) AND NOT coalesce(piped.at > l.released_at, false)))
                    AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.session_id = s.id AND {ROOT_RUN}
-                     AND greatest(a.created_at, a.completed_at) > l.released_at))))
+                     AND greatest(a.created_at, CASE WHEN g.kind <> 'thread' THEN a.completed_at END) > l.released_at))))
            ORDER BY (s.id::text = ANY($4) OR coalesce(piped.held, false)) DESC, s.updated_at DESC, s.id
            LIMIT $5
          ), chosen AS (
@@ -576,7 +602,7 @@ async fn read_sessions(
            WHERE a.session_id = s.id AND {ROOT_RUN} AND a.workspace_id IS NOT DISTINCT FROM s.workspace_id
            ORDER BY a.created_at DESC, a.id DESC LIMIT 1) r ON true
          WHERE {OWN_CHAT}",
-        picked = pick.or_all(MAY_COUNT_CHAT),
+        picked = pick.chats(),
         updated = ms("s.updated_at"),
         run_start = ms("r.created_at"),
         run_end = ms("r.completed_at"),
@@ -638,14 +664,14 @@ pub(crate) async fn list(
 }
 
 /// What the process and the pending lists say about the user's sessions.
-struct Observed {
+pub(super) struct Observed {
     pending: HashSet<String>,
     activity: HashMap<String, (bool, usize)>,
     warnings: Vec<String>,
 }
 
 impl Observed {
-    async fn read(state: &AppState, db: &sqlx::PgPool, user: &str) -> Self {
+    pub(super) async fn read(state: &AppState, db: &sqlx::PgPool, user: &str) -> Self {
         let mut notes = vec![];
         let pending = pending_sessions(db, user, &mut notes).await;
         Self {
@@ -653,6 +679,11 @@ impl Observed {
             activity: live_activity(state, user),
             warnings: notes.into_iter().map(str::to_owned).collect(),
         }
+    }
+
+    /// Whether a turn runs or waits in the session now.
+    pub(super) fn works(&self, session: &str) -> bool {
+        self.activity.contains_key(session)
     }
 
     fn sessions(&self) -> Vec<String> {
@@ -668,7 +699,20 @@ struct Thread {
     workspace: String,
     group: Group,
     updated: i64,
+    finished: Option<i64>,
     view: Value,
+}
+
+/// The `finishedAt` the list shows for the goal `id`, a checked id.
+pub(super) async fn finished_at(
+    tx: &mut super::Tx<'_>,
+    s: &super::Scope,
+    id: &str,
+    seen: &mut Observed,
+) -> R<Option<i64>> {
+    let own = std::slice::from_ref(&s.ws);
+    let (found, _) = read(tx, &s.user, own, seen, Pick::One(id)).await?;
+    Ok(found.first().and_then(|t| t.finished))
 }
 
 async fn threads(state: &AppState, p: &Principal, raw: Option<&str>) -> R<Value> {
@@ -761,7 +805,7 @@ async fn read(
     user: &str,
     workspaces: &[String],
     seen: &mut Observed,
-    pick: Pick,
+    pick: Pick<'_>,
 ) -> R<(Vec<Thread>, i64)> {
     let urgent = seen.sessions();
     let (goals, goal_total) = read_goals(tx, user, workspaces, &urgent, pick).await?;
@@ -862,6 +906,7 @@ fn group_all(goals: &[GoalRow], sessions: &[SessionRow], seen: &mut Observed) ->
         }
         let placed = place(
             Some(&GoalFacts {
+                kind: &g.kind,
                 state: &g.state,
                 reviewed: g.reviewed.unwrap_or(g.created),
                 actions: &g.actions,
@@ -873,7 +918,8 @@ fn group_all(goals: &[GoalRow], sessions: &[SessionRow], seen: &mut Observed) ->
             workspace: g.workspace.clone(),
             group: placed.group,
             updated,
-            view: view("goal", &g.id, &g.title, updated, &placed, &shown),
+            finished: placed.finished,
+            view: view(&g.kind, &g.id, &g.title, updated, &placed, &shown),
         });
     }
     for row in sessions.iter().filter(|r| r.plain) {
@@ -884,6 +930,7 @@ fn group_all(goals: &[GoalRow], sessions: &[SessionRow], seen: &mut Observed) ->
             workspace: row.workspace.clone(),
             group: placed.group,
             updated: row.updated,
+            finished: placed.finished,
             view: view("chat", &row.id, title, row.updated, &placed, &own),
         });
     }
@@ -912,6 +959,16 @@ fn view(
     })
 }
 
+/// A time in a request's body.
+pub(super) fn instant(v: &Value) -> Result<chrono::DateTime<chrono::Utc>, Failure> {
+    v.as_str()
+        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+        .map(|t| t.to_utc())
+        // The database has no year 0.
+        .filter(|t| t.year() > 0)
+        .ok_or_else(super::invalid)
+}
+
 /// `POST /companion/threads/{id}/reviewed`: the owner has seen the results up
 /// to `through`. A run that finished since the page was read stays unreviewed.
 pub(crate) async fn reviewed(
@@ -923,13 +980,7 @@ pub(crate) async fn reviewed(
 ) -> Result<Reply, Failure> {
     check_id(&id)?;
     let b = object_body(&headers, &bytes)?;
-    let through = member(&b, "through")?
-        .as_str()
-        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
-        .map(|t| t.to_utc())
-        // The database has no year 0.
-        .filter(|t| t.year() > 0)
-        .ok_or_else(super::invalid)?;
+    let through = instant(member(&b, "through")?)?;
     done(
         async {
             let s = scope(&p, true)?;

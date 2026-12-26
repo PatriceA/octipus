@@ -165,14 +165,20 @@ pub async fn tick(state: &Arc<AppState>) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
-/// Owner-paused supervised sessions: their workers stop on every server.
+/// Owner-paused supervised sessions, and those of a cancelled thread whose
+/// last action still runs: their workers stop on every server.
 async fn stop_paused(state: &AppState, db: &PgPool) -> Result<(), sqlx::Error> {
     let paused: Vec<(String, String)> = sqlx::query_as(
         "SELECT s.id::text, g.user_id::text FROM sessions s
            JOIN companion_session_links l ON l.session_id = s.id
            JOIN companion_goals g ON g.id = l.goal_id
           WHERE s.status::text = 'paused' AND l.active AND l.ownership = 'owner' AND l.pipeline_id IS NULL
-            AND s.user_id = g.user_id AND s.workspace_id = g.workspace_id LIMIT 100",
+            AND s.user_id = g.user_id AND s.workspace_id = g.workspace_id
+         UNION
+         SELECT a.session_id::text, g.user_id::text FROM companion_actions a
+           JOIN companion_goals g ON g.id = a.goal_id
+          WHERE a.status = 'running' AND g.kind = 'thread' AND g.state = 'cancelled'
+          LIMIT 100",
     )
     .fetch_all(db)
     .await?;
@@ -244,8 +250,8 @@ async fn claim(state: &AppState, db: &PgPool, id: &str) -> Result<Option<String>
         .await?;
         if usize::try_from(done).ok() != Some(deps.len()) {
             sqlx::query(
-                "UPDATE companion_actions SET result = 'Waiting: a prerequisite goal is not verified complete'
-                  WHERE id = $1::uuid AND result IS DISTINCT FROM 'Waiting: a prerequisite goal is not verified complete'",
+                "UPDATE companion_actions SET result = 'Waiting: a goal it depends on is not complete yet'
+                  WHERE id = $1::uuid AND result IS DISTINCT FROM 'Waiting: a goal it depends on is not complete yet'",
             )
             .bind(id)
             .execute(&mut *tx)
@@ -288,7 +294,7 @@ async fn admission_wait(
 ) -> Result<Option<String>, sqlx::Error> {
     let waiting: Option<String> = sqlx::query_scalar(
         "SELECT CASE
-           WHEN g.token_budget IS NOT NULL THEN 'Waiting: explicit goal token budget needs native reservation'
+           WHEN g.token_budget IS NOT NULL THEN 'Waiting: work with its own token budget cannot start yet'
            WHEN (SELECT count(*) FROM (
              SELECT a2.session_id FROM companion_actions a2
                JOIN companion_goals g2 ON g2.id = a2.goal_id
@@ -299,7 +305,7 @@ async fn admission_wait(
                  AND EXISTS (SELECT 1 FROM companion_session_links l
                    WHERE l.session_id = x.session_id AND l.active AND l.ownership = 'owner')
            ) busy) >= coalesce((c.options->>'maxConcurrent')::int, 2)
-             THEN 'Waiting: supervised concurrency limit'
+             THEN 'Waiting: Companion already works on as many sessions as you allow at once'
          END
          FROM companion_actions a
          JOIN companion_goals g ON g.id = a.goal_id

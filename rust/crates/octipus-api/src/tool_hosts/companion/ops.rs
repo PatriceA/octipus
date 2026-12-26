@@ -116,6 +116,19 @@ fn build() -> Vec<Handler> {
             "write",
         ),
         h(
+            "start_thread",
+            note("Start one independent task the owner asked for in their current message, in its own session. Call it once per task, each time with its own requestKey and a basis quoting the part that asks for that task. Use create instead only for a goal with an outcome to verify. A follow-up to earlier work goes to its thread with message_session. Only the owner marks a thread done."),
+            json!({
+                "requestKey": key(),
+                "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+                "request": { "type": "string", "minLength": 1, "maxLength": 20000, "description": "This task only, complete enough to work from." },
+                "projectPath": { "type": "string", "minLength": 1, "maxLength": 2000 },
+                "basis": basis_schema(),
+            }),
+            &["requestKey", "title", "request", "basis"],
+            "execute",
+        ),
+        h(
             "update",
             "update for an existing goal. Reuse the request key after a lost response. Starting work does not expand the user's original authorization. A token budget raise or cancellation needs a basis quoting the owner's current message; background turns cannot do either.".into(),
             json!({
@@ -271,6 +284,7 @@ impl Companion {
             "read_session" => self.read_session(args, ctx).await,
             "read_report" => self.read_report(args, ctx).await,
             "create" => self.create(args, ctx, p).await,
+            "start_thread" => self.start_thread(args, ctx, p).await,
             "update" | "adopt" | "start_session" | "message_session" => {
                 self.goal_write(name, args, ctx, p).await
             }
@@ -763,24 +777,13 @@ impl Companion {
         }
         let id = out["id"].as_str().unwrap_or_default();
         // `captureOwnerInputs`: only the owner message that asked for it (a retry keeps what is saved).
-        let owner = match &basis.message_id {
-            Some(m) => sqlx::query_scalar::<_, String>(
-                "SELECT jsonb_build_array(jsonb_build_object('text', left(content, 20000), 'messageId', id,
-                   'origin', 'message', 'at', to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')))::text
-                 FROM messages WHERE id = $1::uuid",
-            )
-            .bind(m)
-            .fetch_optional(self.pool()?)
-            .await
-            .map_err(|e| failed(e.to_string()))?,
-            None => None,
-        };
+        let owner = self.owner_words(&basis).await?;
         sqlx::query(
             "UPDATE companion_goals SET owner_inputs = $2::jsonb WHERE id = $1::uuid
                AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(owner_inputs) e WHERE e->>'origin' <> 'form')",
         )
         .bind(id)
-        .bind(owner.as_deref().unwrap_or("[]"))
+        .bind(owner.to_string())
         .execute(self.pool()?)
         .await
         .map_err(|e| failed(e.to_string()))?;
@@ -788,6 +791,70 @@ impl Companion {
             Ok(detail) => Ok(detail["goal"].clone()),
             Err(e) => Ok(e),
         }
+    }
+
+    /// The owner's message a basis quotes, as a goal's `owner_inputs`.
+    async fn owner_words(&self, basis: &BasisRecord) -> Result<Value, ToolError> {
+        let Some(message) = &basis.message_id else {
+            return Ok(json!([]));
+        };
+        let words: Option<String> = sqlx::query_scalar(
+            "SELECT jsonb_build_array(jsonb_build_object('text', left(content, 20000), 'messageId', id,
+               'origin', 'message', 'at', to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')))::text
+             FROM messages WHERE id = $1::uuid",
+        )
+        .bind(message)
+        .fetch_optional(self.pool()?)
+        .await
+        .map_err(|e| failed(e.to_string()))?;
+        words.map_or(Ok(json!([])), |w| {
+            serde_json::from_str(&w).map_err(|e| failed(e.to_string()))
+        })
+    }
+
+    /// A project folder an agent named, inside what it may use.
+    fn agent_folder(&self, path: &str, ctx: &ToolContext) -> Result<String, ToolError> {
+        octipus_tools::WorkspaceFs::for_agent(&self.workspace, ctx)
+            .map_err(failed)?
+            .resolve(path)
+            .map_err(|_| failed("Project directory is outside approved workspace directories"))
+    }
+
+    async fn start_thread(
+        &self,
+        args: &Map<String, Value>,
+        ctx: &ToolContext,
+        p: Principal,
+    ) -> Result<Value, ToolError> {
+        self.prepare(ctx).await?;
+        let auth = self.mutation(ctx, &p, None, true).await?;
+        let basis = self.basis(ctx, args.get("basis"), None, true).await?;
+        let mut body = args.clone();
+        body.remove("basis");
+        if let Some(path) = body.get("projectPath").and_then(Value::as_str) {
+            let folder = self.agent_folder(path, ctx)?;
+            body.insert("projectPath".into(), json!(folder));
+        }
+        let source = routes::light::Source {
+            session: ctx.session_id.clone(),
+            owner_inputs: self.owner_words(&basis).await?,
+        };
+        let stamp = Self::stamp(Some(&basis), auth.as_ref());
+        let (h, b) = json_body(body);
+        let mut out = value(
+            routes::light::create_as(&self.front.state, &p, &h, &b, &stamp, Some(source)).await,
+        )?;
+        if out.get("error").is_some() {
+            return Ok(out);
+        }
+        if let Err(e) = self
+            .read_goal(out["id"].as_str().unwrap_or_default(), ctx)
+            .await?
+        {
+            return Ok(e);
+        }
+        out["deliveryNote"] = json!(DELIVERY_NOTE);
+        Ok(out)
     }
 
     /// A background coordinator's incident, when one is unresolved for the
@@ -876,12 +943,8 @@ impl Companion {
             .to_owned();
         if name == "start_session" {
             if let Some(path) = input.get("projectPath").and_then(Value::as_str) {
-                let fs =
-                    octipus_tools::WorkspaceFs::for_agent(&self.workspace, ctx).map_err(failed)?;
-                let resolved = fs.resolve(path).map_err(|_| {
-                    failed("Project directory is outside approved workspace directories")
-                })?;
-                input.insert("projectPath".into(), json!(resolved));
+                let folder = self.agent_folder(path, ctx)?;
+                input.insert("projectPath".into(), json!(folder));
             }
             if ctx.trigger != "user" && is_uuid(&key) {
                 // `startSession(automatic)`: background coordination reuses owned work, never replaces it.

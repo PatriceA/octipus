@@ -188,7 +188,11 @@ pub fn controller_tools(mode: &str, enabled: bool, user_turn: bool) -> BTreeSet<
             set.extend(["companion__verify_incident", "companion__start_maintenance"]);
         }
         if user_turn {
-            set.extend(["companion__create", "companion__reopen_incident"]);
+            set.extend([
+                "companion__create",
+                "companion__start_thread",
+                "companion__reopen_incident",
+            ]);
         }
     }
     set.extend(["send_status_update", "request_user_approval"]);
@@ -543,6 +547,13 @@ mod tests {
             repair.contains("companion__start_maintenance") && repair.contains("companion__create")
         );
         assert!(!repair.contains("companion__report"));
+        // Only on the owner's turn, with supervision on and more than observing.
+        let thread = "companion__start_thread";
+        assert!(
+            repair.contains(thread) && controller_tools("coordinate", true, true).contains(thread)
+        );
+        assert!(!coord.contains(thread) && !observe.contains(thread));
+        assert!(!controller_tools("repair", false, true).contains(thread));
     }
 
     #[test]

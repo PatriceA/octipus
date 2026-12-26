@@ -26,6 +26,7 @@ fn work(live: bool, run: impl Into<Option<Run>>, pipeline: impl Into<Option<Run>
 
 fn goal(state: &str) -> GoalFacts<'_> {
     GoalFacts {
+        kind: "goal",
         state,
         reviewed: 0,
         actions: &[],

@@ -102,7 +102,8 @@ async fn sweep(
     .collect();
     let goals: Vec<String> = sqlx::query_scalar(
         "SELECT id::text FROM companion_goals WHERE user_id = $1::uuid AND workspace_id = $2::uuid AND state = 'completed'
-            AND updated_at > now() - interval '7 days'",
+            -- A light thread passed no checks: its owner marked it done.
+            AND kind = 'goal' AND updated_at > now() - interval '7 days'",
     )
     .bind(user)
     .bind(ws)
@@ -123,7 +124,8 @@ async fn sweep(
     let waiting: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT a.id::text, g.id::text FROM companion_actions a JOIN companion_goals g ON g.id = a.goal_id
           WHERE g.user_id = $1::uuid AND g.workspace_id = $2::uuid AND g.state IN {LIVE}
-            AND a.status = 'queued' AND a.result LIKE 'Waiting:%'"
+            -- A thread that waits for its turn says so in the thread list.
+            AND g.kind = 'goal' AND a.status = 'queued' AND a.result LIKE 'Waiting:%'"
     )))
     .bind(user)
     .bind(ws)

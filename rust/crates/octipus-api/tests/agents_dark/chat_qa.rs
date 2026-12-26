@@ -2591,7 +2591,7 @@ async fn delegated_work_dropped_by_a_stop_is_cancelled() {
             "INSERT INTO companion_settings (user_id, workspace_id, enabled, autonomy, revision, options)
                VALUES ('{ALICE}', '{WS_A}', true, 'coordinate', 1, '{{\"maxConcurrent\": 10}}');
              INSERT INTO companion_goals (id, user_id, workspace_id, request_key, title, request, outcome,
-               acceptance_criteria, state) VALUES ('{GOAL}', '{ALICE}', '{WS_A}', gen_random_uuid(), 't', 'r', 'o', '[]', 'active');
+               acceptance_criteria, state) VALUES ('{GOAL}', '{ALICE}', '{WS_A}', gen_random_uuid(), 't', 'r', 'o', '[\"c\"]', 'active');
              INSERT INTO companion_session_links (goal_id, session_id, purpose, ownership)
                VALUES ('{GOAL}', '{CHAT}', 'work', 'owner');
              INSERT INTO companion_actions (goal_id, request_key, session_id, kind, message)

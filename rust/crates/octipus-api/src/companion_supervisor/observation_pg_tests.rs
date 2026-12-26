@@ -18,7 +18,7 @@ const SETTINGS: &str = "a0a0a0a0-0000-4000-8000-000000000004";
 
 async fn setup(db: &PgPool) -> Claimed {
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        r"INSERT INTO users (id, username, preferences) VALUES ('{OWNER}', 'owner', '{{}}');
+        "INSERT INTO users (id, username, preferences) VALUES ('{OWNER}', 'owner', '{{}}');
            INSERT INTO workspaces (id, user_id, created_by, slug, name, files_dir, is_default, kind)
              VALUES ('{WS}', '{OWNER}', '{OWNER}', 'default', 'Default', 'default', true, 'personal');
            INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id)
@@ -26,7 +26,7 @@ async fn setup(db: &PgPool) -> Claimed {
            INSERT INTO companion_settings (id, user_id, workspace_id, enabled, autonomy, supervisor_session_id, revision)
              VALUES ('{SETTINGS}', '{OWNER}', '{WS}', true, 'coordinate', '{SESSION}', 3);
            INSERT INTO companion_goals (user_id, workspace_id, request_key, title, request, outcome, acceptance_criteria, state)
-             VALUES ('{OWNER}', '{WS}', gen_random_uuid(), 't', 'r', 'o', '[]', 'queued');"
+             VALUES ('{OWNER}', '{WS}', gen_random_uuid(), 't', 'r', 'o', '[\"c\"]', 'queued');"
     )))
     .execute(db)
     .await
