@@ -95,6 +95,7 @@ runs; a crashed run frees its key after 15 minutes.
 | GET | `/api/sessions/:id` | Get session details |
 | PATCH | `/api/sessions/:id` | Change `title`, `status`, `context`, `metadata`, `pinned`, or [set it aside](#snooze-and-settle): `snoozedUntil`, `settled` |
 | GET | `/api/sessions/:id/messages` | Get session messages. A row's `metadata.attachments` lists its files: `{type: image\|audio\|file, path, filename, mimeType, size, source: user\|assistant}` |
+| POST | `/api/sessions/:id/branch` | Start a new chat from a message: `{messageId}`. Answers the new session, which holds a copy of the conversation up to and including that message ([rules](CHAT-CONTINUITY.md#branch)). `409` with the reason when the chat cannot be branched there; `404` when it is not your own |
 | POST | `/api/sessions/:id/attachments` | Upload files for a message (multipart `files`, ≤ 10 files of ≤ 10 MB): `{uploaded: [{path, name, size}]}`. Pass the paths as `fileRefs` of the message |
 | GET | `/api/sessions/:id/files?path=…` | One file of the session's folders. `type` is `text`, `image`, `audio`, `pdf`, `binary` or `too-large`; media come as `dataUrl`. `view=preview` answers a small copy of an image, `view=download` any file up to 10 MB as `type: download`. |
 | GET | `/api/sessions/:id/files/access?path=…` | Check whether a path is readable in this session with `{readable: boolean}`. Uses the same session scope and OS permissions as the file view without reading content or listing directories. |

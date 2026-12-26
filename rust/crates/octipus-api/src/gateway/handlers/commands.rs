@@ -977,6 +977,13 @@ impl Dispatcher {
             .cloned()
     }
 
+    /// A branch of a session goes on with the model its user chose there.
+    pub(crate) fn copy_session_model(&self, from: &str, to: &str, user: &str) {
+        if let Some(model) = self.session_model(from, user) {
+            lock(&self.model_overrides).insert((to.to_owned(), user.to_owned()), model);
+        }
+    }
+
     /// Drop every user's override of these sessions.
     pub(crate) fn forget_session_models(&self, sessions: &[String]) {
         lock(&self.model_overrides).retain(|(session, _), _| !sessions.contains(session));

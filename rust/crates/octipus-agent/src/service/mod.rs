@@ -21,6 +21,7 @@
 //! commands, plan execution, the voice gate) is listed in the item handoff
 //! `docs/handoffs/b04ea41d.md`.
 
+mod branch;
 pub mod commands;
 pub mod compose;
 mod replace;
@@ -36,6 +37,7 @@ use serde_json::{Map, Value, json};
 use tokio::time::{Duration, Instant};
 use tracing::Instrument as _;
 
+pub use branch::{BranchError, branch};
 pub use compose::{
     ComposeInput, ComposedRoot, ComposingFactory, EMAIL_TOOLS, RootModel, ToolExecutor, TurnSetup,
     compose_root, default_persona_block, default_persona_fields, executed_tools,
@@ -79,6 +81,12 @@ const GENERIC_TITLES: &[&str] = &[
     "slack conversation",
     "teams conversation",
 ];
+
+/// Does the next turn name a chat with this title after its message?
+fn is_generic_title(title: &str) -> bool {
+    let title = title.trim().to_lowercase();
+    title.is_empty() || GENERIC_TITLES.contains(&title.as_str()) || title.ends_with(" conversation")
+}
 
 /// The brief `/intake` left in `context.planningState`, when `message` is "go".
 fn plan_to_run<'a>(context: &'a Value, message: &str) -> Option<&'a str> {
@@ -1120,16 +1128,8 @@ impl<F: RootAgentFactory> AgentService<F> {
         let fail = TurnError::Failed;
 
         // Auto-title a session with a generic name.
-        let title = session
-            .title
-            .as_deref()
-            .unwrap_or_default()
-            .trim()
-            .to_lowercase();
         if monitor_generation.is_none()
-            && (title.is_empty()
-                || GENERIC_TITLES.contains(&title.as_str())
-                || title.ends_with(" conversation"))
+            && is_generic_title(session.title.as_deref().unwrap_or_default())
         {
             let auto = crate::text::js_slice(message, 0, 80).replace('\n', " ");
             let auto = crate::text::js_trim(&auto);

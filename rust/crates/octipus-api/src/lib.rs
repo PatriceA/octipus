@@ -2443,6 +2443,7 @@ const CUTOVER_ROUTES: &[(&str, &str, &str)] = &[
     ("DELETE", "/api/sessions/{id}", "sessions"),
     ("GET", "/api/sessions/{id}/messages", "sessions"),
     ("POST", "/api/sessions/{id}/complete", "sessions"),
+    ("POST", "/api/sessions/{id}/branch", "sessions"),
     ("GET", "/api/sessions/{id}/plan", "sessions"),
     ("POST", "/api/sessions/{id}/plan/feedback", "sessions"),
     ("GET", "/api/sessions/{id}/learning", "sessions"),
@@ -2783,6 +2784,7 @@ fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppS
                 ),
                 ("/api/sessions/{id}/messages", get(s::messages)),
                 ("/api/sessions/{id}/complete", post(s::complete)),
+                ("/api/sessions/{id}/branch", post(s::branch)),
                 ("/api/sessions/{id}/plan", get(s::plan)),
                 ("/api/sessions/{id}/plan/feedback", post(s::plan_feedback)),
                 (

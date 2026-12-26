@@ -477,6 +477,10 @@ labels reflect blast radius, not contract guarantees.
 - **Try again** under the last answer in the web chat answers the same question
   anew, in place of that answer. It is also there when a turn failed or was
   stopped without an answer.
+- **Branch** under a message in the web chat starts a new chat with the
+  conversation up to that message. The original stays as it is; both chats work
+  with the same files. Clients use `POST /api/sessions/{id}/branch`; see
+  [Chat continuity](docs/CHAT-CONTINUITY.md#branch).
 
 ### Fixed
 

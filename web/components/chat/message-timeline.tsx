@@ -10,6 +10,7 @@ import {
   FilePlus,
   FileText,
   FileX,
+  GitBranch,
   Loader2,
   Pencil,
   RotateCcw,
@@ -332,7 +333,7 @@ function InlineUiActionValues({ context, align = 'end' }: { context: JsonObject;
   );
 }
 
-function MessageBubble({ message, retry, sessionId, untrusted, onOpenFile, onResend, onRetry, companionName, companionAppearance, ownCompanion, motionPaused }: { message: ChatMessageData; retry?: ChatMessageData; sessionId?: string; untrusted?: boolean; onOpenFile?: (path: string) => void; onResend?: ResendMessage; onRetry?: (question: ChatMessageData) => void; companionName: string; companionAppearance?: CompanionAppearance; ownCompanion: boolean; motionPaused: boolean }) {
+function MessageBubble({ message, retry, sessionId, untrusted, onOpenFile, onResend, onRetry, onBranch, companionName, companionAppearance, ownCompanion, motionPaused }: { message: ChatMessageData; retry?: ChatMessageData; sessionId?: string; untrusted?: boolean; onOpenFile?: (path: string) => void; onResend?: ResendMessage; onRetry?: (question: ChatMessageData) => void; onBranch?: (message: ChatMessageData) => void; companionName: string; companionAppearance?: CompanionAppearance; ownCompanion: boolean; motionPaused: boolean }) {
   const { role, content, timestamp, classification, metadata } = message;
   const timeStr = new Date(timestamp).toLocaleTimeString();
   // Only a freshly mounted reply celebrates. Reopening a session must not
@@ -347,6 +348,14 @@ function MessageBubble({ message, retry, sessionId, untrusted, onOpenFile, onRes
       title={`Answers the question again. ${role === 'assistant' ? 'This answer leaves the chat. ' : ''}Changes already made to files or elsewhere stay.`}
       className="flex items-center gap-1 text-[11px] text-on-surface-variant transition-colors hover:text-on-surface">
       <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />Try again
+    </button>
+  );
+
+  const branchButton = onBranch && !message.author && (role === 'assistant' || isStoredMessageId(message.id)) && (
+    <button type="button" onClick={() => onBranch(message)}
+      title="Starts a new chat with the conversation up to here. This chat stays as it is; both work with the same files."
+      className="flex items-center gap-1 text-[11px] text-on-surface-variant opacity-0 transition-[color,opacity] hover:text-on-surface group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+      <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />Branch
     </button>
   );
 
@@ -457,6 +466,7 @@ function MessageBubble({ message, retry, sessionId, untrusted, onOpenFile, onRes
               </button>
             )}
             {retryButton}
+            {branchButton}
           </div>}
         </div>
       </div>
@@ -495,6 +505,7 @@ function MessageBubble({ message, retry, sessionId, untrusted, onOpenFile, onRes
             <CopyButton text={inlineUiFallbackText(content)} label="Copy answer" className="text-[11px] text-on-surface-variant" />
           )}
           {retryButton}
+          {branchButton}
           <span className="text-[10px] text-on-surface-variant/60 opacity-0 group-hover:opacity-100 transition-opacity">
             {timeStr}
           </span>
@@ -1043,6 +1054,8 @@ interface MessageTimelineProps {
   onResend?: ResendMessage;
   /** Answers the user's own last question again; without it no answer offers that. Keep it stable. */
   onRetry?: (question: ChatMessageData) => void;
+  /** Starts a new chat with the conversation up to a message; without it no message offers that. Keep it stable. */
+  onBranch?: (message: ChatMessageData) => void;
   /** The session the messages belong to: an answer's media is read from its files. */
   sessionId?: string;
   /** The empty state's text (default "Start a conversation"). */
@@ -1085,6 +1098,7 @@ export default function MessageTimeline({
   onOpenFile,
   onResend,
   onRetry,
+  onBranch,
   sessionId,
   transcriptPositions,
   historyReady,
@@ -1315,7 +1329,7 @@ export default function MessageTimeline({
         if (separateActivity && (entry.kind === 'agent' || entry.kind === 'team' || (entry.kind === 'message' && (entry.data.role === 'narration' || entry.data.activityOnly)))) return null;
         switch (entry.kind) {
           case 'message':
-            return <div key={`msg-${entry.data.id}`} data-message-id={entry.data.id} tabIndex={-1}><MemoMessageBubble message={entry.data} retry={!isLoading && !backgroundWorkRunning && retry?.under === entry.data.id ? retry.question : undefined} sessionId={sessionId} untrusted={untrusted} onOpenFile={onOpenFile} onResend={onResend} onRetry={onRetry} companionName={companionName} companionAppearance={companionAppearance} ownCompanion={ownCompanion} motionPaused={motionPaused} /></div>;
+            return <div key={`msg-${entry.data.id}`} data-message-id={entry.data.id} tabIndex={-1}><MemoMessageBubble message={entry.data} retry={!isLoading && !backgroundWorkRunning && retry?.under === entry.data.id ? retry.question : undefined} sessionId={sessionId} untrusted={untrusted} onOpenFile={onOpenFile} onResend={onResend} onRetry={onRetry} onBranch={onBranch} companionName={companionName} companionAppearance={companionAppearance} ownCompanion={ownCompanion} motionPaused={motionPaused} /></div>;
           case 'agent':
             return <MemoAgentActivityInline key={`agent-${entry.data.id}`} agent={entry.data} onOpenFile={onOpenFile} />;
           case 'team':

@@ -213,3 +213,75 @@ test('a question whose turn failed can be tried again; a command or a later remi
   await expect(page.getByText('Reminder: call home')).toBeVisible();
   await expect(tryAgain(page)).toHaveCount(0);
 });
+
+const branchButton = (page: Page, id: string) => row(page, id).getByRole('button', { name: 'Branch' });
+
+/** The server's answer to a branch: `sess-2`, whose history is `rows`. */
+async function stubBranch(page: Page, rows: Row[], title = 'Trip (branch)') {
+  const asked: unknown[] = [];
+  await page.route('**/api/sessions/sess-1/branch', route => {
+    asked.push(route.request().postDataJSON());
+    return json(route, 200, { id: 'sess-2', title, updatedAt: new Date().toISOString(), messageCount: rows.length, status: 'active', context: {} });
+  });
+  await page.route('**/api/sessions/sess-2/messages**', route => json(route, 200, { messages: rows, hasMore: false }));
+  return asked;
+}
+
+test('a branch opens as a new chat and the original stays', async ({ authenticatedPage: page }) => {
+  const asked = await stubBranch(page, history().slice(0, 2).map(m => ({ ...m, id: `b-${m.id}` })));
+  const gateway = await openChat(page, { current: history() });
+  const timeline = page.getByTestId('chat-timeline');
+  await row(page, 'a1').hover();
+  await branchButton(page, 'a1').click();
+  await expect(page).toHaveURL(/session=sess-2/);
+  expect(asked).toEqual([{ messageId: 'a1' }]);
+  await expect(timeline.getByText('Where to?')).toBeVisible();
+  await expect(timeline.getByText('Rome in three days.')).toHaveCount(0);
+  // The next message goes to the branch.
+  const input = page.getByPlaceholder(/send a message/i).first();
+  await input.fill('To Oslo');
+  await input.press('Enter');
+  await expect.poll(() => gateway.sent.find(m => m.type === 'chat.send')).toMatchObject({ sessionId: 'sess-2', content: 'To Oslo' });
+  await page.goto('/chat?session=sess-1');
+  await expect(timeline.getByText('Rome in three days.')).toBeVisible();
+  await expect(timeline.getByText('To Oslo')).toHaveCount(0);
+});
+
+test('an answer that just arrived is branched by its stored row, also while the chat works', async ({ authenticatedPage: page }) => {
+  const rows = { current: history() };
+  const asked = await stubBranch(page, history());
+  const gateway = await openChat(page, rows);
+  const timeline = page.getByTestId('chat-timeline');
+  const input = page.getByPlaceholder(/send a message/i).first();
+  await input.fill('Say it again');
+  await input.press('Enter');
+  await expect.poll(() => gateway.sent.some(m => m.type === 'chat.send')).toBe(true);
+  // A message without a stored row has nothing to branch from yet.
+  await expect(page.locator('[data-role="user"]').last().getByRole('button', { name: 'Branch' })).toHaveCount(0);
+  const { turnId } = gateway.sent.find(m => m.type === 'chat.send')!;
+  gateway.event('chat.sent', { messageId: 'u7', turnId }, 'sess-1');
+  gateway.event('chat.response', { turnId, response: { response: 'Where to?' } }, 'sess-1');
+  await expect(timeline.getByText('Where to?')).toHaveCount(2);
+  rows.current = [...history(),
+    { id: 'u7', role: 'user', content: 'Say it again', createdAt: new Date().toISOString() },
+    { id: 'a7', role: 'assistant', content: 'Where to?', createdAt: new Date().toISOString() }];
+  await input.fill('And now?');
+  await input.press('Enter');
+  await expect.poll(() => gateway.sent.filter(m => m.type === 'chat.send').length).toBe(2);
+  const answer = timeline.locator('[data-message-id]').filter({ hasText: 'Where to?' }).last();
+  await answer.hover();
+  await answer.getByRole('button', { name: 'Branch' }).click();
+  // Not the same words from earlier.
+  await expect.poll(() => asked).toEqual([{ messageId: 'a7' }]);
+  await expect(page).toHaveURL(/session=sess-2/);
+});
+
+test('a refused branch says why and stays in the chat', async ({ authenticatedPage: page }) => {
+  await openChat(page, { current: history() });
+  await page.route('**/api/sessions/sess-1/branch', route => json(route, 409, { error: 'This message is from before the conversation was cleared.' }));
+  await row(page, 'u1').hover();
+  await branchButton(page, 'u1').click();
+  await expect(page.getByTestId('chat-timeline').getByText('Could not branch: This message is from before the conversation was cleared.')).toBeVisible();
+  await expect(page.getByTestId('chat-timeline').getByText('Rome in three days.')).toBeVisible();
+  await expect(page).not.toHaveURL(/sess-2/);
+});
