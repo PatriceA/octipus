@@ -7,6 +7,7 @@ use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
 
+use super::replace::Replaced;
 use crate::runner::ModelCall;
 
 /// The session columns a turn reads.
@@ -105,6 +106,29 @@ pub trait ChatStore: Send + Sync {
         message: NewMessage,
         generation: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Option<MessageCursor>, StoreError>>;
+    /// May the user's message `message_id` be replaced?
+    ///
+    /// # Errors
+    /// Why not, for the user.
+    fn check_replaceable<'a>(
+        &'a self,
+        _session_id: &'a str,
+        _message_id: &'a str,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async { Err("This store cannot replace messages.".to_owned()) })
+    }
+    /// Take the user's message `message_id` and everything after it out of
+    /// the conversation (`replace.rs`), for the message sent in its place.
+    ///
+    /// # Errors
+    /// Why not, for the user; nothing has changed then.
+    fn replace_from<'a>(
+        &'a self,
+        _session_id: &'a str,
+        _message_id: &'a str,
+    ) -> BoxFuture<'a, Result<Replaced, StoreError>> {
+        Box::pin(async { Err("This store cannot replace messages.".to_owned()) })
+    }
     /// `sessionRepository.patchContextIfGeneration`: merge `patch` into the
     /// session's `context` while it is still in `generation`; a
     /// `nativeConversation` key goes to its own column. `false` when the
@@ -283,6 +307,22 @@ impl ChatStore for PgChatStore {
             tx.commit().await.map_err(|e| err(&e))?;
             Ok(Some(cursor(row)))
         })
+    }
+
+    fn check_replaceable<'a>(
+        &'a self,
+        session_id: &'a str,
+        message_id: &'a str,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(super::replace::check(&self.0, session_id, message_id))
+    }
+
+    fn replace_from<'a>(
+        &'a self,
+        session_id: &'a str,
+        message_id: &'a str,
+    ) -> BoxFuture<'a, Result<Replaced, StoreError>> {
+        Box::pin(super::replace::replace(&self.0, session_id, message_id))
     }
 
     fn patch_context_if_generation<'a>(

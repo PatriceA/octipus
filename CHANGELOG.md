@@ -474,6 +474,12 @@ labels reflect blast radius, not contract guarantees.
 - **The terminal app asks how sensitive an attached image is.** While protection
   levels are on, a picker opens when you send the message and says which model
   will read the image. Before, the server refused images from the terminal app.
+- Edit and resend in the web chat: **Edit** under one of your messages changes
+  it in place. The old message and everything after it leave the conversation,
+  a running turn is stopped, and the new message is answered with the same
+  files. Files changed or mail sent by the replaced part are not undone.
+  Clients use `replaces` on `chat.send` and the events `chat.rewound` and
+  `chat.sent`; see [Chat continuity](docs/CHAT-CONTINUITY.md#edit-and-resend).
 
 ### Fixed
 
@@ -664,6 +670,10 @@ labels reflect blast radius, not contract guarantees.
   this device. Signing out removes it. Attached files are not kept.
 
 - Each answer in the web chat has a **Copy** button for all of it, as Markdown.
+- Files attached to a chat message reach the model again. The Rust server
+  ignored the `fileRefs` of `chat.send`, which the web, terminal and mobile
+  apps use while connected, so the files were uploaded but the model was not
+  told about them. Only messages sent over REST kept them.
 
 ### Rust port
 

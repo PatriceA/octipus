@@ -96,6 +96,7 @@ runs; a crashed run frees its key after 15 minutes.
 | PATCH | `/api/sessions/:id` | Change `title`, `status`, `context`, `metadata`, `pinned`, or [set it aside](#snooze-and-settle): `snoozedUntil`, `settled` |
 | GET | `/api/sessions/:id/messages` | Get session messages. A row's `metadata.attachments` lists its files: `{type: image\|audio\|file, path, filename, mimeType, size, source: user\|assistant}` |
 | POST | `/api/sessions/:id/attachments` | Upload files for a message (multipart `files`, ≤ 10 files of ≤ 10 MB): `{uploaded: [{path, name, size}]}`. Pass the paths as `fileRefs` of the message |
+| GET | `/api/sessions/:id/apps/:appId` | The page of an [MCP App](MCP-INTEGRATION.md#mcp-apps-a-page-under-the-answer) of an answer (`metadata.mcpApps`): `{ html }`, read from its server; 409 when the server cannot give it |
 | GET | `/api/sessions/:id/files?path=…` | One file of the session's folders. `type` is `text`, `image`, `audio`, `pdf`, `binary` or `too-large`; media come as `dataUrl`. `view=preview` answers a small copy of an image, `view=download` any file up to 10 MB as `type: download`. |
 | GET | `/api/sessions/:id/files/access?path=…` | Check whether a path is readable in this session with `{readable: boolean}`. Uses the same session scope and OS permissions as the file view without reading content or listing directories. |
 
@@ -1283,7 +1284,7 @@ closed (codes 4001 and 4004) and must re-authenticate.
 | Type | Description |
 |------|-------------|
 | `auth` | Authentication handshake |
-| `chat.send` | Send chat message (requires `sessionId`, `content`; optional `workspaceId` — one of yours — for a session the server has not seen yet, `fileRefs`, `outputMode`, `attachments`, `mode`, `turnId` — echoed on the turn's `chat.response` / `chat.error` payloads, its `chat.delivery` and the `error` frames that answer it, with `sessionId`). `mode`: `auto` (default — a text message sent while a turn of that session runs steers it, `chat.message` with `injected: true`, when the running agent takes input mid-turn; otherwise it queues), `queue`, `steer` (refused when nothing running takes it) or `restart` (stop the running turn, run this next). Answered with `chat.delivery` `{ outcome: steered \| queued \| restarted \| refused, ahead?, reason? }` |
+| `chat.send` | Send chat message (requires `sessionId`, `content`; optional `workspaceId` — one of yours — for a session the server has not seen yet, `fileRefs`, `outputMode`, `attachments`, `mode`, `replaces`, `turnId` — echoed on the turn's `chat.response` / `chat.error` payloads, its `chat.delivery` and the `error` frames that answer it, with `sessionId`). `mode`: `auto` (default — a text message sent while a turn of that session runs steers it, `chat.message` with `injected: true`, when the running agent takes input mid-turn; otherwise it queues), `queue`, `steer` (refused when nothing running takes it) or `restart` (stop the running turn, run this next). `replaces`: the id of one of your own messages in this chat; it and everything after it leave the conversation and this message is answered in their place, always as `restart` ([Edit and resend](CHAT-CONTINUITY.md#edit-and-resend)). Answered with `chat.delivery` `{ outcome: steered \| queued \| restarted \| refused, ahead?, reason? }` |
 | `chat.steer` | Inject a message into the running turn of one of your sessions (with `mode` `auto`, a normal `chat.send` when nothing running takes it; `mode: 'steer'` refuses instead) |
 | `chat.interject` | A side question answered alongside a running turn |
 | `command` | Execute gateway command (`name`, optional `args`) |
@@ -1315,7 +1316,10 @@ closed (codes 4001 and 4004) and must re-authenticate.
 Events of note for clients (`event.type`): `chat.response`, `chat.delta`,
 `chat.error` (a failed turn, to every connection of the user),
 `chat.message` (`injected` steer, `sideChannel` answer, or `proactive` in-app
-delivery to `webchat:<your id>`), `permission.request` / `permission.resolved`,
+delivery to `webchat:<your id>`), `chat.sent` (`{messageId, turnId}`: the message
+of a `chat.send` with a `turnId` is stored), `chat.rewound` (`{messageId,
+turnId?}`: that message and everything after it left the conversation),
+`permission.request` / `permission.resolved`,
 `agent.approval_required` / `approval.resolved`, `document.*`,
 `model.install_progress`, `voice.speak`, `swarm.*`, `agent.*`,
 `tasks.changed` (one of your personal to-dos changed: `{taskId}`). Permission

@@ -56,6 +56,7 @@ import { fetchPersistedAgentEvents } from '@/hooks/useAgentEvents';
 import { linkDraft } from '@/lib/prompt-link';
 import { api, ApiError, getApiUrl } from '@/lib/api';
 import { mediaFromAttachments, mediaFromResult } from '@/lib/turn-media';
+import { mcpAppsFrom } from '../../../src/shared/mcp-apps';
 import { useModuleOn, usePageOn } from '@/lib/modules';
 import type { ClientMessage, GatewayEvent, GatewayMessage, WebGateway } from '@/lib/gateway';
 import { useGateway, useGatewayMessages, useGatewayStatus } from '@/lib/gateway-context';
@@ -63,7 +64,7 @@ import { useWorkspace } from '@/lib/workspace-context';
 import type { ToolInputPreview, ToolResultPreview } from '../../../src/shared/work-stream';
 import SessionModelControlsPanel from '@/components/chat/session-model-controls';
 import { useSessionValue } from '@/components/chat/use-session-value';
-import type { TranscriptPosition } from '@/components/chat/message-timeline';
+import type { ResendMessage, TranscriptPosition } from '@/components/chat/message-timeline';
 import type { AgentCompletionReason } from '../../../src/shared/agent-completion';
 
 function isMonitorWake(role: string, content: string, trigger?: string): boolean {
@@ -131,7 +132,7 @@ interface HistoryRow {
     limit?: MessageMetadata['limit'];
     inlineUiProvenance?: { id: string };
     inlineUiAction?: Pick<InlineUiViewAction, 'blockId' | 'name' | 'context'>;
-    attachments?: unknown;
+    attachments?: unknown; mcpApps?: unknown;
   } | null;
 }
 
@@ -212,6 +213,7 @@ function historyMessage(m: HistoryRow): ChatMessageData {
     ...(m.metadata?.inlineUiAction && { inlineUiAction: m.metadata.inlineUiAction }),
     // The answer's images and speech (generate_image, speak).
     ...withMedia(mediaFromAttachments(m.metadata?.attachments)),
+    apps: mcpAppsFrom(m.metadata?.mcpApps),
     // What the person attached: shown as files, not as text.
     ...(m.role === 'user' && userMessageView(m.content, m.metadata?.attachments)),
   };
@@ -403,6 +405,10 @@ export default function ChatPage() {
    * `error` frame only (no `chat.error`); this is where it is reported.
    */
   const pendingSendRef = useRef<{ sid: string; turnId: string } | null>(null);
+  /** The turns this tab sent whose message it already shows in full. */
+  const ownTurnsRef = useRef(new Set<string>());
+  /** An edited message sent in place of `message`, until the server took that one out or refused. */
+  const pendingResendRef = useRef<{ sid: string; turnId: string; message: ChatMessageData; done: (refused?: string) => void } | null>(null);
   /** A view's answer in that send: told when the server refuses it, so the block says why and opens again. */
   const pendingActionRef = useRef<{ sid: string; refused: (message: string) => void } | null>(null);
   /** Sessions this tab created: the only ones an event may open while no session is. */
@@ -490,20 +496,22 @@ export default function ChatPage() {
   }, [queryClient, setPendingDraft]);
 
   // Load messages for a session
-  const loadSessionMessages = useCallback(async function loadHistory(sessionId: string, monitorCompleted = false) {
-    if (monitorCompleted && !paneRoot.current?.isConnected) return;
+  // `mustLoad`: while a load is running or paused, run once more after it
+  // instead of skipping.
+  const loadSessionMessages = useCallback(async function loadHistory(sessionId: string, mustLoad = false) {
+    if (mustLoad && !paneRoot.current?.isConnected) return;
     const workspaceId = api.getWorkspaceId();
     const scope = JSON.stringify([workspaceId, sessionId]);
     const destination = destinationRef.current;
     if (destination.workspaceId !== workspaceId || destination.activeSessionId !== sessionId) return;
     if (workspaceLoadingRef.current) return;
     if (historyInFlightRef.current.has(scope)) {
-      if (monitorCompleted) monitorHistoryRefreshRef.current.add(scope);
+      if (mustLoad) monitorHistoryRefreshRef.current.add(scope);
       return;
     }
     const pauseFor = (historyPauseUntilRef.current.get(scope) ?? 0) - Date.now();
     if (pauseFor > 0) {
-      if (monitorCompleted && !monitorHistoryTimersRef.current.has(scope)) {
+      if (mustLoad && !monitorHistoryTimersRef.current.has(scope)) {
         const timer = setTimeout(() => {
           monitorHistoryTimersRef.current.delete(scope);
           if (api.getWorkspaceId() === workspaceId) void loadHistory(sessionId, true);
@@ -753,7 +761,7 @@ export default function ChatPage() {
       if (api.getWorkspaceId() !== workspaceId || (error instanceof ApiError && error.body.code === 'read_scope_changed')) return;
       if (error instanceof ApiError && error.status === 429) {
         historyPauseUntilRef.current.set(scope, Date.now() + error.retryAfterMs);
-        if (monitorCompleted) monitorHistoryRefreshRef.current.add(scope);
+        if (mustLoad) monitorHistoryRefreshRef.current.add(scope);
         setHistoryErrors(prev => ({ ...prev, [sessionId]: 'Chat sync is taking a short pause because the server limited automatic refreshes. Your agent continues working. Sync resumes automatically.' }));
       } else {
         setHistoryErrors(prev => ({ ...prev, [sessionId]: 'Chat sync is temporarily unavailable. Your displayed messages are kept; Octipus will retry automatically.' }));
@@ -831,6 +839,8 @@ export default function ChatPage() {
       ownSessionsRef.current.clear();
       pendingSendRef.current = null;
       pendingActionRef.current = null;
+      pendingResendRef.current?.done('The workspace changed before your message was sent.');
+      pendingResendRef.current = null;
     } else if (activeSessionId && !isSidePane) {
       localStorage.setItem(STORAGE_KEY_ACTIVE, activeSessionId);
     }
@@ -911,6 +921,7 @@ export default function ChatPage() {
       if (message.sessionId === activeSessionId) void loadSessionMessages(message.sessionId);
     } else if (message.type === 'chat.delivery') {
       if (message.sessionId === activeSessionId) changeActivity(message.sessionId, previous => deliveryActivity(previous, message));
+      if (message.outcome === 'refused') settleResend(message.turnId, message.reason ?? 'The server refused it.');
       if (message.outcome === 'steered' && message.reason) {
         const text = message.reason;
         if (message.sessionId === activeSessionId) setIsLoading(false);
@@ -977,6 +988,7 @@ export default function ChatPage() {
       pendingActionRef.current.refused(text);
       pendingActionRef.current = null;
     }
+    if (settleResend(turnId, text)) return;
     if (sid === activeSessionId) {
       setIsLoading(loadingBeforeSendRef.current);
       if (!loadingBeforeSendRef.current) setStatusMessage(null);
@@ -992,13 +1004,70 @@ export default function ChatPage() {
     }));
   };
 
+  /** This tab's resend `turnId` was not done: its editor says why and keeps the text. */
+  const settleResend = (turnId: unknown, refused: string): boolean => {
+    const resend = pendingResendRef.current;
+    if (!resend || resend.turnId !== turnId) return false;
+    pendingResendRef.current = null;
+    if (resend.sid === activeSessionId) {
+      setIsLoading(loadingBeforeSendRef.current);
+      if (!loadingBeforeSendRef.current) setStatusMessage(null);
+    }
+    resend.done(refused);
+    return true;
+  };
+
+  // The server may or may not have the frame: if it does, `chat.rewound` is
+  // replayed on reconnect and removes the message together with its editor.
+  useEffect(() => {
+    if (gatewayStatus === 'connected' || !pendingResendRef.current) return;
+    const { sid, turnId } = pendingResendRef.current;
+    if (pendingSendRef.current?.turnId === turnId) pendingSendRef.current = null;
+    changeActivity(sid, () => ({ status: 'failed', detail: 'The connection was lost.' }));
+    settleResend(turnId, 'The connection was lost while sending. If the chat does not change once you are connected again, send it again.');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gatewayStatus]);
+
+  /**
+   * An earlier message was replaced (`chat.rewound`), from any tab: it and
+   * everything after it leave the transcript, and a turn runs for the new one.
+   */
+  const handleRewound = (sid: string, messageId: string, turnId: unknown) => {
+    const resend = pendingResendRef.current?.turnId === turnId ? pendingResendRef.current : null;
+    if (resend) pendingResendRef.current = null;
+    // A history request already on its way would bring the old part back.
+    const revision = (messageLoadsRef.current.get(sid) ?? 0) + 1;
+    messageLoadsRef.current.set(sid, revision);
+    appliedMessageLoadsRef.current.set(sid, revision);
+    updateSessionState(sid, prev => {
+      const at = prev.messages.findIndex(message => message.id === messageId);
+      const kept = prev.messages.slice(0, Math.max(at, 0));
+      return {
+        ...prev,
+        messages: resend ? [...kept, resend.message] : kept,
+        // Nothing left to page back from (or the message was further back
+        // than this tab has loaded): the next load starts anew.
+        older: kept.length ? prev.older : undefined,
+      };
+    });
+    changeActivity(sid, () => ({ status: 'working', ...(typeof turnId === 'string' ? { turnId } : {}) }));
+    if (concernsThisTab(sid)) {
+      setIsLoading(true);
+      setStatusMessage(null);
+    }
+    setStreaming(prev => (prev && prev.sessionId !== sid ? prev : null));
+    resend?.done();
+    // The message was further back than this tab had loaded.
+    if (sessionStates.get(sid)?.messages.every(message => message.id !== messageId)) void loadSessionMessages(sid, true);
+  };
+
   /**
    * The reply of a finished turn (`chat.response`), from any tab of this
    * user. `event` is the gateway event: its id names the bubble, so a replay
    * of the same event, or the persisted copy REST brings back, is not shown
    * twice.
    */
-  const handleChatResponse = (data: { response?: string; sessionId?: string; agentId?: string; classification?: { type?: string }; metadata?: Record<string, any>; content?: unknown; media?: unknown }, event?: { id: string; timestamp: number }) => {
+  const handleChatResponse = (data: { response?: string; sessionId?: string; agentId?: string; classification?: { type?: string }; metadata?: Record<string, any>; content?: unknown; media?: unknown; apps?: unknown }, event?: { id: string; timestamp: number }) => {
     // Interactive answers in a reply that arrives now may start at once (D10).
     if (typeof data.response === 'string') for (const id of inlineUiMarkerIds(data.response)) liveInlineUiRef.current.add(id);
     if (concernsThisTab(data.sessionId)) {
@@ -1085,6 +1154,7 @@ export default function ChatPage() {
             classification: data.classification?.type,
             metadata: meta,
             ...withMedia(mediaFromResult(data.media)),
+            apps: mcpAppsFrom(data.apps),
             arrivedLiveAt: now,
           }],
         };
@@ -1213,6 +1283,8 @@ export default function ChatPage() {
     switch (event.type) {
       case 'chat.response': {
         const result = (payload.response ?? {}) as Record<string, any>;
+        // Answered without replacing anything (a spent budget): the reply says why.
+        settleResend(payload.turnId, 'Your message was not sent. The reason is at the end of the chat.');
         handleChatResponse({ ...result, sessionId: eventSessionId ?? result.sessionId }, { id: event.id, timestamp: event.timestamp });
         refreshDistillNudge(eventSessionId ?? result.sessionId);
         void queryClient.invalidateQueries({ queryKey: selfChangesKey(sid) });
@@ -1228,7 +1300,27 @@ export default function ChatPage() {
         refreshDistillNudge(eventSessionId);
         break;
 
+      case 'chat.rewound':
+        if (sid && typeof payload.messageId === 'string') handleRewound(sid, payload.messageId, payload.turnId);
+        break;
+
+      // A message is stored: this tab's own now goes by its row. One sent
+      // elsewhere is fetched, and so is what is left above a resent one.
+      case 'chat.sent': {
+        if (!sid || typeof payload.messageId !== 'string') break;
+        const stored = payload.messageId;
+        updateSessionState(sid, prev => ({
+          ...prev,
+          messages: prev.messages.some(message => message.id === stored)
+            ? prev.messages.filter(message => message.turnId !== payload.turnId)
+            : prev.messages.map(message => message.turnId === payload.turnId ? { ...message, id: stored, turnId: undefined } : message),
+        }));
+        if (!ownTurnsRef.current.has(payload.turnId)) void loadSessionMessages(sid, true);
+        break;
+      }
+
       case 'chat.error':
+        settleResend(payload.turnId, String(payload.error ?? 'The turn failed.'));
         if (concernsThisTab(eventSessionId)) {
           setIsLoading(false);
           setStatusMessage(null);
@@ -1788,6 +1880,55 @@ export default function ChatPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionParam, newSessionParam]);
 
+  /**
+   * What the server would refuse, said before sending: a message over the
+   * length limit is refused, and a frame over the size cap closes the socket.
+   */
+  const unsendable = (text: string, frame: ClientMessage): string | null => text.length > CHAT_MESSAGE_MAX_CHARS
+    ? `it is ${text.length.toLocaleString()} characters and the limit is ${CHAT_MESSAGE_MAX_CHARS.toLocaleString()}. Shorten it, or attach the text as a file.`
+    : gateway.frameTooLarge(frame);
+
+  /**
+   * Edit and resend: `text`, with the files of `message`, in its place. The
+   * transcript changes when the server says so (`handleRewound`); until then,
+   * or when it refuses, the text stays in the editor. Over the gateway only.
+   */
+  const resendMessage: ResendMessage = async (message, text) => {
+    const sid = activeSessionId;
+    if (!sid || !destinationReady || !visibleCurrentPane()) return 'This conversation is not ready yet. Try again.';
+    if (pendingResendRef.current) return 'Another edited message is being sent.';
+    if (text.startsWith('/')) return 'A command cannot take the place of a message.';
+    const files = message.attachments ?? [];
+    const content = text || attachmentsText(files);
+    const turnId = randomId();
+    const frame: ClientMessage = {
+      type: 'chat.send',
+      sessionId: sid,
+      content,
+      turnId,
+      replaces: message.id,
+      ...(files.length ? { fileRefs: files.map(file => ({ path: file.path })) } : {}),
+      ...(outputMode === 'auto' ? {} : { outputMode: outputMode === 'chat' ? 'inline' : 'file' }),
+      renders: ['inline_ui', 'skill_nudge'],
+    };
+    const refusal = unsendable(content, frame);
+    if (refusal) return `Not sent: ${refusal}`;
+    if (!gateway.send(frame)) return 'Not connected. Your message was not sent.';
+    loadingBeforeSendRef.current = isLoading;
+    pendingSendRef.current = { sid, turnId };
+    changeActivity(sid, previous => ({ ...previous, status: 'working', detail: undefined }));
+    setIsLoading(true);
+    return new Promise<string | undefined>(done => {
+      pendingResendRef.current = {
+        sid, turnId, done,
+        message: { id: Date.now().toString(), turnId, role: 'user', content, timestamp: new Date(), ...(files.length ? { attachments: files } : {}) },
+      };
+    });
+  };
+  const resendRef = useRef(resendMessage);
+  useEffect(() => { resendRef.current = resendMessage; });
+  const onResend = useCallback<ResendMessage>((message, text) => resendRef.current(message, text), []);
+
   // Send message
   /**
    * `inlineUiAction`: a view's answer (docs/plans/inline-ui-views-spec.md §4).
@@ -1847,8 +1988,11 @@ export default function ChatPage() {
     // The server takes no empty message: one made only of files names them.
     if (!userInput && sentFiles.length) userInput = attachmentsText(sentFiles);
 
+    const turnId = randomId();
+    ownTurnsRef.current.add(turnId);
     const userMessage: ChatMessageData = {
       id: Date.now().toString(),
+      turnId,
       role: 'user',
       content: userInput,
       timestamp: new Date(),
@@ -1870,7 +2014,6 @@ export default function ChatPage() {
       // flicker when the 10s poll later re-hydrated them from the DB.
     }));
 
-    const turnId = randomId();
     const frame: ClientMessage = {
       type: 'chat.send',
       sessionId: sid,
@@ -1894,11 +2037,7 @@ export default function ChatPage() {
         } }
         : {}),
     };
-    // What the server would refuse, said before sending: a message over the
-    // length limit is refused, and a frame over the size cap closes the socket.
-    const refusal = userInput.length > CHAT_MESSAGE_MAX_CHARS
-      ? `it is ${userInput.length.toLocaleString()} characters and the limit is ${CHAT_MESSAGE_MAX_CHARS.toLocaleString()}. Shorten it, or attach the text as a file.`
-      : gateway.frameTooLarge(frame);
+    const refusal = unsendable(userInput, frame);
     if (refusal) {
       const refusedSid = sid;
       updateSessionState(refusedSid, (prev) => ({
@@ -1978,6 +2117,7 @@ export default function ChatPage() {
         classification?: { type: string };
         metadata?: MessageMetadata;
         media?: unknown;
+        apps?: unknown;
       }>('/chat', { message: userInput, sessionId: sid, fileRefs, outputMode: outputModeOverride });
       if (api.getWorkspaceId() !== origin.workspaceId) return;
       if (fileRefs) setAttachedFiles([]);
@@ -1999,6 +2139,7 @@ export default function ChatPage() {
             classification: result.classification?.type,
             metadata: result.metadata,
             ...withMedia(mediaFromResult(result.media)),
+            apps: mcpAppsFrom(result.apps),
           }],
         }));
 
@@ -2208,6 +2349,7 @@ export default function ChatPage() {
       },
       sendSuggestion: impersonating ? undefined : (text, blockId) => { void sendMessageRef.current(text, undefined, { inlineUiProvenance: blockId }); },
       editSuggestion: impersonating ? undefined : (text, blockId) => composerRef.current?.insertDraft(text, { inlineUiId: blockId }),
+      appendToComposer: impersonating ? undefined : (text) => composerRef.current?.appendText(text),
       // A view's answer: sent at once (steering a running turn, like a suggestion's Send).
       sendAction: impersonating ? undefined : (action, onRefused) => new Promise<void>((resolve, reject) => {
         sendMessageRef.current(action.text, undefined, {
@@ -2290,6 +2432,7 @@ export default function ChatPage() {
             statusMessage={statusMessage}
             streamingText={isLoading && streaming?.sessionId === activeSessionId ? streaming.text : null}
             onOpenFile={setOpenFilePath}
+            onResend={onResend}
             sessionId={activeSessionId ?? undefined}
             transcriptPositions={positions === NO_TRANSCRIPT_POSITIONS ? undefined : positions}
             historyReady={!!activeSessionId && appliedMessageLoadsRef.current.has(activeSessionId)}

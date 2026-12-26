@@ -14,6 +14,7 @@ import { Code2, ExternalLink, Loader2, Play, RotateCcw, Save, Sparkles, Triangle
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { clampInlineUiHeight, INLINE_UI_LIMITS } from '../../../../src/shared/inline-ui/limits';
 import type { InlineUiErrorClass, InlineUiHostMessage, InlineUiOutcome } from '../../../../src/shared/inline-ui/bridge';
+import { useFrameFocusGuard } from '@/lib/frame-focus-guard';
 import { cn } from '@/lib/utils';
 import { type InlineUiBlockData, type InlineUiHost, forgetInlineUiBlock, useInlineUiBlockFetch, useInlineUiBlockRevision, useInlineUiHost } from './context';
 import { InlineUiFrame } from './frame';
@@ -232,41 +233,7 @@ function LoadedBlock({ block, host }: { block: InlineUiBlockData; host: InlineUi
     };
   }, [showFrame, block.id, mountKey]);
 
-  // Focus guard (S14): focus that lands in the frame while the user is
-  // typing on this page (a key other than Tab within the last second), or
-  // with no user activation at all (a click inside a frame activates this
-  // page; a script's focus() does not), was taken by the frame's script —
-  // give it back and stop the block.
-  useEffect(() => {
-    if (run.kind !== 'running') return;
-    const frame = frameEl.current;
-    if (!frame) return;
-    const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
-    let lastTab = 0;
-    let lastKey = 0;
-    let previous: Element | null = document.activeElement;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Tab') lastTab = Date.now(); else lastKey = Date.now(); };
-    const onFocusIn = () => { previous = document.activeElement; };
-    const onBlur = () => {
-      setTimeout(() => {
-        if (document.activeElement !== frame) return;
-        const now = Date.now();
-        if (now - lastTab < 1000) return;
-        const typing = now - lastKey < 1000;
-        if (!typing && (!activation || activation.isActive)) return;
-        if (previous instanceof HTMLElement) previous.focus();
-        setRun({ kind: 'stopped', why: 'It tried to take the keyboard focus.' });
-      }, 0);
-    };
-    window.addEventListener('keydown', onKey, true);
-    document.addEventListener('focusin', onFocusIn);
-    window.addEventListener('blur', onBlur);
-    return () => {
-      window.removeEventListener('keydown', onKey, true);
-      document.removeEventListener('focusin', onFocusIn);
-      window.removeEventListener('blur', onBlur);
-    };
-  }, [run.kind, mountKey]);
+  useFrameFocusGuard(run.kind === 'running', frameEl, () => setRun({ kind: 'stopped', why: 'It tried to take the keyboard focus.' }), mountKey);
 
   const onMessage = useCallback((m: InlineUiHostMessage) => {
     switch (m.type) {
