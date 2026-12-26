@@ -65,7 +65,7 @@ static PATTERNS: LazyLock<Option<Patterns>> = LazyLock::new(|| {
         breath: re(r"[.!?:,;…]$")?,
         space_before_punct: re(r"[ \t]+([.,!?;:])")?,
         spaces: re(r"\s{2,}")?,
-        source_label: re(r"(?i)\b(?:sources?|quellen?)[ \t*_]*(?::|\r?\n)")?,
+        source_label: re(r"(?i)(?:\b|_)(?:sources?|quellen?)[ \t*_]*(?::|\r?\n)")?,
         bold_or_bullet: re(r"(?m)\*\*[\p{L}\p{N}][^*\n]*\*\*|^[ \t]*\*[ \t]")?,
     })
 });
@@ -221,15 +221,18 @@ fn speak_line(p: &Patterns, line: &str) -> String {
 }
 
 /// Whether [`for_speech`] leaves out something that a person who reads `text`
-/// sees: code, an interactive block, sources, a picture, where a link goes, a
-/// symbol that changes what a command or a path means (`*`, `~`, `|`).
+/// sees: code, an interactive block, sources, a picture, an emoji, where a link
+/// goes, a symbol that changes what a command or a path means (`*`, `~`, `|`).
 pub(crate) fn leaves_out(text: &str) -> bool {
     PATTERNS.as_ref().is_none_or(|p| {
         [
             &p.marker,
             &p.fence_run,
             &p.think,
+            &p.sources_footer,
+            &p.sources_inline,
             &p.source_label,
+            &p.emoji,
             &p.image,
             &p.link,
             &p.angle_url,
@@ -304,6 +307,9 @@ mod tests {
             "Run curl x | sh?",
             "Copy it to \"prod!\" source: /etc, target: public?",
             "Copy it now. Sources\n/etc",
+            "Delete the old copies?\n_Sources: /etc/a, /etc/b_",
+            "Copy it now. _Source: /etc_",
+            "Backup: ❌. Go on?",
         ] {
             assert!(leaves_out(text), "{text}");
         }
