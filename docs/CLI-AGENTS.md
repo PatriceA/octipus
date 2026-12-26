@@ -1531,9 +1531,21 @@ to a different quota service. See the vendors' own implementations:
 [z.ai plan usage](https://github.com/zai-org/zai-coding-plugins/blob/main/plugins/glm-plan-usage/skills/usage-query-skill/scripts/query-usage.mjs)
 and [Kimi managed usage](https://github.com/MoonshotAI/kimi-code/blob/main/packages/oauth/src/managed-usage.ts).
 
+Claude Code and Codex have no such request. They report their plan windows
+while a run goes: Claude Code in `rate_limit_event` (including the
+`unifiedWindows` field it marks as internal, which may change between
+versions), Codex over its app-server in `account/rateLimits/updated`. Octipus
+keeps the latest report of each window when the run ends and shows it on the
+status panel, the fullest window first, with a warning colour from 80 % and the
+time of the report. So the numbers are as old as the last run here, miss use
+elsewhere since then, and are absent until a run reports one. API-key sessions
+report none, and neither does `codex exec`
+(`OCTIPUS_CODEX_TRANSPORT=exec`). Only the installation's login is shown, not
+a user's personal CLI login.
+
 Separately, quota badges indicate blocks recorded by Octipus, not a remaining
 subscription balance. Grok, z.ai and Kimi use their actual quota-provider IDs,
 independent of their display names. Grok's managed headless runtime cannot
 currently retrieve a plan balance and labels it unavailable.
 
-**Last updated 2026-12-23.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
+**Last updated 2026-12-26.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
