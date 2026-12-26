@@ -989,3 +989,55 @@ fn shell_guard_decision_benchmark() {
     assert_eq!(blocked, 20_000);
     eprintln!("shell guard: 40000 decisions in {elapsed:?} (observational)");
 }
+
+/// Linux passes no argument of 128 KiB or more: the run is refused with what
+/// to do, not with "Argument list too long", and its files are removed.
+#[test]
+fn a_prompt_too_long_for_the_command_line_is_refused_with_the_reason() {
+    let no_var = |_: &str| None;
+    let tmp = tempfile::tempdir().unwrap();
+    let env = BuildEnv {
+        tmp_dir: tmp.path().into(),
+        home: tmp.path().into(),
+        mcp: McpLaunch {
+            command: "octipus-mcp".into(),
+            args: vec![],
+        },
+        shell_guard_hook: None,
+        var: &no_var,
+    };
+    let connection = CliConnection::default();
+    let launch = |tool_name: &str, bytes: usize| {
+        build(
+            &env,
+            BuildRequest {
+                tool_name,
+                prompt: "x".into(),
+                settings: &CliSettings::default(),
+                system_messages: &["a".repeat(bytes)],
+                system_prompt: None,
+                agent_id: Some("a"),
+                connection: Some(&connection),
+                resume: None,
+                max_token_budget: None,
+            },
+        )
+    };
+    let limit = 128 * 1024;
+    let built = launch("Claude Code", limit - 1).unwrap();
+    // The system agrees about the limit.
+    let run = |size: usize| {
+        std::process::Command::new("true")
+            .arg("a".repeat(size))
+            .status()
+    };
+    assert!(built.args.iter().any(|a| a.len() == limit - 1));
+    assert!(run(limit - 1).is_ok());
+    assert!(run(limit).is_err());
+    let why = launch("Claude Code", limit).unwrap_err();
+    assert!(
+        why.starts_with("The prompt is too long for Claude Code: it takes less than 128 KB at once, and this is 128 KB."),
+        "{why}"
+    );
+    assert!(why.contains("workspace instructions"), "{why}");
+}

@@ -643,7 +643,7 @@ pub fn build(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltCommand, 
         settings,
         ..req
     };
-    match tool_name {
+    let built = match tool_name {
         "Claude Code" => build_claude(env, req),
         "Codex CLI" => build_codex(env, req),
         "Antigravity" => build_antigravity(env, req),
@@ -652,7 +652,33 @@ pub fn build(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltCommand, 
         "Mistral Vibe" => super::vendors::build_vibe(env, &req),
         "Muse Code" => super::vendors::build_muse(env, &req),
         other => Err(format!("Unknown CLI tool: {other}")),
+    }?;
+    if let Err(why) = fits_command_line(tool_name, &built.args) {
+        // A prepared home holds the run's bridge key.
+        for path in &built.cleanup_paths {
+            if let Err(err) = std::fs::remove_dir_all(path) {
+                tracing::warn!(%err, path = %path.display(), "CLI run files were not removed");
+            }
+        }
+        return Err(why);
     }
+    Ok(built)
+}
+
+/// The longest argument Linux passes to a program (`MAX_ARG_STRLEN`), without
+/// the byte that ends it.
+const MAX_ARG_BYTES: usize = 128 * 1024 - 1;
+
+/// Refuse a launch the system would refuse with "Argument list too long".
+fn fits_command_line(tool_name: &str, args: &[String]) -> Result<(), String> {
+    let longest = args.iter().map(String::len).max().unwrap_or_default();
+    if longest <= MAX_ARG_BYTES {
+        return Ok(());
+    }
+    Err(format!(
+        "The prompt is too long for {tool_name}: it takes less than 128 KB at once, and this is {} KB. Shorten the workspace instructions, the persona, the selected skills or the message, or choose an API model.",
+        longest.div_ceil(1024)
+    ))
 }
 
 #[allow(clippy::too_many_lines)] // one adapter, flag by flag as Node
