@@ -193,6 +193,37 @@ Each summary is what the server says it offers — information, not instructions
 
 MCP meta-tools are available to these roles: **research**, **coding**, **general**, **devops**, **security**, **data**, **ai**, **automation**, **architecture**. The root runs as `general` and therefore has MCP access. Other roles (qa, design, review, communication, finance, pm, writing) don't include MCP by default — configure the role’s tool list on the Topics page if needed.
 
+## MCP Apps (a page under the answer)
+
+A tool can name a page of its server (`_meta.ui.resourceUri`, a `ui://`
+resource of type `text/html;profile=mcp-app`; the
+[MCP Apps](https://modelcontextprotocol.io/community/ext-apps) standard,
+version 2026-01-26). When the agent calls such a tool, the web chat shows a card
+under the answer. The page gets the call's arguments and result. It opens by
+itself for a new answer; in an older one, click **Show**. The page is read from
+the server each time, so the server must be connected.
+
+The page is the server's code, so it is fenced in as an interactive answer is:
+
+- It runs in an isolated frame with **no network**: no requests, no outside
+  scripts, styles, fonts or images, whatever the page declares. It has no
+  cookies or `localStorage`, and it cannot read the chat.
+- A link it wants to open (`https` only) and a message it suggests both wait for
+  your click. A suggested message goes into the composer; you send it.
+- It is stopped if it tries to leave its page, sends messages in a flood or
+  takes the keyboard focus.
+
+WebRTC is removed from the page but a page can get it back through a frame it
+writes itself. Browsers have no policy to close that. What could leave this way
+is what the page was given: its own server's call and result, and what you type
+into it.
+
+Tools a server marks for its page only (`_meta.ui.visibility: ["app"]`) are not
+offered to agents and cannot be called by them.
+
+Not there yet: a page cannot call tools or read resources (the request is
+refused), and pages are shown in the web chat only.
+
 ## Execution permissions
 
 Tool discovery does not authorize execution. The bridge checks each outbound

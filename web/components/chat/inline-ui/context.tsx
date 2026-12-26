@@ -62,6 +62,8 @@ export interface InlineUiHost {
    * afterwards arrives through `onRefused`.
    */
   sendAction?: (action: InlineUiSendAction, onRefused: (message: string) => void) => void | Promise<void>;
+  /** Add text an app suggested to the composer, after what is there. */
+  appendToComposer?: (text: string) => void;
   /** A turn is running: Send steers it (labelled so). */
   busy?: boolean;
   /** Keep the block as a live artifact (P3): a static copy in the user's workspace. */

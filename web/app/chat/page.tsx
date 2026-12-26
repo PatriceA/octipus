@@ -56,6 +56,7 @@ import { fetchPersistedAgentEvents } from '@/hooks/useAgentEvents';
 import { linkDraft } from '@/lib/prompt-link';
 import { api, ApiError, getApiUrl } from '@/lib/api';
 import { mediaFromAttachments, mediaFromResult } from '@/lib/turn-media';
+import { mcpAppsFrom } from '../../../src/shared/mcp-apps';
 import { useModuleOn, usePageOn } from '@/lib/modules';
 import type { ClientMessage, GatewayEvent, GatewayMessage, WebGateway } from '@/lib/gateway';
 import { useGateway, useGatewayMessages, useGatewayStatus } from '@/lib/gateway-context';
@@ -131,7 +132,7 @@ interface HistoryRow {
     limit?: MessageMetadata['limit'];
     inlineUiProvenance?: { id: string };
     inlineUiAction?: Pick<InlineUiViewAction, 'blockId' | 'name' | 'context'>;
-    attachments?: unknown;
+    attachments?: unknown; mcpApps?: unknown;
   } | null;
 }
 
@@ -212,6 +213,7 @@ function historyMessage(m: HistoryRow): ChatMessageData {
     ...(m.metadata?.inlineUiAction && { inlineUiAction: m.metadata.inlineUiAction }),
     // The answer's images and speech (generate_image, speak).
     ...withMedia(mediaFromAttachments(m.metadata?.attachments)),
+    apps: mcpAppsFrom(m.metadata?.mcpApps),
     // What the person attached: shown as files, not as text.
     ...(m.role === 'user' && userMessageView(m.content, m.metadata?.attachments)),
   };
@@ -1065,7 +1067,7 @@ export default function ChatPage() {
    * of the same event, or the persisted copy REST brings back, is not shown
    * twice.
    */
-  const handleChatResponse = (data: { response?: string; sessionId?: string; agentId?: string; classification?: { type?: string }; metadata?: Record<string, any>; content?: unknown; media?: unknown }, event?: { id: string; timestamp: number }) => {
+  const handleChatResponse = (data: { response?: string; sessionId?: string; agentId?: string; classification?: { type?: string }; metadata?: Record<string, any>; content?: unknown; media?: unknown; apps?: unknown }, event?: { id: string; timestamp: number }) => {
     // Interactive answers in a reply that arrives now may start at once (D10).
     if (typeof data.response === 'string') for (const id of inlineUiMarkerIds(data.response)) liveInlineUiRef.current.add(id);
     if (concernsThisTab(data.sessionId)) {
@@ -1152,6 +1154,7 @@ export default function ChatPage() {
             classification: data.classification?.type,
             metadata: meta,
             ...withMedia(mediaFromResult(data.media)),
+            apps: mcpAppsFrom(data.apps),
             arrivedLiveAt: now,
           }],
         };
@@ -2114,6 +2117,7 @@ export default function ChatPage() {
         classification?: { type: string };
         metadata?: MessageMetadata;
         media?: unknown;
+        apps?: unknown;
       }>('/chat', { message: userInput, sessionId: sid, fileRefs, outputMode: outputModeOverride });
       if (api.getWorkspaceId() !== origin.workspaceId) return;
       if (fileRefs) setAttachedFiles([]);
@@ -2135,6 +2139,7 @@ export default function ChatPage() {
             classification: result.classification?.type,
             metadata: result.metadata,
             ...withMedia(mediaFromResult(result.media)),
+            apps: mcpAppsFrom(result.apps),
           }],
         }));
 
@@ -2344,6 +2349,7 @@ export default function ChatPage() {
       },
       sendSuggestion: impersonating ? undefined : (text, blockId) => { void sendMessageRef.current(text, undefined, { inlineUiProvenance: blockId }); },
       editSuggestion: impersonating ? undefined : (text, blockId) => composerRef.current?.insertDraft(text, { inlineUiId: blockId }),
+      appendToComposer: impersonating ? undefined : (text) => composerRef.current?.appendText(text),
       // A view's answer: sent at once (steering a running turn, like a suggestion's Send).
       sendAction: impersonating ? undefined : (action, onRefused) => new Promise<void>((resolve, reject) => {
         sendMessageRef.current(action.text, undefined, {

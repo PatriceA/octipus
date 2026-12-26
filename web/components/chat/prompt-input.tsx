@@ -68,6 +68,8 @@ export interface PromptInputHandle {
   insertDraft: (text: string, source: { inlineUiId: string; title?: string }) => void;
   /** Append a link's text (lib/prompt-link.ts) after the draft, with a note until it is sent or dismissed. */
   insertLink: (draft: LinkDraft) => void;
+  /** Append plain `text` on a new line after the draft. */
+  appendText: (text: string) => void;
 }
 
 interface PromptInputProps {
@@ -346,6 +348,10 @@ export default function PromptInput({
       setText((prev) => (prev.trim() ? `${prev}\n${inserted}` : inserted));
       setInlineUiSource(source);
       // The user clicked "Edit in composer": moving focus here is theirs.
+      setTimeout(() => textareaRef.current?.focus(), 0);
+    },
+    appendText: (inserted) => {
+      setText((prev) => (prev.trim() ? `${prev}\n${inserted}` : inserted));
       setTimeout(() => textareaRef.current?.focus(), 0);
     },
     insertLink: ({ text: inserted, ...note }) => {

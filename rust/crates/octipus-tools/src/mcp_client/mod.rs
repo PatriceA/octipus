@@ -7,6 +7,7 @@
 //! settings service. Credential-bound sessions are opened by the host connector.
 //! Package starts remain owned by the plugin registry.
 
+pub mod apps;
 pub mod breaker;
 pub mod config;
 pub mod dispatch;
@@ -86,6 +87,8 @@ pub struct Catalog {
     pub capabilities: Value,
     pub instructions: Option<String>,
     pub tools: Vec<Value>,
+    /// Names of the tools only the server's app may call.
+    pub app_only: Vec<String>,
     pub resources: Vec<Value>,
     pub templates: Vec<Value>,
     pub prompts: Vec<Value>,
@@ -160,6 +163,24 @@ impl Connection {
 
     async fn request(&self, method: &str, params: Option<Value>) -> Result<Value, String> {
         self.rpc.request(&self.transport, method, params).await
+    }
+
+    /// The server's tools, without those it keeps for its own app
+    /// (MCP Apps: they are never offered to a model).
+    async fn load_tools(&self) -> Result<(), String> {
+        let tools = self.drain("tools/list", "tools").await?;
+        let (tools, app_only): (Vec<_>, Vec<_>) = tools.into_iter().partition(apps::model_visible);
+        let mut catalog = lock(&self.catalog);
+        catalog.tools = tools;
+        catalog.app_only = app_only
+            .iter()
+            .filter_map(|t| t["name"].as_str().map(str::to_owned))
+            .collect();
+        Ok(())
+    }
+
+    fn app_only(&self, tool: &str) -> bool {
+        lock(&self.catalog).app_only.iter().any(|t| t == tool)
     }
 
     /// `drainPages`: every page of a paginated list.
@@ -807,6 +828,7 @@ impl Bridge {
                 capabilities: json!({}),
                 instructions: None,
                 tools: Vec::new(),
+                app_only: Vec::new(),
                 resources: Vec::new(),
                 templates: Vec::new(),
                 prompts: Vec::new(),
@@ -1190,7 +1212,7 @@ impl Bridge {
             )));
         };
         self.check_current(&conn, context).await?;
-        if resolve_tool_exposure(&conn.server(), tool) == "hidden" {
+        if resolve_tool_exposure(&conn.server(), tool) == "hidden" || conn.app_only(tool) {
             return Err(hidden());
         }
         match conn
@@ -1256,7 +1278,10 @@ async fn initialize(conn: &Connection, timeout: Option<Value>) -> Result<(), Str
             "initialize",
             Some(json!({
                 "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": { "tools": {}, "resources": {}, "prompts": {} },
+                "capabilities": {
+                    "tools": {}, "resources": {}, "prompts": {},
+                    "extensions": { apps::UI_EXTENSION: { "mimeTypes": [apps::UI_MIME] } },
+                },
                 "clientInfo": { "name": "assistant", "version": "1.0.0" },
             })),
         )
@@ -1278,8 +1303,7 @@ async fn initialize(conn: &Connection, timeout: Option<Value>) -> Result<(), Str
         .notify(&conn.transport, "notifications/initialized")?;
     let has = |k: &str| capabilities.get(k).is_some_and(js::truthy);
     if has("tools") {
-        let tools = conn.drain("tools/list", "tools").await?;
-        lock(&conn.catalog).tools = tools;
+        conn.load_tools().await?;
     }
     if has("resources") {
         let resources = conn.drain("resources/list", "resources").await?;
@@ -1314,10 +1338,7 @@ async fn refresh(conn: Weak<Connection>, mut inbound: mpsc::UnboundedReceiver<Va
         }
         let outcome: Result<(), String> = async {
             match message.get("method").and_then(Value::as_str) {
-                Some("notifications/tools/list_changed") => {
-                    let tools = conn.drain("tools/list", "tools").await?;
-                    lock(&conn.catalog).tools = tools;
-                }
+                Some("notifications/tools/list_changed") => conn.load_tools().await?,
                 Some("notifications/prompts/list_changed") => {
                     let prompts = conn.drain("prompts/list", "prompts").await?;
                     lock(&conn.catalog).prompts = prompts;

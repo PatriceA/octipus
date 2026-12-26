@@ -337,6 +337,8 @@ pub struct MessageResult {
     pub spoken: bool,
     /// The images and speech the turn made for the person.
     pub media: Vec<TurnMediaItem>,
+    /// The MCP Apps the turn's tool calls came with.
+    pub apps: Vec<Value>,
     /// An observation or briefing turn: never learned from.
     pub internal: bool,
 }
@@ -358,6 +360,7 @@ impl MessageResult {
             not_started: false,
             spoken: false,
             media: Vec::new(),
+            apps: Vec::new(),
             internal: false,
         }
     }
@@ -395,6 +398,9 @@ impl MessageResult {
         if !self.media.is_empty() {
             let media: Vec<Value> = self.media.iter().map(TurnMediaItem::live_json).collect();
             m.insert("media".into(), Value::Array(media));
+        }
+        if !self.apps.is_empty() {
+            m.insert("apps".into(), Value::Array(self.apps.clone()));
         }
         if self.not_started {
             m.insert("notStarted".into(), json!(true));
@@ -1510,6 +1516,10 @@ impl<F: RootAgentFactory> AgentService<F> {
             let stored: Vec<Value> = media.iter().map(TurnMediaItem::stored_json).collect();
             answer_meta["attachments"] = Value::Array(stored);
         }
+        let apps = crate::turn_media::take_turn_apps(extras.run_id.as_deref());
+        if !apps.is_empty() {
+            answer_meta["mcpApps"] = json!(apps);
+        }
         let stored = store
             .create_message(
                 row(sid, "assistant", &answer, Some(&ran.agent_id), answer_meta),
@@ -1625,6 +1635,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             not_started: false,
             spoken: false,
             media,
+            apps,
             internal: false,
         })
     }
