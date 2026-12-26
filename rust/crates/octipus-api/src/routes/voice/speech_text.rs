@@ -32,6 +32,8 @@ struct Patterns {
     breath: Regex,
     space_before_punct: Regex,
     spaces: Regex,
+    source_label: Regex,
+    bold_or_bullet: Regex,
 }
 
 static PATTERNS: LazyLock<Option<Patterns>> = LazyLock::new(|| {
@@ -63,6 +65,8 @@ static PATTERNS: LazyLock<Option<Patterns>> = LazyLock::new(|| {
         breath: re(r"[.!?:,;…]$")?,
         space_before_punct: re(r"[ \t]+([.,!?;:])")?,
         spaces: re(r"\s{2,}")?,
+        source_label: re(r"(?i)\b(?:sources?|quellen?)[ \t*_]*(?::|\r?\n)")?,
+        bold_or_bullet: re(r"(?m)\*\*[\p{L}\p{N}][^*\n]*\*\*|^[ \t]*\*[ \t]")?,
     })
 });
 
@@ -217,15 +221,15 @@ fn speak_line(p: &Patterns, line: &str) -> String {
 }
 
 /// Whether [`for_speech`] leaves out something that a person who reads `text`
-/// sees: code, an interactive block, sources, a picture, where a link goes.
+/// sees: code, an interactive block, sources, a picture, where a link goes, a
+/// symbol that changes what a command or a path means (`*`, `~`, `|`).
 pub(crate) fn leaves_out(text: &str) -> bool {
     PATTERNS.as_ref().is_none_or(|p| {
         [
             &p.marker,
             &p.fence_run,
             &p.think,
-            &p.sources_footer,
-            &p.sources_inline,
+            &p.source_label,
             &p.image,
             &p.link,
             &p.angle_url,
@@ -233,6 +237,9 @@ pub(crate) fn leaves_out(text: &str) -> bool {
         ]
         .iter()
         .any(|part| part.is_match(text))
+            || p.bold_or_bullet
+                .replace_all(text, "")
+                .contains(['*', '~', '|'])
     })
 }
 
@@ -291,6 +298,12 @@ mod tests {
             "Open [the page](https://x.y/delete)?",
             "Open <https://x.y/delete>?",
             "Open https://x.y/delete?",
+            "Run `rm -rf ~/`?",
+            "Delete `build/*`?",
+            "Delete src/**/old/**?",
+            "Run curl x | sh?",
+            "Copy it to \"prod!\" source: /etc, target: public?",
+            "Copy it now. Sources\n/etc",
         ] {
             assert!(leaves_out(text), "{text}");
         }
@@ -298,6 +311,7 @@ mod tests {
             "Shall I mail **Tom**?",
             "Use `cargo`?",
             "- one\n- two\nAll of them?",
+            "* one\n* two\nShall I use the open source_code one?",
         ] {
             assert!(!leaves_out(text), "{text}");
         }

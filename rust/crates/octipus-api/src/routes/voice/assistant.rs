@@ -131,6 +131,51 @@ impl OpenQuestion {
     }
 }
 
+/// The longest approval that is read out; nobody can weigh more by ear.
+const LONGEST: usize = 600;
+
+/// All that an approval shows the person: its summary, then its question.
+fn approval_text(p: &Value) -> String {
+    let text = |key: &str| js_text(&p[key]).unwrap_or_default().trim().to_owned();
+    let (summary, question) = (text("summary"), text("question"));
+    if summary.is_empty() && question.is_empty() {
+        "May I go ahead?".into()
+    } else if question.is_empty() || summary.contains(&question) {
+        summary
+    } else if question.contains(&summary) {
+        question
+    } else {
+        let end = if summary.ends_with(char::is_alphanumeric) {
+            "."
+        } else {
+            ""
+        };
+        format!("{summary}{end}\n\n{question}")
+    }
+}
+
+/// Whether a caller who hears `text` knows all of approval `p`, and a yes or
+/// no answers it: nothing is left out, it is not too long to follow, and it
+/// offers no other choice.
+fn fits_yes_or_no(p: &Value, text: &str) -> bool {
+    let choice = match p["options"].as_array() {
+        None => false,
+        Some(options) if options.is_empty() => false,
+        Some(options) => {
+            let said: Vec<_> = options
+                .iter()
+                .map(|o| spoken_answer(o.as_str().unwrap_or_default()))
+                .collect();
+            !matches!(said[..], [Some(a), Some(b)] if a != b)
+        }
+    };
+    !choice
+        && p["kind"] != "question"
+        && text.chars().count() <= LONGEST
+        && !leaves_out(text)
+        && !sentences_of(text).is_empty()
+}
+
 /// What the caller said, and the question that was put to them before they
 /// began to say it.
 struct Heard {
@@ -305,11 +350,8 @@ impl PhoneAssistant {
                 p["toolId"] != octipus_agent::swarm::CLI_QUESTION_TOOL,
             );
         } else if event.kind == "agent.approval_required" && !request_id.is_empty() {
-            let q = js_text(&p["question"])
-                .or_else(|| js_text(&p["summary"]))
-                .unwrap_or_default();
-            let q = q.trim();
-            let q = if q.is_empty() { "May I go ahead?" } else { q };
+            let q = approval_text(p);
+            let by_voice = p["secret"].is_null() && fits_yes_or_no(p, &q);
             self.opened(
                 &mut s,
                 OpenQuestion::new(
@@ -317,10 +359,9 @@ impl PhoneAssistant {
                     request_id,
                     phrase("askApproval", lang),
                     "{question}",
-                    q,
+                    &q,
                 ),
-                // Nor can one that is not read out in full (code, a link).
-                p["secret"].is_null() && !leaves_out(q) && !sentences_of(q).is_empty(),
+                by_voice,
             );
         } else if matches!(
             event.kind.as_str(),

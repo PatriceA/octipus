@@ -981,18 +981,39 @@ async fn what_a_voice_cannot_answer_is_refused_and_told() {
     assert!(!line.a.owes());
 }
 
+/// The summary is part of what is approved, so the caller hears it first.
+#[tokio::test]
+async fn an_approval_is_read_out_with_its_summary() {
+    let line = Line::new(json!({}));
+    line.event(
+        "agent.approval_required",
+        json!({ "requestId": "a1", "summary": "Mail Tom the offer", "question": "Shall I go ahead?",
+            "options": ["Yes", "No"], "kind": "gate" }),
+    );
+    let told = heard(&line.a, line.a.reply()).await;
+    let (summary, question) = (
+        told.find("Mail Tom the offer."),
+        told.find("Shall I go ahead?"),
+    );
+    assert!(summary.is_some() && summary < question, "{told}");
+    assert_eq!(line.log(), json!([]));
+}
+
 /// A question that is not read out in full is not put to the caller at all.
 #[tokio::test]
-async fn a_question_with_code_is_refused_and_told() {
-    for question in [
-        "```sh\nrm -r build\n```",
-        "Run this?\n```sh\nrm -r build\n```",
+async fn an_approval_that_does_not_fit_a_call_is_refused_and_told() {
+    for mut asked in [
+        json!({ "question": "```sh\nrm -r build\n```" }),
+        json!({ "question": "Run this?\n```sh\nrm -r build\n```" }),
+        json!({ "question": "Run it?", "summary": "`rm -r build/*`" }),
+        json!({ "question": "Run the plan?", "summary": "Clean up. ".repeat(80) }),
+        json!({ "question": "Go on?", "options": ["Rework", "Abort", "Continue"] }),
+        json!({ "question": "Which one?", "options": ["Left", "Right"] }),
+        json!({ "question": "What is it called?", "kind": "question" }),
     ] {
+        asked["requestId"] = json!("a1");
         let line = Line::new(json!({}));
-        line.event(
-            "agent.approval_required",
-            json!({ "requestId": "a1", "question": question }),
-        );
+        line.event("agent.approval_required", asked);
         let told = heard(&line.a, line.a.reply()).await;
         assert!(told.contains("can't take on the phone"), "{told}");
         assert!(!told.contains("yes"), "{told}");
