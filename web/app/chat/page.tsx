@@ -2545,6 +2545,7 @@ export default function ChatPage() {
       </div>}
       {/* New session dialog */}
       <NewSessionDialog
+        key={workspaceId}
         open={showNewSessionDialog && paneVisible && !switchingWorkspace && !remoteWorkspace}
         onClose={() => setShowNewSessionDialog(false)}
         onCreate={handleCreateSession}

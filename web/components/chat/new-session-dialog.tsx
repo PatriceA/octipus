@@ -4,6 +4,8 @@ import { Check, ChevronDown, Code2, FolderOpen, GitBranch, Loader2, MessageSquar
 import { useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
+import { folderName, useWorkspaceProject } from '@/hooks/useWorkspaceProject';
+import { useWorkspace } from '@/lib/workspace-context';
 import { Portal } from '@/components/ui/portal';
 
 export interface NewSessionOptions {
@@ -26,13 +28,26 @@ interface ProjectEntry {
 }
 
 export function NewSessionDialog({ open, onClose, onCreate }: NewSessionDialogProps) {
-  const [devMode, setDevMode] = useState(false);
-  const [projectPath, setProjectPath] = useState('');
-  const [projects, setProjects] = useState<ProjectEntry[]>([]);
+  const { activeWorkspace } = useWorkspace();
+  const setupId = open && activeWorkspace?.kind === 'personal' ? activeWorkspace.id : null;
+  const setup = useWorkspaceProject(setupId);
+  const setupLoading = setupId !== null && setup.isPending;
+  const repos = setup.data?.repos ?? [];
+  const preselected = repos.find(repo => repo.isDefault)?.rootPath ?? '';
+  // Null until the user chooses: then the workspace's default repository, if it has one.
+  const [chosenMode, setDevMode] = useState<boolean | null>(null);
+  const [chosenPath, setProjectPath] = useState<string | null>(null);
+  const devMode = chosenMode ?? !!preselected;
+  const projectPath = chosenPath ?? preselected;
+  const unavailable = devMode ? repos.find(repo => repo.rootPath === projectPath && !repo.available) : undefined;
+  const pathInputRef = useRef<HTMLInputElement>(null);
+  const [foundProjects, setProjects] = useState<ProjectEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadErrors, setLoadErrors] = useState<string[]>([]);
   const loadVersion = useRef(0);
   const [showDropdown, setShowDropdown] = useState(false);
+  const own = repos.filter(repo => repo.available).map(repo => ({ name: repo.name, path: repo.rootPath, hasGit: false, hasSummary: false }));
+  const projects = [...own, ...foundProjects.filter(({ path }) => !own.some(repo => repo.path === path))];
 
   // Create repository state
   const [showCreateRepo, setShowCreateRepo] = useState(false);
@@ -151,16 +166,16 @@ export function NewSessionDialog({ open, onClose, onCreate }: NewSessionDialogPr
   };
 
   const handleCreate = () => {
-    if (devMode && !projectPath) return;
-    const name = projectPath ? projectPath.replace(/\\/g, '/').split('/').pop() || '' : '';
+    if (setupLoading || unavailable || (devMode && !projectPath)) return;
+    const name = folderName(projectPath);
     onCreate({
       devMode,
       projectPath: devMode ? projectPath : undefined,
       projectName: devMode ? name : undefined,
     });
     // Reset state
-    setDevMode(false);
-    setProjectPath('');
+    setDevMode(null);
+    setProjectPath(null);
   };
 
   if (!open) return null;
@@ -179,6 +194,10 @@ export function NewSessionDialog({ open, onClose, onCreate }: NewSessionDialogPr
 
         {/* Content */}
         <div className="p-5 space-y-5">
+          {setup.isError && !setup.data && <p role="status" className="text-xs text-warning">
+            The default repository of this workspace could not be loaded. {setup.error.message}{' '}
+            <button type="button" className="underline cursor-pointer" onClick={() => void setup.refetch()}>Retry</button>
+          </p>}
           {/* Mode selector */}
           <div>
             <p className="text-xs uppercase tracking-widest font-bold text-on-surface-variant mb-3">Session Mode</p>
@@ -230,15 +249,31 @@ export function NewSessionDialog({ open, onClose, onCreate }: NewSessionDialogPr
                   <div className="flex-1 relative">
                     <FolderOpen className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-on-surface-variant" />
                     <input
+                      ref={pathInputRef}
                       type="text"
+                      aria-label="Project folder"
+                      aria-describedby={unavailable ? 'new-session-unavailable' : undefined}
                       value={projectPath}
                       onChange={(e) => setProjectPath(e.target.value)}
                       onFocus={() => setShowDropdown(true)}
                       placeholder={loading ? 'Loading projects…' : loadErrors.length ? 'Some projects could not be loaded' : projects.length > 0 ? 'Select a project…' : 'No projects found — add a workspace path'}
-                      className="w-full pl-10 pr-8 py-2.5 bg-surface-container border border-outline-variant/10 rounded-lg text-sm text-on-surface placeholder-on-surface-variant focus:ring-2 focus:ring-primary"
+                      className="w-full pl-10 pr-16 py-2.5 bg-surface-container border border-outline-variant/10 rounded-lg text-sm text-on-surface placeholder-on-surface-variant focus:ring-2 focus:ring-primary"
                     />
+                    {projectPath && (
+                      <button
+                        type="button"
+                        aria-label="Remove project folder"
+                        onClick={() => { setProjectPath(''); pathInputRef.current?.focus(); }}
+                        className="absolute right-9 top-1/2 -translate-y-1/2 p-1 text-on-surface-variant hover:text-on-surface cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
                     {projects.length > 0 && (
                       <button
+                        type="button"
+                        aria-label="Show projects"
+                        aria-expanded={showDropdown}
                         onClick={() => setShowDropdown(!showDropdown)}
                         className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-on-surface-variant hover:text-on-surface cursor-pointer"
                       >
@@ -279,6 +314,10 @@ export function NewSessionDialog({ open, onClose, onCreate }: NewSessionDialogPr
                   </div>
                 )}
               </div>
+
+              {unavailable && <p id="new-session-unavailable" role="status" className="mt-2 text-xs text-error">
+                This folder is not available{unavailable.reason ? `: ${unavailable.reason}` : ''}. Choose another project or a normal session.
+              </p>}
 
               {/* Create new repository */}
               {!showCreateRepo ? (
@@ -403,7 +442,7 @@ export function NewSessionDialog({ open, onClose, onCreate }: NewSessionDialogPr
           </button>
           <button
             onClick={handleCreate}
-            disabled={devMode && !projectPath}
+            disabled={setupLoading || !!unavailable || (devMode && !projectPath)}
             className="px-5 py-2 text-sm font-medium bg-primary text-on-primary rounded-lg hover:bg-primary-dim disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
           >
             Create Session
