@@ -3,6 +3,7 @@ const apiKeyInput = document.getElementById('apiKey');
 const connectBtn = document.getElementById('connectBtn');
 const disconnectBtn = document.getElementById('disconnectBtn');
 const saveBtn = document.getElementById('saveBtn');
+const pickBtn = document.getElementById('pickBtn');
 const statusDot = document.getElementById('statusDot');
 const statusText = document.getElementById('statusText');
 
@@ -52,6 +53,12 @@ connectBtn.addEventListener('click', async () => {
   });
 });
 
+pickBtn.addEventListener('click', () => {
+  chrome.runtime.sendMessage({ type: 'pick_element' });
+  // The popup is in the way of the page.
+  window.close();
+});
+
 disconnectBtn.addEventListener('click', () => {
   chrome.runtime.sendMessage({ type: 'disconnect' });
 });
@@ -73,6 +80,7 @@ function updateUI(isConnected, error) {
   statusDot.className = 'status-dot ' + (error ? 'error' : isConnected ? 'connected' : 'disconnected');
   connectBtn.style.display = isConnected ? 'none' : '';
   disconnectBtn.style.display = isConnected ? '' : 'none';
+  pickBtn.style.display = isConnected && !error ? '' : 'none';
 
   if (error) {
     statusText.textContent = error;

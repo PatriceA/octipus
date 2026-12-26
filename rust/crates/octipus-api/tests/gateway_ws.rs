@@ -446,7 +446,8 @@ async fn browser_bridge_handshake_commands_and_refusals() {
     let mut stub = baseline_stub();
     stub.master_key = Some("master-key".into());
     stub.api_tokens = vec![("octi_tok", "u9")];
-    let front = front(&["ws"], stub, 262_144).await;
+    stub.sessions = vec![("tok9", "u9", false), ("tok8", "u8", false)];
+    let front = front(&["ws", "gateway"], stub, 262_144).await;
     for (query, code, reason) in [
         ("", 4001, "Missing authentication token"),
         ("?token=nope", 4001, "Invalid authentication token"),
@@ -477,6 +478,34 @@ async fn browser_bridge_handshake_commands_and_refusals() {
         .await
         .unwrap();
     read_until(&mut ws, &mut got, |f| f["type"] == "pong").await;
+    // A picked element goes to the user's web tabs, and to nobody else's.
+    let picked = async |ws: &mut Ws| -> Value {
+        let element = json!({"type": "element_picked", "element": {"selector": "#save"}});
+        ws.send(Message::Text(element.to_string().into()))
+            .await
+            .unwrap();
+        let mut got = vec![];
+        read_until(ws, &mut got, |f| f["type"] == "element_sent").await;
+        got.pop().unwrap()
+    };
+    assert_eq!(picked(&mut ws).await["tabs"], 0);
+    let web = async |token: &str, client: &str| -> Ws {
+        let mut tab = connect(front.addr, "/gateway").await;
+        let auth = json!({"type": "auth", "method": "session_token",
+            "credentials": {"token": token}, "clientType": client});
+        tab.send(Message::Text(auth.to_string().into()))
+            .await
+            .unwrap();
+        read_until(&mut tab, &mut vec![], |f| f["type"] == "auth_ok").await;
+        tab
+    };
+    let mut tab = web("tok9", "webchat").await;
+    let _terminal = web("tok9", "tui").await;
+    let _someone_else = web("tok8", "webchat").await;
+    assert_eq!(picked(&mut ws).await["tabs"], 1);
+    let mut got = vec![];
+    read_until(&mut tab, &mut got, |f| f["type"] == "browser.element").await;
+    assert_eq!(got.last().unwrap()["selector"], "#save");
     // The master key still signs in (legacy).
     let mut legacy = connect(front.addr, "/ws/browser-bridge?token=master-key").await;
     read_until(&mut legacy, &mut vec![], |f| f["type"] == "ready").await;

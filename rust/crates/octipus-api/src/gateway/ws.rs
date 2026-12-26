@@ -4,7 +4,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
@@ -259,6 +259,19 @@ fn forward_bridge_result(
     );
 }
 
+/// Send `frame` to the user's web app tabs; how many there were.
+fn deliver_to_web(gw: &Gateway, user: &str, frame: &Value) -> usize {
+    let tabs = AtomicUsize::new(0);
+    gw.broadcast_to_user(user, frame, |ctx| {
+        let web = ctx.client_type == "webchat";
+        if web {
+            tabs.fetch_add(1, Ordering::Relaxed);
+        }
+        web
+    });
+    tabs.into_inner()
+}
+
 async fn run_bridge(
     gw: Arc<Gateway>,
     bridge: Arc<super::BrowserBridge>,
@@ -343,6 +356,15 @@ async fn run_bridge(
                 }
                 Some("result") => forward_bridge_result(&bridge, &tools, socket_id, &parsed),
                 Some("tab_update") => bridge.tab_update(socket_id, parsed.get("tab")),
+                // The legacy master key is nobody's, so it reaches no tab.
+                Some("element_picked") if registered => {
+                    let tabs = user
+                        .as_deref()
+                        .zip(super::bridge::picked_element(&parsed))
+                        .map_or(0, |(user, frame)| deliver_to_web(&gw, user, &frame));
+                    let sent = json!({ "type": "element_sent", "tabs": tabs });
+                    let _ = tx.send(Outbound::Text(sent.to_string()));
+                }
                 Some("ping") => {
                     let _ = tx.send(Outbound::Text(json!({ "type": "pong" }).to_string()));
                 }

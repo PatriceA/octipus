@@ -59,11 +59,13 @@ import { mediaFromAttachments, mediaFromResult } from '@/lib/turn-media';
 import { mcpAppsFrom } from '../../../src/shared/mcp-apps';
 import { useModuleOn, usePageOn } from '@/lib/modules';
 import type { ClientMessage, GatewayEvent, GatewayMessage, WebGateway } from '@/lib/gateway';
+import type { BrowserElementMessage } from '../../../src/shared/gateway-protocol';
 import { useGateway, useGatewayMessages, useGatewayStatus } from '@/lib/gateway-context';
 import { useWorkspace } from '@/lib/workspace-context';
 import type { ToolInputPreview, ToolResultPreview } from '../../../src/shared/work-stream';
 import SessionModelControlsPanel from '@/components/chat/session-model-controls';
 import { useSessionValue } from '@/components/chat/use-session-value';
+import { elementShot, elementText, PickedElementCard } from '@/components/chat/picked-element';
 import type { ResendMessage, TranscriptPosition } from '@/components/chat/message-timeline';
 import type { AgentCompletionReason } from '../../../src/shared/agent-completion';
 
@@ -372,6 +374,8 @@ export default function ChatPage() {
   const activeSessionIdRef = useRef<string | null>(null);
   useEffect(() => { activeSessionIdRef.current = activeSessionId; }, [activeSessionId]);
   const [sessionStates, setSessionStates] = useState<Map<string, SessionState>>(new Map());
+  /** The last element picked in the browser extension, until added or dismissed. */
+  const [pickedElement, setPickedElement] = useState<BrowserElementMessage | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   // Interactive answers (docs/plans/inline-ui-spec.md): blocks that arrived
   // in a reply while this page was open (they may start at once), what
@@ -953,6 +957,8 @@ export default function ChatPage() {
       // More was missed than the server kept (or this tab saw nothing of the
       // session live): reload the transcript.
       if (message.sessionId === activeSessionId) void loadSessionMessages(message.sessionId);
+    } else if (message.type === 'browser.element') {
+      setPickedElement(message);
     } else if (message.type === 'chat.delivery') {
       // A refused resend leaves what runs alone.
       const untouched = message.outcome === 'refused' && settleResend(message.turnId, message.reason ?? 'The server refused it.') && stillBusy();
@@ -2620,6 +2626,14 @@ export default function ChatPage() {
 
         {/* Prompt input */}
         <div className="session-composer order-3 shrink-0">
+          {pickedElement && activeSessionId && !impersonating && <PickedElementCard element={pickedElement}
+            onDismiss={() => setPickedElement(null)}
+            onAdd={() => {
+              composerRef.current?.appendText(elementText(pickedElement));
+              const shot = elementShot(pickedElement);
+              if (shot) composerRef.current?.attachFiles([shot]);
+              setPickedElement(null);
+            }} />}
           {activeSessionId && !remoteWorkspace && (
             <ScheduleProposal key={activeSessionId} sessionId={activeSessionId} refreshKey={distillNudgeRefresh[activeSessionId] ?? 0} />
           )}
