@@ -521,7 +521,13 @@ pub(crate) async fn for_message(
     };
     let now = named_in_environment(&context).or_else(|| named(&context));
     if !begun && now.is_none() {
-        return assign(state, user, ws, session, path).await;
+        let taken = assign_to(state, user, ws, session, path, Some(&context)).await;
+        let Err(NotAssigned::Busy(_)) = taken else {
+            return taken;
+        };
+        // Another first message was faster.
+        let context = context_of(db, session).await?;
+        return Err(elsewhere(&context, path));
     }
     if is_shared_workspace(db, ws)
         .await
@@ -535,13 +541,20 @@ pub(crate) async fn for_message(
     {
         return Ok(());
     }
-    let place = now.map_or_else(
-        || "without a project folder".to_owned(),
-        |now| format!("in {now}"),
-    );
-    Err(NotAssigned::Busy(format!(
+    Err(elsewhere(&context, path))
+}
+
+/// Why a conversation with `context` does not work in `path`.
+fn elsewhere(context: &Value, path: &str) -> NotAssigned {
+    let place = named_in_environment(context)
+        .or_else(|| named(context))
+        .map_or_else(
+            || "without a project folder".to_owned(),
+            |now| format!("in {now}"),
+        );
+    NotAssigned::Busy(format!(
         "This conversation works {place}. Start a new conversation to work in {path}."
-    )))
+    ))
 }
 
 pub(crate) const NOT_IN_SPACES: &str = "A shared space does not use a personal project folder.";
@@ -563,6 +576,20 @@ pub(crate) async fn assign(
     ws: Option<&str>,
     session: &str,
     path: &str,
+) -> Result<(), NotAssigned> {
+    assign_to(state, user, ws, session, path, None).await
+}
+
+/// [`assign`]; with `unbegun`, the context of a conversation that has not
+/// begun, only while it has no message and still that `projectPath`. Of
+/// several first messages one finds it so.
+async fn assign_to(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    session: &str,
+    path: &str,
+    unbegun: Option<&Value>,
 ) -> Result<(), NotAssigned> {
     let db = state.db().map_err(|e| e.to_string())?;
     if is_shared_workspace(db, ws)
@@ -599,6 +626,8 @@ pub(crate) async fn assign(
     let saved = sqlx::query(
         "UPDATE sessions SET context = coalesce(context, '{}'::jsonb) || $2::jsonb, updated_at = now()
           WHERE id::text = $1
+            AND (NOT $3 OR context->>'projectPath' IS NOT DISTINCT FROM $4
+                 AND NOT EXISTS (SELECT 1 FROM messages WHERE session_id::text = $1))
             AND NOT EXISTS (SELECT 1 FROM agents WHERE session_id::text = $1 AND status = 'running')
             AND NOT EXISTS (SELECT 1 FROM pipelines p WHERE session_id::text = $1
                              AND (status IN ('planning', 'running', 'awaiting_approval', 'paused')
@@ -609,6 +638,8 @@ pub(crate) async fn assign(
     )
     .bind(session)
     .bind(self::context(&wanted.folder).to_string())
+    .bind(unbegun.is_some())
+    .bind(unbegun.and_then(|c| c.get("projectPath")?.as_str()))
     .execute(db)
     .await
     .map_err(|e| e.to_string())?;

@@ -518,7 +518,11 @@ labels reflect blast radius, not contract guarantees.
 ### Fixed
 
 - The first message of a new conversation in the terminal app got "Session not
-  found" from the Rust backend.
+  found" from the Rust backend. It now also counts the `workspaceId` that a client
+  sends with it.
+
+- A prompt too long for a vendor CLI's command line fails with what to shorten, not
+  with "Argument list too long".
 
 - **A goal that ended no longer blocks other Companion work.** When the receipt of
   its last instruction was lost, for example by a restart, that instruction kept

@@ -373,11 +373,11 @@ fn split_base_prompt(text: &str, role_label: &str) -> Vec<PromptPart> {
     parts
 }
 
-/// `BUILDER_LABELS`: inspector category and label of a builder block.
 /// The owner's own text, sent as it was written.
 const INSTRUCTIONS_LABEL: &str = "Workspace instructions";
 const REPOSITORIES_LABEL: &str = "Workspace repositories";
 
+/// `BUILDER_LABELS`: inspector category and label of a builder block.
 fn builder_label(label: &str) -> Option<(&'static str, &'static str)> {
     Some(match label {
         "role-prompt" => ("role", "Role prompt"),

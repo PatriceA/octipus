@@ -1086,6 +1086,27 @@ async fn usable_session(
     }))
 }
 
+/// Why [`resolve_session`] makes no conversation.
+pub(super) enum NotStarted {
+    /// The project folder the client names is refused.
+    Folder(String),
+    Other(String),
+}
+
+impl From<String> for NotStarted {
+    fn from(why: String) -> Self {
+        Self::Other(why)
+    }
+}
+
+impl From<NotStarted> for String {
+    fn from(e: NotStarted) -> Self {
+        match e {
+            NotStarted::Folder(why) | NotStarted::Other(why) => why,
+        }
+    }
+}
+
 /// `resolveSession` of a uuid: the caller's existing chat, or a new one in
 /// the turn workspace (`turnWorkspaceId`), which works in `project` when the
 /// client names a folder.
@@ -1097,14 +1118,14 @@ pub(super) async fn resolve_session(
     channel: &str,
     workspace: Option<&str>,
     project: Option<&str>,
-) -> Result<(), String> {
+) -> Result<(), NotStarted> {
     let e = |e: sqlx::Error| e.to_string();
     if let Some(found) = usable_session(db, session, user).await? {
-        return found;
+        return found.map_err(NotStarted::Other);
     }
     // `EXISTING_ONLY_CHANNELS`.
     if channel == "remote-room" {
-        return Err("Session not found".into());
+        return Err(NotStarted::Other("Session not found".into()));
     }
     let ws = turn_workspace(db, user, workspace).await?;
     let context = match project {
@@ -1114,10 +1135,17 @@ pub(super) async fn resolve_session(
                 .await
                 .map_err(|e| e.to_string())? =>
         {
-            return Err(crate::project_folder::NOT_IN_SPACES.into());
+            return Err(NotStarted::Folder(
+                crate::project_folder::NOT_IN_SPACES.into(),
+            ));
         }
         Some(path) => {
-            let folder = crate::project_folder::resolve(state, user, Some(&ws), path).await?;
+            let folder = crate::project_folder::resolve(state, user, Some(&ws), path)
+                .await
+                .map_err(|e| match e {
+                    crate::project_folder::Error::Refused(why) => NotStarted::Folder(why),
+                    crate::project_folder::Error::Failed(why) => NotStarted::Other(why),
+                })?;
             crate::project_folder::context(&folder)
         }
     };
@@ -1138,7 +1166,8 @@ pub(super) async fn resolve_session(
         // Another frame of this client made it first.
         return usable_session(db, session, user)
             .await?
-            .unwrap_or_else(|| Err("Session not found".into()));
+            .unwrap_or_else(|| Err("Session not found".into()))
+            .map_err(NotStarted::Other);
     }
     tracing::info!(session_id = session, channel, workspace_id = %ws, "Created session for UUID");
     Ok(())

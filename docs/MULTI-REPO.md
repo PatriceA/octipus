@@ -68,10 +68,14 @@ the role and the persona, never shortened. They grant no permissions.
   chats, vendor CLIs, child agents, pipeline stages and Companion.
 - Shared spaces, rooms, group channels, mail replies, and phone calls with
   someone else do not get them.
-- A conversation keeps the text it began with, so an edit applies to new ones and
-  after `/clear`. That matters for a conversation that never ends, such as a
-  Telegram chat. Companion always reads the current text.
+- A conversation keeps the text it began with, also when its workspace is deleted,
+  so an edit applies to new ones and after `/clear`. That matters for a
+  conversation that never ends, such as a Telegram chat. Companion always reads the
+  current text.
+- A branch continues its chat's history and keeps that chat's text.
 - Only the owner can change them, not an agent.
+- Claude Code takes less than 128 KB of system prompt. A turn with more fails and
+  says what to shorten.
 
 **The default repository** is where a new light thread or Companion session starts
 when its request names no folder. If it cannot be used, starting fails with the

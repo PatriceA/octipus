@@ -797,7 +797,9 @@ for someone else.
 #### Workspace project
 
 What the owner sets for the work of a personal workspace. Another user's
-workspace and a shared space get `404`. Agents have no tool for it.
+workspace and a shared space get `404`. Agents have no tool for it. An API token
+with scopes needs `api:write` to save (`403` otherwise), because the instructions
+steer every new conversation.
 
 `GET` answers `{ workspaceId, instructions, revision, updatedAt, repos }`. Before
 the first save `revision` is `0`, `updatedAt` is `null` and the rest is empty. A
@@ -813,7 +815,8 @@ repository has:
 `PUT` takes `{ expectedRevision, instructions?, repos? }`, `repos` being a list of
 `{ rootPath, baseBranch?, isDefault? }`. Each part you send replaces the stored
 one, and the answer is as for `GET`. When someone saved in between it is `409` with
-`code: "revision_conflict"`. What breaks a rule gets `400` with a sentence and a
+`code: "revision_conflict"`, unless everything you send is stored already, so a
+repeated request is safe. What breaks a rule gets `400` with a sentence and a
 `code`:
 
 | `code` | Rule |
@@ -1329,7 +1332,7 @@ closed (codes 4001 and 4004) and must re-authenticate.
 | Type | Description |
 |------|-------------|
 | `auth` | Authentication handshake |
-| `chat.send` | Send chat message (requires `sessionId`, `content`; optional `workspaceId` — one of yours — for a session the server has not seen yet, `projectPath` — as for `POST /api/chat`; refused with an `error` frame, `PROJECT_UNAVAILABLE` or `PROJECT_CONFLICT` —, `fileRefs`, `outputMode`, `attachments`, `mode`, `replaces`, `turnId` — echoed on the turn's `chat.response` / `chat.error` payloads, its `chat.delivery` and the `error` frames that answer it, with `sessionId`). `mode`: `auto` (default — a text message sent while a turn of that session runs steers it, `chat.message` with `injected: true`, when the running agent takes input mid-turn; otherwise it queues), `queue`, `steer` (refused when nothing running takes it) or `restart` (stop the running turn, run this next). `replaces`: the id of one of your own messages in this chat; it and everything after it leave the conversation and this message is answered in their place, always as `restart` ([Edit and resend](CHAT-CONTINUITY.md#edit-and-resend)). Answered with `chat.delivery` `{ outcome: steered \| queued \| restarted \| refused, ahead?, reason? }` |
+| `chat.send` | Send chat message (requires `sessionId`, `content`; optional `workspaceId` — a personal workspace of yours, else an `error` frame `SESSION_NOT_STARTED` — for a session the server has not seen yet, `projectPath` — as for `POST /api/chat`; refused with an `error` frame, `PROJECT_UNAVAILABLE` or `PROJECT_CONFLICT` —, `fileRefs`, `outputMode`, `attachments`, `mode`, `replaces`, `turnId` — echoed on the turn's `chat.response` / `chat.error` payloads, its `chat.delivery` and the `error` frames that answer it, with `sessionId`). `mode`: `auto` (default — a text message sent while a turn of that session runs steers it, `chat.message` with `injected: true`, when the running agent takes input mid-turn; otherwise it queues), `queue`, `steer` (refused when nothing running takes it) or `restart` (stop the running turn, run this next). `replaces`: the id of one of your own messages in this chat; it and everything after it leave the conversation and this message is answered in their place, always as `restart` ([Edit and resend](CHAT-CONTINUITY.md#edit-and-resend)). Answered with `chat.delivery` `{ outcome: steered \| queued \| restarted \| refused, ahead?, reason? }` |
 | `chat.steer` | Inject a message into the running turn of one of your sessions (with `mode` `auto`, a normal `chat.send` when nothing running takes it; `mode: 'steer'` refuses instead) |
 | `chat.queue.list` / `.edit` / `.cancel` / `.reorder` / `.promote` | Your own queued messages of a session: list them, hold and edit one (`action: hold \| save \| release`), cancel, reorder (`ids`) or steer one into the running turn now. Answered with `chat.queue.result` `{ op, result: done \| dispatched \| missing \| refused, ... }`; see [Queued messages](architecture/gateway.md#queued-messages) |
 | `chat.interject` | A side question answered alongside a running turn |

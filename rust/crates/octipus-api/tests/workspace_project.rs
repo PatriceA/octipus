@@ -17,7 +17,7 @@ use axum::http::StatusCode;
 use octipus_api::pipeline::Native;
 use octipus_api::{AppState, router};
 use octipus_core::config::Env;
-use octipus_security::tokens::session_cache_key;
+use octipus_security::tokens::{hash_api_token, session_cache_key};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -653,5 +653,87 @@ async fn a_companion_session_starts_in_the_default_repository() {
         (StatusCode::FORBIDDEN, &json!("scope_unavailable"))
     );
     assert_eq!(w.folder(&start(4, Some(json!(api))).await).await, Some(api));
+    w.end().await;
+}
+
+/// The answer to a save was lost and the app sends it again: what it asks for
+/// is stored, so it succeeds. Anything else is a conflict.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_save_that_is_stored_already_succeeds_again() {
+    let w = World::new().await;
+    std::os::unix::fs::symlink(w.repo("api"), w.repo("same")).unwrap();
+    // Typed as a link, stored as the folder it leads to.
+    let save = json!({"expectedRevision": 0, "instructions": "Answer in Dutch.", "repos": [
+        {"rootPath": w.repo("same"), "baseBranch": "main", "isDefault": true}, {"rootPath": w.repo("web")},
+    ]});
+    let (status, saved) = w.put(PROJECT, save.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let again = w.put(PROJECT, save.clone()).await;
+    assert_eq!(again, (StatusCode::OK, saved.clone()));
+    let part = json!({"expectedRevision": 0, "instructions": "Answer in Dutch."});
+    assert_eq!(w.put(PROJECT, part).await, (StatusCode::OK, saved.clone()));
+    for (path, value) in [
+        ("/instructions", json!("Answer in French.")),
+        ("/repos/0/baseBranch", json!("dev")),
+        ("/repos/0/isDefault", json!(false)),
+        ("/repos/1/rootPath", json!(w.repo("gone"))),
+        ("/repos", json!([])),
+    ] {
+        let mut other = save.clone();
+        *other.pointer_mut(path).unwrap_or(&mut Value::Null) = value;
+        let (status, body) = w.put(PROJECT, other).await;
+        assert_eq!(
+            (status, &body["code"]),
+            (StatusCode::CONFLICT, &json!("revision_conflict")),
+            "{path}"
+        );
+    }
+    assert_eq!(w.get(PROJECT).await, saved);
+    // The same request twice at once.
+    let twice = json!({"expectedRevision": 1, "instructions": "Both"});
+    let answers =
+        futures_util::future::join_all((0..5).map(|_| w.put(PROJECT, twice.clone()))).await;
+    for (status, body) in answers {
+        assert_eq!((status, &body["revision"]), (StatusCode::OK, &json!(2)));
+    }
+    w.end().await;
+}
+
+/// The instructions steer every new conversation, so a token for chatting or
+/// reading does not change them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_token_needs_the_write_scope_to_save() {
+    let w = World::new().await;
+    let mut revision = 0;
+    for (n, (scopes, may)) in [
+        ("api:chat,api:read", false),
+        ("api:write", true),
+        ("api:admin", true),
+        ("", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let token = format!("octi_{n:040}");
+        exec(
+            &w.pool,
+            &format!(
+                "INSERT INTO api_tokens (user_id, name, token_hash, prefix, scopes)
+                 VALUES ('{ALICE}', 't{n}', '{}', 'octi_{n}', '{{{scopes}}}')",
+                hash_api_token(&token)
+            ),
+        )
+        .await;
+        let body = json!({"expectedRevision": revision, "instructions": format!("by {n}")});
+        let (status, body) = w.send("PUT", &uri(PROJECT), &token, HOME, Some(body)).await;
+        if may {
+            assert_eq!(status, StatusCode::OK, "{scopes}: {body}");
+            revision += 1;
+        } else {
+            assert_eq!(status, StatusCode::FORBIDDEN, "{scopes}: {body}");
+            assert!(body["error"].as_str().unwrap().contains("api:write"));
+        }
+        assert_eq!(w.get(PROJECT).await["revision"], revision);
+    }
     w.end().await;
 }

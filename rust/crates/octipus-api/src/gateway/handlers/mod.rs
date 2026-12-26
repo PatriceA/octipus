@@ -832,17 +832,35 @@ async fn ready_session(
                 .await
                 .map_err(|e| ("SESSION_ERROR", e.to_string()))?;
         if known.is_none() {
+            // One of the user's own, as `X-Octipus-Workspace` selects for REST.
+            let named = text("workspaceId");
+            if let Some(ws) = named {
+                let own: Option<bool> = sqlx::query_scalar(
+                    "SELECT true FROM workspaces WHERE id::text = lower($1) AND user_id = $2::uuid AND kind = 'personal'",
+                )
+                .bind(ws)
+                .bind(&conn.user_id)
+                .fetch_optional(db)
+                .await
+                .map_err(|e| ("SESSION_ERROR", e.to_string()))?;
+                if own.is_none() {
+                    return Err(("SESSION_NOT_STARTED", "Workspace not found".into()));
+                }
+            }
             commands::resolve_session(
                 state,
                 db,
                 session,
                 &conn.user_id,
                 &conn.client_type,
-                workspace,
+                named.or(workspace),
                 project,
             )
             .await
-            .map_err(|why| ("SESSION_NOT_STARTED", why))?;
+            .map_err(|e| match e {
+                commands::NotStarted::Folder(why) => ("PROJECT_UNAVAILABLE", why),
+                commands::NotStarted::Other(why) => ("SESSION_NOT_STARTED", why),
+            })?;
         }
     }
     let Some(path) = project else {

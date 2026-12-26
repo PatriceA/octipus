@@ -244,6 +244,19 @@ pub async fn branch(
     .await?
     .ok_or(BranchError::Refused(NOT_YOURS_ALONE))?;
 
+    // The copied messages were answered with the instructions the original
+    // began with; without any kept for it, it began before they existed.
+    sqlx::query(
+        "INSERT INTO session_instructions (session_id, generation, instructions)
+         SELECT $2::uuid, '', coalesce((SELECT instructions FROM session_instructions
+                                         WHERE session_id = $1::uuid AND generation = $3), '')",
+    )
+    .bind(session_id)
+    .bind(&branch)
+    .bind(&generation)
+    .execute(&mut *tx)
+    .await?;
+
     sqlx::query(
         "INSERT INTO messages (id, session_id, role, content, tool_calls, tool_call_id, tool_name,
                                agent_id, metadata, created_at, author_user_id)

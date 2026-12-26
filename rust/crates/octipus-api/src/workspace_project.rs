@@ -21,6 +21,7 @@ use sqlx::PgPool;
 use crate::AppState;
 use crate::pipeline::{Failure, Principal, Reply};
 use crate::project_folder::{self, Error};
+use crate::routes::sessions::has_scope;
 use crate::routes::workspaces::{body, coded};
 
 /// The longest instructions, as a browser counts characters.
@@ -28,6 +29,7 @@ const MAX_INSTRUCTIONS: usize = 16_000;
 const MAX_REPOS: usize = 50;
 const MAX_PATH: usize = 2000;
 
+#[derive(PartialEq)]
 struct Repo {
     root: String,
     base: Option<String>,
@@ -163,6 +165,17 @@ struct Change {
     expected: i64,
     instructions: Option<String>,
     repos: Option<Vec<Repo>>,
+}
+
+impl Change {
+    /// Whether everything it asks for is stored already, as after a request
+    /// whose answer was lost.
+    fn is_stored(&self, p: &Project) -> bool {
+        self.instructions
+            .as_ref()
+            .is_none_or(|text| *text == p.instructions)
+            && self.repos.as_ref().is_none_or(|repos| *repos == p.repos)
+    }
 }
 
 /// The request, its types checked as a schema and its rules as sentences.
@@ -305,7 +318,14 @@ pub(crate) async fn put(
     let Some(user) = p.user.as_ref().map(|u| u.id.as_str()) else {
         return Ok(unauthenticated());
     };
-    let change = match parse(&bytes)? {
+    // It steers every new conversation: more than chatting or reading.
+    if !has_scope(&p, "api:write") {
+        return Ok(Reply::status(
+            StatusCode::FORBIDDEN,
+            json!({ "error": "API token missing required scope \"api:write\"" }),
+        ));
+    }
+    let mut change = match parse(&bytes)? {
         Ok(change) => change,
         Err(reply) => return Ok(reply),
     };
@@ -313,17 +333,22 @@ pub(crate) async fn put(
     let Some(stored) = read(db, user, &id).await? else {
         return Ok(not_found());
     };
-    if i64::from(stored.revision) != change.expected {
-        return Ok(conflict());
-    }
     let ws = id.to_lowercase();
-    let repos = match change.repos {
-        None => None,
-        Some(repos) => match checked(&state, user, &ws, &stored.repos, repos).await? {
+    let outdated = i64::from(stored.revision) != change.expected;
+    if let Some(repos) = change.repos.take() {
+        change.repos = match checked(&state, user, &ws, &stored.repos, repos).await? {
             Ok(repos) => Some(repos),
+            Err(_) if outdated => return Ok(conflict()),
             Err(reply) => return Ok(reply),
-        },
-    };
+        };
+    }
+    if outdated {
+        return Ok(if change.is_stored(&stored) {
+            answer(&state, user, &ws, stored).await
+        } else {
+            conflict()
+        });
+    }
     let mut tx = db.begin().await?;
     // The workspace may have been deleted, moved or saved since.
     let owned: Option<i32> = sqlx::query_scalar(
@@ -351,9 +376,15 @@ pub(crate) async fn put(
     .execute(&mut *tx)
     .await?;
     if saved.rows_affected() == 0 {
-        return Ok(conflict());
+        drop(tx);
+        // Saved since it was read, perhaps by the same request.
+        return Ok(match read(db, user, &ws).await? {
+            Some(now) if change.is_stored(&now) => answer(&state, user, &ws, now).await,
+            Some(_) => conflict(),
+            None => not_found(),
+        });
     }
-    if let Some(repos) = repos {
+    if let Some(repos) = change.repos {
         sqlx::query("DELETE FROM workspace_project_repos WHERE workspace_id = $1::uuid")
             .bind(&ws)
             .execute(&mut *tx)
@@ -432,10 +463,12 @@ async fn conversation_instructions(db: &PgPool, session: &str) -> Result<String,
         sqlx::query_as::<_, Kept>(
             "SELECT s.context::text, i.generation, i.instructions, p.instructions
                FROM sessions s
-               JOIN workspaces w ON w.id = s.workspace_id AND w.kind = 'personal' AND w.user_id = s.user_id
+               LEFT JOIN workspaces w ON w.id = s.workspace_id
                LEFT JOIN workspace_projects p ON p.workspace_id = w.id
                LEFT JOIN session_instructions i ON i.session_id = s.id
-              WHERE s.id::text = $1",
+              WHERE s.id::text = $1
+                -- A chat outlives its workspace, with the text it began with.
+                AND (s.workspace_id IS NULL OR w.kind = 'personal' AND w.user_id = s.user_id)",
         )
         .bind(session)
     };

@@ -139,7 +139,7 @@ async fn the_agents_of_a_conversation_get_the_instructions_it_began_with() {
         assert!(at > 0, "{who}: after the role");
     }
     let root = asked(&fake, "SPAWN-RUN");
-    assert!(root.find("NEVER").unwrap_or(0) < root.find(HEADING).unwrap());
+    assert!(root.find("NEVER").unwrap() < root.find(HEADING).unwrap());
 
     save(&app, WS_A, 1, json!({"instructions": "Answer in French."})).await;
     let (_, body) = chat(&app, "SECOND-RUN").await;
@@ -454,6 +454,7 @@ async fn the_first_message_of_the_terminal_app_makes_its_conversation() {
         refused["message"].as_str().unwrap().contains("is outside"),
         "{refused}"
     );
+    assert_eq!(refused["code"], "PROJECT_UNAVAILABLE", "{refused}");
     assert!(!stored(BAD).await);
 
     for text in ["TUI-ONE", "TUI-TWO"] {
@@ -520,6 +521,200 @@ async fn a_fact_of_one_project_is_not_recalled_in_another() {
         let m = listed.iter().find(|m| m["content"] == content).unwrap();
         assert_eq!(m["workspaceId"], workspace);
     }
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A client may name the workspace of a conversation it starts, one of the
+/// user's own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_first_message_chooses_the_workspace_of_its_conversation() {
+    const BOB: &str = "22222222-2222-4222-8222-222222222222";
+    const BOBS: &str = "bbbbbbbb-0000-4000-8000-0000000000bb";
+    const NEW: &str = "dddddddd-0000-4000-8000-000000000001";
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let _folders = Folders::new(&pool, &fake).await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO users (id, username, is_admin) VALUES ('{BOB}', 'bob', false);
+             INSERT INTO workspaces (id, user_id, slug, name, files_dir, kind) VALUES
+               ('{OTHER}', '{ALICE}', 'other', 'Other', 'other', 'personal'),
+               ('{BOBS}', '{BOB}', 'default', 'Default', 'b', 'personal');
+             INSERT INTO workspaces (id, kind, name, slug, files_dir) VALUES ('{SPACE}', 'shared', 'Team', 'team', 'team');
+             INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ('{SPACE}', '{ALICE}', 'editor');
+             INSERT INTO workspace_projects (workspace_id, instructions) VALUES ('{OTHER}', 'Answer in Welsh.');"
+        ),
+    )
+    .await;
+    let web = Live::serve(&whole(&pool)).await;
+    let mut tui = web.again_as("tui").await;
+    tui.subscribe().await;
+    let sessions = async || -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM sessions")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let before = sessions().await;
+    for ws in [BOBS, SPACE, "aaaaaaaa-0000-4000-8000-00000000dead"] {
+        tui.send(
+            json!({"type": "chat.send", "sessionId": NEW, "content": "NO", "workspaceId": ws}),
+        )
+        .await;
+        let refused = tui.until("error").await;
+        assert_eq!(refused["code"], "SESSION_NOT_STARTED", "{refused}");
+        assert_eq!(refused["message"], "Workspace not found", "{refused}");
+    }
+    assert_eq!(sessions().await, before);
+    tui.send(json!({"type": "chat.send", "sessionId": NEW, "content": "WELSH-RUN", "workspaceId": OTHER}))
+        .await;
+    tui.event("chat.response", &mut Vec::new()).await;
+    let made: String =
+        sqlx::query_scalar("SELECT workspace_id::text FROM sessions WHERE id::text = $1")
+            .bind(NEW)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(made, OTHER);
+    assert!(asked(&fake, "WELSH-RUN").contains("Answer in Welsh."));
+    drop(tui);
+    drop(web);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// Of several first messages at once with different folders one decides; the
+/// others are told.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_of_two_first_messages_decides_the_folder() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let f = Folders::new(&pool, &fake).await;
+    let app = router(whole(&pool));
+    let folders = [f.repo(), f.files()];
+    for n in 1..=6 {
+        let session = format!("eeeeeeee-0000-4000-8000-{n:012}");
+        exec(
+            &pool,
+            &format!("INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id) VALUES ('{session}', '{ALICE}', '{WS_A}', 'webchat', 'e{n}')"),
+        )
+        .await;
+        let both = folders.iter().map(|folder| {
+            new_chat(
+                &app,
+                json!({"message": "RACE", "sessionId": session, "projectPath": folder}),
+            )
+        });
+        let answers = futures_util::future::join_all(both).await;
+        let won: Vec<_> = answers
+            .iter()
+            .zip(&folders)
+            .filter(|(a, _)| a.0 == StatusCode::OK)
+            .collect();
+        assert_eq!(won.len(), 1, "{answers:?}");
+        let works = won[0].1.to_string_lossy().into_owned();
+        assert_eq!(folder_of(&pool, &session).await, Some(works.clone()));
+        let (status, lost) = answers.iter().find(|a| a.0 != StatusCode::OK).unwrap();
+        assert_eq!(
+            (*status, &lost["code"]),
+            (StatusCode::CONFLICT, &json!("project_conflict"))
+        );
+        assert!(lost["error"].as_str().unwrap().contains(&works), "{lost}");
+    }
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A chat outlives its workspace and goes on with the instructions it began
+/// with; a new part after `/clear` has none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_keeps_its_instructions_when_its_workspace_is_deleted() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let _folders = Folders::new(&pool, &fake).await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO workspaces (id, user_id, slug, name, files_dir, kind) VALUES
+               ('{OTHER}', '{ALICE}', 'other', 'Other', 'other', 'personal');
+             INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id) VALUES
+               ('{OTHER}', '{ALICE}', '{OTHER}', 'webchat', 'o');"
+        ),
+    )
+    .await;
+    let app = router(whole(&pool));
+    save(&app, OTHER, 0, json!({"instructions": "Answer in Welsh."})).await;
+    save(&app, WS_A, 0, json!({"instructions": "Answer in Dutch."})).await;
+    other_chat(&app, "BEFORE").await;
+    let uri = format!("/api/me/workspaces/{OTHER}");
+    let (status, body) = request(&app, "DELETE", &uri, Value::Null).await;
+    assert!(status.is_success(), "{body}");
+    let go_on = async |message: &str| {
+        let (status, body) = new_chat(&app, json!({"message": message, "sessionId": OTHER})).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    };
+    go_on("AFTER").await;
+    let prompt = asked(&fake, "AFTER");
+    assert!(
+        prompt.contains("Answer in Welsh.") && !prompt.contains("Dutch"),
+        "{prompt}"
+    );
+    go_on("/clear").await;
+    go_on("CLEARED").await;
+    assert!(!asked(&fake, "CLEARED").contains("Welsh"));
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A branch continues the history of its chat, so it keeps that chat's
+/// instructions, also when they were edited since or did not exist then.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_branch_keeps_the_instructions_of_its_chat() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let _folders = Folders::new(&pool, &fake).await;
+    let app = router(whole(&pool));
+    let branch = async || -> String {
+        let last: String = sqlx::query_scalar(
+            "SELECT id::text FROM messages WHERE session_id::text = $1 AND role = 'assistant' ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(CHAT)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let uri = format!("/api/sessions/{CHAT}/branch");
+        let (status, new) = request(&app, "POST", &uri, json!({"messageId": last})).await;
+        assert_eq!(status, StatusCode::OK, "{new}");
+        new["id"].as_str().unwrap().to_owned()
+    };
+    // A cleared part gives the chat a generation of its own.
+    chat(&app, "FIRST").await;
+    chat(&app, "/clear").await;
+    save(&app, WS_A, 0, json!({"instructions": "Answer in Dutch."})).await;
+    chat(&app, "SECOND").await;
+    save(&app, WS_A, 1, json!({"instructions": "Answer in French."})).await;
+    let new = branch().await;
+    new_chat(&app, json!({"message": "BRANCHED", "sessionId": new})).await;
+    let prompt = asked(&fake, "BRANCHED");
+    assert!(
+        prompt.contains("Answer in Dutch.") && !prompt.contains("French"),
+        "{prompt}"
+    );
+
+    exec(
+        &pool,
+        &format!("DELETE FROM session_instructions WHERE session_id = '{CHAT}'"),
+    )
+    .await;
+    let old = branch().await;
+    new_chat(&app, json!({"message": "OLD-BRANCH", "sessionId": old})).await;
+    assert!(!asked(&fake, "OLD-BRANCH").contains(HEADING));
     drop(fake);
     pool.close().await;
     drop(pg);

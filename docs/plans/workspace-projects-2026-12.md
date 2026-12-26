@@ -255,7 +255,8 @@ another workspace does not, and one repository works in two projects.
   (`session_instructions`), because children and pipeline stages build their
   prompts later than the root. Companion's conversation never ends, so it reads
   the current text.
-- Conversations from before the update go on without instructions.
+- Conversations from before the update go on without instructions. A branch keeps
+  what its chat has.
 - A plain chat does not take the default repository; threads and Companion
   sessions do.
 - Giving a workspace to another user deletes its instructions and repositories.
