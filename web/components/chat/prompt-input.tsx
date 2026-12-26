@@ -168,6 +168,8 @@ function admitFiles(files: File[], room: number): { admitted: File[]; refused: s
 }
 
 const MAX_HISTORY = 50;
+/** The web client's own command; the server's list is the terminal's too. */
+const BTW_COMMAND = { name: 'btw', description: 'Ask a side question: /btw <question>. It stays out of the conversation.' };
 const EMPTY_ATTACHMENTS: Attachment[] = [];
 const EMPTY_HISTORY: string[] = [];
 
@@ -286,7 +288,7 @@ export default function PromptInput({
     if (!showCommands) return;
     let cancelled = false;
     api.get<{ commands: Array<{ name: string; description: string }> }>('/chat/commands')
-      .then(result => { if (!cancelled) { setCommands(result.commands); setCommandError(false); } })
+      .then(result => { if (!cancelled) { setCommands([...result.commands, BTW_COMMAND]); setCommandError(false); } })
       .catch(() => { if (!cancelled) setCommandError(true); });
     return () => { cancelled = true; };
   }, [showCommands]);
