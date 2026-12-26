@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { attachmentOf, attachmentsText, fileSize, shownText, userMessageView } from '../../src/shared/user-attachments';
 import { json, selectChatSession } from './fixtures/api-stubs';
 import { expect, test } from './fixtures/auth';
@@ -193,4 +193,35 @@ test('without a local model, confidential levels cannot be picked and the reason
   await expect(picker.locator('option[value="4"]')).toBeDisabled();
   await expect(page.getByText(/no local model is set up/)).toBeVisible();
   await expect(page.getByRole('link', { name: 'Open Models' })).toHaveAttribute('href', '/models');
+});
+
+/** Pastes `text`; true when the composer took the paste over. */
+const paste = (input: Locator, text: string) => input.evaluate((element, value) => {
+  const transfer = new DataTransfer();
+  transfer.setData('text/plain', value);
+  const event = new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true });
+  element.dispatchEvent(event);
+  return event.defaultPrevented;
+}, text);
+
+test('a paste of 32 KiB or more is attached as a file, except while a turn runs', async ({ authenticatedPage: page }) => {
+  const { gateway, input } = await openChat(page);
+  // Shorter text is pasted as usual; the size is counted in bytes.
+  expect(await paste(input, 'a short note')).toBe(false);
+  expect(await paste(input, 'x'.repeat(32 * 1024 - 1))).toBe(false);
+  const removes = page.getByRole('button', { name: /^Remove pasted-text/ });
+  await expect(removes).toHaveCount(0);
+  expect(await paste(input, 'é'.repeat(16 * 1024))).toBe(true);
+  await expect(page.getByText('pasted-text.txt', { exact: true })).toBeVisible();
+  expect(await paste(input, 'x'.repeat(40 * 1024))).toBe(true);
+  await expect(page.getByText('pasted-text-2.txt', { exact: true })).toBeVisible();
+
+  // A running turn is steered by text alone.
+  await page.getByRole('button', { name: 'Remove pasted-text-2.txt' }).click();
+  await page.getByRole('button', { name: 'Remove pasted-text.txt' }).click();
+  await expect(removes).toHaveCount(0);
+  await input.fill('Start on it');
+  await input.press('Enter');
+  await expect.poll(() => gateway.sent.filter(m => m.type === 'chat.send').length).toBe(1);
+  expect(await paste(input, 'x'.repeat(40 * 1024))).toBe(false);
 });

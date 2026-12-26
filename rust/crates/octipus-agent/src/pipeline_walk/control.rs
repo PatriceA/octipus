@@ -1142,6 +1142,83 @@ pub(super) async fn withdraw_decision(
     })
 }
 
+/// #91: take the open decisions `gone` names out of a run's metadata;
+/// `true` when there was one.
+fn drop_decisions(meta: &mut Value, gone: impl Fn(&Value) -> bool) -> bool {
+    let mut dropped = false;
+    if let Some(open) = meta.get_mut("openDecisions").and_then(Value::as_object_mut) {
+        let before = open.len();
+        open.retain(|_, d| !gone(d));
+        dropped = open.len() < before;
+    }
+    if meta["pendingDecision"].is_object() && gone(&meta["pendingDecision"]) {
+        if let Some(m) = meta.as_object_mut() {
+            m.remove("pendingDecision");
+        }
+        dropped = true;
+    }
+    dropped
+}
+
+/// #91: drop the run's open decisions `gone` names. The user settled them
+/// without an answer, such as with a plan edit and a resume; left recorded,
+/// they would keep refusing the item's outward actions. Only for decisions
+/// no prompt is waiting on: [`withdraw_decision`] ends a live one.
+pub(super) async fn drop_open_decisions(
+    db: &PgPool,
+    pipeline_id: &str,
+    gone: impl Fn(&Value) -> bool + Send,
+) -> Result<()> {
+    let mut tx = db.begin().await?;
+    let meta: Option<String> = sqlx::query_scalar(
+        "SELECT metadata::text FROM pipelines
+          WHERE id = $1::uuid AND metadata ?| ARRAY['openDecisions', 'pendingDecision'] FOR UPDATE",
+    )
+    .bind(pipeline_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(mut meta) = meta.and_then(|m| serde_json::from_str::<Value>(&m).ok()) else {
+        return Ok(());
+    };
+    if drop_decisions(&mut meta, gone) {
+        sqlx::query(
+            "UPDATE pipelines SET metadata = $2::jsonb, updated_at = now() WHERE id = $1::uuid",
+        )
+        .bind(pipeline_id)
+        .bind(meta.to_string())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+    }
+    Ok(())
+}
+
+/// #91: drop the decisions nobody waits on any more: the item that asked is
+/// done or skipped, or the item asked about was skipped. An asking item in
+/// `live` may still be showing its prompt and is left alone.
+pub(super) async fn drop_settled_decisions(
+    db: &PgPool,
+    pipeline_id: &str,
+    items: &[super::PlanItem],
+    live: &[&str],
+) -> Result<()> {
+    let is = |id: &Value, statuses: &[&str]| {
+        items
+            .iter()
+            .any(|i| id == i.id.as_str() && statuses.contains(&i.status.as_str()))
+    };
+    drop_open_decisions(db, pipeline_id, |d| {
+        let asking = if d["blockedItemId"].is_string() {
+            &d["blockedItemId"]
+        } else {
+            &d["itemId"]
+        };
+        !live.iter().any(|l| asking == *l)
+            && (is(asking, &["done", "skipped"]) || is(&d["itemId"], &["skipped"]))
+    })
+    .await
+}
+
 /// #11: a decision's answer (options or free text) is kept on its item,
 /// as `plan_items.lane.decision`.
 pub(super) async fn store_answer(db: &PgPool, item: &str, decision: &Value) -> Result<()> {

@@ -45,6 +45,18 @@ root agent itself is set with `/persona use`, not `/persona arm`.
 
 Full spec in [`docs/plans/ux-personality-revamp.md`](plans/ux-personality-revamp.md).
 
+### Ask a side question (web)
+
+`/btw <question>` asks something on the side, also while a turn runs. One model
+call without tools answers it from the conversation so far. The answer appears in
+a card above the composer. Neither the question nor the answer is saved or enters
+the conversation, and a reload or **Close side question** drops the card.
+
+It uses the model of the general lane (a local one where the conversation's
+protection level needs it), not the chat's selected model, and its cost is
+recorded. It takes no files, and is not available in a shared space. A second
+`/btw` replaces the card.
+
 ### Turn a chat into other work (web)
 
 Open **Session tools → Turn into…** to carry a conversation on as something
@@ -187,4 +199,4 @@ https://<your-octipus>/chat?new=1&skill=weekly-review&prompt=For%20this%20week
 
 See [Visible work plans](WORK-PLANS.md) for progress and feedback in the web workspace and TUI.
 
-**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
+**Last updated 2026-12-26.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

@@ -614,5 +614,16 @@ pub(super) async fn status(
     }
     let install = Install { state: &state };
     futures_util::future::join_all(definitions.iter_mut().map(|tool| enrich(&install, tool))).await;
+    // Claude Code and Codex answer no usage request; they report it in runs.
+    for tool in &mut definitions {
+        let provider = tool["quotaProvider"].as_str().unwrap_or_default();
+        if tool["available"] == true && tool.get("planUsage").is_none() {
+            let windows = admin::reported_usage(ctx.db, provider).await?;
+            if !windows.is_empty() {
+                tool["planUsage"] = json!({ "windows": windows, "checkedAt":
+                    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true) });
+            }
+        }
+    }
     Ok(Reply::ok(json!({"tools":definitions})))
 }

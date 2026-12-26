@@ -4580,6 +4580,11 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 node.name
             )));
         }
+        // #91: the stage finished without asking its question again.
+        control::drop_open_decisions(db, &run.id, |d| {
+            d["nodeKey"] == node.node_key.as_str() && d["blockedItemId"].as_str() == item_id
+        })
+        .await?;
         Ok(After::Complete)
     }
 
@@ -5330,6 +5335,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             apply_item_edits(db, id).await.map_err(invalid)?;
         }
         let items = get_plan_items(db, id).await?;
+        control::drop_settled_decisions(db, id, &items, &[]).await?;
         let pending: Vec<&PlanItem> = items.iter().filter(|i| i.status == "pending").collect();
         if !pending.is_empty()
             && let Some(stopped) = self.budget_gate(run, node, &items).await?
@@ -5925,6 +5931,10 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     blocked.remove(&requested);
                 }
                 let items = get_plan_items(db, id).await?;
+                if !open_decisions(&meta).is_empty() {
+                    let live: Vec<&str> = in_lane.iter().map(|(i, _)| i.as_str()).collect();
+                    control::drop_settled_decisions(db, id, &items, &live).await?;
+                }
                 let lanes = Box::pin(load_item_lanes(db, id)).await?;
                 let plan = crate::pipeline_sched::Plan::load(db, id).await?;
                 let now = chrono::Utc::now();

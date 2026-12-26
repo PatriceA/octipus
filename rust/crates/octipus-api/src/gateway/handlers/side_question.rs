@@ -54,7 +54,16 @@ impl SideQuestion for DirectSide {
         user_id: &'a str,
         content: &'a str,
     ) -> BoxFuture<'a, Result<String, String>> {
-        Box::pin(async move { self.direct(session_id, user_id, content).await })
+        Box::pin(async move { self.direct(session_id, user_id, content, true).await })
+    }
+
+    fn aside<'a>(
+        &'a self,
+        session_id: &'a str,
+        user_id: &'a str,
+        content: &'a str,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move { self.direct(session_id, user_id, content, false).await })
     }
 }
 
@@ -63,7 +72,14 @@ impl DirectSide {
     // ponytail: no profile block, response cache or space
     // rules; the model is the general lane's, not `selectByComplexity('simple')`'s
     // cheaper pick. Add them when side questions run in spaces or with hooks.
-    async fn direct(&self, sid: &str, user: &str, content: &str) -> Result<String, String> {
+    /// `keep`: the question and the reply become rows of the conversation.
+    async fn direct(
+        &self,
+        sid: &str,
+        user: &str,
+        content: &str,
+        keep: bool,
+    ) -> Result<String, String> {
         let state = self.state.upgrade().ok_or("front shut down")?;
         // One read of the session: its hooks and its rows belong to the
         // generation the question was asked in, so a clear while the hooks
@@ -72,6 +88,11 @@ impl DirectSide {
             .session(sid)
             .await?
             .ok_or("Session not found")?;
+        // No space rules here yet, so `/btw` does not offer them a way around.
+        let space = crate::swarm_ext::space_role(&self.db, user, session.workspace_id.as_deref());
+        if !keep && space.await.is_some() {
+            return Err("Side questions are not available in a shared space yet.".into());
+        }
         let generation = generation_of(&session.context);
         // Typed by the user: the context hooks run against it as for a turn,
         // before the model is chosen. The side question makes no tool calls:
@@ -97,7 +118,14 @@ impl DirectSide {
             t.bind(&self.db, &key);
         }
         let done = self
-            .reply(&state, &session, &generation, user, content, &hooks.text)
+            .reply(
+                &state,
+                &session,
+                keep.then_some(generation.as_str()),
+                user,
+                content,
+                &hooks.text,
+            )
             .await;
         if let Some(t) = turn {
             let (response, outcome) = match &done {
@@ -111,12 +139,14 @@ impl DirectSide {
     }
 
     /// The reply and how it ended (`success`, `cleared`, `failed`), with the
-    /// hooks' block after the system prompt (`extraSystemContext`).
+    /// hooks' block after the system prompt (`extraSystemContext`). `keep` is
+    /// the conversation's generation to store the two rows in; `None` stores
+    /// none.
     async fn reply(
         &self,
         state: &Arc<AppState>,
         session: &octipus_agent::service::SessionRow,
-        generation: &str,
+        keep: Option<&str>,
         user: &str,
         content: &str,
         hooks: &str,
@@ -139,22 +169,24 @@ impl DirectSide {
             "CURRENT DATE/TIME: {}",
             crate::swarm_host::date_time_context()
         );
-        let saved = store
-            .create_message(
-                NewMessage {
-                    session_id: sid.to_owned(),
-                    role: "user",
-                    content: content.to_owned(),
-                    agent_id: None,
-                    metadata: json!({"promptContext": prompt_context}),
-                },
-                Some(generation),
-            )
-            .await?;
-        if saved.is_none() {
-            return Ok((CLEARED.into(), "cleared"));
+        if let Some(generation) = keep {
+            let saved = store
+                .create_message(
+                    NewMessage {
+                        session_id: sid.to_owned(),
+                        role: "user",
+                        content: content.to_owned(),
+                        agent_id: None,
+                        metadata: json!({"promptContext": prompt_context}),
+                    },
+                    Some(generation),
+                )
+                .await?;
+            if saved.is_none() {
+                return Ok((CLEARED.into(), "cleared"));
+            }
+            store.increment_message_count(sid, 0).await?;
         }
-        store.increment_message_count(sid, 0).await?;
         let mut sources = Vec::new();
         if !history.messages.is_empty() {
             let n = history.messages.len();
@@ -185,22 +217,24 @@ impl DirectSide {
                 )
             }
         };
-        let stored = store
-            .create_message(
-                NewMessage {
-                    session_id: sid.to_owned(),
-                    role: "assistant",
-                    content: reply.clone(),
-                    agent_id: None,
-                    metadata: json!({"directReply": true}),
-                },
-                Some(generation),
-            )
-            .await?;
-        if stored.is_none() {
-            return Ok((CLEARED.into(), "cleared"));
+        if let Some(generation) = keep {
+            let stored = store
+                .create_message(
+                    NewMessage {
+                        session_id: sid.to_owned(),
+                        role: "assistant",
+                        content: reply.clone(),
+                        agent_id: None,
+                        metadata: json!({"directReply": true}),
+                    },
+                    Some(generation),
+                )
+                .await?;
+            if stored.is_none() {
+                return Ok((CLEARED.into(), "cleared"));
+            }
+            store.increment_message_count(sid, 0).await?;
         }
-        store.increment_message_count(sid, 0).await?;
         Ok((reply, ended))
     }
 

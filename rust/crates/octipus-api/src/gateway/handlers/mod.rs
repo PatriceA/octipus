@@ -106,6 +106,15 @@ pub trait ChatFrames: Send + Sync {
         reply: Box<dyn Fn(Value) + Send + Sync>,
     ) -> BoxFut<'static, ()>;
 
+    /// `/btw` (`chat.interject` with `aside`).
+    fn chat_aside(
+        self: Arc<Self>,
+        conn: ChatConnection,
+        session_id: String,
+        question: String,
+        reply: Box<dyn Fn(Value) + Send + Sync>,
+    ) -> BoxFut<'static, ()>;
+
     /// `handleChatInterject`.
     fn chat_interject(
         self: Arc<Self>,
@@ -189,6 +198,18 @@ impl<F: RootAgentFactory + 'static> ChatFrames for AgentService<F> {
         reply: Box<dyn Fn(Value) + Send + Sync>,
     ) -> BoxFut<'static, ()> {
         Box::pin(async move { AgentService::chat_send(&self, &conn, send, &*reply).await })
+    }
+
+    fn chat_aside(
+        self: Arc<Self>,
+        conn: ChatConnection,
+        session_id: String,
+        question: String,
+        reply: Box<dyn Fn(Value) + Send + Sync>,
+    ) -> BoxFut<'static, ()> {
+        Box::pin(async move {
+            AgentService::chat_aside(&self, &conn, &session_id, &question, &*reply).await;
+        })
     }
 
     fn chat_interject(
@@ -939,8 +960,13 @@ impl MessageHandler for Dispatcher {
                     if kind == "chat.interject" {
                         let session = message["sessionId"].as_str().unwrap_or_default();
                         let text = message["content"].as_str().unwrap_or_default();
-                        chat.chat_interject(conn, session.into(), text.into(), reply)
-                            .await;
+                        if message["aside"] == true {
+                            chat.chat_aside(conn, session.into(), text.into(), reply)
+                                .await;
+                        } else {
+                            chat.chat_interject(conn, session.into(), text.into(), reply)
+                                .await;
+                        }
                     } else {
                         // `handleChatSteer` is a text-only send with the mode.
                         let mut send = ChatSend::from_frame(&message);

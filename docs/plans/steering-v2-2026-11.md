@@ -1,9 +1,10 @@
 # Steering v2: messages sent while a CLI turn runs (2026-11)
 
 Date: 2026-11-25, updated 2026-12-25
-Status, 2026-12-25: S1, S5 and S6 are built. S3 and S4 are partly built (see
-their sections), and S2 grows with each adapter. Next is S7, the composer on
-top of the S5/S6 queue. When the work started on 2026-12-23 (`main` at
+Status, 2026-12-26: S1, S5 and S6 are built, and S7 is built for the web
+client (which is also the PWA). S7b, the same conventions in the TUI, is
+next. S3 and S4 are partly built (see their sections), and S2 grows with each
+adapter. When the work started on 2026-12-23 (`main` at
 `095edf6`, after the Rust backend landed in PR #634; `v0.8.0` is the last
 Node.js release), no item was started. The port carried the Node behaviour over
 almost unchanged, including the double-send race (G4/S1). One thing is
@@ -397,6 +398,52 @@ Stop: the text of any unread steer is quoted so it is not lost (T3).
 Tests: Playwright for keys, cards, badges and Stop & send.
 
 Effort: medium.
+
+**Built for the web client on 2026-12-26** (the PWA is the same client):
+
+- `web/lib/follow-up.ts` maps the keys, keeps the default and matches the
+  read receipts. Enter while a turn runs sends with the default: a steer is
+  `mode: auto`, so a turn that takes no steer queues it and says why; a queue
+  is `mode: queue`. Mod is Ctrl, or ⌘ on a Mac. Shift+Enter stays a new line.
+  The Send button names what it will do while a turn runs ("Steer" or
+  "Queue"), and a long press on touch offers both.
+- The default lives in `localStorage`: `octipus.followUp.default` for the
+  device and `octipus.followUp.session.<id>` for one conversation. "Enter:
+  Steer" next to Send opens the setting.
+- `web/components/chat/queued-messages.tsx` shows the person's kept messages
+  (`chat.queue.list` on open and reconnect, then `chat.queue.updated`). A
+  card stands in for its message in the transcript until it starts; it then
+  joins the transcript after the turn it waited for. Edit holds the row and
+  saves or releases it. If a save comes too late, the edited text goes back
+  to the composer. Delete cancels it without an error line. The grip reorders
+  by drag or arrow keys. Steer now promotes it.
+- Stop & send is `chat.queue.promote` with `restart: true`. The row moves to
+  the front and the running turn stops, so it runs next. The card offers it
+  instead of Steer now when the server queued a steer with a reason, when a
+  promote was refused, and for files and commands. This stands in for a
+  `midTurn` capability on the client: the server's answer says the turn took
+  no steer.
+- Badges come from `chat.steering`, a new event that carries a root's
+  `steering_submitted` / `steering_delivered` thoughts (children's are not
+  published). The built-in loop now emits `steering_delivered` with a
+  `count` when it reads steers before a model call. A CLI names its batch
+  (`id`, `count`) and later says it read it. "Steer · waiting to be read"
+  becomes "Sent mid-turn" on the read receipt or when the turn ends; a steer
+  delivered with a reason shows "Delivery not confirmed".
+- Stop (a button next to Send while a turn runs) sends `session.stop`. On
+  `session.stopped`, unread steers and the queued messages the stop dropped
+  go back to the composer, and a quoted note says so.
+- Tests: `tests/web/chat-follow-up.spec.ts` (keys and the Ctrl preview,
+  badges, cards, Stop & send, Stop, the setting);
+  `octipus-agent` `root_turn` and `agent_service` cover `chat.steering` and
+  the restart promote.
+
+**S7b, TUI (next).** The TUI holds a message typed during a turn locally and
+never steers. It gets the same conventions: Enter with the default, Alt+Enter
+for the other one (most terminals cannot tell Ctrl+Enter from Enter), the
+kept queue from `chat.queue.*` in place of the local hold, the badges as
+transcript lines, and the unread text back in the draft after Esc. The
+default is kept in the TUI's config.
 
 ## S8. Unread steers at turn end
 

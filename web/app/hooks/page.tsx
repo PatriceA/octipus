@@ -3,10 +3,11 @@
 import '@/components/ui/responsive-table.css';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Calendar, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clock, Eye, Globe, History, Lightbulb, Loader2, Pencil, Plus, Save, ToggleLeft, ToggleRight, Trash2, Webhook, X, XCircle } from 'lucide-react';
+import { Calendar, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clock, Eye, Globe, History, Lightbulb, Loader2, MessageSquare, Pencil, Plus, Save, ToggleLeft, ToggleRight, Trash2, Webhook, X, XCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { DesktopPageNav } from '@/components/desktop/page-navigation';
+import { SessionLink } from '@/components/desktop/session-link';
 import { describeCron, SchedulePicker } from '@/components/schedule-picker';
 import { PageHeader } from '@/components/ui/page-header';
 import { Portal } from '@/components/ui/portal';
@@ -30,8 +31,24 @@ interface Hook {
   lastExecutedAt?: string;
   nextRunAt?: string;
   lastError?: string;
+  /** The routine's own chat, once it has run. */
+  sessionId?: string | null;
   /** Saved targets the owner may no longer send to (skipped at send time). */
   invalidTargets?: string[];
+}
+
+/** To the chat a routine runs in: a reply there continues from its runs. */
+function RoutineChatLink({ hook }: { hook: Hook }) {
+  if (!hook.sessionId) return null;
+  return (
+    <SessionLink
+      href={`/chat?session=${encodeURIComponent(hook.sessionId)}`}
+      className="p-1 text-on-surface-variant hover:text-primary hover:bg-primary/10 rounded"
+      title="Open its chat and reply there" aria-label={`Open the chat of ${hook.name}`}
+    >
+      <MessageSquare className="w-4 h-4" />
+    </SessionLink>
+  );
 }
 
 /** Badge for hooks whose saved notify targets are no longer allowed. */
@@ -1771,6 +1788,7 @@ export default function HooksPage() {
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex gap-1 justify-end">
+                          <RoutineChatLink hook={hook} />
                           <button
                             onClick={() => setActiveTab('executions', hook.id)}
                             className="p-1 text-on-surface-variant hover:text-primary hover:bg-primary/10 rounded cursor-pointer"
@@ -1880,6 +1898,7 @@ export default function HooksPage() {
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
+                        <RoutineChatLink hook={hook} />
                         <button
                           onClick={() => setActiveTab('executions', hook.id)}
                           className="p-1 text-on-surface-variant hover:text-primary hover:bg-primary/10 rounded cursor-pointer"

@@ -126,6 +126,12 @@ attachments per message and 10 MiB per file; the composer says which files it
 left out and why. Generated directories prevent name collisions. If an upload
 fails, the message and its files return to the composer.
 
+Pasted text of 32 KiB or more is attached as `pasted-text.txt` instead of being
+typed into the composer. It is then a file like any other: it asks for a
+sensitivity where those are on, the model gets its first 64 KiB with the turn and
+reads the rest from the workspace, and later turns do not carry the text. While a
+turn runs, a large paste stays text, because only text steers a running turn.
+
 The files belong to the message (`metadata.attachments` of the user's row), not
 to its text. The chat shows images as thumbnails, recordings with a player and
 other files as cards. Each opens in the chat's file view: text, Markdown, images
@@ -173,4 +179,4 @@ The web composer keeps unsent text per user, workspace and chat in the browser's
 local storage. It survives a reload or a closed tab until you send it, clear it or
 sign out, for 30 days at most. Attached files last only as long as the page.
 
-**Last updated 2026-12-25.** Checked against the Rust source and local documentation links. Runtime examples were not executed.
+**Last updated 2026-12-26.** Checked against the Rust source and local documentation links. Runtime examples were not executed.

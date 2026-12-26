@@ -194,7 +194,13 @@ connections.
 | `chat.queue.edit` | `{ id, action, content? }`: `hold` keeps it from starting while you edit, for up to two minutes; your turn waits for it. `save` replaces the text and ends the hold. `release` ends the hold and keeps the text |
 | `chat.queue.cancel` | `{ id }`: cancel a waiting or interrupted message; its client gets `chat.error` with `cancelled: true` |
 | `chat.queue.reorder` | `{ ids }`: these waiting messages first, the others after them in their order |
-| `chat.queue.promote` | `{ id }`: steer it into the running turn now (published as an `injected` `chat.message`). Refused, and it stays queued, when nothing running takes the steer, for a command and for a message with files |
+| `chat.queue.promote` | `{ id }`: steer it into the running turn now (published as an `injected` `chat.message`). Refused, and it stays queued, when nothing running takes the steer, for a command and for a message with files. `{ id, restart: true }` is Stop & send: it moves to the front and your running turn stops, so it runs next (any message); refused only when the running turn is another member's |
+
+A root agent's steering receipts are published as `chat.steering` events
+`{ agentId, stage, id?, count? }`. `stage: submitted` means a CLI took `count`
+steers as batch `id`. `stage: read` means the model has batch `id`, or (from
+the built-in loop) the next `count` steers. The web composer shows them as
+badges ([steering v2 S7](../plans/steering-v2-2026-11.md#s7-composer-ux-fixes-g7)).
 
 ### Gateway → Client
 

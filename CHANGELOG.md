@@ -524,6 +524,12 @@ labels reflect blast radius, not contract guarantees.
 - A prompt too long for a vendor CLI's command line fails with what to shorten, not
   with "Argument list too long".
 
+- **A pipeline question you settled another way goes away.** When you answered a
+  paused pipeline by changing its plan and resuming it, the old question stayed
+  recorded. The status kept showing it, and the pipeline refused to push or open
+  pull requests for that plan item. The question now goes away when the stage
+  finishes without asking again, or when its plan item is finished or skipped.
+
 - **A goal that ended no longer blocks other Companion work.** When the receipt of
   its last instruction was lost, for example by a restart, that instruction kept
   one of the places for sessions at once, held back later work in its session and

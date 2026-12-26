@@ -344,6 +344,16 @@ grant or an ALLOW rule. If the conversation has an execution environment whose
 background policy is "ask", the question is asked in the web and mobile apps and
 the run waits for the answer.
 
+### Continuing a run
+
+A routine's agent runs in its own chat, named `Routine: <name>`. Open it from
+the chat icon on the routine's row, or from the chat list, and reply there: the
+reply continues from what the runs asked and answered. A routine with a thread
+key has one chat per thread; those are only in the chat list.
+
+A reply in a linked channel such as Telegram goes to that channel's own
+conversation, not to the run's chat.
+
 ### A failed run tells you
 
 When a scheduled hook's action fails — an orchestrated agent turn that
@@ -622,4 +632,4 @@ All `swarm.*` events participate in the gateway replay buffer (`swarm.*` pattern
 
 Wake-gate: a task in the background task queue can carry a `wakeGate` (`command` or `http`), evaluated just before the task runs (`rust/crates/octipus-api/src/task_queue.rs`). A gate that says "not now" defers the task. A gate that cannot be evaluated also defers it and counts as drift; a `tool` gate has no evaluator in the Rust backend and always counts as drift. After too many drift skips the task fails closed. Scheduled hooks do not carry a wake gate.
 
-**Last updated 2026-12-23.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
+**Last updated 2026-12-26.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

@@ -305,6 +305,31 @@ pub(crate) async fn quota_status(db: &PgPool, provider: &str) -> Result<Value, F
     Ok(Value::Object(out))
 }
 
+/// The plan-usage windows the install's login last reported in a run
+/// (`CliHost::record_plan_usage`), the tightest first. A window whose reset
+/// has passed says nothing any more.
+pub(super) async fn reported_usage(db: &PgPool, provider: &str) -> Result<Vec<Value>, Failure> {
+    let raw = octipus_db::kv::get(db, &format!("usage:{provider}")).await?;
+    let Some(Value::Object(windows)) = raw.and_then(|r| serde_json::from_str(&r).ok()) else {
+        return Ok(Vec::new());
+    };
+    let now = chrono::Utc::now();
+    let mut current: Vec<Value> = windows
+        .into_iter()
+        .map(|(_, w)| w)
+        .filter(|w| {
+            w["usedPercent"].is_number()
+                && w["resetsAt"]
+                    .as_str()
+                    .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                    .is_none_or(|at| at > now)
+        })
+        .collect();
+    let used = |w: &Value| w["usedPercent"].as_f64().unwrap_or_default();
+    current.sort_by(|a, b| used(b).total_cmp(&used(a)));
+    Ok(current)
+}
+
 /// `getAllStatuses()`.
 pub(crate) async fn quota_statuses(db: &PgPool) -> Result<Vec<Value>, Failure> {
     let mut out = Vec::with_capacity(CLI_QUOTA_PROVIDERS.len());

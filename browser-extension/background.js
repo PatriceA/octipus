@@ -137,6 +137,12 @@ function stopHeartbeat() {
 
 async function handleBackendMessage(msg) {
   if (msg.type === 'pong') return;
+  if (msg.type === 'element_sent') {
+    showPickResult(msg.tabs > 0, msg.tabs > 0
+      ? 'Element sent. Add it from your open Octipus chat.'
+      : 'Element not delivered: no Octipus tab is open.');
+    return;
+  }
 
   // Server finished authenticating the token — now safe to handshake.
   if (msg.type === 'ready') {
@@ -584,6 +590,75 @@ async function cmdHandleDialog({ action, text, tabId }) {
   return results[0].result;
 }
 
+// ── Element picker (popup button) ──────────────────────────────────
+
+let picking = false;
+
+function showPickResult(ok, title) {
+  chrome.action.setTitle({ title });
+  updateBadge(ok ? '\u2713' : '!', ok ? '#4CAF50' : '#FF0000');
+  setTimeout(() => {
+    chrome.action.setTitle({ title: '' });
+    updateBadge(connected ? 'ON' : 'OFF', connected ? '#4CAF50' : '#9E9E9E');
+  }, 4000);
+}
+
+async function loginProtected() {
+  return (await chrome.storage.local.get('octipusLoginProtected')).octipusLoginProtected === true;
+}
+
+/** The person picks an element of the active tab; it goes to their Octipus chat. */
+async function pickForChat() {
+  if (picking) return;
+  picking = true;
+  try {
+    if (!ws || ws.readyState !== WebSocket.OPEN) throw new Error('Not connected to Octipus');
+    const refusal = 'Saved Login browser protection refuses raw captures';
+    if (await loginProtected()) throw new Error(refusal);
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    const [picked] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: pickElementInPage });
+    const element = picked && picked.result;
+    if (!element) return; // Escape
+    let screenshot;
+    const [now] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
+    // Another tab in front would be captured instead.
+    if (now && now.id === tab.id) {
+      const shot = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+      screenshot = await cropImage(shot, element.rect, element.scale);
+    }
+    // A login may have been filled while the person was choosing.
+    if (await loginProtected()) throw new Error(refusal);
+    const { rect, scale, ...rest } = element;
+    ws.send(JSON.stringify({ type: 'element_picked', element: rest, screenshot }));
+  } catch (err) {
+    console.warn('[Octi] Element picker:', err);
+    showPickResult(false, `Element not sent: ${err.message || err}`);
+  } finally {
+    picking = false;
+  }
+}
+
+/** The part of `dataUrl` inside `rect` (CSS pixels), at most ~1.5 MB. */
+async function cropImage(dataUrl, rect, scale) {
+  const full = await createImageBitmap(await (await fetch(dataUrl)).blob());
+  const x = Math.max(0, Math.floor(rect.x * scale));
+  const y = Math.max(0, Math.floor(rect.y * scale));
+  const width = Math.min(full.width - x, Math.ceil(rect.width * scale));
+  const height = Math.min(full.height - y, Math.ceil(rect.height * scale));
+  if (width <= 0 || height <= 0) return undefined;
+  for (let shrink = 1; shrink <= 8; shrink *= 2) {
+    const canvas = new OffscreenCanvas(Math.ceil(width / shrink), Math.ceil(height / shrink));
+    canvas.getContext('2d').drawImage(full, x, y, width, height, 0, 0, canvas.width, canvas.height);
+    const blob = await canvas.convertToBlob({ type: 'image/png' });
+    if (blob.size > 1_400_000) continue;
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return `data:image/png;base64,${btoa(binary)}`;
+  }
+  return undefined;
+}
+
 // ── Injected Functions (run in page context via executeScript) ──────
 
 function extractPageContent(selector,protectLogin=false) {
@@ -1024,6 +1099,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     connect().then(() => sendResponse({ ok: true })).catch(e => sendResponse({ error: e.message }));
     return true; // async
   }
+  if (msg.type === 'pick_element') {
+    void pickForChat();
+    sendResponse({ ok: true });
+    return;
+  }
   if (msg.type === 'disconnect') {
     disconnect();
     sendResponse({ ok: true });
@@ -1108,4 +1188,103 @@ function fillSavedLogin(input) {
   setter.call(user,input.username);setter.call(password,input.password);
   for(const el of [user,password]){el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));}
   return true;
+}
+
+/**
+ * Outlines the element under the pointer until one is clicked (resolves with
+ * its description) or Escape is pressed (resolves `null`). The click does not
+ * reach the page.
+ */
+function pickElementInPage() {
+  return new Promise((resolve) => {
+    const box = document.createElement('div');
+    box.setAttribute('data-octipus-picker', '');
+    box.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;border:2px solid #4285f4;background:rgba(66,133,244,.2);box-sizing:border-box;top:0;left:0;width:0;height:0';
+    document.documentElement.appendChild(box);
+
+    const selectorOf = (element) => {
+      const parts = [];
+      for (let node = element; node && node.nodeType === 1; node = node.parentElement) {
+        if (node.id) {
+          const byId = `#${CSS.escape(node.id)}`;
+          if (document.querySelectorAll(byId).length === 1) { parts.unshift(byId); break; }
+        }
+        const tag = node.localName;
+        const twins = node.parentElement ? [...node.parentElement.children].filter(n => n.localName === tag) : [];
+        parts.unshift(twins.length > 1 ? `${tag}:nth-of-type(${twins.indexOf(node) + 1})` : tag);
+      }
+      return parts.join(' > ');
+    };
+
+    const htmlOf = (element) => {
+      const copy = element.cloneNode(true);
+      const all = [copy, ...copy.querySelectorAll('*')];
+      for (const node of all) {
+        if (node.localName === 'script') { node.textContent = ''; continue; }
+        // What a password or hidden field holds stays on the page.
+        if (node.localName === 'input' && ['password', 'hidden'].includes((node.getAttribute('type') || '').toLowerCase())) {
+          node.removeAttribute('value');
+        }
+      }
+      return copy.outerHTML.slice(0, 12000);
+    };
+
+    const stylesOf = (element) => {
+      const computed = getComputedStyle(element);
+      const idle = ['', 'none', 'normal', 'auto', '0px', 'visible', 'static', 'rgba(0, 0, 0, 0)'];
+      return ['display', 'position', 'width', 'height', 'margin', 'padding', 'border', 'border-radius', 'color',
+        'background-color', 'background-image', 'font-family', 'font-size', 'font-weight', 'line-height',
+        'text-align', 'flex-direction', 'justify-content', 'align-items', 'gap', 'grid-template-columns',
+        'box-shadow', 'opacity', 'z-index', 'overflow']
+        .map(name => [name, computed.getPropertyValue(name)])
+        .filter(([, value]) => !idle.includes(value) && !value.startsWith('0px none'))
+        .map(([name, value]) => `${name}: ${value.slice(0, 200)};`)
+        .join('\n');
+    };
+
+    const outline = (event) => {
+      const rect = event.target.getBoundingClientRect();
+      box.style.top = `${rect.top}px`;
+      box.style.left = `${rect.left}px`;
+      box.style.width = `${rect.width}px`;
+      box.style.height = `${rect.height}px`;
+    };
+    const swallow = (event) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    const done = (result) => {
+      window.removeEventListener('mousemove', outline, true);
+      window.removeEventListener('click', choose, true);
+      window.removeEventListener('keydown', cancel, true);
+      for (const type of blocked) window.removeEventListener(type, swallow, true);
+      box.remove();
+      // Two frames, so the outline is not in the screenshot.
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve(result)));
+    };
+    const choose = (event) => {
+      swallow(event);
+      const element = event.target;
+      const rect = element.getBoundingClientRect();
+      done({
+        url: location.href,
+        title: document.title,
+        selector: selectorOf(element),
+        html: htmlOf(element),
+        styles: stylesOf(element),
+        rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+        scale: window.devicePixelRatio || 1,
+      });
+    };
+    const cancel = (event) => {
+      if (event.key !== 'Escape') return;
+      swallow(event);
+      done(null);
+    };
+    const blocked = ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'dblclick', 'auxclick', 'contextmenu'];
+    window.addEventListener('mousemove', outline, true);
+    window.addEventListener('click', choose, true);
+    window.addEventListener('keydown', cancel, true);
+    for (const type of blocked) window.addEventListener(type, swallow, true);
+  });
 }

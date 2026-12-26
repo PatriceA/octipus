@@ -128,6 +128,6 @@ export function validateScopedExtraArgs(adapter: string, args: readonly string[]
 /** Provider-reported plan usage, distinct from locally recorded quota refusals. */
 export type CliPlanUsage = {
   checkedAt: string;
-  windows: Array<{ label: string; usedPercent: number; resetsAt?: string }>;
+  windows: Array<{ label: string; usedPercent: number; resetsAt?: string; at?: string }>;
   error?: string;
 };
