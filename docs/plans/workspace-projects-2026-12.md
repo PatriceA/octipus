@@ -266,6 +266,34 @@ another workspace does not, and one repository works in two projects.
 - `projectPath` of the first message is honoured. An existing conversation
   refuses another folder.
 
+## Phase 3d: keep workspaces apart
+
+Comes right after 3a, before the model settings. Two pull requests.
+
+**Reading.** An agent's note tools, the search page, the `/sessions` command, the
+pipeline list, the note graph and the agent's hook list show what belongs to the
+current workspace and what applies to everything. Places that are meant to cover
+all workspaces ("My work", the memory page, the switcher counts) stay and name the
+workspace of each entry.
+
+**Deleting.** Deleting a workspace deletes everything that belongs only to it,
+instead of turning it into entries of every workspace.
+
+- Before it, a page shows what will be deleted, with counts by kind (chats,
+  notes, documents, tasks, memory facts, files, secrets and so on), what stays
+  (entries that apply to everything, repositories outside the workspace folder)
+  and what is still running. The owner agrees by typing the workspace's name.
+- The server requires that agreement too, and asks again when the content has
+  changed since it was shown. Agents cannot delete a workspace.
+- Running work is stopped first. Rows, search index entries and files go
+  together; a delete that was interrupted is finished later, never left half done.
+- The default workspace cannot be deleted. Archiving stays the way to hide one
+  and keep its content.
+
+**Done when** an agent in workspace B cannot list or read a note of A, a deleted
+workspace leaves no row, file or index entry of its own, everything of other
+workspaces is still there, and a delete without the current agreement is refused.
+
 ## Phase 3c: skills for one workspace
 
 Today a skill belongs to a user and is offered in every workspace. A team's merge
@@ -458,6 +486,8 @@ stored per server and account so both can exist together.
 | 2 Light threads | 1 | M |
 | M2 Mobile home and threads | M1, 2 | M |
 | 3a Instructions and repositories (built) | 0 | M |
+| 3d Keep workspaces apart: reading | 3a | S |
+| 3d Keep workspaces apart: deleting | 3a | M |
 | 3b Model settings | 3a | S |
 | 3c Skills for one workspace | 3a | M |
 | 4 Worktree per thread | 0, 2, 3a | L |
