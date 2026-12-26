@@ -796,10 +796,7 @@ impl Dispatcher {
         sessions.extend(ctx.session.map(str::to_owned));
         sessions.sort_unstable();
         sessions.dedup();
-        let dropped: usize = sessions
-            .iter()
-            .map(|s| self.turns.cancel_queued(s, Some(ctx.user), None))
-            .sum();
+        let dropped: usize = sessions.iter().map(|s| self.drop_queued(s, ctx.user)).sum();
         let stopped = if running.is_empty() {
             0
         } else {

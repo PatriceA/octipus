@@ -1541,6 +1541,13 @@
       "when": 1797034600000,
       "tag": "0219_session_lifecycle",
       "breakpoints": true
+    },
+    {
+      "idx": 220,
+      "version": "7",
+      "when": 1797121000000,
+      "tag": "0220_session_followups",
+      "breakpoints": true
     }
   ]
 }

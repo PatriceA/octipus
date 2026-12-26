@@ -24,6 +24,7 @@
 mod branch;
 pub mod commands;
 pub mod compose;
+pub mod followups;
 mod replace;
 mod store;
 mod turns;
@@ -42,6 +43,7 @@ pub use compose::{
     ComposeInput, ComposedRoot, ComposingFactory, EMAIL_TOOLS, RootModel, ToolExecutor, TurnSetup,
     compose_root, default_persona_block, default_persona_fields, executed_tools,
 };
+pub use followups::{FollowupStore, MemFollowups, PgFollowups};
 pub use replace::Replaced;
 pub use store::{
     ChatStore, MessageCursor, NewMessage, PgChatStore, SessionRow, SessionStats, StoreError,
@@ -630,6 +632,22 @@ pub struct AgentService<F> {
     traces: Option<TraceHost>,
     /// Told each finished turn's session and result (`closeContextTurn`).
     finished: Option<TurnFinished>,
+    /// Where queued messages are kept (S5); `None`: in memory only.
+    followups: Option<Arc<dyn FollowupStore>>,
+    /// Woken when a queued message's edit ends, so a held queue moves on.
+    queue_changed: Arc<tokio::sync::Notify>,
+    /// Per (session, owner): the last kept position and the `/stop` fence.
+    queue_marks: Arc<Mutex<HashMap<(String, String), QueueMarks>>>,
+}
+
+/// Where an owner's kept messages of a session stand in this process.
+#[derive(Debug, Default, Clone, Copy)]
+struct QueueMarks {
+    /// The highest position kept so far.
+    added: i64,
+    /// Rows up to here were dropped by `/stop` and are being cancelled:
+    /// no turn claims them.
+    fence: i64,
 }
 
 /// What [`AgentService::with_finished`] is told: the session and the result.
@@ -688,7 +706,18 @@ impl<F: RootAgentFactory> AgentService<F> {
             trajectories: None,
             traces: None,
             finished: None,
+            followups: None,
+            queue_changed: Arc::new(tokio::sync::Notify::new()),
+            queue_marks: Arc::default(),
         }
+    }
+
+    /// Keep queued messages in `store`, so a restart neither loses nor
+    /// repeats them, and they can be edited, cancelled, moved or promoted.
+    #[must_use]
+    pub fn with_followups(mut self, store: Arc<dyn FollowupStore>) -> Self {
+        self.followups = Some(store);
+        self
     }
 
     /// Tell `finished` every turn's result once it is known, however the
@@ -1908,6 +1937,31 @@ impl<F: RootAgentFactory> AgentService<F> {
             }
             interrupted = Some(outcome);
         }
+        // Kept before it waits (S5): not a command, not a restart.
+        let durable = match &self.followups {
+            Some(store) if reservation.is_none() && !is_session_control_message(&send.content) => {
+                let new = followups::NewFollowup {
+                    session_id: sid.to_owned(),
+                    owner_id: conn.user_id.clone(),
+                    content: send.content.clone(),
+                    has_files: send.has_files,
+                    file_refs: send.file_refs.clone(),
+                    mode: mode.clone(),
+                    turn_id: send.turn_id.clone(),
+                    spoken: send.spoken,
+                    output_mode: send.output_mode.clone(),
+                    source: conn.client_type.clone(),
+                };
+                match store.add(&new).await {
+                    Ok(row) => Some((Arc::clone(store), row)),
+                    Err(err) => {
+                        tracing::warn!(%err, session_id = sid, "Queued message not kept; it waits in memory only");
+                        None
+                    }
+                }
+            }
+            _ => None,
+        };
         if interrupted == Some("stopped") {
             deliver("restarted", None, None);
         } else {
@@ -1935,7 +1989,39 @@ impl<F: RootAgentFactory> AgentService<F> {
             } else {
                 queued_because.as_deref()
             };
-            deliver("queued", Some(ahead), reason);
+            if let Some((_, row)) = &durable {
+                let mut f = json!({"type": "chat.delivery", "sessionId": sid, "mode": mode,
+                    "outcome": "queued", "ahead": ahead, "followupId": row.id});
+                if let Some(r) = reason {
+                    f["reason"] = json!(r);
+                }
+                reply(with_turn(f));
+            } else {
+                deliver("queued", Some(ahead), reason);
+            }
+        }
+        if let Some((store, row)) = durable {
+            // Noted and reserved with no await between, so a `/stop` sees both
+            // or neither (see `stop_queued`).
+            self.note_kept(sid, &conn.user_id, row.position);
+            let place = self.turns.reserve(
+                sid,
+                TurnOptions {
+                    owner: Some(conn.user_id.clone()),
+                    ..TurnOptions::default()
+                },
+            );
+            self.publish_queue(sid, &conn.user_id).await;
+            // Dropped by `/stop`: the stop answers for the kept rows it
+            // cancels (`chat.error` with each row's turn), not this place,
+            // whose message may already have run in another's place.
+            if Box::pin(self.run_followup(&*store, sid, &conn.user_id, place))
+                .await
+                .is_err()
+            {
+                tracing::info!(connection_id = %conn.connection_id, session_id = sid, "Queued chat message dropped by stop");
+            }
+            return;
         }
 
         let forced = match send.output_mode.as_deref() {
@@ -1968,6 +2054,281 @@ impl<F: RootAgentFactory> AgentService<F> {
                 let payload = with_turn(json!({"error": cancelled.reason, "cancelled": true}));
                 self.publish("chat.error", "rootAgent", &conn.user_id, sid, payload);
             }
+        }
+    }
+
+    /// The owner's turn came up: run their first kept message, which is not
+    /// always the one that took this place (a move changes the order, an
+    /// edit holds it). Nothing runs when nothing is pending any more.
+    ///
+    /// # Errors
+    /// The place was dropped by `/stop` before it ran.
+    async fn run_followup(
+        &self,
+        store: &dyn FollowupStore,
+        sid: &str,
+        owner: &str,
+        mut place: TurnReservation,
+    ) -> Result<(), TurnCancelled> {
+        place.ready().await?;
+        let row = loop {
+            let changed = self.queue_changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            match store
+                .claim_next(sid, owner, self.queue_fence(sid, owner))
+                .await
+            {
+                Ok(followups::Claim::Row(row)) => break row,
+                Ok(followups::Claim::Held(wait)) => {
+                    tokio::select! {
+                        () = &mut changed => {}
+                        () = tokio::time::sleep(wait) => {}
+                    }
+                }
+                Ok(followups::Claim::Empty) => return Ok(()),
+                Err(err) => {
+                    tracing::error!(%err, session_id = sid, "Could not read the queued messages; the turn is skipped");
+                    return Ok(());
+                }
+            }
+        };
+        self.publish_queue(sid, owner).await;
+        let opts = MessageOptions {
+            channel: Some(row.source.clone()),
+            forced_output_mode: match row.output_mode.as_deref() {
+                Some("inline") => Some("inline"),
+                Some("file") => Some("file"),
+                _ => None,
+            },
+            spoken: row.spoken,
+            reservation: Some(place),
+            attached_files: row.file_refs.clone(),
+            turn_id: row.turn_id.clone(),
+            ..MessageOptions::default()
+        };
+        let ran = Box::pin(self.handle_message(sid, owner, &row.content, opts)).await;
+        if let Err(err) = store.dispatched(&row.id).await {
+            tracing::warn!(%err, session_id = sid, followup_id = %row.id, "Queued message not marked as sent");
+        }
+        self.publish_queue(sid, owner).await;
+        let result = ran?;
+        let mut payload = json!({"response": result.to_json()});
+        if let Some(t) = &row.turn_id {
+            payload["turnId"] = json!(t);
+        }
+        self.publish("chat.response", "rootAgent", owner, sid, payload);
+        self.publish_session_stats(owner, sid).await;
+        Ok(())
+    }
+
+    /// `chat.queue.updated`: the owner's kept messages of the session, in
+    /// order. Best effort.
+    async fn publish_queue(&self, sid: &str, owner: &str) {
+        let Some(store) = &self.followups else {
+            return;
+        };
+        match store.list(sid, owner).await {
+            Ok(rows) => {
+                let items: Vec<Value> = rows.iter().map(followups::Followup::to_json).collect();
+                self.publish(
+                    "chat.queue.updated",
+                    "rootAgent",
+                    owner,
+                    sid,
+                    json!({"sessionId": sid, "items": items}),
+                );
+            }
+            Err(err) => tracing::warn!(%err, session_id = sid, "Queued messages not listed"),
+        }
+    }
+
+    fn marks(&self) -> std::sync::MutexGuard<'_, HashMap<(String, String), QueueMarks>> {
+        self.queue_marks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A kept row's position, noted before its place is reserved.
+    fn note_kept(&self, sid: &str, owner: &str, position: i64) {
+        let mut marks = self.marks();
+        let m = marks.entry((sid.to_owned(), owner.to_owned())).or_default();
+        m.added = m.added.max(position);
+    }
+
+    /// Rows up to this position are being cancelled by a `/stop`.
+    fn queue_fence(&self, sid: &str, owner: &str) -> i64 {
+        self.marks()
+            .get(&(sid.to_owned(), owner.to_owned()))
+            .map_or(0, |m| m.fence)
+    }
+
+    /// The client waiting for a kept message's turn hears that it ended
+    /// unrun: `chat.error` with `cancelled: true`, its turn and its id.
+    fn answer_cancelled(&self, row: &followups::Followup, why: &str) {
+        let mut payload = json!({"error": why, "cancelled": true, "followupId": row.id});
+        if let Some(t) = &row.turn_id {
+            payload["turnId"] = json!(t);
+        }
+        self.publish(
+            "chat.error",
+            "rootAgent",
+            &row.owner_id,
+            &row.session_id,
+            payload,
+        );
+    }
+
+    /// Steer a claimed queued message into the running root turn now; it
+    /// went out, or it is put back and the reason returned.
+    async fn promote_queued(
+        &self,
+        store: &dyn FollowupStore,
+        conn: &ChatConnection,
+        sid: &str,
+        row: &followups::Followup,
+    ) -> Option<String> {
+        let owner = conn.user_id.as_str();
+        let why = if row.has_files {
+            Some("A message with files is never steered; it runs as its own turn.".to_owned())
+        } else if row.content.trim_start().starts_with('/') {
+            Some("A command is never a steer.".to_owned())
+        } else {
+            let steer = self.steer_running_root(sid, owner, &row.content).await;
+            if steer.steered {
+                if let Err(err) = store.dispatched(&row.id).await {
+                    tracing::warn!(%err, session_id = sid, "Promoted message not marked as sent");
+                }
+                let mut payload = json!({"role": "user", "content": row.content, "injected": true});
+                if row.spoken {
+                    payload["spoken"] = json!(true);
+                }
+                self.publish(
+                    "chat.message",
+                    format!("steer:{}", conn.connection_id),
+                    owner,
+                    sid,
+                    payload,
+                );
+                None
+            } else {
+                Some(
+                    steer
+                        .reason
+                        .unwrap_or_else(|| "No turn is running to steer.".into()),
+                )
+            }
+        };
+        if why.is_some()
+            && let Err(err) = store.unclaim(&row.id).await
+        {
+            tracing::warn!(%err, session_id = sid, "Promoted message not put back");
+        }
+        why
+    }
+
+    /// `chat.queue.list` / `edit` / `cancel` / `reorder` / `promote` (S6):
+    /// the caller's own kept messages of a session they may use. Answers
+    /// `chat.queue.result` with `result` `done | dispatched | missing`, or
+    /// `refused` with a reason for a promotion that did not steer.
+    pub async fn chat_queue(
+        &self,
+        conn: &ChatConnection,
+        frame: &Value,
+        reply: &(dyn Fn(Value) + Sync),
+    ) {
+        let field = |k: &str| frame.get(k).and_then(Value::as_str).unwrap_or_default();
+        let (kind, sid, id) = (field("type"), field("sessionId"), field("id"));
+        let owner = conn.user_id.as_str();
+        let answer = |result: &str, reason: Option<&str>| {
+            let mut f = json!({"type": "chat.queue.result", "op": kind, "sessionId": sid, "result": result});
+            if !id.is_empty() {
+                f["id"] = json!(id);
+            }
+            if let Some(r) = reason {
+                f["reason"] = json!(r);
+            }
+            if let Some(r) = frame.get("requestId") {
+                f["requestId"] = r.clone();
+            }
+            f
+        };
+        if let Some(refused) = self.access_error(sid, owner).await {
+            reply(
+                json!({"type": "error", "code": "SESSION_NOT_FOUND", "message": refused, "sessionId": sid}),
+            );
+            return;
+        }
+        let Some(store) = &self.followups else {
+            reply(answer(
+                "missing",
+                Some("Queued messages are not kept on this server."),
+            ));
+            return;
+        };
+        let failed = |err: StoreError| {
+            tracing::warn!(%err, session_id = sid, op = kind, "Queue operation failed");
+            answer("missing", Some("The queue could not be read."))
+        };
+        let out = match kind {
+            "chat.queue.list" => match store.list(sid, owner).await {
+                Ok(rows) => {
+                    let mut f = answer("done", None);
+                    f["items"] =
+                        Value::Array(rows.iter().map(followups::Followup::to_json).collect());
+                    reply(f);
+                    return;
+                }
+                Err(err) => failed(err),
+            },
+            "chat.queue.edit" => {
+                let done = match field("action") {
+                    "hold" => store.hold(id, owner).await,
+                    "save" => {
+                        store
+                            .release(id, owner, frame.get("content").and_then(Value::as_str))
+                            .await
+                    }
+                    _ => store.release(id, owner, None).await,
+                };
+                self.queue_changed.notify_waiters();
+                match done {
+                    Ok(a) => answer(a.as_str(), None),
+                    Err(err) => failed(err),
+                }
+            }
+            "chat.queue.cancel" => match store.cancel(id, owner).await {
+                Ok((a, row)) => {
+                    if let Some(row) = row {
+                        self.answer_cancelled(&row, "Cancelled before it ran");
+                    }
+                    self.queue_changed.notify_waiters();
+                    answer(a.as_str(), None)
+                }
+                Err(err) => failed(err),
+            },
+            "chat.queue.reorder" => {
+                let ids: Vec<String> =
+                    serde_json::from_value(frame["ids"].clone()).unwrap_or_default();
+                match store.reorder(sid, owner, &ids).await {
+                    Ok(true) => answer("done", None),
+                    Ok(false) => answer("missing", None),
+                    Err(err) => failed(err),
+                }
+            }
+            "chat.queue.promote" => match store.claim(id, owner).await {
+                Ok(Ok(row)) => match self.promote_queued(store.as_ref(), conn, sid, &row).await {
+                    None => answer("done", None),
+                    Some(why) => answer("refused", Some(&why)),
+                },
+                Ok(Err(a)) => answer(a.as_str(), None),
+                Err(err) => failed(err),
+            },
+            _ => answer("missing", Some("Unknown queue operation.")),
+        };
+        reply(out);
+        if kind != "chat.queue.list" {
+            self.publish_queue(sid, owner).await;
         }
     }
 
@@ -2088,6 +2449,92 @@ fn row(
         content: content.to_owned(),
         agent_id: agent_id.map(str::to_owned),
         metadata,
+    }
+}
+
+impl<F: RootAgentFactory + 'static> AgentService<F> {
+    /// `/stop` for the owner's queue, without waiting: their waiting turns
+    /// are dropped now, and the messages kept until now are cancelled in the
+    /// background, each answered with `chat.error` (`cancelled: true`) and
+    /// its turn id. Until then no turn claims them, so a message sent during
+    /// the stop runs and a stopped one does not. Returns the dropped turns.
+    pub fn stop_queued(self: &Arc<Self>, sid: &str, owner: &str) -> usize {
+        let fence = {
+            let mut marks = self.marks();
+            let m = marks.entry((sid.to_owned(), owner.to_owned())).or_default();
+            m.fence = m.added;
+            m.fence
+        };
+        let dropped = self.turns.cancel_queued(sid, Some(owner), None);
+        let Some(store) = self.followups.clone().filter(|_| fence > 0) else {
+            return dropped;
+        };
+        let (this, sid, owner) = (Arc::clone(self), sid.to_owned(), owner.to_owned());
+        tokio::spawn(async move {
+            let rows = match store.cancel_pending(&sid, &owner, fence).await {
+                Ok(rows) => rows,
+                Err(err) => {
+                    tracing::warn!(%err, session_id = %sid, "Kept messages not cancelled by stop");
+                    return;
+                }
+            };
+            for row in &rows {
+                this.answer_cancelled(row, "Dropped by /stop before it ran");
+            }
+            this.queue_changed.notify_waiters();
+            if !rows.is_empty() {
+                this.publish_queue(&sid, &owner).await;
+            }
+        });
+        dropped
+    }
+
+    /// After a restart (one process only: another may still be running
+    /// these): a message that was running is marked `interrupted` and listed,
+    /// never replayed; the waiting ones run again, each session's in order.
+    /// Returns how many were queued again.
+    pub async fn restore_followups(self: &Arc<Self>) -> usize {
+        let Some(store) = self.followups.clone() else {
+            return 0;
+        };
+        let recovered = match store.recover().await {
+            Ok(r) => r,
+            Err(err) => {
+                tracing::error!(%err, "Queued messages not recovered; they stay listed");
+                return 0;
+            }
+        };
+        if recovered.interrupted > 0 {
+            tracing::warn!(
+                interrupted = recovered.interrupted,
+                "Messages that were running at shutdown are marked interrupted; they are not run again"
+            );
+        }
+        let count = recovered.pending.len();
+        for row in recovered.pending {
+            self.note_kept(&row.session_id, &row.owner_id, row.position);
+            // Places taken now, in order; each runs when its turn comes.
+            let place = self.turns.reserve(
+                &row.session_id,
+                TurnOptions {
+                    owner: Some(row.owner_id.clone()),
+                    ..TurnOptions::default()
+                },
+            );
+            let (this, store) = (Arc::clone(self), Arc::clone(&store));
+            tokio::spawn(async move {
+                if let Err(cancelled) =
+                    Box::pin(this.run_followup(&*store, &row.session_id, &row.owner_id, place))
+                        .await
+                {
+                    tracing::info!(session_id = %row.session_id, reason = %cancelled.reason, "Restored message dropped by stop");
+                }
+            });
+        }
+        if count > 0 {
+            tracing::info!(count, "Queued messages restored after restart");
+        }
+        count
     }
 }
 

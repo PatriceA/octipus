@@ -1980,7 +1980,8 @@ impl AgentHost {
                         }),
                         mask: crate::trace_store::mask_host(Arc::downgrade(state)),
                     })
-                    .with_traces(crate::trace_store::host(Arc::downgrade(state), db.clone())),
+                    .with_traces(crate::trace_store::host(Arc::downgrade(state), db.clone()))
+                    .with_followups(Arc::new(octipus_agent::service::PgFollowups(db.clone()))),
             ),
             store,
             state: Arc::downgrade(state),
