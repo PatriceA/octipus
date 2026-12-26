@@ -18,6 +18,7 @@ import { resolve } from 'node:path';
 import { Container, getKeybindings, type TUI, type TuiMouseEvent } from '@/tui-kit';
 import { ChatSessionPresenter } from '@/tui-pi/chat-session-presenter';
 import { StatusBar } from '@/tui-pi/components/status-bar';
+import { ConversationFolder } from '@/tui-pi/conversation-folder';
 import { DecisionQueue } from '@/tui-pi/decision-queue';
 import { type AgentSessionEvent, GatewayAdapter } from '@/tui-pi/gateway-adapter';
 import { loadOctipusKeybindings } from '@/tui-pi/keybindings';
@@ -87,6 +88,8 @@ export class OctipusEditorApp {
   private readonly decisions: DecisionQueue;
   private readonly sessionId = randomUUID();
   private readonly projectPath: string;
+  /** Whether the server is told the folder open here. */
+  private readonly folder: ConversationFolder<string>;
   private readonly ctx: EditorContext;
   private readonly slots: OverlaySlots;
   private readonly files: FileOps;
@@ -119,6 +122,7 @@ export class OctipusEditorApp {
       getSessionId: () => this.sessionId,
     });
     this.projectPath = options.projectPath ? resolve(options.projectPath) : process.cwd();
+    this.folder = new ConversationFolder(this.projectPath, 'open the editor in another folder. Without one, the agent does not see the files open here');
     this.onShutdown = options.onShutdown;
     const controller = createOverlayController(tui);
     this.slots = new OverlaySlots(controller, tui, () => this.refocus());
@@ -320,7 +324,11 @@ export class OctipusEditorApp {
       shutdownAndExit: () => this.requestQuit(),
       sendCommand: (name, value) => this.adapter.sendCommand(name, value ? { value } : undefined),
       sendChat: (text) => {
-        if (this.adapter.sendChat(this.sessionId, text, this.projectPath)) return;
+        const turnId = randomUUID();
+        if (this.adapter.sendChat(this.sessionId, text, this.folder.forMessage(this.sessionId), undefined, undefined, turnId)) {
+          this.folder.track(this.sessionId, turnId, text);
+          return;
+        }
         const shown = text.length > 60 ? `${text.slice(0, 57)}…` : text;
         this.pushMessage('system', `Not connected: "${shown}" was not sent. Send it again once the status row says connected.`);
       },
@@ -427,6 +435,14 @@ export class OctipusEditorApp {
   }
 
   private handleEvent(event: AgentSessionEvent): void {
+    const refusal = this.folder.handleEvent(event);
+    if (refusal) {
+      const { composer } = this.chat;
+      const draft = composer.getText();
+      composer.setText(draft ? `${refusal.message}\n${draft}` : refusal.message);
+      this.pushMessage('system', `Error: ${refusal.text}`);
+      return;
+    }
     if (this.session.handleEvent(event)) return;
     switch (event.kind) {
       case 'permission.resolved': this.decisions.resolve(event.requestId, event.status); return;

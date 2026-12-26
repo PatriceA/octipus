@@ -50,6 +50,7 @@ import { Composer } from './components/composer';
 import { SubagentPanel } from './components/subagent-panel';
 import { MessagesPane } from './components/messages-pane';
 import { StatusBar } from './components/status-bar';
+import { ConversationFolder, type Refusal } from './conversation-folder';
 import { GatewayAdapter, type AgentSessionEvent } from './gateway-adapter';
 import { createOverlayController, type OverlayController } from './overlays/registry';
 import { OCTIPUS_APP_KEYBINDINGS } from './keybindings';
@@ -163,7 +164,10 @@ export class OctipusTuiApp {
   private readonly exit: (code: number) => void;
   /** Gateway WS URL — also used to derive the HTTP base for status lookups. */
   private readonly gatewayUrl?: string;
+  /** The folder this terminal works in: paths, links and the title. */
   private projectPath?: string;
+  /** Which folder the server is told, and when. */
+  private readonly folder: ConversationFolder<{ text: string; images: PendingImage[] }>;
   private readonly decisions: DecisionQueue;
   private paletteHandle: OverlayHandle | null = null;
   private loginHandle: OverlayHandle | null = null;
@@ -232,6 +236,8 @@ export class OctipusTuiApp {
     });
     this.gatewayUrl = options.gatewayUrl;
     this.projectPath = options.projectPath;
+    this.folder = new ConversationFolder(options.projectPath, 'choose another one first with /project <path>');
+    if (options.sessionId) this.folder.resume(options.sessionId);
     this.onShutdown = options.onShutdown;
     this.copy = options.copy;
     this.dumpToScrollback = options.dumpToScrollback;
@@ -432,14 +438,18 @@ export class OctipusTuiApp {
     }
     turn.stopping = true;
     this.pushMessage('system', 'Stopping the turn (Esc)…');
-    const queued = this.queue.drain();
-    if (queued.length) {
-      const draft = this.composer.getText();
-      this.composer.setText([...queued.map(item => item.text), ...(draft ? [draft] : [])].join('\n'));
-      for (const item of queued) this.pendingImages.push(...item.extra);
-      this.queue.setHint(`${queued.length} queued message${queued.length === 1 ? ' is' : 's are'} back in the composer`, 3000);
-    }
+    this.queueToComposer();
     this.tui.requestRender();
+  }
+
+  /** Nothing queued goes out by itself any more: it is the user's to send again. */
+  private queueToComposer(): void {
+    const queued = this.queue.drain();
+    if (!queued.length) return;
+    const draft = this.composer.getText();
+    this.composer.setText([...queued.map(item => item.text), ...(draft ? [draft] : [])].join('\n'));
+    for (const item of queued) this.pendingImages.push(...item.extra);
+    this.queue.setHint(`${queued.length} queued message${queued.length === 1 ? ' is' : 's are'} back in the composer`, 3000);
   }
 
   /** Take a queued message (the newest by default) back into the composer, ahead of what is typed there. */
@@ -752,11 +762,24 @@ export class OctipusTuiApp {
       this.speakNextReply = false;
       void this.voice?.say(event.content).catch(() => {});
     }
+    const refusal = this.folder.handleEvent(event);
     const turn = this.trackTurn(event);
-    this.present(event, turn);
+    this.present(refusal && event.kind === 'error' ? { ...event, message: refusal.text } : event, turn);
+    if (refusal) this.folderRefused(refusal);
     // After the event is shown: the next queued message goes below the reply.
     if (turn.end) this.endTurn(turn.end);
   }
+
+  /** The message comes back, with those queued behind it: only the user decides to go on without the folder. */
+  private folderRefused({ sessionId, message }: Refusal<{ text: string; images: PendingImage[] }>): void {
+    this.speakNextReply = false;
+    this.queueToComposer();
+    this.backToComposer(message.text, message.images);
+    if (sessionId === this.sessionId) this.sessionUsed = this.folder.hasStarted(sessionId);
+    this.showFolder();
+  }
+
+  private showFolder(): void { this.status.setProject(this.folder.current?.split(/[/\\]/).pop()); }
 
   private present(event: AgentSessionEvent, turn: TurnContext): void {
     if (this.session.handleEvent(event, turn)) return;
@@ -800,7 +823,9 @@ export class OctipusTuiApp {
           const fallback = this.sessionBeforeResume ?? newSessionId();
           this.sessionBeforeResume = null;
           this.pushMessage('system', `Could not open session ${this.sessionId.slice(0, 8)}: ${event.error ?? String(event.result)} — continuing in ${fallback.slice(0, 8)}.`);
+          if (fallback !== this.sessionId) this.folder.forget(this.sessionId);
           this.sessionId = fallback;
+          this.sessionUsed = this.folder.hasStarted(fallback);
           return;
         }
         const cancelled = this.cancelledLists.indexOf(event.name as 'sessions' | 'skills' | 'model');
@@ -942,7 +967,8 @@ export class OctipusTuiApp {
       void this.sendWithImages(text, images, turnId, mode);
       return;
     }
-    if (!this.adapter.sendChat(this.sessionId, text, this.projectPath, undefined, mode, turnId)) { this.notSent(text, images); return; }
+    if (!this.adapter.sendChat(this.sessionId, text, this.folder.forMessage(this.sessionId), undefined, mode, turnId)) { this.notSent(text, images); return; }
+    this.folder.track(this.sessionId, turnId, { text, images });
     this.startTurn(text, turnId);
   }
 
@@ -1029,7 +1055,11 @@ export class OctipusTuiApp {
     this.sessionId = prepared.sessionId;
     const level = images[0]?.level;
     const refs = prepared.uploaded.map(file => ({ path: file.path, ...(level && { protectionLevel: level }) }));
-    if (this.adapter.sendChat(prepared.sessionId, text, this.projectPath, refs, mode, turnId)) return;
+    // The upload may have made the session; it takes its folder from the first message all the same.
+    if (this.adapter.sendChat(prepared.sessionId, text, this.folder.forMessage(prepared.sessionId), refs, mode, turnId)) {
+      this.folder.track(prepared.sessionId, turnId, { text, images });
+      return;
+    }
     // The connection went while uploading: the turn never started here.
     if (this.turn?.turnId === turnId) { this.turn = null; this.showState(); }
     this.pushMessage('system', 'Not sent yet: the connection went while the image uploaded.');
@@ -1114,7 +1144,7 @@ export class OctipusTuiApp {
   /** Send `text`, with the files of `question`, in its place. */
   private sendInPlaceOf(question: StoredMessage, text: string, retry: boolean): void {
     const turnId = randomUUID();
-    if (!this.mayReplace() || !this.adapter.sendChat(this.sessionId, text, this.projectPath, question.files.map(path => ({ path })), undefined, turnId, question.id)) {
+    if (!this.mayReplace() || !this.adapter.sendChat(this.sessionId, text, undefined, question.files.map(path => ({ path })), undefined, turnId, question.id)) {
       if (!retry) this.backToComposer(text, []);
       return;
     }
@@ -1359,6 +1389,7 @@ export class OctipusTuiApp {
     this.forgetTurn();
     if (this.queue.size) this.pushMessage('system', `${this.queue.drain().length} queued message(s) dropped: they were for the previous session.`);
     this.sessionId = id;
+    this.folder.resume(id);
     this.sessionUsed = true;
     this.older.reset();
     this.session.reset();
@@ -1533,10 +1564,13 @@ export class OctipusTuiApp {
       }
       case 'project': {
         if (!value) {
-          this.pushMessage('system', `Current project: ${this.projectPath ?? '(none)'}`);
+          this.pushMessage('system', `Current project: ${this.folder.current ?? '(none)'}`);
+        } else if (this.sessionUsed) {
+          this.pushMessage('system', `Error: This conversation has started and keeps its project folder. To work in ${value}, start a new one: octi tui --project ${value}`);
         } else {
           this.projectPath = value;
-          this.status.setProject(value.split(/[/\\]/).pop());
+          this.folder.choose(value);
+          this.showFolder();
           configureLinks({ enabled: hyperlinksEnabled(), cwd: value });
           this.pushMessage('system', `Project set to: ${value}`);
         }
