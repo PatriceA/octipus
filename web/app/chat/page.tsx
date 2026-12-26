@@ -2642,6 +2642,7 @@ export default function ChatPage() {
             /* A running turn can still receive guidance through the composer. */
             disabled={showNewSessionDialog}
             sendBlocked={!paneVisible || !destinationReady}
+            keepPastesInline={isLoading}
             placeholder={showNewSessionDialog ? 'Choose a session type first...' : isCompanionChat ? 'Plan work, check progress, or park an idea...' : !activeSessionId ? 'Open a session from the launcher' : !destinationReady ? 'Type while the session loads…' : 'Send a message or change direction...'}
             voiceError={voiceStartError}
             voiceAvailable={voiceAvailable}

@@ -81,6 +81,8 @@ interface PromptInputProps {
   disabled?: boolean;
   /** Keep editing while the selected destination is being opened. */
   sendBlocked?: boolean;
+  /** A running turn is steered by text only, so large pastes stay text then. */
+  keepPastesInline?: boolean;
   /** The conversation dictated into: its protection level decides which engines may hear it. */
   sessionId?: string | null;
   placeholder?: string;
@@ -136,6 +138,8 @@ const ACCEPTED_TYPES =
 /** What the server takes per message (`POST /sessions/:id/attachments`). */
 const MAX_FILES = 10;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
+/** From this size on, pasted text is attached as a file instead of typed in. */
+const LARGE_PASTE_BYTES = 32 * 1024;
 
 /** The files the server would take of `files`, with room for `room` more, and why the others were left out. */
 function admitFiles(files: File[], room: number): { admitted: File[]; refused: string | null } {
@@ -168,6 +172,7 @@ export default function PromptInput({
   hasAttachedFiles = false,
   disabled = false,
   sendBlocked = false,
+  keepPastesInline = false,
   placeholder = 'Type a message...',
   realtimeMode = false,
   realtimeState = 'idle',
@@ -422,7 +427,7 @@ export default function PromptInput({
     [handleSend, history, historyIndex, text, browsingHistory, showCommands, matchingCommands, selectedCommand, selectCommand, setText]
   );
 
-  // Paste handler for images
+  // Pasted files are attached, and so is a large piece of text.
   const handlePaste = useCallback(
     (e: React.ClipboardEvent) => {
       const items = e.clipboardData?.items;
@@ -437,9 +442,21 @@ export default function PromptInput({
       if (files.length > 0) {
         e.preventDefault();
         addFiles(files);
+        return;
       }
+
+      // With no room for another file the text is pasted as usual.
+      if (keepPastesInline || attachments.length >= MAX_FILES) return;
+      const text = e.clipboardData.getData('text/plain');
+      // A character is at most 3 bytes of UTF-8 per unit of `length`.
+      if (text.length * 3 < LARGE_PASTE_BYTES) return;
+      const earlier = attachments.filter((a) => a.file.name.startsWith('pasted-text')).length;
+      const file = new File([text], `pasted-text${earlier ? `-${earlier + 1}` : ''}.txt`, { type: 'text/plain' });
+      if (file.size < LARGE_PASTE_BYTES) return;
+      e.preventDefault();
+      addFiles([file]);
     },
-    [addFiles]
+    [addFiles, attachments, keepPastesInline]
   );
 
   // Drag and drop handlers
