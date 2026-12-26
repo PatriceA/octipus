@@ -18,7 +18,7 @@ import { resolve } from 'node:path';
 import { Container, getKeybindings, type TUI, type TuiMouseEvent } from '@/tui-kit';
 import { ChatSessionPresenter } from '@/tui-pi/chat-session-presenter';
 import { StatusBar } from '@/tui-pi/components/status-bar';
-import { ConversationFolder } from '@/tui-pi/conversation-folder';
+import { ConversationFolder, type Refusal } from '@/tui-pi/conversation-folder';
 import { DecisionQueue } from '@/tui-pi/decision-queue';
 import { type AgentSessionEvent, GatewayAdapter } from '@/tui-pi/gateway-adapter';
 import { loadOctipusKeybindings } from '@/tui-pi/keybindings';
@@ -90,6 +90,8 @@ export class OctipusEditorApp {
   private readonly projectPath: string;
   /** Whether the server is told the folder open here. */
   private readonly folder: ConversationFolder<string>;
+  /** Messages the server did not take, at the top of the composer. */
+  private returned: Array<Refusal<string>> = [];
   private readonly ctx: EditorContext;
   private readonly slots: OverlaySlots;
   private readonly files: FileOps;
@@ -434,15 +436,22 @@ export class OctipusEditorApp {
     this.tui.requestRender();
   }
 
+  /** The server did not take a message: back into the composer, in the order they were sent, ahead of what is typed there. */
+  private notTaken(refusal: Refusal<string>): void {
+    const { composer } = this.chat;
+    const text = composer.getText();
+    const block = this.returned.map(item => item.message).join('\n');
+    // Sent or changed since: what is there now is the user's own text.
+    const untouched = block !== '' && (text === block || text.startsWith(`${block}\n`));
+    const draft = untouched ? text.slice(block.length + 1) : text;
+    this.returned = [...(untouched ? this.returned : []), refusal].sort((a, b) => a.order - b.order);
+    composer.setText([...this.returned.map(item => item.message), ...(draft ? [draft] : [])].join('\n'));
+    this.pushMessage('system', `Error: ${refusal.reason} The message was not sent; it is back in the composer. ${refusal.next}`);
+  }
+
   private handleEvent(event: AgentSessionEvent): void {
-    const refusal = this.folder.handleEvent(event);
-    if (refusal) {
-      const { composer } = this.chat;
-      const draft = composer.getText();
-      composer.setText(draft ? `${refusal.message}\n${draft}` : refusal.message);
-      this.pushMessage('system', `Error: ${refusal.text}`);
-      return;
-    }
+    const refusal = this.folder.handleEvent(event, this.sessionId);
+    if (refusal) { this.notTaken(refusal); return; }
     if (this.session.handleEvent(event)) return;
     switch (event.kind) {
       case 'permission.resolved': this.decisions.resolve(event.requestId, event.status); return;

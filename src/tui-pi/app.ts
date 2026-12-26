@@ -108,6 +108,7 @@ const CHAT_HOTKEYS = ['app.palette.open', 'app.help.open', 'app.subagents.toggle
 
 /** `level`: its sensitivity; null when protection levels were off, absent while nobody was asked. */
 type PendingImage = { marker: string; attachment: ChatAttachment; level?: ProtectionLevel | null };
+interface SentMessage { text: string; images: PendingImage[] }
 /** How long after the root agent finished the turn waits for its answer before it ends anyway. */
 const ANSWER_GRACE_MS = 5000;
 
@@ -167,7 +168,7 @@ export class OctipusTuiApp {
   /** The folder this terminal works in: paths, links and the title. */
   private projectPath?: string;
   /** Which folder the server is told, and when. */
-  private readonly folder: ConversationFolder<{ text: string; images: PendingImage[] }>;
+  private readonly folder: ConversationFolder<SentMessage>;
   private readonly decisions: DecisionQueue;
   private paletteHandle: OverlayHandle | null = null;
   private loginHandle: OverlayHandle | null = null;
@@ -261,7 +262,7 @@ export class OctipusTuiApp {
     this.older = new OlderTurns(this.messages, path => this.adapter.getJson(path), () => this.sessionId, () => tui.requestRender());
     this.session = new ChatSessionPresenter(tui, this.adapter, this.messages, this.status, this.activity, this.subagents, (role, text) => this.pushMessage(role, text));
 
-    this.status.setProject(this.projectPath?.split(/[/\\]/).pop());
+    this.showFolder();
     configureLinks({ enabled: hyperlinksEnabled(), cwd: this.projectPath ?? process.cwd() });
 
     // Layout: transcript, then activity, subagents, composer, status bar LAST.
@@ -476,7 +477,7 @@ export class OctipusTuiApp {
 
   /** The window title (and OSC 7501 status) says whether the chat waits for the user, works, or is idle. */
   private showState(): void {
-    this.attention?.setState(this.decisions.size ? 'waiting' : this.turn ? 'working' : 'idle', this.projectPath?.split(/[/\\]/).pop());
+    this.attention?.setState(this.decisions.size ? 'waiting' : this.turn ? 'working' : 'idle', this.folderName());
   }
 
   /** Drop the running turn, remembering its id so a late answer to it is recognised as stale. */
@@ -734,7 +735,7 @@ export class OctipusTuiApp {
   // ── UI plumbing ────────────────────────────────────────────────
 
   private welcome(): void {
-    const projectName = this.projectPath?.split(/[/\\]/).pop();
+    const projectName = this.folderName();
     const greeting = projectName
       ? `Welcome to Octipus. Project: ${projectName}`
       : 'Welcome to Octipus.';
@@ -762,24 +763,59 @@ export class OctipusTuiApp {
       this.speakNextReply = false;
       void this.voice?.say(event.content).catch(() => {});
     }
-    const refusal = this.folder.handleEvent(event);
+    const refusal = this.folder.handleEvent(event, this.sessionId);
     const turn = this.trackTurn(event);
-    this.present(refusal && event.kind === 'error' ? { ...event, message: refusal.text } : event, turn);
-    if (refusal) this.folderRefused(refusal);
+    this.present(refusal && event.kind === 'error' ? { ...event, message: this.refusalText(refusal) } : event, turn);
+    if (refusal) this.notTaken(refusal);
     // After the event is shown: the next queued message goes below the reply.
     if (turn.end) this.endTurn(turn.end);
   }
 
-  /** The message comes back, with those queued behind it: only the user decides to go on without the folder. */
-  private folderRefused({ sessionId, message }: Refusal<{ text: string; images: PendingImage[] }>): void {
+  private refusalText({ sessionId, reason, next, message }: Refusal<SentMessage>): string {
+    if (sessionId === this.sessionId) return `${reason} The message was not sent; it is back in the composer. ${next}`;
+    const key = getKeybindings().getKeys('app.history.search').map(String).join(' / ');
+    return `In the chat you left (${sessionId.slice(0, 8)}): ${reason} Your message there was not sent; it is in the input history (${key}).${message.images.length ? ' Its images have to be attached again.' : ''}`;
+  }
+
+  /** The server did not take a message: it comes back with those queued behind it, so that none of them overtakes it. */
+  private notTaken({ sessionId, message }: Refusal<SentMessage>): void {
+    // The composer and the queue belong to the chat that is open now.
+    if (sessionId !== this.sessionId) { this.remember(message.text); return; }
     this.speakNextReply = false;
     this.queueToComposer();
     this.backToComposer(message.text, message.images);
-    if (sessionId === this.sessionId) this.sessionUsed = this.folder.hasStarted(sessionId);
+    this.sessionUsed = this.folder.hasStarted(sessionId);
     this.showFolder();
+    if (this.folder.of(sessionId) === undefined) void this.learnFolder();
   }
 
-  private showFolder(): void { this.status.setProject(this.folder.current?.split(/[/\\]/).pop()); }
+  private folderName(): string | undefined { return this.folder.of(this.sessionId)?.split(/[/\\]/).pop(); }
+
+  /** The status row names the folder the chat works in, nothing while that is not known. */
+  private showFolder(): void { this.status.setProject(this.folderName()); }
+
+  /** Ask the server for the folder of the open chat; the reason when it cannot be read. */
+  private async learnFolder(): Promise<string | null> {
+    const id = this.sessionId;
+    try {
+      const { context } = await this.adapter.getJson<{ context?: { projectPath?: string | null } | null }>(`/sessions/${encodeURIComponent(id)}`);
+      this.folder.learn(id, context?.projectPath || null);
+    } catch (error) {
+      // Nothing is shown then; `/project` asks again and says why.
+      return error instanceof Error ? error.message : String(error);
+    }
+    this.showFolder();
+    this.showState();
+    this.tui.requestRender();
+    return null;
+  }
+
+  private async tellFolder(): Promise<void> {
+    const id = this.sessionId;
+    const problem = this.folder.of(id) === undefined ? await this.learnFolder() : null;
+    if (this.sessionId !== id) return;
+    this.pushMessage('system', problem ? `Error: The project folder of this chat could not be read: ${problem}` : `Current project: ${this.folder.of(id) ?? '(none)'}`);
+  }
 
   private present(event: AgentSessionEvent, turn: TurnContext): void {
     if (this.session.handleEvent(event, turn)) return;
@@ -817,6 +853,7 @@ export class OctipusTuiApp {
           if (!event.error && Array.isArray(event.data)) {
             this.sessionBeforeResume = null;
             this.renderHistory(event.data);
+            if (this.folder.of(this.sessionId) === undefined) void this.learnFolder();
             return;
           }
           // Refused or unknown: nothing may be sent under that id.
@@ -826,6 +863,7 @@ export class OctipusTuiApp {
           if (fallback !== this.sessionId) this.folder.forget(this.sessionId);
           this.sessionId = fallback;
           this.sessionUsed = this.folder.hasStarted(fallback);
+          this.showFolder();
           return;
         }
         const cancelled = this.cancelledLists.indexOf(event.name as 'sessions' | 'skills' | 'model');
@@ -1390,6 +1428,7 @@ export class OctipusTuiApp {
     if (this.queue.size) this.pushMessage('system', `${this.queue.drain().length} queued message(s) dropped: they were for the previous session.`);
     this.sessionId = id;
     this.folder.resume(id);
+    this.showFolder();
     this.sessionUsed = true;
     this.older.reset();
     this.session.reset();
@@ -1564,7 +1603,7 @@ export class OctipusTuiApp {
       }
       case 'project': {
         if (!value) {
-          this.pushMessage('system', `Current project: ${this.folder.current ?? '(none)'}`);
+          void this.tellFolder();
         } else if (this.sessionUsed) {
           this.pushMessage('system', `Error: This conversation has started and keeps its project folder. To work in ${value}, start a new one: octi tui --project ${value}`);
         } else {

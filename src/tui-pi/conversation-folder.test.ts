@@ -20,7 +20,7 @@ const FOLDER = '/srv/shop';
 const OLD = '11111111-2222-4333-8444-555555555555';
 const OUTSIDE = 'Project folder /srv/shop is outside this workspace\'s files.';
 
-interface Chat { messages: { entries(): Array<{ content: string }> }; composer: { getText(): string; onSubmit?: (text: string) => void } }
+interface Chat { messages: { entries(): Array<{ content: string }> }; composer: { getText(): string; setText(text: string): void; onSubmit?: (text: string) => void } }
 interface Mounted { stop(): Promise<void>; adapter: { connect(): Promise<void> } }
 let app: Mounted | undefined;
 
@@ -70,12 +70,27 @@ for (const kind of ['chat', 'editor'] as const) {
     expect(t.folders()).toEqual([['one', FOLDER], ['two', undefined]]);
   });
 
-  test(`${kind}: without an answer the folder goes out again, as the conversation may not exist`, async () => {
+  for (const code of ['RATE_LIMITED', 'SESSION_ERROR', 'SESSION_NOT_STARTED', 'SESSION_NOT_FOUND', 'FORBIDDEN', 'INVALID_MESSAGE']) {
+    test(`${kind}: ${code} gives the message back and keeps the folder for the next try`, async () => {
+      const t = await mount(kind);
+      t.submit('one');
+      t.refuse(code, 'Not now');
+      expect(t.log()).toContain('Not now. The message was not sent; it is back in the composer. Send it again to try once more.');
+      expect(t.composer.getText()).toBe('one');
+      t.submit('one');
+      expect(t.folders()).toEqual([['one', FOLDER], ['one', FOLDER]]);
+    });
+  }
+
+  test(`${kind}: a turn that fails after the server took it does not give the message back`, async () => {
     const t = await mount(kind);
     t.submit('one');
-    t.refuse('RATE_LIMITED', 'Too many messages');
+    const { sessionId, turnId } = t.last();
+    t.socket.receive({ type: 'chat.delivery', sessionId, turnId, mode: 'auto', outcome: 'queued', ahead: 0 });
+    t.refuse('CHAT_CANCELLED', 'Stopped');
+    expect(t.composer.getText()).toBe('');
     t.submit('two');
-    expect(t.folders()).toEqual([['one', FOLDER], ['two', FOLDER]]);
+    expect(t.folders()).toEqual([['one', FOLDER], ['two', undefined]]);
   });
 
   test(`${kind}: a refused folder gives the reason and the message back; sent again, it goes without a folder`, async () => {
@@ -121,6 +136,61 @@ test('chat: when the conversation to resume is not there, the new one starts in 
   expect(t.folders()).toEqual([['one', FOLDER]]);
 });
 
+test('editor: refused messages come back in the order they were sent, whatever order the answers have', async () => {
+  const t = await mount('editor');
+  const sent = ['one', 'two', 'three'].map(text => { t.submit(text); return t.last(); });
+  t.composer.setText('a draft');
+  for (const i of [1, 2, 0]) t.socket.receive(errorFrame('RATE_LIMITED', 'Not now', sent[i]));
+  expect(t.composer.getText()).toBe('one\ntwo\nthree\na draft');
+});
+
+test('chat: a refusal for a chat that was left says so and leaves the open one alone', async () => {
+  const t = await mount('chat');
+  t.submit('for the first chat');
+  const left = t.last();
+  t.submit(`/resume ${OLD}`);
+  t.submit('running');
+  t.submit('queued');
+  t.composer.setText('a draft');
+  t.socket.receive(errorFrame('PROJECT_UNAVAILABLE', OUTSIDE, left));
+  expect(t.log()).toContain(`In the chat you left (${left.sessionId.slice(0, 8)}): ${OUTSIDE} Your message there was not sent; it is in the input history`);
+  expect(t.log()).not.toContain('Send it again');
+  expect(t.composer.getText()).toBe('a draft');
+  t.answer();
+  expect(t.folders().map(([content]) => content)).toEqual(['for the first chat', 'running', 'queued']);
+});
+
+test('chat: the status row and /project tell the folder the server has for a resumed chat', async () => {
+  let answer = () => Response.json({ id: OLD, context: { projectPath: '/srv/bakery' } });
+  const asked = vi.fn(async (_url: string) => answer());
+  vi.stubGlobal('fetch', asked);
+  const t = await mount('chat', { sessionId: OLD });
+  expect(t.log()).not.toContain('Project: shop');
+  expect(t.status()).not.toContain('shop');
+  t.socket.receive(commandResult('history', '', []));
+  await vi.waitFor(() => expect(t.status()).toContain('bakery'));
+  expect(asked.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([`/api/sessions/${OLD}`]);
+  t.submit('/project');
+  await vi.waitFor(() => expect(t.log()).toContain('Current project: /srv/bakery'));
+
+  answer = () => Response.json({ error: 'Database is away' }, { status: 500 });
+  t.submit('/resume 22222222-2222-4333-8444-555555555555');
+  t.socket.receive(commandResult('history', '', []));
+  expect(t.status()).not.toMatch(/bakery|shop/);
+  t.submit('/project');
+  await vi.waitFor(() => expect(t.log()).toContain('The project folder of this chat could not be read'));
+});
+
+test('chat: after a conflict the folder of the server is shown', async () => {
+  vi.stubGlobal('fetch', async () => Response.json({ context: { projectPath: '/srv/bakery' } }));
+  const t = await mount('chat');
+  t.submit('one');
+  t.refuse('PROJECT_CONFLICT', 'This conversation works in /srv/bakery.');
+  await vi.waitFor(() => expect(t.status()).toMatch(/bakery/));
+  t.submit('/project');
+  await vi.waitFor(() => expect(t.log()).toContain('Current project: /srv/bakery'));
+});
+
 test('chat: messages queued behind a refused one wait for the user too', async () => {
   const t = await mount('chat');
   t.submit('one');
@@ -141,6 +211,6 @@ test('chat: /project chooses the folder until the conversation starts, then says
   t.submit('/project /srv/third');
   expect(t.log()).toContain('To work in /srv/third, start a new one: octi tui --project /srv/third');
   t.submit('/project');
-  expect(t.log()).toContain('Current project: /srv/allowed');
+  await vi.waitFor(() => expect(t.log()).toContain('Current project: /srv/allowed'));
   expect(t.folders()).toEqual([['one', FOLDER], ['one', '/srv/allowed']]);
 });
