@@ -25,7 +25,7 @@ async function mount() {
     addChild: (child: Container) => { root = child; }, setFocus: vi.fn(), requestRender: vi.fn(), hasOverlay: () => false,
     addInputListener: (fn: (data: string) => unknown) => { input = fn; }, terminal: { rows: 40, columns: 100 },
   } as unknown as TUI;
-  const app = new OctipusTuiApp(tui, { gatewayUrl: 'ws://gateway.test/gateway' });
+  const app = new OctipusTuiApp(tui, { gatewayUrl: 'ws://gateway.test/gateway', followUp: 'queue' });
   await app.adapter.connect();
   const socket = FakeSocket.latest();
   socket.open();
