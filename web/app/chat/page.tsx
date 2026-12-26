@@ -1400,7 +1400,11 @@ export default function ChatPage() {
       case 'chat.sent': {
         if (!sid || typeof payload.messageId !== 'string') break;
         const stored = payload.messageId;
-        if (typeof payload.turnId === 'string') storedTurnsRef.current.set(payload.turnId, sid);
+        if (typeof payload.turnId === 'string') {
+          storedTurnsRef.current.set(payload.turnId, sid);
+          // It waited while earlier messages were edited, and runs only now.
+          replacedTurnsRef.current.delete(payload.turnId);
+        }
         // Its answer carries the turn's id too.
         const sent = (message: ChatMessageData) => message.role === 'user' && message.turnId === payload.turnId;
         const shown = sessionStates.get(sid)?.messages.some(message => message.id === stored || sent(message));

@@ -202,6 +202,63 @@ test('a message that waited while an earlier one was edited comes back when it r
   for (const text of ['Plan the week', 'A week it is.', 'And book a hotel', 'Booked.']) await expect(timeline(page).getByText(text, { exact: true })).toHaveCount(1);
 });
 
+test('a message sent over REST that waits through two edits still gets its answer', async ({ authenticatedPage: page }) => {
+  let full = true;
+  const gateway = await stubGateway(page, { tooManyConnections: () => full });
+  const rows = { current: history() };
+  await page.route('**/api/chat/commands', route => json(route, 200, { commands: [] }));
+  await page.route('**/api/sessions/sess-1/messages**', route => json(route, 200, { messages: rows.current, hasMore: false }));
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let body: Record<string, any> | undefined;
+  await page.route('**/api/chat', async route => {
+    body = route.request().postDataJSON();
+    await gate;
+    return json(route, 200, answered('Booked.', { messageId: 'a5' }));
+  });
+  await page.goto('/chat');
+  await selectChatSession(page, 'sess-1');
+  const banner = page.getByTestId('too-many-tabs');
+  await expect(banner).toBeVisible();
+  const input = page.getByPlaceholder(/send a message/i).first();
+  await input.fill('And book a hotel');
+  await input.press('Enter');
+  await expect.poll(() => body?.turnId).toBeTruthy();
+  full = false;
+  await banner.getByRole('button', { name: /retry/i }).click();
+  await expect.poll(() => gateway.subscribed()).toBe(1);
+
+  let replaced = 'u1';
+  for (const [id, text] of [['u2', 'Plan the week'], ['u3', 'Plan the month']]) {
+    const turnId = await edit(page, gateway, replaced, text);
+    deliver(gateway, turnId, 'restarted', { mode: 'restart' });
+    gateway.event('chat.rewound', { messageId: replaced, turnId }, 'sess-1');
+    await expect(timeline(page).getByText(text, { exact: true })).toHaveCount(1);
+    rows.current = [{ id, role: 'user', content: text, createdAt: new Date().toISOString() }];
+    gateway.event('chat.sent', { messageId: id, turnId }, 'sess-1');
+    await expect(row(page, id)).toHaveCount(1);
+    replaced = id;
+    if (id === 'u3') {
+      end(gateway, turnId, answered('A month it is.', { messageId: 'a3' }));
+      await expect(timeline(page).getByText('A month it is.', { exact: true })).toHaveCount(1);
+    }
+  }
+  // Only now does the one that waited run.
+  rows.current = [...rows.current, { id: 'a3', role: 'assistant', content: 'A month it is.', createdAt: new Date().toISOString() },
+    { id: 'u5', role: 'user', content: 'And book a hotel', createdAt: new Date().toISOString() }];
+  gateway.event('chat.sent', { messageId: 'u5', turnId: body!.turnId }, 'sess-1');
+  await expect(row(page, 'u5')).toHaveCount(1);
+  end(gateway, body!.turnId, answered('Booked.', { messageId: 'a5' }));
+  await expect(timeline(page).getByText('Booked.', { exact: true })).toHaveCount(1);
+  const response = page.waitForResponse('**/api/chat');
+  release();
+  await (await response).finished();
+  gateway.event('chat.response', { response: answered('And a later one.') }, 'sess-1');
+  await expect(timeline(page).getByText('And a later one.', { exact: true })).toHaveCount(1);
+  await expect(timeline(page).getByText('Booked.', { exact: true })).toHaveCount(1);
+  await expect(working(page)).toHaveCount(0);
+});
+
 test('leaving the chat while an edit is on its way does not block the next edit', async ({ authenticatedPage: page }) => {
   const gateway = await stubGateway(page);
   await openChat(page, gateway, { current: history() });
