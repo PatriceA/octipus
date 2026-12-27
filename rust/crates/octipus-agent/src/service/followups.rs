@@ -76,6 +76,8 @@ pub struct NewFollowup {
     pub output_mode: Option<String>,
     /// The client it came from (`webchat`, `tui`, …): the turn's channel.
     pub source: String,
+    /// The connection's workspace: a command in a chat without one works there.
+    pub workspace_id: Option<String>,
 }
 
 /// A kept message.
@@ -93,6 +95,7 @@ pub struct Followup {
     pub spoken: bool,
     pub output_mode: Option<String>,
     pub source: String,
+    pub workspace_id: Option<String>,
     pub position: i64,
     pub status: FollowupStatus,
     pub held_until: Option<DateTime<Utc>>,
@@ -249,7 +252,7 @@ pub struct PgFollowups(pub PgPool);
 const COLUMNS: &str = "id::text, session_id::text, owner_id::text, content, has_files, mode,
     turn_id, spoken, output_mode, source, position, status,
     (extract(epoch FROM held_until) * 1000)::int8, (extract(epoch FROM created_at) * 1000)::int8,
-    file_refs::text";
+    file_refs::text, workspace_id::text";
 
 fn read(r: &sqlx::postgres::PgRow) -> Followup {
     Followup {
@@ -270,6 +273,7 @@ fn read(r: &sqlx::postgres::PgRow) -> Followup {
             .and_then(DateTime::from_timestamp_millis),
         created_at: DateTime::from_timestamp_millis(r.get(13)).unwrap_or_default(),
         file_refs: serde_json::from_str(r.get::<&str, _>(14)).unwrap_or_default(),
+        workspace_id: r.get(15),
     }
 }
 
@@ -307,8 +311,8 @@ impl FollowupStore for PgFollowups {
                 .map_err(|e| err(&e))?;
             let row = sqlx::query(sqlx::AssertSqlSafe(format!(
                 "INSERT INTO session_followups
-                   (session_id, owner_id, content, has_files, mode, turn_id, spoken, output_mode, source, file_refs, position)
-                 VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10::jsonb,
+                   (session_id, owner_id, content, has_files, mode, turn_id, spoken, output_mode, source, file_refs, workspace_id, position)
+                 VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::uuid,
                    (SELECT coalesce(max(position), 0) + 1 FROM session_followups WHERE session_id = $1::uuid))
                  RETURNING {COLUMNS}"
             )))
@@ -322,6 +326,7 @@ impl FollowupStore for PgFollowups {
             .bind(&new.output_mode)
             .bind(&new.source)
             .bind(Value::Array(new.file_refs.clone()).to_string())
+            .bind(&new.workspace_id)
             .fetch_one(&mut *tx)
             .await
             .map_err(|e| err(&e))?;
@@ -748,6 +753,7 @@ impl FollowupStore for MemFollowups {
                 spoken: new.spoken,
                 output_mode: new.output_mode.clone(),
                 source: new.source.clone(),
+                workspace_id: new.workspace_id.clone(),
                 position: *position,
                 status: FollowupStatus::Pending,
                 held_until: None,

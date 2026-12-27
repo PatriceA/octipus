@@ -11,10 +11,12 @@ use futures_util::future::BoxFuture;
 /// Runs a slash command of the chat for `user_id` in `session_id`.
 pub trait CommandPort: Send + Sync {
     /// The reply, or `None` for a command this port does not serve.
+    /// `workspace`: the one the message was sent from, for a chat without one.
     fn run<'a>(
         &'a self,
         session_id: &'a str,
         user_id: &'a str,
+        workspace: Option<&'a str>,
         input: &'a str,
     ) -> BoxFuture<'a, Option<String>>;
 }

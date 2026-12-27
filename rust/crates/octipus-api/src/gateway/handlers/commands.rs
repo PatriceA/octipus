@@ -311,6 +311,7 @@ impl octipus_agent::service::commands::CommandPort for RestCommands {
         &'a self,
         session_id: &'a str,
         user_id: &'a str,
+        workspace: Option<&'a str>,
         input: &'a str,
     ) -> futures_util::future::BoxFuture<'a, Option<String>> {
         Box::pin(async move {
@@ -345,15 +346,15 @@ impl octipus_agent::service::commands::CommandPort for RestCommands {
             let args = js_trim(input.split_once(char::is_whitespace).map_or("", |(_, a)| a));
             match name.as_str() {
                 "capture" | "todo" => {
-                    let saved = match chat_workspace(&db, session_id, user_id).await {
+                    let saved = match place(&db, user_id, Some(session_id), workspace).await {
                         Err(e) => {
                             tracing::error!(err = %e, session_id, "Reading the chat's workspace failed");
                             format!("Error executing /{name}: the chat could not be read")
                         }
-                        Ok(ws) if name == "capture" => {
-                            capture_command(&db, user_id, ws.as_deref(), args).await
+                        Ok(at) if name == "capture" => {
+                            capture_command(&db, user_id, at.personal(), args).await
                         }
-                        Ok(ws) => todo_command(&state, user_id, ws.as_deref(), args).await,
+                        Ok(at) => todo_command(&state, user_id, at.personal(), args).await,
                     };
                     return Some(saved);
                 }
@@ -383,7 +384,7 @@ impl octipus_agent::service::commands::CommandPort for RestCommands {
                 event_subscriptions: Vec::new(),
                 resources: std::collections::HashSet::default(),
                 artifact_id: None,
-                workspace_id: None,
+                workspace_id: workspace.map(str::to_owned),
                 scopes: Vec::new(),
                 voice_session_id: None,
                 hydration_queue: None,
@@ -403,22 +404,45 @@ impl octipus_agent::service::commands::CommandPort for RestCommands {
     }
 }
 
-/// The personal workspace of the user's chat `session`: where its commands
-/// save and look. `None` for a chat without one and for a space's, whose
-/// members do not see what the user keeps for themselves.
-async fn chat_workspace(
+/// Where a chat command works.
+struct Place {
+    workspace: Option<String>,
+    /// The workspace is a space, whose members do not see what the user
+    /// keeps for themselves.
+    space: bool,
+}
+
+impl Place {
+    /// The personal workspace the user's own entries are saved in. None from
+    /// a space: they go to the user's own list, never into the space.
+    fn personal(&self) -> Option<&str> {
+        self.workspace.as_deref().filter(|_| !self.space)
+    }
+}
+
+/// The one rule for every command: the workspace of the chat, else (no chat
+/// yet, or one without a workspace of the user's) that of the `connection`.
+async fn place(
     db: &PgPool,
-    session: &str,
     user: &str,
-) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT w.id::text FROM sessions s JOIN workspaces w ON w.id = s.workspace_id
-          WHERE s.id::text = $1 AND s.user_id::text = $2 AND w.kind = 'personal'",
+    session: Option<&str>,
+    connection: Option<&str>,
+) -> Result<Place, sqlx::Error> {
+    let found: Option<(String, bool)> = sqlx::query_as(
+        "SELECT w.id::text, w.kind = 'shared' FROM workspaces w
+          WHERE w.id::text IN ((SELECT s.workspace_id::text FROM sessions s WHERE s.id::text = $1), $2)
+            AND CASE WHEN w.kind = 'shared'
+                THEN EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = w.id AND m.user_id::text = $3)
+                ELSE w.user_id::text = $3 END
+          ORDER BY w.id::text IS NOT DISTINCT FROM $2 LIMIT 1",
     )
     .bind(session)
+    .bind(connection)
     .bind(user)
     .fetch_optional(db)
-    .await
+    .await?;
+    let (workspace, space) = found.map_or((None, false), |(id, space)| (Some(id), space));
+    Ok(Place { workspace, space })
 }
 
 /// `/capture <text>`: a timestamped line in today's daily note of the chat's
@@ -607,13 +631,16 @@ impl Dispatcher {
             if let Some((pkg, decl)) = crate::plugin_runtime::plugin_command(&name) {
                 let (state, _) = self.db()?;
                 let raw = parts[1..].join(" ");
+                let at = place(db, &conn.user_id, session, conn.workspace_id.as_deref())
+                    .await
+                    .map_err(|e| e.to_string())?;
                 let text = crate::plugin_runtime::run_plugin_command(
                     &state,
                     &pkg,
                     &decl,
                     &conn.user_id,
                     session,
-                    conn.workspace_id.as_deref(),
+                    at.workspace.as_deref(),
                     &raw,
                 )
                 .await;
@@ -1573,24 +1600,19 @@ async fn clear(ctx: &Ctx<'_>) -> Result<Out, String> {
     }
 }
 
-/// `/sessions`: the caller's 15 most recent personal chats of the current
-/// chat's workspace, or of the connection's when the chat has none yet.
+/// `/sessions`: the caller's 15 most recent personal chats of the command's
+/// [`place`]; none of them in a space, where the others would read them.
 async fn sessions(ctx: &Ctx<'_>) -> Result<Out, String> {
     type Row = (String, Option<String>, String, i32, String, Option<String>);
-    let of_chat: Option<Option<String>> = match ctx.session {
-        None => None,
-        Some(session) => sqlx::query_scalar(
-            "SELECT workspace_id::text FROM sessions WHERE id::text = $1 AND user_id = $2::uuid",
-        )
-        .bind(session)
-        .bind(ctx.user)
-        .fetch_optional(ctx.db)
+    let at = place(ctx.db, ctx.user, ctx.session, ctx.workspace)
         .await
-        .map_err(|e| e.to_string())?,
-    };
-    let ws = of_chat
-        .flatten()
-        .or_else(|| ctx.workspace.map(str::to_owned));
+        .map_err(|e| e.to_string())?;
+    if at.space {
+        return Ok(Out {
+            text: "Your own chats are not listed in a space. Use /sessions in one of them.".into(),
+            data: Some(json!([])),
+        });
+    }
     let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT s.id::text, s.title, s.channel_type, s.message_count, to_char(s.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),
                 (SELECT m.content FROM messages m
@@ -1603,7 +1625,7 @@ async fn sessions(ctx: &Ctx<'_>) -> Result<Out, String> {
         octipus_rag::workspace_rule("s.workspace_id", "$2")
     )))
     .bind(ctx.user)
-    .bind(ws)
+    .bind(at.workspace)
     .fetch_all(ctx.db)
     .await
     .map_err(|e| e.to_string())?;
