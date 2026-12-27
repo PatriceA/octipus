@@ -1408,12 +1408,15 @@ export class OctipusTuiApp {
     this.speakNextReply = false;
     // What this client queued behind it on the server comes back too, right below it, so that none of it overtakes it.
     const behind = this.takeBackOwnKept(order);
+    const local = this.queue.size;
     this.queueToComposer();
-    if (behind.length) this.queue.setHint(`${behind.length} queued message${behind.length === 1 ? ' is' : 's are'} back in the composer too`, 3000);
+    const back = local + behind.length;
+    if (back) this.queue.setHint(`${back} queued message${back === 1 ? ' is' : 's are'} back in the composer too`, 3000);
     // What came back before, still on top of the composer, and this: in the order they were sent, whatever the order of the answers.
     const draft = this.composer.getText();
     const prefix = this.returned.map(block => block.text).join('\n');
-    const keep = this.returned.length > 0 && draft.startsWith(prefix);
+    // Only while those lines stand as they came back (a line typed onto is the user's now).
+    const keep = this.returned.length > 0 && (draft === prefix || draft.startsWith(`${prefix}\n`));
     const blocks = [...(keep ? this.returned : []), { order, text: refused.text }, ...behind].sort((a, b) => a.order - b.order);
     const rest = keep ? draft.slice(prefix.length).replace(/^\n/, '') : draft;
     const top = blocks.map(block => block.text).join('\n');
