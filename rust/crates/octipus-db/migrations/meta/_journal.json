@@ -1588,7 +1588,14 @@
       "idx": 226,
       "version": "7",
       "when": 1797639400000,
-      "tag": "0226_followup_notify",
+      "tag": "0226_mattermost_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 227,
+      "version": "7",
+      "when": 1797725800000,
+      "tag": "0227_followup_notify",
       "breakpoints": true
     }
   ]

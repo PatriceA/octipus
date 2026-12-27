@@ -237,7 +237,14 @@ fn int_param(v: Option<&String>) -> Option<i64> {
 }
 
 /// Channels whose sibling sessions share one agent list.
-const AGGREGATED_CHANNELS: [&str; 5] = ["telegram", "slack", "whatsapp", "teams", "discord"];
+const AGGREGATED_CHANNELS: [&str; 6] = [
+    "telegram",
+    "slack",
+    "mattermost",
+    "whatsapp",
+    "teams",
+    "discord",
+];
 
 /// `GET /api/agents`.
 pub(crate) async fn list(

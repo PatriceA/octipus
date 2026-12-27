@@ -249,7 +249,7 @@ pub(crate) fn in_quiet_hours(start: Option<i32>, end: Option<i32>, hour: i32) ->
 pub(crate) fn handover(channel_type: &str) -> &'static str {
     match channel_type {
         "room" => "Mention @octipus to hand it to me.",
-        "slack" => "Mention me, or add :octopus: to the question, to hand it to me.",
+        "slack" | "mattermost" => "Mention me, or add :octopus: to the question, to hand it to me.",
         _ => "Mention me to hand it to me.",
     }
 }

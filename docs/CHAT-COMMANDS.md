@@ -115,7 +115,7 @@ Handled by `octi tui` itself ([guide](guides/tui.md#chat-shortcuts-and-commands)
 | Command | Where | Description |
 |---------|-------|-------------|
 | `/start` | Telegram, WhatsApp | Initialize bot connection |
-| `/link` | Telegram, Slack, WhatsApp | Get a 6-character code to link your channel account to your web account |
+| `/link` | Telegram, Slack, WhatsApp (in Mattermost: `link`) | Get a 6-character code to link your channel account to your web account |
 
 ---
 
