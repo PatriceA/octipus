@@ -7,9 +7,9 @@ export interface VaultKeyEntry {
   /**
    * When set, the key is saved through the settings endpoint
    * (`PUT /api/settings/<settingsKey>`) instead of a raw vault write.
-   * Required for secrets whose value is cached in the runtime config at boot
-   * (e.g. `litellm.apiKey`) — the settings path stores them system-scoped AND
-   * triggers hot-reload, so a raw vault write would stay stale until restart.
+   * Required for secrets the backend reads system-scoped: the settings path
+   * stores them that way. For `litellm.apiKey` it also reloads the running
+   * config; the chat bots read theirs at server start.
    */
   settingsKey?: string;
 }

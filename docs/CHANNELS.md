@@ -27,7 +27,7 @@ User ─── Email ─────┤
 User ─── WebChat ───┘
 ```
 
-The bots (Telegram, Slack, Discord, Mattermost, Teams and WhatsApp) start when the server starts (`rust/crates/octipus-api/src/routes/channels.rs`). **After you save or change a bot's token or settings, restart the backend.**
+The bots (Telegram, Slack, Discord, Mattermost, Teams and WhatsApp) start when the server starts (`rust/crates/octipus-api/src/routes/channels.rs`). **After you save or change a bot's token, ids, server address or allowed users, restart the backend.** [Group channel](#group-channels) settings apply without a restart.
 
 ### Attachment Processing
 
