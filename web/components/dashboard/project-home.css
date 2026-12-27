@@ -196,6 +196,8 @@
 .thread-menu button:hover { background: var(--color-surface-container-high); }
 
 .thread-menu > [role="menu"] {
+  /* Room to the edge when the list scrolls to show it: scrolling stops at whole pixels. */
+  scroll-margin: 0.5rem;
   position: absolute;
   z-index: 20;
   top: 100%;
