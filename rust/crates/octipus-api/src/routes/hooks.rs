@@ -62,10 +62,11 @@ const VALID_ACTIONS: [&str; 5] = [
     "execute_tool",
 ];
 /// `TEST_CHANNEL_TYPES`.
-const TEST_CHANNEL_TYPES: [&str; 8] = [
+const TEST_CHANNEL_TYPES: [&str; 9] = [
     "telegram",
     "teams",
     "slack",
+    "discord",
     "mattermost",
     "whatsapp",
     "webchat",

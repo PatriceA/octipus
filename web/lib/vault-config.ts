@@ -126,6 +126,13 @@ export const CHANNEL_KEY_GROUPS: VaultKeyGroup[] = [
     ],
   },
   {
+    title: 'Discord',
+    description: "The bot's token from the Discord developer portal. Stored system-wide; restart the backend after saving. Users link their account by sending the bot the word link in a direct message.",
+    keys: [
+      { label: 'Bot Token', vaultName: 'discord_bot_token', settingsKey: 'discord.botToken' },
+    ],
+  },
+  {
     title: 'Mattermost',
     description: "The bot account's access token. The server address is set under Settings → Channels. Stored system-wide; restart the backend after saving. Users link their account by sending the bot the word link.",
     keys: [

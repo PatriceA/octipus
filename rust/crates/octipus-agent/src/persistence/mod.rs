@@ -570,7 +570,9 @@ pub fn source_for_channel(channel: Option<&str>, trigger: &str) -> &'static str 
         Some("monitor") => "monitor",
         Some("room" | "remote-room") => "room",
         _ if matches!(trigger, "room" | "listen") => "room",
-        Some("telegram" | "slack" | "mattermost" | "teams" | "whatsapp" | "email") => "channel",
+        Some("telegram" | "slack" | "discord" | "mattermost" | "teams" | "whatsapp" | "email") => {
+            "channel"
+        }
         _ if trigger == "schedule" => "schedule",
         _ if trigger == "monitor" => "monitor",
         _ => "chat",

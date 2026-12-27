@@ -82,7 +82,7 @@ impl Policy {
             .collect();
         if self.channels_off {
             lines.push(
-                "turns off the Telegram, Slack, Mattermost, Teams, WhatsApp and email chats".into(),
+                "turns off the Telegram, Slack, Discord, Mattermost, Teams, WhatsApp and email chats".into(),
             );
         }
         if self.browser_off {

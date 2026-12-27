@@ -10,7 +10,7 @@
  */
 
 /** Channels a user can link their account to for notifications / chat. */
-export type LinkableChannelType = 'telegram' | 'teams' | 'slack' | 'mattermost' | 'whatsapp' | 'webchat';
+export type LinkableChannelType = 'telegram' | 'teams' | 'slack' | 'discord' | 'mattermost' | 'whatsapp' | 'webchat';
 
 /**
  * A verified link between an Octipus user and their identity on an external

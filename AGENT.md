@@ -41,7 +41,8 @@ think you need to break one, open an issue first.
    typed deliverable. Pipeline stages: stage N output = stage N+1 input.
 5. **Channels are adapters.** New per-channel logic that can't go through
    the gateway is wrong — fix the gateway. Available channels: Telegram,
-   Slack, Teams, WhatsApp, WebChat, TUI, Voice, MCP. NO Discord.
+   Slack, Discord, Mattermost, Teams, WhatsApp, email, WebChat, TUI, Voice,
+   MCP.
 6. **Don't edit the `SECURITY_PREAMBLE`** without an issue and an argument.
 7. **No duplicated types** across clients. Reuse shared definitions and keep public contract changes in `contract/`.
 8. **No `any` in new code.** Existing `any`s are tech debt — clean as you

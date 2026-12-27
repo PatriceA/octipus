@@ -233,15 +233,22 @@ async fn channel_state(db: &PgPool, user: &str) -> Value {
         }
     }
     let registered = channels::registry::rows();
-    let configured: Vec<&str> = ["telegram", "slack", "mattermost", "teams", "whatsapp"]
-        .into_iter()
-        .filter(|kind| {
-            registered.as_array().is_some_and(|rows| {
-                rows.iter()
-                    .any(|row| row["type"] == *kind && row["connected"] == true)
-            })
+    let configured: Vec<&str> = [
+        "telegram",
+        "slack",
+        "discord",
+        "mattermost",
+        "teams",
+        "whatsapp",
+    ]
+    .into_iter()
+    .filter(|kind| {
+        registered.as_array().is_some_and(|rows| {
+            rows.iter()
+                .any(|row| row["type"] == *kind && row["connected"] == true)
         })
-        .collect();
+    })
+    .collect();
     json!({"configured": configured, "linked": ordered})
 }
 
