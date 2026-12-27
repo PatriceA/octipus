@@ -621,12 +621,20 @@ async fn scan_once(state: &AppState, folder: &Folder) -> Result<Option<Value>, F
     if !claimed {
         return Ok(None);
     }
-    let result = scan_folder(state, folder).await;
-    RUNNING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(&folder.id);
-    result.map(Some)
+    let _scanning = Scanning(&folder.id);
+    scan_folder(state, folder).await.map(Some)
+}
+
+/// A folder in [`RUNNING`], also until a scan that is cancelled ends.
+struct Scanning<'a>(&'a str);
+
+impl Drop for Scanning<'_> {
+    fn drop(&mut self) {
+        RUNNING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(self.0);
+    }
 }
 
 /// `isPending`: hidden, or still being written.
