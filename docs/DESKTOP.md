@@ -170,7 +170,8 @@ notification. The list was tried on Linux under a virtual X display, not yet
 on a real desktop, Windows or macOS.
 
 **Away.** While the screen is locked, another user has it, or there has been no
-keyboard or mouse input for 5 minutes, the app holds its notifications. When you
+keyboard or mouse input for 5 minutes, the app holds its notifications, those
+for the conversation left open on screen too. When you
 are back, a single one arrives as it was; several become one summary, and the
 [daily brief](WORKSPACE_DESK.md) on the home page covers the absence. A question
 answered meanwhile (from your phone, say) is not repeated. Switch this off with

@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { isLeft, onAwayChange } from './away';
 
 /** What was already notified, shared by the user's tabs so only one of them speaks up: event ids, and turn ids a page answers for itself. */
 const NOTIFIED_KEY = 'octipus.companion.notified';
@@ -30,8 +31,8 @@ function release(id: string): void {
 /**
  * This page shows the answer of the turn `turnId` itself, so no tab or window
  * notifies of it as well. Only while the user can see it: with `focused`, the
- * window must also have the focus. A page that is left, or whose window goes
- * to the back, leaves the answer to the notification.
+ * window must also have the focus. A page that is left, whose window goes to
+ * the back, or whose computer is left, leaves the answer to the notification.
  */
 export function useAnswerShownHere(turnId: string | null, { focused }: { focused: boolean }) {
   useEffect(() => {
@@ -42,17 +43,19 @@ export function useAnswerShownHere(turnId: string | null, { focused }: { focused
       mine = false;
     };
     const look = () => {
-      const seen = document.visibilityState === 'visible' && (!focused || document.hasFocus());
+      const seen = !isLeft() && document.visibilityState === 'visible' && (!focused || document.hasFocus());
       if (seen === mine) return;
       if (seen) mine = claim(turnId);
       else leave();
     };
     look();
+    const stopWatching = onAwayChange(look);
     window.addEventListener('focus', look);
     window.addEventListener('blur', look);
     window.addEventListener('pagehide', leave);
     document.addEventListener('visibilitychange', look);
     return () => {
+      stopWatching();
       window.removeEventListener('focus', look);
       window.removeEventListener('blur', look);
       window.removeEventListener('pagehide', leave);

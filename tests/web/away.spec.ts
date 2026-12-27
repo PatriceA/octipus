@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { json } from './fixtures/api-stubs';
+import { json, selectChatSession } from './fixtures/api-stubs';
 import { expect, test } from './fixtures/auth';
 import { stubGateway } from './fixtures/gateway';
 
@@ -13,8 +13,8 @@ const present: Device = { away: false, idleSeconds: 0, seesIdle: true, seesLock:
 const gone: Device = { ...present, away: true, idleSeconds: 300 };
 
 /** The desktop app as the main window sees it, with what the computer says about its user. */
-async function desktop(page: Page, initial: Device = present) {
-  await page.addInitScript((initial) => {
+async function desktop(page: Page, initial: Device = present, focused = false) {
+  await page.addInitScript(({ initial, focused }) => {
     const callbacks: Array<(event: unknown) => void> = [];
     const listeners = new Map<string, number[]>();
     const calls: Array<{ command: string; args?: Record<string, unknown> }> = [];
@@ -38,9 +38,9 @@ async function desktop(page: Page, initial: Device = present) {
         },
       },
     });
-    // The window is behind others: every moment counts in the title.
-    document.hasFocus = () => false;
-  }, initial);
+    // Behind other windows unless said otherwise: every moment counts in the title.
+    document.hasFocus = () => focused;
+  }, { initial, focused });
   await page.route('**/api/persona', route => json(route, 200, persona));
 }
 
@@ -52,10 +52,10 @@ const device = (page: Page, next: Device) => page.evaluate(next =>
 const listening = (page: Page) => expect.poll(() => page.evaluate(() =>
   (window as unknown as { __listening: () => boolean }).__listening())).toBe(true);
 
-async function open(page: Page, initial?: Device) {
-  await desktop(page, initial);
+async function open(page: Page, initial?: Device, { focused = false, path = '/' } = {}) {
+  await desktop(page, initial, focused);
   const gateway = await stubGateway(page);
-  await page.goto('/');
+  await page.goto(path);
   await listening(page);
   await expect.poll(() => gateway.subscribed()).toBeGreaterThan(0);
   return gateway;
@@ -63,6 +63,11 @@ async function open(page: Page, initial?: Device) {
 
 test('notifications wait while the computer is left, and are summed up on return', async ({ authenticatedPage: page }) => {
   const gateway = await open(page);
+  // Today's brief, read before leaving: it must come back for the absence.
+  const brief = page.getByTestId('daily-brief');
+  await page.getByRole('button', { name: 'Close the daily brief' }).click();
+  await expect(brief).toBeHidden();
+  const left = Date.now() - gone.idleSeconds * 1000;
   await device(page, gone);
 
   gateway.event('chat.response', { response: { response: 'Done.' } }, 's1');
@@ -73,18 +78,58 @@ test('notifications wait while the computer is left, and are summed up on return
   await expect(page).toHaveTitle(/^\(4\) /);
   expect(await notified(page)).toEqual([]);
 
-  // Answered from the phone meanwhile.
-  gateway.event('permission.resolved', { requestId: 'r1' }, 's3');
-  await expect(page.locator('link[rel="icon"][data-companion]')).toHaveAttribute('data-companion', 'waiting');
+  // `r1` was answered from the phone, and no word of it reached this window:
+  // the list the server sends on return leaves it out.
+  gateway.setPending({ approvals: [{ requestId: 'q1', sessionId: 's4', summary: 'Which branch?', question: 'Which branch?', kind: 'question' }] });
+  const digest = page.waitForRequest(request => request.url().includes('/digest/away?since='));
   await device(page, present);
   await expect.poll(() => notified(page)).toEqual([
     { title: 'Sparkle: while you were away', body: '1 needs your input, 1 hit a problem, 1 finished.' },
   ]);
-  await expect(page.getByTestId('daily-brief')).toBeVisible();
+  await expect(brief).toBeVisible();
+  const since = Date.parse(new URL((await digest).url()).searchParams.get('since')!);
+  expect(Math.abs(since - left)).toBeLessThan(5_000);
 
   // Present again: a moment rings as it happens.
   gateway.event('chat.response', { response: { response: 'Also done.' } }, 's5');
   await expect.poll(async () => (await notified(page)).at(-1)).toEqual({ title: 'Sparkle finished', body: 'Also done.' });
+});
+
+test('the conversation left open on screen is held too', async ({ authenticatedPage: page }) => {
+  const gateway = await open(page, present, { focused: true, path: '/chat' });
+  await selectChatSession(page, 'sess-1');
+  // Looked at, it does not ring.
+  gateway.event('chat.response', { response: { response: 'Read as it came.' } }, 'sess-1');
+  gateway.event('chat.error', { error: 'Elsewhere.' }, 'sess-2');
+  await expect.poll(async () => (await notified(page)).map(n => n?.body)).toEqual(['Elsewhere.']);
+
+  await device(page, gone);
+  gateway.event('chat.response', { response: { response: 'Nobody saw this arrive.' } }, 'sess-1');
+  await device(page, present);
+  await expect.poll(async () => (await notified(page)).map(n => n?.body)).toEqual(['Elsewhere.', 'Nobody saw this arrive.']);
+});
+
+test('an open Companion conversation gives its turn back when the computer is left', async ({ authenticatedPage: page }) => {
+  await page.route('**/api/companion/settings', route => json(route, 200, { enabled: true, modelName: 'm', supervisorSessionId: 'sess-2' }));
+  await page.route('**/api/sessions/sess-2/messages?*', route => json(route, 200, { messages: [] }));
+  const turns: string[] = [];
+  await page.route('**/api/chat', route => {
+    turns.push(route.request().postDataJSON().turnId);
+    return json(route, 200, { response: 'All done.' });
+  });
+  const gateway = await open(page, present, { focused: true, path: '/settings?tab=appearance' });
+  await page.getByRole('button', { name: 'Open Octipus companion' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Octipus companion' });
+  await dialog.getByRole('textbox', { name: 'Message Companion' }).fill('Tidy the notes');
+  await dialog.getByRole('button', { name: 'Send to Companion' }).click();
+  const claimed = () => page.evaluate(() => localStorage.getItem('octipus.companion.notified') ?? '');
+  await expect.poll(async () => turns.length === 1 && (await claimed()).includes(turns[0])).toBe(true);
+
+  await device(page, gone);
+  await expect.poll(claimed).not.toContain(turns[0]);
+  gateway.event('chat.response', { response: { response: 'All done.' }, turnId: turns[0] }, 'sess-2');
+  await device(page, present);
+  await expect.poll(async () => (await notified(page)).map(n => n?.body)).toEqual(['All done.']);
 });
 
 test('one held notification arrives as it was, also when the app started while away', async ({ authenticatedPage: page }) => {
