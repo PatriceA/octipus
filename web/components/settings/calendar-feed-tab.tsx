@@ -26,7 +26,7 @@ const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyl
 export function CalendarFeedTab() {
   const queryClient = useQueryClient();
   const [link, setLink] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<boolean | 'failed'>(false);
   const [confirm, setConfirm] = useState<'replace' | 'remove' | null>(null);
 
   const status = useQuery({ queryKey: ['calendar-feed'], queryFn: () => api.get<FeedStatus>('/me/calendar-feed') });
@@ -43,6 +43,13 @@ export function CalendarFeedTab() {
     mutationFn: () => api.delete('/me/calendar-feed'),
     onSuccess: () => { setLink(null); return settled(); },
   });
+  // An earlier failure of the other action is not about this one.
+  const run = (action: 'create' | 'remove') => {
+    create.reset();
+    remove.reset();
+    if (action === 'create') create.mutate();
+    else remove.mutate();
+  };
   const busy = create.isPending || remove.isPending;
   const failed = status.error ?? create.error ?? remove.error;
   const feed = status.data;
@@ -79,12 +86,13 @@ export function CalendarFeedTab() {
             <button
               type="button"
               className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-2 text-sm text-on-primary"
-              onClick={() => void copyText(link).then(() => setCopied(true), () => undefined)}
+              onClick={() => void copyText(link).then(() => setCopied(true), () => setCopied('failed'))}
             >
-              {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-              {copied ? 'Copied' : 'Copy'}
+              {copied === true ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+              {copied === true ? 'Copied' : 'Copy'}
             </button>
           </div>
+          {copied === 'failed' && <p role="alert" className="text-sm text-error">Could not copy. Select the link and copy it yourself.</p>}
           {link.startsWith('http://') && (
             <p className="text-sm text-on-surface-variant">This address is not encrypted: others on the network can see the link and what it returns.</p>
           )}
@@ -110,7 +118,7 @@ export function CalendarFeedTab() {
         <div role="group" aria-label="Confirm" className="flex flex-wrap items-center gap-2 text-sm">
           <span className="text-on-surface">Calendars that use the current link stop updating.</span>
           <button type="button" disabled={busy} className="rounded-md bg-error px-3 py-1.5 text-on-error"
-            onClick={() => (confirm === 'replace' ? create.mutate() : remove.mutate())}>
+            onClick={() => run(confirm === 'replace' ? 'create' : 'remove')}>
             {confirm === 'replace' ? 'Make a new link' : 'Remove the link'}
           </button>
           <button type="button" className="rounded-md px-3 py-1.5 text-on-surface-variant" onClick={() => setConfirm(null)}>Cancel</button>
@@ -125,7 +133,7 @@ export function CalendarFeedTab() {
           </button>
         </div>
       ) : (
-        <button type="button" disabled={busy} className="rounded-md bg-primary px-3 py-2 text-sm text-on-primary" onClick={() => create.mutate()}>
+        <button type="button" disabled={busy} className="rounded-md bg-primary px-3 py-2 text-sm text-on-primary" onClick={() => run('create')}>
           Create link
         </button>
       ))}

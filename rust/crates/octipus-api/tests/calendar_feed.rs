@@ -294,7 +294,31 @@ async fn the_feed_holds_the_owners_dated_todos_goals_and_schedules_and_nothing_e
     goal(&pool, "Quiet goal", "active", 1, None).await;
     goal(&pool, "Over goal", "completed", 1, None).await;
     goal(&pool, "Secret goal", "needs_decision", 3, Some(soon)).await;
+    // Stored as level 1 and unlabelled: what their conversations say counts.
+    goal(&pool, "Secret by level", "needs_decision", 1, None).await;
+    goal(&pool, "Secret by label", "needs_decision", 1, None).await;
+    for (n, title, level, label) in [
+        (1, "Secret by level", 3, "{}"),
+        (2, "Secret by label", 1, "{\"secret\": true}"),
+    ] {
+        let session = format!("cccccccc-0000-4000-8000-{n:012}");
+        exec(
+            &pool,
+            &format!(
+                "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, kind, title, protection_level, flow_label)
+                 VALUES ('{session}', '{ALICE}', '{HOME}', 'webchat', 'c{n}', 'chat', 'Chat', {level}, '{label}');
+                 UPDATE companion_goals SET source_session_id = '{session}' WHERE title = '{title}'"
+            ),
+        )
+        .await;
+    }
     schedule(&pool, "Daily", ALICE, "0 9 * * *", true).await;
+    schedule(&pool, "Used up", ALICE, "0 9 * * *", true).await;
+    exec(
+        &pool,
+        "UPDATE hooks SET max_executions = 3, execution_count = 3 WHERE name = 'Used up'",
+    )
+    .await;
     schedule(&pool, "Busy", ALICE, "*/5 * * * *", true).await;
     schedule(&pool, "Off", ALICE, "0 9 * * *", false).await;
     schedule(&pool, "Bobs run", BOB, "0 9 * * *", true).await;
@@ -310,6 +334,8 @@ async fn the_feed_holds_the_owners_dated_todos_goals_and_schedules_and_nothing_e
             "Goal: Dated goal",
             "Goal: Protected goal",
             "Needs you: Asking goal",
+            "Needs you: Protected goal",
+            "Needs you: Protected goal",
             "Needs you: Protected goal",
             "No workspace",
             "Picked",

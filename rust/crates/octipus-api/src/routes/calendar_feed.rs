@@ -31,8 +31,9 @@ use crate::AppState;
 use crate::pipeline::{Failure, Principal, Reply};
 
 const PATH: &str = "/api/feeds/calendar/";
-/// Goals at this protection level or higher keep their titles out of the
-/// feed: a calendar service would be another place the text is stored.
+/// Goals at this protection level or higher, or labelled secret, keep their
+/// titles out of the feed (`external_chats_allowed`, the rule for sending a
+/// goal's words to another service).
 const PROTECTED: i32 = 3;
 /// A schedule's runs are listed this far ahead, while there are at most
 /// [`MAX_RUNS`] of them; one that runs more often shows its next run only.
@@ -213,6 +214,11 @@ fn due(ms: i64, day: &str) -> When {
     }
 }
 
+/// Whether the flow label in `column` says secret.
+fn secret(column: &str) -> String {
+    format!("coalesce({column} ->> 'secret', '') NOT IN ('', 'false', '0')")
+}
+
 /// `workspace_id` is none, or a personal workspace of the user `$1`.
 fn personal(column: &str) -> String {
     format!(
@@ -226,7 +232,7 @@ struct Goal {
     id: String,
     title: String,
     state: String,
-    protection_level: i32,
+    hidden: bool,
     task_id: Option<String>,
     due_ms: Option<i64>,
     due_day: Option<String>,
@@ -283,15 +289,28 @@ async fn goal_entries(
     today: NaiveDate,
     entries: &mut Vec<Entry>,
 ) -> Result<GoalTasks, sqlx::Error> {
+    // A goal's stored level and label are raised to its conversations' only
+    // when the goal is next opened (`protect`), so both are read here.
     let goals: Vec<Goal> = sqlx::query_as(AssertSqlSafe(format!(
-        "SELECT g.id::text AS id, g.title, g.state, g.protection_level, g.task_id::text AS task_id,
+        "SELECT g.id::text AS id, g.title, g.state, g.task_id::text AS task_id,
+                (greatest(g.protection_level, src.level) >= {PROTECTED} OR src.secret OR {}) AS hidden,
                 floor(extract(epoch FROM t.due_at) * 1000)::bigint AS due_ms,
                 (t.due_at AT TIME ZONE $2)::date::text AS due_day
            FROM companion_goals g
+          CROSS JOIN LATERAL (
+                SELECT coalesce(max(se.protection_level), 1) AS level,
+                       coalesce(bool_or({}), false) AS secret
+                  FROM sessions se
+                 WHERE se.user_id = g.user_id
+                   AND (se.id = g.work_plan_session_id OR se.id = g.source_session_id
+                     OR se.id IN (SELECT l.session_id FROM companion_session_links l
+                                   WHERE l.goal_id = g.id))) src
            LEFT JOIN tasks t ON t.id = g.task_id AND t.user_id = g.user_id
             AND t.status IN ('open', 'in_progress')
           WHERE g.user_id = $1::uuid AND {}
           ORDER BY g.created_at, g.id",
+        secret("g.flow_label"),
+        secret("se.flow_label"),
         personal("g.workspace_id")
     )))
     .bind(user)
@@ -300,14 +319,15 @@ async fn goal_entries(
     .await?;
     let mut tasks = GoalTasks::default();
     for g in goals {
-        let hidden = g.protection_level >= PROTECTED;
-        if hidden && let Some(task) = &g.task_id {
+        if g.hidden
+            && let Some(task) = &g.task_id
+        {
             tasks.protected.insert(task.clone());
         }
         if matches!(g.state.as_str(), "completed" | "cancelled") {
             continue;
         }
-        let title = if hidden { "Protected goal" } else { &g.title };
+        let title = if g.hidden { "Protected goal" } else { &g.title };
         if let (Some(ms), Some(day)) = (g.due_ms, &g.due_day) {
             entries.push(Entry {
                 uid: format!("goal-{}", g.id),
@@ -403,6 +423,9 @@ async fn schedule_entries(
            FROM hooks h
           WHERE h.user_id = $1::uuid AND h.trigger = 'schedule' AND h.is_enabled
             AND h.next_run_at IS NOT NULL AND {}
+            -- One that has used its runs keeps a next_run_at but never fires.
+            AND (h.max_executions IS NULL OR h.max_executions <= 0
+              OR h.execution_count < h.max_executions)
           ORDER BY h.next_run_at, h.id
           LIMIT 200",
         personal("h.workspace_id")
@@ -469,6 +492,21 @@ fn calendar(entries: &[Entry], now: DateTime<Utc>) -> String {
         "X-PUBLISHED-TTL:PT1H",
     ] {
         line(&mut out, l);
+    }
+    // A calendar needs at least one component (RFC 5545 §3.6).
+    if entries.is_empty() {
+        for l in [
+            "BEGIN:VTIMEZONE",
+            "TZID:UTC",
+            "BEGIN:STANDARD",
+            "DTSTART:19700101T000000",
+            "TZOFFSETFROM:+0000",
+            "TZOFFSETTO:+0000",
+            "END:STANDARD",
+            "END:VTIMEZONE",
+        ] {
+            line(&mut out, l);
+        }
     }
     for e in entries {
         let (start, end) = match e.when {
@@ -598,6 +636,12 @@ mod tests {
             "{ics}"
         );
         assert!(ics.starts_with("BEGIN:VCALENDAR\r\n") && ics.ends_with("END:VCALENDAR\r\n"));
+    }
+
+    #[test]
+    fn an_empty_calendar_still_has_a_component() {
+        let ics = calendar(&[], at("2026-03-01T00:00:00Z"));
+        assert!(ics.contains("BEGIN:VTIMEZONE\r\n"), "{ics}");
     }
 
     #[test]

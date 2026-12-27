@@ -169,8 +169,11 @@ What is in the feed:
 | `Scheduled: …`, an enabled schedule | Its runs in the next month; for one that runs more often than daily, the next run |
 
 Only your personal workspaces are read, not shared spaces. A goal at protection
-level 3 or 4 appears as "Protected goal". Notes and descriptions are never in
-the feed. Times of day are saved in UTC and shown by your app in its own zone;
+level 3 or 4, or one labelled secret, by itself or through one of its
+conversations, appears as "Protected goal". To-dos and schedules have no
+protection level, so their titles are always shown. A run that the scheduler
+later skips (cooldown, daily limit, repeated failures) may still be listed.
+Notes and descriptions are never in the feed. Times of day are saved in UTC and shown by your app in its own zone;
 whole days follow the time zone in your profile.
 
 For Google Calendar the address must be reachable from the internet (set
