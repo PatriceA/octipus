@@ -3,7 +3,7 @@ import type { ModuleDefinition } from '../shared/module-types';
 export const channelsModule: ModuleDefinition = {
   id: 'channels',
   title: 'Chat channels',
-  description: 'Telegram, Slack, Mattermost, Teams and WhatsApp: talk to Octipus from your chats, get its messages there, and group channels.',
+  description: 'Telegram, Slack, Discord, Mattermost, Teams and WhatsApp: talk to Octipus from your chats, get its messages there, and group channels.',
   profiles: [],
   dependsOn: [],
   routes: [

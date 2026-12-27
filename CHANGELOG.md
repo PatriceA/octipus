@@ -13,6 +13,9 @@ labels reflect blast radius, not contract guarantees.
   calendar app subscribes to, with your dated to-dos, goals and scheduled runs.
   Anyone who has the link can read their titles and times; it is shown once, and
   you can replace or remove it. See [CALENDAR.md](docs/CALENDAR.md).
+- **Discord.** A Discord bot works like the Slack one: direct chats, server
+  channels and threads, files, approvals and notifications. See
+  [CHANNELS.md](docs/CHANNELS.md#discord).
 - **Mattermost.** A bot on your Mattermost server works like the Slack one:
   direct chats, channels and threads, files, approvals and notifications. See
   [CHANNELS.md](docs/CHANNELS.md#mattermost).

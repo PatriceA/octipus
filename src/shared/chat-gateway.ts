@@ -28,4 +28,4 @@ export const CHAT_INBOX_RESOURCE = 'chat:inbox';
  * session of one of them takes its turns outside any gateway connection, so
  * the web chat sees its new messages only by refetching them.
  */
-export const EXTERNAL_CHANNEL_TYPES = ['telegram', 'slack', 'mattermost', 'teams', 'whatsapp'] as const;
+export const EXTERNAL_CHANNEL_TYPES = ['telegram', 'slack', 'discord', 'mattermost', 'teams', 'whatsapp'] as const;

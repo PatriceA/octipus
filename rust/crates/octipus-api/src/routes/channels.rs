@@ -6,6 +6,7 @@
 
 pub(crate) mod approvals;
 pub(crate) mod delivery;
+pub(crate) mod discord;
 pub(crate) mod email;
 pub(crate) mod group;
 pub(crate) mod group_store;
@@ -102,7 +103,7 @@ pub(crate) async fn start(state: Arc<AppState>) {
     };
     if !external_enabled(state.env()) {
         tracing::warn!(
-            "OCTIPUS_CHANNELS=off or the policy file: outside chat adapters (Telegram, Slack, Mattermost, Teams, WhatsApp, email) are not started in this process"
+            "OCTIPUS_CHANNELS=off or the policy file: outside chat adapters (Telegram, Slack, Discord, Mattermost, Teams, WhatsApp, email) are not started in this process"
         );
         return;
     }
@@ -160,6 +161,9 @@ pub(crate) async fn start(state: Arc<AppState>) {
             tracing::warn!("Slack tokens not configured");
         }
     }
+    if start_discord(&state, weak.clone()).await {
+        started.push("discord");
+    }
     if start_mattermost(&state, weak.clone()).await {
         started.push("mattermost");
     }
@@ -171,6 +175,24 @@ pub(crate) async fn start(state: Arc<AppState>) {
     }
     tracing::info!(registered = ?started, "Channels initialized");
     tokio::spawn(delivery::run(db));
+}
+
+/// The Discord adapter, registered when the bot token is set.
+async fn start_discord(state: &AppState, weak: std::sync::Weak<AppState>) -> bool {
+    let token = credential(
+        state,
+        "discord.botToken",
+        "DISCORD_BOT_TOKEN",
+        Some("discord_bot_token"),
+    )
+    .await;
+    let Some(token) = token else {
+        return false;
+    };
+    let d = discord::Discord::new(token, None, weak);
+    registry::register(d.clone());
+    tokio::spawn(d.run());
+    true
 }
 
 /// The Mattermost adapter, registered when the server's address and the bot

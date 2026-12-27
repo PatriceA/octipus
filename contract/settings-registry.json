@@ -332,6 +332,19 @@
       }
     },
     {
+      "key": "discord.botToken",
+      "category": "channels",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Discord bot token",
+      "isSecret": true,
+      "vaultName": "discord_bot_token",
+      "envVar": "DISCORD_BOT_TOKEN",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
       "key": "mattermost.url",
       "category": "channels",
       "valueType": "string",

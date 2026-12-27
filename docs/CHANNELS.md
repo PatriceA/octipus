@@ -19,6 +19,7 @@ Every channel extends `BaseChannel` and plugs into the **Unified Message Interfa
 ```
 User ─── Telegram ──┐
 User ─── Slack ─────┤
+User ─── Discord ───┤
 User ─── Mattermost ┤
 User ─── Teams ─────┼──► UMI ──► Root agent ──► Worker(s) ──► UMI ──► Channel ──► User
 User ─── WhatsApp ──┤
@@ -47,9 +48,9 @@ Live swarm events (`swarm.node_spawned`, `swarm.node_completed`, `swarm.budget_w
 
 ## Account Linking
 
-All external channels (Telegram, Slack, Mattermost, Teams, WhatsApp, Email) use the same account linking flow (on [Email](#email): a mail with the subject `link`):
+All external channels (Telegram, Slack, Discord, Mattermost, Teams, WhatsApp, Email) use the same account linking flow (on [Email](#email): a mail with the subject `link`):
 
-1. Send `/link` in the channel (in Mattermost: `link`)
+1. Send `/link` in the channel (in Discord and Mattermost: `link`)
 2. You receive a 6-character code (valid for 5 minutes)
 3. Enter the code in the web UI at **Settings > Channels**
 
@@ -396,6 +397,41 @@ the space's board, and the space's funding applies (its budget replaces the
 channel's while the space sponsors its turns). Linked people who are not members get a private hint and no turn.
 The full rules are in [SPACES.md → Group channels bound to a
 space](SPACES.md#group-channels-bound-to-a-space).
+
+---
+
+## Discord
+
+**Protocol:** the bot's gateway connection to Discord (Octipus needs no public URL)
+**Source:** `rust/crates/octipus-api/src/routes/channels/discord.rs`
+
+### Setup
+
+1. In the [Discord developer portal](https://discord.com/developers/applications), create an application and open its **Bot** page.
+2. Turn on **Message Content Intent** under Privileged Gateway Intents, and copy the bot token (**Reset Token** shows it once).
+3. Under **OAuth2 → URL Generator**, choose the `bot` scope and the permissions **View Channels**, **Send Messages**, **Send Messages in Threads**, **Create Public Threads**, **Read Message History** and **Attach Files**. Open the URL to add the bot to your server.
+4. In Octipus, turn on the **Channels** module if it is off and save the token on the **Secrets** page's **Discord** card. Then restart the backend.
+
+### Configuration
+
+| Setting | Env Var | Store | Description |
+|---------|---------|-------|-------------|
+| `discord.botToken` | `DISCORD_BOT_TOKEN` | Vault | The bot's token |
+
+### Using it
+
+Send the bot the word `link` in a direct message and enter the code under **Settings → Channels**. (Discord's app keeps `/` for its own commands.)
+
+In server channels the [group channel rules](#group-channels) apply: `@botname join` enrols a channel, the bot answers when mentioned, in a thread it follows or to a reply to one of its messages, 🐙 on a message asks it to take that on, and ✅ or ❌ on one of its replies is feedback. A mention in a channel is answered in a thread on that message.
+
+Where Discord differs from Slack:
+
+- **Without the Message Content Intent** Discord hides what members write unless they mention the bot. Direct messages and mentions still work; follow-ups without a mention and listen and proactive channels do not. The log says so.
+- Hints that Slack shows only to you arrive as a **direct message** from the bot. If you have switched direct messages from the server off, the bot only says so in the channel.
+- Where the bot cannot open a thread (no permission, a voice channel's chat), it answers as a reply. Use Discord's **Reply** on its answer to carry on, or to say yes or no to a permission request.
+- Nothing the bot posts **pings** anyone: `@everyone`, roles and members show as text.
+- What is written while the connection is down for longer than a few moments is **not delivered later**. Send it again.
+- To let notifications and hooks post in a channel, an admin adds the channel's ID (turn on **Developer Mode**, then **Copy Channel ID**) under **Admin → Notification destinations**.
 
 ---
 

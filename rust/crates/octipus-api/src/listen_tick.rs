@@ -250,6 +250,7 @@ pub(crate) fn handover(channel_type: &str) -> &'static str {
     match channel_type {
         "room" => "Mention @octipus to hand it to me.",
         "slack" | "mattermost" => "Mention me, or add :octopus: to the question, to hand it to me.",
+        "discord" => "Mention me, or add 🐙 to the question, to hand it to me.",
         _ => "Mention me to hand it to me.",
     }
 }

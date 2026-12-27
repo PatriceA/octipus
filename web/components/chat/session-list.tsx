@@ -339,7 +339,7 @@ export function SessionList({
                           {!compact && session.channelType && session.channelType !== 'webchat' && session.channelType !== 'api' && (
                             <span className="inline-flex items-center gap-0.5 text-primary" title={session.channelType}>
                               {session.channelType === 'telegram' ? <Smartphone className="h-2.5 w-2.5" /> :
-                               session.channelType === 'slack' || session.channelType === 'mattermost' ? <Hash className="h-2.5 w-2.5" /> :
+                               session.channelType === 'slack' || session.channelType === 'discord' || session.channelType === 'mattermost' ? <Hash className="h-2.5 w-2.5" /> :
                                <Globe className="h-2.5 w-2.5" />}
                               {session.channelType}
                             </span>

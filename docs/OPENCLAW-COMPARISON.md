@@ -57,11 +57,12 @@ OpenClaw ships ~25 channel plugins; Octipus ships 5 adapters + telephony.
 | WhatsApp | Yes (Baileys, personal account) | Yes (Cloud API) |
 | Microsoft Teams | Yes | Yes |
 | Voice calls (Twilio/Telnyx/Plivo) | Yes | Yes |
-| Discord | Yes | No (explicitly not planned, AGENT.md) |
+| Discord | Yes | Yes |
 | Signal | Yes | No |
 | iMessage / BlueBubbles | Yes | No |
 | Matrix | Yes | No |
-| IRC, Mattermost, Nextcloud Talk | Yes | No |
+| Mattermost | Yes | Yes |
+| IRC, Nextcloud Talk | Yes | No |
 | Google Chat, Feishu/Lark, LINE, WeChat, QQ, Zalo, DingTalk-class regional | Yes | No |
 | SMS (Twilio) | Yes | No |
 | Twitch, Nostr, Urbit | Yes | No |

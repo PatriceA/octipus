@@ -103,7 +103,7 @@ export default function LinkAccountPage() {
     <div className="max-w-xl mx-auto p-4 sm:p-8 space-y-6">
       <PageHeader
         title="Link account"
-        description="connect a telegram chat, slack dm, mattermost account, whatsapp number, or teams account to this user."
+        description="connect a telegram chat, slack dm, discord account, mattermost account, whatsapp number, or teams account to this user."
         actions={<Link className="text-sm text-primary hover:underline" href="/">Return to Desktop</Link>}
       />
 

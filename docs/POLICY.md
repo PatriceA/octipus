@@ -12,7 +12,7 @@ inside Octipus, an administrator of Octipus included.
 "plugins.trustedPublishers" = []
 
 [disable]
-channels = true  # no Telegram, Slack, Mattermost, Teams, WhatsApp or email chat
+channels = true  # no Telegram, Slack, Discord, Mattermost, Teams, WhatsApp or email chat
 browser = true   # no browser tools for agents
 
 [vendor_cli]

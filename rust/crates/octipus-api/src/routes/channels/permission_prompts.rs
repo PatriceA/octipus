@@ -33,7 +33,14 @@ use super::registry::{self, Outbound};
 use crate::AppState;
 
 /// `MESSAGING_CHANNELS`: channel types a human can be prompted on.
-const MESSAGING: [&str; 5] = ["telegram", "teams", "slack", "mattermost", "whatsapp"];
+const MESSAGING: [&str; 6] = [
+    "telegram",
+    "teams",
+    "slack",
+    "discord",
+    "mattermost",
+    "whatsapp",
+];
 /// `recentlyResolved` bound.
 const RESOLVED_CAP: usize = 1_000;
 
