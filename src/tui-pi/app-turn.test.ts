@@ -769,3 +769,45 @@ test('a refused message takes back what was queued on the server behind it', asy
   expect(t.screen()).not.toContain('did not run');
   await t.app.stop();
 });
+
+test('a refusal takes back only what was queued after it, in the order it was sent', async () => {
+  const t = mount();
+  t.submit('first');
+  t.submit('second');
+  gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: t.turnOf('second'), followupId: 'f-1' });
+  t.submit('third');
+  t.submit('fourth');
+  gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: t.turnOf('fourth'), followupId: 'f-3' });
+  gateway.listener({ kind: 'error', message: 'RATE_LIMITED: slow down', code: 'RATE_LIMITED', turnId: t.turnOf('third') });
+  // `second` was taken before it: it stays queued.
+  expect(gateway.queueCancel).not.toHaveBeenCalledWith(expect.any(String), 'f-1');
+  expect(gateway.queueCancel).toHaveBeenCalledWith(expect.any(String), 'f-3');
+  expect(t.composer.getText()).toBe('third\nfourth');
+  expect(t.screen()).toContain('⧗ queued 1 · second');
+  await t.app.stop();
+});
+
+test('refusals answered in reverse order come back in the order they were sent', async () => {
+  const t = mount();
+  t.submit('first');
+  t.submit('second');
+  t.submit('third');
+  gateway.listener({ kind: 'error', message: 'RATE_LIMITED: slow down', code: 'RATE_LIMITED', turnId: t.turnOf('third') });
+  gateway.listener({ kind: 'error', message: 'RATE_LIMITED: slow down', code: 'RATE_LIMITED', turnId: t.turnOf('second') });
+  expect(t.composer.getText()).toBe('second\nthird');
+  await t.app.stop();
+});
+
+test('an edit pending when an earlier message is refused comes back below it', async () => {
+  const t = mount();
+  t.submit('first');
+  t.submit('second');
+  t.key('\x1be'); // edit before the row is named
+  gateway.listener({ kind: 'error', message: 'RATE_LIMITED: slow down', code: 'RATE_LIMITED', turnId: t.turnOf('first') });
+  expect(t.composer.getText()).toBe('first\nsecond');
+  gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: t.turnOf('second'), followupId: 'f-1' });
+  expect(gateway.queueHold).not.toHaveBeenCalled();
+  expect(gateway.queueCancel).toHaveBeenCalledWith(expect.any(String), 'f-1');
+  expect(t.composer.getText()).toBe('first\nsecond');
+  await t.app.stop();
+});

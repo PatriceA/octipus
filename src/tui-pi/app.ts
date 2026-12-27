@@ -113,6 +113,8 @@ const NO_KEPT_QUEUE = 'Queued messages are not kept on this server.';
 /** A message this client sent to wait in the server's queue (S7c). */
 interface KeptEntry {
   text: string;
+  /** Its place among the messages sent (`ConversationFolder.track`): a refusal takes back only what was sent after it. */
+  order: number;
   /** The kept row's id, once the server named it (`chat.delivery`, `chat.queue.updated`). */
   followupId?: string;
   /** A queue update showed it. */
@@ -679,8 +681,8 @@ export class OctipusTuiApp {
   private sendKept(text: string): boolean {
     const turnId = randomUUID();
     if (!this.adapter.sendChat(this.sessionId, text, this.folder.forMessage(this.sessionId), undefined, 'queue', turnId)) return false;
-    this.folder.track(this.sessionId, turnId, { text, images: [] });
-    this.kept.set(turnId, { text });
+    const order = this.folder.track(this.sessionId, turnId, { text, images: [] });
+    this.kept.set(turnId, { text, order });
     this.queuedTurns.set(turnId, text);
     this.showKept();
     return true;
@@ -874,15 +876,18 @@ export class OctipusTuiApp {
   }
 
   /**
-   * Take back what this client sent to the server's queue (a message before
-   * them was refused): each is cancelled, its text returned. One that had
-   * started all the same is taken as the turn, with a note.
+   * Take back what this client sent to the server's queue after a message
+   * that was refused (`after`: its order), in the order they were sent: each
+   * is cancelled, its text returned. One that had started all the same is
+   * taken as the turn, with a note. What went before it stays queued.
    */
-  private takeBackOwnKept(): string[] {
+  private takeBackOwnKept(after: number): string[] {
     const texts: string[] = [];
     for (const [turnId, entry] of [...this.kept]) {
-      if (entry.takeBack || entry.unmanaged) continue;
-      if (entry.followupId && this.holding.has(entry.followupId)) continue;
+      if (entry.order <= after || entry.unmanaged || entry.takeBack === 'stop') continue;
+      // An edit in flight: the cancel takes it, held or not, and its text comes back here.
+      if (entry.followupId) this.holding.delete(entry.followupId);
+      entry.takeBack = undefined;
       texts.push(entry.text);
       this.dropped.set(turnId, entry.text);
       this.queuedTurns.delete(turnId);
@@ -1394,12 +1399,14 @@ export class OctipusTuiApp {
   }
 
   /** The server did not take a message: it comes back with those queued behind it, so that none of them overtakes it. */
-  private notTaken({ sessionId, message, order }: Refusal<SentMessage>): void {
+  private notTaken({ sessionId, message: refused, order }: Refusal<SentMessage>): void {
     // The composer and the queue belong to the chat that is open now.
-    if (sessionId !== this.sessionId) { this.remember(message.text); return; }
+    if (sessionId !== this.sessionId) { this.remember(refused.text); return; }
     this.speakNextReply = false;
-    // What this client queued behind it on the server comes back too, so that none of it overtakes it.
-    this.queueToComposer(this.takeBackOwnKept());
+    // What this client queued behind it on the server comes back too, right below it, so that none of it overtakes it.
+    const behind = this.takeBackOwnKept(order);
+    const message = behind.length ? { ...refused, text: [refused.text, ...behind].join('\n') } : refused;
+    this.queueToComposer();
     // A steer refused after the message it followed goes below that one.
     const before = this.returned;
     const draft = this.composer.getText();
