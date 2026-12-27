@@ -11,7 +11,9 @@ export function ThreadMenu({ title, disabled, items }: {
   const menu = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!open) return;
-    menu.current?.querySelector('button')?.focus();
+    menu.current?.querySelector('button')?.focus({ preventScroll: true });
+    // It opens below its button: near the lower edge the list makes room for all of it.
+    menu.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     const outside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false); };
     document.addEventListener('pointerdown', outside);
     return () => document.removeEventListener('pointerdown', outside);

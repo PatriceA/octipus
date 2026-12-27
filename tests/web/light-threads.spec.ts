@@ -393,3 +393,22 @@ for (const [size, viewport] of [['desktop', { width: 1440, height: 1000 }], ['ph
     await check('dialog[open]');
   });
 }
+
+test('the menu of a thread at the lower edge is shown whole', async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await open(page, started);
+  await page.getByRole('tab', { name: /^Threads/ }).click();
+  const more = page.getByRole('button', { name: 'More actions: Fix the login' });
+  // There is room for the first entry below the button, not for the others: focus alone does not scroll then.
+  await more.evaluate(button => {
+    const pane = (function scroller(el: HTMLElement): HTMLElement {
+      return /auto|scroll/.test(getComputedStyle(el).overflowY) || !el.parentElement ? el : scroller(el.parentElement);
+    })(button.parentElement!);
+    const space = document.createElement('div');
+    space.style.height = `${pane.clientHeight}px`;
+    button.closest('.project-home')!.prepend(space);
+    pane.scrollTop += button.getBoundingClientRect().bottom + 60 - pane.getBoundingClientRect().bottom;
+  });
+  const items = await menu(page, 'Fix the login');
+  await expect(items).toBeInViewport({ ratio: 1 });
+});
