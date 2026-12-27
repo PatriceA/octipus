@@ -531,6 +531,14 @@ labels reflect blast radius, not contract guarantees.
 - A file attached to the first message of a chat with a project folder is copied
   into that folder, so the agent finds it.
 
+- Files attached to a chat with a project folder no longer show up in its git
+  repository. Octipus puts a `.gitignore` in `.octipus/attachments/` and
+  `.octipus/media/cache/`.
+
+- Light threads, Companion sessions and the default repository follow the default
+  execution environment, as new chats do. A folder it does not approve is refused
+  before anything starts, and the workspace's repository list says so.
+
 - A prompt too long for a vendor CLI's command line fails with what to shorten, not
   with "Argument list too long".
 

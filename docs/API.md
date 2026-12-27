@@ -810,7 +810,7 @@ repository has:
 | `rootPath`, `name` | The folder with links resolved, and its last part |
 | `baseBranch` | A branch name or `null` |
 | `isDefault` | New threads and Companion sessions start here. At most one |
-| `available`, `reason` | Whether the folder can be used now, and if not, why |
+| `available`, `reason` | Whether new work can start in the folder now, and if not, why |
 
 `PUT` takes `{ expectedRevision, instructions?, repos? }`, `repos` being a list of
 `{ rootPath, baseBranch?, isDefault? }`. Each part you send replaces the stored
@@ -825,7 +825,7 @@ repeated request is safe. What breaks a rule gets `400` with a sentence and a
 | `too_many_repos` | At most 50 repositories |
 | `several_defaults` | One default |
 | `duplicate_repo` | Each folder once, after links are resolved |
-| `folder_unavailable` | A new folder exists and is one a [chat may use](MULTI-REPO.md#project-folder-of-a-chat). A stored one that went away may stay |
+| `folder_unavailable` | A new folder exists and is one a new [chat may use](MULTI-REPO.md#project-folder-of-a-chat), with the default execution environment if there is one. A stored one that went away may stay |
 | `invalid_branch` | A valid branch name |
 
 [Multi-repo workflows](MULTI-REPO.md#instructions-and-repositories-of-a-workspace)

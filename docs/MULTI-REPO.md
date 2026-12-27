@@ -104,7 +104,8 @@ working directory and the folder listing in the prompt. Chats without one keep w
 - With an [execution environment](EXECUTION_ENVIRONMENTS.md) selected, that
   environment's folders apply instead, also for a vendor CLI and attached files.
   Links are resolved first here too. The default environment counts from the first
-  message: a folder it does not approve is refused then, and no chat is made.
+  message: a folder it does not approve is refused then, and no chat is made. The
+  same goes for light threads, Companion sessions and the repository list.
 - A conversation has begun once its first message runs or waits; its folder cannot
   be chosen after that. Files uploaded to the chat before are copied into the
   chosen folder (`.octipus/attachments/<chat>`), except over SSH.
