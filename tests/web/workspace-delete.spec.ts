@@ -224,7 +224,7 @@ test('files that could not be removed are named where the workspaces are', async
   expect((await new AxeBuilder({ page }).include('[aria-label="Deleted workspaces"]').analyze()).violations).toEqual([]);
 });
 
-for (const [left, text] of [[['/data/a'], 'Some of its files are still there: the list of workspaces names them.'], [[], 'Some of its files could not be removed: the server log says why.']] as const)
+for (const [left, text] of [[['/data/a'], 'Something is left: the list of workspaces names it.'], [[], 'The last checks failed: the server log says why.']] as const)
   test(`files that were given up are not said to go on being removed, ${left.length} named`, async ({ authenticatedPage: page }) => {
     const answers: Answer[] = [];
     const { state } = await setup(page, answers);
@@ -239,7 +239,7 @@ for (const [left, text] of [[['/data/a'], 'Some of its files are still there: th
     await confirm(page).click();
     await expect(notice(page)).toHaveText(`Deleted Solar map. ${text}`);
     await picker(page).click();
-    await expect(popup(page).getByRole('list', { name: 'Deleted workspaces' })).toContainText(left.length ? 'Solar map was deleted, but 1 thing is still there.' : 'Some of its files could not be removed');
+    await expect(popup(page).getByRole('list', { name: 'Deleted workspaces' })).toContainText(left.length ? 'Solar map was deleted, but 1 thing is still there.' : 'The last checks failed; the server log says why.');
   });
 
 test('a changed workspace is shown again before it can be deleted', async ({ authenticatedPage: page }) => {
@@ -433,6 +433,29 @@ test('a page that did not start the deletion says how it ended', async ({ authen
   becomes('done');
   await expect(notice(page)).toHaveText('Deleted Solar map.');
   expect(await drafts(page)).toEqual(['octipus.note-draft.ws-1.new-y']);
+});
+
+test('a page that broke stops asking', async ({ authenticatedPage: page }) => {
+  const { state } = await setup(page);
+  await page.goto('/tasks');
+  await expect(picker(page)).toContainText('Solar map');
+  state.now = progress('stopping');
+  await denied(page, 'deleting');
+  await expect(notice(page)).toHaveText('Solar map is being deleted.');
+  let asked = 0;
+  await page.route('**/api/me/workspaces', route => {
+    asked += 1;
+    return json(route, 500, { error: 'Busy' });
+  });
+  state.now = shown;
+  await expect.poll(() => asked).toBe(1);
+  // The part of the app for another page is not there any more.
+  await page.route('**/*.js', route => route.abort());
+  await page.evaluate(() => { history.pushState(null, '', '/skills'); dispatchEvent(new PopStateEvent('popstate', { state: null })); });
+  await expect(page.getByRole('alert')).toContainText('This page could not be loaded');
+  const before = asked;
+  await page.waitForTimeout(5000);
+  expect(asked).toBe(before);
 });
 
 test('the name is sent as it was typed, also after a rename elsewhere', async ({ authenticatedPage: page }) => {

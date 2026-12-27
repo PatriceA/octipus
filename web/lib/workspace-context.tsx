@@ -123,8 +123,8 @@ const askAgain = (err: unknown) =>
 /** What the user is told of a deletion that is over. */
 function endedText(name: string, { state, left, failing }: DeletionProgress): string {
   if (state !== 'done') return `Deleted ${name}. Remaining files are being removed.`;
-  if (left.length) return `Deleted ${name}. Some of its files are still there: the list of workspaces names them.`;
-  return failing ? `Deleted ${name}. Some of its files could not be removed: the server log says why.` : `Deleted ${name}.`;
+  if (left.length) return `Deleted ${name}. Something is left: the list of workspaces names it.`;
+  return failing ? `Deleted ${name}. The last checks failed: the server log says why.` : `Deleted ${name}.`;
 }
 
 /** Asks until the deletion is over or the workspace is there as before; `running` hears of each answer until then. Throws once the user is `gone`. */
@@ -292,8 +292,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const leavingRef = useRef<string | null>(null);
   /** The deletions that are followed to their end, or were given up on this page. */
   const followedRef = useRef(new Set<string>());
-  /** Aborted when the user signs out or another one is here: neither is told of this one's deletions. */
+  /** Aborted when the user signs out, another one is here or the page is gone: nobody is told of this one's deletions then. */
   const accountRef = useRef(new AbortController());
+  useEffect(() => {
+    // React's strict mode runs this, its end and this again.
+    if (accountRef.current.signal.aborted) accountRef.current = new AbortController();
+    return () => accountRef.current.abort();
+  }, []);
   /** The selection as of the last change, for callbacks that outlive a render. */
   const activeIdRef = useRef<string | null>(null);
   /**

@@ -315,7 +315,7 @@ export function PendingDeletions() {
       {open.map(({ workspaceId, name, state, left, failing }) => (
         <li key={workspaceId} className="[overflow-wrap:anywhere]">
           {!isDeleted({ state }) ? `${name} is being deleted.`
-            : !left.length ? `${name || 'A workspace'} was deleted. ${state === 'done' ? 'Some of its files could not be removed; the server log says why.' : 'Its files are being removed.'}`
+            : !left.length ? `${name || 'A workspace'} was deleted. ${state === 'done' ? 'The last checks failed; the server log says why.' : 'Its files are being removed.'}`
               : <details>
                 <summary className="cursor-pointer">{`${name || 'A workspace'} was deleted, but ${state === 'done' ? `${several(left.length, 'thing is', 'things are')} still there` : `${several(left.length, 'thing', 'things')} could not be removed yet`}.`}</summary>
                 <ul className="mt-1 list-disc pl-4">{left.map(line => <li key={line}>{line}</li>)}</ul>
