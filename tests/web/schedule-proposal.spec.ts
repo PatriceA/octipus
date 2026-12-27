@@ -58,3 +58,17 @@ test('a proposal that is gone is not reported as scheduled', async ({ authentica
   await card.getByRole('button', { name: 'Schedule', exact: true }).click();
   await expect(card.getByRole('alert')).toContainText('no longer there');
 });
+
+test('a schedule the words cannot say in full is shown as its expression', async ({ authenticatedPage: page }) => {
+  for (const [cronExpression, shown] of [
+    ['0 9 1 * *', '0 9 1 * *'],
+    ['*/15 9-17 * * 1-5', '*/15 9-17 * * 1-5'],
+    ['0 9,17 * * *', '0 9,17 * * *'],
+    ['0 9 * * 6,7', 'Sat, Sun at 09:00'],
+    ['* 9 * * *', 'Every day at 09:00'],
+  ]) {
+    const { card } = await openChat(page, proposal({ cronExpression }));
+    await expect(card).toContainText(shown);
+    if (shown === cronExpression) await expect(card).not.toContainText('Every');
+  }
+});

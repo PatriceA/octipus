@@ -76,9 +76,9 @@ const MONTH_NAMES: [&str; 12] = [
 const DAY_NAMES: [&str; 7] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
 /// One cron field as a bit set: `*`, `a`, `a-b`, each with an optional
-/// `/step`, in a comma list. `names[0]` stands for `min`. `None` where the
-/// text is none of that or a number is out of range.
-fn field(text: &str, min: u32, max: u32, names: &[&str]) -> Option<u64> {
+/// `/step` of at most `widest`, in a comma list. `names[0]` stands for `min`.
+/// `None` where the text is none of that or a number is out of range.
+fn field(text: &str, min: u32, max: u32, names: &[&str], widest: u32) -> Option<u64> {
     let number = |v: &str| {
         (!v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
             .then(|| v.parse::<u32>().ok())
@@ -94,13 +94,21 @@ fn field(text: &str, min: u32, max: u32, names: &[&str]) -> Option<u64> {
     let mut set = 0;
     for part in text.split(',') {
         let (range, step) = match part.split_once('/') {
-            Some((range, step)) => (range, Some(number(step).filter(|n| (1..=max).contains(n))?)),
+            Some((range, step)) => (
+                range,
+                Some(number(step).filter(|n| (1..=widest).contains(n))?),
+            ),
             None => (part, None),
         };
         let (from, to) = if range == "*" {
             (min, max)
         } else if let Some((from, to)) = range.split_once('-') {
-            (value(from)?, value(to)?)
+            let (from, mut to) = (value(from)?, value(to)?);
+            // `sat-sun`: at the end of a range of weekdays, `sun` is 7.
+            if to == 0 && from > 0 && names.len() == DAY_NAMES.len() {
+                to = max;
+            }
+            (from, to)
         } else {
             let from = value(range)?;
             // `5/10` runs from 5 to the end.
@@ -131,14 +139,27 @@ struct Cron {
 impl Cron {
     fn parse(parts: [&str; 5]) -> Option<Self> {
         let [minute, hour, day, month, weekday] = parts;
-        let mut weekdays = field(weekday, 0, 7, &DAY_NAMES)?;
+        // `?` is Quartz for "no value" in a day field.
+        let unset = |part| if part == "?" { "*" } else { part };
+        let (day, weekday) = (unset(day), unset(weekday));
+        // A step wider than its field leaves one value. Without a day
+        // restriction such an expression keeps the older reading.
+        let by_day = [day, month, weekday] != ["*"; 3];
+        let widest = |max| if by_day { u32::MAX } else { max };
+        let mut weekdays = field(weekday, 0, 7, &DAY_NAMES, widest(7))?;
         // 7 is Sunday too.
         weekdays |= weekdays >> 7;
         Some(Self {
-            minutes: field(minute, 0, 59, &[])?,
-            hours: field(hour, 0, 23, &[])?,
-            days: field(day, 1, 31, &[])?,
-            months: field(month, 1, 12, &MONTH_NAMES)?,
+            // A bare `*` minute has always meant :00 here: every minute would
+            // turn a saved `* 9 * * *` into sixty runs.
+            minutes: if minute == "*" {
+                1
+            } else {
+                field(minute, 0, 59, &[], widest(59))?
+            },
+            hours: field(hour, 0, 23, &[], widest(23))?,
+            days: field(day, 1, 31, &[], widest(31))?,
+            months: field(month, 1, 12, &MONTH_NAMES, widest(12))?,
             weekdays,
             either_day: !day.starts_with('*') && !weekday.starts_with('*'),
         })
@@ -358,6 +379,14 @@ mod tests {
             ("30 */2 * * *", "2026-11-25T10:30:00.000"),
             ("0 0 29 2 *", "2028-02-29T00:00:00.000"),
             ("0 0 30 2 *", "NaN"),
+            // A `*` minute is :00, as it always was; `*/1` is every minute.
+            ("* 9 * * *", "2026-11-26T09:00:00.000"),
+            ("* * * * *", "2026-11-25T11:00:00.000"),
+            ("*/1 * * * *", "2026-11-25T10:21:00.000"),
+            ("0 9 * * sat-sun", "2026-11-28T09:00:00.000"),
+            ("0 9 ? * MON", "2026-11-30T09:00:00.000"),
+            ("0 */24 * * 1", "2026-11-30T00:00:00.000"),
+            ("*/60 9 * * 1", "2026-11-30T09:00:00.000"),
         ] {
             assert_eq!(at(expr), want, "{expr}");
         }
