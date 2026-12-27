@@ -13,14 +13,14 @@ const SPACE_CHAT: &str = "cccccccc-0000-4000-8000-0000000000ff";
 
 /// The install's root, a folder configured as an additional path with one
 /// repository in it, and a folder outside both.
-struct Folders {
-    root: tempfile::TempDir,
-    allowed: tempfile::TempDir,
-    outside: tempfile::TempDir,
+pub(super) struct Folders {
+    pub(super) root: tempfile::TempDir,
+    pub(super) allowed: tempfile::TempDir,
+    pub(super) outside: tempfile::TempDir,
 }
 
 impl Folders {
-    async fn new(pool: &PgPool, fake: &Fake) -> Self {
+    pub(super) async fn new(pool: &PgPool, fake: &Fake) -> Self {
         let f = Self {
             root: tempfile::tempdir().unwrap(),
             allowed: tempfile::tempdir().unwrap(),
@@ -38,10 +38,10 @@ impl Folders {
         .await;
         f
     }
-    fn repo(&self) -> std::path::PathBuf {
+    pub(super) fn repo(&self) -> std::path::PathBuf {
         real(self.allowed.path()).join("repo")
     }
-    fn files(&self) -> std::path::PathBuf {
+    pub(super) fn files(&self) -> std::path::PathBuf {
         real(self.root.path()).join(format!("users/{ALICE}/workspaces/default/files"))
     }
     /// Every file named `name` under the three folders.
@@ -262,10 +262,10 @@ async fn a_lane_worktree_wins_and_a_space_ignores_the_project_folder() {
 
 /// A stand-in `claude` that writes `from-cli.txt` where it starts and notes
 /// each start as one line: its folder, then its arguments.
-struct FakeClaude(tempfile::TempDir);
+pub(super) struct FakeClaude(tempfile::TempDir);
 
 impl FakeClaude {
-    async fn new(pool: &PgPool) -> Self {
+    pub(super) async fn new(pool: &PgPool) -> Self {
         let bin = tempfile::tempdir().unwrap();
         let claude = bin.path().join("claude");
         std::fs::write(
@@ -297,7 +297,7 @@ echo '{"type":"result","subtype":"success","result":"cli done","session_id":"v",
         .await;
         Self(bin)
     }
-    fn started(&self) -> Vec<String> {
+    pub(super) fn started(&self) -> Vec<String> {
         self.read("claude.log").lines().map(str::to_owned).collect()
     }
     /// The messages every start was given.

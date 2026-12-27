@@ -31,6 +31,11 @@ Cancelling one needs your words from the current message, as for a goal. Light
 threads have no token budget of their own. See
 [Project home](WORKSPACE_DESK.md#project-home).
 
+Companion knows the [repositories of the workspace](MULTI-REPO.md#instructions-and-repositories-of-a-workspace)
+and starts a thread or session in the one the work belongs to. With several it
+says which one it chose. When it names none, the work starts in the default
+repository.
+
 ## Because you said…
 
 Companion's writes are tied to your own words. Creating a goal, adopting work, starting a project or maintenance session, sending a session instructions and continuing paused work each carry a basis: a short quote of what you asked for. The server checks the quote, after folding case, accents and typographic quotes, against one of two sources:
@@ -49,6 +54,8 @@ Messages Companion sends to project sessions start with a line saying they come 
 ## Standing instructions
 
 Tell Companion how you want it to work ("ask me before any production deploy", "leave the billing service alone") and it saves the instruction as your exact words, quoted from the message you just sent; the server checks the quote. Saving or removing one goes through Companion's write permission, so with the default setting you confirm it. Companion's own wording is kept only as a note: what it follows is your quote. Saved instructions are part of every Companion turn, including background check-ins, so they do not depend on a transcript or a briefing. Companion replaces or withdraws one only when you say so. The Companion page lists them under **Standing instructions** with "From your message on …" and a **Remove** button. Instructions guide Companion; they never grant permissions it does not already have. An instruction tied to a goal stops applying when the goal ends, and one with an end date stops on that date. At most 50 are kept.
+
+Companion also follows the instructions of the workspace, in their current text. Those are for every agent of the workspace, and you edit them yourself.
 
 ## When Companion tells you something
 

@@ -1,5 +1,6 @@
 import { json } from './fixtures/api-stubs';
 import { expect, test } from './fixtures/auth';
+import { openProject } from './fixtures/threads';
 
 test.use({ viewport: { width: 390, height: 844 } });
 
@@ -26,6 +27,19 @@ test('Memory opens the source and handles unavailable history without losing the
   await expect(page.getByRole('listitem').getByRole('alert')).toContainText('Permission denied');
   await page.getByRole('button', { name: 'Dismiss error' }).click();
   await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('Memory says where a fact is used', async ({ authenticatedPage: page }) => {
+  await openProject(page);
+  const fact = (id: string, workspaceId: string | null) => ({
+    id, workspaceId, factType: 'preference', content: `Fact ${id}`, confidence: 1, updatedAt: '2026-12-03T08:00:00Z', accessCount: 0,
+  });
+  await page.route('**/api/memory', route => json(route, 200, { memories: [fact('everywhere', null), fact('here', 'ws-solar'), fact('there', 'ws-garden')], total: 3, includeHistory: false }));
+  await page.goto('/memory');
+  const row = (text: string) => page.getByRole('listitem').filter({ hasText: text });
+  await expect(row('Fact everywhere')).toContainText('All workspaces');
+  await expect(row('Fact here')).toContainText('This workspace');
+  await expect(row('Fact there')).toContainText('Only in Garden');
 });
 
 test('filtering by assigned model preserves an unsaved topic edit', async ({ authenticatedPage: page }) => {

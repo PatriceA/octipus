@@ -731,6 +731,10 @@ async fn keep_files(ctx: &Ctx<'_>, files: &[(String, &[u8])]) -> Option<Vec<Stri
     .await
     .map_err(|err| tracing::warn!(%err, "Could not keep a channel file with the conversation"))
     .ok()?;
+    if let Err(err) = crate::project_folder::ignore_attachments(&root) {
+        tracing::warn!(%err, channel = ctx.channel.kind(), "Could not keep a channel file with the conversation");
+        return None;
+    }
     let mut paths = Vec::new();
     for (name, bytes) in files {
         let path = format!(

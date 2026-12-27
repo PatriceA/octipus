@@ -242,6 +242,11 @@ pub fn normalize_image_bytes(bytes: &[u8], cache_dir: &str) -> Result<MediaRef, 
     } else {
         "jpg"
     };
+    // The folder the cache is in may be a project with its own repository.
+    // Any other `cache_dir`, as one reached by a link, is not the app's alone.
+    if Path::new(cache_dir).ends_with(MEDIA_CACHE_DIR) {
+        keep_out_of_git(Path::new(cache_dir)).map_err(|e| MediaError::Failed(e.to_string()))?;
+    }
     let path = Path::new(cache_dir).join(format!("{sha256}.{ext}"));
     write_private(&path, &out).map_err(|e| MediaError::Failed(e.to_string()))?;
     Ok(MediaRef {
@@ -249,6 +254,26 @@ pub fn normalize_image_bytes(bytes: &[u8], cache_dir: &str) -> Result<MediaRef, 
         mime_type,
         sha256,
     })
+}
+
+/// Makes the app's own folder `dir`, with a `.gitignore` that hides all of it
+/// from a repository around it. One that exists stays as it is.
+///
+/// # Errors
+/// The folder or the file cannot be written.
+pub fn keep_out_of_git(dir: &Path) -> std::io::Result<()> {
+    use std::io::Write as _;
+    std::fs::create_dir_all(dir)?;
+    // `create_new` does not follow a link.
+    let new = std::fs::File::options()
+        .write(true)
+        .create_new(true)
+        .open(dir.join(".gitignore"));
+    match new {
+        Ok(mut file) => file.write_all(b"*\n"),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(e),
+    }
 }
 
 /// `writeFile(path, data, { mode: 0o600 })` after `mkdir -p` of its directory.

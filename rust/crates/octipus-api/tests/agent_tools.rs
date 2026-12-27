@@ -21,6 +21,8 @@ mod questions;
 mod steering;
 #[path = "agent_tools/unattended.rs"]
 mod unattended;
+#[path = "agent_tools/workspace_project.rs"]
+mod workspace_project;
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
@@ -380,12 +382,24 @@ async fn chat(app: &Router, message: &str) -> (StatusCode, Value) {
 }
 
 async fn request(app: &Router, method: &str, path: &str, body: Value) -> (StatusCode, Value) {
+    request_in(app, "", method, path, body).await
+}
+
+/// [`request`] with `workspace` selected; the user's default when empty.
+async fn request_in(
+    app: &Router,
+    workspace: &str,
+    method: &str,
+    path: &str,
+    body: Value,
+) -> (StatusCode, Value) {
     let body = body.to_string();
     let mut req = Request::builder()
         .method(method)
         .uri(path)
         .header("authorization", "Bearer alice")
         .header("content-type", "application/json")
+        .header("x-octipus-workspace", workspace)
         // The native pipeline buffers only a body of known length.
         .header("content-length", body.len())
         .body(Body::from(body))

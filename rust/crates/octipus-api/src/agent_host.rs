@@ -1231,6 +1231,17 @@ async fn root_setup(
         files: folder.clone(),
     };
     let mut attached = octipus_agent::service::Attached::default();
+    // Those turns are answered with a prompt of their own, for others to read.
+    let workspace_instructions = if email || group || remote.is_some() {
+        String::new()
+    } else {
+        crate::workspace_project::instructions(&db, &session_id).await?
+    };
+    let workspace_repositories = if supervisor.is_some() {
+        crate::workspace_project::repositories(&db, workspace.as_deref()).await?
+    } else {
+        String::new()
+    };
     let extra_context = if let Some(room) = &remote {
         crate::federation::remote_spaces::agent::turn_context(&state, &user, room).await?
     } else {
@@ -1375,6 +1386,8 @@ async fn root_setup(
         extra_context,
         attached,
         plugin_sections: plugin_sections(&state, octipus_agent::prompt::ROOT_ROLE).await,
+        workspace_instructions,
+        workspace_repositories,
         companion_tools: if companion.maintenance {
             Some(MAINTENANCE_TOOLS.iter().map(|t| (*t).to_owned()).collect())
         } else {
@@ -2072,6 +2085,8 @@ impl AgentHost {
     #[allow(clippy::too_many_lines)]
     pub(crate) async fn spawn_worker(&self, spec: WorkerSpec) -> Result<Arc<AgentHandle>, String> {
         let state = self.state.upgrade().ok_or("front shut down")?;
+        let system = spec.system_prompt.unwrap_or_default()
+            + &crate::workspace_project::instructions(&self.db, &spec.session_id).await?;
         let s = AgentSettings::read(&state).await;
         let client =
             KeyedProvider::new(&state, spec.row.clone()).in_session(spec.session_id.clone());
@@ -2150,23 +2165,18 @@ impl AgentHost {
         let client = client
             .with_cli_turn(executor.clone(), false)
             .with_cli_scope(Some(handle.id()), handle.context().topic, "general");
-        let mut agent = Agent::new(
-            client,
-            config,
-            spec.system_prompt.unwrap_or_default(),
-            tools,
-        )
-        .with_handle(Arc::clone(&handle))
-        .with_tool_sink(tools_sink)
-        .with_usage_sink(Arc::new(move |call| {
-            let (store, usage) = (Arc::clone(&store), usage.clone());
-            Box::pin(async move {
-                // A database outage must not fail the run (Node logs it too).
-                if let Err(err) = store.log_usage(&usage, &call).await {
-                    tracing::error!(%err, "Usage persistence failed");
-                }
-            })
-        }));
+        let mut agent = Agent::new(client, config, system, tools)
+            .with_handle(Arc::clone(&handle))
+            .with_tool_sink(tools_sink)
+            .with_usage_sink(Arc::new(move |call| {
+                let (store, usage) = (Arc::clone(&store), usage.clone());
+                Box::pin(async move {
+                    // A database outage must not fail the run (Node logs it too).
+                    if let Err(err) = store.log_usage(&usage, &call).await {
+                        tracing::error!(%err, "Usage persistence failed");
+                    }
+                })
+            }));
         if let Some(executor) = executor {
             let modules: Vec<&str> = s.modules_on.iter().map(String::as_str).collect();
             let registered: Vec<String> = registered_root_tools(is_lite(&spec.row, &s), &modules)

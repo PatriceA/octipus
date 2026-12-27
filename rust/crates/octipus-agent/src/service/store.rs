@@ -42,6 +42,17 @@ pub fn generation_of(context: &Value) -> String {
         .to_owned()
 }
 
+/// Whether the part `generation` of a conversation without kept workspace
+/// instructions began before they were kept, thus without any: it has sent a
+/// prompt. Its next turn keeps the current ones otherwise.
+#[must_use]
+pub fn began_without_instructions(context: &Value, generation: &str) -> bool {
+    context
+        .pointer("/staticPrompt/generation")
+        .and_then(Value::as_str)
+        == Some(generation)
+}
+
 /// A message row to insert.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewMessage {
