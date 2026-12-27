@@ -107,6 +107,7 @@ set also needs `npm ci`:
 ```bash
 rust/scripts/web-live.sh
 OCTIPUS_LIVE_RUST_ONLY=1 rust/scripts/web-live.sh   # the Rust set, without Node
+OCTIPUS_LIVE_RUST_ONLY=1 rust/scripts/web-live.sh two_users   # one test of it
 ```
 
 The Rust set uses the Chromium named in `OCTIPUS_TEST_CHROMIUM`, else the newest in

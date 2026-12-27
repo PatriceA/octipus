@@ -22,6 +22,7 @@ import { SteerReceipts } from '../shared/steer-receipts';
 import type { QueuedChatMessage } from '@/shared/gateway-protocol';
 import { configureLinks } from './links';
 import { hyperlinksEnabled } from '@/tui-kit/hyperlinks';
+import { findMessages, type Match, matchItems, matchPreview } from './message-search';
 import { isHistoryRow, OlderTurns, toChatMessage } from './older-turns';
 import { MentionSource } from './mentions';
 import { isModelList, modelCommand, modelItems, type ModelPick, sensitivityItems, sensitivityPreview } from './pickers';
@@ -190,6 +191,8 @@ export class OctipusTuiApp {
   private sessionList: SessionRow[] = [];
   /** Session to fall back to if the gateway refuses the one `/resume` switched to. */
   private sessionBeforeResume: string | null = null;
+  /** The message a search opened this session at: shown once its transcript is replayed. */
+  private opensAt: string | null = null;
   /** Replay the resumed session's transcript on the first connect. */
   private resumePending: boolean;
   private readonly exit: (code: number) => void;
@@ -1288,6 +1291,8 @@ export class OctipusTuiApp {
 
   /** Replace the transcript with a session's stored conversation (`/history`, `/resume`, `--session`). */
   private renderHistory(data: unknown): void {
+    const opensAt = this.opensAt;
+    this.opensAt = null;
     const rows = Array.isArray(data) ? data.filter(isHistoryRow) : [];
     this.messages.reset();
     this.subagents.reset();
@@ -1297,6 +1302,7 @@ export class OctipusTuiApp {
     void this.older.loadImages(messages);
     this.messages.scrollToBottom();
     this.pushMessage('system', `Session ${this.sessionId.slice(0, 8)} · ${rows.length} message${rows.length === 1 ? '' : 's'} replayed.`);
+    if (opensAt) void this.showMessage(opensAt);
   }
 
   /** Derive the HTTP API base from the gateway WS URL (ws://host:port/gateway
@@ -1821,6 +1827,51 @@ export class OctipusTuiApp {
       .finally(() => this.tui.requestRender());
   }
 
+  // ── Find ───────────────────────────────────────────────────────
+
+  /** `/find <words>`: pick a message that contains them, in any chat; its chat opens there. */
+  private openFindPicker(words: string): void {
+    if (words.length < 2) { this.pushMessage('system', 'Usage: /find <words>. It finds messages with every word in all your chats; "in quotes" is one phrase. /search looks through this transcript.'); return; }
+    const list = this.openPicker<Match>(`Find: ${words}`, [], match => {
+      if (match.sessionId !== this.sessionId) {
+        this.resumeSession(match.sessionId);
+        this.opensAt = match.messageId ?? null;
+      } else if (match.messageId) this.goTo(match.messageId);
+    }, matchPreview, 'Searching…');
+    if (!list) return;
+    findMessages(path => this.adapter.getJson(path), words)
+      .then(({ matches, hasMore }) => {
+        list.setItems(matchItems(matches, this.sessionId), 'No chat contains this.');
+        if (hasMore) this.queue.setHint('More chats match: add a word to /find to narrow it', 6000);
+      })
+      .catch((error: unknown) => list.setItems([], `Could not search: ${error instanceof Error ? error.message : String(error)}`))
+      .finally(() => this.tui.requestRender());
+  }
+
+  /** Go to a stored message of this session. An answer that arrived live is not known by its id: the replay names it. */
+  private goTo(id: string): void {
+    if (this.messages.has(id) || this.turn || !this.adapter.sendCommand('history')) { void this.showMessage(id); return; }
+    this.opensAt = id;
+  }
+
+  /** Scroll to a stored message of this session, loading older turns until it is there. */
+  private async showMessage(id: string): Promise<void> {
+    const from = this.sessionId;
+    this.queue.setHint('Going to the message…', 4000);
+    this.tui.requestRender();
+    const reached = await this.older.reach(id);
+    if (this.sessionId !== from) return;
+    if (!reached) {
+      const older = this.messages.getOlder();
+      this.pushMessage('system', `Error: Could not go to the message: ${older.state === 'failed' ? older.reason : 'it is not in this transcript'}.`);
+      return;
+    }
+    this.queue.setHint('The message found is at the top · End returns to the latest', 6000);
+    if (this.transcript) this.transcript.target = id;
+    else this.messages.scrollToMessage(id);
+    this.tui.requestRender();
+  }
+
   /** Can a message be sent in place of an earlier one now? Says why not. */
   private mayReplace(): boolean {
     const why = !this.sessionUsed ? 'Nothing was said in this chat yet.'
@@ -2080,6 +2131,7 @@ export class OctipusTuiApp {
     this.replacement = null;
     this.replayAfter = null;
     this.setEditing(null);
+    this.opensAt = null;
     this.forgetTurn();
     if (this.queue.size) this.pushMessage('system', `${this.queue.drain().length} queued message(s) dropped: they were for the previous session.`);
     const kept = this.keptRows().length + this.holding.size + [...this.kept.values()].filter(entry => entry.takeBack === 'edit').length;
@@ -2222,6 +2274,8 @@ export class OctipusTuiApp {
       case 'theme':
         this.setTheme(value);
         return;
+      case 'find':
+        this.openFindPicker(value); return;
       case 'followup':
         this.setFollowUp(value);
         return;

@@ -133,13 +133,19 @@ export function NotesWorkspace() {
     isSpace,
     canWrite,
     onCreated: (id) => {
-      setComposing(false);
       // The new note gets its address; Back does not return to the blank form.
+      // `composing` ends once the address has it: ended here, the editor would
+      // close for a moment, and lose the caret and what is typed meanwhile.
       trail.markReplace();
       router.replace(notesHref({ note: id }));
     },
     onSaved: invalidateAll,
   });
+  const [shownId, setShownId] = useState(selectedId);
+  if (shownId !== selectedId) {
+    setShownId(selectedId);
+    if (selectedId) setComposing(false);
+  }
   const { detail, live, liveSynced, personal, openArchived } = note;
   const openTask = useCallback((taskId: string) => router.push(`/tasks?list=all&task=${encodeURIComponent(taskId)}`), [router]);
   const todos = useNoteTodos({
@@ -629,6 +635,7 @@ export function NotesWorkspace() {
                   live={live}
                   liveLoading={isSpace && !!selectedId && !liveSynced}
                   autosave={note.autosave}
+                  editorKey={note.editorKey}
                   onTitleEditing={note.setTitleEditing}
                   autoFocus={composing && !selectedId}
                   onEscape={() => undefined}

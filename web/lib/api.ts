@@ -154,6 +154,7 @@ class ApiClient {
     body?: unknown,
     readOptions: ReadOptions = {},
     extraHeaders: Record<string, string> = {},
+    keepalive = false,
   ): Promise<T> {
     const headers: Record<string, string> = {
       ...extraHeaders,
@@ -194,6 +195,7 @@ class ApiClient {
           headers,
           body: body ? JSON.stringify(body) : undefined,
           credentials: 'include',
+          ...(keepalive ? { keepalive } : {}),
         });
       } catch (err) {
         // Network-level failure (connection refused/reset) — typically the
@@ -260,6 +262,11 @@ class ApiClient {
 
   patch<T>(path: string, body?: unknown): Promise<T> {
     return this.request<T>('PATCH', path, body);
+  }
+
+  /** A small change that is still sent when the page closes meanwhile. */
+  patchOnLeaving<T>(path: string, body: unknown): Promise<T> {
+    return this.request<T>('PATCH', path, body, {}, {}, true);
   }
 
   /** `body`: for the few DELETE routes that take one (a reason for the audit log). */

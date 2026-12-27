@@ -1,6 +1,7 @@
 {
   "models": ["fake-model"],
   "rules": [
+    {"match": {"lastUser": "When does the harbour open", "anyText": "The harbour opens at nine"}, "reply": {"text": "It opens at nine."}},
     {"match": {"lastUser": "Greet Ada with the plugin", "tool": "mcp__plugin_greeter__hello", "afterTool": false}, "reply": {"toolCalls": [{"name": "mcp__plugin_greeter__hello", "arguments": {"name": "Ada"}}]}},
     {"match": {"lastUser": "Greet Ada with the plugin", "afterTool": true, "anyText": "Hello, Ada, from version one"}, "reply": {"text": "The plugin answered as version one."}},
     {"match": {"lastUser": "Greet Ada with the plugin", "afterTool": true, "anyText": "Welcome back, Ada, from version two"}, "reply": {"text": "The plugin answered as version two."}},

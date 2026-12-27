@@ -92,6 +92,8 @@ function formatDate(dateStr: string): string {
 }
 
 // --- Upload Dialog ---
+interface UploadedFile { id: string; filename: string; status: string }
+
 function UploadDialog({ onClose }: { onClose: () => void }) {
   const queryClient = useQueryClient();
   const [error, setError] = useState('');
@@ -121,9 +123,13 @@ function UploadDialog({ onClose }: { onClose: () => void }) {
     setError('');
     setUploading(true);
     try {
-      await api.upload('/documents/upload', selectedFiles);
+      const { uploaded } = await api.upload<{ uploaded: UploadedFile[] }>('/documents/upload', selectedFiles);
       queryClient.invalidateQueries({ queryKey: ['documents'] });
-      onClose();
+      // The server answers for each file: one it did not take has no id. Those stay chosen, with the reason.
+      const refused = uploaded.flatMap((file, i) => (file.id ? [] : [{ file: selectedFiles[i], reason: `${file.filename}: ${file.status}` }]));
+      if (refused.length === 0) return onClose();
+      setSelectedFiles(refused.map((r) => r.file));
+      setError(refused.map((r) => r.reason).join('\n'));
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Upload failed');
     } finally {
@@ -147,7 +153,7 @@ function UploadDialog({ onClose }: { onClose: () => void }) {
 
         <div className="p-4 space-y-4">
           {error && (
-            <div className="text-sm text-error bg-error-container/60 rounded-lg px-3 py-2">
+            <div role="alert" className="whitespace-pre-line text-sm text-error bg-error-container/60 rounded-lg px-3 py-2">
               {error}
             </div>
           )}

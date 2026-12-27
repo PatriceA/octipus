@@ -3862,6 +3862,11 @@
     },
     {
       "method": "GET",
+      "path": "/api/sessions/search",
+      "group": "sessions"
+    },
+    {
+      "method": "GET",
       "path": "/api/sessions/stats/active",
       "group": "sessions"
     },

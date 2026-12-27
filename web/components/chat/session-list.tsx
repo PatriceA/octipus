@@ -1,7 +1,7 @@
 'use client';
 
 import { AlarmClock, AlarmClockOff, CircleCheck, Code2, Globe, Hash, MessageSquare, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Search, Smartphone, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { useWorkspaceLayout } from '@/lib/workspace-layout';
 
@@ -52,6 +52,8 @@ interface SessionListProps {
   onLifecycle?: (id: string, change: SessionLifecycle) => void;
   /** Idle days before an unkept session is auto-deleted (0 = never). */
   retentionDays?: number;
+  /** What a search finds beyond the names; `listed` are the sessions shown for it already. */
+  matches?: (query: string, listed: ReadonlySet<string>) => ReactNode;
 }
 
 function getTimeGroup(dateStr: string): string {
@@ -128,6 +130,7 @@ export function SessionList({
   onTogglePin,
   onLifecycle,
   retentionDays,
+  matches,
 }: SessionListProps) {
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const density = useWorkspaceLayout(state => state.sessionDensity);
@@ -256,7 +259,7 @@ export function SessionList({
       <div className="flex-1 overflow-y-auto px-2 pb-2">
         {Object.keys(grouped).length === 0 && (
           <div className="px-3 py-8 text-center text-xs text-on-surface-variant">
-            {(filter !== 'all' || query) ? 'No sessions match your search or filter.' : 'No sessions found'}
+            {(filter !== 'all' || query) ? 'No session names match your search or filter.' : 'No sessions found'}
           </div>
         )}
 
@@ -462,6 +465,7 @@ export function SessionList({
             </div>
           </div>
         ))}
+        {query && matches?.(search.trim(), new Set(filtered.map(session => session.id)))}
       </div>
     </div>
   );
