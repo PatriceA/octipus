@@ -1147,6 +1147,10 @@ export default function ChatPage() {
       });
       queueOp({ type: 'chat.queue.reorder', ids });
     },
+    onEditLost: (draft: string) => {
+      composerRef.current?.appendText(draft);
+      if (activeSessionId) noteInChat(activeSessionId, 'That message no longer waits, so the edit was not applied. The edited text is back in the composer.');
+    },
   };
   /** Mod+Shift+Enter: the first queued message that can be a steer. */
   const steerFirstQueued = () => {
@@ -2949,7 +2953,7 @@ export default function ChatPage() {
             </span>)}
           </div>}
           {activeSessionId && (
-            <QueuedMessages items={activeQueue} running={isLoading} cannotSteer={cannotSteer[activeSessionId] ?? {}} {...queueActions} />
+            <QueuedMessages sessionId={activeSessionId} items={activeQueue} running={isLoading} cannotSteer={cannotSteer[activeSessionId] ?? {}} {...queueActions} />
           )}
           <PromptInput
             onSend={sendMessage}

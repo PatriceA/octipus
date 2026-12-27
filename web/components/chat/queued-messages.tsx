@@ -1,7 +1,7 @@
 'use client';
 
 import { ArrowUpRight, GripVertical, Pencil, Square, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { QueuedChatMessage } from '../../../src/shared/gateway-protocol';
 import { cn } from '@/lib/utils';
 
@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils';
  * steer (`cannotSteer`, the reason the server gave).
  */
 export interface QueuedMessagesProps {
+  sessionId: string;
   items: QueuedChatMessage[];
   /** A turn is running: "Steer now" and "Stop & send" apply. */
   running: boolean;
@@ -24,6 +25,8 @@ export interface QueuedMessagesProps {
   onSteer: (id: string) => void;
   onStopAndSend: (id: string) => void;
   onReorder: (ids: string[]) => void;
+  /** The message left the queue while its text was being changed. */
+  onEditLost: (draft: string) => void;
 }
 
 const moved = (ids: string[], from: number, to: number): string[] => {
@@ -33,9 +36,17 @@ const moved = (ids: string[], from: number, to: number): string[] => {
   return next;
 };
 
-export function QueuedMessages({ items, running, cannotSteer, onHold, onSave, onRelease, onDelete, onSteer, onStopAndSend, onReorder }: QueuedMessagesProps) {
-  const [editing, setEditing] = useState<{ id: string; draft: string } | null>(null);
+export function QueuedMessages({ sessionId, items, running, cannotSteer, onHold, onSave, onRelease, onDelete, onSteer, onStopAndSend, onReorder, onEditLost }: QueuedMessagesProps) {
+  const [editing, setEditing] = useState<{ sessionId: string; id: string; was: string; draft: string } | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
+  // Another session's edit waits until that session is open again.
+  const gone = editing?.sessionId === sessionId && !items.some(item => item.id === editing.id) ? editing : null;
+  const handedBack = useRef<typeof editing>(null);
+  useEffect(() => {
+    if (!gone || handedBack.current === gone) return;
+    handedBack.current = gone;
+    if (gone.draft.trim() && gone.draft !== gone.was) onEditLost(gone.draft);
+  }, [gone, onEditLost]);
   if (!items.length) return null;
   const pending = items.filter((item) => item.status === 'pending').map((item) => item.id);
   const move = (id: string, by: number) => {
@@ -95,7 +106,7 @@ export function QueuedMessages({ items, running, cannotSteer, onHold, onSave, on
                   }}>
                     <label className="sr-only" htmlFor={`queued-${item.id}`}>Edit queued message</label>
                     <textarea id={`queued-${item.id}`} autoFocus value={editing.draft} rows={2}
-                      onChange={(event) => setEditing({ id: item.id, draft: event.target.value })}
+                      onChange={(event) => setEditing({ ...editing, draft: event.target.value })}
                       onKeyDown={(event) => {
                         if (event.key === 'Escape') { event.preventDefault(); onRelease(item.id); setEditing(null); }
                         if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); }
@@ -129,7 +140,7 @@ export function QueuedMessages({ items, running, cannotSteer, onHold, onSave, on
                     </button>
                   ))}
                   {isPending && (
-                    <button type="button" aria-label="Edit queued message" onClick={() => { onHold(item.id); setEditing({ id: item.id, draft: item.content }); }}
+                    <button type="button" aria-label="Edit queued message" onClick={() => { onHold(item.id); setEditing({ sessionId, id: item.id, was: item.content, draft: item.content }); }}
                       className="rounded-full p-1 text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface">
                       <Pencil className="h-3.5 w-3.5" aria-hidden />
                     </button>
