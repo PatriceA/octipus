@@ -11,6 +11,7 @@ fn main() {
         "companion_update",
         "companion_notify",
         "companion_requests",
+        "companion_away",
         "quick_ask_held",
         "quick_ask_hide",
         "quick_ask_focus",

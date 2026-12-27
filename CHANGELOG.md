@@ -249,6 +249,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **The desktop app waits for you.** While the screen is locked or you have not
+  touched the computer for 5 minutes, it holds its notifications; when you are
+  back you get the one you missed, or one summary and the daily brief. Works on
+  Windows, macOS and Linux (X11 and Wayland). It is on by default: switch off
+  *Hold them while I’m away* on the Persona page to be notified at once.
+
 - **Instructions and repositories for a workspace.** The owner of a personal
   workspace can give it instructions that every new conversation there follows,
   including child agents, pipeline stages, vendor CLIs and Companion, and a list of

@@ -65,6 +65,18 @@ export function noteActivity(previous: BriefState | null, now: number): BriefSta
   return { activeAt: now, day, since: previous?.activeAt ?? null, open: true };
 }
 
+/** The brief after an absence the desktop app saw, from its start; one already open keeps its older start. */
+export function openBrief(since: number): void {
+  const state = read();
+  const now = Date.now();
+  write({
+    activeAt: state?.activeAt ?? now,
+    day: state?.day ?? localToday(new Date(now)),
+    since: state?.open && state.since != null ? Math.min(state.since, since) : since,
+    open: true,
+  });
+}
+
 export function dismissBrief(): void {
   const state = read();
   if (state) write({ ...state, open: false });

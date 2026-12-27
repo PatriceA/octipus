@@ -3,6 +3,8 @@ use tauri_plugin_store::StoreExt;
 use tauri::Manager as _;
 
 #[cfg(desktop)]
+mod away;
+#[cfg(desktop)]
 mod companion;
 #[cfg(desktop)]
 mod quick_ask;
@@ -94,6 +96,7 @@ pub fn run() {
             companion::companion_update,
             companion::companion_notify,
             companion::companion_requests,
+            away::companion_away,
             quick_ask::quick_ask_held,
             quick_ask::quick_ask_hide,
             quick_ask::quick_ask_focus,
@@ -117,6 +120,7 @@ pub fn run() {
             #[cfg(desktop)]
             {
                 companion::setup(app.handle())?;
+                away::setup(app.handle());
                 // Started at login: straight to the tray.
                 if std::env::args().any(|arg| arg == STARTED_AT_LOGIN_ARG) {
                     companion::hide_main(app.handle());
