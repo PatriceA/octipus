@@ -1079,6 +1079,14 @@ pub async fn boot(state: &Arc<AppState>, all_leases: bool, mcp_token: &std::path
         }
         bootstrap_artifact_settings(state).await;
     }
+    // Before anything resumes the work they were doing.
+    match tokio::task::spawn_blocking(octipus_tools::shell::left_over::stop).await {
+        Ok(0) | Err(_) => {}
+        Ok(stopped) => tracing::warn!(
+            stopped,
+            "Stopped commands and CLI agents that a killed server left running"
+        ),
+    }
     let permissions = match state.gateway_handler() {
         Some(d) => Arc::clone(d.permissions()),
         None => octipus_agent::permissions::PermissionManager::new(db.clone()),

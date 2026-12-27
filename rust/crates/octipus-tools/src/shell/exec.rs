@@ -418,7 +418,9 @@ pub fn exec(command: &str, cwd: &str, options: &ExecOptions) -> Result<ShellExec
         });
     }
     let mut cmd = command_for(&launch)?;
-    cmd.stdin(Stdio::piped())
+    let (mark, server) = super::left_over::mine();
+    cmd.env(mark, server)
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| spawn_error(&launch.argv[0], &e))?;

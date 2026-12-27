@@ -8,23 +8,22 @@ mod common;
 mod expected;
 #[path = "permissions/found.rs"]
 mod found;
-#[path = "permissions/gateway.rs"]
-mod gateway;
 #[path = "permissions/requests.rs"]
 mod requests;
 #[path = "permissions/seed.rs"]
 mod seed;
+#[path = "server/mod.rs"]
+mod server;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use found::Found;
-use gateway::Socket;
-use octipus_security::tokens::session_cache_key;
 use seed::{Ids, MARK, Owner, one_of_everything};
 use serde_json::{Map, Value, json};
+use server::Server;
+use server::gateway::Socket;
 use sqlx::{AssertSqlSafe, PgPool};
 
 const ALICE: &str = "a11ce000-0000-4000-8000-000000000001";
@@ -41,15 +40,6 @@ const PEOPLE: &[(&str, &str, bool)] = &[
     ("admin", "ad000000-0000-4000-8000-000000000004", true),
     ("nobody", "", false),
 ];
-
-struct Server(Child);
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
 
 async fn exec(db: &PgPool, sql: String) {
     sqlx::raw_sql(AssertSqlSafe(sql)).execute(db).await.unwrap();
@@ -96,21 +86,8 @@ async fn people(db: &PgPool) {
 
 /// Everybody is signed in, whatever the call before did to their session.
 async fn sign_in(db: &PgPool) {
-    let now = chrono::Utc::now();
-    let iso =
-        |t: chrono::DateTime<chrono::Utc>| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     for (name, id, admin) in PEOPLE.iter().filter(|p| !p.1.is_empty()) {
-        let value = json!({"userId": id, "username": name, "isAdmin": admin, "createdAt": iso(now),
-            "expiresAt": iso(now + chrono::Duration::hours(1)), "lastActivityAt": iso(now)});
-        sqlx::query(
-            "INSERT INTO kv_store (key, value, expires_at) VALUES ($1, $2, now() + interval '1 day')
-             ON CONFLICT (key) DO UPDATE SET value = $2, expires_at = now() + interval '1 day'",
-        )
-        .bind(session_cache_key(name))
-        .bind(value.to_string())
-        .execute(db)
-        .await
-        .unwrap();
+        server::sign_in(db, name, id, *admin).await;
     }
 }
 
@@ -168,62 +145,6 @@ async fn alices_rows(db: &PgPool, sql: &str) -> BTreeMap<String, String> {
         .into_iter()
         .map(|(t, v)| (t, v.unwrap_or_default()))
         .collect()
-}
-
-async fn start_server(url: &str, work: &std::path::Path) -> (Server, String) {
-    for _ in 0..5 {
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let log = std::fs::File::create(work.join("server.log")).unwrap();
-        let mut server = Server(
-            Command::new(env!("CARGO_BIN_EXE_octipus"))
-                .env_clear()
-                .current_dir(work)
-                .arg("serve")
-                .env("PATH", std::env::var_os("PATH").unwrap())
-                .env("HOME", work)
-                .env("NODE_ENV", "test")
-                .env("LOG_FORMAT", "json")
-                .env("STORAGE_MODE", "external")
-                .env("DATABASE_URL", url)
-                .env("DATA_DIR", work.join("data"))
-                .env("WORKSPACE_PATH", work.join("workspace"))
-                .env("DOCUMENTS_PATH", work.join("documents"))
-                .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-                .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-                .env("SESSION_SECRET", "test-only-session-secret-0123456789")
-                .env("OCTIPUS_CRON_OWNER", "off")
-                .env(
-                    "MODULES_ENABLED",
-                    "business,mail,scan-folders,protection,recall,inbox,artifacts,people,voice,channels",
-                )
-                .env("API_HOST", "127.0.0.1")
-                .env("API_PORT", port.to_string())
-                .env("API_RATE_LIMIT_PER_MINUTE", "0")
-                .env("RATE_LIMIT_MAX", "0")
-                .stdin(Stdio::null())
-                .stdout(log.try_clone().unwrap())
-                .stderr(log)
-                .spawn()
-                .unwrap(),
-        );
-        let base = format!("http://127.0.0.1:{port}");
-        let end = Instant::now() + Duration::from_mins(1);
-        while Instant::now() < end && server.0.try_wait().unwrap().is_none() {
-            let log = std::fs::read_to_string(work.join("server.log")).unwrap();
-            if log.contains("octipus front listening") {
-                return (server, base);
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    }
-    panic!(
-        "{}",
-        std::fs::read_to_string(work.join("server.log")).unwrap()
-    );
 }
 
 /// The status and what the first seconds of the answer held.
@@ -429,7 +350,18 @@ async fn nobody_reaches_what_belongs_to_somebody_else() {
         sets.push(one_of_everything(&db, &owner).await);
     }
     let work = tempfile::tempdir().unwrap();
-    let (_server, base) = start_server(&url, work.path()).await;
+    let server = Server::start(
+        &url,
+        work.path(),
+        &[
+            ("OCTIPUS_CRON_OWNER", "off"),
+            (
+                "MODULES_ENABLED",
+                "business,mail,scan-folders,protection,recall,inbox,artifacts,people,voice,channels",
+            ),
+        ],
+    )
+    .await;
     let http = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
@@ -440,7 +372,7 @@ async fn nobody_reaches_what_belongs_to_somebody_else() {
         rows: snapshot_sql(&db, &sets).await,
         db,
         http,
-        base,
+        base: server.base.clone(),
         contract: read_json("contract/openapi.json"),
         messages: messages["x-messages"]["clientToServer"]
             .as_object()

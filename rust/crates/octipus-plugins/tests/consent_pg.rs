@@ -149,6 +149,33 @@ async fn consent_refuses_another_hash_and_installs_the_one_shown() {
     );
     let view = svc.consent_view("wasm-echo").await.unwrap();
     assert_eq!(view["contentHash"], json!(staged.content_hash));
+
+    // Killed during an upgrade: the new files are there, the row is not.
+    let target = svc.package_dir("wasm-echo");
+    let aside = target.with_file_name("wasm-echo.previous-1-a");
+    let unpacking = target.with_file_name(".installing-1-a");
+    let files = |dir: &std::path::Path| std::fs::read(dir.join("echo.wasm")).ok();
+    let good = files(&target);
+    std::fs::rename(&target, &aside).unwrap();
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("echo.wasm"), "newer").unwrap();
+    std::fs::create_dir(&unpacking).unwrap();
+    svc.repair_interrupted().await.unwrap();
+    assert_eq!((files(&target), aside.exists()), (good.clone(), false));
+    // Killed after it: only the old files are left over.
+    std::fs::create_dir(&aside).unwrap();
+    std::fs::write(aside.join("echo.wasm"), "older").unwrap();
+    // One may still be unpacking elsewhere; a day later it is not.
+    assert!(unpacking.exists());
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_hours(48);
+    std::fs::File::open(&unpacking)
+        .unwrap()
+        .set_modified(long_ago)
+        .unwrap();
+    svc.repair_interrupted().await.unwrap();
+    assert_eq!((files(&target), aside.exists()), (good, false));
+    assert!(!unpacking.exists());
+
     let missing = svc.consent_view("nope").await.unwrap_err();
     assert_eq!(missing.message, "Plugin package not found: nope");
     pool.close().await;

@@ -755,7 +755,7 @@ async fn keep_files(ctx: &Ctx<'_>, files: &[(String, &[u8])]) -> Option<Vec<Stri
             if let Some(dir) = target.parent() {
                 tokio::fs::create_dir_all(dir).await?;
             }
-            tokio::fs::write(&target, bytes).await
+            octipus_tools::save::save_async(target.clone(), bytes.to_vec()).await
         };
         if let Err(err) = write.await {
             tracing::warn!(%err, channel = ctx.channel.kind(), "Could not keep a channel file with the conversation");

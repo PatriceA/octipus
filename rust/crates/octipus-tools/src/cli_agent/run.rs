@@ -652,6 +652,7 @@ pub async fn run_cli_hooked<H: RunHooks>(
         .args(&built.args)
         .env_clear()
         .envs(spec.base_env.iter().chain(&built.env).map(|(k, v)| (k, v)))
+        .envs([crate::shell::left_over::mine()])
         .current_dir(&cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

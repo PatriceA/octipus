@@ -2686,6 +2686,7 @@ dependencies = [
  "octipus-cli",
  "octipus-core",
  "octipus-db",
+ "octipus-models",
  "octipus-plugins",
  "octipus-security",
  "octipus-tools",

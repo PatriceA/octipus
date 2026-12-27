@@ -899,8 +899,13 @@ fn transport(err: reqwest::Error, provider: &str) -> ClassifiedError {
                     "ECONNRESET"
                 }
                 std::io::ErrorKind::TimedOut => "ETIMEDOUT",
+                // Closed in the middle of the answer.
+                std::io::ErrorKind::UnexpectedEof => "UND_ERR_SOCKET",
                 _ => code,
             };
+        }
+        if code.is_empty() && text.contains("connection closed before message completed") {
+            code = "UND_ERR_SOCKET";
         }
         if code.is_empty() && text.contains("dns error") {
             code = if text.contains("Temporary failure") {

@@ -54,6 +54,7 @@ pub mod remote_fs;
 pub mod repos;
 pub mod run_grants;
 pub mod run_profile;
+pub mod save;
 pub mod scheduling;
 pub mod scorers;
 pub mod session_level;

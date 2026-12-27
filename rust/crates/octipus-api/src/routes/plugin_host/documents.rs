@@ -268,9 +268,9 @@ async fn write_file(path: &FsPath, content: &str) -> Result<(), Failure> {
             .await
             .map_err(|e| Failure::internal(format!("documents: {e}")))?;
     }
-    tokio::fs::write(path, content)
+    octipus_tools::save::save_async(path.to_owned(), content.into())
         .await
-        .map_err(|e| Failure::internal(format!("documents: {e}")))
+        .map_err(Failure::from)
 }
 
 /// `POST /plugin-host/documents` (`createPluginDocument`).

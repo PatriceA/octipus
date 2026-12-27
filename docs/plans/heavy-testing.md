@@ -21,7 +21,7 @@ well. They say little about five questions:
 | Web app | 850 browser tests, every `/api` answer invented in the browser | No test uses the real backend. An older run did (83 tests), but it was part of the Node comparison and went with it in #717 |
 | Invented answers | Last compared with the real backend in November: 14 of 59 had drifted | No check since |
 | Permissions | Single tests per feature | No sweep over all 797 operations, 430 of which take an id |
-| Crashes | Clean stop on SIGTERM; restore of a backup; recovery inside pipelines | No test kills a running server in the middle of work |
+| Crashes | Clean stop on SIGTERM; restore of a backup; recovery inside pipelines | No test killed a running server in the middle of work (step 3) |
 | Long runs | One 30-minute run on a copy of the owner's database, 18 December | 0.74% of requests failed with a 5xx or transport error, on Node and Rust alike. The record does not say which |
 | Hostile input | Single cases, such as broken plugin archives | No generated input anywhere |
 | Known issues | 95 entries in [the list](octipus-known-issues.md) | 6 are open or put off, which only shows after reading all 95 rows |
@@ -198,6 +198,30 @@ and check:
 Then the same questions while the database restarts, the disk is full, a model
 answers half and stops, or a model never answers.
 
+It exists: [`crashes.rs`](../../rust/bin/octipus/tests/crashes.rs) kills the shipped
+server during an answer, a command, a pipeline stage, the reading of a document, a
+backup and the first migration, breaks off or silences the model, and restarts the
+database. It takes about a minute, so it runs with the other tests, not only at night.
+The full disk was tried by hand on a small mounted disk, as that needs root; its unit
+tests are in [`save.rs`](../../rust/crates/octipus-tools/src/save.rs), and those of an
+interrupted plugin upgrade in
+[`consent_pg.rs`](../../rust/crates/octipus-plugins/tests/consent_pg.rs).
+
+These cases passed as they were: waiting messages run once, the message that was being
+answered is not run again and says so, a pipeline waits and asks before it repeats
+work, and a half-written backup does not count. The following did not, which its pull
+request fixes:
+
+- With the built-in database, a killed server did not start again, and that database
+  did not wait for the disk when it saved.
+- A command or CLI agent went on after its server was killed, while a resumed run did
+  the same work again.
+- A model answer that broke off failed the turn; a refused connection was tried again.
+- On a full disk, saving a file first emptied the old one, so its content was lost. A
+  failed upload left half a file behind that nobody could see or delete, and the
+  message was only "Internal server error".
+- A plugin whose upgrade was interrupted stayed broken, with its working files put aside.
+
 **Done when** each case passes, and the state after it is what the docs promise.
 
 ### Step 4. Long runs with a lot of data
@@ -254,7 +278,7 @@ passed the others.
 | 0. Known issues | 1 | – |
 | 1. Web app on the real backend | 2: the frame with flows 1 and 2, then the rest | pull requests (part), night |
 | 2. Permissions | 1, plus fixes | pull requests |
-| 3. Crashes | 1 or 2, plus fixes | night |
+| 3. Crashes | 1 | pull requests |
 | 4. Long runs | 1, plus fixes | night, by hand |
 | 5. Hostile input | 1 or 2, plus fixes | pull requests (few cases), night |
 | 6. Real use | 1 for the checklist | by hand |

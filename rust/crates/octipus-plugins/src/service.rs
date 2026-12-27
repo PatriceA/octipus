@@ -806,6 +806,26 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// What `dir` holds; nothing when it does not exist yet.
+fn entries(dir: &Path) -> Res<Vec<PathBuf>> {
+    match std::fs::read_dir(dir) {
+        Ok(found) => Ok(found.flatten().map(|e| e.path()).collect()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(io(&e)),
+    }
+}
+
+/// Another process may still be working on a younger one.
+fn remove_older(dir: &Path, than: std::time::Duration) {
+    let age = std::fs::symlink_metadata(dir)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok());
+    if age.is_some_and(|age| age > than) {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 fn unique_suffix() -> String {
     format!("{}-{}", std::process::id(), uuid::Uuid::new_v4().simple())
 }
@@ -1827,6 +1847,60 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
             let _ = std::fs::remove_dir_all(&backup);
         }
         Ok(changes)
+    }
+
+    /// Finish what a killed server left of an install or upgrade: the files
+    /// and the row are changed one after the other. A package whose files are
+    /// not those of its row gets the previous ones back, and what was put
+    /// aside or being unpacked is removed.
+    ///
+    /// # Errors
+    /// The plugin directory or the database cannot be read.
+    pub async fn repair_interrupted(&self) -> Res<()> {
+        const UNPACKING: std::time::Duration = std::time::Duration::from_hours(24);
+        for path in entries(&self.plugins_root())? {
+            let shown = path.file_name().unwrap_or_default().to_string_lossy();
+            if let Some((name, _)) = shown.split_once(".previous-") {
+                self.repair(name, &path).await?;
+            } else if shown.contains(".installing-") {
+                remove_older(&path, UNPACKING);
+            }
+        }
+        for path in entries(&self.downloads_root())? {
+            remove_older(&path, UNPACKING);
+        }
+        Ok(())
+    }
+
+    /// `backup` holds the files `name` had before.
+    async fn repair(&self, name: &str, backup: &Path) -> Res<()> {
+        // An upgrade in another process holds the row until it is done.
+        let mut tx = self.db.begin().await?;
+        let row: Option<(String, Option<String>)> = sqlx::query_as(
+            "SELECT version, content_hash FROM plugin_packages WHERE name = $1 FOR UPDATE",
+        )
+        .bind(name)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let target = self.package_dir(name);
+        let of_row = |dir: &Path| {
+            row.as_ref().is_some_and(|(version, hash)| {
+                hash.is_some() && hash_package_content(dir, name, version, false).ok() == *hash
+            })
+        };
+        if row.is_none() || of_row(&target) {
+            let _ = std::fs::remove_dir_all(backup);
+        } else if of_row(backup) {
+            if target.exists() {
+                std::fs::remove_dir_all(&target).map_err(|e| io(&e))?;
+            }
+            std::fs::rename(backup, &target).map_err(|e| io(&e))?;
+            tracing::warn!(
+                plugin = name,
+                "An interrupted upgrade was undone; the previous version is back"
+            );
+        }
+        Ok(())
     }
 
     /// `signerChange`.

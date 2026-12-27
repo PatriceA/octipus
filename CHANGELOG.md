@@ -585,6 +585,20 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **Octipus starts again after a crash or power cut with the built-in database.** It
+  answered "could not start server" until a file was deleted by hand. That database now
+  also waits for the disk when it saves, which it did not, and a second Octipus on the
+  same data directory is refused instead of harming the first.
+- **A full disk no longer costs the content of a file you save over.** The file editor,
+  agents and plugins emptied the old file before they wrote the new one. A failed upload
+  leaves nothing behind, and the web app says that the server's disk is full.
+- Commands and CLI agents that were running when the server was killed are stopped when
+  it starts again (on Linux). They went on beside a resumed run. Commands started in the
+  background stay.
+- A plugin whose upgrade was interrupted by a crash gets its previous version back. It
+  stayed broken.
+- An answer of a model that breaks off halfway is asked for again, as after a refused
+  connection. It ended the turn.
 - **A plugin with settings can be installed in the web app again.** "Continue to
   review" always answered that the package changed or the preview expired, and what
   you had typed was not kept. Plugins without settings showed the same error, but

@@ -176,6 +176,9 @@ impl AppState {
 /// One sync at start, then one after every change the service reports.
 fn spawn_sync(servers: Arc<PluginServers>, svc: Arc<Service>) {
     tokio::spawn(async move {
+        if let Err(err) = svc.repair_interrupted().await {
+            tracing::warn!(%err, "interrupted plugin installs could not be repaired");
+        }
         loop {
             if let Err(err) = servers.sync_with(&svc).await {
                 tracing::warn!(%err, "plugin servers could not be synced");
