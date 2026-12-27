@@ -1,6 +1,22 @@
 {
   "models": ["fake-model"],
   "rules": [
+    {
+      "match": { "lastUser": "Fetch the tide table", "tool": "request_secret", "afterTool": false },
+      "reply": {
+        "toolCalls": [
+          {
+            "name": "request_secret",
+            "arguments": {
+              "name": "tide-key",
+              "reason": "The tide service needs it. You find it under Account.",
+              "connection": { "id": "tides", "origin": "https://tides.example.com", "pathPrefix": "/v1", "methods": ["GET"], "auth": { "type": "bearer" } }
+            }
+          }
+        ]
+      }
+    },
+    { "match": { "lastUser": "Fetch the tide table", "afterTool": true }, "reply": { "text": "The key is there." } },
     {"match": {"lastUser": "with the template .Harbour report", "afterTool": false}, "reply": {"toolCalls": [{"name": "create_pipeline", "arguments": {"templateName": "Harbour report", "title": "Report of the day", "description": "Arrivals on Monday"}}]}},
     {"match": {"lastUser": "with the template .Harbour report", "afterTool": true}, "reply": {"text": "The report is under way."}},
     {"match": {"lastUser": "Look at the harbour"}, "reply": {"text": "All ships are in."}},

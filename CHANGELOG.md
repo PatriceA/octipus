@@ -582,6 +582,9 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- A secret that an agent asks for in the web app can be saved again. The card answered
+  "Not found".
+- A chat message is no longer listed as waiting while it is being answered.
 - After you create a scheduled task, the page shows the list it is in. It showed the
   empty list of hooks. The form says that a bare `*` minute means on the hour, and
   the buttons in the list name their task for screen readers.

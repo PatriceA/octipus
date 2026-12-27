@@ -10,7 +10,8 @@ const ask = (connection: unknown = { id: 'weather', origin: 'https://api.weather
 test('a secret is saved with its own request and the card shows where it may go', async ({ authenticatedPage: page }) => {
   const gateway = await stubGateway(page);
   const posted: unknown[] = [];
-  await page.route(`**/api/chat/approvals/${ID}/secret`, async route => {
+  // The exact path: a pattern with `**` also takes `/api/api/...`, which the server does not have.
+  await page.route(url => url.pathname === `/api/chat/approvals/${ID}/secret`, async route => {
     posted.push(route.request().postDataJSON());
     await route.fulfill(posted.length === 1
       ? { status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'The secret is stored, but the API could not be allowed: name in use' }) }

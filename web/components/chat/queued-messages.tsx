@@ -110,7 +110,6 @@ export function QueuedMessages({ items, running, cannotSteer, onHold, onSave, on
                   <>
                     <p className="whitespace-pre-wrap break-words text-on-surface">{item.content}</p>
                     {item.status === 'interrupted' && <p className="mt-0.5 text-xs text-on-surface-variant">It was starting when the server restarted. It is not run again; send it again if you still need it.</p>}
-                    {item.status === 'dispatching' && <p className="mt-0.5 text-xs text-on-surface-variant">Starting…</p>}
                     {isPending && item.heldUntil && <p className="mt-0.5 text-xs text-on-surface-variant">Being edited; it waits until the edit is saved.</p>}
                     {isPending && steerRefusal && running && <p className="mt-0.5 text-xs text-on-surface-variant">{steerRefusal}</p>}
                   </>
@@ -135,12 +134,10 @@ export function QueuedMessages({ items, running, cannotSteer, onHold, onSave, on
                       <Pencil className="h-3.5 w-3.5" aria-hidden />
                     </button>
                   )}
-                  {item.status !== 'dispatching' && (
-                    <button type="button" aria-label="Delete queued message" onClick={() => onDelete(item.id)}
-                      className="rounded-full p-1 text-on-surface-variant hover:bg-surface-container-high hover:text-error">
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden />
-                    </button>
-                  )}
+                  <button type="button" aria-label="Delete queued message" onClick={() => onDelete(item.id)}
+                    className="rounded-full p-1 text-on-surface-variant hover:bg-surface-container-high hover:text-error">
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                  </button>
                 </div>
               )}
             </li>

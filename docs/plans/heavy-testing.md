@@ -1,6 +1,6 @@
 # Heavy testing before the full version
 
-Status: **step 0 done, step 1 nearly done, 2026-12-27**. The figures in "What exists
+Status: **step 0 done, step 1 built (its 20 clean runs in a row come from the nightly runs), step 2 started, 2026-12-27**. The figures in "What exists
 today" come from reading the repository and from earlier recorded runs.
 
 ## What we want to know
@@ -78,8 +78,15 @@ New browser tests are written in Rust, in
 [`octipus-web-live`](../../rust/crates/octipus-web-live), and need no Node. Nothing is
 added to `tests/web-live`.
 
-Also compare the invented answers of the existing browser tests with the real
-backend again, and correct those that drifted.
+The invented answers of the existing browser tests were compared with a filled real
+server on 2026-12-27 (405 operations recorded, 211 GET routes compared by fields and types).
+A few shared answers had drifted and are corrected. One hid a real fault: a secret that an
+agent asks for could not be saved, because the web app asked for `/api/api/...`.
+[`secrets.rs`](../../rust/crates/octipus-web-live/tests/live/secrets.rs) covers that
+flow, and a test in
+[`native_registry.rs`](../../rust/crates/octipus-api/tests/native_registry.rs) checks
+that every address the web app names exists. The flow also showed that a message was
+listed as waiting while it was being answered; its pull request fixes that too.
 
 **On pull requests:** flows 1 to 7, without the long chat. **At night:** the
 [nightly workflow](../../.github/workflows/nightly.yml) runs all tests of the Rust set

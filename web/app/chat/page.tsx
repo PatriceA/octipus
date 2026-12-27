@@ -503,7 +503,11 @@ export default function ChatPage() {
     // The DOM check also covers a pane removed before its effects are cleaned up.
     return !!paneRoot.current?.isConnected && !paneRoot.current.closest('[data-desktop-pane][hidden]');
   }
-  const activeQueue = useMemo(() => (activeSessionId ? queues[activeSessionId] : undefined) ?? NO_QUEUE, [queues, activeSessionId]);
+  // The server lists a message until its turn ends; one that runs waits no more.
+  const activeQueue = useMemo(() => {
+    const kept = activeSessionId ? queues[activeSessionId] : undefined;
+    return kept?.filter(item => item.status !== 'dispatching') ?? NO_QUEUE;
+  }, [queues, activeSessionId]);
   // A kept message shows as its card above the composer until it starts.
   const messages = useMemo(() => {
     const all = activeState?.messages || [welcomeMessage()];
