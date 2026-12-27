@@ -7,7 +7,7 @@ import { openProject, threadList } from './fixtures/threads';
 
 const shown = {
   workspaceId: 'ws-solar', name: 'Solar map', digest: 'first',
-  counts: [{ kind: 'chats', count: 12 }, { kind: 'notes', count: 1 }, { kind: 'memoryFacts', count: 1234 }, { kind: 'recordsElsewhere', count: 1 }, { kind: 'hats', count: 2 }],
+  counts: [{ kind: 'chats', count: 12 }, { kind: 'notes', count: 1 }, { kind: 'memoryFacts', count: 1234 }, { kind: 'recordsElsewhere', count: 1 }, { kind: 'worktrees', count: 3 }, { kind: 'hats', count: 2 }],
   files: { count: 40, bytes: 1_572_864, complete: false },
   stays: [
     { kind: 'global_entries', count: 1 }, { kind: 'repository', label: '/home/me/projects/solar' }, { kind: 'shared_folder', label: '/data/default' }, { kind: 'worktree', label: '/home/me/worktrees/solar-1' },
@@ -78,14 +78,14 @@ for (const [device, viewport] of [['desktop', { width: 1280, height: 800 }], ['s
       await open(page);
       await expect(dialog(page)).toContainText('This cannot be undone.');
       await expect(items(page, 'What is deleted')).toHaveText([
-        '12 chats with their messages', '1 note', '1,234 remembered facts', '1 record of its types that is filed elsewhere', '2 other entries (hats)',
-        'More than 40 files (1.5 MB) that Octipus keeps for it', /^Uploads and tool results of its chats, also those inside your repositories/,
+        '12 chats with their messages', '1 note', '1,234 remembered facts', '1 record of its types that is filed elsewhere', '3 worktrees, also the files in them that Git ignores', '2 other entries (hats)',
+        'More than 40 files (1.5 MB) that Octipus keeps for it', 'Uploads and tool results of its chats, also those inside your repositories',
         /^Messages, mail and automatic runs that still arrive/, 'Its name, settings and instructions',
       ]);
       await expect(items(page, 'What stays')).toHaveText([
         /^Every Git repository/, /^Repositories that are not in this list/, '1 entry that applies to all your workspaces', 'Your folder /home/me/projects/solar and the work in it',
         'The folder /data/default: work without a workspace uses it too', 'The worktree /home/me/worktrees/solar-1: it holds changes nobody committed or a repository of its own, or something else works in it',
-        'The files in /disk/solar: the workspace’s folder is a link to them', '2 document files in /old/solar, outside the folder for documents',
+        'The files in /disk/solar, also uploads: the workspace’s folder is a link to them', '2 document files in /old/solar, outside the folder for documents',
         'The Git branches of its worktrees, with their commits', 'Files on the other machine of the environment box', /^What Octipus learned about you/,
         '1 schedule for all your workspaces: the next run starts a new chat in your default workspace',
         /^What the work here has cost/, /^The audit log/, /command-line agents/, /^Backups/, 'Other: moon', 'Your other workspaces and shared spaces',
@@ -223,6 +223,24 @@ test('files that could not be removed are named where the workspaces are', async
   await expect(pending.getByText('/data/b')).toBeVisible();
   expect((await new AxeBuilder({ page }).include('[aria-label="Deleted workspaces"]').analyze()).violations).toEqual([]);
 });
+
+for (const [left, text] of [[['/data/a'], 'Some of its files are still there: the list of workspaces names them.'], [[], 'Some of its files could not be removed: the server log says why.']] as const)
+  test(`files that were given up are not said to go on being removed, ${left.length} named`, async ({ authenticatedPage: page }) => {
+    const answers: Answer[] = [];
+    const { state } = await setup(page, answers);
+    answers.push(route => {
+      state.now = progress('done', [...left], true);
+      state.gone = true;
+      state.deletions = [state.now];
+      return json(route, 202, progress('stopping'));
+    });
+    await open(page);
+    await field(page).fill('Solar map');
+    await confirm(page).click();
+    await expect(notice(page)).toHaveText(`Deleted Solar map. ${text}`);
+    await picker(page).click();
+    await expect(popup(page).getByRole('list', { name: 'Deleted workspaces' })).toContainText(left.length ? 'Solar map was deleted, but 1 thing is still there.' : 'Some of its files could not be removed');
+  });
 
 test('a changed workspace is shown again before it can be deleted', async ({ authenticatedPage: page }) => {
   const answers: Answer[] = [refusal(409, 'content_changed', { preview: { ...shown, digest: 'second', counts: [{ kind: 'chats', count: 13 }] } })];
@@ -394,11 +412,18 @@ test('a page that did not start the deletion says how it ended', async ({ authen
   state.now = progress('stopping');
   await denied(page, 'deleting');
   await expect(notice(page)).toHaveText('Solar map is being deleted.');
-  // The server takes it back.
+  // The server takes it back, and does not answer every request.
+  let failed = 0;
+  await page.route('**/api/me/workspaces', route => {
+    if (route.request().method() !== 'GET' || failed === 2) return route.fallback();
+    failed += 1;
+    return json(route, 500, { error: 'Busy' });
+  });
   state.now = shown;
   await expect(notice(page)).toContainText('Solar map was not deleted: some of its work did not stop in time');
   await picker(page).click();
-  await expect(popup(page).getByTestId('my-workspaces')).toContainText('Solar map');
+  await expect(popup(page).getByTestId('my-workspaces')).toContainText('Solar map', { timeout: 10_000 });
+  expect(failed).toBe(2);
 
   // Agreed to on another device while this page was closed.
   becomes('deleting');

@@ -116,6 +116,17 @@ export class WorkspaceKept extends DeletionNews {
 const FOLLOW_MS = 1000;
 const FOLLOW_MAX_MS = 30_000;
 
+/** Another workspace is selected by now, or nobody answered: that says nothing about what was asked. */
+const askAgain = (err: unknown) =>
+  err instanceof ApiError ? err.status >= 500 || err.status === 429 || err.body.code === 'read_scope_changed' : !(err instanceof SyntaxError);
+
+/** What the user is told of a deletion that is over. */
+function endedText(name: string, { state, left, failing }: DeletionProgress): string {
+  if (state !== 'done') return `Deleted ${name}. Remaining files are being removed.`;
+  if (left.length) return `Deleted ${name}. Some of its files are still there: the list of workspaces names them.`;
+  return failing ? `Deleted ${name}. Some of its files could not be removed: the server log says why.` : `Deleted ${name}.`;
+}
+
 /** Asks until the deletion is over or the workspace is there as before; `running` hears of each answer until then. Throws once the user is `gone`. */
 async function deletionEnd({ id, name }: { id: string; name: string }, gone: AbortSignal, running: (now: DeletionProgress) => void) {
   for (let wait = FOLLOW_MS; ; wait = Math.min(1.2 * wait, FOLLOW_MAX_MS)) {
@@ -124,8 +135,7 @@ async function deletionEnd({ id, name }: { id: string; name: string }, gone: Abo
     try {
       body = await api.get<unknown>(`/me/workspaces/${id}/deletion`);
     } catch (err) {
-      // Another workspace is selected by now, or nobody answered: that says nothing about the deletion.
-      const again = err instanceof ApiError ? err.status >= 500 || err.status === 429 || err.body.code === 'read_scope_changed' : !(err instanceof SyntaxError);
+      const again = askAgain(err);
       gone.throwIfAborted();
       if (err instanceof ApiError && !again) throw new DeletionNews(`How far the deletion of ${name} is could not be read: ${err.message}`);
       console.warn('Asking how far a deletion is failed', err);
@@ -489,20 +499,25 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   /** The workspace of a deletion that did not go on is there again. */
   const relist = useCallback(async (gone: AbortSignal) => {
     void queryClient.invalidateQueries({ queryKey: ['workspace-deletions'] });
-    try {
-      const { workspaces: own } = await api.get<{ workspaces: Workspace[] }>('/me/workspaces');
-      if (!gone.aborted) listOwn(own);
-    } catch (err) {
-      console.warn('Could not re-read the workspaces', err);
+    for (let wait = FOLLOW_MS; !gone.aborted; wait = Math.min(2 * wait, FOLLOW_MAX_MS)) {
+      try {
+        const { workspaces: own } = await api.get<{ workspaces: Workspace[] }>('/me/workspaces');
+        if (!gone.aborted) listOwn(own);
+        return;
+      } catch (err) {
+        console.warn('Could not re-read the workspaces', err);
+        if (!askAgain(err)) return;
+      }
+      await new Promise(resolve => setTimeout(resolve, wait));
     }
   }, [listOwn, queryClient]);
 
   /** A deletion is over: the workspace is gone. */
-  const ended = useCallback((id: string, name: string, { state, left, failing }: DeletionProgress) => {
+  const ended = useCallback((id: string, name: string, now: DeletionProgress) => {
     dropDrafts(id);
     withoutIt(id);
     void queryClient.invalidateQueries({ queryKey: ['workspace-deletions'] });
-    setNotice({ kind: 'deleted', text: state === 'done' && !left.length && !failing ? `Deleted ${name}.` : `Deleted ${name}. Remaining files are being removed.` });
+    setNotice({ kind: 'deleted', text: endedText(name, now) });
   }, [dropDrafts, queryClient, withoutIt]);
 
   const followDeletion = useCallback((workspace: { id: string; name: string }) => {

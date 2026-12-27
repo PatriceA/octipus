@@ -3928,6 +3928,7 @@ CREATE TABLE public.workspace_deletions (
     last_error text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     files_at timestamp with time zone,
+    tried_at timestamp with time zone,
     finished_at timestamp with time zone,
     CONSTRAINT workspace_deletions_state_chk CHECK ((state = ANY (ARRAY['stopping'::text, 'purging'::text, 'files'::text, 'done'::text])))
 );

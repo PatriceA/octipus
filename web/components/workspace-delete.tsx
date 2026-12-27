@@ -33,6 +33,7 @@ const DELETED: Record<string, [one: string, many: string]> = {
   companionGoals: ['Companion goal', 'Companion goals'],
   channelLinks: ['link to a channel', 'links to channels'],
   shareLinks: ['public link', 'public links'],
+  worktrees: ['worktree, also the files in it that Git ignores', 'worktrees, also the files in them that Git ignores'],
 };
 
 const number = (n: number) => n.toLocaleString();
@@ -61,7 +62,7 @@ function staying({ kind, label = '', count = 0 }: WorkspaceDeletion['stays'][num
     case 'audit_history': return 'The audit log, without the content of this workspace';
     case 'vendor_history': return 'The history that command-line agents such as Claude Code or Codex keep themselves';
     case 'worktree': return `The worktree ${label}: it holds changes nobody committed or a repository of its own, or something else works in it`;
-    case 'linked_folder': return `The files in ${label}: the workspace’s folder is a link to them`;
+    case 'linked_folder': return `The files in ${label}, also uploads: the workspace’s folder is a link to them`;
     case 'documents_elsewhere': return `${several(count, 'document file', 'document files')} in ${label}, outside the folder for documents`;
     case 'backups': return 'Backups made before now, until the server replaces them';
     default: return [`Other: ${kind}`, count ? number(count) : '', label].filter(Boolean).join(' ');
@@ -238,7 +239,7 @@ export function DeleteWorkspaceDialog({ workspace, onClose }: { workspace: { id:
             <ul className={list}>
               {shown.counts.map(entry => <li key={entry.kind}>{deleted(entry)}</li>)}
               {shown.files.count > 0 && <li>{files(shown.files)}</li>}
-              <li>Uploads and tool results of its chats, also those inside your repositories, and its worktrees that hold nothing else</li>
+              <li>Uploads and tool results of its chats, also those inside your repositories</li>
               <li>Messages, mail and automatic runs that still arrive until it is gone</li>
               <li>Its name, settings and instructions</li>
             </ul>
@@ -316,7 +317,7 @@ export function PendingDeletions() {
           {!isDeleted({ state }) ? `${name} is being deleted.`
             : !left.length ? `${name || 'A workspace'} was deleted. ${state === 'done' ? 'Some of its files could not be removed; the server log says why.' : 'Its files are being removed.'}`
               : <details>
-                <summary className="cursor-pointer">{`${name || 'A workspace'} was deleted, but ${several(left.length, 'thing', 'things')} could not be removed${state === 'done' ? '' : ' yet'}.`}</summary>
+                <summary className="cursor-pointer">{`${name || 'A workspace'} was deleted, but ${state === 'done' ? `${several(left.length, 'thing is', 'things are')} still there` : `${several(left.length, 'thing', 'things')} could not be removed yet`}.`}</summary>
                 <ul className="mt-1 list-disc pl-4">{left.map(line => <li key={line}>{line}</li>)}</ul>
               </details>}
           {failing && state !== 'done' && ` ${FAILING}`}

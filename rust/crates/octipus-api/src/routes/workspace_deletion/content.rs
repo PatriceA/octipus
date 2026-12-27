@@ -470,27 +470,36 @@ pub(super) async fn worktrees(c: &mut PgConnection, ws: &str) -> Result<Vec<Stri
 }
 
 /// The preview of `t`, read in one transaction. `tree` is what the walk of
-/// its folders found and `unsaved` those of its worktrees that stay.
+/// its folders found, `unsaved` those of its worktrees that stay and `going`
+/// the others.
 pub(super) async fn preview(
     c: &mut PgConnection,
     t: &Target,
     places: &Places,
     tree: &Tree,
     unsaved: &[PathBuf],
+    going: &[PathBuf],
 ) -> Result<Preview, Failure> {
     let mut hash = Sha256::new();
     hash.update(format!("{}\n", json!(t.name)));
-    let counts = counts(c, &t.id, &places.environments, &mut hash).await?;
+    let mut counts = counts(c, &t.id, &places.environments, &mut hash).await?;
+    if !going.is_empty() {
+        counts.push((
+            "worktrees".into(),
+            i64::try_from(going.len()).unwrap_or(i64::MAX),
+        ));
+    }
     let project: Option<i32> =
         sqlx::query_scalar("SELECT revision FROM workspace_projects WHERE workspace_id = $1::uuid")
             .bind(&t.id)
             .fetch_optional(&mut *c)
             .await?;
     hash.update(format!(
-        "project:{project:?}\nfiles:{}:{}\nworktrees:{}\n",
+        "project:{project:?}\nfiles:{}:{}\nworktrees:{}\ngoing:{}\n",
         tree.own,
         tree.own_bytes,
-        json!(unsaved)
+        json!(unsaved),
+        json!(going)
     ));
     let digest = hex(&hash.finalize());
     let mut stays = stays(c, t, places, tree).await?;
@@ -623,6 +632,8 @@ pub(super) async fn worked_folders(
     folders.extend(places.own_roots.iter().map(PathBuf::from));
     // Where a chat without a project works: the folder itself may stay.
     folders.push(places.home.join("files"));
+    let homes = places.homes(ws);
+    folders.retain(|f| !files::is_behind_link(f, &homes));
     folders.sort_unstable();
     folders.dedup();
     Ok(folders)
@@ -694,6 +705,7 @@ pub(super) async fn tree(
                 Err(_) => tree.complete = false,
             }
         }
+        tree.kept = keep;
         for id in artifacts {
             files::measure(&places.bundles.join(id), &[], false, &mut tree);
         }

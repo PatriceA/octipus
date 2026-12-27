@@ -132,8 +132,23 @@ tokio::task_local! {
     static RUN: Run;
 }
 
+/// Whether the schedule may run: not one that is gone, or whose workspace is
+/// being deleted.
+async fn there(db: &PgPool, hook: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT EXISTS (SELECT 1 FROM hooks WHERE id = $1::uuid AND {})",
+        crate::cron::NOT_DELETING
+    )))
+    .bind(hook)
+    .fetch_one(db)
+    .await
+}
+
 /// Run `action` for `hook` (fired as `trigger`) with the run's task-local.
+/// Everything a schedule does goes through here, also a run its owner asks
+/// for and the commands that decide whether it runs.
 pub(crate) async fn scoped<F: Future<Output = ActionResult>>(
+    db: &PgPool,
     hook: &DueHook,
     trigger: &str,
     action: F,
@@ -147,6 +162,16 @@ pub(crate) async fn scoped<F: Future<Output = ActionResult>>(
         trigger: trigger.to_owned(),
         halt: Cell::new(Halt::Ran),
     };
+    // After it is in `RUNS`: a deletion that began earlier is seen here, and
+    // one that begins later finds the run there and stops it.
+    match there(db, &hook.id).await {
+        Ok(true) => {}
+        Ok(false) => {
+            let why = "The schedule or its workspace was deleted before its run started";
+            return (failed(why), Halt::NotStarted);
+        }
+        Err(e) => return (failed(e.to_string()), Halt::NotStarted),
+    }
     RUN.scope(run, async {
         let r = action.await;
         (r, RUN.with(|r| r.halt.get()))

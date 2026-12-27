@@ -169,7 +169,15 @@ async fn an_agent_of_its_schedule_is_stopped_in_another_workspaces_chat() {
     until("ROOT-RUN").await;
 
     let uri = format!("/api/me/workspaces/{GOES}/deletion");
-    let (_, shown) = request(&app, "GET", &uri, Value::Null).await;
+    // The run that waits calls no model that would say it is there.
+    let mut shown = Value::Null;
+    for _ in 0..200 {
+        shown = request(&app, "GET", &uri, Value::Null).await.1;
+        if shown["running"]["agents"] == 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     assert_eq!(
         (&shown["running"]["agents"], &shown["running"]["chats"]),
         (&json!(3), &json!(0)),

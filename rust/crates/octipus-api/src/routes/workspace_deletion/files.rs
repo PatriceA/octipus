@@ -25,6 +25,9 @@ pub(super) struct Tree {
     pub own_bytes: u64,
     /// The git repositories it came to: they stay.
     pub repositories: Vec<PathBuf>,
+    /// What was not looked at: something else uses it, or the workspace lists
+    /// it as its repository.
+    pub kept: Vec<PathBuf>,
     /// What a folder that is itself a link leads to: that stays too.
     pub linked: Vec<PathBuf>,
     /// The folders outside the documents folder with how many documents they
@@ -44,6 +47,7 @@ impl Default for Tree {
             own: 0,
             own_bytes: 0,
             repositories: Vec::new(),
+            kept: Vec::new(),
             linked: Vec::new(),
             elsewhere: BTreeMap::new(),
             roots: Vec::new(),
@@ -372,6 +376,17 @@ pub(super) fn is_elsewhere(root: &Path, path: &Path) -> std::io::Result<bool> {
         (Err(e), _) if missing(&e) => Ok(false),
         (Ok(_), Err(e)) | (Err(e), _) => Err(e),
     }
+}
+
+/// Whether `folder` is in one of `homes` that is only a link, by whatever
+/// name: nothing behind that link goes.
+pub(super) fn is_behind_link(folder: &Path, homes: &[PathBuf]) -> bool {
+    homes.iter().filter(|h| h.is_symlink()).any(|home| {
+        let homes = both(std::slice::from_ref(home));
+        both(&[folder.to_owned()])
+            .iter()
+            .any(|f| homes.iter().any(|h| f.starts_with(h)))
+    })
 }
 
 /// Whether nothing is at `path`; an error when nobody can tell.

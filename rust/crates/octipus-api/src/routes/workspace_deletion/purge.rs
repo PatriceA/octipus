@@ -502,7 +502,7 @@ pub(super) async fn purge(db: &PgPool, t: &Target, places: &Places) -> Result<Pu
     .execute(&mut *c)
     .await?;
     sqlx::query(
-        "UPDATE workspace_deletions SET state = 'files', files_at = now(), attempts = 0, work = work || $2::jsonb, last_error = NULL
+        "UPDATE workspace_deletions SET state = 'files', files_at = now(), tried_at = NULL, attempts = 0, work = work || $2::jsonb, last_error = NULL
           WHERE workspace_id = $1::uuid",
     )
     .bind(&t.id)

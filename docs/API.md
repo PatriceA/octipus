@@ -849,11 +849,11 @@ deleted. Shared spaces have their [own rules](SPACES.md).
 
 | Field | Meaning |
 |---|---|
-| `counts` | What is deleted, as `{ kind, count }` without zeros: `chats`, `runs` (sessions of schedules and other automatic work), `notes`, `documents`, `tasks`, `taskLists`, `memoryFacts`, `artifacts`, `schedules`, `pipelines`, `secrets`, `mailAccounts`, `mailMessages`, `contacts`, `cases`, `records`, `recordsElsewhere` (records of its types that are filed in another workspace), `recordTypes`, `repositories`, `environments`, `companionGoals`, `channelLinks`, `shareLinks` |
+| `counts` | What is deleted, as `{ kind, count }` without zeros: `chats`, `runs` (sessions of schedules and other automatic work), `notes`, `documents`, `tasks`, `taskLists`, `memoryFacts`, `artifacts`, `schedules`, `pipelines`, `secrets`, `mailAccounts`, `mailMessages`, `contacts`, `cases`, `records`, `recordsElsewhere` (records of its types that are filed in another workspace), `recordTypes`, `repositories`, `environments`, `companionGoals`, `channelLinks`, `shareLinks`, `worktrees` (of its agents and pipelines, with the files in them that Git ignores) |
 | `files` | `{ count, bytes, complete }` of the workspace's folder and documents, without what stays. `complete` is `false` when there are more than were counted, some could not be read, or the data folder is not there. Then `stays` may lack a repository; it stays all the same |
-| `stays` | What is not deleted, as `{ kind, label?, count? }`: `global_entries` (they apply to every workspace), `repository` (every Git repository, also one in the workspace's folder or an upload, and folders in them that something else uses), `scan_folder`, `shared_folder` (the folder `default`, which work without a workspace uses too), `worktree` (it holds changes nobody committed or a repository of its own, or something else works in it; it stays also when that changes later), `linked_folder` (the workspace's folder is a link to it), `documents_elsewhere` (`count` documents in a folder outside the current documents folder), `branches` (made for its worktrees), `remote_files` (on the machine of an SSH environment), `learned` (profile facts and proposed skills), `global_schedule` (goes on in a new chat of the default workspace), `usage_history` and `audit_history` (without content), `vendor_history` (what command-line agents keep), `backups` |
+| `stays` | What is not deleted, as `{ kind, label?, count? }`: `global_entries` (they apply to every workspace), `repository` (every Git repository, also one in the workspace's folder or an upload, and folders in them that something else uses), `scan_folder`, `shared_folder` (the folder `default`, which work without a workspace uses too), `worktree` (it holds changes nobody committed or a repository of its own, or something else works in it; it stays also when that changes later), `linked_folder` (the workspace's folder is a link to it; the uploads and tool results of its chats there stay too), `documents_elsewhere` (`count` documents in a folder outside the current documents folder), `branches` (made for its worktrees), `remote_files` (on the machine of an SSH environment), `learned` (profile facts and proposed skills), `global_schedule` (goes on in a new chat of the default workspace), `usage_history` and `audit_history` (without content), `vendor_history` (what command-line agents keep), `backups` |
 | `running` | `{ chats, agents, pipelines, jobs, scans, companion }`: what is stopped first. `agents` and `pipelines` include what its schedules started in chats of other workspaces, and a schedule's run that waits for such a chat; other work of those chats goes on. `scans` are scans of its folders, which end at their next file |
-| `digest` | Stands for the name, the entries, when they were changed, the number and size of your files, and the worktrees that stay. A new message, arriving mail, an automatic run and running work do not change it: what arrives until the end is deleted too |
+| `digest` | Stands for the name, the entries, when they were changed, the number and size of your files, and the worktrees that go and those that stay. A new message, arriving mail, an automatic run and running work do not change it: what arrives until the end is deleted too |
 
 `DELETE /api/me/workspaces/:id` takes `{ digest, name }`, `name` being the
 workspace's name as the owner typed it. It answers `202` with
@@ -864,14 +864,15 @@ server goes on by itself. From then on `GET .../deletion` answers the same shape
 |---|---|
 | `stopping` | Running work is being stopped, which can take 25 seconds. If it does not stop, or the server is restarted, nothing is deleted: the workspace is as before, without the work that did stop, and `GET` shows what a deletion does again |
 | `deleting` | The entries are being deleted. There is no way back |
-| `cleaning` | The entries are gone and files are being removed, also after a restart. `left` has the paths of what could not be removed yet, up to 20 and then how many more. `Settings: execution environments` in it stands for the workspace's environments. A worktree that got uncommitted changes after you agreed is there too, until you commit or remove them |
-| `done` | Finished. Files that cannot be removed in 7 days and at least nine tries are given up and stay in `left`. A file that running work wrote at the last moment is removed a minute later; if that fails the state is `cleaning` again |
+| `cleaning` | The entries are gone and files are being removed, also after a restart. `left` has the paths of what could not be removed yet, up to 20 and then how many more. `Settings: execution environments` in it stands for the workspace's environments. A worktree that got uncommitted changes after you agreed is there too, until you commit or remove them. While a disk is not there, `left` has its folder |
+| `done` | Finished. Files that cannot be removed in 7 days and at least nine tries are given up and stay in `left`. `left` also names what stays because something else began to use it after you agreed, with `(something else uses it now)`. A file that running work wrote at the last moment is removed a minute later; if that fails the state is `cleaning` again |
 
-A step that fails is tried again by itself, after 2, 4, 8 minutes and so on, and every
-six hours in the end. The files have their own count, from when they begin to go.
+A step that fails is tried again by itself, 2, 4, 8 minutes and so on after the last
+try, and every six hours in the end. The files have their own count, from when they
+begin to go.
 Nothing is removed while the disk with the data or the documents is not there.
 `failing` is `true` after three tries, and when something was given
-up. The server log says why.
+up. A schedule of the workspace does not start any more, also when its owner runs it. The server log says why.
 
 A repeated `DELETE` changes nothing and answers the state, `200` once it is `done`.
 Without an answer ask `GET` what happened. The server keeps the state for 30 days,
