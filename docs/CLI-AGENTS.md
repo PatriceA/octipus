@@ -723,8 +723,9 @@ limit), the run still completes with its result. A person's steer that the CLI
 was never shown (no tool response carried it and it was not written as live
 input) goes back into the conversation's queue at the place it was sent, with
 a `guidance_returned` event; its row leaves the history and it runs as its own
-message after the turn. This needs a server that keeps queued messages and a
-turn started from the chat; a stopped turn returns nothing. For what is left,
+message after the turn. The same happens when the run ends on an error, a turn
+limit or a budget. This needs a server that keeps queued messages and a turn
+started from the chat; a stopped turn returns nothing. For what is left,
 Octipus appends a visible note naming how many guidance items were not applied
 and emits a `guidance_pending` event: plan feedback, steers the CLI may have
 seen without acknowledging them, and steers when there is no queue. Plan

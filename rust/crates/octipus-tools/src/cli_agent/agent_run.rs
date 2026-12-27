@@ -1267,6 +1267,9 @@ impl CliAgentRun {
         } else {
             self.run_internal(user_message).await
         };
+        // However it ended (an error, a turn limit, a budget): the person's
+        // steers it never saw go back too. The root drops them on a stop.
+        self.give_back_unshown();
         self.worker.finish();
         result
     }

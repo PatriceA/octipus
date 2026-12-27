@@ -2495,3 +2495,62 @@ async fn a_stopped_turn_does_not_put_its_unread_steer_back() {
     assert_eq!(rig.queue.rows().len(), 1);
     assert_eq!(model.seen.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn a_steer_the_turn_ended_on_while_it_was_stored_is_queued_instead() {
+    let gate = Arc::new(Notify::new());
+    let model = Scripted {
+        replies: Arc::new(Mutex::new(VecDeque::from([
+            "!fail".to_owned(),
+            "On it.".to_owned(),
+        ]))),
+        gate: Some(Arc::clone(&gate)),
+        ..Scripted::default()
+    };
+    let rig = Kept::new(ScriptedFactory(model.clone()));
+    let first = rig.spawn_send(
+        json!({"type": "chat.send", "sessionId": SESSION, "content": "Start the work.", "turnId": "t1"}),
+    );
+    until_running(&rig.service, &model).await;
+    // The steer's row is being stored when the turn fails.
+    let stall = Arc::new(Notify::new());
+    *rig.store.stall_writes.lock().unwrap() = Some(Arc::clone(&stall));
+    let steer = rig.spawn_send(json!({"type": "chat.send", "sessionId": SESSION, "content": "Keep going.", "turnId": "t2"}));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    gate.notify_one();
+    for _ in 0..2_000 {
+        let running = rig
+            .service
+            .runner
+            .manager
+            .get_by_session(SESSION)
+            .iter()
+            .any(|a| a.status() == AgentStatus::Running);
+        if !running {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    *rig.store.stall_writes.lock().unwrap() = None;
+    stall.notify_waiters();
+    first.await.unwrap();
+    steer.await.unwrap();
+
+    // Never read: not steered, but queued and run as its own message.
+    let delivered = rig.replies.lock().unwrap().clone();
+    let outcomes: Vec<_> = delivered
+        .iter()
+        .filter(|f| f["turnId"] == "t2")
+        .map(|f| f["outcome"].clone())
+        .collect();
+    assert_eq!(outcomes, [json!("queued")], "{delivered:?}");
+    let rows = rig.store.rows();
+    let shown: Vec<_> = rows
+        .iter()
+        .filter(|r| r.0 == "user" && r.2.get("visibility").is_none())
+        .map(|r| r.1.as_str())
+        .collect();
+    assert_eq!(shown, ["Start the work.", "Keep going."]);
+    assert_eq!(model.seen.lock().unwrap().len(), 2);
+}

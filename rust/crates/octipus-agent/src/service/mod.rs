@@ -604,6 +604,18 @@ fn hand_over(steering: &Steering, content: &str, ended: impl FnOnce() -> bool) -
     }
 }
 
+/// Who a steer is from, for its label (S8): an unread one is queued again
+/// with these.
+#[derive(Debug, Clone, Copy, Default)]
+struct SteerFrom<'a> {
+    turn_id: Option<&'a str>,
+    source: &'a str,
+    /// When it was first sent; `None`: when its row is stored.
+    sent_at: Option<chrono::DateTime<chrono::Utc>>,
+    spoken: bool,
+    output_mode: Option<&'a str>,
+}
+
 /// The connection a chat frame came on (`ConnectionContext`).
 #[derive(Debug, Clone)]
 pub struct ChatConnection {
@@ -693,6 +705,9 @@ pub struct AgentService<F> {
     queue_changed: Arc<tokio::sync::Notify>,
     /// Per (session, owner): the last kept position and the `/stop` fence.
     queue_marks: Arc<Mutex<HashMap<(String, String), QueueMarks>>>,
+    /// Held while rows are put back (S8) or a `/stop` cancels: positions
+    /// move only between, never under a cancel.
+    queue_edits: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// What becomes of the steers a turn did not read (steering v2, S8).
@@ -718,6 +733,8 @@ struct QueueMarks {
     /// Unread steers put back in the queue (S8) that no task runs yet: the
     /// owner's `run_followup` runs that many more once its turn is over.
     untasked: usize,
+    /// `/stop`s so far: a put-back after one is dropped like the queue.
+    stops: u64,
 }
 
 /// What [`AgentService::with_finished`] is told: the session and the result.
@@ -779,6 +796,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             followups: None,
             queue_changed: Arc::new(tokio::sync::Notify::new()),
             queue_marks: Arc::default(),
+            queue_edits: Arc::default(),
         }
     }
 
@@ -1595,14 +1613,20 @@ impl<F: RootAgentFactory> AgentService<F> {
                 agent = agent.with_log(log);
             }
         }
+        let requeues = opts.unread_steers == UnreadSteers::Requeued && self.followups.is_some();
+        if requeues {
+            agent.steering().puts_back();
+        }
+        let stops = self.stops(sid, user_id);
         let ran = self
             .runner
             .run_spawned(&turn, agent, Arc::clone(&handle), &extras)
             .await;
         // Still in the turn's place: an unread steer goes back before the
         // next kept message is claimed. A stop drops them, as it drops the queue.
-        if opts.unread_steers == UnreadSteers::Requeued && ran.outcome != TurnOutcome::Cancelled {
-            self.requeue_unread(sid, &ran.agent_id, &ran.unread).await;
+        if requeues && ran.outcome != TurnOutcome::Cancelled {
+            self.requeue_unread(sid, (user_id, stops), &ran.agent_id, &ran.unread)
+                .await;
         }
         if ran.outcome == TurnOutcome::Success
             && let Err(err) = store.increment_message_count(sid, ran.answer_tokens).await
@@ -1849,7 +1873,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         user_id: &str,
         content: &str,
     ) -> SteerAttempt {
-        self.steer_root_as(session_id, user_id, content, None, "")
+        self.steer_root_as(session_id, user_id, content, SteerFrom::default())
             .await
     }
 
@@ -1860,10 +1884,8 @@ impl<F: RootAgentFactory> AgentService<F> {
         session_id: &str,
         user_id: &str,
         content: &str,
-        turn_id: Option<&str>,
-        source: &str,
+        from: SteerFrom<'_>,
     ) -> SteerAttempt {
-        let sent_at = chrono::Utc::now();
         let running: Vec<_> = self
             .runner
             .manager
@@ -1913,28 +1935,78 @@ impl<F: RootAgentFactory> AgentService<F> {
             .store
             .create_message(row(session_id, "user", content, None, json!({})), None)
             .await;
-        if let (Ok(Some(cursor)), Some(ticket)) = (&stored, attempt.ticket) {
-            steering.label(
-                ticket,
-                crate::steering::SteerLabel {
-                    message_id: cursor.id.clone(),
-                    owner_id: user_id.to_owned(),
-                    turn_id: turn_id.map(str::to_owned),
-                    source: source.to_owned(),
-                    sent_at,
-                },
-            );
-        }
-        let mut attempt = attempt;
-        if let Ok(Some(cursor)) = &stored {
-            attempt.message_id = Some(cursor.id.clone());
-        }
+        let cursor = match &stored {
+            Ok(Some(cursor)) => Some(cursor.clone()),
+            _ => None,
+        };
         let counted = match stored {
             Ok(_) => self.store.increment_message_count(session_id, 0).await,
             Err(e) => Err(e),
         };
         if let Err(err) = counted {
             tracing::error!(%err, session_id, "failed to persist steered user message");
+        }
+        let mut attempt = attempt;
+        let Some(cursor) = cursor else {
+            return attempt;
+        };
+        attempt.message_id = Some(cursor.id.clone());
+        self.label_steer(session_id, user_id, &steering, &cursor, from, attempt)
+            .await
+    }
+
+    /// Label a stored steer for S8. An unconfirmed one is never put back:
+    /// its sender was told to send it again if it was not acted on. One the
+    /// turn ended on unread, before it was labelled, is not steered after all.
+    async fn label_steer(
+        &self,
+        session_id: &str,
+        user_id: &str,
+        steering: &Steering,
+        cursor: &MessageCursor,
+        from: SteerFrom<'_>,
+        attempt: SteerAttempt,
+    ) -> SteerAttempt {
+        // An unconfirmed steer is never put back: the sender was told to
+        // send it again if it was not acted on.
+        let Some(ticket) = attempt.ticket.filter(|_| attempt.running) else {
+            return attempt;
+        };
+        let sent_at = from
+            .sent_at
+            .or_else(|| {
+                chrono::DateTime::parse_from_rfc3339(&cursor.created_at)
+                    .ok()
+                    .map(|t| t.with_timezone(&chrono::Utc))
+            })
+            .unwrap_or_else(chrono::Utc::now);
+        let late = steering.label(
+            ticket,
+            crate::steering::SteerLabel {
+                message_id: cursor.id.clone(),
+                owner_id: user_id.to_owned(),
+                turn_id: from.turn_id.map(str::to_owned),
+                source: from.source.to_owned(),
+                sent_at,
+                spoken: from.spoken,
+                output_mode: from.output_mode.map(str::to_owned),
+            },
+        );
+        // The turn ended while the row was stored, and never read it: the
+        // row leaves the conversation and the send goes on as not steered.
+        if late.is_some() {
+            match self.store.take_out_message(session_id, &cursor.id).await {
+                Ok(true) => {
+                    return SteerAttempt::no(
+                        false,
+                        "The running turn ended before it read the message.",
+                    );
+                }
+                Ok(false) => {}
+                Err(err) => {
+                    tracing::warn!(%err, session_id, "A steer the turn never read stays in the conversation");
+                }
+            }
         }
         attempt
     }
@@ -2042,8 +2114,13 @@ impl<F: RootAgentFactory> AgentService<F> {
                     sid,
                     &conn.user_id,
                     &send.content,
-                    send.turn_id.as_deref(),
-                    &conn.client_type,
+                    SteerFrom {
+                        turn_id: send.turn_id.as_deref(),
+                        source: &conn.client_type,
+                        sent_at: None,
+                        spoken: send.spoken,
+                        output_mode: send.output_mode.as_deref(),
+                    },
                 )
                 .await
             };
@@ -2360,22 +2437,19 @@ impl<F: RootAgentFactory> AgentService<F> {
     async fn requeue_unread(
         &self,
         sid: &str,
+        (owner, stops): (&str, u64),
         agent_id: &str,
         unread: &[crate::steering::UnreadSteer],
     ) {
         let Some(store) = &self.followups else {
             return;
         };
-        let mut owners = Vec::new();
+        let mut put_back = false;
         for steer in unread {
             let label = &steer.label;
-            match self.store.take_out_message(sid, &label.message_id).await {
-                Ok(true) => {}
-                Ok(false) => continue,
-                Err(err) => {
-                    tracing::warn!(%err, session_id = sid, "Unread steer left in the conversation");
-                    continue;
-                }
+            // Only the turn's owner steers it.
+            if label.owner_id != owner {
+                continue;
             }
             let new = followups::NewFollowup {
                 session_id: sid.to_owned(),
@@ -2383,6 +2457,8 @@ impl<F: RootAgentFactory> AgentService<F> {
                 content: steer.content.clone(),
                 mode: "auto".to_owned(),
                 turn_id: label.turn_id.clone(),
+                spoken: label.spoken,
+                output_mode: label.output_mode.clone(),
                 source: if label.source.is_empty() {
                     "api".to_owned()
                 } else {
@@ -2390,26 +2466,68 @@ impl<F: RootAgentFactory> AgentService<F> {
                 },
                 ..followups::NewFollowup::default()
             };
-            let row = match store.add_at(&new, label.sent_at).await {
-                Ok(row) => row,
-                Err(err) => {
-                    tracing::error!(%err, session_id = sid, "Unread steer not queued again; it is lost");
-                    continue;
+            // The row is queued first and the stored message hidden after:
+            // a failure in between leaves it in the conversation, not lost.
+            let row = {
+                let _edits = self.queue_edits.lock().await;
+                if self.stops(sid, owner) != stops {
+                    break;
+                }
+                match store.add_at(&new, label.sent_at).await {
+                    Ok(row) => {
+                        self.shifted(sid, owner, row.position);
+                        row
+                    }
+                    Err(err) => {
+                        tracing::error!(%err, session_id = sid, "Unread steer not queued again; it stays in the conversation");
+                        continue;
+                    }
                 }
             };
-            self.shifted(sid, &label.owner_id, row.position);
+            let stopped = self.stops(sid, owner) != stops;
+            let hidden = if stopped {
+                Ok(false)
+            } else {
+                self.store.take_out_message(sid, &label.message_id).await
+            };
+            if !matches!(hidden, Ok(true)) {
+                if let Err(err) = &hidden {
+                    tracing::warn!(%err, session_id = sid, "Unread steer left in the conversation");
+                }
+                // Not run twice: the queued copy goes, and its place with it.
+                if let Err(err) = store.cancel(&row.id, owner).await {
+                    tracing::error!(%err, session_id = sid, followup_id = %row.id, "A steer queued again could not be taken out");
+                }
+                self.untask(sid, owner);
+                if stopped {
+                    break;
+                }
+                continue;
+            }
             let mut payload = json!({"agentId": agent_id, "stage": "returned",
                 "messageId": label.message_id, "followupId": row.id});
             if let Some(t) = &label.turn_id {
                 payload["turnId"] = json!(t);
             }
-            self.publish("chat.steering", "rootAgent", &label.owner_id, sid, payload);
-            if !owners.contains(&label.owner_id) {
-                owners.push(label.owner_id.clone());
-            }
+            self.publish("chat.steering", "rootAgent", owner, sid, payload);
+            put_back = true;
         }
-        for owner in owners {
-            self.publish_queue(sid, &owner).await;
+        if put_back {
+            self.publish_queue(sid, owner).await;
+        }
+    }
+
+    /// `/stop`s of the owner in the session so far.
+    fn stops(&self, sid: &str, owner: &str) -> u64 {
+        self.marks()
+            .get(&(sid.to_owned(), owner.to_owned()))
+            .map_or(0, |m| m.stops)
+    }
+
+    /// A row put back was taken out again: no task for it.
+    fn untask(&self, sid: &str, owner: &str) {
+        if let Some(m) = self.marks().get_mut(&(sid.to_owned(), owner.to_owned())) {
+            m.untasked = m.untasked.saturating_sub(1);
         }
     }
 
@@ -2525,8 +2643,13 @@ impl<F: RootAgentFactory> AgentService<F> {
                     sid,
                     owner,
                     &row.content,
-                    row.turn_id.as_deref(),
-                    &row.source,
+                    SteerFrom {
+                        turn_id: row.turn_id.as_deref(),
+                        source: &row.source,
+                        sent_at: Some(row.created_at),
+                        spoken: row.spoken,
+                        output_mode: row.output_mode.as_deref(),
+                    },
                 )
                 .await;
             if steer.steered {
@@ -2872,6 +2995,7 @@ impl<F: RootAgentFactory + 'static> AgentService<F> {
             let mut marks = self.marks();
             let m = marks.entry((sid.to_owned(), owner.to_owned())).or_default();
             m.fence = m.added;
+            m.stops += 1;
             m.fence
         };
         let dropped = self.turns.cancel_queued(sid, Some(owner), None);
@@ -2880,6 +3004,12 @@ impl<F: RootAgentFactory + 'static> AgentService<F> {
         };
         let (this, sid, owner) = (Arc::clone(self), sid.to_owned(), owner.to_owned());
         tokio::spawn(async move {
+            // After a put-back that was under way: its shift moved the fence.
+            let _edits = this.queue_edits.lock().await;
+            let fence = this
+                .marks()
+                .get(&(sid.clone(), owner.clone()))
+                .map_or(fence, |m| m.fence);
             let rows = match store.cancel_pending(&sid, &owner, fence).await {
                 Ok(rows) => rows,
                 Err(err) => {
