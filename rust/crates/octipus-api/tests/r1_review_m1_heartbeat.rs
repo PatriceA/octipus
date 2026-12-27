@@ -543,3 +543,101 @@ async fn the_pm_heartbeat_triages_a_few_tasks_at_a_time() {
     .await;
     assert_eq!(placed, workspace);
 }
+
+/// A role's pipeline for a task runs in the task's workspace: its stages see
+/// that workspace's notes, not another's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_roles_pipeline_runs_in_the_workspace_of_its_task() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    let (mine, other) = (
+        "55555555-5555-4555-8555-555555555551",
+        "55555555-5555-4555-8555-555555555552",
+    );
+    let (root, seen) = fake("notes__list_notes", json!({})).await;
+    bob_with_a_model(&pool, &root).await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO workspaces (id, user_id, slug, name, files_dir, is_default, kind) VALUES
+               ('{other}', '{BOB}', 'other', 'Other', 'other', true, 'personal'),
+               ('{mine}', '{BOB}', 'mine', 'Mine', 'mine', false, 'personal');
+             INSERT INTO notes (user_id, workspace_id, slug, title, body, body_sha256) VALUES
+               ('{BOB}', '{mine}', 'here', 'Kept here', 'x', 'x'),
+               ('{BOB}', '{other}', 'there', 'Kept there', 'x', 'x');
+             INSERT INTO roles (role, tool_ids, default_topic, system_prompt_template, read_only) VALUES
+               ('reader', '[\"notes\"]', 'research', 'You read.', true)
+             ON CONFLICT (role) DO UPDATE SET tool_ids = EXCLUDED.tool_ids;
+             INSERT INTO pipeline_templates (user_id, name, is_preset, steps) VALUES
+               ('{BOB}', 'reading', false, '[{{\"name\": \"Read\", \"topic\": \"reader\", \"promptTemplate\": \"read it\", \"readOnly\": true}}]');
+             INSERT INTO tasks (user_id, workspace_id, title, assignee_kind, assignee_ref)
+               VALUES ('{BOB}', '{mine}', 'Read the notes', 'role', 'coding');"
+        ),
+    )
+    .await;
+    let st = state(&pool);
+    hook(
+        &pool,
+        BOB,
+        &json!({"role": "coding", "pipelineTemplate": "reading"}),
+    )
+    .await;
+    tick(&st).await;
+    let ran: String = one(
+        &pool,
+        "SELECT concat_ws(' ', p.workspace_id, s.workspace_id, s.channel_type) FROM pipelines p JOIN sessions s ON s.id = p.session_id",
+    )
+    .await;
+    assert_eq!(ran, format!("{mine} {mine} heartbeat"));
+    let asked = seen.lock().unwrap();
+    let answers: Vec<String> = asked
+        .iter()
+        .flat_map(|r| r["messages"].as_array().unwrap())
+        .filter(|m| m["role"] == "tool")
+        .map(Value::to_string)
+        .collect();
+    assert!(!answers.is_empty(), "no stage called the tool");
+    for answer in answers {
+        assert!(answer.contains("Kept here"), "{answer}");
+        assert!(!answer.contains("Kept there"), "{answer}");
+    }
+}
+
+/// A run whose last row cannot be written leaves no run and no session behind.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_roles_pipeline_that_does_not_start_leaves_no_session() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    let (root, _seen) = fake("notes__list_notes", json!({})).await;
+    bob_with_a_model(&pool, &root).await;
+    let mine = "55555555-5555-4555-8555-555555555551";
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO workspaces (id, user_id, slug, name, files_dir, kind) VALUES
+               ('{mine}', '{BOB}', 'mine', 'Mine', 'mine', 'personal');
+             INSERT INTO pipeline_templates (user_id, name, is_preset, steps) VALUES
+               ('{BOB}', 'reading', false, '[{{\"name\": \"Read\", \"topic\": \"research\", \"promptTemplate\": \"read it\"}}]');
+             INSERT INTO tasks (user_id, workspace_id, title, assignee_kind, assignee_ref)
+               VALUES ('{BOB}', '{mine}', 'Read the notes', 'role', 'coding');
+             ALTER TABLE pipeline_checkpoints ADD CONSTRAINT no_run_starts CHECK (false);"
+        ),
+    )
+    .await;
+    let st = state(&pool);
+    hook(
+        &pool,
+        BOB,
+        &json!({"role": "coding", "pipelineTemplate": "reading"}),
+    )
+    .await;
+    tick(&st).await;
+    let handed_back: String = one(&pool, "SELECT assignee_kind::text FROM tasks").await;
+    assert_eq!(handed_back, "user");
+    let left: i64 = one(
+        &pool,
+        &format!("SELECT count(*) FROM sessions WHERE workspace_id = '{mine}'"),
+    )
+    .await;
+    assert_eq!(left, 0);
+    let runs: i64 = one(&pool, "SELECT count(*) FROM pipelines").await;
+    assert_eq!(runs, 0);
+}

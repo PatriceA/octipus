@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { api } from '@/lib/api';
+import { type SavedTime, savedText } from '@/lib/daily-brief';
 import { useWorkspaceId } from '@/lib/workspace-context';
 
 interface AgentBrief { id: string; role: string; status: string; error?: string | null; durationMs?: number | null }
@@ -22,6 +23,7 @@ interface AwayDigest {
   jobs: JobBrief[];
   tasks: TaskBrief[];
   unreadNotifications: number;
+  saved?: SavedTime;
   empty: boolean;
 }
 
@@ -225,6 +227,7 @@ export function AwayDigestCard() {
                 <More n={data.tasks.length} />
               </Section>
             )}
+            {data.saved && <p className="px-3 py-2 text-[12px] text-on-surface-variant">{savedText(data.saved)}</p>}
             {data.unreadNotifications > 0 && (
               <div className="px-3 py-2 text-[12px] text-on-surface-variant">
                 <Link href="/notifications" className="text-primary hover:underline">{data.unreadNotifications} new unread</Link> in the inbox

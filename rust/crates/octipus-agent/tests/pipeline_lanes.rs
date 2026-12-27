@@ -38,6 +38,7 @@ use octipus_agent::pipeline_walk::{
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 const USER: &str = "00000000-0000-4000-8000-0000000000b7";
 const SESSION: &str = "00000000-0000-4000-8000-0000000000d7";
@@ -2288,6 +2289,85 @@ async fn a_decision_holds_only_its_item_and_dependents_issue3() {
             log.runs
         );
         assert!(log.runs.contains(&"QA:B".to_owned()), "{:?}", log.runs);
+    }
+}
+
+/// The same database, but the answer to a query that locks rows takes 100 ms:
+/// a lane that waits for one is then often still when the walker goes on.
+async fn slow_locks(pg: &Pg) -> PgPool {
+    let (user, host) = pg.url.split_once('@').unwrap();
+    let (host, db) = host.split_once('/').unwrap();
+    let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = proxy.local_addr().unwrap().port();
+    let host = host.to_owned();
+    tokio::spawn(async move {
+        while let Ok((mut client, _)) = proxy.accept().await {
+            let mut server = tokio::net::TcpStream::connect(&host).await.unwrap();
+            tokio::spawn(async move {
+                let (mut ask, mut answer) = (vec![0; 1 << 16], vec![0; 1 << 16]);
+                let mut locks = 0;
+                loop {
+                    tokio::select! {
+                        n = client.read(&mut ask) => {
+                            let Ok(n @ 1..) = n else { return };
+                            if ask[..n].windows(10).any(|w| w == b"FOR UPDATE") {
+                                // It is prepared first and takes its locks after.
+                                locks = 2;
+                            }
+                            if server.write_all(&ask[..n]).await.is_err() { return }
+                        }
+                        n = server.read(&mut answer) => {
+                            let Ok(n @ 1..) = n else { return };
+                            if locks > 0 {
+                                locks -= 1;
+                                tokio::time::sleep(Duration::from_millis(100)).await;
+                            }
+                            if client.write_all(&answer[..n]).await.is_err() { return }
+                        }
+                    }
+                }
+            });
+        }
+    });
+    // Without the statement cache each query is sent as text, not by number.
+    let url = format!("{user}@127.0.0.1:{port}/{db}?statement-cache-capacity=0");
+    PgPool::connect(&url).await.unwrap()
+}
+
+/// The walker runs its lanes in one task: while it handles one, the others
+/// stand still. One that stood still in a transaction kept the run's row
+/// locked, and the walker waited for that row for good.
+#[tokio::test]
+async fn a_lane_never_stands_still_with_the_run_locked() {
+    let (pg, _pool) = migrated().await;
+    let pool = slow_locks(&pg).await;
+    for round in 0..2 {
+        let (_dir, git) = repo();
+        let items = vec![
+            Item {
+                undecided: true,
+                ..item("A", lane(&["a"]))
+            },
+            Item {
+                queue_add: Some("D"),
+                ..item("B", lane(&["b"]))
+            },
+            item("C", lane(&["c"])),
+            Item {
+                queued: true,
+                ..item("D", lane(&["d"]))
+            },
+        ];
+        let meta = json!({ "maxParallelItems": 3 });
+        let run = walk(&pool, git, items, meta, &["Implement", "QA"]);
+        let (_manager, id) = tokio::time::timeout(Duration::from_secs(60), run)
+            .await
+            .unwrap_or_else(|_| panic!("the walker hangs in round {round}"));
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "paused", "{}", o.summary);
+        for done in ["B", "C", "D"] {
+            assert_eq!(o.items[done], "done", "{done}");
+        }
     }
 }
 
@@ -5862,6 +5942,24 @@ fn failed_lane_git_commands_release_lock_and_allow_retry() {
     assert_eq!(sh(&git.repo, &["worktree", "list"]).lines().count(), 1);
     assert!(sh(&git.repo, &["branch", "--list", &GitLanes::branch(item)]).is_empty());
     assert_eq!(git.head().unwrap(), base);
+}
+
+/// Known issue #92: the build output of a merged lane goes with its worktree.
+#[test]
+fn a_merged_lanes_build_output_is_deleted_issue92() {
+    let (_dir, git) = repo();
+    std::fs::write(git.repo.join(".gitignore"), "target/\n").unwrap();
+    sh(&git.repo, &["add", "-A"]);
+    sh(&git.repo, &["commit", "-q", "-m", "ignore"]);
+    let lane = git.add("lane0092", &git.head().unwrap()).unwrap();
+    std::fs::write(lane.join("shared.txt"), "lane\n").unwrap();
+    std::fs::create_dir_all(lane.join("target/debug")).unwrap();
+    std::fs::write(lane.join("target/debug/app"), "binary").unwrap();
+    git.merge("lane0092", "lane work", &[]).unwrap();
+    git.remove("lane0092");
+    let merged = std::fs::read_to_string(git.repo.join("shared.txt")).unwrap();
+    assert_eq!(merged, "lane\n");
+    assert!(!lane.exists());
 }
 
 /// Concurrent lane worktree add and remove on one repository must not race

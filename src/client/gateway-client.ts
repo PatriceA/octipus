@@ -1,6 +1,6 @@
 import { apiBaseFromGatewayUrl } from '@/client/cli-login';
 import { clearCliSession, readCliSession } from '@/client/cli-session';
-import type { ChatDeliveryMessage, ClientMessage, GatewayMessage, SendMode } from '@/shared/gateway-protocol';
+import type { ChatDeliveryMessage, ChatQueueResultMessage, ClientMessage, GatewayMessage, SendMode } from '@/shared/gateway-protocol';
 import type { ChatAttachment } from '@/shared/chat-attachments';
 
 const DEFAULT_GATEWAY_URL = 'ws://localhost:3007/gateway';
@@ -59,6 +59,8 @@ export interface GatewayClientOptions {
   onError?: (error: string, frame?: GatewayErrorFrame) => void;
   /** What became of a `chat.send` (`chat.delivery`): steered, queued, restarted or refused. */
   onDelivery?: (delivery: ChatDeliveryMessage) => void;
+  /** The answer to a `chat.queue.*` frame (steering v2, S6). */
+  onQueueResult?: (result: ChatQueueResultMessage) => void;
   /**
    * Who this client is now acting as — null when signed out. Fires on every
    * connect and when a rejected login is cleared, so a status bar can't keep
@@ -396,6 +398,11 @@ export class GatewayClient {
    * open (disconnected, reconnecting) — so a caller can say so or hold the
    * frame instead of believing it went out.
    */
+  /** A `chat.queue.*` frame: list, hold, cancel or steer a kept message. False when not connected. */
+  sendQueue(msg: Extract<ClientMessage, { type: 'chat.queue.list' | 'chat.queue.edit' | 'chat.queue.cancel' | 'chat.queue.promote' }>): boolean {
+    return this.send(msg);
+  }
+
   private send(msg: ClientMessage): boolean {
     if (this.ws?.readyState !== WebSocket.OPEN) return false;
     this.ws.send(JSON.stringify(msg));
@@ -465,6 +472,10 @@ export class GatewayClient {
 
       case 'chat.delivery':
         this.options.onDelivery?.(msg);
+        break;
+
+      case 'chat.queue.result':
+        this.options.onQueueResult?.(msg);
         break;
     }
   }

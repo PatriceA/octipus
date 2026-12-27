@@ -53,10 +53,43 @@ directories in bubblewrap are read-only rather than accepting files that vanish
 when the command exits. Shared spaces do not inherit personal project paths or
 additional workspace directories.
 
+## Instructions and repositories of a workspace
+
+The owner of a personal workspace can set instructions and a list of repositories
+for it (`PUT /api/me/workspaces/:id/project`, see
+[API](API.md#workspace-project)). The list stores paths, so one repository can be
+in several workspaces. It is separate from the scanned registry above.
+
+**Instructions** are added to the system prompt as "Workspace instructions", after
+the role and the persona, never shortened. They grant no permissions.
+
+- They reach every agent of a personal conversation: chats, programs (`oneShot`,
+  the OpenAI route), schedules, hooks, direct messages of chat channels, voice
+  chats, vendor CLIs, child agents, pipeline stages and Companion.
+- Shared spaces, rooms, group channels, mail replies, and phone calls with
+  someone else do not get them.
+- A conversation keeps the text it began with, also when its workspace is deleted,
+  so an edit applies to new ones and after `/clear`. That matters for a
+  conversation that never ends, such as a Telegram chat or the chat of a routine.
+  Companion always reads the current text.
+- A branch continues its chat's history and keeps that chat's text.
+- Only the owner can change them, not an agent.
+- Claude Code takes less than 128 KB of system prompt. A turn with more fails and
+  says what to shorten.
+
+**The default repository** is where a new light thread or Companion session starts
+when its request names no folder. If it cannot be used, starting fails with the
+reason. A plain chat does not take it. Companion sees the whole list and passes
+the repository that the work belongs to.
+
+A workspace that is given to another user loses its instructions and
+repositories.
+
 ## Project folder of a chat
 
 A personal chat can have one project folder (`context.projectPath` with
-`context.devMode`). Its turns then start there: relative paths of the file, git,
+`context.devMode`; `POST /api/chat` and `chat.send` set it from `projectPath` when
+the conversation begins). Its turns then start there: relative paths of the file, git,
 image, audio, data and attachment tools, shell commands, the vendor CLI's
 working directory and the folder listing in the prompt. Chats without one keep working in the workspace files.
 
@@ -70,7 +103,12 @@ working directory and the folder listing in the prompt. Chats without one keep w
   same reason.
 - With an [execution environment](EXECUTION_ENVIRONMENTS.md) selected, that
   environment's folders apply instead, also for a vendor CLI and attached files.
-  Links are resolved first here too.
+  Links are resolved first here too. The default environment counts from the first
+  message: a folder it does not approve is refused then, and no chat is made. The
+  same goes for light threads, Companion sessions and the repository list.
+- A conversation has begun once its first message runs or waits; its folder cannot
+  be chosen after that. Files uploaded to the chat before are copied into the
+  chosen folder (`.octipus/attachments/<chat>`), except over SSH.
 - A file attached to a goal can be read only while it lies in a folder its owner
   may use.
 - The chat's file view also shows, but does not change, the media kept in

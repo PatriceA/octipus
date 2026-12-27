@@ -78,18 +78,24 @@ impl Live {
         let server = tokio::spawn(async move {
             axum::serve(listener, service).await.unwrap();
         });
-        Self::connect(app, addr, Some(server)).await
+        Self::connect(app, addr, Some(server), "webchat").await
     }
 
     /// One more client of the same server.
     pub(super) async fn again(&self) -> Self {
-        Self::connect(self.app.clone(), self.addr, None).await
+        self.again_as("webchat").await
+    }
+
+    /// One more client, of the type `client`.
+    pub(super) async fn again_as(&self, client: &str) -> Self {
+        Self::connect(self.app.clone(), self.addr, None, client).await
     }
 
     async fn connect(
         app: Router,
         addr: SocketAddr,
         server: Option<tokio::task::JoinHandle<()>>,
+        client: &str,
     ) -> Self {
         let (ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/gateway"))
             .await
@@ -101,7 +107,7 @@ impl Live {
             ws,
         };
         live.send(json!({"type": "auth", "method": "session_token",
-            "credentials": {"token": "alice"}, "clientType": "webchat"}))
+            "credentials": {"token": "alice"}, "clientType": client}))
             .await;
         live.until("auth_ok").await;
         live
@@ -121,7 +127,7 @@ impl Live {
             .unwrap();
     }
 
-    async fn until(&mut self, kind: &str) -> Value {
+    pub(super) async fn until(&mut self, kind: &str) -> Value {
         self.frame(kind, &mut Vec::new(), |f| f["type"] == kind)
             .await
     }

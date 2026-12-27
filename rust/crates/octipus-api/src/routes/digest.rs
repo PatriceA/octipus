@@ -152,7 +152,53 @@ pub(crate) async fn away(
         "empty": empty,
     });
     d["text"] = json!(render(&d, 5));
+    if let Some(saved) = saved(db, &user.id, ws.as_deref(), since).await? {
+        d["saved"] = saved;
+    }
     Ok(Reply::ok(d))
+}
+
+/// Rough minutes a person would have spent on one of each. A guess, and the
+/// app says so wherever it shows the total.
+const MINUTES_PER_MAIL: i64 = 2;
+const MINUTES_PER_DRAFT: i64 = 5;
+const MINUTES_PER_DOCUMENT: i64 = 20;
+
+/// What agents did in the window that would have taken the caller time: mail
+/// they triaged, drafts they saved and documents they made. `None` when there
+/// is nothing to count.
+async fn saved(
+    db: &sqlx::PgPool,
+    uid: &str,
+    ws: Option<&str>,
+    since: i64,
+) -> Result<Option<Value>, Failure> {
+    let at = "timestamptz 'epoch' + $3::bigint * interval '1 millisecond'";
+    let (mail, drafts, documents): (i64, i64, i64) = sqlx::query_as(AssertSqlSafe(format!(
+        "WITH done AS (
+           SELECT a.tool_name FROM tool_actions a
+            WHERE a.user_id = $1 AND a.status = 'completed' AND a.finished_at >= {at}
+              AND EXISTS (SELECT 1 FROM sessions s WHERE s.id::text = a.session_id AND {}))
+         SELECT
+           (SELECT count(*) FROM email_handled e
+             WHERE e.user_id::text = $1 AND e.status = 'handled' AND e.handled_at >= {at}),
+           (SELECT count(*) FROM done
+             WHERE tool_name IN ('mail__save_mail_draft', 'email-processor__save_reply_draft')),
+           (SELECT count(*) FROM done
+             WHERE tool_name IN ('documents__export_document', 'artifacts__create_live_artifact',
+                                 'notes__write_meeting_note'))",
+        own("s")
+    )))
+    .bind(uid)
+    .bind(ws)
+    .bind(since)
+    .fetch_one(db)
+    .await?;
+    let minutes =
+        mail * MINUTES_PER_MAIL + drafts * MINUTES_PER_DRAFT + documents * MINUTES_PER_DOCUMENT;
+    Ok((minutes > 0).then(
+        || json!({ "minutes": minutes, "mail": mail, "drafts": drafts, "documents": documents }),
+    ))
 }
 
 /// The four windowed section reads: agents, pipelines, jobs, tasks (jsonb texts).

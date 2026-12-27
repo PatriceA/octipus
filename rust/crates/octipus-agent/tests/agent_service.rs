@@ -1665,6 +1665,7 @@ impl octipus_agent::service::commands::CommandPort for Echo {
         &'a self,
         _session_id: &'a str,
         _user_id: &'a str,
+        _workspace: Option<&'a str>,
         input: &'a str,
     ) -> BoxFuture<'a, Option<String>> {
         self.0.lock().unwrap().push(input.to_owned());
@@ -1880,6 +1881,8 @@ async fn a_toolbox_turn_gets_no_additional_mcp_or_plugin_tools() {
             extra_context: String::new(),
             attached: octipus_agent::service::Attached::default(),
             plugin_sections: Vec::new(),
+            workspace_instructions: String::new(),
+            workspace_repositories: String::new(),
             companion_autonomy: None,
             companion_tools: Some(["companion__allowed".to_owned()].into()),
             executor: None,
@@ -2067,6 +2070,14 @@ async fn kept_messages_run_in_the_saved_order_with_their_edits() {
         .map(|p| p["turnId"].clone())
         .collect();
     assert_eq!(turns, [json!("t2"), json!("t1")]);
+    // Each kept turn starts with `chat.sent` under its own turn id: the TUI
+    // takes it as the turn that runs then (steering v2, S7c).
+    let started: Vec<_> = rig
+        .published("chat.sent")
+        .iter()
+        .map(|p| p["turnId"].clone())
+        .collect();
+    assert_eq!(started, [json!("t2"), json!("t1")]);
     assert!(
         rig.queue
             .rows()

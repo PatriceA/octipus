@@ -63,8 +63,13 @@ const LINK_JSON: &str = "json_build_object('id', l.id, 'caseId', l.case_id, 'ent
 /// `personalScope(...).shared(t)` on alias `a`: `$1` user id, `$2` workspace
 /// id, `$3` whether the owner is dropped (an admin's by-id read).
 pub(crate) fn owner(a: &str) -> String {
+    owned_by(a, "$1::uuid")
+}
+
+/// [`owner`] with the user as `user`, of the type of the table's `user_id`.
+fn owned_by(a: &str, user: &str) -> String {
     format!(
-        "($3 OR {a}.user_id = $1::uuid)
+        "($3 OR {a}.user_id = {user})
          AND ($2::uuid IS NULL OR {a}.workspace_id = $2::uuid OR {a}.workspace_id IS NULL)
          AND ({a}.workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspaces pw WHERE pw.id = {a}.workspace_id AND pw.kind = 'personal'))"
     )
@@ -404,6 +409,8 @@ fn entity_rule(s: &Scope<'_>, guest: Option<&GuestReach>, kind: &str, a: &str) -
             ),
             false,
         ),
+        // `documents.user_id` is text.
+        ("document", None, _) => (owned_by(a, "$1::uuid::text"), true),
         // Notes, mail and records have no by-id bypass.
         ("note" | "mail" | "record", _, _) => (s.rows(a), false),
         _ => (s.rows(a), true),

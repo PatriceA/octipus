@@ -107,7 +107,18 @@ pub(crate) fn shell_config(service: &std::collections::HashMap<String, Value>) -
                 })
             })
             .collect(),
+        heavy: heavy_limits(service),
     }
+}
+
+/// `agent.heavyCommand*` (#92).
+pub(crate) fn heavy_limits(
+    service: &std::collections::HashMap<String, Value>,
+) -> octipus_tools::heavy::HeavyLimits {
+    octipus_tools::heavy::HeavyLimits::from_settings(
+        |k| service.get(k).and_then(Value::as_u64),
+        &std::env::home_dir().unwrap_or_else(std::env::temp_dir),
+    )
 }
 
 /// The shell group as an agent turn gets it: under the install's egress

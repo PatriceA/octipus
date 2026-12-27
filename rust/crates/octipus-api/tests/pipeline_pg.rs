@@ -5393,7 +5393,8 @@ async fn notes_group_reads_personal_scope_and_hands_spaces_to_node() {
     let (_, body, _, _) = w
         .call("GET", "/api/notes/daily?date=2026-03-04", &alice)
         .await;
-    assert_eq!(body["note"]["id"], ids[1]);
+    // The user-level note of the day is listed above; the workspace has none yet.
+    assert_eq!(body["note"], Value::Null, "{body}");
     let (status, body, _, _) = w
         .call("GET", "/api/notes/daily?date=2026-02-30", &alice)
         .await;

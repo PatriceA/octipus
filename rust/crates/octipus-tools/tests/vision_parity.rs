@@ -744,7 +744,8 @@ impl World {
     }
 
     /// Every file left in the workspace: path and mode; sources by SHA-256,
-    /// model-ready copies by type and pixel size.
+    /// model-ready copies by type and pixel size. The cache's `.gitignore`,
+    /// which Node did not write, is left out.
     fn snapshot(&self) -> Value {
         use std::os::unix::fs::PermissionsExt as _;
         fn walk(root: &Path, dir: &Path, out: &mut Vec<Value>) {
@@ -757,7 +758,10 @@ impl World {
                 let meta = std::fs::symlink_metadata(&p).unwrap();
                 if meta.is_dir() {
                     walk(root, &p, out);
-                } else if meta.is_file() && p.file_name().is_some_and(|n| n != "big.png") {
+                } else if meta.is_file()
+                    && p.file_name()
+                        .is_some_and(|n| n != "big.png" && n != ".gitignore")
+                {
                     let bytes = std::fs::read(&p).unwrap();
                     let rel = p.strip_prefix(root).unwrap().to_string_lossy().into_owned();
                     let mode = format!("{:o}", meta.permissions().mode() & 0o777);

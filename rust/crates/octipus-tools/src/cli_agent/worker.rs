@@ -2960,24 +2960,12 @@ impl CliWorker {
             )
             .map_err(CliError::plain)?
         };
-        // The per-launch VIBE_HOME is the worker's to remove.
-        let _vibe_cleanup = PathGuard(
-            built
-                .env
-                .iter()
-                .find(|(k, _)| k == "VIBE_HOME")
-                .map(|(_, v)| PathBuf::from(v)),
-        );
-        // The bridge's MCP config is the worker's to remove (Node's launchCleanup).
-        let mcp_config = setup.connection.as_ref().and_then(|_| {
-            built
-                .args
-                .iter()
-                .position(|a| a == "--mcp-config")
-                .and_then(|i| built.args.get(i + 1))
-                .map(PathBuf::from)
-        });
-        let _mcp_cleanup = PathGuard(mcp_config);
+        // The worker's to remove (Node's launchCleanup).
+        let _launch_cleanup: Vec<PathGuard> =
+            super::args::launch_files(&built, setup.connection.is_some())
+                .into_iter()
+                .map(|path| PathGuard(Some(path)))
+                .collect();
 
         let configured_model = override_model
             .clone()
@@ -3117,6 +3105,13 @@ impl CliWorker {
             for (k, v) in &built.env {
                 set(&mut env, k, v.clone());
             }
+        }
+        if let Some((k, v)) = setup
+            .process_env
+            .iter()
+            .find(|(k, _)| k == crate::heavy::HEAVY_ENV)
+        {
+            set(&mut env, k, v.clone());
         }
         let scratch = Scratch::create(&setup.tmp_dir).map_err(CliError::plain)?;
         for (k, v) in scratch.env() {

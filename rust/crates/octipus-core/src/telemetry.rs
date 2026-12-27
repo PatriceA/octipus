@@ -115,11 +115,17 @@ pub fn fail(span: &Span, class: &str) {
 }
 
 /// What a log line may show of an unmatched path: the token segment of a
-/// capability link (a public media, invite or form link) replaced, as Node's
+/// capability link (a public media, calendar feed, invite or form link)
+/// replaced, as Node's
 /// `redactUrlForLog` does (`PATH_TOKEN_RE`). Spans never carry the query.
 #[must_use]
 pub fn redact_path(path: &str) -> String {
-    for prefix in ["/api/media/public/", "/api/invites/", "/api/forms/"] {
+    for prefix in [
+        "/api/media/public/",
+        "/api/feeds/calendar/",
+        "/api/invites/",
+        "/api/forms/",
+    ] {
         if let Some(rest) = path.strip_prefix(prefix) {
             let tail = rest.find('/').map_or("", |at| &rest[at..]);
             if rest.len() > tail.len() {
@@ -419,6 +425,10 @@ mod tests {
     #[test]
     fn capability_tokens_never_leave_in_a_path() {
         assert_eq!(redact_path("/api/forms/abc123"), "/api/forms/[REDACTED]");
+        assert_eq!(
+            redact_path("/api/feeds/calendar/secret.ics"),
+            "/api/feeds/calendar/[REDACTED]"
+        );
         assert_eq!(
             redact_path("/api/media/public/tok/file.png"),
             "/api/media/public/[REDACTED]/file.png"

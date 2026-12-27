@@ -79,7 +79,7 @@ test('a new thread starts from one text, by keyboard and with Companion off', as
   await expect(list(page).getByRole('link', { name: 'Tidy the garden 🌱', exact: true })).toHaveAttribute('href', '/chat?session=session-new&workspace=ws-solar');
   await expect(request(page)).toHaveCount(0);
   await expect(newThread(page)).toBeFocused();
-  expect(posts).toEqual([{ path: '', workspace: 'ws-solar', body: { title: 'Tidy the garden 🌱', request: 'Tidy the garden 🌱\nand water it', requestKey: expect.stringMatching(UUID) } }]);
+  expect(posts).toEqual([{ path: '', workspace: 'ws-solar', body: { title: 'Tidy the garden 🌱', request: 'Tidy the garden 🌱\nand water it', projectPath: null, requestKey: expect.stringMatching(UUID) } }]);
 
   // Started: the same words are another thread, here under a title of its own.
   await newThread(page).click();
@@ -391,5 +391,27 @@ for (const [size, viewport] of [['desktop', { width: 1440, height: 1000 }], ['ph
     await items.getByRole('menuitem', { name: 'Turn into a goal…' }).click();
     await expect(page.getByRole('dialog')).toBeInViewport({ ratio: 1 });
     await check('dialog[open]');
+  });
+}
+
+// Fonts and zoom put the list between two pixels, while scrolling stops at whole ones.
+for (const fraction of [0, 0.25, 0.5, 0.75]) {
+  test(`the menu of a thread at the lower edge is shown whole (+${fraction}px)`, async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await open(page, started);
+    await page.getByRole('tab', { name: /^Threads/ }).click();
+    const more = page.getByRole('button', { name: 'More actions: Fix the login' });
+    // There is room for the first entry below the button, not for the others: focus alone does not scroll then.
+    await more.evaluate((button, part) => {
+      const pane = (function scroller(el: HTMLElement): HTMLElement {
+        return /auto|scroll/.test(getComputedStyle(el).overflowY) || !el.parentElement ? el : scroller(el.parentElement);
+      })(button.parentElement!);
+      const space = document.createElement('div');
+      space.style.height = `${pane.clientHeight + part}px`;
+      button.closest('.project-home')!.prepend(space);
+      pane.scrollTop += button.getBoundingClientRect().bottom + 60 - pane.getBoundingClientRect().bottom;
+    }, fraction);
+    const items = await menu(page, 'Fix the login');
+    await expect(items).toBeInViewport({ ratio: 1 });
   });
 }

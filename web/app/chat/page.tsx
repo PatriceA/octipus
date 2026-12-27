@@ -449,6 +449,8 @@ export default function ChatPage() {
   // file deliverable. Sticky across messages until the user changes it.
   const [outputMode, setOutputMode] = useSessionValue<'auto' | 'chat' | 'file'>('output-mode', activeSessionId, 'auto');
   const [showNewSessionDialog, setShowNewSessionDialog] = useState(false);
+  const choosingNewSession = useRef(false);
+  choosingNewSession.current = showNewSessionDialog;
   const [pendingDraft, setPendingDraft] = useSessionValue<string | null>('pending-draft', null, null);
   const clearPendingDraft = useCallback((id: string) => {
     setPendingDraft(current => current === id ? null : current);
@@ -946,7 +948,9 @@ export default function ChatPage() {
         }
         return;
       }
-      if (!activeSessionId && !sessionParam) {
+      // A list that comes late must not open an old chat under a new one:
+      // the next message would go there.
+      if (!activeSessionId && !sessionParam && !choosingNewSession.current && !creatingSession.current) {
         const saved = !isSidePane ? localStorage.getItem(STORAGE_KEY_ACTIVE) : null;
         const target = items.find(session => session.id === saved)?.id ?? items[0]?.id;
         if (target) activateSession(target, true);
@@ -1009,8 +1013,9 @@ export default function ChatPage() {
       handleGatewayEvent(message.event);
     } else if (message.type === 'replay' && message.gap) {
       // More was missed than the server kept (or this tab saw nothing of the
-      // session live): reload the transcript.
-      if (message.sessionId === activeSessionId) void loadSessionMessages(message.sessionId);
+      // session live): reload the transcript, again when a load under way
+      // may have read it before.
+      if (message.sessionId === activeSessionId) void loadSessionMessages(message.sessionId, true);
     } else if (message.type === 'browser.element') {
       setPickedElement(message);
     } else if (message.type === 'chat.aside') {
@@ -1789,14 +1794,14 @@ export default function ChatPage() {
             const stageNum = (pe.index ?? 0) + 1;
             setTurnStatus(`Stage ${stageNum}: ${pe.name}${pe.itemTitle ? ` — plan item "${pe.itemTitle}"` : ''}...`);
             // Stage messages are persisted to DB by the backend — reload to pick them up
-            if (sessionId) loadSessionMessages(sessionId);
+            if (sessionId) void loadSessionMessages(sessionId, true);
             break;
           }
           case 'stage_completed': {
             const note = pe.note ? ` (${pe.note})` : '';
             setTurnStatus(`Stage "${pe.name}" completed${note}`);
             // Stage messages are persisted to DB by the backend — reload to pick them up
-            if (sessionId) loadSessionMessages(sessionId);
+            if (sessionId) void loadSessionMessages(sessionId, true);
             break;
           }
           case 'plan_item_started':
@@ -1804,11 +1809,11 @@ export default function ChatPage() {
             break;
           case 'plan_limit_reached':
             setTurnStatus(`Plan loop limit reached (${pe.maxItems}) — ${pe.skipped} item${pe.skipped === 1 ? '' : 's'} skipped`);
-            if (sessionId) loadSessionMessages(sessionId);
+            if (sessionId) void loadSessionMessages(sessionId, true);
             break;
           case 'auto_approved':
             setTurnStatus(`Approved automatically at "${pe.name}" (no one was watching)`);
-            if (sessionId) loadSessionMessages(sessionId);
+            if (sessionId) void loadSessionMessages(sessionId, true);
             break;
           case 'qa_retry': {
             setTurnStatus(`QA found issues — retrying implementation (attempt ${pe.attempt}/${pe.maxRetries})`);
@@ -2820,6 +2825,7 @@ export default function ChatPage() {
       </div>}
       {/* New session dialog */}
       <NewSessionDialog
+        key={workspaceId}
         open={showNewSessionDialog && paneVisible && !switchingWorkspace && !remoteWorkspace}
         onClose={() => setShowNewSessionDialog(false)}
         onCreate={handleCreateSession}

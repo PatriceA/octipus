@@ -33,6 +33,7 @@ fn host(tree: &str) -> ToolScorerHost {
             sandbox_mode: SandboxMode::Off,
             ssh_agent: false,
             cli_runtimes: Vec::new(),
+            heavy: octipus_tools::heavy::HeavyLimits::default(),
         },
         flow_guard: true,
     };
@@ -88,6 +89,7 @@ async fn a_file_kept_in_the_workspace_files_counts_in_a_project() {
             sandbox_mode: SandboxMode::Off,
             ssh_agent: false,
             cli_runtimes: Vec::new(),
+            heavy: octipus_tools::heavy::HeavyLimits::default(),
         },
         flow_guard: true,
     };

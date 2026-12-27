@@ -79,6 +79,16 @@ impl Principal {
         workspace: None,
     };
 
+    /// The workspace or space the request acts in, as the `$ws` of
+    /// [`octipus_rag::workspace_rule`].
+    #[must_use]
+    pub fn workspace_id(&self) -> Option<&str> {
+        match &self.workspace {
+            Some(Workspace::Personal { id } | Workspace::Shared { id, .. }) => Some(id),
+            None => None,
+        }
+    }
+
     /// `isAuthenticated`.
     #[must_use]
     pub fn is_authenticated(&self) -> bool {

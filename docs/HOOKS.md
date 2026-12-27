@@ -520,6 +520,13 @@ hours, if you set it. Runs above it are logged as `result.skipped:
 0 9 * * 1-5     Weekdays at 9:00 AM
 ```
 
+Each field takes `*`, a number, a range (`1-5`), a step (`*/15`, `9-17/2`) or a
+comma list; months and weekdays also take three-letter names (`JAN`, `MON`), and
+both 0 and 7 are Sunday. When the day of the month and the day of the week are
+both restricted, a day that matches either one runs. A bare `*` for the minute
+means :00, not every minute (write `*/1` for that). Times are in the server's
+time zone.
+
 ### Away digest in a hook prompt
 
 A `spawn_agent` hook may set `actionConfig.awayDigestHours` (a positive

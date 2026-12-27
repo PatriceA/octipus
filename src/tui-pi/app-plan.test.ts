@@ -6,6 +6,11 @@ import type { AgentSessionEvent } from './gateway-adapter';
 
 const gateway = vi.hoisted(() => ({ listener: (_event: AgentSessionEvent) => {}, sendCommand: vi.fn((..._args: unknown[]) => true) }));
 vi.mock('./gateway-adapter', () => ({ GatewayAdapter: class {
+  queueList() { return true; }
+  queueCancel() { return true; }
+  queueHold() { return true; }
+  queueRelease() { return true; }
+  queuePromote() { return true; }
   on(listener: (event: AgentSessionEvent) => void) { gateway.listener = listener; }
   sendCommand = gateway.sendCommand;
   isConnected() { return true; }

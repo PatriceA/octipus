@@ -47,7 +47,7 @@ pub use followups::{FollowupStore, MemFollowups, PgFollowups};
 pub use replace::Replaced;
 pub use store::{
     ChatStore, MessageCursor, NewMessage, PgChatStore, SessionRow, SessionStats, StoreError,
-    UsageContext, generation_of, tool_sink, usage_metadata,
+    UsageContext, began_without_instructions, generation_of, tool_sink, usage_metadata,
 };
 pub use turns::{SessionTurns, TurnCancelled, TurnKind, TurnOptions, TurnReservation};
 
@@ -496,6 +496,9 @@ pub struct MessageOptions {
     /// The client's id for this turn: with it, `chat.sent` tells the client
     /// which stored row its message became.
     pub turn_id: Option<String>,
+    /// The workspace the message was sent from: a command in a chat without
+    /// a workspace works there.
+    pub workspace_id: Option<String>,
 }
 
 /// Runs after the turn's admission and before it starts; an `Err` ends the
@@ -618,6 +621,8 @@ pub struct ChatSend {
     pub file_refs: Vec<Value>,
     /// The user's earlier message this one takes the place of.
     pub replaces: Option<String>,
+    /// The connection's workspace, set by the server: a frame names none.
+    pub workspace_id: Option<String>,
 }
 
 impl ChatSend {
@@ -645,6 +650,7 @@ impl ChatSend {
                 .cloned()
                 .unwrap_or_default(),
             replaces: s("replaces"),
+            workspace_id: None,
         }
     }
 }
@@ -1072,7 +1078,8 @@ impl<F: RootAgentFactory> AgentService<F> {
         {
             return None;
         }
-        let reply = match port.run(session_id, user_id, message).await {
+        let workspace = opts.workspace_id.as_deref();
+        let reply = match port.run(session_id, user_id, workspace, message).await {
             Some(reply) => reply,
             // `/help` and `/cancel` are nobody's: they too answer at once,
             // not after the running turn.
@@ -2038,6 +2045,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                     spoken: send.spoken,
                     output_mode: send.output_mode.clone(),
                     source: conn.client_type.clone(),
+                    workspace_id: send.workspace_id.clone(),
                 };
                 match store.add(&new).await {
                     Ok(row) => Some((Arc::clone(store), row)),
@@ -2124,6 +2132,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             attached_files: send.file_refs.clone(),
             replaces: send.replaces.clone(),
             turn_id: send.turn_id.clone(),
+            workspace_id: send.workspace_id.clone(),
             ..MessageOptions::default()
         };
         // Boxed: the turn's future (the whole agent loop) is large.
@@ -2227,6 +2236,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             reservation: Some(place),
             attached_files: row.file_refs.clone(),
             turn_id: row.turn_id.clone(),
+            workspace_id: row.workspace_id.clone(),
             ..MessageOptions::default()
         };
         let ran = Box::pin(self.handle_message(sid, owner, &row.content, opts)).await;

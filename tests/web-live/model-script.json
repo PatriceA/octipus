@@ -1,12 +1,18 @@
 {
   "models": ["fake-model"],
   "rules": [
+    {"match": {"lastUser": "Greet Ada with the plugin", "tool": "mcp__plugin_greeter__hello", "afterTool": false}, "reply": {"toolCalls": [{"name": "mcp__plugin_greeter__hello", "arguments": {"name": "Ada"}}]}},
+    {"match": {"lastUser": "Greet Ada with the plugin", "afterTool": true, "anyText": "Hello, Ada, from version one"}, "reply": {"text": "The plugin answered as version one."}},
+    {"match": {"lastUser": "Greet Ada with the plugin", "afterTool": true, "anyText": "Welcome back, Ada, from version two"}, "reply": {"text": "The plugin answered as version two."}},
+    {"match": {"lastUser": "Greet Ada with the plugin", "afterTool": false}, "reply": {"text": "There is no greeter."}},
     {"match": {"lastUser": "^Say ok$"}, "reply": {"text": "ok"}},
     {"match": {"lastUser": "Ask for the service manager", "tool": "shell__run", "afterTool": false}, "reply": {"toolCalls": [{"name": "shell__run", "arguments": {"command": "systemctl --version"}}]}},
     {"match": {"lastUser": "Ask for the service manager again", "afterTool": true, "anyText": "Approval was not granted"}, "reply": {"text": "The command was refused."}},
     {"match": {"lastUser": "Ask for the service manager", "afterTool": true}, "reply": {"text": "The command was started."}},
     {"match": {"lastUser": "Think for a long time"}, "reply": {"text": "This answer came too late.", "delayMs": 20000}},
     {"match": {"lastUser": "Answer after a while"}, "reply": {"text": "The answer after the break.", "delayMs": 4000}},
+    {"match": {"lastUser": "Which greeting is right here", "anyText": "Workspace instructions.*Always greet with ahoy"}, "reply": {"text": "Ahoy, as this workspace asks."}},
+    {"match": {"lastUser": "Which greeting is right here"}, "reply": {"text": "No workspace rule about greetings."}},
     {"match": {"lastUser": "Greet me"}, "reply": {"text": "Hello from the scripted model."}}
   ]
 }

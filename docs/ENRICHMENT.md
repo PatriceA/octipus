@@ -95,9 +95,18 @@ they are the only items where nothing moves until the user acts.
   `pipelines`, `tasks`, `notifications` and the in-process approval list;
   `renderAwayDigest` is the deterministic markdown of the same facts.
 - Route: `GET /api/digest/away?since=<iso>` (default: 24h; clamped to 30d).
-- Web: the first card on the dashboard (`web/components/dashboard/away-digest.tsx`).
+- Web: the visit summary on Activity (`web/components/dashboard/away-digest.tsx`).
   **caught up** remembers the moment in the browser and starts the next "away"
   there.
+- Daily brief: one card on the desktop home at the first use of the day, or after
+  three hours without input on this device (`web/lib/daily-brief.ts`,
+  `web/components/dashboard/daily-brief.tsx`). It shows what needs you, today's
+  to-dos, the next event and what happened while you were away. It calls no
+  model, and it is separate from the Daily Briefing hook.
+- Time saved: when there is something to count, `saved` in the digest holds a
+  **rough estimate** of 2 minutes per triaged mail, 5 per saved draft and 20 per
+  document made (exported document, artifact or meeting note). The numbers are
+  guesses, not measurements, and the app labels the total as an estimate.
 - Briefing: a `spawn_agent` hook with `actionConfig.awayDigestHours` gets the
   rendered digest prepended to its prompt — the seeded Daily Briefing uses 24 —
   so the agent reads facts instead of spending a turn collecting them.

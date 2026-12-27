@@ -139,6 +139,30 @@ impl SessionTurns {
         }
     }
 
+    /// The session's lane, only when no turn runs or waits in it.
+    #[must_use]
+    pub fn reserve_idle(&self, session_id: &str, opts: TurnOptions) -> Option<TurnReservation> {
+        let mut st = self.state();
+        if st.lanes.contains_key(session_id) {
+            return None;
+        }
+        st.lanes.insert(
+            session_id.to_owned(),
+            Lane {
+                running: true,
+                running_owner: opts.owner,
+                running_private: opts.private,
+                ..Lane::default()
+            },
+        );
+        drop(st);
+        Some(TurnReservation {
+            turns: self.clone(),
+            session_id: session_id.to_owned(),
+            place: Place::Running,
+        })
+    }
+
     /// Hand the lane to the next waiter, or free it (`releaseLane`).
     fn release_lane(&self, session_id: &str) {
         let mut st = self.state();

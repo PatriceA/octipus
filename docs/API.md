@@ -82,7 +82,7 @@ runs; a crashed run frees its key after 15 minutes.
 |--------|----------|-------------|
 | GET | `/api/agents` | List all agents |
 | POST | `/api/agents` | Spawn new agent |
-| GET | `/api/agents/:id` | Get agent details |
+| GET | `/api/agents/:id` | Get agent details. Your own agent opens from any of your personal workspaces, and so do its `/events` |
 | DELETE | `/api/agents/:id` | Stop and remove agent |
 | POST | `/api/agents/:id/message` | Send message to agent |
 | GET | `/api/agents/:id/events` | Get agent events (cursor-based: `?after=<seq>`) |
@@ -190,7 +190,7 @@ by an agent naming it in `spawn_child`, off its one-line `description`.
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | POST | `/api/pipelines` | Create and start a pipeline from a template. Returns `202` with `{ pipelineId, sessionId }` as soon as the run has an id — the run itself continues in the background. |
-| GET | `/api/pipelines` | List user's pipeline runs |
+| GET | `/api/pipelines` | List the user's pipeline runs of the request's workspace (`X-Octipus-Workspace`) and those without one; an admin gets every user's. `rootAgentId=` answers the run which that agent leads, in any personal workspace |
 | GET | `/api/pipelines/:id` | Get pipeline detail with nodes |
 | POST | `/api/pipelines/:id/stop` | Stop a running pipeline |
 | GET | `/api/pipelines/:id/plan` | List the plan a `foreach` node iterates |
@@ -282,7 +282,7 @@ filesystem or shell isolation.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| POST | `/api/chat` | Send a chat message. When the turn's own agent needs an action set to ASK, the request waits for an answer (`/api/chat/approve`), also from a client that cannot show the question: such a client needs those actions at ALLOW or DENY first. A program's turn (`oneShot: true` or `channel: "mcp"`) does not wait: ASK is refused at once, unless the chat's execution environment lets background work ask. A program that answers or watches `GET /api/permission-requests/pending` and `GET /api/chat/approvals/pending` itself sends `waitForApproval: true` as well: its turn then waits as any other. Interactive answers are replaced unless the body declares `renders: ["inline_ui"]` — a view by its text, an HTML block by a plain line. Your other connections learn the end of the turn on the gateway, as for `chat.send`: `chat.response` and `session.stats`, or `chat.error` for a message `/stop` dropped before it ran. `turnId` (1 to 64 characters, your own id) is echoed on `chat.sent`, `chat.response` and `chat.error`: a client that sends here and also listens uses it to show the answer once. `messageId` in the answer and in the event is the stored message, when there is one. The end of a program's turn carries `oneShot: true`: do not notify for it. A command that is answered at once (`/status`, `/help`, `/stop`) carries `control: true`, in the answer and on the event: it does not end a turn that runs. An `Idempotency-Key` replay publishes nothing again, and neither does a message that answers an open question. `model`, `toolsUsed`, `routedRoles` and `usage` are described below |
+| POST | `/api/chat` | Send a chat message. `projectPath` is the [project folder](MULTI-REPO.md#project-folder-of-a-chat) of a conversation that has no messages yet. It must lie in the workspace files or an additional path, or in the folders of the chat's [execution environment](EXECUTION_ENVIRONMENTS.md) when it has one, by default the default environment. A folder that cannot be used gets `400` with `code: "project_unavailable"`, and no conversation is made; a check that failed (database, disk) gets `500`, and one that differs from the folder of an existing conversation `409` with `project_conflict`. When the turn's own agent needs an action set to ASK, the request waits for an answer (`/api/chat/approve`), also from a client that cannot show the question: such a client needs those actions at ALLOW or DENY first. A program's turn (`oneShot: true` or `channel: "mcp"`) does not wait: ASK is refused at once, unless the chat's execution environment lets background work ask. A program that answers or watches `GET /api/permission-requests/pending` and `GET /api/chat/approvals/pending` itself sends `waitForApproval: true` as well: its turn then waits as any other. Interactive answers are replaced unless the body declares `renders: ["inline_ui"]` — a view by its text, an HTML block by a plain line. Your other connections learn the end of the turn on the gateway, as for `chat.send`: `chat.response` and `session.stats`, or `chat.error` for a message `/stop` dropped before it ran. `turnId` (1 to 64 characters, your own id) is echoed on `chat.sent`, `chat.response` and `chat.error`: a client that sends here and also listens uses it to show the answer once. `messageId` in the answer and in the event is the stored message, when there is one. The end of a program's turn carries `oneShot: true`: do not notify for it. A command that is answered at once (`/status`, `/help`, `/stop`) carries `control: true`, in the answer and on the event: it does not end a turn that runs. An `Idempotency-Key` replay publishes nothing again, and neither does a message that answers an open question. `model`, `toolsUsed`, `routedRoles` and `usage` are described below |
 | POST | `/api/chat/approve` | Respond to an approval request |
 
 `model` (a registry name or a model id) runs this turn's root agent on that
@@ -339,7 +339,7 @@ never listed.
 |--------|----------|-------------|
 | GET | `/api/companion/threads?limit=` | The threads, grouped. `limit` (1 to 200, default 50) counts goals and chats separately |
 | POST | `/api/companion/threads/:id/reviewed` | The owner has seen a goal's results: `{ through }`, the thread's `finishedAt`. Returns `{ id, reviewedAt }`. The mark never moves back. Chats have none: `404` |
-| POST | `/api/companion/threads` | Start a light thread: `{ requestKey, title, request, projectPath? }`. `requestKey` is a UUID you choose. Returns `{ id, sessionId, actionId, title, state, revision }`. The same key and body return the same thread; another body gives `409`. Works with Companion off |
+| POST | `/api/companion/threads` | Start a light thread: `{ requestKey, title, request, projectPath? }`. `requestKey` is a UUID you choose. Without `projectPath` the thread starts in the workspace's [default repository](#workspace-project); `null` means no project folder. Returns `{ id, sessionId, actionId, title, state, revision }`. The same key and body return the same thread; another body gives `409`. Works with Companion off |
 | POST | `/api/companion/threads/:id/done` | The owner marks a light thread done: `{ through }`, the `finishedAt` you saw, or `null`. `409` while work is queued, running or interrupted, or when `finishedAt` is newer or no longer the same kind (`null` or a time) |
 | POST | `/api/companion/threads/:id/cancel` | Cancel a light thread (`{}`). Queued work is dropped and the running turn stops. If that fails, repeat the call: it stops what is left of the thread's work, never what you started in its session since |
 | POST | `/api/companion/threads/:id/promote` | Make a light thread a full goal: `{ outcome, acceptanceCriteria }`. From then on it completes only with evidence. Work that has not started yet starts with both. If it has started, send the criteria to its session yourself |
@@ -704,6 +704,10 @@ subscribers as before.
 | GET | `/api/calendar/events/:id/details` | `provider`, `account?`, `calendarId?`: whole description, guests with answers, reminder, the series' recurrence |
 | POST | `/api/calendar/freebusy` | `{provider, account?, attendees ≤ 20, from, to ≤ 8 days}`: busy and failed per guest, and the caller's own busy time |
 | POST | `/api/calendar/events/:id/respond` | `{ provider, account?, calendarId?, response: accepted \| tentative \| declined }` |
+| GET | `/api/me/calendar-feed` | Whether the caller has a calendar feed link: `{active, createdAt, lastReadAt}` |
+| POST | `/api/me/calendar-feed` | Make a new link, ending the old one: `{path, url}` (`url` when a public address is configured). Login session only; the link cannot be read back |
+| DELETE | `/api/me/calendar-feed` | Remove the link. Login session only |
+| GET | `/api/feeds/calendar/{token}.ics` | The feed (`text/calendar`), no sign-in: the token is the key ([what is in it](CALENDAR.md#calendar-feed-your-octipus-work-in-another-calendar-app)) |
 | POST | `/api/email/triage` | Run email triage (`items`, `autoArchive`, `applyLabels` → Gmail label / Outlook category `Octipus/<category>`) |
 | GET | `/api/email/categories` | The user's triage categories and the presets |
 | PUT | `/api/email/categories` | Save the user's categories (`{categories: {name: description}}`, `null` resets) |
@@ -791,8 +795,46 @@ for someone else.
 | PATCH | `/api/me/workspaces/:id` | Rename: `{name}`; turn [full traces](OBSERVABILITY.md#full-traces) on or off for a personal workspace of mine: `{fullTrace}` (either or both). Without a [shell sandbox](OBSERVABILITY.md#full-traces) on the server, agents of other users can read the traces |
 | POST | `/api/me/workspaces/:id/default` | Make it my default workspace |
 | DELETE | `/api/me/workspaces/:id` | Delete one of my workspaces |
-| POST | `/api/me/workspaces/:id/transfer` | Give it to another user: `{recipientUserId}` or `{recipientUsername}`; its content moves with it |
+| POST | `/api/me/workspaces/:id/transfer` | Give it to another user: `{recipientUserId}` or `{recipientUsername}`; its content moves with it, except its [instructions and repositories](#workspace-project), which are deleted |
+| GET, PUT | `/api/me/workspaces/:id/project` | Instructions and repositories of a personal workspace of mine: see [below](#workspace-project) |
 | GET | `/api/me/orgs` | My organization memberships |
+
+#### Workspace project
+
+What the owner sets for the work of a personal workspace. Another user's
+workspace and a shared space get `404`. Agents have no tool for it. An API token
+with scopes needs `api:write` to save (`403` otherwise), because the instructions
+steer every new conversation.
+
+`GET` answers `{ workspaceId, instructions, revision, updatedAt, repos }`. Before
+the first save `revision` is `0`, `updatedAt` is `null` and the rest is empty. A
+repository has:
+
+| Field | Meaning |
+|---|---|
+| `rootPath`, `name` | The folder with links resolved, and its last part |
+| `baseBranch` | A branch name or `null` |
+| `isDefault` | New threads and Companion sessions start here. At most one |
+| `available`, `reason` | Whether new work can start in the folder now, and if not, why |
+
+`PUT` takes `{ expectedRevision, instructions?, repos? }`, `repos` being a list of
+`{ rootPath, baseBranch?, isDefault? }`. Each part you send replaces the stored
+one, and the answer is as for `GET`. When someone saved in between it is `409` with
+`code: "revision_conflict"`, unless everything you send is stored already, so a
+repeated request is safe. What breaks a rule gets `400` with a sentence and a
+`code`:
+
+| `code` | Rule |
+|---|---|
+| `instructions_too_long` | At most 16,000 characters |
+| `too_many_repos` | At most 50 repositories |
+| `several_defaults` | One default |
+| `duplicate_repo` | Each folder once, after links are resolved |
+| `folder_unavailable` | A new folder exists and is one a new [chat may use](MULTI-REPO.md#project-folder-of-a-chat), with the default execution environment if there is one. A stored one that went away may stay |
+| `invalid_branch` | A valid branch name |
+
+[Multi-repo workflows](MULTI-REPO.md#instructions-and-repositories-of-a-workspace)
+says which conversations use them.
 
 #### Workspace overview
 
@@ -969,11 +1011,11 @@ in its body.
 | GET | `/api/notes` | List notes. Query: `kind`, `tag`, `includeArchived`, `limit` (default 100, max 500), `q`, `archived=only`. `q` searches on the server: a note matches when every word of `q` (up to 8, case-insensitive, `%`/`_` literal) appears in its title, slug, tags or body; title matches come first, then pinned, then most recently updated. Archived notes never match unless `archived=only`. `preview=true`: each note carries `preview` (at most 140 characters of its text as plain text, without its title line) instead of `body` — for lists; without it the full `body` is returned as before. `archived=only` lists only archived notes (each with `archivedAt`), most recently archived first: the archive view. |
 | POST | `/api/notes` | Create or update a note (re-links `[[wikilinks]]`/`#tags` and re-indexes). With `id` it updates that note. Without `id`, a note already at the slug (given, or derived from the title; archived notes included) is **updated**; send `createOnly: true` to create only, which answers `409 {code: "exists", id, slug}` and writes nothing when the slug is taken. The web app sends it for every new note. Personal notes: `ifSha256` (the `bodySha256` the edit was made from) saves only while the stored body still has it, else `409 {code: "stale", currentSha256}` and nothing is written (space notes merge through `baseSha256` instead). Re-indexing for search is deferred: the answer says `indexed: false, indexQueued: true`, and the note is re-embedded once it has had no save for 5 seconds (in the server process: a restart inside that window keeps the earlier chunks until the next save). |
 | POST | `/api/notes/query` | Property query: `{ kind?, tag?, frontmatter?, sort?, order?, limit? }`. |
-| GET | `/api/notes/index` | Lightweight `{id,title,slug,noteKind}` list — the source for `[[` autocomplete. A note that was moved also carries `movedFrom` (the slugs it was moved away from), so a client resolves an old `[[link]]` as the server does. |
+| GET | `/api/notes/index` | Lightweight `{id,title,slug,noteKind,workspaceId}` list, by title — the source for `[[` autocomplete. `workspaceId` is null for a note that applies to everything; the workspace's own note comes before one of the same title. A note that was moved also carries `movedFrom` (the slugs it was moved away from), so a client resolves an old `[[link]]` as the server does. |
 | GET | `/api/notes/tags` | Tag → count across active notes. |
-| POST | `/api/notes/capture` | Append `{ text, date? }` to the day's daily note (the workspace's, else an existing user-level one). The web app sends its own calendar day as `date` (`YYYY-MM-DD`); without it the server's UTC day is used. A day whose note is archived answers `409 {code: "archived", id}` (the line is not hidden in it). |
-| GET | `/api/notes/daily?date=YYYY-MM-DD` | `{ note, template }`: the day's daily note if it exists (`note: null` otherwise; nothing is created) and the text a new one starts from. The Today page shows the day with it and creates the note on the first keystroke. |
-| POST | `/api/notes/daily` | `{ date: "YYYY-MM-DD", restore?, fresh? }` (the caller's calendar day) → `{ note }`: the day's daily note (`daily/<date>`, kind `daily`), created from the daily template only while the day has none (a note created meanwhile is returned, never replaced). A day whose note the user **archived** answers `409 {code: "archived", id}` and writes nothing: `restore: true` brings it back (answered with `restored: true`), `fresh: true` starts a new note for the day (the archived one moves aside to `daily/<date>-archived-…`, answered with `fresh: true`). `400` for a day that does not exist (`2026-02-31`). |
+| POST | `/api/notes/capture` | Append `{ text, date? }` to the day's daily note of the request's workspace, created if there is none. A user-level daily note is left as it is. The web app sends its own calendar day as `date` (`YYYY-MM-DD`); without it the server's UTC day is used. A day whose note is archived answers `409 {code: "archived", id}` (the line is not hidden in it). |
+| GET | `/api/notes/daily?date=YYYY-MM-DD` | `{ note, template }`: the workspace's own daily note of the day if it exists (`note: null` otherwise; nothing is created) and the text a new one starts from. The Today page shows the day with it and creates the note on the first keystroke. |
+| POST | `/api/notes/daily` | `{ date: "YYYY-MM-DD", restore?, fresh? }` (the caller's calendar day) → `{ note }`: the workspace's own daily note of the day (`daily/<date>`, kind `daily`), created from the daily template only while the day has none (a note created meanwhile is returned, never replaced). A day whose note the user **archived** answers `409 {code: "archived", id}` and writes nothing: `restore: true` brings it back (answered with `restored: true`), `fresh: true` starts a new note for the day (the archived one moves aside to `daily/<date>-archived-…`, answered with `fresh: true`). `400` for a day that does not exist (`2026-02-31`). |
 | POST | `/api/notes/:id/move` | `{ slug }` → `{ note }`: give the note another slug — another folder (`projects/plan`) or name. The id, text and title stay. The old slug is added to `frontmatter.movedFrom` (and taken out of any other note's: one note holds a moved slug), and a `[[link]]` to a slug resolves to the note at that slug, else to the active note that was moved away from it (the exact slug always wins): links to the old slug keep working, before and after the move. `movedFrom` is written by this route alone: `POST /api/notes` ignores it in `frontmatter` and keeps the note's own. `409 {code: "exists", id, slug}` when another note (an archived one included) has the slug, `400 {code: "invalid_slug"}` for a slug that is empty once normalized, `404` when the caller cannot reach the note; in a space, editors and owners only. Renaming a note (a new `title` on `POST /api/notes` with its `id`) never changes its slug. |
 | GET | `/api/notes/:id` | Read a note with its backlinks and `linkedTasks` (the to-dos linked to it that the caller can open; see [Note ↔ to-do links](#note--to-do-links)). |
 | POST | `/api/notes/:id/todos` | `{ lines?: number[] }` → `{ tasks, marked, reason? }`: make to-dos of the note's task lines that are not to-dos yet (every unticked one, or the 0-based `lines`), each marked and linked. `404` when the caller cannot reach the note. |
@@ -986,7 +1028,7 @@ in its body.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/graph` | Global mode: active notes + resolved edges (max 2000 nodes / 5000 edges). With `entryType` + `entryId`: local neighbourhood, `hops` clamped 1–5. Ghost (unresolved) edges are never returned. |
+| GET | `/api/graph` | Global mode: active notes + resolved edges (max 2000 nodes / 5000 edges). With `entryType` + `entryId`: local neighbourhood, `hops` clamped 1–5. Ghost (unresolved) edges are never returned. Notes and edges of another workspace are left out, also as a step between two notes that apply to everything. |
 | GET | `/api/graph/canvas` | [JSON Canvas](https://jsoncanvas.org/) projection of a neighbourhood. Query: `entryType`, `entryId`, `hops` (1–5). |
 
 ## MCP
@@ -1051,7 +1093,7 @@ below manage external MCP connections.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/memory` | Get memory state |
+| GET | `/api/memory` | The facts remembered about you, of all your workspaces. `workspaceId` is the workspace a fact is used in; `null` means it is used in every one |
 | DELETE | `/api/memory/:id` | Delete memory entry |
 
 ## Search
@@ -1295,7 +1337,7 @@ closed (codes 4001 and 4004) and must re-authenticate.
 | Type | Description |
 |------|-------------|
 | `auth` | Authentication handshake |
-| `chat.send` | Send chat message (requires `sessionId`, `content`; optional `workspaceId` — one of yours — for a session the server has not seen yet, `fileRefs`, `outputMode`, `attachments`, `mode`, `replaces`, `turnId` — echoed on the turn's `chat.response` / `chat.error` payloads, its `chat.delivery` and the `error` frames that answer it, with `sessionId`). `mode`: `auto` (default — a text message sent while a turn of that session runs steers it, `chat.message` with `injected: true`, when the running agent takes input mid-turn; otherwise it queues), `queue`, `steer` (refused when nothing running takes it) or `restart` (stop the running turn, run this next). `replaces`: the id of one of your own messages in this chat; it and everything after it leave the conversation and this message is answered in their place, always as `restart` ([Edit and resend](CHAT-CONTINUITY.md#edit-and-resend)). Answered with `chat.delivery` `{ outcome: steered \| queued \| restarted \| refused, ahead?, reason? }` |
+| `chat.send` | Send chat message (requires `sessionId`, `content`; optional `workspaceId` — a personal workspace of yours, else an `error` frame `SESSION_NOT_STARTED` — for a session the server has not seen yet, `projectPath` — as for `POST /api/chat`; refused with an `error` frame, `PROJECT_UNAVAILABLE` or `PROJECT_CONFLICT`; `SESSION_ERROR` when the check itself failed, so send it again —, `fileRefs`, `outputMode`, `attachments`, `mode`, `replaces`, `turnId` — echoed on the turn's `chat.response` / `chat.error` payloads, its `chat.delivery` and the `error` frames that answer it, with `sessionId`). `mode`: `auto` (default — a text message sent while a turn of that session runs steers it, `chat.message` with `injected: true`, when the running agent takes input mid-turn; otherwise it queues), `queue`, `steer` (refused when nothing running takes it) or `restart` (stop the running turn, run this next). `replaces`: the id of one of your own messages in this chat; it and everything after it leave the conversation and this message is answered in their place, always as `restart` ([Edit and resend](CHAT-CONTINUITY.md#edit-and-resend)). Answered with `chat.delivery` `{ outcome: steered \| queued \| restarted \| refused, ahead?, reason? }` |
 | `chat.steer` | Inject a message into the running turn of one of your sessions (with `mode` `auto`, a normal `chat.send` when nothing running takes it; `mode: 'steer'` refuses instead) |
 | `chat.queue.list` / `.edit` / `.cancel` / `.reorder` / `.promote` | Your own queued messages of a session: list them, hold and edit one (`action: hold \| save \| release`), cancel, reorder (`ids`) or steer one into the running turn now. Answered with `chat.queue.result` `{ op, result: done \| dispatched \| missing \| refused, ... }`; see [Queued messages](architecture/gateway.md#queued-messages) |
 | `chat.interject` | A side question answered alongside a running turn. With `aside: true` nothing is stored, and only the asking connection gets `chat.aside` `{sessionId, question, answer}` |
@@ -1358,7 +1400,7 @@ Available via `{ "type": "command", "name": "<cmd>" }`:
 |---------|-------------|
 | `/help` | List available commands |
 | `/status` | Session status and running agents |
-| `/abort` | Cancel all running agents |
+| `/abort` | Cancel all your running agents, in every workspace |
 | `/clear` | Clear conversation |
 | `/compact` | Compact session context |
 | `/think [level]` | Set thinking depth (off/low/medium/high) |
@@ -1497,4 +1539,4 @@ curl https://your-host/v1/chat/completions \
 - Errors use the OpenAI error envelope (`invalid_request_error`,
   `authentication_error`, `server_error`) so SDK error handling works.
 
-**Last updated 2026-12-26.** Checked the published contracts and the Rust references updated here. API requests were not sent.
+**Last updated 2026-12-27.** Checked the published contracts and the Rust references updated here. API requests were not sent.

@@ -653,6 +653,13 @@ fn position_candidates(command: &str, depth: usize) -> Vec<String> {
     }
 }
 
+/// The commands `command` runs, each as `<program> <arguments>` in lower
+/// case, seen through wrappers such as `timeout` and `bash -c`.
+#[must_use]
+pub fn command_positions(command: &str) -> Vec<String> {
+    position_candidates(command, 0)
+}
+
 /// `text.split(/[<class>]+/)`: separators collapse, empty ends kept.
 fn split_runs(text: &str, sep: impl Fn(char) -> bool) -> Vec<String> {
     let mut out = vec![String::new()];

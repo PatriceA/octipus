@@ -7,6 +7,13 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+### Added
+
+- **Calendar feed.** Settings → Calendar feed makes a secret link that a
+  calendar app subscribes to, with your dated to-dos, goals and scheduled runs.
+  Anyone who has the link can read their titles and times; it is shown once, and
+  you can replace or remove it. See [CALENDAR.md](docs/CALENDAR.md).
+
 ### Security
 
 - **Signing out of the web app ends the session.** It only forgot the session in
@@ -122,6 +129,29 @@ labels reflect blast radius, not contract guarantees.
   `pathDirectories`. Update installs with several users.
 
 ### Changed
+
+- **A workspace shows only its own things.** Chats, pipeline runs, notes, note
+  links and hooks of your other workspaces no longer appear in the header search,
+  `/sessions`, the pipeline list, the note graph and what an agent finds or
+  changes. You see what belongs to the current workspace and what applies to
+  everything. To find the rest, switch the workspace. "Assigned to me", the memory
+  page and the list of what needs you still cover all of them and name the
+  workspace; `/status` and `/abort` cover your agents in all of them too.
+  `/capture` and `/todo` save in the workspace of the chat, a
+  `[[link]]` finds notes of its own workspace or of everything, and the pipeline
+  of a role agent runs in the workspace of its task. Scripts and MCP clients that
+  send no `X-Octipus-Workspace` header work in your default workspace.
+- **Each workspace has its own daily note.** Today, `/capture`, the agent's
+  capture tool and Companion's journal write to the daily note of the workspace
+  and create it if there is none. A daily note that applies to everything stays in
+  the note list and is no longer added to from a workspace. A `[[link]]` opens the
+  workspace's own note when both have the name.
+
+- **`projectPath` of a chat message counts.** `POST /api/chat` and the gateway's
+  `chat.send` ignored it. A new conversation now works in that folder. A folder
+  outside the allowed ones is refused, and so is another folder for an existing
+  conversation. The terminal app sends the folder it was started in: start it in a
+  folder of `workspace.additionalPaths` or the workspace files.
 
 - Build the backend with Rust 1.101.0 in development, CI, and Docker.
 - **Plugins that need Node.js are refused.** A package whose server starts with
@@ -243,11 +273,37 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **The desktop app waits for you.** While the screen is locked or you have not
+  touched the computer for 5 minutes, it holds its notifications; when you are
+  back you get the one you missed, or one summary and the daily brief. Works on
+  Windows, macOS and Linux (X11 and Wayland). It is on by default: switch off
+  *Hold them while I’m away* on the Persona page to be notified at once.
+
+- **Instructions and repositories for a workspace.** The owner of a personal
+  workspace can give it instructions that every new conversation there follows,
+  including child agents, pipeline stages, vendor CLIs and Companion, and a list of
+  repositories. New threads start in the default repository. An existing
+  conversation keeps the instructions it began with. See
+  [Multi-repo workflows](docs/MULTI-REPO.md#instructions-and-repositories-of-a-workspace).
+
+- **A daily brief on the desktop home.** At the first use of the day, or after three
+  hours away, one card shows what needs you, today's to-dos, your next event and
+  what finished or failed. Close it and it stays closed. Where agents triaged
+  mail, saved drafts or made documents, it and the visit summary also show a
+  rough time-saved figure, labelled as an estimate.
+
 - **Triage on the to-do board.** A to-do assigned to the `pm` role is now broken
   into steps for the fitting roles, handed to one, or unassigned with a comment
   when it is too vague; a parent comes back to `pm` to be judged once its steps
   are finished. An optional **Triage column** shows what still waits. If you have
   to-dos assigned to `pm` today, its heartbeat handles them this way.
+
+- **Builds of many agents no longer overload the machine.** At most two builds or
+  test runs of all agents run at once; the others wait. None starts with less than
+  2 GB of disk space or 512 MB of memory free, and the agent is told why. Change it
+  with `agent.heavyCommandLimit`, `agent.heavyCommandMinFreeDiskMb` and
+  `agent.heavyCommandMinFreeMemoryMb`; `0` turns each one off.
+  [What is covered](docs/CLI-AGENTS.md#builds-and-test-runs) (known issue #92).
 
 - **Managed policy file.** An operator can lock settings and turn off the chat
   bots or the browser tools, and cap the permission mode of vendor CLIs, with
@@ -514,6 +570,56 @@ labels reflect blast radius, not contract guarantees.
   [Chat continuity](docs/CHAT-CONTINUITY.md#search).
 
 ### Fixed
+
+- **Schedules follow their days.** Only the minute and hour of a cron expression
+  were read, so "Weekdays at 9 AM", "Every Monday" and the seeded Daily Briefing
+  ran every day. Days of the month, months, weekdays, ranges and lists are now
+  followed. A schedule already waiting runs once more at its saved time and then
+  keeps to its days. An expression for a date that never comes (30 February) is
+  now refused, and one saved earlier no longer runs. The app shows the
+  expression itself where it cannot put a schedule into words.
+
+- **Pipelines with parallel items no longer hang.** A lane could stand still in the
+  middle of a database change while the pipeline waited for the same record, for
+  good. This happened rarely, mostly after an open question or a plan edit. Update
+  if your pipelines work on several items at once.
+
+- **A new chat opens although the connection is slow.** When the list of chats
+  arrived while a new one was being created, the web app opened the latest old chat
+  instead, and the next message went there.
+
+- Linking a document to a case in a personal workspace failed.
+- Lines captured into the daily note at the same time could replace each other, and
+  the first ones of a day could fail. Each line is kept now.
+- A role's pipeline that failed while it was being set up stayed listed as running.
+- `/capture` and `/todo` sent from a workspace that has been deleted since say so and
+  save nothing.
+- The page of a finished agent opened only from the workspace of its chat. It now
+  opens from any of your personal workspaces.
+- The first message of a new conversation in the terminal app got "Session not
+  found" from the Rust backend. It now also counts the `workspaceId` that a client
+  sends with it.
+
+- In the terminal chat and the editor, a message the server does not take comes back
+  to the composer with the reason; sending it again goes without a project folder
+  only if the folder itself was refused.
+
+- A chat no longer misses messages when the connection comes back, or a pipeline
+  stage ends, while it is still loading.
+
+- A file attached to the first message of a chat with a project folder is copied
+  into that folder, so the agent finds it.
+
+- Files attached to a chat with a project folder no longer show up in its git
+  repository. Octipus puts a `.gitignore` in `.octipus/attachments/` and
+  `.octipus/media/cache/`.
+
+- Light threads, Companion sessions and the default repository follow the default
+  execution environment, as new chats do. A folder it does not approve is refused
+  before anything starts, and the workspace's repository list says so.
+
+- A prompt too long for a vendor CLI's command line fails with what to shorten, not
+  with "Argument list too long".
 
 - **A pipeline question you settled another way goes away.** When you answered a
   paused pipeline by changing its plan and resuming it, the old question stayed

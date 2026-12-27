@@ -3,7 +3,7 @@ import './project-home.css';
 
 type Titled = { title: string };
 
-function ThreadDialog({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }) {
+export function ThreadDialog({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null);
   // The layout effect ends before the dialog leaves the page; closing it there gives the focus back.
   useLayoutEffect(() => {

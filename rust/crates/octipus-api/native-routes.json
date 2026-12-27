@@ -836,6 +836,26 @@
       "group": "workspaces"
     },
     {
+      "method": "GET",
+      "path": "/api/me/calendar-feed",
+      "group": "calendar"
+    },
+    {
+      "method": "POST",
+      "path": "/api/me/calendar-feed",
+      "group": "calendar"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/me/calendar-feed",
+      "group": "calendar"
+    },
+    {
+      "method": "GET",
+      "path": "/api/feeds/calendar/{file}",
+      "group": "calendar"
+    },
+    {
       "method": "POST",
       "path": "/api/me/workspaces",
       "group": "workspaces"
@@ -858,6 +878,16 @@
     {
       "method": "POST",
       "path": "/api/me/workspaces/{id}/transfer",
+      "group": "workspaces"
+    },
+    {
+      "method": "GET",
+      "path": "/api/me/workspaces/{id}/project",
+      "group": "workspaces"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/me/workspaces/{id}/project",
       "group": "workspaces"
     },
     {

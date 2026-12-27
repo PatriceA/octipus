@@ -34,6 +34,11 @@ const BASIS_NOTE: &str = " basis: the owner's exact words asking for this ({sour
 const DELIVERY_NOTE: &str = "This is an instruction receipt, not proof that a session or pipeline resumed. Read current action delivery status and execution state before reporting that work started. Queued or waiting means not started.";
 const MAX_ACTIVE_INSTRUCTIONS: i64 = 50;
 
+fn project_path() -> Value {
+    json!({ "type": ["string", "null"], "minLength": 1, "maxLength": 2000,
+        "description": "The repository or folder to work in. Leave it out for the workspace's default repository; null starts without a project folder." })
+}
+
 /// `companionBasisSchema`.
 pub(super) fn basis_schema() -> Value {
     json!({
@@ -122,7 +127,7 @@ fn build() -> Vec<Handler> {
                 "requestKey": key(),
                 "title": { "type": "string", "minLength": 1, "maxLength": 200 },
                 "request": { "type": "string", "minLength": 1, "maxLength": 20000, "description": "This task only, complete enough to work from." },
-                "projectPath": { "type": "string", "minLength": 1, "maxLength": 2000 },
+                "projectPath": project_path(),
                 "basis": basis_schema(),
             }),
             &["requestKey", "title", "request", "basis"],
@@ -171,7 +176,7 @@ fn build() -> Vec<Handler> {
                 "id": id(),
                 "input": { "type": "object", "properties": {
                     "requestKey": key(), "expectedRevision": { "type": "integer", "minimum": 0 },
-                    "projectPath": { "type": "string", "minLength": 1, "maxLength": 2000 },
+                    "projectPath": project_path(),
                 }, "required": ["requestKey", "expectedRevision"] },
                 "basis": basis_schema(),
             }),
@@ -812,8 +817,20 @@ impl Companion {
         })
     }
 
-    /// A project folder an agent named, inside what it may use.
+    /// The project folder `path` that an agent named. The route judges it as
+    /// that of any new conversation. An agent that is itself kept to a space, or
+    /// to an execution environment on this machine, names one inside that; an
+    /// SSH environment's folders are on another machine and say nothing here.
     fn agent_folder(&self, path: &str, ctx: &ToolContext) -> Result<String, ToolError> {
+        let kept = ctx.in_space
+            || ctx.space.is_some()
+            || ctx
+                .environment
+                .as_ref()
+                .is_some_and(|e| e.backend != octipus_tools::environment::Backend::Ssh);
+        if !kept {
+            return Ok(path.to_owned());
+        }
         octipus_tools::WorkspaceFs::for_agent(&self.workspace, ctx)
             .map_err(failed)?
             .resolve(path)

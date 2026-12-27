@@ -1,6 +1,6 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { CompanionAppearance, CompanionState } from '../../src/shared/companion';
@@ -10,10 +10,12 @@ import {
   presenceLabel, presenceState, reducePresence,
 } from '../../src/shared/companion-presence';
 import { api } from './api';
+import { type Held, type Hold, isLeft, summary, useAwayHold } from './away';
 import { useAuth } from './auth-context';
+import { openBrief, useBriefClock } from './daily-brief';
 import { getCompanionPrefs, useCompanionPrefs } from './companion-prefs';
 import { iconDataUrl, iconPngBytes } from './companion-icon';
-import { useGatewayMessages, useGatewayStatus } from './gateway-context';
+import { useGateway, useGatewayMessages, useGatewayStatus } from './gateway-context';
 import { isDesktop } from './tauri-backend';
 import { notifyDesktop, updateTray } from './tauri-companion';
 import { claim } from './notified';
@@ -25,7 +27,8 @@ import { sessionHref } from './workspace-links';
  * over the tab's gateway connection (`src/shared/companion-presence.ts`) and
  * shows it where the user is: a static tab icon and an unseen count in
  * the title, system notifications when a turn finishes, fails or needs an
- * answer, and — in the desktop app — the animated tray icon.
+ * answer, and — in the desktop app — the animated tray icon. The desktop app
+ * holds the notifications while the computer is left (`away.ts`).
  */
 
 type NotificationPermissionState = NotificationPermission | 'unsupported';
@@ -48,6 +51,14 @@ const CompanionPresenceContext = createContext<CompanionPresenceValue | null>(nu
 export function useCompanionPresence(): CompanionPresenceValue | null {
   return useContext(CompanionPresenceContext);
 }
+
+/**
+ * On return, how long to wait for the server's list of what is still asked: a
+ * connection that says nothing for this long is opened afresh, and after the
+ * second wait the list is given up on.
+ */
+const SNAPSHOT_RECONNECT_MS = 5_000;
+const SNAPSHOT_WAIT_MS = 15_000;
 
 /** The chat page's own key for the conversation it has open (`app/chat/page.tsx`). */
 const CHAT_ACTIVE_SESSION_KEY = 'chat_active_session';
@@ -101,6 +112,7 @@ export function CompanionPresenceProvider({ children }: { children: ReactNode })
   const gatewayStatus = useGatewayStatus();
   const prefs = useCompanionPrefs();
   const router = useRouter();
+  useBriefClock();
   const { data: persona } = useQuery({
     queryKey: ['persona', 'me'],
     queryFn: () => api.get<{ name?: string; appearance?: CompanionAppearance }>('/persona'),
@@ -136,27 +148,77 @@ export function CompanionPresenceProvider({ children }: { children: ReactNode })
     };
   }, [appearance, router]);
 
-  const onMoment = useCallback((moment: PresenceMoment) => {
-    const current = getCompanionPrefs();
-    const away = !isOnScreen(moment.sessionId);
-    // The title counts only what happened while the window itself was away: focus clears it.
-    if (document.visibilityState !== 'visible' || !document.hasFocus()) setUnseen(count => count + 1);
-    if (!current.notify) return;
-    const wanted = moment.kind === 'done' ? current.notifyDone : moment.kind === 'needs_input' ? current.notifyInput : current.notifyFailed;
-    if (!wanted || (current.onlyWhenAway && !away) || !claim(moment.turnId ?? moment.eventId)) return;
+  const notify = useCallback((moment: PresenceMoment) => {
     void show(momentTitle(name, moment.kind), moment.detail, moment.sessionId, moment.kind, `${moment.kind}:${moment.sessionId ?? 'all'}`)
       .catch(err => console.warn('companion notification failed', err));
   }, [name, show]);
 
+  // Back at the computer: one notification as it would have been, or for
+  // several one summary, with the digest of the absence on the home page.
+  const gateway = useGateway();
+  const queries = useQueryClient();
+  /** What waits for the next list of open requests. */
+  const onSnapshot = useRef(new Set<() => void>());
+  const hold = useAwayHold(useCallback((held: Held[], awaySince: number, keep: Hold) => {
+    // An open brief or digest was read before the absence.
+    void queries.invalidateQueries({ queryKey: ['digest'] });
+    const report = () => {
+      // Left again before the server answered: it waits for the next return.
+      if (isLeft()) return keep(held, awaySince);
+      // A question answered meanwhile (from the phone, say) is not asked again.
+      const moments = held
+        .filter(item => !item.requestId || item.requestId in presenceRef.current.pending)
+        .map(item => item.moment);
+      if (!moments.length || !getCompanionPrefs().notify) return;
+      if (moments.length === 1) return notify(moments[0]);
+      openBrief(awaySince);
+      const { body, kind } = summary(moments);
+      void show(`${name}: while you were away`, body, undefined, kind, 'away')
+        .catch(err => console.warn('companion notification failed', err));
+    };
+    if (!held.some(item => item.requestId)) return report();
+    // The connection may have missed the answer (the computer slept): ask the
+    // server for its list first, and go by what is known if none comes. A
+    // fresh connection is sent the list on its own.
+    const once = () => {
+      if (!onSnapshot.current.delete(once)) return;
+      clearTimeout(reconnect);
+      clearTimeout(giveUp);
+      report();
+    };
+    const reconnect = setTimeout(() => gateway.retry(), SNAPSHOT_RECONNECT_MS);
+    const giveUp = setTimeout(once, SNAPSHOT_WAIT_MS);
+    onSnapshot.current.add(once);
+    if (!gateway.send({ type: 'subscribe', patterns: ['*'] })) gateway.retry();
+  }, [gateway, name, notify, queries, show]));
+
+  const onMoment = useCallback((moment: PresenceMoment, requestId?: string) => {
+    const current = getCompanionPrefs();
+    const offScreen = !isOnScreen(moment.sessionId);
+    // The title counts only what happened while the window itself was away: focus clears it.
+    if (document.visibilityState !== 'visible' || !document.hasFocus()) setUnseen(count => count + 1);
+    if (!current.notify) return;
+    const wanted = moment.kind === 'done' ? current.notifyDone : moment.kind === 'needs_input' ? current.notifyInput : current.notifyFailed;
+    // Nobody sees a screen they have left.
+    const left = isLeft();
+    if (!wanted || (current.onlyWhenAway && !offScreen && !left) || !claim(moment.turnId ?? moment.eventId)) return;
+    if (left) hold([{ moment, requestId }]);
+    else notify(moment);
+  }, [hold, notify]);
+
   useGatewayMessages((message) => {
     if (message.type === 'permission.pending') {
       presenceRef.current = applyPresenceSnapshot(presenceRef.current, message);
+      for (const waiting of [...onSnapshot.current]) waiting();
     } else if (message.type === 'event') {
       const at = Date.now();
       const before = presenceLabel(name, presenceRef.current, at, connected);
       const { state: next, moment } = reducePresence(presenceRef.current, message.event, at);
       presenceRef.current = next;
-      if (moment) onMoment(moment);
+      if (moment) {
+        const { requestId } = (message.event.payload ?? {}) as { requestId?: unknown };
+        onMoment(moment, moment.kind === 'needs_input' && typeof requestId === 'string' ? requestId : undefined);
+      }
       // A streaming turn sends many events that change nothing visible: re-render only on a change.
       // The ref stays exact; `presence` catches up on the next visible change or timer.
       if (!moment && presenceLabel(name, next, at, connected) === before) return;

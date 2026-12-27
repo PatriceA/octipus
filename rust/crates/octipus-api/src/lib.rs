@@ -89,6 +89,7 @@ pub use routes::logs::LogSink;
 pub use routes::sessions::pipeline_autonomy;
 pub use routes::tasks::tool::Tasks;
 mod web;
+mod workspace_project;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -1353,6 +1354,22 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             get(routes::workspace_overview::needs_you),
         ),
         (
+            route("GET", "/api/me/calendar-feed", calendar),
+            get(routes::calendar_feed::status),
+        ),
+        (
+            route("POST", "/api/me/calendar-feed", calendar),
+            post(routes::calendar_feed::create),
+        ),
+        (
+            route("DELETE", "/api/me/calendar-feed", calendar),
+            delete(routes::calendar_feed::remove),
+        ),
+        (
+            route("GET", "/api/feeds/calendar/{file}", calendar),
+            get(routes::calendar_feed::feed),
+        ),
+        (
             route("POST", "/api/me/workspaces", workspaces),
             post(routes::workspaces::create),
         ),
@@ -1371,6 +1388,14 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("POST", "/api/me/workspaces/{id}/transfer", workspaces),
             post(routes::workspaces::transfer),
+        ),
+        (
+            route("GET", "/api/me/workspaces/{id}/project", workspaces),
+            get(workspace_project::get),
+        ),
+        (
+            route("PUT", "/api/me/workspaces/{id}/project", workspaces),
+            put(workspace_project::put),
         ),
         (
             route("GET", "/api/companion/threads", companion),

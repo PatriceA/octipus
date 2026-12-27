@@ -1,13 +1,17 @@
 import { Play } from 'lucide-react';
-import { useRef } from 'react';
+import { useId, useRef } from 'react';
 import { startedThreadSchema, type StartedThread } from '../../../src/shared/companion-threads';
 import { useSessionValue } from '@/components/chat/use-session-value';
+import { folderName, repoLabel, useWorkspaceProject } from '@/hooks/useWorkspaceProject';
 import { api, ApiError } from '@/lib/api';
 import { randomUuid } from '@/lib/random-id';
 import { firstLine } from '@/lib/utils';
+import { useWorkspaceId } from '@/lib/workspace-context';
 
 const EMPTY = {
   request: '', title: '', error: '', sending: false,
+  /** The chosen folder, null for none; not chosen yet, it is the default repository. */
+  folder: undefined as string | null | undefined,
   /** The request key of each content whose end is not known: sending one again takes the same key. */
   keys: {} as Record<string, string>,
 };
@@ -28,18 +32,26 @@ export function NewThread({ onStarted, onFailed, onClose }: {
 }) {
   const [draft, setDraft] = useSessionValue('new-thread', null, EMPTY);
   const { sending } = draft;
+  const project = useWorkspaceProject(useWorkspaceId());
+  const repos = project.data?.repos ?? [];
+  const folder = draft.folder === undefined ? repos.find(repo => repo.isDefault)?.rootPath ?? null : draft.folder;
+  const repo = repos.find(({ rootPath }) => rootPath === folder);
+  // A chosen folder stays chosen when it is taken off the setup meanwhile.
+  const offered = repos.length > 0 || folder !== null;
+  const note = useId();
   const busy = useRef(false);
   const request = draft.request.trim();
   const suggested = firstLine(request);
 
   async function start() {
-    if (!request || sending || busy.current) return;
+    if (!request || sending || busy.current || !project.data) return;
     busy.current = true;
-    const body = { title: draft.title.trim() || suggested, request };
+    const body = { title: draft.title.trim() || suggested, request, projectPath: folder };
     const content = JSON.stringify(body);
     const forget = ({ [content]: _done, ...keys }: Record<string, string>) => keys;
     const send = async (requestKey: string) => {
-      setDraft(current => ({ ...current, error: '', sending: true, keys: { ...current.keys, [content]: requestKey } }));
+      // Chosen from here on, so that another default, or a first repository, does not turn a retry into a second thread.
+      setDraft(current => ({ ...current, folder, error: '', sending: true, keys: { ...current.keys, [content]: requestKey } }));
       return startedThreadSchema.parse(await api.post('/companion/threads', { ...body, requestKey }));
     };
     try {
@@ -67,10 +79,25 @@ export function NewThread({ onStarted, onFailed, onClose }: {
     <label htmlFor="new-thread-title">Title <span>(optional)</span></label>
     <input id="new-thread-title" maxLength={200} readOnly={sending} value={draft.title} placeholder={suggested || 'The first line'}
       onChange={event => { const { value } = event.target; setDraft(current => ({ ...current, title: value, error: '' })); }} />
+    {project.isPending && <p role="status" className="project-hint">Loading the project folders…</p>}
+    {project.isError && !project.data && <div role="alert" className="project-error">The project folders could not be loaded. {project.error.message}{' '}
+      <button type="button" className="project-link" onClick={() => void project.refetch()}>Retry</button></div>}
+    {offered && <>
+      <label htmlFor="new-thread-folder">Project folder</label>
+      <select id="new-thread-folder" disabled={sending} aria-describedby={note} value={folder ?? ''}
+        onChange={event => { const { value } = event.target; setDraft(current => ({ ...current, folder: value || null, error: '' })); }}>
+        {repos.map(item => <option key={item.rootPath} value={item.rootPath} disabled={!item.available && item.rootPath !== folder}>
+          {repoLabel(item, repos)}{item.isDefault && ' · default'}{!item.available && ' · not available'}</option>)}
+        {folder !== null && !repo && <option value={folder}>{folderName(folder)} · not in the workspace setup</option>}
+        <option value="">No project folder</option>
+      </select>
+      <p id={note} className={repo && !repo.available ? 'project-error' : 'project-hint'}>{repo && !repo.available
+        ? `This folder is not available${repo.reason ? `: ${repo.reason}` : ''}. Choose another one.` : folder ?? 'The thread works without a project folder.'}</p>
+    </>}
     {draft.error && <p role="alert" className="project-error">{draft.error}</p>}
     <div className="project-actions">
       <button type="button" className="desk-secondary" onClick={onClose}>Close</button>
-      <button type="submit" className="desk-primary" disabled={!request || sending}><Play size={16} aria-hidden />{sending ? 'Starting…' : 'Start thread'}</button>
+      <button type="submit" className="desk-primary" disabled={!request || sending || !project.data}><Play size={16} aria-hidden />{sending ? 'Starting…' : 'Start thread'}</button>
     </div>
   </form>;
 }

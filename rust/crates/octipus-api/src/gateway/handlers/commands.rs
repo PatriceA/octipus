@@ -311,6 +311,7 @@ impl octipus_agent::service::commands::CommandPort for RestCommands {
         &'a self,
         session_id: &'a str,
         user_id: &'a str,
+        workspace: Option<&'a str>,
         input: &'a str,
     ) -> futures_util::future::BoxFuture<'a, Option<String>> {
         Box::pin(async move {
@@ -344,8 +345,16 @@ impl octipus_agent::service::commands::CommandPort for RestCommands {
             }
             let args = js_trim(input.split_once(char::is_whitespace).map_or("", |(_, a)| a));
             match name.as_str() {
-                "capture" => return Some(capture_command(&db, user_id, args).await),
-                "todo" => return Some(todo_command(&state, user_id, args).await),
+                "capture" | "todo" => {
+                    let saved = match place(&db, user_id, Some(session_id), workspace).await {
+                        Err(e) => format!("Error executing /{name}: {e}; nothing was saved"),
+                        Ok(at) if name == "capture" => {
+                            capture_command(&db, user_id, at.personal(), args).await
+                        }
+                        Ok(at) => todo_command(&state, user_id, at.personal(), args).await,
+                    };
+                    return Some(saved);
+                }
                 "docs" => return Some(docs_command(args)),
                 "intake" => return Some(super::intake::start(&db, session_id, user_id).await),
                 "eval" => {
@@ -372,7 +381,7 @@ impl octipus_agent::service::commands::CommandPort for RestCommands {
                 event_subscriptions: Vec::new(),
                 resources: std::collections::HashSet::default(),
                 artifact_id: None,
-                workspace_id: None,
+                workspace_id: workspace.map(str::to_owned),
                 scopes: Vec::new(),
                 voice_session_id: None,
                 hydration_queue: None,
@@ -392,8 +401,66 @@ impl octipus_agent::service::commands::CommandPort for RestCommands {
     }
 }
 
-/// `/capture <text>`: a timestamped line in today's daily note.
-async fn capture_command(db: &PgPool, user: &str, text: &str) -> String {
+/// Where a chat command works.
+struct Place {
+    workspace: Option<String>,
+    /// The workspace is a space, whose members do not see what the user
+    /// keeps for themselves.
+    space: bool,
+}
+
+impl Place {
+    /// The personal workspace the user's own entries are saved in. None from
+    /// a space: they go to the user's own list, never into the space.
+    fn personal(&self) -> Option<&str> {
+        self.workspace.as_deref().filter(|_| !self.space)
+    }
+}
+
+/// The one rule for every command: the workspace of the chat, else (no chat
+/// yet, or one without a workspace of the user's) that of the `connection`.
+/// One that is gone is an error: the command must not work anywhere else.
+async fn place(
+    db: &PgPool,
+    user: &str,
+    session: Option<&str>,
+    connection: Option<&str>,
+) -> Result<Place, String> {
+    let found: Option<(String, bool)> = sqlx::query_as(
+        "SELECT w.id::text, w.kind = 'shared' FROM workspaces w
+          WHERE w.id::text IN ((SELECT s.workspace_id::text FROM sessions s WHERE s.id::text = $1), $2)
+            AND CASE WHEN w.kind = 'shared'
+                THEN EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = w.id AND m.user_id::text = $3)
+                ELSE w.user_id::text = $3 END
+          ORDER BY w.id::text IS NOT DISTINCT FROM $2 LIMIT 1",
+    )
+    .bind(session)
+    .bind(connection)
+    .bind(user)
+    .fetch_optional(db)
+    .await
+    .map_err(|err| {
+        tracing::error!(%err, session, "Reading the chat's workspace failed");
+        "the chat could not be read".to_owned()
+    })?;
+    match found {
+        Some((id, space)) => Ok(Place {
+            workspace: Some(id),
+            space,
+        }),
+        None if connection.is_some() => {
+            Err("the workspace this was sent from no longer exists".into())
+        }
+        None => Ok(Place {
+            workspace: None,
+            space: false,
+        }),
+    }
+}
+
+/// `/capture <text>`: a timestamped line in today's daily note of the chat's
+/// workspace.
+async fn capture_command(db: &PgPool, user: &str, ws: Option<&str>, text: &str) -> String {
     use crate::routes::notes_write::{Captured, Scope, capture_line, normalize_day};
     if text.is_empty() {
         return "Usage: `/capture <text>` — appends a timestamped line to today's daily note."
@@ -402,7 +469,7 @@ async fn capture_command(db: &PgPool, user: &str, text: &str) -> String {
     let Some(day) = normalize_day(None) else {
         return "Error executing /capture: no date".into();
     };
-    match capture_line(db, Scope { user, ws: None }, &day, text, false).await {
+    match capture_line(db, Scope { user, ws }, &day, text, false).await {
         Ok(Captured::Note(note)) => {
             format!(
                 "Captured to **{}**.",
@@ -419,12 +486,18 @@ async fn capture_command(db: &PgPool, user: &str, text: &str) -> String {
     }
 }
 
-/// `/todo <text>`: a to-do in the user's own list, read by the quick-add parser.
-async fn todo_command(state: &Arc<crate::AppState>, user: &str, text: &str) -> String {
+/// `/todo <text>`: a to-do in the user's own list of the chat's workspace,
+/// read by the quick-add parser.
+async fn todo_command(
+    state: &Arc<crate::AppState>,
+    user: &str,
+    ws: Option<&str>,
+    text: &str,
+) -> String {
     if text.is_empty() {
         return "Usage: `/todo <text>` — adds a to-do. Dates (\"tomorrow 3pm\", \"fri\"), `!high`, `#list` and \"every week\" are understood.".into();
     }
-    crate::routes::tasks::quick_todo(state, user, None, text)
+    crate::routes::tasks::quick_todo(state, user, ws, text)
         .await
         .unwrap_or_else(|e| format!("Error executing /todo: {e}"))
 }
@@ -571,13 +644,14 @@ impl Dispatcher {
             if let Some((pkg, decl)) = crate::plugin_runtime::plugin_command(&name) {
                 let (state, _) = self.db()?;
                 let raw = parts[1..].join(" ");
+                let at = place(db, &conn.user_id, session, conn.workspace_id.as_deref()).await?;
                 let text = crate::plugin_runtime::run_plugin_command(
                     &state,
                     &pkg,
                     &decl,
                     &conn.user_id,
                     session,
-                    conn.workspace_id.as_deref(),
+                    at.workspace.as_deref(),
                     &raw,
                 )
                 .await;
@@ -724,7 +798,16 @@ impl Dispatcher {
         // /^[0-9a-f-]{36}$/ also files a channel-style row for a 36-char
         // dash/hex id that is not one.
         if let Some(session) = ctx.session.filter(|s| super::is_uuid(s)) {
-            resolve_session(ctx.db, session, ctx.user, ctx.client_type, ctx.workspace).await?;
+            resolve_session(
+                &state,
+                ctx.db,
+                session,
+                ctx.user,
+                ctx.client_type,
+                ctx.workspace,
+                None,
+            )
+            .await?;
         }
         text(
             crate::routes::skills::selection_command(&state, ctx.user, ctx.session, ctx.raw)
@@ -1054,47 +1137,98 @@ pub(crate) fn no_text(id: &str) -> String {
     )
 }
 
-/// `resolveSession` of a uuid: the caller's existing chat, or a new one in
-/// the turn workspace (`turnWorkspaceId`).
-async fn resolve_session(
+/// Whether `user` may chat in the stored `session`; `None` when it is not
+/// stored.
+async fn usable_session(
     db: &PgPool,
     session: &str,
     user: &str,
-    channel: &str,
-    workspace: Option<&str>,
-) -> Result<(), String> {
-    let e = |e: sqlx::Error| e.to_string();
+) -> Result<Option<Result<(), String>>, String> {
     let existing: Option<(String, String)> =
         sqlx::query_as("SELECT user_id::text, kind FROM sessions WHERE id = $1::uuid")
             .bind(session)
             .fetch_optional(db)
             .await
-            .map_err(e)?;
-    if let Some((owner, kind)) = existing {
-        // A room is never resolved as a personal chat, its creator included.
-        return if kind == "room" || owner != user {
+            .map_err(|e| e.to_string())?;
+    // A room is never resolved as a personal chat, its creator included.
+    Ok(existing.map(|(owner, kind)| {
+        if kind == "room" || owner != user {
             Err("Session not found".into())
         } else {
             Ok(())
-        };
+        }
+    }))
+}
+
+/// Why [`resolve_session`] makes no conversation.
+pub(super) enum NotStarted {
+    /// The project folder the client names is not taken.
+    Folder(crate::project_folder::NotAssigned),
+    Other(String),
+}
+
+impl From<String> for NotStarted {
+    fn from(why: String) -> Self {
+        Self::Other(why)
+    }
+}
+
+impl From<NotStarted> for String {
+    fn from(e: NotStarted) -> Self {
+        match e {
+            NotStarted::Folder(why) => why.message().to_owned(),
+            NotStarted::Other(why) => why,
+        }
+    }
+}
+
+/// `resolveSession` of a uuid: the caller's existing chat, or a new one in
+/// the turn workspace (`turnWorkspaceId`), which works in `project` when the
+/// client names a folder.
+pub(super) async fn resolve_session(
+    state: &crate::AppState,
+    db: &PgPool,
+    session: &str,
+    user: &str,
+    channel: &str,
+    workspace: Option<&str>,
+    project: Option<&str>,
+) -> Result<(), NotStarted> {
+    let e = |e: sqlx::Error| e.to_string();
+    if let Some(found) = usable_session(db, session, user).await? {
+        return found.map_err(NotStarted::Other);
     }
     // `EXISTING_ONLY_CHANNELS`.
     if channel == "remote-room" {
-        return Err("Session not found".into());
+        return Err(NotStarted::Other("Session not found".into()));
     }
     let ws = turn_workspace(db, user, workspace).await?;
-    sqlx::query(
-        "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, title, status)
-         VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $1, $5, 'active')",
+    let context = match project {
+        None => json!({}),
+        Some(path) => Box::pin(crate::project_folder::for_new(state, user, Some(&ws), path))
+            .await
+            .map_err(NotStarted::Folder)?,
+    };
+    let made = sqlx::query(
+        "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, title, status, context)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $1, $5, 'active', $6::jsonb) ON CONFLICT (id) DO NOTHING",
     )
     .bind(session)
     .bind(user)
     .bind(&ws)
     .bind(channel)
     .bind(format!("{channel} conversation"))
+    .bind(context.to_string())
     .execute(db)
     .await
     .map_err(e)?;
+    if made.rows_affected() == 0 {
+        // Another frame of this client made it first.
+        return usable_session(db, session, user)
+            .await?
+            .unwrap_or_else(|| Err("Session not found".into()))
+            .map_err(NotStarted::Other);
+    }
     tracing::info!(session_id = session, channel, workspace_id = %ws, "Created session for UUID");
     Ok(())
 }
@@ -1477,22 +1611,30 @@ async fn clear(ctx: &Ctx<'_>) -> Result<Out, String> {
     }
 }
 
-/// `/sessions`: the caller's 15 most recent personal chats.
+/// `/sessions`: the caller's 15 most recent personal chats of the command's
+/// [`place`]; none of them in a space, where the others would read them.
 async fn sessions(ctx: &Ctx<'_>) -> Result<Out, String> {
     type Row = (String, Option<String>, String, i32, String, Option<String>);
-    let rows: Vec<Row> = sqlx::query_as(
+    let at = place(ctx.db, ctx.user, ctx.session, ctx.workspace).await?;
+    if at.space {
+        return Ok(Out {
+            text: "Your own chats are not listed in a space. Use /sessions in one of them.".into(),
+            data: Some(json!([])),
+        });
+    }
+    let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT s.id::text, s.title, s.channel_type, s.message_count, to_char(s.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),
                 (SELECT m.content FROM messages m
                   WHERE m.session_id = s.id AND m.role = 'user'
                     AND coalesce(m.metadata->>'visibility', 'visible') <> 'internal'
                   ORDER BY m.created_at LIMIT 1)
            FROM sessions s
-          WHERE s.user_id = $1::uuid AND s.kind = 'chat'
-            AND (s.workspace_id IS NULL OR EXISTS
-                  (SELECT 1 FROM workspaces pw WHERE pw.id = s.workspace_id AND pw.kind = 'personal'))
+          WHERE s.user_id = $1::uuid AND s.kind = 'chat' AND {}
           ORDER BY s.updated_at DESC LIMIT 15",
-    )
+        octipus_rag::workspace_rule("s.workspace_id", "$2")
+    )))
     .bind(ctx.user)
+    .bind(at.workspace)
     .fetch_all(ctx.db)
     .await
     .map_err(|e| e.to_string())?;

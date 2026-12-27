@@ -5,6 +5,7 @@
 //! say about whether the stage may complete, and the store writes those
 //! paths need. The walker (`pipeline_walk.rs`) decides where each one leads.
 
+use crate::pipeline_walk::undisturbed;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -282,8 +283,13 @@ fn ids(v: Option<&Value>) -> Vec<String> {
 ///
 /// # Errors
 /// A database error, or an `add` whose `beforeItemId` names no item.
-#[allow(clippy::too_many_lines)] // one port of one repository method
 pub async fn apply_item_edits(db: &PgPool, pipeline_id: &str) -> Result<(), String> {
+    let (db, id) = (db.clone(), pipeline_id.to_owned());
+    undisturbed(async move { apply_item_edits_tx(&db, &id).await }).await
+}
+
+#[allow(clippy::too_many_lines)] // one port of one repository method
+async fn apply_item_edits_tx(db: &PgPool, pipeline_id: &str) -> Result<(), String> {
     let mut tx = db.begin().await.map_err(|e| e.to_string())?;
     let meta: Option<String> = sqlx::query_scalar(
         "SELECT COALESCE(metadata, '{}'::jsonb)::text FROM pipelines WHERE id = $1::uuid FOR UPDATE",
@@ -486,6 +492,18 @@ pub async fn settle_user_decision(
 /// # Errors
 /// A database error.
 pub(crate) async fn settle_shown_decision(
+    db: &PgPool,
+    pipeline_id: &str,
+    decision: &Value,
+    shown: Option<&Value>,
+) -> sqlx::Result<bool> {
+    let (db, id) = (db.clone(), pipeline_id.to_owned());
+    let (decision, shown) = (decision.clone(), shown.cloned());
+    undisturbed(async move { settle_shown_decision_tx(&db, &id, &decision, shown.as_ref()).await })
+        .await
+}
+
+async fn settle_shown_decision_tx(
     db: &PgPool,
     pipeline_id: &str,
     decision: &Value,

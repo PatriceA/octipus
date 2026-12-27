@@ -16,8 +16,16 @@ const gateway = vi.hoisted(() => ({
   sendChat: vi.fn((..._args: unknown[]) => true),
   stopAgent: vi.fn((..._args: unknown[]) => true),
   stopSession: vi.fn((..._args: unknown[]) => true),
+  queueList: vi.fn((..._args: unknown[]) => true),
+  queueCancel: vi.fn((..._args: unknown[]) => true),
+  queuePromote: vi.fn((..._args: unknown[]) => true),
 }));
 vi.mock('./gateway-adapter', () => ({ GatewayAdapter: class {
+  queueList = gateway.queueList;
+  queueCancel = gateway.queueCancel;
+  queueHold = gateway.queueCancel;
+  queueRelease = gateway.queueCancel;
+  queuePromote = gateway.queuePromote;
   on(listener: (event: AgentSessionEvent) => void) { gateway.listener = listener; }
   sendCommand = gateway.sendCommand;
   sendChat = gateway.sendChat;
@@ -32,14 +40,14 @@ vi.mock('@/client/cli-session', () => ({ readCliSession: () => null, clearCliSes
 const strip = (lines: readonly string[]) => lines.join('\n').replace(/\x1b\[[0-9;]*m/g, '');
 const ESC = '\x1b';
 
-function mount(options: { followUp?: FollowUp; settingsPath?: string } = {}) {
+function mount(options: { followUp?: FollowUp; settingsPath?: string; projectPath?: string } = {}) {
   let root!: Container;
   let input: (data: string) => unknown = () => undefined;
   const tui = {
     addChild: (child: Container) => { root = child; }, setFocus: vi.fn(), requestRender: vi.fn(), hasOverlay: () => false,
     addInputListener: (fn: (data: string) => unknown) => { input = fn; }, terminal: { rows: 30, columns: 100 },
   } as unknown as TUI;
-  const app = new OctipusTuiApp(tui, { followUp: options.followUp ?? 'steer', ...(options.settingsPath ? { settingsPath: options.settingsPath } : {}) });
+  const app = new OctipusTuiApp(tui, { followUp: options.followUp ?? 'steer', ...(options.settingsPath ? { settingsPath: options.settingsPath } : {}), ...(options.projectPath ? { projectPath: options.projectPath } : {}) });
   const composer = root.children.find((c) => c instanceof Composer) as Composer;
   gateway.listener({ kind: 'status', status: 'connected' });
   return {
@@ -55,7 +63,7 @@ function mount(options: { followUp?: FollowUp; settingsPath?: string } = {}) {
   };
 }
 
-beforeEach(() => { gateway.sendCommand.mockClear(); gateway.sendChat.mockClear(); gateway.stopAgent.mockClear(); gateway.stopSession.mockClear(); installOctipusKeybindings({}); });
+beforeEach(() => { gateway.sendCommand.mockClear(); gateway.sendChat.mockClear(); gateway.stopAgent.mockClear(); gateway.stopSession.mockClear(); gateway.queueList.mockClear(); gateway.queueCancel.mockClear(); gateway.queuePromote.mockClear(); installOctipusKeybindings({}); });
 afterEach(() => { vi.useRealTimers(); });
 
 const ALT_ENTER = '\x1b\r';
@@ -84,7 +92,9 @@ test('Alt+Enter does the other one: the message waits for the turn to end', asyn
   t.submit('first');
   t.composer.setText('then write the summary');
   t.key(ALT_ENTER);
-  expect(t.chats()).toEqual(['first']);
+  // It waits in the server's queue for the turn to end.
+  expect(t.chats()).toEqual(['first', 'then write the summary']);
+  expect(t.mode()).toBe('queue');
   expect(t.screen()).toContain('⧗ queued 1 · then write the summary');
   expect(t.composer.getText()).toBe('');
   await t.app.stop();
@@ -95,6 +105,9 @@ test('a turn that takes no steer queues it; an unconfirmed steer says so', async
   t.submit('first');
   t.submit('change of plan');
   gateway.listener({ kind: 'delivery', outcome: 'refused', turnId: t.turnId(), reason: 'This agent reads new messages only between turns.' });
+  // Sent again, to wait in the server's queue.
+  expect(t.chats()).toEqual(['first', 'change of plan', 'change of plan']);
+  expect(t.mode()).toBe('queue');
   expect(t.screen()).toContain('⧗ queued 1 · change of plan');
   expect(t.screen()).toContain('It waits for the turn to end.');
   expect(t.screen()).not.toContain('waiting to be read');
@@ -124,11 +137,28 @@ test('Alt+G steers the first queued message without images', async () => {
   const t = mount({ followUp: 'queue' });
   t.submit('first');
   t.submit('queued message');
-  expect(t.chats()).toEqual(['first']);
+  const queued = t.turnId();
+  gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: queued, followupId: 'f-1' });
   t.key(ALT_G);
-  expect(t.chats()).toEqual(['first', 'queued message']);
-  expect(t.mode()).toBe('steer');
+  // The server steers its kept row into the running turn.
+  expect(gateway.queuePromote).toHaveBeenCalledWith(expect.any(String), 'f-1');
+  gateway.listener({ kind: 'queue.result', op: 'chat.queue.promote', id: 'f-1', result: 'done' });
   expect(t.screen()).not.toContain('⧗ queued');
+  expect(t.screen()).toContain('Steer · waiting to be read');
+  gateway.listener({ kind: 'steering', stage: 'read', count: 1 });
+  expect(t.screen()).not.toContain('waiting to be read');
+  await t.app.stop();
+});
+
+test('Alt+G says why when the running turn takes no steer', async () => {
+  const t = mount({ followUp: 'queue' });
+  t.submit('first');
+  t.submit('queued message');
+  gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: t.turnId(), followupId: 'f-1' });
+  t.key(ALT_G);
+  gateway.listener({ kind: 'queue.result', op: 'chat.queue.promote', id: 'f-1', result: 'refused', reason: 'This agent reads new messages only between turns.' });
+  expect(t.screen()).toContain('only between turns. It waits for the turn to end.');
+  expect(t.screen()).toContain('⧗ queued 1 · queued message');
   await t.app.stop();
 });
 
@@ -142,7 +172,7 @@ test('/followup saves the default in tui.json', async () => {
     expect(t.screen()).toContain('While a turn runs, Enter: queue');
     t.submit('first');
     t.submit('after it');
-    expect(t.chats()).toEqual(['first']);
+    expect(t.mode()).toBe('queue');
     expect(t.screen()).toContain('⧗ queued 1 · after it');
     t.submit('/followup interrupt');
     expect(t.screen()).toContain('unknown follow-up "interrupt"');
@@ -150,4 +180,39 @@ test('/followup saves the default in tui.json', async () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('a steer the server does not take comes back to the composer, and names no folder once the chat has begun', async () => {
+  const t = mount({ projectPath: '/srv/app' });
+  t.submit('first');
+  gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: t.turnId() });
+  t.submit('second');
+  expect(gateway.sendChat.mock.calls.map(call => call[2])).toEqual(['/srv/app', undefined]);
+  gateway.listener({ kind: 'error', code: 'RATE_LIMITED', message: 'Too many messages', turnId: t.turnId() });
+  expect(t.composer.getText()).toBe('second');
+  expect(t.screen()).not.toContain('waiting to be read');
+  await t.app.stop();
+});
+
+test('a refused first message and its refused steer come back in the order they were sent', async () => {
+  const t = mount({ projectPath: '/srv/app' });
+  t.submit('first');
+  const first = t.turnId();
+  t.submit('second');
+  const steer = t.turnId();
+  for (const turnId of [first, steer]) gateway.listener({ kind: 'error', code: 'SESSION_ERROR', message: 'Database is away', turnId });
+  expect(t.composer.getText()).toBe('first\nsecond');
+  await t.app.stop();
+});
+
+test('a steer that Esc brought back does not come back twice', async () => {
+  const t = mount();
+  t.submit('first');
+  gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: t.turnId() });
+  t.submit('second');
+  const steer = t.turnId();
+  t.key(ESC);
+  gateway.listener({ kind: 'error', code: 'RATE_LIMITED', message: 'Too many messages', turnId: steer });
+  expect(t.composer.getText()).toBe('second');
+  await t.app.stop();
 });
