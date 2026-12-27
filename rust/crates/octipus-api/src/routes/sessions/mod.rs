@@ -480,7 +480,14 @@ pub(crate) async fn get_one(
 }
 
 /// `EXTERNAL_CHANNELS`.
-const EXTERNAL_CHANNELS: [&str; 5] = ["telegram", "slack", "mattermost", "teams", "whatsapp"];
+const EXTERNAL_CHANNELS: [&str; 6] = [
+    "telegram",
+    "slack",
+    "discord",
+    "mattermost",
+    "teams",
+    "whatsapp",
+];
 
 /// `resolveTarget(loadNotifyScope(user), type, id)` for an external
 /// channel: the error text when the chat is not the caller's to notify.

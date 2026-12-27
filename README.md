@@ -134,7 +134,7 @@ described in [SECURITY.md](SECURITY.md).
 | **[Agent Architecture](docs/AGENT-ARCHITECTURE.md)** | Tools, skills, roles, agents, swarm |
 | **[Swarm Reliability & Verification](docs/SWARM-RELIABILITY.md)** | Receipts, scorer gates, crash-resume ledger |
 | **[Tool & Role Routing](docs/TOOL-ROUTING.md)** | What triggers which tool or role |
-| **[Channels](docs/CHANNELS.md)** | Telegram, Slack, Mattermost, Teams, WhatsApp, WebChat, Voice, MCP |
+| **[Channels](docs/CHANNELS.md)** | Telegram, Slack, Discord, Mattermost, Teams, WhatsApp, WebChat, Voice, MCP |
 | **[Visible Work Plans](docs/WORK-PLANS.md)** | Follow progress and give feedback in web and terminal conversations |
 | **[Chat Commands](docs/CHAT-COMMANDS.md)** | Slash commands and channel availability |
 | **[API Reference](docs/API.md)** | REST and WebSocket API reference |

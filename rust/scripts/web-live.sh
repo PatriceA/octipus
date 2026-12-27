@@ -9,6 +9,9 @@
 #   rust/scripts/web-live.sh [playwright arguments]
 #   OCTIPUS_LIVE_RUST_ONLY=1 rust/scripts/web-live.sh [test name]    without Node
 #
+# The tests named nightly_* take minutes. They run when named, or with the rest
+# with OCTIPUS_LIVE_NIGHTLY=1 (.github/workflows/nightly.yml).
+#
 # Needs Docker, the pinned Rust with the wasm32-wasip2 target and, unless
 # OCTIPUS_LIVE_RUST_ONLY=1, `npm ci` in the repository root. The Rust tests take
 # the Chromium of OCTIPUS_TEST_CHROMIUM, else the newest in Playwright's cache.
@@ -85,14 +88,29 @@ if [[ -n "${OCTIPUS_LIVE_BIN:-}" ]]; then
   )
   (cd "$repo" && env -i "${live_env[@]}" "$OCTIPUS_LIVE_BIN" migrate && env -i "${live_env[@]}" "$OCTIPUS_LIVE_BIN" seed) \
     >"$work/server.log" 2>&1 || { tail -40 "$work/server.log" >&2; fail "migrate or seed"; }
-  (cd "$repo" && exec env -i "${live_env[@]}" "$OCTIPUS_LIVE_BIN" serve) >>"$work/server.log" 2>&1 &
-  cleanups+=("kill $!; wait $! 2>/dev/null")
+  # The tests restart the server, which is then not a child of this script.
+  server_stop="pid=\$(cat '$work/server.pid') && kill \$pid 2>/dev/null; while kill -0 \$pid 2>/dev/null; do sleep 0.1; done"
+  server_start="cd '$repo'; setsid env -i $(printf '%q ' "${live_env[@]}" "$OCTIPUS_LIVE_BIN" serve) >>'$work/server.log' 2>&1 & echo \$! >'$work/server.pid'"
+  cleanups+=("$server_stop")
   server_log() { cat "$work/server.log"; }
 else
   build_image
   compose_up
+  compose="docker compose -p '$project' -f '$compose_file' -f '$work/labels.yml'"
+  server_stop="$compose stop octipus"
+  server_start="$compose start octipus"
   server_log() { dc logs --no-log-prefix octipus; }
 fi
+# For the tests that restart the server: `<script> stop` and `<script> start`.
+server="$work/server.sh"
+cat >"$server" <<SH
+#!/usr/bin/env bash
+case "\$1" in
+  stop) $server_stop ;;
+  start) $server_start ;;
+esac
+SH
+[[ -z "${OCTIPUS_LIVE_BIN:-}" ]] || bash "$server" start
 wait_healthy "http://127.0.0.1:$OCTIPUS_API_PORT/health"
 
 log "running the browser tests"
@@ -104,7 +122,10 @@ if [[ "${OCTIPUS_LIVE_RUST_ONLY:-}" != 1 ]]; then
 else
   only=("$@")
 fi
-(cd "$repo/rust" && OCTIPUS_LIVE_PLUGINS=$plugins_seen \
+if [[ "${OCTIPUS_LIVE_NIGHTLY:-}" != 1 && "${#only[@]}" == 0 ]]; then
+  only=(--skip nightly_)
+fi
+(cd "$repo/rust" && OCTIPUS_LIVE_PLUGINS=$plugins_seen OCTIPUS_LIVE_SERVER=$server \
   cargo test --locked -p octipus-web-live -- --ignored --test-threads 1 "${only[@]}") || status=$?
 if [[ "$status" != 0 ]]; then
   mkdir -p "$repo/test-results"

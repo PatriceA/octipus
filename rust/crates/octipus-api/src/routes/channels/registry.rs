@@ -16,7 +16,8 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
 /// `CHANNEL_MODULES` of src/channels/discovery.ts: the registration order.
-const DISCOVERY_ORDER: [&str; 7] = [
+const DISCOVERY_ORDER: [&str; 8] = [
+    "discord",
     "email",
     "mattermost",
     "slack",

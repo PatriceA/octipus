@@ -426,7 +426,42 @@ impl Slack {
                 });
                 Some(json!({ "envelope_id": id }))
             }
+            // Slack takes a message starting with `/` as a slash command, so
+            // `/steer` arrives here: in a DM it goes on as the message would.
+            Some("slash_commands")
+                if payload.get("command").and_then(Value::as_str) == Some("/steer") =>
+            {
+                let me = Arc::clone(self);
+                tokio::spawn(async move { me.steer_command(&payload).await });
+                Some(json!({ "envelope_id": id }))
+            }
             _ => Some(json!({ "envelope_id": id })),
+        }
+    }
+
+    /// The `/steer` slash command (S9): in a DM with the bot, the message
+    /// event `/steer <text>` would have been; elsewhere a hint for its sender.
+    async fn steer_command(self: Arc<Self>, payload: &Value) {
+        let s = |k: &str| payload.get(k).and_then(Value::as_str).unwrap_or_default();
+        if s("channel_name") == "directmessage" || s("channel_id").starts_with('D') {
+            let ev = json!({
+                "type": "message",
+                "user": s("user_id"),
+                "channel": s("channel_id"),
+                "channel_type": "im",
+                "text": format!("/steer {}", s("text")),
+            });
+            self.message(ev).await;
+            return;
+        }
+        if let Some(url) = payload.get("response_url").and_then(Value::as_str) {
+            let text = "/steer works in a direct message with the bot. In a channel, a message waits for the running turn.";
+            let _ = self
+                .http
+                .post(url)
+                .json(&json!({ "text": text, "response_type": "ephemeral" }))
+                .send()
+                .await;
         }
     }
 

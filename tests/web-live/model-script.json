@@ -3,6 +3,9 @@
   "rules": [
     {"match": {"lastUser": "with the template .Harbour report", "afterTool": false}, "reply": {"toolCalls": [{"name": "create_pipeline", "arguments": {"templateName": "Harbour report", "title": "Report of the day", "description": "Arrivals on Monday"}}]}},
     {"match": {"lastUser": "with the template .Harbour report", "afterTool": true}, "reply": {"text": "The report is under way."}},
+    {"match": {"lastUser": "Look at the harbour"}, "reply": {"text": "All ships are in."}},
+    {"match": {"lastUser": "Ring the harbour bell"}, "reply": {"text": "The bell rang."}},
+    {"match": {"lastUser": "Log entry number"}, "reply": {"text": "Entry noted."}},
     {"match": {"lastUser": "Arrivals on Monday, please"}, "reply": {"text": "I can report on them."}},
     {"match": {"lastUser": "Count the ships for: Arrivals on Monday"}, "reply": {"text": "Three ships arrived."}},
     {"match": {"lastUser": "Publish this: .*Three ships arrived"}, "reply": {"text": "Published for the harbour master."}},

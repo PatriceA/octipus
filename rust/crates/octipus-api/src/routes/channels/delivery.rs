@@ -35,9 +35,10 @@ const FLUSH_INTERVAL: Duration = Duration::from_secs(15);
 const PROCESS_KEY: &str = "__process";
 
 /// `EXTERNAL_CHANNEL_TYPES`.
-pub(crate) const EXTERNAL: [&str; 6] = [
+pub(crate) const EXTERNAL: [&str; 7] = [
     "telegram",
     "slack",
+    "discord",
     "mattermost",
     "teams",
     "whatsapp",

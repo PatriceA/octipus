@@ -632,9 +632,21 @@ export function decodeGatewayEvent(event: { type: string; payload?: unknown }): 
 
     // The gateway steered a running turn with the user's message instead of
     // starting a new one; without this the two are indistinguishable.
-    case 'chat.message':
-      if (payload.injected === true) out.push({ kind: 'message', role: 'system', content: 'Steering the running turn with your message.' });
+    // `from`: steered from elsewhere (a channel's /steer, the API), so this
+    // client has not shown the text yet (S9).
+    case 'chat.message': {
+      if (payload.injected !== true) return out;
+      const from = pickString(payload, 'from');
+      const content = pickString(payload, 'content');
+      if (from && content) {
+        const messageId = pickString(payload, 'messageId');
+        out.push({ kind: 'message', role: 'user', content, ...(messageId ? { messageId } : {}) });
+        out.push({ kind: 'message', role: 'system', content: `Steering the running turn with your message from ${from}.` });
+      } else {
+        out.push({ kind: 'message', role: 'system', content: 'Steering the running turn with your message.' });
+      }
       return out;
+    }
 
     case 'chat.queue.updated': {
       const items = Array.isArray(payload.items) ? (payload.items as QueuedChatMessage[]).filter(item => item && typeof item.id === 'string' && typeof item.content === 'string') : null;

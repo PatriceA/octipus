@@ -1,6 +1,6 @@
 # Heavy testing before the full version
 
-Status: **step 0 done, step 1 started, 2026-12-25**. The figures in "What exists
+Status: **step 0 done, step 1 nearly done, 2026-12-27**. The figures in "What exists
 today" come from reading the repository and from earlier recorded runs.
 
 ## What we want to know
@@ -81,7 +81,10 @@ added to `tests/web-live`.
 Also compare the invented answers of the existing browser tests with the real
 backend again, and correct those that drifted.
 
-**On pull requests:** flows 1 to 7. **At night:** all of them.
+**On pull requests:** flows 1 to 7, without the long chat. **At night:** the
+[nightly workflow](../../.github/workflows/nightly.yml) runs all tests of the Rust set
+three times, each on a fresh install. Flows 1 and 2 are in the Playwright set, which
+runs on pull requests and on `main`.
 
 Flow 5 exists: [`plugins.rs`](../../rust/crates/octipus-web-live/tests/live/plugins.rs).
 It found that a message could go to an old chat instead of the new one; its pull
@@ -90,6 +93,17 @@ request fixes that.
 Flow 6 exists: [`two_users.rs`](../../rust/crates/octipus-web-live/tests/live/two_users.rs).
 It found nothing: a removed member loses the page that is open and gets 404 for
 every address that worked before.
+
+Flow 8 and the long chat exist:
+[`nightly_schedule.rs`](../../rust/crates/octipus-web-live/tests/live/nightly_schedule.rs) and
+[`nightly_long_chat.rs`](../../rust/crates/octipus-web-live/tests/live/nightly_long_chat.rs).
+A schedule goes on after a restart, one that was due while the server was down runs
+once, and settings, sign-in and chats stay. They found the following in the web app,
+which their pull request fixes:
+
+- A new scheduled task seemed not to be saved: the page showed the empty list of hooks.
+- `* * * * *` runs every hour here, which the form did not say.
+- The buttons in the list of tasks did not say which task they belong to.
 
 Flow 7 exists: [`pipelines.rs`](../../rust/crates/octipus-web-live/tests/live/pipelines.rs).
 It found the following, which its pull request fixes:
@@ -110,7 +124,7 @@ pull request fixes:
 - A document that was too large disappeared without a word.
 - A to-do deleted just before the page closed came back.
 
-Flows 1 and 2 exist: [`tests/web-live`](../../tests/web-live), without the long chat, and light threads have a spec there too.
+Flows 1 and 2 exist: [`tests/web-live`](../../tests/web-live), and light threads have a spec there too.
 They found that approvals did not appear in an open chat, fixed in #745 in the
 meantime, and the following, which their pull request fixes:
 

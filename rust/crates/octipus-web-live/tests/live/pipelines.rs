@@ -17,12 +17,14 @@ async fn add_step(tab: &Tab, name: &str, prompt: &str) {
         .await;
 }
 
+/// The setting for the size of prompt and tool set.
+pub const TIER: &str = "[id='setting-agent.promptTier']";
+
 /// Small models get no pipelines, and the scripted one names no size:
 /// `full` offers them to any model.
-async fn prompt_tier(tab: &Tab, tier: &str) {
+pub async fn prompt_tier(tab: &Tab, tier: &str) {
     tab.open("/settings?tab=configuration").await;
-    let field = "[id='setting-agent.promptTier']";
-    tab.pick(field, tier).await;
+    tab.pick(TIER, tier).await;
     tab.press("Enter").await;
     // A tick in place of the disk: the server has it.
     tab.wait(

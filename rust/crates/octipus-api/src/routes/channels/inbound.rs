@@ -12,7 +12,7 @@
 
 use std::sync::Arc;
 
-use octipus_agent::service::MessageOptions;
+use octipus_agent::service::{MessageOptions, SteerAttempt, is_session_control_message};
 use sqlx::PgPool;
 
 use super::registry::{Channel, Outbound};
@@ -333,8 +333,12 @@ pub(crate) async fn route(state: Arc<AppState>, channel: Arc<dyn Channel>, msg: 
             reply_to: reply_to.as_deref(),
             thread: None,
         };
-        let Some(prepared) =
-            super::media::prepare(&ctx, msg.text.clone(), msg.attachments.clone()).await
+        // `/steer <text>` (S9): into the running turn, or it runs as its own.
+        let text = match steer_first(host, &channel, &msg, &session, reply_to.as_deref()).await {
+            Ok(text) => text,
+            Err(answer) => return Ok(answer),
+        };
+        let Some(prepared) = super::media::prepare(&ctx, text, msg.attachments.clone()).await
         else {
             return Ok(None);
         };
@@ -395,6 +399,98 @@ pub(crate) async fn route(state: Arc<AppState>, channel: Arc<dyn Channel>, msg: 
     }
 }
 
+/// The answer to a `/steer` with nothing after it.
+const STEER_USAGE: &str = "Usage: /steer <message> sends the message into the turn that is running now. Without /steer, a message waits for the turn and runs after it.";
+
+/// The text after `/steer` (also `/steer@bot`, as Telegram sends it in a
+/// menu), or `None` when the message is not a `/steer`.
+pub(crate) fn steer_text(text: &str) -> Option<&str> {
+    let t = text.trim_start();
+    let head = t.get(..6)?;
+    if !head.eq_ignore_ascii_case("/steer") {
+        return None;
+    }
+    let mut rest = &t[6..];
+    if let Some(bot) = rest.strip_prefix('@') {
+        rest = bot.find(char::is_whitespace).map_or("", |at| &bot[at..]);
+    }
+    (rest.is_empty() || rest.starts_with(char::is_whitespace)).then_some(rest)
+}
+
+/// A `/steer` before the message runs. `Err` ends here with the answer
+/// (steered, or nothing after the command); `Ok` is the text that runs as
+/// the message, after the sender was told why it was not steered.
+async fn steer_first(
+    host: &crate::agent_host::AgentHost,
+    channel: &Arc<dyn Channel>,
+    msg: &Inbound,
+    session: &str,
+    reply_to: Option<&str>,
+) -> Result<String, Option<Outbound>> {
+    let answer = |content: String| Outbound {
+        content,
+        reply_to: reply_to.map(str::to_owned),
+        ..Outbound::default()
+    };
+    let kind = channel.kind();
+    // A mail's text is content: it has no commands (CHANNELS.md, Email).
+    let steer = steer_text(&msg.text)
+        .map(str::trim)
+        .filter(|_| kind != "email");
+    let Some(steer) = steer else {
+        return Ok(msg.text.clone());
+    };
+    if steer.is_empty() {
+        return Err(Some(answer(STEER_USAGE.into())));
+    }
+    // A command runs as a command does (`/stop` at once), never as a steer.
+    if steer.starts_with('/') || is_session_control_message(steer) {
+        return Ok(steer.to_owned());
+    }
+    let attempt = if msg.attachments.is_empty() {
+        host.service
+            .steer_from(session, &msg.user, steer, kind)
+            .await
+    } else {
+        SteerAttempt::no(
+            host.service.has_running_root(session),
+            "A message with files is never steered.",
+        )
+    };
+    let (note, runs) = steer_answer(&attempt);
+    let note = note.map(answer);
+    if !runs {
+        return Err(note);
+    }
+    if let Some(note) = note
+        && let Err(err) = channel.send(&msg.chat, &note).await
+    {
+        tracing::warn!(%err, kind, "Could not say that a steer waits for the turn");
+    }
+    Ok(steer.to_owned())
+}
+
+/// What the sender of a `/steer` is told, and whether the message still
+/// runs as its own turn: `(None, true)` when no turn ran, as it then simply
+/// runs and its answer says the rest.
+pub(crate) fn steer_answer(attempt: &SteerAttempt) -> (Option<String>, bool) {
+    match (&attempt.steered, &attempt.reason) {
+        (true, None) => (
+            Some("Steered: the running turn reads it at its next step.".into()),
+            false,
+        ),
+        (true, Some(why)) => (Some(format!("Steered, but: {why}")), false),
+        (false, why) if attempt.running => (
+            Some(format!(
+                "Not steered: {} It runs as its own message after the current turn.",
+                why.as_deref().unwrap_or("the running turn cannot take it.")
+            )),
+            true,
+        ),
+        (false, _) => (None, true),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -434,5 +530,55 @@ mod tests {
         let c = random_code();
         assert_eq!(c.len(), 6);
         assert!(c.bytes().all(|b| CODE_ALPHABET.contains(&b)));
+    }
+
+    #[test]
+    fn steer_takes_the_text_after_the_command() {
+        assert_eq!(
+            steer_text("/steer use the other file"),
+            Some(" use the other file")
+        );
+        assert_eq!(steer_text("  /STEER  stop there"), Some("  stop there"));
+        assert_eq!(steer_text("/steer@octipus_bot go on"), Some(" go on"));
+        assert_eq!(steer_text("/steer"), Some(""));
+        assert_eq!(steer_text("/steering wheel"), None);
+        assert_eq!(steer_text("please /steer"), None);
+        assert_eq!(steer_text("/stop"), None);
+    }
+
+    #[test]
+    fn a_steer_says_what_became_of_it() {
+        let steered = SteerAttempt {
+            steered: true,
+            running: true,
+            ..SteerAttempt::no(true, "")
+        };
+        let steered = SteerAttempt {
+            reason: None,
+            ..steered
+        };
+        assert!(matches!(steer_answer(&steered), (Some(n), false) if n.starts_with("Steered:")));
+        let ended = SteerAttempt {
+            reason: Some("it may not have been acted on.".into()),
+            ..steered.clone()
+        };
+        assert!(
+            matches!(steer_answer(&ended), (Some(n), false) if n.contains("may not have been"))
+        );
+        let waits = SteerAttempt::no(
+            true,
+            "The running turn is another member's; this message waits its turn.",
+        );
+        assert!(
+            matches!(steer_answer(&waits), (Some(n), true) if n.starts_with("Not steered: The running"))
+        );
+        // No turn: it runs, and its answer says the rest.
+        assert_eq!(
+            steer_answer(&SteerAttempt::no(
+                false,
+                "No turn is running in this session."
+            )),
+            (None, true)
+        );
     }
 }

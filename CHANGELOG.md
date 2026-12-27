@@ -13,6 +13,9 @@ labels reflect blast radius, not contract guarantees.
   calendar app subscribes to, with your dated to-dos, goals and scheduled runs.
   Anyone who has the link can read their titles and times; it is shown once, and
   you can replace or remove it. See [CALENDAR.md](docs/CALENDAR.md).
+- **Discord.** A Discord bot works like the Slack one: direct chats, server
+  channels and threads, files, approvals and notifications. See
+  [CHANNELS.md](docs/CHANNELS.md#discord).
 - **Mattermost.** A bot on your Mattermost server works like the Slack one:
   direct chats, channels and threads, files, approvals and notifications. See
   [CHANNELS.md](docs/CHANNELS.md#mattermost).
@@ -599,6 +602,10 @@ labels reflect blast radius, not contract guarantees.
   [CHAT-CONTINUITY.md](docs/CHAT-CONTINUITY.md#told-on-the-phone).
 
 ### Fixed
+
+- After you create a scheduled task, the page shows the list it is in. It showed the
+  empty list of hooks. The form says that a bare `*` minute means on the hour, and
+  the buttons in the list name their task for screen readers.
 
 - Mission control and the sidebar show the approvals and permission requests that
   wait for you. They always said there were none.
