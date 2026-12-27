@@ -32,6 +32,7 @@ interface StubNote {
   pinned?: boolean;
   updatedAt: string;
   frontmatter?: Record<string, unknown>;
+  workspaceId?: string | null;
 }
 
 function full(n: StubNote) {
@@ -43,7 +44,7 @@ async function stub(page: Page, notes: StubNote[]) {
   await page.route(/\/api\/notes(\/|\?|$)/, async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname.replace(/^.*\/api\/notes/, '') || '/';
-    if (path === '/index') return json(route, 200, { notes: notes.map((n) => ({ id: n.id, title: n.title, slug: n.slug, noteKind: n.noteKind ?? 'note', ...(Array.isArray(n.frontmatter?.movedFrom) ? { movedFrom: n.frontmatter.movedFrom } : {}) })) });
+    if (path === '/index') return json(route, 200, { notes: notes.map((n) => ({ id: n.id, title: n.title, slug: n.slug, noteKind: n.noteKind ?? 'note', workspaceId: n.workspaceId, ...(Array.isArray(n.frontmatter?.movedFrom) ? { movedFrom: n.frontmatter.movedFrom } : {}) })) });
     if (path === '/tags') return json(route, 200, { tags: [] });
     if (path.endsWith('/suggestions')) return json(route, 200, { suggestions: [] });
     if (path === '/daily' && req.method() === 'POST') {
@@ -129,6 +130,17 @@ test('a click on a [[link]] opens the note, and a link to a moved note’s old s
   await expect(page.getByRole('button', { name: 'Forward', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: 'Forward', exact: true }).click();
   await expect(page).toHaveURL(/note=recipes$/);
+});
+
+test('a link to a name that the workspace and everything both have opens the workspace’s own note', async ({ authenticatedPage: page }) => {
+  await stub(page, [
+    { id: 'day', title: 'Log', slug: 'log', body: 'See [[daily/2026-01-05]]', updatedAt: hoursAgo(1), workspaceId: 'w1' },
+    { id: 'all', title: '2026-01-05', slug: 'daily/2026-01-05', body: 'everywhere', noteKind: 'daily', updatedAt: hoursAgo(2), workspaceId: null },
+    { id: 'own', title: '2026-01-05', slug: 'daily/2026-01-05', body: 'here', noteKind: 'daily', updatedAt: hoursAgo(3), workspaceId: 'w1' },
+  ]);
+  await page.goto('/notes?note=day');
+  await page.locator('[data-wikilink="daily/2026-01-05"]').click();
+  await expect(page).toHaveURL(/note=own$/);
 });
 
 test('Today opens the day’s note by the user’s own date, T does too, and a captured line goes into it', async ({ authenticatedPage: page }) => {

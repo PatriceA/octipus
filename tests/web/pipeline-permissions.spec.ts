@@ -10,7 +10,7 @@ test('a user approves the entire run without command lists, retains it after rel
   await page.route('**/api/agents/scope-agent', route => json(route, 200, {
     id: 'scope-agent', sessionId: 'scope-session', userId: 'e2e-user-id', topic: 'general', model: 'fixture', status: 'completed', iteration: 1, createdAt: new Date().toISOString(), metadata: {},
   }));
-  await page.route('**/api/pipelines', route => json(route, 200, { pipelines: [{ id: 'scope-run', rootAgentId: 'scope-agent' }] }));
+  await page.route('**/api/pipelines?*', route => json(route, 200, { pipelines: [{ id: 'scope-run', rootAgentId: 'scope-agent' }] }));
   await page.route('**/api/pipelines/scope-run', route => json(route, 200, { pipeline: { id: 'scope-run', title: 'Deployment', type: 'development', status: 'paused', currentNodeKey: null, metadata: { permissionProfile: { profile } } }, nodes: [] }));
   await page.route('**/api/pipelines/scope-run/resume', route => { resumes++; return json(route, 200, { resuming: true }); });
   await page.route('**/api/pipelines/scope-run/permission-profile', route => {
@@ -38,7 +38,7 @@ test('run permission save errors remain visible and do not claim approval', asyn
   await stubAllDefaults(page);
   await page.route('**/api/verification/scope-session', route => json(route, 200, { evidence: [] }));
   await page.route('**/api/agents/scope-agent', route => json(route, 200, { id: 'scope-agent', sessionId: 'scope-session', topic: 'general', model: 'fixture', status: 'completed', iteration: 1, metadata: {} }));
-  await page.route('**/api/pipelines', route => json(route, 200, { pipelines: [{ id: 'scope-run', rootAgentId: 'scope-agent' }] }));
+  await page.route('**/api/pipelines?*', route => json(route, 200, { pipelines: [{ id: 'scope-run', rootAgentId: 'scope-agent' }] }));
   await page.route('**/api/pipelines/scope-run', route => json(route, 200, { pipeline: { id: 'scope-run', title: 'Deployment', status: 'paused', metadata: { permissionProfile: { profile: { repoPath: '/work/project' } } } }, nodes: [] }));
   await page.route('**/api/pipelines/scope-run/permission-profile', route => json(route, 409, { error: 'Pause or stop the pipeline before changing its permissions' }));
   await page.goto('/agents/view?id=scope-agent');

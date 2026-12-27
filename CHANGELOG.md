@@ -130,6 +130,23 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
+- **A workspace shows only its own things.** Chats, pipeline runs, notes, note
+  links and hooks of your other workspaces no longer appear in the header search,
+  `/sessions`, the pipeline list, the note graph and what an agent finds or
+  changes. You see what belongs to the current workspace and what applies to
+  everything. To find the rest, switch the workspace. "Assigned to me", the memory
+  page and the list of what needs you still cover all of them and name the
+  workspace; `/status` and `/abort` cover your agents in all of them too.
+  `/capture` and `/todo` save in the workspace of the chat, a
+  `[[link]]` finds notes of its own workspace or of everything, and the pipeline
+  of a role agent runs in the workspace of its task. Scripts and MCP clients that
+  send no `X-Octipus-Workspace` header work in your default workspace.
+- **Each workspace has its own daily note.** Today, `/capture`, the agent's
+  capture tool and Companion's journal write to the daily note of the workspace
+  and create it if there is none. A daily note that applies to everything stays in
+  the note list and is no longer added to from a workspace. A `[[link]]` opens the
+  workspace's own note when both have the name.
+
 - **`projectPath` of a chat message counts.** `POST /api/chat` and the gateway's
   `chat.send` ignored it. A new conversation now works in that folder. A folder
   outside the allowed ones is refused, and so is another folder for an existing
@@ -558,6 +575,14 @@ labels reflect blast radius, not contract guarantees.
   arrived while a new one was being created, the web app opened the latest old chat
   instead, and the next message went there.
 
+- Linking a document to a case in a personal workspace failed.
+- Lines captured into the daily note at the same time could replace each other, and
+  the first ones of a day could fail. Each line is kept now.
+- A role's pipeline that failed while it was being set up stayed listed as running.
+- `/capture` and `/todo` sent from a workspace that has been deleted since say so and
+  save nothing.
+- The page of a finished agent opened only from the workspace of its chat. It now
+  opens from any of your personal workspaces.
 - The first message of a new conversation in the terminal app got "Session not
   found" from the Rust backend. It now also counts the `workspaceId` that a client
   sends with it.

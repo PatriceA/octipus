@@ -82,7 +82,7 @@ runs; a crashed run frees its key after 15 minutes.
 |--------|----------|-------------|
 | GET | `/api/agents` | List all agents |
 | POST | `/api/agents` | Spawn new agent |
-| GET | `/api/agents/:id` | Get agent details |
+| GET | `/api/agents/:id` | Get agent details. Your own agent opens from any of your personal workspaces, and so do its `/events` |
 | DELETE | `/api/agents/:id` | Stop and remove agent |
 | POST | `/api/agents/:id/message` | Send message to agent |
 | GET | `/api/agents/:id/events` | Get agent events (cursor-based: `?after=<seq>`) |
@@ -189,7 +189,7 @@ by an agent naming it in `spawn_child`, off its one-line `description`.
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | POST | `/api/pipelines` | Create and start a pipeline from a template. Returns `202` with `{ pipelineId, sessionId }` as soon as the run has an id — the run itself continues in the background. |
-| GET | `/api/pipelines` | List user's pipeline runs |
+| GET | `/api/pipelines` | List the user's pipeline runs of the request's workspace (`X-Octipus-Workspace`) and those without one; an admin gets every user's. `rootAgentId=` answers the run which that agent leads, in any personal workspace |
 | GET | `/api/pipelines/:id` | Get pipeline detail with nodes |
 | POST | `/api/pipelines/:id/stop` | Stop a running pipeline |
 | GET | `/api/pipelines/:id/plan` | List the plan a `foreach` node iterates |
@@ -1010,11 +1010,11 @@ in its body.
 | GET | `/api/notes` | List notes. Query: `kind`, `tag`, `includeArchived`, `limit` (default 100, max 500), `q`, `archived=only`. `q` searches on the server: a note matches when every word of `q` (up to 8, case-insensitive, `%`/`_` literal) appears in its title, slug, tags or body; title matches come first, then pinned, then most recently updated. Archived notes never match unless `archived=only`. `preview=true`: each note carries `preview` (at most 140 characters of its text as plain text, without its title line) instead of `body` — for lists; without it the full `body` is returned as before. `archived=only` lists only archived notes (each with `archivedAt`), most recently archived first: the archive view. |
 | POST | `/api/notes` | Create or update a note (re-links `[[wikilinks]]`/`#tags` and re-indexes). With `id` it updates that note. Without `id`, a note already at the slug (given, or derived from the title; archived notes included) is **updated**; send `createOnly: true` to create only, which answers `409 {code: "exists", id, slug}` and writes nothing when the slug is taken. The web app sends it for every new note. Personal notes: `ifSha256` (the `bodySha256` the edit was made from) saves only while the stored body still has it, else `409 {code: "stale", currentSha256}` and nothing is written (space notes merge through `baseSha256` instead). Re-indexing for search is deferred: the answer says `indexed: false, indexQueued: true`, and the note is re-embedded once it has had no save for 5 seconds (in the server process: a restart inside that window keeps the earlier chunks until the next save). |
 | POST | `/api/notes/query` | Property query: `{ kind?, tag?, frontmatter?, sort?, order?, limit? }`. |
-| GET | `/api/notes/index` | Lightweight `{id,title,slug,noteKind}` list — the source for `[[` autocomplete. A note that was moved also carries `movedFrom` (the slugs it was moved away from), so a client resolves an old `[[link]]` as the server does. |
+| GET | `/api/notes/index` | Lightweight `{id,title,slug,noteKind,workspaceId}` list, by title — the source for `[[` autocomplete. `workspaceId` is null for a note that applies to everything; the workspace's own note comes before one of the same title. A note that was moved also carries `movedFrom` (the slugs it was moved away from), so a client resolves an old `[[link]]` as the server does. |
 | GET | `/api/notes/tags` | Tag → count across active notes. |
-| POST | `/api/notes/capture` | Append `{ text, date? }` to the day's daily note (the workspace's, else an existing user-level one). The web app sends its own calendar day as `date` (`YYYY-MM-DD`); without it the server's UTC day is used. A day whose note is archived answers `409 {code: "archived", id}` (the line is not hidden in it). |
-| GET | `/api/notes/daily?date=YYYY-MM-DD` | `{ note, template }`: the day's daily note if it exists (`note: null` otherwise; nothing is created) and the text a new one starts from. The Today page shows the day with it and creates the note on the first keystroke. |
-| POST | `/api/notes/daily` | `{ date: "YYYY-MM-DD", restore?, fresh? }` (the caller's calendar day) → `{ note }`: the day's daily note (`daily/<date>`, kind `daily`), created from the daily template only while the day has none (a note created meanwhile is returned, never replaced). A day whose note the user **archived** answers `409 {code: "archived", id}` and writes nothing: `restore: true` brings it back (answered with `restored: true`), `fresh: true` starts a new note for the day (the archived one moves aside to `daily/<date>-archived-…`, answered with `fresh: true`). `400` for a day that does not exist (`2026-02-31`). |
+| POST | `/api/notes/capture` | Append `{ text, date? }` to the day's daily note of the request's workspace, created if there is none. A user-level daily note is left as it is. The web app sends its own calendar day as `date` (`YYYY-MM-DD`); without it the server's UTC day is used. A day whose note is archived answers `409 {code: "archived", id}` (the line is not hidden in it). |
+| GET | `/api/notes/daily?date=YYYY-MM-DD` | `{ note, template }`: the workspace's own daily note of the day if it exists (`note: null` otherwise; nothing is created) and the text a new one starts from. The Today page shows the day with it and creates the note on the first keystroke. |
+| POST | `/api/notes/daily` | `{ date: "YYYY-MM-DD", restore?, fresh? }` (the caller's calendar day) → `{ note }`: the workspace's own daily note of the day (`daily/<date>`, kind `daily`), created from the daily template only while the day has none (a note created meanwhile is returned, never replaced). A day whose note the user **archived** answers `409 {code: "archived", id}` and writes nothing: `restore: true` brings it back (answered with `restored: true`), `fresh: true` starts a new note for the day (the archived one moves aside to `daily/<date>-archived-…`, answered with `fresh: true`). `400` for a day that does not exist (`2026-02-31`). |
 | POST | `/api/notes/:id/move` | `{ slug }` → `{ note }`: give the note another slug — another folder (`projects/plan`) or name. The id, text and title stay. The old slug is added to `frontmatter.movedFrom` (and taken out of any other note's: one note holds a moved slug), and a `[[link]]` to a slug resolves to the note at that slug, else to the active note that was moved away from it (the exact slug always wins): links to the old slug keep working, before and after the move. `movedFrom` is written by this route alone: `POST /api/notes` ignores it in `frontmatter` and keeps the note's own. `409 {code: "exists", id, slug}` when another note (an archived one included) has the slug, `400 {code: "invalid_slug"}` for a slug that is empty once normalized, `404` when the caller cannot reach the note; in a space, editors and owners only. Renaming a note (a new `title` on `POST /api/notes` with its `id`) never changes its slug. |
 | GET | `/api/notes/:id` | Read a note with its backlinks and `linkedTasks` (the to-dos linked to it that the caller can open; see [Note ↔ to-do links](#note--to-do-links)). |
 | POST | `/api/notes/:id/todos` | `{ lines?: number[] }` → `{ tasks, marked, reason? }`: make to-dos of the note's task lines that are not to-dos yet (every unticked one, or the 0-based `lines`), each marked and linked. `404` when the caller cannot reach the note. |
@@ -1027,7 +1027,7 @@ in its body.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/graph` | Global mode: active notes + resolved edges (max 2000 nodes / 5000 edges). With `entryType` + `entryId`: local neighbourhood, `hops` clamped 1–5. Ghost (unresolved) edges are never returned. |
+| GET | `/api/graph` | Global mode: active notes + resolved edges (max 2000 nodes / 5000 edges). With `entryType` + `entryId`: local neighbourhood, `hops` clamped 1–5. Ghost (unresolved) edges are never returned. Notes and edges of another workspace are left out, also as a step between two notes that apply to everything. |
 | GET | `/api/graph/canvas` | [JSON Canvas](https://jsoncanvas.org/) projection of a neighbourhood. Query: `entryType`, `entryId`, `hops` (1–5). |
 
 ## MCP
@@ -1399,7 +1399,7 @@ Available via `{ "type": "command", "name": "<cmd>" }`:
 |---------|-------------|
 | `/help` | List available commands |
 | `/status` | Session status and running agents |
-| `/abort` | Cancel all running agents |
+| `/abort` | Cancel all your running agents, in every workspace |
 | `/clear` | Clear conversation |
 | `/compact` | Compact session context |
 | `/think [level]` | Set thinking depth (off/low/medium/high) |
@@ -1538,4 +1538,4 @@ curl https://your-host/v1/chat/completions \
 - Errors use the OpenAI error envelope (`invalid_request_error`,
   `authentication_error`, `server_error`) so SDK error handling works.
 
-**Last updated 2026-12-26.** Checked the published contracts and the Rust references updated here. API requests were not sent.
+**Last updated 2026-12-27.** Checked the published contracts and the Rust references updated here. API requests were not sent.

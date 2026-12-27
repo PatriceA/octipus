@@ -19,6 +19,7 @@ import { NoteHistory } from './note-history';
 import { NoteProposals } from './note-proposals';
 import { noteFolders, NotesNavigator } from './notes-navigator';
 import { DraftNoticeBar } from './draft-notice';
+import { noteForLink, slugOf } from './note-for-link';
 import type { NoteDetail, NoteFilter, NoteIndexEntry, NoteListResponse, NoteRow, Suggestion, TagCount } from './types';
 import { hasLink, useNoteDraft } from './use-note-draft';
 import { useNoteTodos } from './use-note-todos';
@@ -37,11 +38,6 @@ function notesHref(opts: { note?: string | null; graph?: boolean } = {}): string
   if (opts.note) params.set('note', opts.note);
   const query = params.toString();
   return query ? `/notes?${query}` : '/notes';
-}
-
-/** Client mirror of `slugify()` in src/core/knowledge/wikilink.ts: a `[[target]]`'s slug. */
-function slugOf(input: string): string {
-  return input.trim().toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9/_-]/g, '').replace(/-{2,}/g, '-').replace(/\/{2,}/g, '/').replace(/^[-/]+|[-/]+$/g, '');
 }
 
 /**
@@ -233,13 +229,9 @@ export function NotesWorkspace() {
     router.push(notesHref({ note: id }));
   }
 
-  /** A `[[link]]` clicked: the note at that slug, else one moved away from it, else one of that title. */
+  /** A `[[link]]` clicked. */
   function openSlug(target: string) {
-    const slug = slugOf(target);
-    const all: Array<{ id: string; slug: string; title: string; movedFrom?: string[] }> = [...notes, ...noteIndex];
-    const found = all.find((n) => n.slug === slug)
-      ?? noteIndex.find((n) => n.movedFrom?.includes(slug))
-      ?? all.find((n) => n.title.toLowerCase() === target.trim().toLowerCase());
+    const found = noteForLink<Pick<NoteIndexEntry, 'id' | 'slug' | 'title' | 'workspaceId' | 'movedFrom'>>([...notes, ...noteIndex], target);
     if (found) void selectNote(found.id);
     else setActionError(`No note “${target}” yet. Create it with New, and links to it will find it.`);
   }
