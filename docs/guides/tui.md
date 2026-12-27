@@ -70,7 +70,7 @@ Sessions, models, skills, commands, themes and input history are chosen from the
 
 | Opens it | Lists | Choosing |
 | --- | --- | --- |
-| `/sessions` or `/resume` alone | Your recent sessions (title, last update, messages) | Resumes it here |
+| `/sessions` or `/resume` alone | Your recent sessions of the chat's workspace (title, last update, messages); `/resume <id>` opens one of any workspace | Resumes it here |
 | `/model` alone | The enabled models you may use, the default and this session's choice marked | Switches the root agent to it for this session (`/model <name>`; agents it delegates to keep their lane's model); with a choice set, the first entry, **Configured default**, drops it (`/model clear`) |
 | `/edit` | The newest messages you wrote in this chat | Puts it in the composer to change (see [below](#changing-an-earlier-message)) |
 | `/branch` | The newest messages of this chat | Opens a new chat with the conversation up to it; the original stays as it is |
@@ -429,4 +429,4 @@ The tests assert current screen contents, including streaming Markdown, tool gro
 
 See [TUI architecture](../architecture/TUI-EDITOR.md) for implementation details.
 
-**Last updated:** 2026-12-21. Checked the launcher, Node requirement, and test command against the repository. Terminal tests were not run.
+**Last updated:** 2026-12-27. Checked the launcher, Node requirement, and test command against the repository. Terminal tests were not run.

@@ -123,6 +123,17 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
+- **A workspace shows only its own things.** Chats, pipeline runs, notes, note
+  links and hooks of your other workspaces no longer appear in the header search,
+  `/sessions`, the pipeline list, the note graph and what an agent finds or
+  changes. You see what belongs to the current workspace and what applies to
+  everything. To find the rest, switch the workspace. "Assigned to me", the memory
+  page and the list of what needs you still cover all of them and name the
+  workspace. `/capture` and `/todo` save in the workspace of the chat, a
+  `[[link]]` finds notes of its own workspace or of everything, and the pipeline
+  of a role agent runs in the workspace of its task. Scripts and MCP clients that
+  send no `X-Octipus-Workspace` header work in your default workspace.
+
 - **`projectPath` of a chat message counts.** `POST /api/chat` and the gateway's
   `chat.send` ignored it. A new conversation now works in that folder. A folder
   outside the allowed ones is refused, and so is another folder for an existing

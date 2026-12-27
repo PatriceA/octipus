@@ -189,7 +189,7 @@ by an agent naming it in `spawn_child`, off its one-line `description`.
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | POST | `/api/pipelines` | Create and start a pipeline from a template. Returns `202` with `{ pipelineId, sessionId }` as soon as the run has an id — the run itself continues in the background. |
-| GET | `/api/pipelines` | List user's pipeline runs |
+| GET | `/api/pipelines` | List the user's pipeline runs of the request's workspace (`X-Octipus-Workspace`) and those without one; an admin gets every user's. `rootAgentId=` answers the run which that agent leads, in any personal workspace |
 | GET | `/api/pipelines/:id` | Get pipeline detail with nodes |
 | POST | `/api/pipelines/:id/stop` | Stop a running pipeline |
 | GET | `/api/pipelines/:id/plan` | List the plan a `foreach` node iterates |
@@ -1023,7 +1023,7 @@ in its body.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/graph` | Global mode: active notes + resolved edges (max 2000 nodes / 5000 edges). With `entryType` + `entryId`: local neighbourhood, `hops` clamped 1–5. Ghost (unresolved) edges are never returned. |
+| GET | `/api/graph` | Global mode: active notes + resolved edges (max 2000 nodes / 5000 edges). With `entryType` + `entryId`: local neighbourhood, `hops` clamped 1–5. Ghost (unresolved) edges are never returned. Notes and edges of another workspace are left out, also as a step between two notes that apply to everything. |
 | GET | `/api/graph/canvas` | [JSON Canvas](https://jsoncanvas.org/) projection of a neighbourhood. Query: `entryType`, `entryId`, `hops` (1–5). |
 
 ## MCP
@@ -1534,4 +1534,4 @@ curl https://your-host/v1/chat/completions \
 - Errors use the OpenAI error envelope (`invalid_request_error`,
   `authentication_error`, `server_error`) so SDK error handling works.
 
-**Last updated 2026-12-26.** Checked the published contracts and the Rust references updated here. API requests were not sent.
+**Last updated 2026-12-27.** Checked the published contracts and the Rust references updated here. API requests were not sent.

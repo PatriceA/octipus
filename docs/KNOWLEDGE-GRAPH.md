@@ -282,7 +282,8 @@ from a minimal template — unless the workspace already has one, or a
 user-level daily note for that day exists, which is used instead. `capture()` appends a timestamped bullet to today's
 daily note through the same `save()` pipeline, so links and tags in captured
 text are wired immediately. `/capture <text>` is the chat command; it works on
-every channel because commands go through the gateway.
+every channel because commands go through the gateway. It saves in the
+workspace of the chat.
 
 > **Timezone caveat:** day normalisation is UTC. A capture made late in the
 > day in a UTC− timezone lands on the next day's note. Callers that need
@@ -362,6 +363,13 @@ target to draw a line to.
   hits whose `source_id` matches `<type>:<uuid>`; a hit keyed by file path
   addresses no entity and is skipped.
 
+An agent in a workspace reads, changes and links the entries of that workspace
+and those that apply to everything. An entry of another workspace answers as a
+missing one, and an edge that leads to one is left out of backlinks, traversal
+and graph. A `[[wikilink]]` binds by the same rule, from the workspace of its own
+note. The shared rule is `workspace_rule` and `link_rule` in
+`rust/crates/octipus-rag/src/scope.rs`.
+
 ### Web UI
 
 `/notes` is a notepad (`web/app/notes/notes-workspace.tsx`): a list (Recent
@@ -438,4 +446,4 @@ Two caveats worth knowing:
 - [RAG.md](RAG.md) — the knowledge base, chunking, hybrid search, retention
 - [MULTI-USER.md](architecture/MULTI-USER.md) — tenant scoping model
 
-**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
+**Last updated 2026-12-27.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
