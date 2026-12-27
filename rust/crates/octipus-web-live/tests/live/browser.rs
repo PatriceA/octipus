@@ -309,6 +309,32 @@ impl Tab {
         self.page.evaluate(clear).await.unwrap();
     }
 
+    /// What the field holds, or the address of the page for `location`.
+    pub async fn value(&self, css: &str) -> String {
+        let script = format!(
+            "{0} === 'location' ? location.pathname : document.querySelector({0}).value",
+            json!(css)
+        );
+        let value = self.page.evaluate(script).await.unwrap();
+        value.into_value().unwrap()
+    }
+
+    /// Ask the server as this browser's user, in the workspace `space`: the
+    /// status and the text of the answer. An empty `space` names none.
+    /// Past the browser's cache, which may keep a file seen before for a minute.
+    pub async fn ask(&self, path: &str, space: &str) -> (u16, String) {
+        let script = format!(
+            "async () => {{
+                const [path, space] = {};
+                const r = await fetch(path, {{ cache: 'no-store', credentials: 'include', headers: space ? {{ 'X-Octipus-Workspace': space }} : {{}} }});
+                return [r.status, await r.text()];
+            }}",
+            json!([path, space])
+        );
+        let answer = self.page.evaluate_function(script).await.unwrap();
+        answer.into_value().unwrap()
+    }
+
     /// The questions of the page since the last call.
     pub fn asked(&self) -> Vec<String> {
         std::mem::take(&mut *self.asked.lock().unwrap())

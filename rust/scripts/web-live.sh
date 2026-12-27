@@ -7,7 +7,7 @@
 # on exit.
 #
 #   rust/scripts/web-live.sh [playwright arguments]
-#   OCTIPUS_LIVE_RUST_ONLY=1 rust/scripts/web-live.sh    without Node
+#   OCTIPUS_LIVE_RUST_ONLY=1 rust/scripts/web-live.sh [test name]    without Node
 #
 # Needs Docker, the pinned Rust with the wasm32-wasip2 target and, unless
 # OCTIPUS_LIVE_RUST_ONLY=1, `npm ci` in the repository root. The Rust tests take
@@ -97,12 +97,15 @@ wait_healthy "http://127.0.0.1:$OCTIPUS_API_PORT/health"
 
 log "running the browser tests"
 status=0
+only=()
 export OCTIPUS_LIVE_URL="http://localhost:$OCTIPUS_API_PORT" OCTIPUS_LIVE_MODEL_URL="http://$model_host:$model_port/v1"
 if [[ "${OCTIPUS_LIVE_RUST_ONLY:-}" != 1 ]]; then
   (cd "$repo" && npx --no-install playwright test -c tests/web-live/playwright.config.ts "$@") || status=$?
+else
+  only=("$@")
 fi
 (cd "$repo/rust" && OCTIPUS_LIVE_PLUGINS=$plugins_seen \
-  cargo test --locked -p octipus-web-live -- --ignored --test-threads 1) || status=$?
+  cargo test --locked -p octipus-web-live -- --ignored --test-threads 1 "${only[@]}") || status=$?
 if [[ "$status" != 0 ]]; then
   mkdir -p "$repo/test-results"
   server_log >"$repo/test-results/live-server.log" 2>&1 || true
