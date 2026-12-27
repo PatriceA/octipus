@@ -53,16 +53,23 @@ export function summary(moments: PresenceMoment[]): { body: string; kind: Presen
   return { body: `${counts.map(entry => entry.say(entry.count)).join(', ')}.`, kind: counts[0]?.kind ?? 'done' };
 }
 
+/** Keeps notifications for the next return; `since` when their absence began earlier. */
+export type Hold = (items: Held[], since?: number) => void;
+
 /**
- * Watches for the user leaving and returning. Returns `hold`, for a
- * notification that arrives while `isLeft()`; `onBack` gets those on return,
- * and when the absence began. Mounted once.
+ * Watches for the user leaving and returning. Returns `hold`, for what arrives
+ * while `isLeft()`; `onBack` gets that on return, with when the absence began.
+ * Mounted once.
  */
-export function useAwayHold(onBack: (held: Held[], awaySince: number) => void): (item: Held) => void {
+export function useAwayHold(onBack: (held: Held[], awaySince: number, hold: Hold) => void): Hold {
   const awaySince = useRef<number | null>(null);
   const held = useRef<Held[]>([]);
   const back = useRef(onBack);
   useEffect(() => { back.current = onBack; }, [onBack]);
+  const hold = useCallback<Hold>((items, since) => {
+    held.current.push(...items);
+    if (since != null && awaySince.current != null) awaySince.current = Math.min(awaySince.current, since);
+  }, []);
 
   useEffect(() => {
     if (!isDesktop()) return;
@@ -80,7 +87,7 @@ export function useAwayHold(onBack: (held: Held[], awaySince: number) => void): 
       const items = held.current;
       held.current = [];
       setDeviceAway(false);
-      if (since != null) back.current(items, since);
+      if (since != null) back.current(items, since, hold);
     };
     // Listen first, then ask: a change between the two is not lost, and the
     // older answer does not undo it.
@@ -98,7 +105,7 @@ export function useAwayHold(onBack: (held: Held[], awaySince: number) => void): 
       awaySince.current = null;
       setDeviceAway(false);
     };
-  }, []);
+  }, [hold]);
 
-  return useCallback((item: Held) => { held.current.push(item); }, []);
+  return hold;
 }

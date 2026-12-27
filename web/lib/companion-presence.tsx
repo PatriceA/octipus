@@ -10,7 +10,7 @@ import {
   presenceLabel, presenceState, reducePresence,
 } from '../../src/shared/companion-presence';
 import { api } from './api';
-import { type Held, isLeft, summary, useAwayHold } from './away';
+import { type Held, type Hold, isLeft, summary, useAwayHold } from './away';
 import { useAuth } from './auth-context';
 import { openBrief, useBriefClock } from './daily-brief';
 import { getCompanionPrefs, useCompanionPrefs } from './companion-prefs';
@@ -52,7 +52,12 @@ export function useCompanionPresence(): CompanionPresenceValue | null {
   return useContext(CompanionPresenceContext);
 }
 
-/** How long to wait, on return, for the server's list of what is still asked. */
+/**
+ * On return, how long to wait for the server's list of what is still asked: a
+ * connection that says nothing for this long is opened afresh, and after the
+ * second wait the list is given up on.
+ */
+const SNAPSHOT_RECONNECT_MS = 5_000;
 const SNAPSHOT_WAIT_MS = 15_000;
 
 /** The chat page's own key for the conversation it has open (`app/chat/page.tsx`). */
@@ -154,10 +159,12 @@ export function CompanionPresenceProvider({ children }: { children: ReactNode })
   const queries = useQueryClient();
   /** What waits for the next list of open requests. */
   const onSnapshot = useRef(new Set<() => void>());
-  const hold = useAwayHold(useCallback((held: Held[], awaySince: number) => {
+  const hold = useAwayHold(useCallback((held: Held[], awaySince: number, keep: Hold) => {
     // An open brief or digest was read before the absence.
     void queries.invalidateQueries({ queryKey: ['digest'] });
     const report = () => {
+      // Left again before the server answered: it waits for the next return.
+      if (isLeft()) return keep(held, awaySince);
       // A question answered meanwhile (from the phone, say) is not asked again.
       const moments = held
         .filter(item => !item.requestId || item.requestId in presenceRef.current.pending)
@@ -171,15 +178,18 @@ export function CompanionPresenceProvider({ children }: { children: ReactNode })
     };
     if (!held.some(item => item.requestId)) return report();
     // The connection may have missed the answer (the computer slept): ask the
-    // server for its list first, and go by what is known if none comes.
+    // server for its list first, and go by what is known if none comes. A
+    // fresh connection is sent the list on its own.
     const once = () => {
       if (!onSnapshot.current.delete(once)) return;
-      clearTimeout(timer);
+      clearTimeout(reconnect);
+      clearTimeout(giveUp);
       report();
     };
-    const timer = setTimeout(once, SNAPSHOT_WAIT_MS);
+    const reconnect = setTimeout(() => gateway.retry(), SNAPSHOT_RECONNECT_MS);
+    const giveUp = setTimeout(once, SNAPSHOT_WAIT_MS);
     onSnapshot.current.add(once);
-    gateway.send({ type: 'subscribe', patterns: ['*'] });
+    if (!gateway.send({ type: 'subscribe', patterns: ['*'] })) gateway.retry();
   }, [gateway, name, notify, queries, show]));
 
   const onMoment = useCallback((moment: PresenceMoment, requestId?: string) => {
@@ -192,7 +202,7 @@ export function CompanionPresenceProvider({ children }: { children: ReactNode })
     // Nobody sees a screen they have left.
     const left = isLeft();
     if (!wanted || (current.onlyWhenAway && !offScreen && !left) || !claim(moment.turnId ?? moment.eventId)) return;
-    if (left) hold({ moment, requestId });
+    if (left) hold([{ moment, requestId }]);
     else notify(moment);
   }, [hold, notify]);
 

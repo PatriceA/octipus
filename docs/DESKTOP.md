@@ -186,9 +186,10 @@ what your computer can tell. Held notifications are lost if the app quits.
 | Linux, other Wayland (KDE, Sway, Hyprland) | the `ext-idle-notify` protocol | logind and the screen saver |
 | Linux, X11 | the X screen saver extension | logind and the screen saver |
 
-Only input counts: watching a video without touching anything is away. The
-exception is a Wayland compositor with only the first version of the protocol
-(Sway 1.9, say), where a video that keeps the screen awake counts as present.
+Only input counts: watching a video without touching anything is away. There are
+two exceptions, both counting as present: a Wayland compositor with only the
+first version of the protocol (Sway 1.9, say) while a video keeps the screen
+awake, and an X11 desktop where a player resets the screen saver to do the same.
 The screen savers asked are those of GNOME, KDE (the freedesktop one),
 Cinnamon, MATE and Xfce. What a system cannot say counts as present, so nothing
 is held on a guess. A screen locker that reports to neither logind nor a screen

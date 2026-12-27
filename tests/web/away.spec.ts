@@ -95,6 +95,20 @@ test('notifications wait while the computer is left, and are summed up on return
   await expect.poll(async () => (await notified(page)).at(-1)).toEqual({ title: 'Sparkle finished', body: 'Also done.' });
 });
 
+test('a question answered while the connection was gone is not reported', async ({ authenticatedPage: page }) => {
+  const gateway = await open(page);
+  await device(page, gone);
+  gateway.event('agent.approval_required', { requestId: 'q1', kind: 'question', summary: 'Which branch?', question: 'Which branch?' }, 's4');
+  gateway.event('chat.response', { response: { response: 'Done.' } }, 's1');
+  await expect(page).toHaveTitle(/^\(2\) /);
+
+  // The computer slept: the socket is gone, and the question was answered
+  // meanwhile. The new connection's list says so.
+  await gateway.sockets[0].close();
+  await device(page, present);
+  await expect.poll(() => notified(page)).toEqual([{ title: 'Sparkle finished', body: 'Done.' }]);
+});
+
 test('the conversation left open on screen is held too', async ({ authenticatedPage: page }) => {
   const gateway = await open(page, present, { focused: true, path: '/chat' });
   await selectChatSession(page, 'sess-1');
