@@ -6,6 +6,8 @@
 mod browser;
 mod chat;
 mod files;
+mod nightly_long_chat;
+mod nightly_schedule;
 mod notes;
 mod pipelines;
 mod plugins;

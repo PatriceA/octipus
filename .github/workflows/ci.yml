@@ -90,25 +90,17 @@ jobs:
           tool: cargo-nextest
 
       # ffmpeg: local transcription. poppler-utils: text of PDFs.
-      # Chromium: browser tool tests. Ubuntu 24 blocks unprivileged
+      # Chromium (next step): browser tool tests. Ubuntu 24 blocks unprivileged
       # user namespaces, which the offline embedded test and the sandbox tests
       # create.
       - name: Test prerequisites
-        env:
-          # The build Playwright 1.66.1 uses. Its sha256 goes with the version.
-          CHROMIUM: 161.0.8219.4
-          CHROMIUM_SHA256: bab3d35844e4db61a3393fef2347fb6c8f41d2e8a5eaafb2aa87e4696684d859
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends ffmpeg poppler-utils
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          # The runner already has the libraries Chromium needs.
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/chromium.zip" \
-            "https://storage.googleapis.com/chrome-for-testing-public/$CHROMIUM/linux64/chrome-linux64.zip"
-          echo "$CHROMIUM_SHA256  $RUNNER_TEMP/chromium.zip" | sha256sum --check
-          unzip -q "$RUNNER_TEMP/chromium.zip" -d "$RUNNER_TEMP"
-          rm "$RUNNER_TEMP/chromium.zip"
-          echo "OCTIPUS_TEST_CHROMIUM=$RUNNER_TEMP/chrome-linux64/chrome" >> "$GITHUB_ENV"
+
+      - name: Chromium
+        uses: ./.github/actions/test-chromium
 
       # No debug info: two compiles of octipus-api run side by side and one
       # 16 GB machine ran out of memory with it. Also a third less to write.

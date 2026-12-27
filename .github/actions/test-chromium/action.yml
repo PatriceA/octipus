@@ -1,0 +1,20 @@
+name: Test Chromium
+description: Install the pinned Chromium for the Rust tests and name it in OCTIPUS_TEST_CHROMIUM.
+
+runs:
+  using: composite
+  steps:
+    - name: Install Chromium
+      shell: bash
+      env:
+        # The build Playwright 1.66.1 uses. Its sha256 goes with the version.
+        CHROMIUM: 161.0.8219.4
+        CHROMIUM_SHA256: bab3d35844e4db61a3393fef2347fb6c8f41d2e8a5eaafb2aa87e4696684d859
+      # The runner already has the libraries Chromium needs.
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/chromium.zip" \
+          "https://storage.googleapis.com/chrome-for-testing-public/$CHROMIUM/linux64/chrome-linux64.zip"
+        echo "$CHROMIUM_SHA256  $RUNNER_TEMP/chromium.zip" | sha256sum --check
+        unzip -q "$RUNNER_TEMP/chromium.zip" -d "$RUNNER_TEMP"
+        rm "$RUNNER_TEMP/chromium.zip"
+        echo "OCTIPUS_TEST_CHROMIUM=$RUNNER_TEMP/chrome-linux64/chrome" >> "$GITHUB_ENV"
