@@ -465,13 +465,26 @@ async fn sync_wikilinks(
     Ok((add.len(), remove.len()))
 }
 
-/// `resolveTo` (exact): bind the scope's ghost edges to `ref` (and take back
+/// `resolveTo` (exact): bind the space's ghost edges to `ref` (and take back
 /// a guessed binding of a `wikilink` edge) to the note `to`.
-/// `scope`: the link scope's predicate over `$1`, and `$1` (the user for
-/// [`K_PERSONAL`], the space for [`K_SPACE`]).
-async fn resolve_to(
+async fn resolve_to(db: &PgPool, space: &str, r#ref: &str, to: &str) -> Result<(), Failure> {
+    resolve_edges(db, (K_SPACE, space), None, r#ref, to).await
+}
+
+/// [`resolve_to`] of a personal note `to`: a note of a workspace takes only
+/// that workspace's edges, one that applies to everything takes any.
+async fn resolve_personal(db: &PgPool, user: &str, r#ref: &str, to: &Value) -> Result<(), Failure> {
+    let ws = to.get("workspaceId").and_then(Value::as_str);
+    resolve_edges(db, (K_PERSONAL, user), ws, r#ref, text(to, "id")).await
+}
+
+/// `pred`: the link scope's predicate over `$1`, and `$1` (the user for
+/// [`K_PERSONAL`], the space for [`K_SPACE`]). `ws`: only this workspace's
+/// edges.
+async fn resolve_edges(
     db: &PgPool,
     (pred, key): (&str, &str),
+    ws: Option<&str>,
     r#ref: &str,
     to: &str,
 ) -> Result<(), Failure> {
@@ -479,13 +492,14 @@ async fn resolve_to(
         "UPDATE knowledge_links k SET to_type = 'note', to_id = $3::uuid,
            confidence = CASE WHEN k.origin = 'wikilink' THEN NULL ELSE k.confidence END,
            updated_at = date_trunc('milliseconds', clock_timestamp())
-         WHERE {pred} AND k.to_ref = $2
+         WHERE {pred} AND ($4::uuid IS NULL OR k.workspace_id = $4::uuid) AND k.to_ref = $2
            AND (k.to_id IS NULL OR (k.confidence IS NOT NULL AND k.origin = 'wikilink'))
            AND k.link_type <> 'tagged'"
     )))
     .bind(key)
     .bind(r#ref)
     .bind(to)
+    .bind(ws)
     .execute(db)
     .await?;
     Ok(())
@@ -493,10 +507,12 @@ async fn resolve_to(
 
 /// `relink` (step 2 of `save`): the note's edges, the ghosts waiting for its
 /// slug, and its outgoing links to notes that exist. The similarity guess
-/// for the rest (`resolveGhostRefs`) is not made here.
+/// for the rest (`resolveGhostRefs`) is not made here. A link resolves in the
+/// note's own workspace, then among the notes that apply to everything,
+/// whatever workspace the save was made from.
 async fn relink(
     db: &PgPool,
-    s: Scope<'_>,
+    user: &str,
     note: &Value,
     links: &[WikiLink],
     tags: &[String],
@@ -504,7 +520,11 @@ async fn relink(
 ) -> Result<(usize, usize), Failure> {
     let counts = sync_wikilinks(db, note, links, tags, agent).await?;
     let (id, slug) = (text(note, "id"), text(note, "slug"));
-    resolve_to(db, (K_PERSONAL, s.user), slug, id).await?;
+    let s = Scope {
+        user,
+        ws: note.get("workspaceId").and_then(Value::as_str),
+    };
+    resolve_personal(db, user, slug, note).await?;
     let mut refs: Vec<&str> = vec![];
     for link in links {
         if !refs.contains(&link.r#ref.as_str()) {
@@ -513,7 +533,7 @@ async fn relink(
     }
     for r in refs.into_iter().filter(|r| *r != slug) {
         if let Some(target) = resolve_slug(db, s, r).await? {
-            resolve_to(db, (K_PERSONAL, s.user), r, text(&target, "id")).await?;
+            resolve_personal(db, user, r, &target).await?;
         }
     }
     // A guess that fails is never a failed save (Node logs and goes on).
@@ -692,12 +712,13 @@ async fn guess_one(
         "UPDATE knowledge_links k SET to_type = 'note', to_id = $3::uuid, confidence = $4,
            updated_at = date_trunc('milliseconds', clock_timestamp())
          WHERE {K_PERSONAL} AND k.to_ref = $2 AND k.to_id IS NULL AND k.origin = 'wikilink'
-           AND k.link_type <> 'tagged'"
+           AND k.link_type <> 'tagged' AND ($5::uuid IS NULL OR k.workspace_id = $5::uuid)"
     )))
     .bind(s.user)
     .bind(r)
     .bind(to)
     .bind(similarity)
+    .bind(s.ws)
     .execute(db)
     .await
     .map_err(|e| e.to_string())?
@@ -960,7 +981,7 @@ pub(crate) async fn refresh_space_note(
     }
     sync_wikilinks(db, &current, &links, &tags, None).await?;
     let slug = text(&current, "slug").to_owned();
-    resolve_to(db, (K_SPACE, &ws), &slug, id).await?;
+    resolve_to(db, &ws, &slug, id).await?;
     let mut refs: Vec<&str> = vec![];
     for link in &links {
         if !refs.contains(&link.r#ref.as_str()) && link.r#ref != slug {
@@ -969,7 +990,7 @@ pub(crate) async fn refresh_space_note(
     }
     for r in refs {
         if let Some(target) = space_slug_target(db, &ws, r).await? {
-            resolve_to(db, (K_SPACE, &ws), r, &target).await?;
+            resolve_to(db, &ws, r, &target).await?;
         }
     }
     reindex(db, &current).await;
@@ -1408,7 +1429,7 @@ pub(crate) async fn save_with(
             note = now;
         }
     }
-    let counts = relink(db, s, &note, &links, &tags, input.created_by_agent_id).await?;
+    let counts = relink(db, s.user, &note, &links, &tags, input.created_by_agent_id).await?;
     if input.defer_index {
         schedule_reindex(db, &note);
         return Ok(Ok(Saved {
@@ -1513,7 +1534,7 @@ pub(crate) async fn create_in_space(
     .await?;
     // `relink` in the space's link scope.
     sync_wikilinks(db, &note, &links, &tags, None).await?;
-    resolve_to(db, (K_SPACE, ws), &slug, &id).await?;
+    resolve_to(db, ws, &slug, &id).await?;
     let mut refs: Vec<&str> = vec![];
     for link in &links {
         if !refs.contains(&link.r#ref.as_str()) && link.r#ref != slug {
@@ -1533,7 +1554,7 @@ pub(crate) async fn create_in_space(
         .fetch_optional(db)
         .await?;
         if let Some(target) = target {
-            resolve_to(db, (K_SPACE, ws), r, &target).await?;
+            resolve_to(db, ws, r, &target).await?;
         }
     }
     schedule_reindex(db, &note);
@@ -2099,8 +2120,8 @@ pub(crate) async fn move_note(
     // One note holds a moved slug: the one it left, and the one it took.
     release_moved_from(db, s, old, &id).await?;
     release_moved_from(db, s, &slug, &id).await?;
-    resolve_to(db, (K_PERSONAL, s.user), &slug, &id).await?;
     let note = rows(&[updated])?.pop().unwrap_or(Value::Null);
+    resolve_personal(db, s.user, &slug, &note).await?;
     Ok(Reply::ok(json!({ "note": note })))
 }
 
@@ -2617,7 +2638,7 @@ pub(crate) async fn save_space(
     // `relink` in the space's link scope.
     let counts = sync_wikilinks(db, &note, &links, &tags, input.created_by_agent_id).await?;
     let (id, slug) = (text(&note, "id").to_owned(), text(&note, "slug").to_owned());
-    resolve_to(db, (K_SPACE, &s.ws), &slug, &id).await?;
+    resolve_to(db, &s.ws, &slug, &id).await?;
     let mut refs: Vec<&str> = vec![];
     for link in &links {
         if !refs.contains(&link.r#ref.as_str()) && link.r#ref != slug {
@@ -2626,7 +2647,7 @@ pub(crate) async fn save_space(
     }
     for r in refs {
         if let Some(target) = resolve_slug_in(db, &rule, at(s), r).await? {
-            resolve_to(db, (K_SPACE, &s.ws), r, text(&target, "id")).await?;
+            resolve_to(db, &s.ws, r, text(&target, "id")).await?;
         }
     }
     schedule_reindex(db, &note);
@@ -2932,7 +2953,7 @@ async fn move_space(state: &AppState, s: &Space, id: &str, input: &str) -> Resul
     };
     release_moved_from_in(db, &rule, at(s), &old, id).await?;
     release_moved_from_in(db, &rule, at(s), &slug, id).await?;
-    resolve_to(db, (K_SPACE, &s.ws), &slug, id).await?;
+    resolve_to(db, &s.ws, &slug, id).await?;
     let mut note = rows(&[updated])?.pop().unwrap_or(Value::Null);
     notes_space::with_live(state, &mut note).await;
     Ok(Reply::ok(json!({ "note": note })))
