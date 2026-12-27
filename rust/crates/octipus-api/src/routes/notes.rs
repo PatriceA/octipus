@@ -30,7 +30,7 @@ use sqlx::{AssertSqlSafe, PgPool};
 use super::notifications::{js_parse_int, query_map};
 use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
-use crate::pipeline::{Failure, Principal, Reply, Workspace, js_trim};
+use crate::pipeline::{Failure, Principal, Reply, js_trim};
 
 /// One `notes` row as Drizzle returns it, `JSON.stringify`-ready (schema
 /// field order, `date` as text, timestamps as `Date.toISOString`).
@@ -68,6 +68,13 @@ pub(crate) const PERSONAL: &str = concat!(
 pub(crate) const PERSONAL_SLUG: &str = concat!(
     owner_sql!(),
     "\n    AND (n.workspace_id = $2::uuid OR n.workspace_id IS NULL)"
+);
+
+/// [`PERSONAL_SLUG`] for a day's note: each workspace has its own, and
+/// without one the user-level note of the day. Neither stands in for the other.
+pub(crate) const PERSONAL_DAY: &str = concat!(
+    owner_sql!(),
+    "\n    AND n.workspace_id IS NOT DISTINCT FROM $2::uuid"
 );
 
 const SEARCH_MAX_WORDS: usize = 8;
@@ -125,11 +132,11 @@ impl Area {
             .map_or_else(|| PERSONAL.to_owned(), super::notes_space::Space::rule)
     }
 
-    /// [`Self::rule`] for a slug lookup (`getBySlug`).
-    pub(crate) fn slug_rule(&self) -> String {
+    /// [`Self::rule`] for the note of a day.
+    pub(crate) fn day_rule(&self) -> String {
         self.space
             .as_ref()
-            .map_or_else(|| PERSONAL_SLUG.to_owned(), super::notes_space::Space::rule)
+            .map_or_else(|| PERSONAL_DAY.to_owned(), super::notes_space::Space::rule)
     }
 
     /// `assertNoteAccess(scope, action)`: the `SpaceError` reply of a space
@@ -159,11 +166,7 @@ pub(crate) fn personal(p: &Principal) -> Result<(&str, Option<&str>), Reply> {
             json!({ "error": "Not authenticated" }),
         ));
     };
-    let ws = match &p.workspace {
-        Some(Workspace::Personal { id } | Workspace::Shared { id, .. }) => Some(id.as_str()),
-        None => None,
-    };
-    Ok((&user.id, ws))
+    Ok((&user.id, p.workspace_id()))
 }
 
 pub(crate) fn rows(texts: &[String]) -> Result<Vec<Value>, Failure> {
@@ -377,7 +380,9 @@ pub(crate) async fn query(
 
 // ── GET /api/notes/index, /tags ──────────────────────────────────────────
 
-/// `GET /api/notes/index`: `{id,title,slug,noteKind,movedFrom?}` of active notes.
+/// `GET /api/notes/index`: `{id,title,slug,noteKind,workspaceId,movedFrom?}` of
+/// active notes, by title; the workspace's own before one that applies to
+/// everything.
 pub(crate) async fn index(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
@@ -385,10 +390,10 @@ pub(crate) async fn index(
     let area = area_or_reply!(state, principal);
     let rule = area.rule();
     let found: Vec<(String, Option<String>)> = sqlx::query_as(AssertSqlSafe(format!(
-        "SELECT json_build_object('id', n.id, 'title', n.title, 'slug', n.slug, 'noteKind', n.note_kind)::text,
+        "SELECT json_build_object('id', n.id, 'title', n.title, 'slug', n.slug, 'noteKind', n.note_kind, 'workspaceId', n.workspace_id)::text,
                 (n.frontmatter -> 'movedFrom')::text
          FROM notes n WHERE {rule} AND n.archived_at IS NULL
-         ORDER BY n.title LIMIT 2000"
+         ORDER BY n.title, n.workspace_id IS NULL, n.slug LIMIT 2000"
     )))
     .bind(&area.user)
     .bind(&area.ws)
@@ -484,7 +489,7 @@ pub(crate) async fn by_slug(
     by_slug_in(db, PERSONAL_SLUG, (user, ws), slug).await
 }
 
-/// [`by_slug`] under `rule` ([`Area::slug_rule`]).
+/// [`by_slug`] under `rule`.
 pub(crate) async fn by_slug_in(
     db: &PgPool,
     rule: &str,
@@ -523,7 +528,7 @@ pub(crate) async fn daily(
     }
     let db = state.db()?;
     let at = (area.user.as_str(), area.ws.as_deref());
-    let mut note = by_slug_in(db, &area.slug_rule(), at, &format!("daily/{day}")).await?;
+    let mut note = by_slug_in(db, &area.day_rule(), at, &format!("daily/{day}")).await?;
     // A space note open in an editor reads as its live text.
     if let (Some(n), true) = (note.as_mut(), area.space.is_some()) {
         super::notes_space::with_live(&state, n).await;

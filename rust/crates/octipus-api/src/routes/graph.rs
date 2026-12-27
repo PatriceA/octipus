@@ -1,5 +1,5 @@
 //! `GET /api/graph` and `GET /api/graph/canvas` (src/api/routes/graph.ts):
-//! the caller's personal note graph, globally or as the neighbourhood of one
+//! the caller's personal note graph of the request's workspace, whole or as the neighbourhood of one
 //! entity (`KnowledgeGraph.traverse`, src/core/knowledge/graph.ts), and the
 //! JSON Canvas projection of a neighbourhood (`CanvasBuilder`,
 //! src/core/knowledge/canvas.ts).
@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use axum::Extension;
 use axum::extract::{RawQuery, State};
+use octipus_rag::{link_rule, workspace_rule};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
@@ -22,8 +23,20 @@ use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply};
 
-/// `notInSharedWorkspace(column)`.
-const PERSONAL: &str = "(workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspaces pw WHERE pw.id = workspace_id AND pw.kind = 'personal'))";
+/// Whose graph is read: the user and the request's workspace. Notes and edges
+/// follow [`workspace_rule`] and [`link_rule`], as `$1` and `$2`.
+#[derive(Clone, Copy)]
+struct Reader<'a> {
+    user: &'a str,
+    ws: Option<&'a str>,
+}
+
+fn notes_rule() -> String {
+    format!(
+        "n.user_id = $1::uuid AND {}",
+        workspace_rule("n.workspace_id", "$2")
+    )
+}
 
 /// The traversal's node cap (`maxNodes`, default 200).
 const MAX_NODES: usize = 200;
@@ -99,7 +112,7 @@ const EDGE_COLS: &str =
 /// `outgoingForIds` / `backlinksForIds` for one entity type.
 async fn edges_for(
     db: &PgPool,
-    user_id: &str,
+    who: Reader<'_>,
     side: &str,
     entity_type: &str,
     ids: &[String],
@@ -110,10 +123,12 @@ async fn edges_for(
         ("to_type", "to_id")
     };
     let sql = format!(
-        "SELECT {EDGE_COLS} FROM knowledge_links WHERE user_id = $1::uuid AND {PERSONAL} AND {type_col} = $2 AND {id_col} = ANY($3::uuid[])"
+        "SELECT {EDGE_COLS} FROM knowledge_links k WHERE {} AND {type_col} = $3 AND {id_col} = ANY($4::uuid[])",
+        link_rule("k", "$1", "$2")
     );
     let rows: Vec<EdgeRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
-        .bind(user_id)
+        .bind(who.user)
+        .bind(who.ws)
         .bind(entity_type)
         .bind(ids)
         .fetch_all(db)
@@ -125,7 +140,7 @@ async fn edges_for(
 /// the reached `(type, id)` refs in order and the edges that reached them.
 async fn traverse(
     db: &PgPool,
-    user_id: &str,
+    who: Reader<'_>,
     entry: (&str, &str),
     hops: usize,
 ) -> Result<(Vec<(String, String)>, Vec<Edge>), Failure> {
@@ -150,13 +165,13 @@ async fn traverse(
         let mut level = Vec::new();
         for (t, ids) in &by_type {
             level.extend(
-                edges_for(db, user_id, "out", t, ids)
+                edges_for(db, who, "out", t, ids)
                     .await?
                     .into_iter()
                     .map(|e| (e, true)),
             );
             level.extend(
-                edges_for(db, user_id, "in", t, ids)
+                edges_for(db, who, "in", t, ids)
                     .await?
                     .into_iter()
                     .map(|e| (e, false)),
@@ -207,18 +222,17 @@ pub(crate) async fn graph(
     let Some(user) = principal.user.as_ref() else {
         return Ok(super::runs::unauthenticated());
     };
+    let who = Reader {
+        user: &user.id,
+        ws: principal.workspace_id(),
+    };
     let db = state.db()?;
     let q = query_map(raw.as_deref());
     let entry_type = q.get("entryType").filter(|s| !s.is_empty());
     let entry_id = q.get("entryId").filter(|s| !s.is_empty());
     if let (Some(entry_type), Some(entry_id)) = (entry_type, entry_id) {
-        let (reached, edges) = traverse(
-            db,
-            &user.id,
-            (entry_type, entry_id),
-            hops(q.get("hops"), 2.0),
-        )
-        .await?;
+        let (reached, edges) =
+            traverse(db, who, (entry_type, entry_id), hops(q.get("hops"), 2.0)).await?;
         let mut ids = vec![entry_id.clone()];
         for (_, id) in reached {
             if !ids.contains(&id) {
@@ -226,10 +240,12 @@ pub(crate) async fn graph(
             }
         }
         let sql = format!(
-            "SELECT id::text, slug, title, note_kind FROM notes WHERE user_id = $1::uuid AND {PERSONAL} AND id = ANY($2::uuid[]) AND archived_at IS NULL"
+            "SELECT id::text, slug, title, note_kind FROM notes n WHERE {} AND id = ANY($3::uuid[]) AND archived_at IS NULL",
+            notes_rule()
         );
         let notes: Vec<NoteRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
-            .bind(&user.id)
+            .bind(who.user)
+            .bind(who.ws)
             .bind(&ids)
             .fetch_all(db)
             .await?;
@@ -240,17 +256,21 @@ pub(crate) async fn graph(
         })));
     }
     let sql = format!(
-        "SELECT id::text, slug, title, note_kind FROM notes WHERE user_id = $1::uuid AND {PERSONAL} AND archived_at IS NULL LIMIT 2000"
+        "SELECT id::text, slug, title, note_kind FROM notes n WHERE {} AND archived_at IS NULL LIMIT 2000",
+        notes_rule()
     );
     let notes: Vec<NoteRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
-        .bind(&user.id)
+        .bind(who.user)
+        .bind(who.ws)
         .fetch_all(db)
         .await?;
     let sql = format!(
-        "SELECT {EDGE_COLS} FROM knowledge_links WHERE user_id = $1::uuid AND {PERSONAL} AND to_id IS NOT NULL LIMIT 5000"
+        "SELECT {EDGE_COLS} FROM knowledge_links k WHERE {} AND to_id IS NOT NULL LIMIT 5000",
+        link_rule("k", "$1", "$2")
     );
     let edges: Vec<EdgeRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
-        .bind(&user.id)
+        .bind(who.user)
+        .bind(who.ws)
         .fetch_all(db)
         .await?;
     Ok(Reply::ok(json!({
@@ -272,6 +292,10 @@ pub(crate) async fn canvas(
     let Some(user) = principal.user.as_ref() else {
         return Ok(super::runs::unauthenticated());
     };
+    let who = Reader {
+        user: &user.id,
+        ws: principal.workspace_id(),
+    };
     let q = query_map(raw.as_deref());
     let (Some(entry_type), Some(entry_id)) = (q.get("entryType"), q.get("entryId")) else {
         return Err(Failure::Validation(
@@ -279,13 +303,8 @@ pub(crate) async fn canvas(
         ));
     };
     let db = state.db()?;
-    let (reached, edges) = traverse(
-        db,
-        &user.id,
-        (entry_type, entry_id),
-        hops(q.get("hops"), 1.0),
-    )
-    .await?;
+    let (reached, edges) =
+        traverse(db, who, (entry_type, entry_id), hops(q.get("hops"), 1.0)).await?;
     let refs: Vec<(String, String)> = std::iter::once((entry_type.clone(), entry_id.clone()))
         .chain(reached)
         .collect();
@@ -296,11 +315,13 @@ pub(crate) async fn canvas(
         .map(|(_, id)| id.clone())
         .collect();
     let sql = format!(
-        "SELECT id::text, slug, title FROM notes WHERE user_id = $1::uuid AND {PERSONAL} AND id = ANY($2::uuid[])"
+        "SELECT id::text, slug, title FROM notes n WHERE {} AND id = ANY($3::uuid[])",
+        notes_rule()
     );
     let labels: HashMap<String, (String, String)> =
         sqlx::query_as::<_, (String, String, String)>(sqlx::AssertSqlSafe(sql))
-            .bind(&user.id)
+            .bind(who.user)
+            .bind(who.ws)
             .bind(&note_ids)
             .fetch_all(db)
             .await?

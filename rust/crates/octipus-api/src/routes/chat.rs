@@ -334,6 +334,7 @@ async fn chat_turn(
                 attached_files: body.file_refs.clone(),
                 unattended: body.unattended(),
                 turn_id: body.turn_id.clone(),
+                workspace_id: p.workspace_id().map(str::to_owned),
                 model,
                 ..MessageOptions::default()
             },

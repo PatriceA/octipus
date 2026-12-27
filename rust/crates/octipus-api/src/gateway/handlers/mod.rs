@@ -975,6 +975,7 @@ impl MessageHandler for Dispatcher {
                     } else {
                         // `handleChatSteer` is a text-only send with the mode.
                         let mut send = ChatSend::from_frame(&message);
+                        send.workspace_id = workspace;
                         if kind == "chat.steer" {
                             send.turn_id = None;
                             send.has_files = false;

@@ -7,6 +7,7 @@ import { useAuth } from '@/lib/auth-context';
 import { useWorkspace } from '@/lib/workspace-context';
 import { PageHeader } from '@/components/ui/page-header';
 import { ApiTokensTab } from '@/components/settings/api-tokens-tab';
+import { CalendarFeedTab } from '@/components/settings/calendar-feed-tab';
 import { EnvironmentsTab } from '@/components/settings/environments-tab';
 import { CliToolsTab } from '@/components/settings/cli-tools-tab';
 import { ChannelsTab } from '@/components/settings/channels-tab';
@@ -54,7 +55,7 @@ export default function SettingsPage() {
     integrations: <>{emailIndexAvailable && !mailEnabled && <EmailIndexSetting />}<IntegrationsTab /></>,
     folders: <IntegrationsTab foldersOnly />, 'cli-tools': <CliToolsTab />,
     mailboxes: <>{emailIndexAvailable && <EmailIndexSetting />}<MailboxManager /></>,
-    channels: <ChannelsTab />, security: <SecurityTab />, 'api-tokens': <ApiTokensTab />,
+    channels: <ChannelsTab />, 'calendar-feed': <CalendarFeedTab />, security: <SecurityTab />, 'api-tokens': <ApiTokensTab />,
     'my-models': <MyModelsTab />, 'remote-spaces': <RemoteSpacesTab />, voice: <VoiceTab />, notifications: <NotificationsTab />,
     heartbeat: <HeartbeatTab />, mobile: <MobileTab />, 'plugin-usage': <PluginUsageTab />, usage: <div className="space-y-5"><UsageSummary /><BudgetsCard /><UsageChart /></div>,
     health: <div className="space-y-5"><GeneralTab section="health" /><FeatureStatus /></div>,

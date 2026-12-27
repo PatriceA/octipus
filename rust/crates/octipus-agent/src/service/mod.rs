@@ -498,6 +498,9 @@ pub struct MessageOptions {
     pub turn_id: Option<String>,
     /// What becomes of the person's steers the turn does not read (S8).
     pub unread_steers: UnreadSteers,
+    /// The workspace the message was sent from: a command in a chat without
+    /// a workspace works there.
+    pub workspace_id: Option<String>,
 }
 
 /// Runs after the turn's admission and before it starts; an `Err` ends the
@@ -614,6 +617,7 @@ struct SteerFrom<'a> {
     sent_at: Option<chrono::DateTime<chrono::Utc>>,
     spoken: bool,
     output_mode: Option<&'a str>,
+    workspace_id: Option<&'a str>,
 }
 
 /// The connection a chat frame came on (`ConnectionContext`).
@@ -641,6 +645,8 @@ pub struct ChatSend {
     pub file_refs: Vec<Value>,
     /// The user's earlier message this one takes the place of.
     pub replaces: Option<String>,
+    /// The connection's workspace, set by the server: a frame names none.
+    pub workspace_id: Option<String>,
 }
 
 impl ChatSend {
@@ -668,6 +674,7 @@ impl ChatSend {
                 .cloned()
                 .unwrap_or_default(),
             replaces: s("replaces"),
+            workspace_id: None,
         }
     }
 }
@@ -1119,7 +1126,8 @@ impl<F: RootAgentFactory> AgentService<F> {
         {
             return None;
         }
-        let reply = match port.run(session_id, user_id, message).await {
+        let workspace = opts.workspace_id.as_deref();
+        let reply = match port.run(session_id, user_id, workspace, message).await {
             Some(reply) => reply,
             // `/help` and `/cancel` are nobody's: they too answer at once,
             // not after the running turn.
@@ -1993,6 +2001,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 sent_at,
                 spoken: from.spoken,
                 output_mode: from.output_mode.map(str::to_owned),
+                workspace_id: from.workspace_id.map(str::to_owned),
             },
         );
         // The turn ended while the row was stored, and never read it: the
@@ -2128,6 +2137,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                         sent_at: None,
                         spoken: send.spoken,
                         output_mode: send.output_mode.as_deref(),
+                        workspace_id: send.workspace_id.as_deref(),
                     },
                 )
                 .await
@@ -2201,6 +2211,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                     spoken: send.spoken,
                     output_mode: send.output_mode.clone(),
                     source: conn.client_type.clone(),
+                    workspace_id: send.workspace_id.clone(),
                 };
                 match store.add(&new).await {
                     Ok(row) => Some((Arc::clone(store), row)),
@@ -2289,6 +2300,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             replaces: send.replaces.clone(),
             turn_id: send.turn_id.clone(),
             unread_steers: UnreadSteers::Requeued,
+            workspace_id: send.workspace_id.clone(),
             ..MessageOptions::default()
         };
         // Boxed: the turn's future (the whole agent loop) is large.
@@ -2404,6 +2416,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             attached_files: row.file_refs.clone(),
             turn_id: row.turn_id.clone(),
             unread_steers: UnreadSteers::Requeued,
+            workspace_id: row.workspace_id.clone(),
             ..MessageOptions::default()
         };
         let ran = Box::pin(self.handle_message(sid, owner, &row.content, opts)).await;
@@ -2478,6 +2491,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 turn_id: label.turn_id.clone(),
                 spoken: label.spoken,
                 output_mode: label.output_mode.clone(),
+                workspace_id: label.workspace_id.clone(),
                 source: if label.source.is_empty() {
                     "api".to_owned()
                 } else {
@@ -2685,6 +2699,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                         sent_at: Some(row.created_at),
                         spoken: row.spoken,
                         output_mode: row.output_mode.as_deref(),
+                        workspace_id: row.workspace_id.as_deref(),
                     },
                 )
                 .await;

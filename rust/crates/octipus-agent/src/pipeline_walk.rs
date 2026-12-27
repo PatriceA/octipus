@@ -37,7 +37,7 @@ use tracing::Instrument as _;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 use tokio_util::sync::CancellationToken;
 
 use crate::companion_stage::{self, StageReservation};
@@ -922,6 +922,24 @@ struct PipelineUpdate<'a> {
     completed: bool,
 }
 
+/// Run a transaction to its end in a task of its own. The walker runs its
+/// lanes in one task: while it handles one, the others stand still, and one
+/// that stood still in a transaction would keep its rows locked while the
+/// walker waits for them, for good. A cancelled walker does not leave a
+/// transaction open this way either.
+pub(crate) async fn undisturbed<T: Send + 'static>(
+    transaction: impl Future<Output = T> + Send + 'static,
+) -> T {
+    match tokio::spawn(transaction).await {
+        Ok(done) => done,
+        Err(e) => match e.try_into_panic() {
+            Ok(panic) => std::panic::resume_unwind(panic),
+            // The runtime is shutting down, and this task with it.
+            Err(_) => std::future::pending().await,
+        },
+    }
+}
+
 /// Like Node's repository, every update mirrors the plan into the session's
 /// work plan in the same transaction (`syncWorkPlan`).
 async fn update_pipeline(db: &PgPool, id: &str, u: PipelineUpdate<'_>) -> Result<()> {
@@ -1245,7 +1263,7 @@ async fn update_item(
 
 /// `saveCheckpoint` with the per-pipeline history prune; returns the seq.
 async fn save_checkpoint(
-    db: &PgPool,
+    db: &mut PgConnection,
     pipeline_id: &str,
     node_key: &str,
     state: &Value,
@@ -1257,7 +1275,7 @@ async fn save_checkpoint(
     .bind(pipeline_id)
     .bind(node_key)
     .bind(state.to_string())
-    .fetch_one(db)
+    .fetch_one(&mut *db)
     .await?;
     sqlx::query(
         "DELETE FROM pipeline_checkpoints WHERE pipeline_id = $1::uuid AND seq < (
@@ -1630,6 +1648,8 @@ impl<E: PipelineEffects> PipelineManager<E> {
             },
             i32::from,
         );
+        // All of the run's rows or none: one that fails to start leaves nothing.
+        let mut tx = self.db.begin().await?;
         let id: String = sqlx::query_scalar(
             "INSERT INTO pipelines (root_agent_id, session_id, user_id, workspace_id, title, type,
                  description, status, current_node_key, metadata, max_parallel_items)
@@ -1646,7 +1666,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
         .bind(&graph.entry_key)
         .bind(metadata.to_string())
         .bind(max_parallel)
-        .fetch_one(&self.db)
+        .fetch_one(&mut *tx)
         .await?;
 
         // A `foreach` head carries its first body node's approval and role;
@@ -1694,7 +1714,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             .bind(i32::try_from(n.ordinal).unwrap_or(i32::MAX))
             .bind(&n.parent_key)
             .bind(if is_head { None } else { spec.and_then(|s| s.max_tokens) })
-            .execute(&self.db)
+            .execute(&mut *tx)
             .await?;
         }
         for e in &graph.edges {
@@ -1712,16 +1732,17 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     .map(|m| i32::try_from(m).unwrap_or(i32::MAX)),
             )
             .bind(i32::try_from(e.ordinal).unwrap_or(i32::MAX))
-            .execute(&self.db)
+            .execute(&mut *tx)
             .await?;
         }
         save_checkpoint(
-            &self.db,
+            &mut tx,
             &id,
             &graph.entry_key,
             &WalkState::fresh(&graph.entry_key).to_json(),
         )
         .await?;
+        tx.commit().await?;
         self.effects.pipeline_event(
             &cfg.user_id,
             &cfg.session_id,
@@ -2456,7 +2477,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     continue;
                 }
             }
-            save_checkpoint(db, id, &cur, &s.to_json()).await?;
+            save_checkpoint(&mut *db.acquire().await?, id, &cur, &s.to_json()).await?;
 
             let node_name = run.node(&cur).map_or_else(
                 || cur.clone(),
@@ -2770,7 +2791,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
                             checkpoint.steps = s.steps;
                             checkpoint.traversals.clone_from(&s.traversals);
                             checkpoint.pipeline_sources.clone_from(&s.pipeline_sources);
-                            save_checkpoint(db, id, &saved_cursor, &checkpoint.to_json()).await?;
+                            save_checkpoint(
+                                &mut *db.acquire().await?,
+                                id,
+                                &saved_cursor,
+                                &checkpoint.to_json(),
+                            )
+                            .await?;
                             update_pipeline(
                                 db,
                                 id,
@@ -2972,7 +2999,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         }),
                         ..WalkState::default()
                     };
-                    save_checkpoint(db, id, &last.node_key, &at_end.to_json()).await?;
+                    save_checkpoint(
+                        &mut *db.acquire().await?,
+                        id,
+                        &last.node_key,
+                        &at_end.to_json(),
+                    )
+                    .await?;
                     let attempt = uuid::Uuid::new_v4().to_string();
                     return Ok(
                         match Box::pin(self.pause_for(
@@ -4581,8 +4614,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
             )));
         }
         // #91: the stage finished without asking its question again.
-        control::drop_open_decisions(db, &run.id, |d| {
-            d["nodeKey"] == node.node_key.as_str() && d["blockedItemId"].as_str() == item_id
+        let (key, item) = (node.node_key.clone(), item_id.map(str::to_owned));
+        control::drop_open_decisions(db, &run.id, move |d| {
+            d["nodeKey"] == key.as_str() && d["blockedItemId"].as_str() == item.as_deref()
         })
         .await?;
         Ok(After::Complete)
@@ -7198,6 +7232,11 @@ async fn lane_limit(db: &PgPool, id: &str) -> Result<usize> {
 /// # Errors
 /// The database refuses the read or the one-time copy.
 pub async fn load_item_lanes(db: &PgPool, pipeline_id: &str) -> Result<HashMap<String, LaneSpec>> {
+    let (db, id) = (db.clone(), pipeline_id.to_owned());
+    undisturbed(async move { load_item_lanes_tx(&db, &id).await }).await
+}
+
+async fn load_item_lanes_tx(db: &PgPool, pipeline_id: &str) -> Result<HashMap<String, LaneSpec>> {
     let mut tx = db.begin().await?;
     let legacy = sqlx::query(
         "UPDATE plan_items p SET depends_on = COALESCE(l->'dependsOn', '[]'::jsonb),

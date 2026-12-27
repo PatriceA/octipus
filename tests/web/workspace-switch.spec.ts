@@ -733,3 +733,21 @@ test('the launcher remembers a session under its own workspace', async ({ authen
   await expect.poll(recent).toContain('ws-garden /chat?session=plan');
   expect(await recent()).not.toContain('ws-solar /chat?session=plan');
 });
+
+test('the search shows the entries of the workspace switched to', async ({ authenticatedPage: page }) => {
+  await setup(page);
+  await page.route('**/api/search?*', route => json(route, 200, {
+    results: [{ type: 'session', id: 's', title: `Lantern of ${header(route)}`, subtitle: null, href: '/chat?session=s' }],
+  }));
+  await page.goto('/chat?session=roof');
+  const search = page.getByRole('textbox', { name: 'Search workspace content' });
+  await search.fill('lantern');
+  await expect(page.getByText('Lantern of ws-solar')).toBeVisible();
+  await picker(page).click();
+  await options(page).filter({ hasText: 'Garden' }).click();
+  await expect(picker(page)).toContainText('Garden');
+  await search.fill('lantern');
+  await search.focus();
+  await expect(page.getByText('Lantern of ws-garden')).toBeVisible();
+  await expect(page.getByText('Lantern of ws-solar')).toHaveCount(0);
+});

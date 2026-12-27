@@ -139,8 +139,10 @@ jobs:
 
       # The browser tests against that image, with no answer invented. Node
       # only drives the browser; the image has none.
-      - name: Setup Rust for the scripted model provider
+      - name: Setup Rust for the scripted model provider and the plugin test
         uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          targets: wasm32-wasip2
 
       - name: Setup Node (+ npm cache)
         uses: ./.github/actions/node-setup

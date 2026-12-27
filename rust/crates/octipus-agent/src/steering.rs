@@ -33,6 +33,8 @@ pub struct SteerLabel {
     /// What the send asked for, kept when it is queued again.
     pub spoken: bool,
     pub output_mode: Option<String>,
+    /// The workspace it was sent from: the queued copy keeps it.
+    pub workspace_id: Option<String>,
 }
 
 /// A labelled steer the run did not read.
@@ -243,6 +245,7 @@ mod tests {
             sent_at: Utc::now(),
             spoken: false,
             output_mode: None,
+            workspace_id: None,
         }
     }
 

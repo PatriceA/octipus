@@ -99,10 +99,12 @@ export default function AgentDetailPage() {
     queryKey: ['agent-pipeline', agentId, workspaceId],
     queryFn: async () => {
       try {
-        const pipelines = await api.get<{ pipelines: Array<{ id: string; rootAgentId: string }> }>('/pipelines');
-        const match = pipelines?.pipelines?.find(
-          (p: any) => p.rootAgentId === agentId
+        // Asked for by its agent: the plain list holds only the runs of the
+        // current workspace, and the agent may belong to another one.
+        const { pipelines } = await api.get<{ pipelines: Array<{ id: string }> }>(
+          `/pipelines?rootAgentId=${encodeURIComponent(agentId)}`,
         );
+        const match = pipelines[0];
         if (match) {
           return api.get<PipelineDetail>(`/pipelines/${match.id}`);
         }

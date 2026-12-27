@@ -1699,6 +1699,7 @@ impl octipus_agent::service::commands::CommandPort for Echo {
         &'a self,
         _session_id: &'a str,
         _user_id: &'a str,
+        _workspace: Option<&'a str>,
         input: &'a str,
     ) -> BoxFuture<'a, Option<String>> {
         self.0.lock().unwrap().push(input.to_owned());

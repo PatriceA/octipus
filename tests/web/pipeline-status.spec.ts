@@ -28,7 +28,7 @@ test('running pipeline rings fit inside the scroll viewport', async ({ authentic
   await page.route('**/api/agents/root', route => json(route, 200, { id: 'root', sessionId: 'sess-1', model: 'test', topic: 'build', status: 'running', createdAt: new Date().toISOString() }));
   await page.route('**/api/verification/sess-1', route => json(route, 200, { sessionId: 'sess-1', verified: false, evidence: [] }));
   await page.route('**/api/agents/root/events**', route => json(route, 200, { events: [] }));
-  await page.route('**/api/pipelines', route => json(route, 200, { pipelines: [{ id: 'run', rootAgentId: 'root' }] }));
+  await page.route('**/api/pipelines?*', route => json(route, 200, { pipelines: [{ id: 'run', rootAgentId: 'root' }] }));
   await page.route('**/api/pipelines/run', route => json(route, 200, {
     pipeline: { id: 'run', title: 'Test pipeline', type: 'test', status: 'running', currentNodeKey: 'n0' },
     nodes: [{ id: 'n0', nodeKey: 'n0', name: 'Implementation', role: 'coding', status: 'running', ordinal: 0 }],
@@ -44,11 +44,27 @@ test('running pipeline rings fit inside the scroll viewport', async ({ authentic
   expect(fits).toBe(true);
 });
 
+test('an agent of another workspace shows its pipeline', async ({ authenticatedPage: page }) => {
+  await page.route('**/api/agents/root', route => json(route, 200, { id: 'root', sessionId: 'sess-1', model: 'test', topic: 'build', status: 'completed', createdAt: new Date().toISOString() }));
+  await page.route('**/api/verification/sess-1', route => json(route, 200, { sessionId: 'sess-1', verified: false, evidence: [] }));
+  await page.route('**/api/agents/root/events**', route => json(route, 200, { events: [] }));
+  // The list holds the runs of the current workspace; the agent's own run is found by the agent.
+  await page.route('**/api/pipelines', route => json(route, 200, { pipelines: [] }));
+  await page.route('**/api/pipelines?rootAgentId=root', route => json(route, 200, { pipelines: [{ id: 'run', rootAgentId: 'root' }] }));
+  await page.route('**/api/pipelines/run', route => json(route, 200, {
+    pipeline: { id: 'run', title: 'Elsewhere', type: 'test', status: 'completed', currentNodeKey: null },
+    nodes: [{ id: 'n0', nodeKey: 'n0', name: 'Survey the roof', role: 'coding', status: 'completed', ordinal: 0 }],
+  }));
+  await page.goto('/agents/view?id=root');
+  await expect(page.getByRole('link', { name: 'Pipeline run' })).toHaveAttribute('href', '/pipelines?pipeline=run');
+  await expect(page.getByText('Survey the roof')).toBeVisible();
+});
+
 test('an explicitly stopped pipeline offers resume', async ({ authenticatedPage: page }) => {
   await page.route('**/api/agents/root', route => json(route, 200, { id: 'root', sessionId: 'sess-1', model: 'test', topic: 'build', status: 'stopped', createdAt: new Date().toISOString() }));
   await page.route('**/api/verification/sess-1', route => json(route, 200, { sessionId: 'sess-1', verified: false, evidence: [] }));
   await page.route('**/api/agents/root/events**', route => json(route, 200, { events: [] }));
-  await page.route('**/api/pipelines', route => json(route, 200, { pipelines: [{ id: 'run', rootAgentId: 'root' }] }));
+  await page.route('**/api/pipelines?*', route => json(route, 200, { pipelines: [{ id: 'run', rootAgentId: 'root' }] }));
   await page.route('**/api/pipelines/run', route => json(route, 200, {
     pipeline: { id: 'run', title: 'Stopped pipeline', type: 'test', status: 'stopped', currentNodeKey: 'n0' },
     nodes: [{ id: 'n0', nodeKey: 'n0', name: 'Implementation', role: 'coding', status: 'pending', ordinal: 0 }],

@@ -1076,6 +1076,18 @@ ALTER SEQUENCE public.background_jobs_seq_seq OWNED BY public.background_jobs.se
 
 
 --
+-- Name: calendar_feeds; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.calendar_feeds (
+    user_id uuid NOT NULL,
+    token_hash text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_read_at timestamp with time zone
+);
+
+
+--
 -- Name: capabilities; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -3300,6 +3312,7 @@ CREATE TABLE public.session_followups (
     held_until timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    workspace_id uuid,
     CONSTRAINT session_followups_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'dispatching'::text, 'dispatched'::text, 'cancelled'::text, 'interrupted'::text])))
 );
 
@@ -4198,6 +4211,22 @@ ALTER TABLE ONLY public.audit_log
 
 ALTER TABLE ONLY public.background_jobs
     ADD CONSTRAINT background_jobs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: calendar_feeds calendar_feeds_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.calendar_feeds
+    ADD CONSTRAINT calendar_feeds_pkey PRIMARY KEY (user_id);
+
+
+--
+-- Name: calendar_feeds calendar_feeds_token_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.calendar_feeds
+    ADD CONSTRAINT calendar_feeds_token_hash_key UNIQUE (token_hash);
 
 
 --
@@ -6545,7 +6574,7 @@ CREATE INDEX knowledge_links_to_idx ON public.knowledge_links USING btree (user_
 -- Name: knowledge_links_unique_edge_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX knowledge_links_unique_edge_idx ON public.knowledge_links USING btree (user_id, from_type, from_id, to_ref, link_type);
+CREATE UNIQUE INDEX knowledge_links_unique_edge_idx ON public.knowledge_links USING btree (user_id, workspace_id, from_type, from_id, to_ref, link_type) NULLS NOT DISTINCT;
 
 
 --
@@ -8022,6 +8051,14 @@ ALTER TABLE ONLY public.background_jobs
 
 ALTER TABLE ONLY public.background_jobs
     ADD CONSTRAINT background_jobs_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE SET NULL;
+
+
+--
+-- Name: calendar_feeds calendar_feeds_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.calendar_feeds
+    ADD CONSTRAINT calendar_feeds_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
 
 --

@@ -36647,6 +36647,16 @@
     "/api/pipelines": {
       "get": {
         "operationId": "get /api/pipelines",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "rootAgentId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "401": {
             "content": {

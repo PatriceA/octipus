@@ -13,6 +13,7 @@
 //! `Failed query: …` with the SQL and its parameters.
 
 use chrono::{DateTime, Local, Utc};
+use octipus_rag::workspace_rule;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
@@ -359,15 +360,18 @@ fn get<'a>(args: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
 }
 
 impl Scheduling {
-    /// `getHook(id)`; an id that is not a uuid finds nothing (#10).
-    async fn find(&self, id: &Value) -> Result<Option<Value>, ToolError> {
+    /// `getHook(id)`; an id that is not a uuid finds nothing (#10), and
+    /// neither does a hook of another workspace or a shared space.
+    async fn find(&self, id: &Value, ctx: &ToolContext) -> Result<Option<Value>, ToolError> {
         let Some(id) = id.as_str().filter(|id| is_uuid(id)) else {
             return Ok(None);
         };
         let row = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(format!(
-            "SELECT {ROW} FROM hooks WHERE id = $1::uuid LIMIT 1"
+            "SELECT {ROW} FROM hooks WHERE id = $1::uuid AND {} LIMIT 1",
+            workspace_rule("hooks.workspace_id", "$2")
         )))
         .bind(id)
+        .bind(&ctx.workspace_id)
         .fetch_optional(&self.db)
         .await
         .map_err(|e| db_failure(&e))?;
@@ -381,7 +385,7 @@ impl Scheduling {
         ctx: &ToolContext,
     ) -> Result<Result<Value, Value>, ToolError> {
         let id = get(args, "id").unwrap_or(&Value::Null);
-        Ok(match self.find(id).await? {
+        Ok(match self.find(id, ctx).await? {
             None => Err(json!({ "error": "Hook not found" })),
             Some(h) if h["userId"].as_str() != Some(ctx.user_id.as_str()) => {
                 Err(json!({ "error": "Not authorized" }))
@@ -392,9 +396,11 @@ impl Scheduling {
 
     async fn list_hooks(&self, ctx: &ToolContext) -> Result<Value, ToolError> {
         let rows = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(format!(
-            "SELECT {ROW} FROM hooks WHERE user_id = $1::uuid ORDER BY priority DESC"
+            "SELECT {ROW} FROM hooks WHERE user_id = $1::uuid AND {} ORDER BY priority DESC",
+            workspace_rule("hooks.workspace_id", "$2")
         )))
         .bind(&ctx.user_id)
+        .bind(&ctx.workspace_id)
         .fetch_all(&self.db)
         .await
         .map_err(|e| db_failure(&e))?;

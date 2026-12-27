@@ -448,3 +448,42 @@ async fn space_cases_and_records_are_native() {
     assert_eq!(body["links"].as_array().unwrap().len(), 6, "{body}");
     assert_eq!(links_stored(&db).await, 6);
 }
+
+/// `documents.user_id` is text, unlike every other linkable table's.
+#[tokio::test]
+async fn a_personal_case_takes_a_document() {
+    let (container, _url, db) = common::start_pg().await;
+    seed(&db).await;
+    let mine = "55555555-5555-4555-8555-0000000000d1";
+    let theirs = "55555555-5555-4555-8555-0000000000d2";
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO documents (id, user_id, workspace_id, filename, original_name, mime_type, size, storage_path) VALUES
+           ('{mine}', '{OWN}', '{P}', 'm.pdf', 'Mine.pdf', 'application/pdf', 1, '/nowhere/m.pdf'),
+           ('{theirs}', '{VIEW}', NULL, 't.pdf', 'Theirs.pdf', 'application/pdf', 1, '/nowhere/t.pdf')"
+    )))
+    .execute(&db)
+    .await
+    .unwrap();
+    let app = app(&state(&db, "[]").await, principal(OWN, None));
+    let add = async |id: &str| {
+        let body = json!({ "entityType": "document", "entityId": id }).to_string();
+        call(
+            &app,
+            "POST",
+            &format!("/api/cases/{PC}/links"),
+            Some((JSON, &body)),
+        )
+        .await
+    };
+    let (status, body) = add(mine).await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = add(theirs).await;
+    assert_eq!(
+        (status, &body["error"]),
+        (400, &json!("document not found"))
+    );
+    let (_, case) = call(&app, "GET", &format!("/api/cases/{PC}"), None).await;
+    assert!(case.to_string().contains("Mine.pdf"), "{case}");
+    db.close().await;
+    drop(container);
+}

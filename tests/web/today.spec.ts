@@ -118,6 +118,18 @@ test.describe('Today', () => {
     await expect(page.getByTestId('note-save-status')).toContainText('Saved');
   });
 
+  test('a link in today\'s note opens the workspace\'s own note before one that applies to everything', async ({ authenticatedPage: page }) => {
+    await stubGateway(page);
+    await serve(page, { notes: [
+      N('all', 'Plan', 'everywhere', { slug: 'plan', workspaceId: null }),
+      N('own', 'Plan', 'here', { slug: 'plan', workspaceId: 'w1' }),
+      N('today-note', TODAY, 'See [[plan]]', { slug: `daily/${TODAY}`, noteKind: 'daily', noteDate: TODAY, workspaceId: 'w1' }),
+    ] });
+    await page.goto('/today');
+    await page.locator('[data-wikilink="plan"]').click();
+    await expect(page).toHaveURL(/\/notes\?note=own$/);
+  });
+
   test('a line jotted below the note goes into it; a to-do made from a line of it is one for today', async ({ authenticatedPage: page }) => {
     await stubGateway(page);
     const daily = N('today-note', TODAY, `# ${TODAY}\n\n- [ ] Call Anna\n`, { slug: `daily/${TODAY}`, noteKind: 'daily', noteDate: TODAY });
