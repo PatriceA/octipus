@@ -8,7 +8,7 @@ export const workspaceDeletionSchema = z.object({
   digest: z.string(),
   /** What is deleted, without zeros. A newer server may name kinds this page does not know. */
   counts: z.array(z.object({ kind: z.string(), count: z.number().int().positive() })),
-  /** `complete: false`: there are more than were counted. */
+  /** `complete: false`: not every file was looked at, so `stays` may lack a repository. */
   files: z.object({ count: z.number().int().nonnegative(), bytes: z.number().nonnegative(), complete: z.boolean() }),
   stays: z.array(z.object({ kind: z.string(), label: z.string().optional(), count: z.number().int().positive().optional() })),
   running: z.object({
@@ -16,6 +16,7 @@ export const workspaceDeletionSchema = z.object({
     agents: z.number().int().nonnegative(),
     pipelines: z.number().int().nonnegative(),
     jobs: z.number().int().nonnegative(),
+    scans: z.number().int().nonnegative(),
     companion: z.boolean(),
   }),
 });
@@ -31,6 +32,8 @@ export const deletionProgressSchema = z.object({
   name: z.string(),
   state: z.enum(['stopping', 'deleting', 'cleaning', 'done']),
   left: z.array(z.string()),
+  /** Several tries failed, or it was given up. */
+  failing: z.boolean(),
 });
 export type DeletionProgress = z.infer<typeof deletionProgressSchema>;
 

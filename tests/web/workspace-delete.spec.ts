@@ -13,12 +13,12 @@ const shown = {
     { kind: 'global_entries', count: 1 }, { kind: 'repository', label: '/home/me/projects/solar' }, { kind: 'shared_folder', label: '/data/default' }, { kind: 'worktree', label: '/home/me/worktrees/solar-1' },
     { kind: 'branches' }, { kind: 'remote_files', label: 'box' }, { kind: 'learned' }, { kind: 'global_schedule', count: 1 }, { kind: 'usage_history' }, { kind: 'audit_history' }, { kind: 'vendor_history' }, { kind: 'backups' }, { kind: 'moon' },
   ],
-  running: { chats: 1, agents: 2, pipelines: 0, jobs: 0, companion: true },
+  running: { chats: 1, agents: 2, pipelines: 0, jobs: 0, scans: 1, companion: true },
 };
 type Answer = (route: Route) => Promise<void>;
 
 type State = 'stopping' | 'deleting' | 'cleaning' | 'done';
-const progress = (state: State, left: string[] = []) => ({ workspaceId: 'ws-solar', name: 'Solar map', state, left });
+const progress = (state: State, left: string[] = [], failing = false) => ({ workspaceId: 'ws-solar', name: 'Solar map', state, left, failing });
 
 /** Solar map is selected. `answers` answer the DELETE requests in turn; `sent` has what they asked. */
 async function setup(page: Page, answers: Answer[] = []) {
@@ -82,13 +82,13 @@ for (const [device, viewport] of [['desktop', { width: 1280, height: 800 }], ['s
         /^Messages, mail and automatic runs that still arrive/, 'Its name, settings and instructions',
       ]);
       await expect(items(page, 'What stays')).toHaveText([
-        /^Every Git repository/, '1 entry that applies to all your workspaces', 'Your folder /home/me/projects/solar and the work in it',
-        'The folder /data/default: work without a workspace uses it too', 'Changes nobody committed in /home/me/worktrees/solar-1',
+        /^Every Git repository/, /^Repositories that are not in this list/, '1 entry that applies to all your workspaces', 'Your folder /home/me/projects/solar and the work in it',
+        'The folder /data/default: work without a workspace uses it too', 'The worktree /home/me/worktrees/solar-1: it holds changes nobody committed or a repository of its own',
         'The Git branches of its worktrees, with their commits', 'Files on the other machine of the environment box', /^What Octipus learned about you/,
         '1 schedule for all your workspaces: the next run starts a new chat in your default workspace',
         /^What the work here has cost/, /^The audit log/, /command-line agents/, /^Backups/, 'Other: moon', 'Your other workspaces and shared spaces',
       ]);
-      await expect(dialog(page).getByRole('region', { name: 'Running work is stopped' })).toContainText('Running or waiting now: 1 chat, 2 agents, the Companion.');
+      await expect(dialog(page).getByRole('region', { name: 'Running work is stopped' })).toContainText('Running or waiting now: 1 chat, 2 agents, 1 folder scan, the Companion.');
 
       const area = (await dialog(page).boundingBox())!;
       expect(area.x).toBeGreaterThanOrEqual(0);
@@ -210,11 +210,11 @@ test('files that could not be removed are named where the workspaces are', async
   await field(page).fill('Solar map');
   await confirm(page).click();
   await expect(notice(page)).toHaveText('Deleted Solar map. Remaining files are being removed.');
-  becomes('cleaning', ['/data/a: in use', '/data/b: in use']);
+  becomes('cleaning', ['/data/a', '/data/b']);
   await picker(page).click();
   const pending = popup(page).getByRole('list', { name: 'Deleted workspaces' });
   await pending.getByText('Solar map was deleted, but 2 things could not be removed yet.').click();
-  await expect(pending.getByText('/data/b: in use')).toBeVisible();
+  await expect(pending.getByText('/data/b')).toBeVisible();
   expect((await new AxeBuilder({ page }).include('[aria-label="Deleted workspaces"]').analyze()).violations).toEqual([]);
 });
 
@@ -233,7 +233,7 @@ test('a changed workspace is shown again before it can be deleted', async ({ aut
   await expect(field(page)).toHaveValue('');
   await expect(confirm(page)).toBeDisabled();
 
-  const idle = { ...shown, digest: 'third', running: { chats: 0, agents: 0, pipelines: 0, jobs: 0, companion: false } };
+  const idle = { ...shown, digest: 'third', running: { chats: 0, agents: 0, pipelines: 0, jobs: 0, scans: 0, companion: false } };
   await page.route('**/api/me/workspaces/ws-solar/deletion/stop', route => {
     expect(route.request().method()).toBe('POST');
     state.now = idle;
@@ -274,6 +274,7 @@ test('a lost answer is not sent again but asked about', async ({ authenticatedPa
   await field(page).fill('Solar map');
   await confirm(page).click();
   const alert = dialog(page).getByRole('alert');
+  await expect(dialog(page).getByRole('status')).toContainText('The server has not confirmed this yet.');
   await expect(alert).toContainText('The server did not confirm the deletion, and Solar map is still there.');
   await expect(alert).not.toContainText('Nothing was deleted');
   expect(sent).toHaveLength(1);
@@ -305,10 +306,11 @@ for (const [deletion, text, left] of [
   ['deleting', 'Solar map is being deleted.', ['octipus.note-draft.ws-1.new-y', 'octipus.note-draft.ws-solar.new-x']],
 ] as const) {
   test(`deleted elsewhere, still open here: ${deletion}`, async ({ authenticatedPage: page }) => {
-    const { becomes } = await setup(page);
+    const { becomes, state } = await setup(page);
     await page.goto('/tasks');
     await expect(picker(page)).toContainText('Solar map');
     await keepDrafts(page);
+    state.now = progress('stopping');
     await denied(page, deletion);
     await expect(notice(page)).toHaveText(text);
     await expect(picker(page)).toContainText('default');
@@ -375,4 +377,94 @@ test('the default workspace is not offered for deletion', async ({ authenticated
   await picker(page).click();
   await expect(popup(page).getByRole('button', { name: /^transfer Default/ })).toBeVisible();
   await expect(popup(page).getByRole('button', { name: /^delete/ })).toHaveCount(0);
+});
+
+test('a page that did not start the deletion says how it ended', async ({ authenticatedPage: page }) => {
+  const { becomes, state } = await setup(page);
+  await page.goto('/tasks');
+  await expect(picker(page)).toContainText('Solar map');
+  state.now = progress('stopping');
+  await denied(page, 'deleting');
+  await expect(notice(page)).toHaveText('Solar map is being deleted.');
+  // The server takes it back.
+  state.now = shown;
+  await expect(notice(page)).toContainText('Solar map was not deleted: some of its work did not stop in time');
+  await picker(page).click();
+  await expect(popup(page).getByTestId('my-workspaces')).toContainText('Solar map');
+
+  // Agreed to on another device while this page was closed.
+  becomes('deleting');
+  await page.reload();
+  await expect(picker(page)).toContainText('default');
+  await keepDrafts(page);
+  becomes('done');
+  await expect(notice(page)).toHaveText('Deleted Solar map.');
+  expect(await drafts(page)).toEqual(['octipus.note-draft.ws-1.new-y']);
+});
+
+test('the name is sent as it was typed, also after a rename elsewhere', async ({ authenticatedPage: page }) => {
+  const answers: Answer[] = [];
+  const { sent, accepted, state } = await setup(page, answers);
+  answers.push(route => {
+    state.now = { ...shown, name: 'Solar roof', digest: 'second' };
+    return refusal(400, 'name_mismatch')(route);
+  }, accepted());
+  await open(page);
+  await field(page).fill(' Solar map');
+  await confirm(page).click();
+  const renamed = page.getByRole('dialog', { name: 'Delete Solar roof?' });
+  await expect(renamed.getByRole('alert')).toContainText('the workspace has another name now');
+  await expect(renamed.getByRole('textbox')).toHaveValue('');
+  await renamed.getByRole('textbox').fill('Solar roof');
+  await renamed.getByRole('button', { name: 'Delete workspace' }).click();
+  await expect(notice(page)).toHaveText('Deleted Solar roof.');
+  expect(sent).toEqual([{ digest: 'first', name: ' Solar map' }, { digest: 'second', name: 'Solar roof' }]);
+});
+
+test('an answer nobody can read ends the asking, and says so', async ({ authenticatedPage: page }) => {
+  const { state } = await setup(page, [route => { state.now = { state: 'moon' }; return json(route, 202, progress('stopping')); }]);
+  let asked = 0;
+  page.on('request', request => { if (request.url().endsWith('/ws-solar/deletion')) asked += 1; });
+  await open(page);
+  await field(page).fill('Solar map');
+  await confirm(page).click();
+  await expect(dialog(page).getByRole('alert')).toContainText('The server’s answer about the deletion of Solar map could not be read. Reload the page');
+  await expect(dialog(page).getByRole('alert')).not.toContainText('was not deleted');
+  const before = asked;
+  await page.waitForTimeout(2500);
+  expect(asked).toBe(before);
+});
+
+test('closed before the server confirmed it, the page claims no more than it knows', async ({ authenticatedPage: page }) => {
+  let answer = () => {};
+  const { becomes } = await setup(page, [async route => {
+    await new Promise<void>(resolve => { answer = resolve; });
+    becomes('stopping');
+    return json(route, 202, progress('stopping'));
+  }]);
+  await open(page);
+  await field(page).fill('Solar map');
+  await confirm(page).click();
+  await dialog(page).getByRole('button', { name: 'Close' }).click();
+  await expect(notice(page)).toHaveText('The server has not confirmed yet that Solar map is being deleted.');
+  answer();
+  await expect(notice(page)).toHaveText('Solar map is being deleted.');
+  becomes('done');
+  await expect(notice(page)).toHaveText('Deleted Solar map.');
+});
+
+test('a deletion that keeps failing is told as that', async ({ authenticatedPage: page }) => {
+  const { state } = await setup(page);
+  state.now = progress('deleting', [], true);
+  await page.goto('/');
+  await picker(page).click();
+  await popup(page).getByRole('button', { name: 'delete Solar map…' }).click();
+  await expect(dialog(page).getByRole('status')).toContainText('This keeps failing. The server tries again by itself, and its log says why.');
+  await dialog(page).getByRole('button', { name: 'Close' }).click();
+  state.gone = true;
+  state.deletions = [state.now];
+  await page.reload();
+  await picker(page).click();
+  const pending = popup(page).getByRole('list', { name: 'Deleted workspaces' });
+  await expect(pending).toContainText('Solar map is being deleted. This keeps failing.');
 });

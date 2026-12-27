@@ -849,22 +849,26 @@ deleted. Shared spaces have their [own rules](SPACES.md).
 | Field | Meaning |
 |---|---|
 | `counts` | What is deleted, as `{ kind, count }` without zeros: `chats`, `runs` (sessions of schedules and other automatic work), `notes`, `documents`, `tasks`, `taskLists`, `memoryFacts`, `artifacts`, `schedules`, `pipelines`, `secrets`, `mailAccounts`, `mailMessages`, `contacts`, `cases`, `records`, `recordsElsewhere` (records of its types that are filed in another workspace), `recordTypes`, `repositories`, `environments`, `companionGoals`, `channelLinks`, `shareLinks` |
-| `files` | `{ count, bytes, complete }` of the workspace's folder and documents, without what stays. `complete` is `false` when there are more than were counted |
-| `stays` | What is not deleted, as `{ kind, label?, count? }`: `global_entries` (they apply to every workspace), `repository` (every Git repository, also one in the workspace's folder, and folders in it that something else uses), `scan_folder`, `shared_folder` (the folder `default`, which work without a workspace uses too), `worktree` (changes nobody committed), `branches` (made for its worktrees), `remote_files` (on the machine of an SSH environment), `learned` (profile facts and proposed skills), `global_schedule` (goes on in a new chat of the default workspace), `usage_history` and `audit_history` (without content), `vendor_history` (what command-line agents keep), `backups` |
-| `running` | `{ chats, agents, pipelines, jobs, companion }`: what is stopped first |
+| `files` | `{ count, bytes, complete }` of the workspace's folder and documents, without what stays. `complete` is `false` when there are more than were counted or some could not be read. Then `stays` may lack a repository; it stays all the same |
+| `stays` | What is not deleted, as `{ kind, label?, count? }`: `global_entries` (they apply to every workspace), `repository` (every Git repository, also one in the workspace's folder or an upload, and folders in it that something else uses), `scan_folder`, `shared_folder` (the folder `default`, which work without a workspace uses too), `worktree` (it holds changes nobody committed or a repository of its own), `branches` (made for its worktrees), `remote_files` (on the machine of an SSH environment), `learned` (profile facts and proposed skills), `global_schedule` (goes on in a new chat of the default workspace), `usage_history` and `audit_history` (without content), `vendor_history` (what command-line agents keep), `backups` |
+| `running` | `{ chats, agents, pipelines, jobs, scans, companion }`: what is stopped first. `scans` are scans of its folders, which end at their next file |
 | `digest` | Stands for the name, the entries, when they were changed, and the number and size of your files. A new message, arriving mail, an automatic run and running work do not change it: what arrives until the end is deleted too |
 
 `DELETE /api/me/workspaces/:id` takes `{ digest, name }`, `name` being the
 workspace's name as the owner typed it. It answers `202` with
-`{ workspaceId, name, state, left }` as soon as the agreement is stored, and the
+`{ workspaceId, name, state, left, failing }` as soon as the agreement is stored, and the
 server goes on by itself. From then on `GET .../deletion` answers the same shape:
 
 | `state` | Meaning |
 |---|---|
 | `stopping` | Running work is being stopped, which can take 25 seconds. If it does not stop, or the server is restarted, nothing is deleted: the workspace is as before, without the work that did stop, and `GET` shows what a deletion does again |
 | `deleting` | The entries are being deleted. There is no way back |
-| `cleaning` | The entries are gone and files are being removed, also after a restart. `left` names what could not be removed yet, up to 20 lines |
+| `cleaning` | The entries are gone and files are being removed, also after a restart. `left` has the paths of what could not be removed yet, up to 20 |
 | `done` | Finished. After 7 days files that cannot be removed are given up and stay in `left` |
+
+A step that fails is tried again by itself, after 2, 4, 8 minutes and so on, and every
+six hours in the end. `failing` is `true` after three tries, and when something was given
+up. The server log says why.
 
 A repeated `DELETE` changes nothing and answers the state, `200` once it is `done`.
 Without an answer ask `GET` what happened. The server keeps the state for 30 days,
@@ -888,9 +892,9 @@ A request with `X-Octipus-Workspace` naming the workspace gets
 while it can still come back, then `deleted`. The deletion routes answer whichever
 workspace is named.
 
-Files in `.octipus` of a repository go when Octipus made them for one of its chats
-and nothing else names them: uploads, long tool results, generated images and
-speech.
+Files in `.octipus` of a repository go when Octipus made them for one of its chats:
+uploads, long tool results, generated images and speech. One stays when a chat, note,
+artifact, to-do or schedule names it that is not deleted.
 
 An API token with scopes needs `api:write` to create, change or give away a
 workspace, and to make one the default.

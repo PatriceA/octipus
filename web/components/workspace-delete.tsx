@@ -5,8 +5,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEve
 import { useChatMemory } from '@/components/chat/use-session-value';
 import { api, ApiError } from '@/lib/api';
 import { formatSize } from '@/lib/utils';
-import { useWorkspace, WorkspaceKept } from '@/lib/workspace-context';
-import { deletionAnswerSchema, deletionsSchema, isDeleted, isWorkspaceName, workspaceDeletionSchema, type WorkspaceDeletion } from '../../src/shared/workspace-deletion';
+import { DeletionNews, useWorkspace, WorkspaceKept } from '@/lib/workspace-context';
+import { deletionAnswerSchema, deletionsSchema, isDeleted, isWorkspaceName, workspaceDeletionSchema, type DeletionProgress, type WorkspaceDeletion } from '../../src/shared/workspace-deletion';
 
 /** What the kinds of `counts` are called: one, and more than one. */
 const DELETED: Record<string, [one: string, many: string]> = {
@@ -60,21 +60,25 @@ function staying({ kind, label = '', count = 0 }: WorkspaceDeletion['stays'][num
     case 'usage_history': return 'What the work here has cost, without its content: spending limits still count it';
     case 'audit_history': return 'The audit log, without the content of this workspace';
     case 'vendor_history': return 'The history that command-line agents such as Claude Code or Codex keep themselves';
-    case 'worktree': return `Changes nobody committed in ${label}`;
+    case 'worktree': return `The worktree ${label}: it holds changes nobody committed or a repository of its own`;
     case 'backups': return 'Backups made before now, until the server replaces them';
     default: return [`Other: ${kind}`, count ? number(count) : '', label].filter(Boolean).join(' ');
   }
 }
 
-function working({ chats, agents, pipelines, jobs, companion }: WorkspaceDeletion['running']): string[] {
+function working({ chats, agents, pipelines, jobs, scans, companion }: WorkspaceDeletion['running']): string[] {
   return [
     chats && several(chats, 'chat', 'chats'),
     agents && several(agents, 'agent', 'agents'),
     pipelines && several(pipelines, 'pipeline', 'pipelines'),
     jobs && several(jobs, 'background job', 'background jobs'),
+    scans && several(scans, 'folder scan', 'folder scans'),
     companion && 'the Companion',
   ].filter(words => typeof words === 'string');
 }
+
+/** Said wherever a deletion keeps failing. */
+const FAILING = 'This keeps failing. The server tries again by itself, and its log says why.';
 
 const section = 'font-semibold text-on-surface';
 const list = 'mt-1 list-disc space-y-0.5 pl-5 text-on-surface-variant [overflow-wrap:anywhere]';
@@ -89,6 +93,8 @@ export function DeleteWorkspaceDialog({ workspace, onClose }: { workspace: { id:
   const [typed, setTyped] = useState('');
   /** `following`: it was agreed to before, here or in another tab. */
   const [busy, setBusy] = useState<false | 'stopping' | 'deleting' | 'following'>(false);
+  /** How far it is, once the server has confirmed it. */
+  const [now, setNow] = useState<DeletionProgress | null>(null);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [left] = useState(() => new AbortController());
@@ -114,16 +120,25 @@ export function DeleteWorkspaceDialog({ workspace, onClose }: { workspace: { id:
         now.success && working(now.data.running).length ? ' Work that runs in it keeps changing it: you can stop the work first.' : ''}`);
       if (now.success) setShown(now.data);
       else { setShown(null); setAttempt(n => n + 1); }
+    } else if (code === 'name_mismatch') {
+      setTyped('');
+      setShown(null);
+      setAttempt(n => n + 1);
+      setError('Nothing was deleted: the workspace has another name now. Look at it again and type that name.');
+    } else if (err instanceof DeletionNews) {
+      setShown(null);
+      setError(err.message);
     } else {
       setError(`The workspace could not be deleted: ${err instanceof Error ? err.message : 'unknown error'}`);
     }
   }, []);
 
-  const run = useCallback(async (digest: string | null) => {
-    setBusy(digest === null ? 'following' : 'deleting');
+  const run = useCallback(async (agreed: { digest: string; name: string; called: string } | null) => {
+    setBusy(agreed ? 'deleting' : 'following');
+    setNow(null);
     setError('');
     try {
-      await deleteWorkspace({ id, name }, digest, left.signal);
+      await deleteWorkspace({ id, name: agreed?.called ?? name }, agreed && { digest: agreed.digest, name: agreed.name }, left.signal, setNow);
       if (left.signal.aborted) return;
       forget(id);
       onClose();
@@ -179,7 +194,7 @@ export function DeleteWorkspaceDialog({ workspace, onClose }: { workspace: { id:
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (shown && !busy && isWorkspaceName(typed, shown.name)) void run(shown.digest);
+    if (shown && !busy && isWorkspaceName(typed, shown.name)) void run({ digest: shown.digest, name: typed, called: shown.name });
   }
 
   const work = shown ? working(shown.running) : [];
@@ -204,7 +219,7 @@ export function DeleteWorkspaceDialog({ workspace, onClose }: { workspace: { id:
             <ul className={list}>
               {shown.counts.map(entry => <li key={entry.kind}>{deleted(entry)}</li>)}
               {shown.files.count > 0 && <li>{files(shown.files)}</li>}
-              <li>Uploads and tool results of its chats, also those inside your repositories, and its worktrees without uncommitted changes</li>
+              <li>Uploads and tool results of its chats, also those inside your repositories, and its worktrees that hold nothing else</li>
               <li>Messages, mail and automatic runs that still arrive until it is gone</li>
               <li>Its name, settings and instructions</li>
             </ul>
@@ -213,6 +228,7 @@ export function DeleteWorkspaceDialog({ workspace, onClose }: { workspace: { id:
             <h3 id="delete-workspace-stays" className={section}>What stays</h3>
             <ul className={list}>
               <li>Every Git repository, also one in the workspace’s own folder</li>
+              {!shown.files.complete && <li>Repositories that are not in this list: not every file could be looked at</li>}
               {shown.stays.map(entry => <li key={`${entry.kind} ${entry.label}`}>{staying(entry)}</li>)}
               <li>Your other workspaces and shared spaces</li>
             </ul>
@@ -241,7 +257,8 @@ export function DeleteWorkspaceDialog({ workspace, onClose }: { workspace: { id:
           </label>
         </>}
         {(busy === 'deleting' || busy === 'following') && <p role="status" className="text-on-surface-variant">
-          {busy === 'following' && 'You already agreed to this. '}Stopping its work and deleting. This can take half a minute, and goes on when you close this.
+          {busy === 'deleting' && !now ? 'The server has not confirmed this yet. If you close this, a message says how it ended.'
+            : <>{busy === 'following' && 'You already agreed to this. '}Stopping its work and deleting. {now?.failing ? FAILING : 'This can take half a minute, and goes on when you close this.'}</>}
         </p>}
         <div className="flex flex-wrap justify-end gap-2">
           <button type="button" onClick={close} className="desk-secondary">{busy === 'deleting' || busy === 'following' ? 'Close' : 'Keep it'}</button>
@@ -258,23 +275,29 @@ export function DeleteWorkspaceDialog({ workspace, onClose }: { workspace: { id:
 
 /** The user's deletions that are not over, or left files behind. */
 export function PendingDeletions() {
+  const { followDeletion } = useWorkspace();
   const { data } = useQuery({
     queryKey: ['workspace-deletions'],
     queryFn: async () => deletionsSchema.parse(await api.get<unknown>('/me/workspaces')).deletions,
     staleTime: 0,
   });
-  const open = data?.filter(d => d.state !== 'done' || d.left.length) ?? [];
+  // Also one that was agreed to elsewhere since this page was loaded.
+  useEffect(() => {
+    for (const d of data ?? []) if (!isDeleted(d)) followDeletion({ id: d.workspaceId, name: d.name });
+  }, [data, followDeletion]);
+  const open = data?.filter(d => d.state !== 'done' || d.left.length || d.failing) ?? [];
   if (!open.length) return null;
   return (
     <ul aria-label="Deleted workspaces" className="border-t border-outline-variant/40 px-3 py-2 text-[11px] text-on-surface-variant space-y-1">
-      {open.map(({ workspaceId, name, state, left }) => (
+      {open.map(({ workspaceId, name, state, left, failing }) => (
         <li key={workspaceId} className="[overflow-wrap:anywhere]">
           {!isDeleted({ state }) ? `${name} is being deleted.`
-            : !left.length ? `${name || 'A workspace'} was deleted. Its files are being removed.`
+            : !left.length ? `${name || 'A workspace'} was deleted. ${state === 'done' ? 'Some of its files could not be removed; the server log says why.' : 'Its files are being removed.'}`
               : <details>
                 <summary className="cursor-pointer">{`${name || 'A workspace'} was deleted, but ${several(left.length, 'thing', 'things')} could not be removed${state === 'done' ? '' : ' yet'}.`}</summary>
                 <ul className="mt-1 list-disc pl-4">{left.map(line => <li key={line}>{line}</li>)}</ul>
               </details>}
+          {failing && state !== 'done' && ` ${FAILING}`}
         </li>
       ))}
     </ul>

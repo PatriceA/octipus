@@ -61,7 +61,9 @@ pub(crate) fn is_denied_exempt(method: &Method, path: &str) -> bool {
         || path == "/api/me/workspaces"
         // They name the workspace themselves, also once it is deleted.
         || path.strip_prefix("/api/me/workspaces/").is_some_and(|rest| {
-            rest.ends_with("/deletion") || (method == Method::DELETE && !rest.contains('/'))
+            rest.ends_with("/deletion")
+                || rest.ends_with("/deletion/stop")
+                || (method == Method::DELETE && !rest.contains('/'))
         })
         || (method == Method::GET
             && (path == "/api/spaces"
@@ -428,6 +430,18 @@ mod tests {
         assert!(is_denied_exempt(&Method::GET, "/api/health/live"));
         assert!(is_denied_exempt(&Method::POST, "/api/me/workspaces"));
         assert!(is_denied_exempt(&Method::GET, "/api/spaces"));
+        for (method, rest) in [
+            (Method::GET, "/deletion"),
+            (Method::POST, "/deletion/stop"),
+            (Method::DELETE, ""),
+        ] {
+            let path = format!("/api/me/workspaces/{ID}{rest}");
+            assert!(is_denied_exempt(&method, &path), "{path}");
+        }
+        assert!(!is_denied_exempt(
+            &Method::POST,
+            &format!("/api/me/workspaces/{ID}/stop")
+        ));
         assert!(is_denied_exempt(&Method::GET, "/api/me/orgs"));
         assert!(is_denied_exempt(&Method::GET, "/api/remote-spaces"));
         assert!(!is_denied_exempt(&Method::GET, "/api/remote-spaces/x"));

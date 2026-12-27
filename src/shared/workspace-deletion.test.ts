@@ -8,7 +8,7 @@ const deletion = {
   counts: [{ kind: 'chats', count: 12 }, { kind: 'something newer', count: 1 }],
   files: { count: 40, bytes: 123456, complete: true },
   stays: [{ kind: 'repository', label: '/home/me/api' }, { kind: 'global_entries', count: 3 }, { kind: 'audit_history' }],
-  running: { chats: 1, agents: 2, pipelines: 0, jobs: 0, companion: false },
+  running: { chats: 1, agents: 2, pipelines: 0, jobs: 0, scans: 0, companion: false },
 };
 
 test('what a deletion does is read, also a kind this page does not know', () => {
@@ -20,7 +20,7 @@ test.each([{}, { ...deletion, digest: undefined }, { ...deletion, counts: [{ kin
 });
 
 test('how far it is and what it would do are told apart', () => {
-  const progress = { workspaceId: 'w1', name: 'Work', state: 'cleaning', left: ['/a: in use'] };
+  const progress = { workspaceId: 'w1', name: 'Work', state: 'cleaning', left: ['/a'], failing: false };
   expect(deletionAnswerSchema.parse(progress)).toEqual(progress);
   expect(deletionAnswerSchema.parse(deletion)).toEqual(deletion);
   for (const answer of [{ success: true }, { ...progress, state: 'moon' }, { ...progress, left: undefined }]) expect(deletionAnswerSchema.safeParse(answer).success).toBe(false);

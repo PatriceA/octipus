@@ -1,7 +1,7 @@
 //! What belongs to a workspace and what stays: the numbers its owner is shown
 //! and agrees to, and the digest that says whether they still hold.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -248,7 +248,7 @@ pub(super) async fn shared_folders(
     homes: &[PathBuf],
     other_roots: &[String],
 ) -> Result<Vec<PathBuf>, sqlx::Error> {
-    let homes = with_real(homes);
+    let homes = files::both(homes);
     let mut found: Vec<PathBuf> = sqlx::query_scalar::<_, String>(
         "SELECT DISTINCT path FROM (
            SELECT root_path AS path FROM workspace_project_repos WHERE workspace_id <> $1::uuid
@@ -270,14 +270,6 @@ pub(super) async fn shared_folders(
     Ok(whole(found, &homes))
 }
 
-fn with_real(homes: &[PathBuf]) -> Vec<PathBuf> {
-    let real = homes.iter().filter_map(|h| std::fs::canonicalize(h).ok());
-    let mut all: Vec<PathBuf> = homes.iter().cloned().chain(real).collect();
-    all.sort_unstable();
-    all.dedup();
-    all
-}
-
 /// Those of `paths` that are in one of `homes`, each as the outermost
 /// repository around it there, and none twice.
 fn whole(paths: Vec<PathBuf>, homes: &[PathBuf]) -> Vec<PathBuf> {
@@ -288,7 +280,7 @@ fn whole(paths: Vec<PathBuf>, homes: &[PathBuf]) -> Vec<PathBuf> {
             let root = p
                 .ancestors()
                 .take_while(|a| a.starts_with(home))
-                .filter(|a| files::is_repository(a))
+                .filter(|a| files::is_repository(a).unwrap_or(true))
                 .last();
             Some(root.map_or_else(|| p.clone(), Path::to_owned))
         })
@@ -309,7 +301,7 @@ pub(super) async fn kept_folders(
     let homes = places.homes(ws);
     let mut kept = shared_folders(c, ws, &homes, &places.other_roots).await?;
     kept.extend(repositories(c, ws).await?.into_iter().map(PathBuf::from));
-    Ok(whole(kept, &with_real(&homes)))
+    Ok(whole(kept, &files::both(&homes)))
 }
 
 /// The folders the workspace lists as its repositories.
@@ -441,7 +433,7 @@ pub(super) async fn worktrees(c: &mut PgConnection, ws: &str) -> Result<Vec<Stri
 }
 
 /// The preview of `t`, read in one transaction. `tree` is what the walk of
-/// its folders found and `unsaved` its worktrees with uncommitted work.
+/// its folders found and `unsaved` those of its worktrees that stay.
 pub(super) async fn preview(
     c: &mut PgConnection,
     t: &Target,
@@ -490,22 +482,20 @@ pub(super) async fn running(
     c: &mut PgConnection,
     ws: &str,
 ) -> Result<Value, sqlx::Error> {
-    let sessions: Vec<String> =
-        sqlx::query_scalar("SELECT id::text FROM sessions WHERE workspace_id = $1::uuid")
-            .bind(ws)
-            .fetch_all(&mut *c)
-            .await?;
-    let (agents, pipelines, jobs, companion): (i64, i64, i64, bool) = sqlx::query_as(
+    let sessions = sessions(c, ws).await?;
+    let (agents, pipelines, jobs, companion): (i64, i64, i64, bool) =
+        sqlx::query_as(AssertSqlSafe(format!(
         "SELECT (SELECT count(*) FROM agents WHERE status = 'running' AND (workspace_id = $1::uuid
                     OR session_id IN (SELECT id FROM sessions WHERE workspace_id = $1::uuid))),
                 (SELECT count(*) FROM pipelines WHERE status IN ('planning', 'running', 'awaiting_approval')
                     AND (workspace_id = $1::uuid OR session_id IN (SELECT id FROM sessions WHERE workspace_id = $1::uuid))),
                 (SELECT count(*) FROM background_jobs WHERE workspace_id = $1::uuid AND status IN ('queued', 'running')),
-                EXISTS (SELECT 1 FROM companion_goals WHERE workspace_id = $1::uuid AND state IN ('active', 'queued', 'waiting'))",
-    )
+                {COMPANION_RUNS}"
+    )))
     .bind(ws)
-    .fetch_one(c)
+    .fetch_one(&mut *c)
     .await?;
+    let scans = crate::routes::scan_folders::scanning(c, ws).await?;
     let chats = state.agents.get().map_or(0, |host| {
         let turns = &host.service.turns;
         sessions
@@ -514,8 +504,54 @@ pub(super) async fn running(
             .count()
     });
     Ok(
-        json!({ "chats": chats, "agents": agents, "pipelines": pipelines, "jobs": jobs, "companion": companion }),
+        json!({ "chats": chats, "agents": agents, "pipelines": pipelines, "jobs": jobs, "scans": scans, "companion": companion }),
     )
+}
+
+/// The chats of the workspace.
+pub(super) async fn sessions(c: &mut PgConnection, ws: &str) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT id::text FROM sessions WHERE workspace_id = $1::uuid")
+        .bind(ws)
+        .fetch_all(c)
+        .await
+}
+
+/// Whether the companion does something in the workspace `$1` right now. A
+/// goal that is open does not run by that.
+pub(super) const COMPANION_RUNS: &str = "(
+    EXISTS (SELECT 1 FROM companion_actions a JOIN companion_goals g ON g.id = a.goal_id
+             WHERE g.workspace_id = $1::uuid AND a.status = 'running' AND a.lease_until > now())
+ OR EXISTS (SELECT 1 FROM companion_activations a JOIN companion_goals g ON g.id = a.goal_id
+             WHERE g.workspace_id = $1::uuid AND a.status = 'launched')
+ OR EXISTS (SELECT 1 FROM companion_wakes w JOIN companion_settings c ON c.id = w.settings_id
+             WHERE c.workspace_id = $1::uuid AND w.status = 'running' AND w.lease_until > now()))";
+
+/// The folders on this machine the workspace's chats worked in: what Octipus
+/// kept for them is there.
+pub(super) async fn worked_folders(
+    c: &mut PgConnection,
+    ws: &str,
+    places: &Places,
+) -> Result<Vec<PathBuf>, sqlx::Error> {
+    let worked: Vec<(Option<String>, String)> = sqlx::query_as(
+        "SELECT DISTINCT context->>'executionEnvironmentId', context->>'projectPath' FROM sessions
+          WHERE workspace_id = $1::uuid AND starts_with(context->>'projectPath', '/')",
+    )
+    .bind(ws)
+    .fetch_all(&mut *c)
+    .await?;
+    let mut folders: Vec<PathBuf> = worked
+        .into_iter()
+        .filter(|(env, folder)| !places.is_remote(env.as_deref(), folder))
+        .map(|(_, folder)| folder.into())
+        .collect();
+    folders.extend(repositories(c, ws).await?.into_iter().map(PathBuf::from));
+    folders.extend(places.own_roots.iter().map(PathBuf::from));
+    // Where a chat without a project works: the folder itself may stay.
+    folders.push(places.home.join("files"));
+    folders.sort_unstable();
+    folders.dedup();
+    Ok(folders)
 }
 
 /// The walk of every folder that goes, off the async threads.
@@ -528,11 +564,30 @@ pub(super) async fn tree(
     let artifacts: Vec<String> =
         sqlx::query_scalar("SELECT id::text FROM artifacts WHERE workspace_id = $1::uuid")
             .bind(&t.id)
-            .fetch_all(c)
+            .fetch_all(&mut *c)
             .await?;
+    let folders = worked_folders(c, &t.id, places).await?;
     let (places, homes) = (places.clone(), places.homes(&t.id));
+    let uploads = tokio::task::spawn_blocking({
+        let folders = folders.clone();
+        move || folders.iter().any(|f| files::kept_repository(f))
+    })
+    .await
+    .map_err(|e| Failure::internal(e.to_string()))?;
+    // Few keep a repository with their uploads; whose it is takes long.
+    let kept: HashSet<String> = if uploads {
+        let names = super::purge::kept_files(c, t).await?;
+        names.into_iter().collect()
+    } else {
+        HashSet::new()
+    };
     tokio::task::spawn_blocking(move || {
         let mut tree = Tree::default();
+        let mut inside = Tree::default();
+        for (_, path) in folders.iter().flat_map(|f| files::kept_paths(f, &kept)) {
+            files::measure(&path, &[], false, &mut inside);
+        }
+        tree.repositories = inside.repositories;
         for home in homes {
             files::measure(&home, &keep, home != places.documents, &mut tree);
         }

@@ -29837,13 +29837,17 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "failing": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
                     "workspaceId",
                     "name",
                     "state",
-                    "left"
+                    "left",
+                    "failing"
                   ]
                 }
               }
@@ -29876,13 +29880,17 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "failing": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
                     "workspaceId",
                     "name",
                     "state",
-                    "left"
+                    "left",
+                    "failing"
                   ]
                 }
               }
@@ -30091,6 +30099,10 @@
                               "type": "integer",
                               "minimum": 0
                             },
+                            "scans": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
                             "companion": {
                               "type": "boolean"
                             }
@@ -30100,6 +30112,7 @@
                             "agents",
                             "pipelines",
                             "jobs",
+                            "scans",
                             "companion"
                           ]
                         }
@@ -30405,6 +30418,10 @@
                               "type": "integer",
                               "minimum": 0
                             },
+                            "scans": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
                             "companion": {
                               "type": "boolean"
                             }
@@ -30414,6 +30431,7 @@
                             "agents",
                             "pipelines",
                             "jobs",
+                            "scans",
                             "companion"
                           ]
                         }
@@ -30451,13 +30469,17 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "failing": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "workspaceId",
                         "name",
                         "state",
-                        "left"
+                        "left",
+                        "failing"
                       ]
                     }
                   ]
@@ -30685,6 +30707,10 @@
                               "type": "integer",
                               "minimum": 0
                             },
+                            "scans": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
                             "companion": {
                               "type": "boolean"
                             }
@@ -30694,6 +30720,7 @@
                             "agents",
                             "pipelines",
                             "jobs",
+                            "scans",
                             "companion"
                           ]
                         }
@@ -30731,13 +30758,17 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "failing": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "workspaceId",
                         "name",
                         "state",
-                        "left"
+                        "left",
+                        "failing"
                       ]
                     }
                   ]

@@ -9,7 +9,7 @@ import { dropChatDrafts } from './chat-drafts';
 import { lastWorkspace, rememberWorkspace } from './last-workspace';
 import { dropNoteDrafts, endDraftMoves, moveNoteDrafts } from './note-drafts';
 import type { RemoteSpace } from './remote-spaces';
-import { deletionAnswerSchema, isDeleted, type DeletionProgress, type WorkspaceDeletion } from '../../src/shared/workspace-deletion';
+import { deletionAnswerSchema, deletionProgressSchema, isDeleted, type DeletionProgress, type WorkspaceDeletion } from '../../src/shared/workspace-deletion';
 
 export interface Workspace {
   id: string;
@@ -99,8 +99,11 @@ export interface WorkspaceNotice {
   page?: string;
 }
 
+/** How a deletion went on, said in full. */
+export class DeletionNews extends Error {}
+
 /** The workspace is still there after its deletion was asked for. */
-export class WorkspaceKept extends Error {
+export class WorkspaceKept extends DeletionNews {
   constructor(name: string, agreed: boolean, readonly now: WorkspaceDeletion) {
     super(agreed
       ? `${name} was not deleted: some of its work did not stop in time, or the server was restarted. Part of the work may be stopped. Try again in a moment.`
@@ -109,21 +112,32 @@ export class WorkspaceKept extends Error {
   }
 }
 
-/** While a deletion runs, it is asked for this often. */
+/** While a deletion runs, it is asked for this often at first, and less and less often. */
 const FOLLOW_MS = 1000;
+const FOLLOW_MAX_MS = 30_000;
 
-/** What the server answers about the deletion of a workspace, however long it takes to reach it. */
-async function deletionNow(id: string, token: string | null) {
-  for (;;) {
+/** Asks until the deletion is over or the workspace is there as before; `running` hears of each answer until then. */
+async function deletionEnd({ id, name }: { id: string; name: string }, token: string | null, running: (now: DeletionProgress) => void) {
+  for (let wait = FOLLOW_MS; ; wait = Math.min(1.2 * wait, FOLLOW_MAX_MS)) {
+    let body: unknown;
     try {
-      return deletionAnswerSchema.parse(await api.get<unknown>(`/me/workspaces/${id}/deletion`));
+      body = await api.get<unknown>(`/me/workspaces/${id}/deletion`);
     } catch (err) {
       // Another workspace is selected by now, or nobody answered: that says nothing about the deletion.
-      const again = !(err instanceof ApiError) || err.status >= 500 || err.status === 429 || err.body.code === 'read_scope_changed';
-      if (!again || api.getToken() !== token) throw err;
+      const again = err instanceof ApiError ? err.status >= 500 || err.status === 429 || err.body.code === 'read_scope_changed' : !(err instanceof SyntaxError);
+      if (api.getToken() !== token) throw err;
+      if (err instanceof ApiError && !again) throw new DeletionNews(`How far the deletion of ${name} is could not be read: ${err.message}`);
       console.warn('Asking how far a deletion is failed', err);
+      if (again) {
+        await new Promise(resolve => setTimeout(resolve, 2 * wait));
+        continue;
+      }
     }
-    await new Promise(resolve => setTimeout(resolve, 2 * FOLLOW_MS));
+    const answer = deletionAnswerSchema.safeParse(body);
+    if (!answer.success) throw new DeletionNews(`The server’s answer about the deletion of ${name} could not be read. Reload the page to see how far it is.`);
+    if (!('state' in answer.data) || isDeleted(answer.data)) return answer.data;
+    running(answer.data);
+    await new Promise(resolve => setTimeout(resolve, wait));
   }
 }
 
@@ -159,12 +173,21 @@ interface WorkspaceContextValue {
   refresh: () => Promise<void>;
   createWorkspace: (input: { slug: string; name: string; isDefault?: boolean }) => Promise<Workspace>;
   /**
-   * Delete one of the user's own workspaces as agreed to with `digest` (none:
-   * that happened before), with everything in it, and go on in the default
-   * one once it is gone. Throws the server's refusal, or `WorkspaceKept`. When
-   * the user `left`, it says so itself how it ended.
+   * Delete one of the user's own workspaces, with everything in it, and go on
+   * in the default one once it is gone. `agreed` has the digest of what was
+   * shown and the name as it was typed; none: that happened before. `running`
+   * hears how far it is once the server has confirmed it. Throws the server's
+   * refusal, or `DeletionNews`. When the user `left`, it says so itself how it
+   * ended.
    */
-  deleteWorkspace: (workspace: { id: string; name: string }, digest: string | null, left: AbortSignal) => Promise<void>;
+  deleteWorkspace: (
+    workspace: { id: string; name: string },
+    agreed: { digest: string; name: string } | null,
+    left: AbortSignal,
+    running: (now: DeletionProgress) => void,
+  ) => Promise<void>;
+  /** Say how a deletion ends that was agreed to elsewhere or before this page was loaded. */
+  followDeletion: (workspace: { id: string; name: string }) => void;
   /** Create a shared space (the caller becomes its owner) and switch to it. */
   createSpace: (name: string) => Promise<Space>;
 }
@@ -204,6 +227,7 @@ const WorkspaceContext = createContext<WorkspaceContextValue>({
   deleteWorkspace: async () => {
     throw new Error('WorkspaceProvider missing');
   },
+  followDeletion: () => {},
   createSpace: async () => {
     throw new Error('WorkspaceProvider missing');
   },
@@ -253,6 +277,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [notice, setNotice] = useState<WorkspaceNotice | null>(null);
   /** The workspace being deleted: that it is refused meanwhile is no news. */
   const leavingRef = useRef<string | null>(null);
+  /** The deletions that are followed to their end, or were given up on this page. */
+  const followedRef = useRef(new Set<string>());
   /** The selection as of the last change, for callbacks that outlive a render. */
   const activeIdRef = useRef<string | null>(null);
   /**
@@ -289,6 +315,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     if (userId) dropChatDrafts(userId, id);
   }, [userId]);
 
+  const followRef = useRef<WorkspaceContextValue['followDeletion']>(() => {});
   /**
    * Read the lists again; `prefer` is selected when it is one of them and
    * nobody `left`. False when another read or selection overtook this one.
@@ -345,7 +372,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       remoteIdsRef.current = new Set(remoteList.map((r) => r.id));
       setOrgs(orgRes.orgs);
       const deletions = wsRes.deletions ?? [];
-      for (const gone of deletions) if (isDeleted(gone)) dropDrafts(gone.workspaceId);
+      for (const deletion of deletions) {
+        if (isDeleted(deletion)) dropDrafts(deletion.workspaceId);
+        else followRef.current({ id: deletion.workspaceId, name: deletion.name });
+      }
 
       // The selection survives a refresh while it still exists: one of the
       // caller's workspaces, or a space they are still a member of.
@@ -435,22 +465,68 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [switchWorkspace],
   );
 
-  const deleteWorkspace = useCallback(async ({ id, name }: { id: string; name: string }, digest: string | null, left: AbortSignal) => {
+  /** A deletion is over: the workspace is gone. */
+  const ended = useCallback((id: string, name: string, { state, left, failing }: DeletionProgress) => {
+    dropDrafts(id);
+    const others = listsRef.current.workspaces.filter((w) => w.id !== id);
+    const next = others.find((w) => w.isDefault);
+    if (activeIdRef.current === id && next) switchWorkspace(next.id);
+    listsRef.current = { ...listsRef.current, workspaces: others };
+    setWorkspaces(others);
+    void queryClient.invalidateQueries({ queryKey: ['workspace-deletions'] });
+    setNotice({ kind: 'deleted', text: state === 'done' && !left.length && !failing ? `Deleted ${name}.` : `Deleted ${name}. Remaining files are being removed.` });
+  }, [dropDrafts, queryClient, switchWorkspace]);
+
+  const followDeletion = useCallback((workspace: { id: string; name: string }) => {
+    const { id, name } = workspace;
+    if (followedRef.current.has(id)) return;
+    followedRef.current.add(id);
+    const token = api.getToken();
+    deletionEnd(workspace, token, () => {}).then(async answer => {
+      followedRef.current.delete(id);
+      // Signed out, or another account is here: it is not told.
+      if (api.getToken() !== token) return;
+      if ('state' in answer) return ended(id, name, answer);
+      setNotice({ kind: 'lost', text: new WorkspaceKept(name, true, answer).message });
+      void queryClient.invalidateQueries({ queryKey: ['workspace-deletions'] });
+      const { workspaces: own } = await api.get<{ workspaces: Workspace[] }>('/me/workspaces');
+      listsRef.current = { ...listsRef.current, workspaces: own };
+      setWorkspaces(own);
+    }).catch((err) => {
+      console.warn('Following a deletion failed', err);
+      if (api.getToken() !== token) followedRef.current.delete(id);
+      else if (err instanceof DeletionNews) setNotice({ kind: 'lost', text: err.message });
+    });
+  }, [ended, queryClient]);
+  useEffect(() => { followRef.current = followDeletion; }, [followDeletion]);
+
+  const deleteWorkspace = useCallback<WorkspaceContextValue['deleteWorkspace']>(async (workspace, agreement, left, running) => {
+    const { id, name } = workspace;
     const next = listsRef.current.workspaces.find((w) => w.isDefault);
     if (!next) throw new Error('Your default workspace is not known yet. Reload the page and try again.');
     const token = api.getToken();
+    let agreed = agreement === null;
+    const say = () => setNotice(agreed ? deletionNotice(name, false)
+      : { kind: 'deleted', text: `The server has not confirmed yet that ${name} is being deleted.` });
     const leave = () => {
       if (activeIdRef.current === id) switchWorkspace(next.id);
-      setNotice(deletionNotice(name, false));
+      say();
+    };
+    const confirmed = (now: DeletionProgress) => {
+      running(now);
+      if (agreed) return;
+      agreed = true;
+      if (left.aborted) say();
     };
     left.addEventListener('abort', leave);
     leavingRef.current = id;
+    followedRef.current.add(id);
+    let given = false;
     try {
-      let agreed = digest === null;
-      if (digest !== null) {
+      if (agreement) {
         try {
-          await api.delete(`/me/workspaces/${id}`, { digest, name }, { once: true });
-          agreed = true;
+          const now = deletionProgressSchema.safeParse(await api.delete<unknown>(`/me/workspaces/${id}`, agreement, { once: true }));
+          if (now.success) confirmed(now.data);
         } catch (err) {
           if (err instanceof ApiError && err.status < 500) throw err;
           // Without an answer it may be deleted all the same, or not have begun.
@@ -458,34 +534,24 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           await new Promise(resolve => setTimeout(resolve, 2 * FOLLOW_MS));
         }
       }
-      let answer = await deletionNow(id, token);
-      while ('state' in answer && !isDeleted(answer)) {
-        agreed = true;
-        await new Promise(resolve => setTimeout(resolve, FOLLOW_MS));
-        answer = await deletionNow(id, token);
-      }
+      const answer = await deletionEnd(workspace, token, confirmed);
       if (!('state' in answer)) throw new WorkspaceKept(name, agreed, answer);
-      dropDrafts(id);
-      if (activeIdRef.current === id) switchWorkspace(next.id);
-      setNotice({ kind: 'deleted', text: answer.state === 'done' && !answer.left.length ? `Deleted ${name}.` : `Deleted ${name}. Remaining files are being removed.` });
+      ended(id, name, answer);
     } catch (err) {
+      given = err instanceof DeletionNews && !(err instanceof WorkspaceKept);
       // Reads were refused meanwhile, and work may have been stopped.
       void queryClient.invalidateQueries();
       if (!left.aborted) throw err;
       // Signed out, or another account is here: it is not told.
       if (api.getToken() !== token) return;
-      setNotice({ kind: 'lost', text: err instanceof WorkspaceKept ? err.message : `${name} was not deleted: ${err instanceof Error ? err.message : 'unknown error'}` });
-      refresh().catch((e) => console.warn('Could not re-read the workspaces', e));
-      return;
+      setNotice({ kind: 'lost', text: err instanceof DeletionNews ? err.message : `${name} was not deleted: ${err instanceof Error ? err.message : 'unknown error'}` });
     } finally {
       left.removeEventListener('abort', leave);
+      if (!given) followedRef.current.delete(id);
       if (leavingRef.current === id) leavingRef.current = null;
     }
-    const others = listsRef.current.workspaces.filter((w) => w.id !== id);
-    listsRef.current = { ...listsRef.current, workspaces: others };
-    setWorkspaces(others);
     refresh().catch((err) => console.warn('Could not re-read the workspaces', err));
-  }, [dropDrafts, queryClient, refresh, switchWorkspace]);
+  }, [ended, queryClient, refresh, switchWorkspace]);
 
   const createSpace = useCallback(
     async (name: string) => {
@@ -555,7 +621,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const fallback = left.find((w) => w.isDefault) ?? left[0] ?? null;
       // As long as it can come back, its drafts wait for it.
       if (deletion === 'deleted') dropDrafts(workspaceId);
-      else if (fallback && !deletion) moveNoteDrafts(workspaceId, fallback.id);
+      else if (deletion) followDeletion({ id: workspaceId, name: lost?.name ?? 'Your workspace' });
+      else if (fallback) moveNoteDrafts(workspaceId, fallback.id);
       select(fallback?.id ?? null);
       queryClient.clear();
       api.get<{ spaces: Space[] }>('/spaces')
@@ -564,7 +631,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     };
     window.addEventListener(WORKSPACE_DENIED_EVENT, onDenied);
     return () => window.removeEventListener(WORKSPACE_DENIED_EVENT, onDenied);
-  }, [queryClient, select, dropDrafts]);
+  }, [queryClient, select, dropDrafts, followDeletion]);
 
   const dismissNotice = useCallback(() => setNotice(null), []);
 
@@ -588,6 +655,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         refresh,
         createWorkspace,
         deleteWorkspace,
+        followDeletion,
         createSpace,
       }}
     >

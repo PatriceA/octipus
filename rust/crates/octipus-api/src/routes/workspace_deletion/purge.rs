@@ -546,13 +546,35 @@ async fn remains(c: &mut PgConnection, t: &Target) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Files in `.octipus` that anything which stays names, as
+/// `others(name)`: chats, goals, notes, artifacts, tasks and schedules.
+const OTHERS: &str = "others AS MATERIALIZED (
+           SELECT 'attachments/' || id AS name FROM sessions WHERE workspace_id IS DISTINCT FROM '$W'::uuid
+           UNION SELECT rtrim(m[1], '.') FROM (
+               SELECT o.body FROM (
+                   SELECT concat_ws(' ', x.content, x.metadata::text, x.tool_calls::text) AS body
+                     FROM messages x JOIN sessions s ON s.id = x.session_id WHERE s.workspace_id IS DISTINCT FROM '$W'::uuid
+                   UNION ALL SELECT concat_ws(' ', title, body, frontmatter::text) FROM notes WHERE workspace_id IS DISTINCT FROM '$W'::uuid
+                   UNION ALL SELECT concat_ws(' ', v.html_template, v.css, v.schema_json) FROM artifact_versions v
+                     JOIN artifacts a ON a.id = v.artifact_id WHERE a.workspace_id IS DISTINCT FROM '$W'::uuid
+                   UNION ALL SELECT concat_ws(' ', title, notes, source_ref::text) FROM tasks WHERE workspace_id IS DISTINCT FROM '$W'::uuid
+                   UNION ALL SELECT concat_ws(' ', description, trigger_config::text, action_config::text) FROM hooks WHERE workspace_id IS DISTINCT FROM '$W'::uuid) o
+                WHERE strpos(o.body, '.octipus/') > 0
+               UNION ALL SELECT g.attachments::text FROM companion_goals g WHERE g.workspace_id <> '$W'::uuid
+               UNION ALL SELECT f.file_refs::text FROM session_followups f JOIN sessions s ON s.id = f.session_id
+                WHERE s.workspace_id IS DISTINCT FROM '$W'::uuid) b,
+             regexp_matches(b.body, '[.]octipus/((?:attachments|tool-output|media/[a-z]+)/[A-Za-z0-9_.-]+)', 'g') m)";
+
 /// The files Octipus kept for the workspace's chats, as paths in `.octipus`:
 /// uploads by the folder of a chat or a message, long tool results and the
 /// images and speech it made. Only what Octipus itself wrote down names one: a
 /// chat can show the name of anybody's file. A branch of a chat shares them,
-/// so one that anything of any other chat names stays.
-async fn kept_files(c: &mut PgConnection, t: &Target) -> Result<Vec<String>, sqlx::Error> {
-    texts(c,
+/// so one in [`OTHERS`] stays.
+pub(super) async fn kept_files(
+    c: &mut PgConnection,
+    t: &Target,
+) -> Result<Vec<String>, sqlx::Error> {
+    let sql = format!(
         "WITH mine AS MATERIALIZED (SELECT id FROM sessions WHERE workspace_id = '$W'::uuid),
          said AS MATERIALIZED (SELECT x.role, x.content, x.metadata FROM messages x JOIN mine ON mine.id = x.session_id),
          named AS (
@@ -565,23 +587,43 @@ async fn kept_files(c: &mut PgConnection, t: &Target) -> Result<Vec<String>, sql
                 WHERE g.workspace_id = '$W'::uuid) p,
              regexp_matches(p.path, '(?:^|/)[.]octipus/(attachments/[^/]+|media/[a-z]+/[^/]+)') m
            UNION SELECT m[1] FROM said, regexp_matches(content,
-             '[[]Voice note kept at [.]octipus/(attachments/[0-9a-f-]{36})/', 'g') m WHERE role = 'user'
+             '[[]Voice note kept at [.]octipus/(attachments/[0-9a-f-]{{36}})/', 'g') m WHERE role = 'user'
            UNION SELECT m[1] FROM said, regexp_matches(content,
              '[.]octipus/(tool-output/[A-Za-z0-9_-]+[.]txt) — read or grep that file', 'g') m WHERE role = 'tool'
            UNION SELECT m[1] FROM said, regexp_matches(content,
-             'spillPath[^/]{1,8}/[^\"]*[.]octipus/(tool-output/[A-Za-z0-9_-]+[.]txt)', 'g') m WHERE role = 'tool'),
-         others AS MATERIALIZED (
-           SELECT 'attachments/' || id AS name FROM sessions WHERE workspace_id IS DISTINCT FROM '$W'::uuid
-           UNION SELECT rtrim(m[1], '.') FROM (
-               SELECT o.body FROM (
-                   SELECT concat_ws(' ', x.content, x.metadata::text, x.tool_calls::text) AS body
-                     FROM messages x JOIN sessions s ON s.id = x.session_id WHERE s.workspace_id IS DISTINCT FROM '$W'::uuid) o
-                WHERE strpos(o.body, '.octipus/') > 0
-               UNION ALL SELECT g.attachments::text FROM companion_goals g WHERE g.workspace_id <> '$W'::uuid
-               UNION ALL SELECT f.file_refs::text FROM session_followups f JOIN sessions s ON s.id = f.session_id
-                WHERE s.workspace_id IS DISTINCT FROM '$W'::uuid) b,
-             regexp_matches(b.body, '[.]octipus/((?:attachments|tool-output|media/[a-z]+)/[A-Za-z0-9_.-]+)', 'g') m)
-         SELECT name FROM named n WHERE NOT EXISTS (SELECT 1 FROM others o WHERE o.name = n.name) ORDER BY 1", t).await
+             'spillPath[^/]{{1,8}}/[^\"]*[.]octipus/(tool-output/[A-Za-z0-9_-]+[.]txt)', 'g') m WHERE role = 'tool'),
+         {OTHERS}
+         SELECT name FROM named n WHERE NOT EXISTS (SELECT 1 FROM others o WHERE o.name = n.name) ORDER BY 1"
+    );
+    texts(c, &sql, t).await
+}
+
+/// Those of `kept`, `documents` and `indexed` that something names by now: a
+/// name is not unique, and a folder can come back.
+pub(super) async fn used_again(
+    c: &mut PgConnection,
+    t: &Target,
+    kept: &[&str],
+    paths: &[&str],
+) -> Result<Vec<String>, sqlx::Error> {
+    let mut used: Vec<String> = sqlx::query_scalar(
+        "SELECT p FROM unnest($1::text[]) p WHERE p IN (SELECT storage_path FROM documents)
+            OR p IN (SELECT root_path FROM workspace_project_repos) OR p IN (SELECT root_path FROM workspace_repos)",
+    )
+    .bind(paths)
+    .fetch_all(&mut *c)
+    .await?;
+    if !kept.is_empty() {
+        let sql = format!("WITH {OTHERS} SELECT name FROM others WHERE name = ANY($1)")
+            .replace("$W", &t.id);
+        used.extend(
+            sqlx::query_scalar::<_, String>(AssertSqlSafe(sql))
+                .bind(kept)
+                .fetch_all(c)
+                .await?,
+        );
+    }
+    Ok(used)
 }
 
 /// What the file step and the later pass need to know, once the rows are gone.
@@ -591,24 +633,7 @@ async fn work(
     places: &Places,
     kept: &[String],
 ) -> Result<Value, Failure> {
-    let worked: Vec<(Option<String>, String)> = sqlx::query_as(
-        "SELECT DISTINCT context->>'executionEnvironmentId', context->>'projectPath' FROM sessions
-          WHERE workspace_id = $1::uuid AND starts_with(context->>'projectPath', '/')",
-    )
-    .bind(&t.id)
-    .fetch_all(&mut *c)
-    .await?;
-    let mut folders: Vec<String> = worked
-        .into_iter()
-        .filter(|(env, folder)| !places.is_remote(env.as_deref(), folder))
-        .map(|(_, folder)| folder)
-        .collect();
-    folders.extend(content::repositories(c, &t.id).await?);
-    folders.extend(places.own_roots.iter().cloned());
-    // Where a chat without a project works: the folder itself may stay.
-    folders.push(places.home.join("files").to_string_lossy().into_owned());
-    folders.sort_unstable();
-    folders.dedup();
+    let folders = content::worked_folders(c, &t.id, places).await?;
     let documents = texts(c,
         "SELECT DISTINCT x.storage_path FROM documents x WHERE x.workspace_id = '$W'::uuid AND x.storage_path <> ''
            AND NOT EXISTS (SELECT 1 FROM documents o WHERE o.storage_path = x.storage_path AND o.workspace_id IS DISTINCT FROM '$W'::uuid)

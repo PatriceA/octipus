@@ -563,11 +563,14 @@ impl From<FolderRow> for Folder {
 /// Folders scanned in this process right now.
 static RUNNING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
 
-/// Whether this process scans a folder of `workspace` right now.
+/// The folders of `workspace` this process scans right now.
 ///
 /// # Errors
 /// The query failed.
-pub(crate) async fn is_scanning(db: &PgPool, workspace: &str) -> Result<bool, sqlx::Error> {
+pub(crate) async fn scanning(
+    c: &mut sqlx::PgConnection,
+    workspace: &str,
+) -> Result<i64, sqlx::Error> {
     let running: Vec<String> = RUNNING
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -575,11 +578,11 @@ pub(crate) async fn is_scanning(db: &PgPool, workspace: &str) -> Result<bool, sq
         .cloned()
         .collect();
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM scan_folders WHERE workspace_id = $1::uuid AND id::text = ANY($2))",
+        "SELECT count(*) FROM scan_folders WHERE workspace_id = $1::uuid AND id::text = ANY($2)",
     )
     .bind(workspace)
     .bind(running)
-    .fetch_one(db)
+    .fetch_one(c)
     .await
 }
 
@@ -1213,7 +1216,7 @@ pub(crate) async fn sweep_due(state: &AppState) -> Result<i64, Failure> {
 /// The steps of a scan for the tests of deleting a workspace.
 #[cfg(test)]
 pub(crate) mod steps {
-    use super::{Folder, PgPool, RUNNING, read_regular, remove_source};
+    use super::{Folder, PgPool, RUNNING, read_regular, remove_source, scan_once};
 
     fn running() -> std::sync::MutexGuard<'static, std::collections::HashSet<String>> {
         RUNNING
@@ -1229,21 +1232,35 @@ pub(crate) mod steps {
         running().remove(folder);
     }
 
-    /// As after the document of `path` is stored.
-    pub(crate) async fn remove(
-        db: &PgPool,
-        folder: &str,
-        path: &std::path::Path,
-    ) -> Result<(), String> {
-        let folder = Folder {
-            id: folder.to_owned(),
+    fn folder(id: &str, path: &std::path::Path) -> Folder {
+        Folder {
+            id: id.to_owned(),
             user_id: String::new(),
             workspace_id: None,
             label: String::new(),
-            path: String::new(),
+            path: path.display().to_string(),
             enabled: true,
             default_protection_level: None,
-        };
+        }
+    }
+
+    /// A scan whose request goes away while it runs.
+    pub(crate) async fn cancelled(state: &crate::AppState, id: &str, path: &std::path::Path) {
+        let folder = folder(id, path);
+        let mut scan = Box::pin(scan_once(state, &folder));
+        assert!(futures_util::poll!(&mut scan).is_pending());
+        assert!(running().contains(id));
+        drop(scan);
+        assert!(!running().contains(id));
+    }
+
+    /// As after the document of `path` is stored.
+    pub(crate) async fn remove(
+        db: &PgPool,
+        id: &str,
+        path: &std::path::Path,
+    ) -> Result<(), String> {
+        let folder = folder(id, path);
         let (_, dev, ino) = read_regular(path, 100)?;
         remove_source(db, &folder, path, dev, ino).await
     }

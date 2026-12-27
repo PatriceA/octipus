@@ -124,7 +124,8 @@ dialog counts what is deleted, lists what stays and says what is running. Type t
 name of the workspace to agree. Running work is stopped, then everything that
 belongs only to this workspace is deleted, and you go on in your default
 workspace. This cannot be undone. No Git repository is deleted, also none in the
-workspace's own folder: the dialog lists each with its path.
+workspace's own folder. The dialog lists each with its path, and says so when it
+could not look at every file.
 
 If something was added meanwhile, the dialog shows the new list and asks again. If
 agents keep changing it, choose "Stop the work only" first. You can close the
