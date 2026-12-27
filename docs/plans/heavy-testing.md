@@ -50,7 +50,7 @@ Every entry already had a status; the open ones are now listed at the
 [top of the file](octipus-known-issues.md#open). Of the regression tests the two
 handoffs name, two were renamed when Node left the tests and the rest exist under
 their name. A pipeline that kept an old question after a merge (#91) is fixed. The
-missing limit on builds in parallel worktrees (#92) gets its own pull request.
+limit on builds in parallel worktrees (#92) is in place since 26 December 2026.
 
 ### Step 1. The web app on the real backend
 

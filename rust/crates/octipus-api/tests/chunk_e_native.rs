@@ -114,6 +114,38 @@ async fn search_backups_and_logs(base: &str) {
     }
 }
 
+/// Time saved: a triaged mail, a saved draft and an exported document of a
+/// personal session; a surfaced mail, a call that did not run and a note count
+/// for nothing. The rows are removed: later checks read the same mail.
+async fn time_saved(pool: &PgPool, base: &str) {
+    let session = "99999999-9999-4999-8999-999999999999";
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO sessions (id, user_id, channel_type, channel_id)
+           VALUES ('{session}', '{ALICE}', 'web', 'x');
+         INSERT INTO email_handled (user_id, provider, message_id, status, handled_at)
+           VALUES ('{ALICE}', 'imap', 'm1', 'handled', now()), ('{ALICE}', 'imap', 'm2', 'surfaced', NULL);
+         INSERT INTO tool_actions (id, user_id, session_id, agent_id, tool_id, tool_name, argument_hash, status, finished_at)
+           SELECT gen_random_uuid(), '{ALICE}', '{session}', 'a', split_part(n, '__', 1), n, 'h', s, now()
+             FROM (VALUES ('mail__save_mail_draft', 'completed'), ('documents__export_document', 'completed'),
+                          ('mail__save_mail_draft', 'not_executed'), ('notes__write_note', 'completed')) v(n, s);"
+    )))
+    .execute(pool)
+    .await
+    .unwrap();
+    let (_, digest) = call(base, "GET", "/api/digest/away", None).await;
+    assert_eq!(
+        digest["saved"],
+        json!({ "minutes": 27, "mail": 1, "drafts": 1, "documents": 1 })
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM email_handled WHERE user_id = '{ALICE}';
+         DELETE FROM sessions WHERE id = '{session}';"
+    )))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 async fn chunk_e_routes_stay_native() {
     let (pg, _url, pool) = common::start_pg().await;
@@ -127,6 +159,8 @@ async fn chunk_e_routes_stay_native() {
     assert_eq!(dg["tasks"][0]["title"], "From mail");
     assert_eq!(dg["unreadNotifications"], 1);
     assert_eq!(dg["empty"], false);
+    assert!(dg.get("saved").is_none(), "nothing done yet: {dg}");
+    time_saved(&pool, &base).await;
     assert!(
         dg["text"]
             .as_str()

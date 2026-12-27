@@ -33,6 +33,7 @@
 //!   egress coverage (no wave-1 group is in `UNJUDGED_EGRESS`) and metrics.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use serde_json::{Map, Value, json};
@@ -911,6 +912,25 @@ thread_local! {
     static NEST: std::cell::RefCell<Option<Nest>> = const { std::cell::RefCell::new(None) };
 }
 
+/// Marks the call it was made for as cancelled when it is dropped: a handler
+/// runs on its own thread, which dropping the call does not stop.
+pub struct CallGuard(Arc<AtomicBool>);
+
+impl CallGuard {
+    #[must_use]
+    pub fn new(ctx: &mut ToolContext) -> Self {
+        let flag = Arc::new(AtomicBool::new(false));
+        ctx.cancelled = Some(Arc::clone(&flag));
+        Self(flag)
+    }
+}
+
+impl Drop for CallGuard {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
 async fn run_handler(
     nest: Nest,
     group: &Arc<dyn ToolGroup>,
@@ -918,12 +938,13 @@ async fn run_handler(
     args: &Map<String, Value>,
     ctx: &ToolContext,
 ) -> Result<Value, ToolError> {
-    let (group, args, ctx, name) = (
+    let (group, args, mut ctx, name) = (
         Arc::clone(group),
         args.clone(),
         ctx.clone(),
         name.to_owned(),
     );
+    let _guard = CallGuard::new(&mut ctx);
     tokio::task::spawn_blocking(move || {
         NEST.with(|n| *n.borrow_mut() = Some(nest));
         let result = group.run(&name, &args, &ctx);

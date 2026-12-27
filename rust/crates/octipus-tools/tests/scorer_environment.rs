@@ -54,6 +54,7 @@ fn host(db: &PgPool, backend: Backend, root: &Path, background: &str) -> ToolSco
             sandbox_mode: SandboxMode::Off,
             ssh_agent: false,
             cli_runtimes: Vec::new(),
+            heavy: octipus_tools::heavy::HeavyLimits::default(),
         },
         flow_guard: true,
     };

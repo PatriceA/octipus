@@ -32,6 +32,7 @@ pub mod format;
 pub mod git;
 pub mod github;
 pub mod google_workspace;
+pub mod heavy;
 pub mod imagegen;
 mod js_regex;
 pub mod knowledge;
@@ -169,6 +170,9 @@ pub struct ToolContext {
     /// `metadata.companionAuthorityRevision`: a supervisor turn's settings
     /// revision; a mutation under a newer one is stale.
     pub companion_authority_revision: Option<i64>,
+    /// Set once nobody waits for the call any more (its run was cancelled);
+    /// filled in by the dispatcher ([`middleware::CallGuard`]).
+    pub cancelled: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 /// `egressRoleChain`: the ancestors' roles under the context metadata's

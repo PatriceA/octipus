@@ -1771,7 +1771,15 @@ impl NativeEffects {
         let exec = self.command_tools(&req.pipeline_id, &req.role).await;
         let budget: Duration = apply
             .iter()
-            .map(|(h, _)| Duration::from_millis(h.timeout_ms) + HOOK_OVERHEAD)
+            .map(|(h, _)| {
+                // A build may first wait for others to finish (#92).
+                let wait = if octipus_tools::heavy::is_heavy(&h.command) {
+                    octipus_tools::heavy::WAIT
+                } else {
+                    Duration::ZERO
+                };
+                Duration::from_millis(h.timeout_ms) + HOOK_OVERHEAD + wait
+            })
             .sum();
         let deadline = tokio::time::Instant::now() + budget;
         for (hook, run_in) in apply {

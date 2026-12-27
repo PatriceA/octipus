@@ -3106,6 +3106,13 @@ impl CliWorker {
                 set(&mut env, k, v.clone());
             }
         }
+        if let Some((k, v)) = setup
+            .process_env
+            .iter()
+            .find(|(k, _)| k == crate::heavy::HEAVY_ENV)
+        {
+            set(&mut env, k, v.clone());
+        }
         let scratch = Scratch::create(&setup.tmp_dir).map_err(CliError::plain)?;
         for (k, v) in scratch.env() {
             set(&mut env, &k, v);

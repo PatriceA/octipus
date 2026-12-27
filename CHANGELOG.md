@@ -256,11 +256,24 @@ labels reflect blast radius, not contract guarantees.
   conversation keeps the instructions it began with. See
   [Multi-repo workflows](docs/MULTI-REPO.md#instructions-and-repositories-of-a-workspace).
 
+- **A daily brief on the desktop home.** At the first use of the day, or after three
+  hours away, one card shows what needs you, today's to-dos, your next event and
+  what finished or failed. Close it and it stays closed. Where agents triaged
+  mail, saved drafts or made documents, it and the visit summary also show a
+  rough time-saved figure, labelled as an estimate.
+
 - **Triage on the to-do board.** A to-do assigned to the `pm` role is now broken
   into steps for the fitting roles, handed to one, or unassigned with a comment
   when it is too vague; a parent comes back to `pm` to be judged once its steps
   are finished. An optional **Triage column** shows what still waits. If you have
   to-dos assigned to `pm` today, its heartbeat handles them this way.
+
+- **Builds of many agents no longer overload the machine.** At most two builds or
+  test runs of all agents run at once; the others wait. None starts with less than
+  2 GB of disk space or 512 MB of memory free, and the agent is told why. Change it
+  with `agent.heavyCommandLimit`, `agent.heavyCommandMinFreeDiskMb` and
+  `agent.heavyCommandMinFreeMemoryMb`; `0` turns each one off.
+  [What is covered](docs/CLI-AGENTS.md#builds-and-test-runs) (known issue #92).
 
 - **Managed policy file.** An operator can lock settings and turn off the chat
   bots or the browser tools, and cap the permission mode of vendor CLIs, with

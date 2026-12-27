@@ -762,6 +762,7 @@ fn mounts_fixture(mode: SandboxMode) -> (tempfile::TempDir, ShellConfig, ToolCon
         sandbox_mode: mode,
         ssh_agent: false,
         cli_runtimes: Vec::new(),
+        heavy: octipus_tools::heavy::HeavyLimits::default(),
     };
     (dir, c, ctx(None))
 }
