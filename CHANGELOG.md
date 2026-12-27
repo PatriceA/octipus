@@ -583,6 +583,11 @@ labels reflect blast radius, not contract guarantees.
   updated mobile app, where you can switch it off. See
   [CHAT-CONTINUITY.md](docs/CHAT-CONTINUITY.md#told-on-the-phone).
 
+- **Attach any file in the terminal app.** `/attach <path>` takes PDFs, documents,
+  recordings and every other file up to 10 MiB, not only images. Typing `/attach `
+  and dropping a file on the terminal works too. See
+  [CHAT-CONTINUITY.md](docs/CHAT-CONTINUITY.md#files-in-the-terminal-app).
+
 ### Fixed
 
 - **A plugin with settings can be installed in the web app again.** "Continue to

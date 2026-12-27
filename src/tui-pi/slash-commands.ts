@@ -26,7 +26,7 @@ const gw = (entry: Omit<OctipusSlashCommand, 'source'>): OctipusSlashCommand => 
 
 export const OCTIPUS_SLASH_COMMANDS: OctipusSlashCommand[] = [
   // ── TUI-local ───────────────────────────────────────────────────
-  tui({ name: 'attach', description: 'Attach an image from clipboard or file', argumentHint: '[image-path]' }),
+  tui({ name: 'attach', description: 'Attach a file, or the clipboard image without a path', argumentHint: '[path]' }),
   tui({ name: 'copy', description: 'Copy the last response or the loaded transcript to the clipboard', argumentHint: '[last|transcript|code]' }),
   tui({ name: 'edit', description: 'Change one of your messages and send it again; everything after it leaves the chat' }),
   tui({ name: 'retry', description: 'Answer your last message again, in place of the last answer' }),

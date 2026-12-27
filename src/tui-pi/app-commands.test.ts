@@ -9,7 +9,7 @@ import type { AgentSessionEvent } from './gateway-adapter';
 import { installOctipusKeybindings } from './keybindings';
 
 const image = vi.hoisted(() => ({ read: vi.fn() }));
-vi.mock('./image-attachments', () => ({ readClipboardImage: image.read, readImageFile: image.read }));
+vi.mock('./attachments', () => ({ readClipboardImage: image.read, readAttachment: image.read }));
 
 const gateway = vi.hoisted(() => ({
   listener: (_event: AgentSessionEvent) => {},
@@ -225,6 +225,19 @@ test('clipboard image is acknowledged with a placeholder, uploaded, and the turn
   await t.app.stop();
 });
 
+test('a file that is no image is named, uploaded and not drawn', async () => {
+  image.read.mockResolvedValue({ name: 'report.pdf', mimeType: 'application/octet-stream', data: Buffer.alloc(2048).toString('base64') });
+  gateway.uploadAttachments.mockResolvedValue({ sessionId: 's', uploaded: [{ path: 'a/report.pdf', name: 'report.pdf' }] });
+  const t = mount();
+  t.submit('/attach "~/my  docs/at 3\u202fPM/report.pdf"');
+  await vi.waitFor(() => expect(t.text()).toContain('[file1] received: report.pdf (2 KB).'));
+  expect(image.read).toHaveBeenLastCalledWith('"~/my  docs/at 3\u202fPM/report.pdf"', expect.any(String));
+  expect(t.text().match(/report\.pdf/g)).toHaveLength(2); // the command and the line above, no picture
+  t.submit('Sum up [file1]');
+  await vi.waitFor(() => expect(gateway.sendChat).toHaveBeenCalledWith('s', 'Sum up [file1]', undefined, [{ path: 'a/report.pdf' }], undefined, expect.any(String)));
+  await t.app.stop();
+});
+
 test('a failed image upload says so and sends nothing', async () => {
   image.read.mockResolvedValue({ name: 'clipboard.png', mimeType: 'image/png', data: 'aW1hZ2U=' });
   gateway.uploadAttachments.mockRejectedValue(new Error('Each attachment must contain data and be no larger than 10 MiB.'));
@@ -233,7 +246,7 @@ test('a failed image upload says so and sends nothing', async () => {
   t.submit('/attach');
   await vi.waitFor(() => expect(t.text()).toContain('[image1] received'));
   t.submit('Look at [image1]');
-  await vi.waitFor(() => expect(t.text()).toContain('Message not sent: the image upload failed'));
+  await vi.waitFor(() => expect(t.text()).toContain('Message not sent: the upload failed'));
   expect(gateway.sendChat).not.toHaveBeenCalled();
   // A failure, not "the reply is ready".
   expect(attention.notify).toHaveBeenCalledWith('The turn failed');

@@ -164,23 +164,28 @@ lines; the web chat shows those the same way.
 What the model gets of an image, a recording or a document is in
 [Images and audio](MEDIA.md).
 
-### TUI images
+### Files in the terminal app
 
-Use `Alt+V`, `F9`, or `/attach` to attach an image from the local clipboard.
+`/attach <path>` attaches any file of the TUI host: a PDF, a document, an image,
+a recording. Quotes around the path and the backslashes a terminal writes when
+you drop a file on it are understood, so type `/attach ` and drop the file. A
+message takes 10 files of up to 10 MiB each.
+
+Use `Alt+V`, `F9`, or `/attach` without a path to attach an image from the local clipboard.
 `Ctrl+V` works when the terminal forwards that key to the application; terminal
-paste bindings can intercept it. `/attach "path/to/image.png"` works without a
+paste bindings can intercept it. `/attach` with a path works without a
 clipboard helper, including over SSH. The file is read on the TUI host and its
 bytes are sent to the gateway, so the backend need not share its filesystem.
 
-The composer inserts `[image1]`, `[image2]`, etc. and the transcript confirms
-local receipt. Send the marker with your question; deleting it omits that image.
+The composer inserts `[image1]`, `[file2]`, etc. and the transcript confirms
+local receipt. Send the marker with your question; deleting it omits that file.
 The gateway stores the file and appends its reference to the durable user message.
-Images require a full turn and cannot be reduced to text-only mid-turn steering.
+Files require a full turn and cannot be reduced to text-only mid-turn steering.
 
 Windows uses the system clipboard through PowerShell. macOS requires `pngpaste`;
 Linux uses `wl-paste` (Wayland) or `xclip` (X11). Clipboard failure is explicit,
 with the file-path command as the fallback. No inline terminal image renderer is
-required. Limits and backend image handling match the web chat.
+required. Limits and backend handling match the web chat.
 
 ## Told on the phone
 
