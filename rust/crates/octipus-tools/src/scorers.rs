@@ -1102,6 +1102,26 @@ impl ToolScorerHost {
         if let Some(e) = environment_error {
             return Ran::Refused(e);
         }
+        let slot = {
+            let (shell, ctx) = (self.settings.shell.clone(), self.scope.ctx.clone());
+            let (command, cwd) = (repaired.clone(), cwd.to_owned());
+            let abort = Arc::clone(&self.abort);
+            tokio::task::spawn_blocking(move || {
+                shell.heavy_slot(&command, &cwd, ctx.environment.as_ref(), &|| {
+                    abort.load(Ordering::SeqCst) || Instant::now() >= deadline
+                })
+            })
+            .await
+        };
+        let _slot = match slot {
+            Ok(Ok(slot)) => slot,
+            _ if self.cancelled() => {
+                return Ran::Cancelled("the run was cancelled before the check started");
+            }
+            _ if Instant::now() >= deadline => return Ran::Budget,
+            Ok(Err(e)) => return Ran::Refused(e.message().to_owned()),
+            Err(e) => return Ran::Error(e.to_string()),
+        };
         let left = deadline.saturating_duration_since(Instant::now());
         if left < Duration::from_millis(MIN_COMMAND_TIMEOUT_MS) {
             return Ran::Budget;

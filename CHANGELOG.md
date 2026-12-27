@@ -249,6 +249,13 @@ labels reflect blast radius, not contract guarantees.
   are finished. An optional **Triage column** shows what still waits. If you have
   to-dos assigned to `pm` today, its heartbeat handles them this way.
 
+- **Builds of many agents no longer overload the machine.** At most two builds or
+  test runs of all agents run at once; the others wait. None starts with less than
+  2 GB of disk space or 512 MB of memory free, and the agent is told why. Change it
+  with `agent.heavyCommandLimit`, `agent.heavyCommandMinFreeDiskMb` and
+  `agent.heavyCommandMinFreeMemoryMb`; `0` turns each one off.
+  [What is covered](docs/CLI-AGENTS.md#builds-and-test-runs) (known issue #92).
+
 - **Managed policy file.** An operator can lock settings and turn off the chat
   bots or the browser tools, and cap the permission mode of vendor CLIs, with
   `/etc/octipus/policy.toml`; nobody can lift these from inside Octipus. Check a

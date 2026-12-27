@@ -168,6 +168,7 @@ async fn a_sandboxed_command_reaches_the_network_only_through_the_bridged_proxy(
             sandbox_mode: SandboxMode::Required,
             ssh_agent: false,
             cli_runtimes: Vec::new(),
+            heavy: octipus_tools::heavy::HeavyLimits::default(),
         })
         .with_egress(judge.clone())
         .with_bridge_launcher(launcher),

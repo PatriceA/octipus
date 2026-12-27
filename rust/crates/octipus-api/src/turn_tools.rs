@@ -1282,6 +1282,7 @@ pub(crate) async fn run_shell_checked(
     }
     before.await.map_err(DispatchError::NotExecuted)?;
     ctx.authorization_source = Some(decision.source.unwrap_or_else(|| "policy".into()));
+    let _guard = octipus_tools::middleware::CallGuard::new(&mut ctx);
     tokio::task::spawn_blocking(move || group.run("run", &args, &ctx))
         .await
         .map_err(|e| fail(e.to_string()))?

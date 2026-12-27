@@ -33,6 +33,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use crate::cli_agent::command::redacted_command;
 use crate::run_profile::{
@@ -51,11 +52,13 @@ use super::{
 };
 use crate::egress_proxy::{self, EgressProxy, ProxyOptions};
 use crate::environment::{
-    Backend, Env, ToolHome, environment_exec, environment_shell_options, environment_tool_home,
-    exec_in_environment, resolve_environment_cwd, set_all, spawn_in_environment, with_tool_home,
+    Backend, Env, ExecutionEnvironment, ToolHome, environment_exec, environment_shell_options,
+    environment_tool_home, exec_in_environment, resolve_environment_cwd, set_all,
+    spawn_in_environment, with_tool_home,
 };
 use crate::filesystem::session_cwd;
 use crate::git::{EgressJudge, EgressTarget};
+use crate::heavy::{HeavyLimits, Slot};
 use crate::permissions::{Level, Permission};
 use crate::workspace_fs::{WorkspaceConfig, WorkspaceFs};
 use crate::{Handler, ToolContext, ToolError, ToolGroup, parameter_schema};
@@ -99,6 +102,30 @@ pub struct ShellConfig {
     pub ssh_agent: bool,
     /// `security.cliRuntimes` as configured (checked per call).
     pub cli_runtimes: Vec<CliRuntime>,
+    /// `agent.heavyCommand*` (#92).
+    pub heavy: HeavyLimits,
+}
+
+impl ShellConfig {
+    /// The slot of a build or test run on this machine (#92); `None` for
+    /// other commands. Blocks while all are taken.
+    ///
+    /// # Errors
+    /// `NotExecuted` with why the command must not start now.
+    pub(crate) fn heavy_slot(
+        &self,
+        command: &str,
+        cwd: &str,
+        environment: Option<&ExecutionEnvironment>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<Slot>, ToolError> {
+        if environment.is_some_and(|e| e.backend == Backend::Ssh) {
+            return Ok(None);
+        }
+        self.heavy
+            .admit(command, Path::new(cwd), cancelled)
+            .map_err(ToolError::NotExecuted)
+    }
 }
 
 /// The pipeline lookups `profileCommand` reads; the agent-turn builder
@@ -406,9 +433,16 @@ fn process_started() -> std::time::SystemTime {
 /// `staleCleaned`: stale socket directories are removed once per process.
 static STALE_CLEANED: std::sync::Once = std::sync::Once::new();
 
-/// The exit hook that keeps a background command's proxy until it ends.
-fn on_exit(proxy: Option<EgressProxy>) -> Option<Box<dyn FnOnce() + Send>> {
-    proxy.map(|p| Box::new(move || drop(p)) as Box<dyn FnOnce() + Send>)
+fn cancelled(ctx: &ToolContext) -> bool {
+    ctx.cancelled
+        .as_ref()
+        .is_some_and(|c| c.load(Ordering::SeqCst))
+}
+
+/// The exit hook that keeps a background command's proxy and slot until it ends.
+fn on_exit(proxy: Option<EgressProxy>, slot: Option<Slot>) -> Option<Box<dyn FnOnce() + Send>> {
+    (proxy.is_some() || slot.is_some())
+        .then(|| Box::new(move || drop((proxy, slot))) as Box<dyn FnOnce() + Send>)
 }
 
 /// `advisoryWarned`: the unenforced-policy warning, once per process.
@@ -940,6 +974,10 @@ impl Shell {
         options.timeout = Some(timer_duration(timeout));
         options.unsafe_shell = unsafe_shell;
         self.kubeconfig(ctx, &mut options)?;
+        // Waited for outside the command's own time limit.
+        let _slot = self
+            .config
+            .heavy_slot(command, &cwd, ctx.environment.as_ref(), &|| cancelled(ctx))?;
         // The environment's `network` wins over the call's (`...shellRunOptions`).
         let result = if let Some(environment) = &ctx.environment {
             // A local (host or sandbox) environment runs on this machine, so the
@@ -999,6 +1037,9 @@ impl Shell {
             shell_run_options(&self.config, ctx, args_env(args), home.as_ref(), Some(&cwd))?;
         options.unsafe_shell = args.get("useShell") == Some(&Value::Bool(true));
         self.kubeconfig(ctx, &mut options)?;
+        let slot = self
+            .config
+            .heavy_slot(command, &cwd, ctx.environment.as_ref(), &|| cancelled(ctx))?;
         let pid = if let Some(environment) = &ctx.environment {
             let proxy = self.environment_egress(environment, ctx, &mut options)?;
             spawn_in_environment(
@@ -1008,13 +1049,13 @@ impl Shell {
                 &cwd,
                 options,
                 ctx.account_authority,
-                on_exit(proxy),
+                on_exit(proxy, slot),
             )?
         } else {
             options.allow_network = args.get("network") == Some(&Value::Bool(true));
             // The proxy lives as long as the background process.
             let proxy = self.shell_egress(ctx, &mut options)?;
-            exec::spawn_background(command, &cwd, &options, on_exit(proxy))?
+            exec::spawn_background(command, &cwd, &options, on_exit(proxy, slot))?
         };
         let mut out = json!({ "pid": pid, "command": command, "status": "running" });
         if let (Some(o), Some(r)) = (out.as_object_mut(), rewrite_fields(requested, command)) {
@@ -1232,6 +1273,77 @@ impl Shell {
 mod tests {
     use super::*;
 
+    /// Known issue #92: a build that must not start is refused before it runs,
+    /// also once its run was cancelled, and a background one keeps its slot
+    /// until it ends. Other commands are not affected.
+    #[tokio::test]
+    async fn builds_wait_for_room_and_hold_their_slot_issue92() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = tempfile::tempdir().unwrap();
+        let ctx = ToolContext {
+            user_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1".into(),
+            ..ToolContext::default()
+        };
+        let shell = |heavy: HeavyLimits| {
+            Shell::new(ShellConfig {
+                workspace: WorkspaceConfig {
+                    root_path: root.path().to_string_lossy().into_owned(),
+                    additional_paths: Vec::new(),
+                    session_folders: false,
+                },
+                sandbox_mode: SandboxMode::Off,
+                ssh_agent: false,
+                cli_runtimes: Vec::new(),
+                heavy,
+            })
+        };
+        let args = |command: &str| {
+            let mut m = Map::new();
+            m.insert("command".into(), json!(command));
+            m
+        };
+        let one = HeavyLimits {
+            max: 1,
+            dir: root.path().join("slots"),
+            ..HeavyLimits::default()
+        };
+        let cwd = resolve_shell_cwd(None, &ctx, &shell(one.clone()).config.workspace).unwrap();
+        std::fs::create_dir_all(&cwd).unwrap();
+        let make = Path::new(&cwd).join("make");
+        std::fs::write(&make, "#!/bin/sh\ntouch built\nsleep 1\n").unwrap();
+        std::fs::set_permissions(&make, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let built = Path::new(&cwd).join("built");
+
+        let full = shell(HeavyLimits {
+            min_free_disk_mb: u64::MAX,
+            ..HeavyLimits::default()
+        });
+        for run in [Shell::run_command, Shell::run_background] {
+            let err = run(&full, &args("./make"), &ctx).unwrap_err();
+            assert!(matches!(&err, ToolError::NotExecuted(m) if m.contains("disk space")));
+        }
+        assert!(full.run_command(&args("echo ok"), &ctx).is_ok());
+
+        let mut stopped = ctx.clone();
+        drop(crate::middleware::CallGuard::new(&mut stopped));
+        let s = shell(one.clone());
+        let err = s.run_command(&args("./make"), &stopped).unwrap_err();
+        assert!(err.message().contains("cancelled"), "{}", err.message());
+        assert!(!built.exists());
+
+        s.run_background(&args("./make"), &ctx).unwrap();
+        assert!(one_is_taken(&one));
+        // Waits for the background build, then runs.
+        s.run_command(&args("./make"), &ctx).unwrap();
+        assert!(built.exists() && !one_is_taken(&one));
+    }
+
+    /// Is the only slot of `limits` held?
+    fn one_is_taken(limits: &HeavyLimits) -> bool {
+        let slot = std::fs::File::open(limits.dir.join("slot-0")).unwrap();
+        rustix::fs::flock(&slot, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_err()
+    }
+
     #[test]
     fn permission_action_follows_the_command() {
         let s = Shell::new(ShellConfig {
@@ -1243,6 +1355,7 @@ mod tests {
             sandbox_mode: SandboxMode::Off,
             ssh_agent: false,
             cli_runtimes: Vec::new(),
+            heavy: crate::heavy::HeavyLimits::default(),
         });
         let run = &s.handlers()[0];
         let a = |c: &str| {
@@ -1295,6 +1408,7 @@ mod tests {
             sandbox_mode: SandboxMode::Off,
             ssh_agent: false,
             cli_runtimes: Vec::new(),
+            heavy: crate::heavy::HeavyLimits::default(),
         });
         let space = "0b5e1f7a-1c2d-4e3f-8a9b-0c1d2e3f4a5b";
         let mut ctx = ToolContext {
@@ -1354,6 +1468,7 @@ mod tests {
             sandbox_mode: SandboxMode::Off,
             ssh_agent: false,
             cli_runtimes: Vec::new(),
+            heavy: crate::heavy::HeavyLimits::default(),
         };
         let ctx = ToolContext {
             user_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1".into(),
@@ -1515,6 +1630,7 @@ mod tests {
             sandbox_mode: SandboxMode::Off,
             ssh_agent: false,
             cli_runtimes: Vec::new(),
+            heavy: crate::heavy::HeavyLimits::default(),
         };
         let ctx = ToolContext {
             user_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1".into(),
@@ -1608,6 +1724,7 @@ mod tests {
             sandbox_mode: SandboxMode::Off,
             ssh_agent: false,
             cli_runtimes: Vec::new(),
+            heavy: crate::heavy::HeavyLimits::default(),
         };
         let ctx = ToolContext {
             user_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1".into(),
@@ -1710,6 +1827,7 @@ mod tests {
             sandbox_mode: SandboxMode::Off,
             ssh_agent: false,
             cli_runtimes: Vec::new(),
+            heavy: crate::heavy::HeavyLimits::default(),
         };
         let judge = |enforced| {
             Arc::new(

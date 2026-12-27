@@ -382,6 +382,7 @@ fn settings() -> ScorerSettings {
             sandbox_mode: SandboxMode::Off,
             ssh_agent: false,
             cli_runtimes: Vec::new(),
+            heavy: octipus_tools::heavy::HeavyLimits::default(),
         },
         flow_guard: true,
     }

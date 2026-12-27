@@ -5864,6 +5864,24 @@ fn failed_lane_git_commands_release_lock_and_allow_retry() {
     assert_eq!(git.head().unwrap(), base);
 }
 
+/// Known issue #92: the build output of a merged lane goes with its worktree.
+#[test]
+fn a_merged_lanes_build_output_is_deleted_issue92() {
+    let (_dir, git) = repo();
+    std::fs::write(git.repo.join(".gitignore"), "target/\n").unwrap();
+    sh(&git.repo, &["add", "-A"]);
+    sh(&git.repo, &["commit", "-q", "-m", "ignore"]);
+    let lane = git.add("lane0092", &git.head().unwrap()).unwrap();
+    std::fs::write(lane.join("shared.txt"), "lane\n").unwrap();
+    std::fs::create_dir_all(lane.join("target/debug")).unwrap();
+    std::fs::write(lane.join("target/debug/app"), "binary").unwrap();
+    git.merge("lane0092", "lane work", &[]).unwrap();
+    git.remove("lane0092");
+    let merged = std::fs::read_to_string(git.repo.join("shared.txt")).unwrap();
+    assert_eq!(merged, "lane\n");
+    assert!(!lane.exists());
+}
+
 /// Concurrent lane worktree add and remove on one repository must not race
 /// on `.git/worktrees/*/commondir` (the `skip_during_work_...` gate flake).
 #[test]
