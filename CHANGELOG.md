@@ -123,6 +123,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
+- **`projectPath` of a chat message counts.** `POST /api/chat` and the gateway's
+  `chat.send` ignored it. A new conversation now works in that folder. A folder
+  outside the allowed ones is refused, and so is another folder for an existing
+  conversation. The terminal app sends the folder it was started in: start it in a
+  folder of `workspace.additionalPaths` or the workspace files.
+
 - Build the backend with Rust 1.101.0 in development, CI, and Docker.
 - **Plugins that need Node.js are refused.** A package whose server starts with
   Node.js, Bun or Deno can no longer be installed. One you already have stays
@@ -242,6 +248,13 @@ labels reflect blast radius, not contract guarantees.
   package with a `.js` page was refused.
 
 ### Added
+
+- **Instructions and repositories for a workspace.** The owner of a personal
+  workspace can give it instructions that every new conversation there follows,
+  including child agents, pipeline stages, vendor CLIs and Companion, and a list of
+  repositories. New threads start in the default repository. An existing
+  conversation keeps the instructions it began with. See
+  [Multi-repo workflows](docs/MULTI-REPO.md#instructions-and-repositories-of-a-workspace).
 
 - **A daily brief on the desktop home.** At the first use of the day, or after three
   hours away, one card shows what needs you, today's to-dos, your next event and
@@ -531,6 +544,31 @@ labels reflect blast radius, not contract guarantees.
 - **A new chat opens although the connection is slow.** When the list of chats
   arrived while a new one was being created, the web app opened the latest old chat
   instead, and the next message went there.
+
+- The first message of a new conversation in the terminal app got "Session not
+  found" from the Rust backend. It now also counts the `workspaceId` that a client
+  sends with it.
+
+- In the terminal chat and the editor, a message the server does not take comes back
+  to the composer with the reason; sending it again goes without a project folder
+  only if the folder itself was refused.
+
+- A chat no longer misses messages when the connection comes back, or a pipeline
+  stage ends, while it is still loading.
+
+- A file attached to the first message of a chat with a project folder is copied
+  into that folder, so the agent finds it.
+
+- Files attached to a chat with a project folder no longer show up in its git
+  repository. Octipus puts a `.gitignore` in `.octipus/attachments/` and
+  `.octipus/media/cache/`.
+
+- Light threads, Companion sessions and the default repository follow the default
+  execution environment, as new chats do. A folder it does not approve is refused
+  before anything starts, and the workspace's repository list says so.
+
+- A prompt too long for a vendor CLI's command line fails with what to shorten, not
+  with "Argument list too long".
 
 - **A pipeline question you settled another way goes away.** When you answered a
   paused pipeline by changing its plan and resuming it, the old question stayed

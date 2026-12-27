@@ -998,3 +998,158 @@ async fn a_stage_works_only_in_a_repository_of_the_owners_folders() {
     pool.close().await;
     drop(pg);
 }
+
+/// Every stage gets the instructions of the workspace the run belongs to.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stage_gets_the_workspace_instructions() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let files = format!("users/{ALICE}/workspaces/default/files");
+    std::fs::create_dir_all(root.path().join(files)).unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    seed(&pool, &fake, root.path()).await;
+    exec(
+        &pool,
+        "INSERT INTO workspace_projects (workspace_id, instructions) SELECT id, 'Answer in Dutch.' FROM workspaces;
+         INSERT INTO pipeline_templates (name, description, is_preset, steps) VALUES
+           ('told', 'Told', false, '[
+             {\"name\": \"One\", \"topic\": \"walk-auditor\", \"promptTemplate\": \"first stage\"},
+             {\"name\": \"Two\", \"topic\": \"walk-auditor\", \"promptTemplate\": \"second stage\"}
+           ]'::jsonb);",
+    )
+    .await;
+    let app = router(state(&pool));
+    let (status, body) = request(
+        &app,
+        "POST",
+        "/api/pipelines",
+        Some(json!({"templateName": "told", "description": "Check"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let id = body["pipelineId"].as_str().unwrap();
+    let end = wait_for(&pool, id, &["completed", "failed", "paused", "stopped"]).await;
+    let nodes: Vec<String> = sqlx::query_scalar("SELECT n::text FROM pipeline_nodes n")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(end, "completed", "{nodes:?}");
+    let chats = fake.chats.lock().unwrap().clone();
+    for stage in ["first stage", "second stage"] {
+        let sent = chats
+            .iter()
+            .map(|c| c["messages"].to_string())
+            .find(|m| m.contains(stage))
+            .unwrap_or_else(|| panic!("{stage} did not run"));
+        assert_eq!(
+            sent.matches("# Workspace instructions").count(),
+            1,
+            "{sent}"
+        );
+        assert!(sent.contains("Answer in Dutch."), "{sent}");
+    }
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// So does every stage of a parallel lane, which works in its own worktree.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lane_gets_the_workspace_instructions() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let repo = root
+        .path()
+        .join(format!("users/{ALICE}/workspaces/default/files/repo"));
+    std::fs::create_dir_all(&repo).unwrap();
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "base",
+        ],
+    ] {
+        let done = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .status()
+            .unwrap();
+        assert!(done.success());
+    }
+    let slow = |lane: &str| json!({"when": lane, "content": "done", "delay_ms": 500});
+    let fake = Fake::start(vec![slow("Lane A"), slow("Lane B")]).await;
+    seed(&pool, &fake, root.path()).await;
+    // The run comes with its repository and a plan of two independent items.
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO workspace_projects (workspace_id, instructions) SELECT id, 'Answer in Dutch.' FROM workspaces;
+             INSERT INTO pipeline_templates (name, description, is_preset, steps) VALUES
+               ('lanes', 'Lanes', false, '[
+                 {{\"name\": \"Plan\", \"topic\": \"walk-auditor\", \"promptTemplate\": \"plan it\"}},
+                 {{\"name\": \"Item\", \"topic\": \"walk-auditor\", \"promptTemplate\": \"item stage\",
+                   \"loopOverPlan\": true, \"readOnly\": true, \"maxParallelItems\": 2}}
+               ]'::jsonb);
+             CREATE FUNCTION with_repo() RETURNS trigger LANGUAGE plpgsql AS $f$
+               BEGIN NEW.metadata = coalesce(NEW.metadata, '{{}}'::jsonb) || jsonb_build_object('repoPath', '{}'); RETURN NEW; END $f$;
+             CREATE TRIGGER with_repo BEFORE INSERT ON pipelines FOR EACH ROW EXECUTE FUNCTION with_repo();
+             CREATE FUNCTION with_plan() RETURNS trigger LANGUAGE plpgsql AS $f$
+               BEGIN INSERT INTO plan_items (pipeline_id, ordinal, title, touches) VALUES
+                 (NEW.id, 0, 'Lane A', '[\"a.txt\"]'), (NEW.id, 1, 'Lane B', '[\"b.txt\"]'); RETURN NULL; END $f$;
+             CREATE TRIGGER with_plan AFTER INSERT ON pipelines FOR EACH ROW EXECUTE FUNCTION with_plan();",
+            repo.canonicalize().unwrap().display()
+        ),
+    )
+    .await;
+    let app = router(state(&pool));
+    let (status, body) = request(
+        &app,
+        "POST",
+        "/api/pipelines",
+        Some(json!({"templateName": "lanes", "description": "Check"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let id = body["pipelineId"].as_str().unwrap();
+    let end = wait_for(&pool, id, &["completed", "failed", "paused", "stopped"]).await;
+    let items: Vec<String> = sqlx::query_scalar("SELECT i::text FROM plan_items i")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(end, "completed", "{items:?}");
+    let laned: i64 = sqlx::query_scalar("SELECT count(*) FROM plan_items WHERE lane ? 'state'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(laned, 2, "both items ran in a lane: {items:?}");
+    let chats = fake.chats.lock().unwrap().clone();
+    let stages: Vec<String> = chats
+        .iter()
+        .map(|c| c["messages"].to_string())
+        .filter(|m| m.contains("item stage"))
+        .collect();
+    for lane in ["Lane A", "Lane B"] {
+        assert!(
+            stages.iter().any(|m| m.contains(lane)),
+            "{lane}: {stages:?}"
+        );
+    }
+    for sent in &stages {
+        assert_eq!(
+            sent.matches("# Workspace instructions").count(),
+            1,
+            "{sent}"
+        );
+        assert!(sent.contains("Answer in Dutch."), "{sent}");
+    }
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}

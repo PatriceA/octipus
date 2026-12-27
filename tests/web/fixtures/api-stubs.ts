@@ -1,5 +1,6 @@
 import type { Page, Route } from '@playwright/test';
 import { companionSettingsSchema } from '../../../src/shared/companion-supervision';
+import type { WorkspaceProject, WorkspaceRepo } from '../../../src/shared/workspace-project';
 
 /**
  * Reusable API route stubs — paths mirror the real Elysia routes in
@@ -15,6 +16,15 @@ export function json(route: Route, status: number, body: unknown): Promise<void>
     contentType: 'application/json',
     body: typeof body === 'string' ? body : JSON.stringify(body),
   });
+}
+
+/** `GET /api/me/workspaces/{id}/project`, never saved unless said otherwise. */
+export function workspaceProject(workspaceId: string, more: Partial<WorkspaceProject> = {}): WorkspaceProject {
+  return { workspaceId, instructions: '', revision: 0, updatedAt: null, repos: [], ...more };
+}
+
+export function workspaceRepo(rootPath: string, more: Partial<WorkspaceRepo> = {}): WorkspaceRepo {
+  return { rootPath, name: rootPath.split('/').at(-1) ?? rootPath, baseBranch: null, isDefault: false, available: true, reason: null, ...more };
 }
 
 /** Change the primary conversation route without reloading the document or losing drafts. */
@@ -553,6 +563,8 @@ export async function stubAllDefaults(page: Page): Promise<void> {
     ...companionSettingsSchema.parse({}), settingsId: null, revision: 0, supervisorSessionId: null,
   }));
   await stubWorkspaces(page);
+  // A workspace without instructions or repositories.
+  await page.route('**/api/me/workspaces/*/project', route => json(route, 200, workspaceProject(new URL(route.request().url()).pathname.split('/').at(-2) ?? '')));
   await stubHealth(page);
   await stubSessions(page);
   await stubModels(page);

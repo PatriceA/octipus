@@ -29,12 +29,25 @@ use super::sessions::{body_object, find_scoped, has_chat_scope, is_shared_worksp
 use crate::AppState;
 use crate::gateway::handlers::commands::{ModelChoice, choose_model, no_text};
 use crate::pipeline::{Failure, Principal, Reply, Workspace};
+use crate::project_folder::{self, NotAssigned};
 
 fn scope_missing() -> Reply {
     Reply::status(
         StatusCode::FORBIDDEN,
         json!({ "error": "API token missing required scope \"api:chat\"" }),
     )
+}
+
+fn folder_refused(why: NotAssigned) -> Result<Reply, Failure> {
+    let (status, code) = match why {
+        NotAssigned::Busy(_) => (StatusCode::CONFLICT, "project_conflict"),
+        NotAssigned::Refused(_) => (StatusCode::BAD_REQUEST, "project_unavailable"),
+        NotAssigned::Failed(why) => return Err(Failure::internal(why)),
+    };
+    Ok(Reply::status(
+        status,
+        json!({ "error": why.message(), "code": code }),
+    ))
 }
 
 fn model_unavailable(why: &str) -> Reply {
@@ -76,6 +89,8 @@ struct ChatBody {
     file_refs: Vec<Value>,
     /// The model this turn's root agent runs on, instead of the session's.
     model: Option<String>,
+    /// The project folder of the conversation; empty is not given.
+    project_path: Option<String>,
     /// The client's own id for this turn, echoed on `chat.sent` and on the
     /// events that end it.
     turn_id: Option<String>,
@@ -125,7 +140,6 @@ fn parse_body(b: &Map<String, Value>) -> Result<ChatBody, Failure> {
         Some(_) => return Err(invalid()),
     };
     boolean("devMode")?;
-    string("projectPath")?;
     match b.get("renders") {
         None => {}
         Some(Value::Array(r))
@@ -168,6 +182,7 @@ fn parse_body(b: &Map<String, Value>) -> Result<ChatBody, Failure> {
         spoken: boolean("spoken")?,
         file_refs,
         model: string("model")?,
+        project_path: string("projectPath")?.filter(|p| !p.is_empty()),
         turn_id,
         want: Diagnostics {
             tools_used: boolean("toolsUsed")?,
@@ -249,8 +264,6 @@ async fn chat_turn(
             Err(why) => return Ok(model_unavailable(&why)),
         },
     };
-    // ponytail: devMode / projectPath are dropped (the non-admin rule); an
-    // admin's dev session comes with the dev-mode tool group.
     // An admin also finds another user's chat by id: the turn is refused
     // there, and as on the socket nobody is told of it.
     let mut own = true;
@@ -263,9 +276,19 @@ async fn chat_turn(
                 ));
             };
             own = may_act(Some(&session), &user.id);
+            if let Some(path) = &body.project_path
+                && !octipus_agent::service::is_session_control_message(&body.message)
+                && let Err(why) =
+                    Box::pin(project_folder::for_message(state, &user.id, id, path)).await
+            {
+                return folder_refused(why);
+            }
             id.clone()
         }
-        None => create_session(db, p, &user.id, body).await?,
+        None => match new_session(state, db, p, &user.id, body).await? {
+            Ok(id) => id,
+            Err(refused) => return Ok(refused),
+        },
     };
     // A bare number answers the session's open question (#52): channels
     // without buttons reply with the option's position.
@@ -534,28 +557,53 @@ async fn module_on(state: &AppState, module: &str) -> bool {
     }
 }
 
+/// The personal workspace a request runs in; `None` in a space.
+fn personal(p: &Principal) -> Option<String> {
+    match &p.workspace {
+        Some(Workspace::Personal { id }) => Some(id.clone()),
+        Some(Workspace::Shared { .. }) | None => None,
+    }
+}
+
+/// The conversation of a message without one, in the folder it names.
+async fn new_session(
+    state: &AppState,
+    db: &PgPool,
+    p: &Principal,
+    user: &str,
+    body: &ChatBody,
+) -> Result<Result<String, Reply>, Failure> {
+    let context = match &body.project_path {
+        None => json!({}),
+        Some(path) => {
+            let ws = personal(p);
+            match Box::pin(project_folder::for_new(state, user, ws.as_deref(), path)).await {
+                Ok(context) => context,
+                Err(why) => return folder_refused(why).map(Err),
+            }
+        }
+    };
+    create_session(db, p, user, body, context).await.map(Ok)
+}
+
 /// `repos.sessions.create` of an auto-created chat session.
 async fn create_session(
     db: &PgPool,
     p: &Principal,
     user: &str,
     body: &ChatBody,
+    mut context: Value,
 ) -> Result<String, Failure> {
-    let ws = match &p.workspace {
-        Some(Workspace::Personal { id }) => Some(id.clone()),
-        Some(Workspace::Shared { .. }) | None => None,
-    };
+    let ws = personal(p);
     if is_shared_workspace(db, ws.as_deref()).await? {
         return Err(Failure::internal(
             "Personal content cannot be written into a shared workspace",
         ));
     }
     let suffix: String = uuid::Uuid::new_v4().simple().to_string()[..8].to_owned();
-    let context = if body.one_shot {
-        json!({ "oneShot": true })
-    } else {
-        json!({})
-    };
+    if body.one_shot {
+        context["oneShot"] = json!(true);
+    }
     let title = octipus_agent::text::js_slice(&body.message, 0, 100);
     Ok(sqlx::query_scalar(
         "INSERT INTO sessions (user_id, workspace_id, channel_type, channel_id, title, context, metadata)

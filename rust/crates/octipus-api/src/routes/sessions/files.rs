@@ -1172,6 +1172,8 @@ pub(crate) async fn attachments(
             }
             fs.ensure_root()
                 .map_err(|e| Failure::internal(e.to_string()))?;
+            crate::project_folder::ignore_attachments(&fs)
+                .map_err(|e| Failure::internal(e.to_string()))?;
             let mut uploaded = vec![];
             for (_, file, ctype, data) in files {
                 let raw = if file.is_empty() {
@@ -1187,7 +1189,11 @@ pub(crate) async fn attachments(
                     })
                     .collect();
                 let name = String::from_utf16_lossy(&clean[clean.len().saturating_sub(120)..]);
-                let path = format!(".octipus/attachments/{}/{name}", uuid::Uuid::new_v4());
+                let path = format!(
+                    "{}/{}/{name}",
+                    crate::project_folder::uploads_of(s.id()),
+                    uuid::Uuid::new_v4()
+                );
                 let target = fs
                     .resolve(&path)
                     .map_err(|_| invalid(&fs.refusal_message(&path)))?;

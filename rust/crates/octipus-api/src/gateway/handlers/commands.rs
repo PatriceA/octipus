@@ -724,7 +724,16 @@ impl Dispatcher {
         // /^[0-9a-f-]{36}$/ also files a channel-style row for a 36-char
         // dash/hex id that is not one.
         if let Some(session) = ctx.session.filter(|s| super::is_uuid(s)) {
-            resolve_session(ctx.db, session, ctx.user, ctx.client_type, ctx.workspace).await?;
+            resolve_session(
+                &state,
+                ctx.db,
+                session,
+                ctx.user,
+                ctx.client_type,
+                ctx.workspace,
+                None,
+            )
+            .await?;
         }
         text(
             crate::routes::skills::selection_command(&state, ctx.user, ctx.session, ctx.raw)
@@ -1054,47 +1063,98 @@ pub(crate) fn no_text(id: &str) -> String {
     )
 }
 
-/// `resolveSession` of a uuid: the caller's existing chat, or a new one in
-/// the turn workspace (`turnWorkspaceId`).
-async fn resolve_session(
+/// Whether `user` may chat in the stored `session`; `None` when it is not
+/// stored.
+async fn usable_session(
     db: &PgPool,
     session: &str,
     user: &str,
-    channel: &str,
-    workspace: Option<&str>,
-) -> Result<(), String> {
-    let e = |e: sqlx::Error| e.to_string();
+) -> Result<Option<Result<(), String>>, String> {
     let existing: Option<(String, String)> =
         sqlx::query_as("SELECT user_id::text, kind FROM sessions WHERE id = $1::uuid")
             .bind(session)
             .fetch_optional(db)
             .await
-            .map_err(e)?;
-    if let Some((owner, kind)) = existing {
-        // A room is never resolved as a personal chat, its creator included.
-        return if kind == "room" || owner != user {
+            .map_err(|e| e.to_string())?;
+    // A room is never resolved as a personal chat, its creator included.
+    Ok(existing.map(|(owner, kind)| {
+        if kind == "room" || owner != user {
             Err("Session not found".into())
         } else {
             Ok(())
-        };
+        }
+    }))
+}
+
+/// Why [`resolve_session`] makes no conversation.
+pub(super) enum NotStarted {
+    /// The project folder the client names is not taken.
+    Folder(crate::project_folder::NotAssigned),
+    Other(String),
+}
+
+impl From<String> for NotStarted {
+    fn from(why: String) -> Self {
+        Self::Other(why)
+    }
+}
+
+impl From<NotStarted> for String {
+    fn from(e: NotStarted) -> Self {
+        match e {
+            NotStarted::Folder(why) => why.message().to_owned(),
+            NotStarted::Other(why) => why,
+        }
+    }
+}
+
+/// `resolveSession` of a uuid: the caller's existing chat, or a new one in
+/// the turn workspace (`turnWorkspaceId`), which works in `project` when the
+/// client names a folder.
+pub(super) async fn resolve_session(
+    state: &crate::AppState,
+    db: &PgPool,
+    session: &str,
+    user: &str,
+    channel: &str,
+    workspace: Option<&str>,
+    project: Option<&str>,
+) -> Result<(), NotStarted> {
+    let e = |e: sqlx::Error| e.to_string();
+    if let Some(found) = usable_session(db, session, user).await? {
+        return found.map_err(NotStarted::Other);
     }
     // `EXISTING_ONLY_CHANNELS`.
     if channel == "remote-room" {
-        return Err("Session not found".into());
+        return Err(NotStarted::Other("Session not found".into()));
     }
     let ws = turn_workspace(db, user, workspace).await?;
-    sqlx::query(
-        "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, title, status)
-         VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $1, $5, 'active')",
+    let context = match project {
+        None => json!({}),
+        Some(path) => Box::pin(crate::project_folder::for_new(state, user, Some(&ws), path))
+            .await
+            .map_err(NotStarted::Folder)?,
+    };
+    let made = sqlx::query(
+        "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, title, status, context)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $1, $5, 'active', $6::jsonb) ON CONFLICT (id) DO NOTHING",
     )
     .bind(session)
     .bind(user)
     .bind(&ws)
     .bind(channel)
     .bind(format!("{channel} conversation"))
+    .bind(context.to_string())
     .execute(db)
     .await
     .map_err(e)?;
+    if made.rows_affected() == 0 {
+        // Another frame of this client made it first.
+        return usable_session(db, session, user)
+            .await?
+            .unwrap_or_else(|| Err("Session not found".into()))
+            .map_err(NotStarted::Other);
+    }
     tracing::info!(session_id = session, channel, workspace_id = %ws, "Created session for UUID");
     Ok(())
 }

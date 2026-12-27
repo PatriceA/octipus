@@ -123,7 +123,10 @@ an operator's live CLI history. Codex's protocol is documented in the
 The web UI uploads pasted, dropped or selected files of any kind to the
 session's workspace through `POST /api/sessions/:id/attachments`. Limits are ten
 attachments per message and 10 MiB per file; the composer says which files it
-left out and why. Generated directories prevent name collisions. If an upload
+left out and why. Generated directories prevent name collisions. In a project
+folder they are in `.octipus/attachments/`, and copies for the model in
+`.octipus/media/cache/`. Octipus puts a `.gitignore` in both so that git leaves
+them out. If an upload
 fails, the message and its files return to the composer.
 
 Pasted text of 32 KiB or more is attached as `pasted-text.txt` instead of being
