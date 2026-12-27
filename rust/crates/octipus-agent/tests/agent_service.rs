@@ -2069,6 +2069,14 @@ async fn kept_messages_run_in_the_saved_order_with_their_edits() {
         .map(|p| p["turnId"].clone())
         .collect();
     assert_eq!(turns, [json!("t2"), json!("t1")]);
+    // Each kept turn starts with `chat.sent` under its own turn id: the TUI
+    // takes it as the turn that runs then (steering v2, S7c).
+    let started: Vec<_> = rig
+        .published("chat.sent")
+        .iter()
+        .map(|p| p["turnId"].clone())
+        .collect();
+    assert_eq!(started, [json!("t2"), json!("t1")]);
     assert!(
         rig.queue
             .rows()

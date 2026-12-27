@@ -61,9 +61,11 @@ export class ConversationFolder<Message> {
   /** The folder to name in a message to this conversation. */
   forMessage(sessionId: string): string | undefined { return this.hasStarted(sessionId) ? undefined : this.current; }
 
-  /** A message went out with what `forMessage` said. */
-  track(sessionId: string, turnId: string, message: Message): void {
-    this.sent.set(turnId, { sessionId, path: this.forMessage(sessionId), message, order: ++this.count });
+  /** A message went out with what `forMessage` said; its place among the messages sent. */
+  track(sessionId: string, turnId: string, message: Message): number {
+    const order = ++this.count;
+    this.sent.set(turnId, { sessionId, path: this.forMessage(sessionId), message, order });
+    return order;
   }
 
   /** The user has this message back already. */
