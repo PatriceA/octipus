@@ -409,7 +409,7 @@ space](SPACES.md#group-channels-bound-to-a-space).
 1. In Mattermost, **System Console → Integrations → Bot Accounts**: enable bot account creation.
 2. **Integrations → Bot Accounts → Add Bot Account.** Keep the access token it shows: Mattermost shows it once.
 3. Add the bot to your team, and to each channel it should be in.
-4. In Octipus, set the server address under **Settings → Channels → Mattermost** and save the token as the **Mattermost bot access token** secret (system scope). Then restart the backend.
+4. In Octipus, turn on the **Channels** module if it is off, set the server address under **Settings → Channels → Mattermost**, and save the token on the **Secrets** page's **Mattermost** card. Then restart the backend.
 
 ### Configuration
 
