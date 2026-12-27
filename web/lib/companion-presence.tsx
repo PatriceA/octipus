@@ -11,6 +11,7 @@ import {
 } from '../../src/shared/companion-presence';
 import { api } from './api';
 import { useAuth } from './auth-context';
+import { useBriefClock } from './daily-brief';
 import { getCompanionPrefs, useCompanionPrefs } from './companion-prefs';
 import { iconDataUrl, iconPngBytes } from './companion-icon';
 import { useGatewayMessages, useGatewayStatus } from './gateway-context';
@@ -101,6 +102,7 @@ export function CompanionPresenceProvider({ children }: { children: ReactNode })
   const gatewayStatus = useGatewayStatus();
   const prefs = useCompanionPrefs();
   const router = useRouter();
+  useBriefClock();
   const { data: persona } = useQuery({
     queryKey: ['persona', 'me'],
     queryFn: () => api.get<{ name?: string; appearance?: CompanionAppearance }>('/persona'),
