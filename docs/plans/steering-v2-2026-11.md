@@ -531,6 +531,15 @@ Effort: medium.
   - The root agent of a deferred turn is kept for that turn, not taken as
     the running turn's.
   - `/resume` counts rows being taken back.
+- A fourth review added these:
+  - A send left unsure by a dropped connection holds local messages until
+    the list answers. Only a list the server could not read makes it
+    unconfirmed: it is still shown but holds nothing back, and taking it
+    back returns its text at once.
+  - Before any delivery is seen, the server's no-store reason settles
+    unsure sends. A test pins that text to the Rust source.
+  - Esc while a queued turn is deferred stops that turn too.
+  - A deferred turn's root is cleared with it.
 - Known limit: `/resume` releases a hold in flight in the old session. The
   gateway handles each `chat.queue.*` frame in its own task, so the release
   can be handled before the hold. The old session's queue then waits out

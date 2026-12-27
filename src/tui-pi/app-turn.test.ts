@@ -1,4 +1,6 @@
 /** Esc stops the running turn; messages typed during a turn wait in the server's queue, visibly, and run when it ends. */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { Container, TUI } from '@/tui-kit';
 import { OctipusTuiApp } from './app';
@@ -625,4 +627,89 @@ test('/resume releases a hold in flight in the previous session and counts it', 
   expect(gateway.queueRelease).toHaveBeenCalledWith(before, 'f-1');
   expect(t.screen()).toContain('1 queued message(s) stay queued in the previous session');
   await t.app.stop();
+});
+
+// ── Fourth review of S7c ──
+
+test('after a reconnect an unsure send holds local messages until the list answers', async () => {
+  const t = mount({ sessionId: 'abababab-abab-4bab-8bab-abababababab' });
+  t.submit('first');
+  t.submit('unsure');
+  gateway.listener({ kind: 'status', status: 'disconnected' });
+  // Not connected: the send does not go out, and it waits here.
+  gateway.sendChat.mockReturnValueOnce(false);
+  t.submit('typed offline');
+  gateway.listener({ kind: 'status', status: 'connected' });
+  expect(t.chats().filter(content => content === 'typed offline')).toHaveLength(1);
+  gateway.listener({ kind: 'queue', items: [keptRow('f-1', 'unsure', t.turnOf('unsure'))] });
+  // Behind the one the server has: queued after it.
+  expect(t.modeOf('typed offline')).toBe('queue');
+  await t.app.stop();
+});
+
+test('with no delivery seen yet, the no-store answer to the list settles an unsure send', async () => {
+  const t = mount({ sessionId: 'cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd' });
+  t.submit('first');
+  t.submit('lost');
+  gateway.listener({ kind: 'status', status: 'disconnected' });
+  gateway.listener({ kind: 'status', status: 'connected' });
+  gateway.listener({ kind: 'queue.result', op: 'chat.queue.list', result: 'missing', reason: 'Queued messages are not kept on this server.' });
+  expect(t.composer.getText()).toBe('lost');
+  expect(t.screen()).not.toContain('⧗ queued');
+  await t.app.stop();
+});
+
+test('an unconfirmed row taken back comes back at once', async () => {
+  const t = mount({ sessionId: 'efefefef-efef-4fef-8fef-efefefefefef' });
+  t.submit('first');
+  t.submit('unsure');
+  gateway.listener({ kind: 'status', status: 'disconnected' });
+  gateway.listener({ kind: 'status', status: 'connected' });
+  gateway.listener({ kind: 'queue.result', op: 'chat.queue.list', result: 'missing', reason: 'The queue could not be read.' });
+  t.key('\x1be');
+  expect(t.composer.getText()).toBe('unsure');
+  expect(t.screen()).toContain('could not confirm it');
+  await t.app.stop();
+});
+
+test('Esc while a queued turn is deferred stops that turn too', async () => {
+  const t = mount();
+  t.submit('first');
+  gateway.listener({ kind: 'agent.start', role: 'general', model: 'm', nodeId: 'root-a', root: true });
+  t.submit('second');
+  gateway.listener({ kind: 'queue', items: [keptRow('f-1', 'second', t.turnOf('second'))] });
+  gateway.listener({ kind: 'sent', messageId: 'msg-2', turnId: t.turnOf('second') }); // deferred
+  gateway.listener({ kind: 'agent.start', role: 'general', model: 'm', nodeId: 'root-b', root: true });
+  t.key(ESC);
+  expect(gateway.stopAgent).toHaveBeenCalledWith('root-a');
+  expect(gateway.stopAgent).toHaveBeenCalledWith('root-b');
+  gateway.listener({ kind: 'agent.stopped', agentId: 'root-a', root: true });
+  // The deferred turn is the turn now, already stopping.
+  expect(t.running()).toBe(true);
+  t.key(ESC);
+  expect(t.screen()).toContain('Already stopping');
+  await t.app.stop();
+});
+
+test('a deferred turn dropped before it was taken leaves no root for the next one', async () => {
+  const t = mount();
+  t.submit('first');
+  gateway.listener({ kind: 'agent.start', role: 'general', model: 'm', nodeId: 'root-a', root: true });
+  t.submit('second');
+  t.submit('third');
+  gateway.listener({ kind: 'queue', items: [keptRow('f-1', 'second', t.turnOf('second')), keptRow('f-2', 'third', t.turnOf('third'))] });
+  gateway.listener({ kind: 'sent', messageId: 'msg-2', turnId: t.turnOf('second') }); // deferred
+  gateway.listener({ kind: 'agent.start', role: 'general', model: 'm', nodeId: 'root-b', root: true });
+  gateway.listener({ kind: 'chat.error', message: 'Cancelled before it ran', cancelled: true, turnId: t.turnOf('second') });
+  gateway.listener({ kind: 'sent', messageId: 'msg-3', turnId: t.turnOf('third') }); // deferred now
+  gateway.listener({ kind: 'message', role: 'assistant', content: 'First answer', turnId: t.turnOf('first') });
+  gateway.stopAgent.mockClear();
+  t.key(ESC);
+  expect(gateway.stopAgent).not.toHaveBeenCalledWith('root-b');
+  await t.app.stop();
+});
+
+test('the no-store reason the TUI looks for is the one the server sends', () => {
+  const service = readFileSync(join(__dirname, '../../rust/crates/octipus-agent/src/service/mod.rs'), 'utf8');
+  expect(service).toContain('"Queued messages are not kept on this server."');
 });
