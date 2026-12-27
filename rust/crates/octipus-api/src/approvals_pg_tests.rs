@@ -440,8 +440,8 @@ async fn an_agent_question_is_polled_then_answered_with_a_bare_1_issue52() {
 }
 
 /// The end of a chat turn as [`crate::reply_push::turn_ended`] is told it.
-fn turn_end(outcome: Option<TurnOutcome>, control: bool) -> Result<MessageResult, TurnCancelled> {
-    Ok(MessageResult {
+fn turn_end(outcome: Option<TurnOutcome>, control: bool) -> MessageResult {
+    MessageResult {
         response: "The secret answer".into(),
         session_id: Some(SESSION.into()),
         agent_id: None,
@@ -456,7 +456,7 @@ fn turn_end(outcome: Option<TurnOutcome>, control: bool) -> Result<MessageResult
         internal: false,
         message_id: None,
         control,
-    })
+    }
 }
 
 /// The heading, body and data of every push so far, once there are `n`.
@@ -504,12 +504,12 @@ async fn the_end_of_a_turn_is_pushed_unless_its_chat_is_on_a_screen() {
         async move { gateway.handle_message(&phone, &frame.to_string()).await }
     };
     let ended = |end| crate::reply_push::turn_ended(&state, OWNER, SESSION, &end);
-    let answered = || turn_end(Some(TurnOutcome::Success), false);
+    let answered = || Ok(turn_end(Some(TurnOutcome::Success), false));
 
     // None of these is told: a command, a stopped turn, one dropped from the
     // queue, and an answer that is on the screen.
-    ended(turn_end(None, true));
-    ended(turn_end(Some(TurnOutcome::Cancelled), false));
+    ended(Ok(turn_end(None, true)));
+    ended(Ok(turn_end(Some(TurnOutcome::Cancelled), false)));
     ended(Err(TurnCancelled {
         session_id: SESSION.into(),
         reason: "stopped".into(),
@@ -532,7 +532,7 @@ async fn the_end_of_a_turn_is_pushed_unless_its_chat_is_on_a_screen() {
     );
     ping(Some(SESSION)).await;
     ping(None).await;
-    ended(turn_end(Some(TurnOutcome::Failed), false));
+    ended(Ok(turn_end(Some(TurnOutcome::Failed), false)));
     let second = pushes(&seen, 2).await;
     assert_eq!(second[1][0], "Octipus could not finish");
 
