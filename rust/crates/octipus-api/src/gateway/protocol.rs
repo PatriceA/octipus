@@ -323,6 +323,7 @@ fn schema(kind: &str) -> Option<Ty> {
             opt("mode", Ty::Enum(SEND_MODES)),
             opt("turnId", s_len(Some(1), Some(64))),
             opt("replaces", uuid()),
+            opt("notify", Ty::Bool),
         ]),
         "command" => obj(vec![
             t(),
@@ -392,7 +393,7 @@ fn schema(kind: &str) -> Option<Ty> {
             req("ids", arr(uuid(), QUEUE_REORDER_MAX)),
             opt("requestId", s_len(Some(1), Some(64))),
         ]),
-        "ping" => obj(vec![t()]),
+        "ping" => obj(vec![t(), opt("viewing", uuid())]),
         "space.subscribe" => obj(vec![t(), req("spaceId", uuid())]),
         "room.subscribe" => obj(vec![
             t(),

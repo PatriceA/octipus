@@ -30,7 +30,7 @@ use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{ClientAddr, Failure, Principal, Reply, js_trim};
 
 /// `EXTERNAL_CHANNEL_TYPES` (src/shared/chat-gateway.ts).
-const EXTERNAL_CHANNEL_TYPES: [&str; 4] = ["telegram", "slack", "teams", "whatsapp"];
+const EXTERNAL_CHANNEL_TYPES: [&str; 5] = ["telegram", "slack", "mattermost", "teams", "whatsapp"];
 
 /// `GROUP_CHANNEL_MODES`.
 const GROUP_CHANNEL_MODES: [&str; 3] = ["mention", "listen", "proactive"];

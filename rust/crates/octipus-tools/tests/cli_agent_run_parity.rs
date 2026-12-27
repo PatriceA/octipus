@@ -978,6 +978,7 @@ async fn rust_trace(root: &Path, s: &Value, paths: &Paths) -> Value {
         run.worker().update_turn(|t| {
             t.system_messages.push(part.clone());
             t.messages.push(Message {
+                id: None,
                 role: "system".into(),
                 content: part,
             });

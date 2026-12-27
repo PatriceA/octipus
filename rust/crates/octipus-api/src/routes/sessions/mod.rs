@@ -480,7 +480,7 @@ pub(crate) async fn get_one(
 }
 
 /// `EXTERNAL_CHANNELS`.
-const EXTERNAL_CHANNELS: [&str; 4] = ["telegram", "slack", "teams", "whatsapp"];
+const EXTERNAL_CHANNELS: [&str; 5] = ["telegram", "slack", "mattermost", "teams", "whatsapp"];
 
 /// `resolveTarget(loadNotifyScope(user), type, id)` for an external
 /// channel: the error text when the chat is not the caller's to notify.
@@ -999,7 +999,14 @@ pub(crate) async fn stats_active(
 
 // ── messages ─────────────────────────────────────────────────────────────
 
-const AGGREGATED: [&str; 5] = ["telegram", "slack", "whatsapp", "teams", "discord"];
+const AGGREGATED: [&str; 6] = [
+    "telegram",
+    "slack",
+    "mattermost",
+    "whatsapp",
+    "teams",
+    "discord",
+];
 
 /// `ScopedMessageRepo.sessionFilter` over `sessions s`, binding `$2` user,
 /// `$3` space, `$4` admin.
@@ -1682,7 +1689,12 @@ pub(crate) async fn model_controls(
                     out
                 })
                 .collect();
+            // Without a usable model the chat itself says what is missing.
+            let pipelines = crate::agent_host::offers_pipelines(&state, &user, &id)
+                .await
+                .unwrap_or(true);
             Ok(Reply::ok(json!({
+                "pipelines": pipelines,
                 "editable": !s.ctx_flag("companionSupervisor") && !s.ctx_flag("companionMaintenance"),
                 "revision": ctx.get("cliOverridesRevision").cloned().unwrap_or_else(|| json!(0)),
                 "overrides": overrides,

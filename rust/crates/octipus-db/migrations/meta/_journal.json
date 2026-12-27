@@ -1588,7 +1588,21 @@
       "idx": 226,
       "version": "7",
       "when": 1797639400000,
-      "tag": "0226_workspace_deletions",
+      "tag": "0226_mattermost_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 227,
+      "version": "7",
+      "when": 1797725800000,
+      "tag": "0227_followup_notify",
+      "breakpoints": true
+    },
+    {
+      "idx": 228,
+      "version": "7",
+      "when": 1797812200000,
+      "tag": "0228_workspace_deletions",
       "breakpoints": true
     }
   ]

@@ -331,6 +331,7 @@ const chatQuestions: Question[] = [
     options: (s) => [
       { value: 'telegram', label: 'Telegram', hint: s.channels.linked.includes('telegram') ? 'already linked' : 'quickest to set up' },
       { value: 'slack', label: 'Slack', hint: s.channels.linked.includes('slack') ? 'already linked' : undefined },
+      { value: 'mattermost', label: 'Mattermost', hint: s.channels.linked.includes('mattermost') ? 'already linked' : undefined },
       { value: 'teams', label: 'Microsoft Teams', hint: s.channels.linked.includes('teams') ? 'already linked' : undefined },
       { value: 'whatsapp', label: 'WhatsApp', hint: s.channels.linked.includes('whatsapp') ? 'already linked' : undefined },
       { value: 'none', label: 'Only in the web app' },

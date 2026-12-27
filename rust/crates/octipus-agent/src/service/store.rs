@@ -140,6 +140,20 @@ pub trait ChatStore: Send + Sync {
     ) -> BoxFuture<'a, Result<Replaced, StoreError>> {
         Box::pin(async { Err("This store cannot replace messages.".to_owned()) })
     }
+    /// Take one user message out of the conversation, as a replaced one is
+    /// (hidden, not deleted): a steer the run never read, which is queued
+    /// again to run as its own message (steering v2, S8). False: this store
+    /// cannot, or the message is not the session's.
+    ///
+    /// # Errors
+    /// The store failed; nothing has changed then.
+    fn take_out_message<'a>(
+        &'a self,
+        _session_id: &'a str,
+        _message_id: &'a str,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        Box::pin(async { Ok(false) })
+    }
     /// `sessionRepository.patchContextIfGeneration`: merge `patch` into the
     /// session's `context` while it is still in `generation`; a
     /// `nativeConversation` key goes to its own column. `false` when the
@@ -335,6 +349,41 @@ impl ChatStore for PgChatStore {
         message_id: &'a str,
     ) -> BoxFuture<'a, Result<Replaced, StoreError>> {
         Box::pin(super::replace::replace(&self.0, session_id, message_id))
+    }
+
+    fn take_out_message<'a>(
+        &'a self,
+        session_id: &'a str,
+        message_id: &'a str,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        Box::pin(async move {
+            let mut tx = self.0.begin().await.map_err(|e| err(&e))?;
+            let hidden = sqlx::query(
+                "UPDATE messages
+                    SET metadata = coalesce(metadata, '{}'::jsonb)
+                        || jsonb_build_object('visibility', 'internal', 'requeuedAt', to_jsonb(now()))
+                  WHERE id = $2::uuid AND session_id = $1::uuid AND role = 'user'
+                    AND coalesce(metadata->>'visibility', 'visible') <> 'internal'
+                  RETURNING id",
+            )
+            .bind(session_id)
+            .bind(message_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| err(&e))?;
+            if hidden.is_some() {
+                sqlx::query(
+                    "UPDATE sessions SET message_count = greatest(message_count - 1, 0), updated_at = now()
+                      WHERE id = $1::uuid",
+                )
+                .bind(session_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| err(&e))?;
+            }
+            tx.commit().await.map_err(|e| err(&e))?;
+            Ok(hidden.is_some())
+        })
     }
 
     fn patch_context_if_generation<'a>(

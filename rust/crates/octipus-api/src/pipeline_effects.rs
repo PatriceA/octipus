@@ -566,7 +566,10 @@ impl NativeEffects {
                     Some(&o.root_agent),
                     "user",
                     Some("api"),
-                    &octipus_agent::persistence::AmbientOrigin::default(),
+                    &octipus_agent::persistence::AmbientOrigin {
+                        pipeline_id: Some(run.pipeline_id.clone()),
+                        ..Default::default()
+                    },
                 )),
                 ..SpawnOptions::default()
             })

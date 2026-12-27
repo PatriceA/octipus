@@ -510,6 +510,7 @@ const TASK_KEYWORDS: &[(&str, &[&str])] = &[
             "send message",
             "telegram",
             "slack",
+            "mattermost",
             "screenshot",
             "take a screenshot",
             "browser",

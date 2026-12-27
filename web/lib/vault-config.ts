@@ -126,6 +126,13 @@ export const CHANNEL_KEY_GROUPS: VaultKeyGroup[] = [
     ],
   },
   {
+    title: 'Mattermost',
+    description: "The bot account's access token. The server address is set under Settings → Channels. Stored system-wide; restart the backend after saving. Users link their account by sending the bot the word link.",
+    keys: [
+      { label: 'Bot Token', vaultName: 'mattermost_bot_token', settingsKey: 'mattermost.botToken' },
+    ],
+  },
+  {
     title: 'Microsoft Teams',
     description: 'Bot app password (client secret). App ID and Tenant ID are set under Settings → Channels. Stored system-wide.',
     keys: [

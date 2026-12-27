@@ -565,6 +565,102 @@ a turn with steers follows time (OpenBot #7717).
 
 Effort: low–medium.
 
+Status (2026-12-27): built.
+
+- **Which steers.** A steer is a person's message stored by
+  `steer_running_root`. Its steering ticket gets a label: the stored row, the
+  owner, the client's turn id, the source, `spoken`, `outputMode` and when it
+  was sent. A steer whose delivery was reported unconfirmed gets no label:
+  its sender was told to send it again, so it never runs twice.
+  - When the root's run ends, `Steering::take_unread` returns the labelled
+    steers still queued, in send order. A steer a CLI gives back rejoins
+    that queue under its ticket, so the root's loop reads it in order when
+    it runs again.
+  - Plan feedback and a parent's guidance have no label and are not
+    returned.
+- **Built-in loop.** It reads all steering before it closes a turn, so a
+  steer is unread only when the turn ends on an error: the model, a tool, a
+  merge or the budget.
+- **CLI agents.** The watcher hands each steer over with its ticket as the
+  message `id`. When no follow-up run is possible, and on every other end
+  (an error, a turn limit, a budget), steers the CLI was never shown go back
+  (`RunHost::give_back_steer`).
+  - Only a turn whose caller puts steers back takes them
+    (`Steering::puts_back`). In any other turn the CLI keeps them, noted as
+    unhandled.
+  - "Shown" means a tool response carried it or it was written as live input.
+  - What it was shown but did not acknowledge (Codex, live input) keeps the
+    note. Running it again could make the agent act on it twice. This is
+    stricter than OpenBot's rule above.
+  - Follow-up runs stay as they were.
+- **Back into the queue.** It happens while the turn still holds its place.
+  - The row goes in with `FollowupStore::add_at`, ahead of the session's
+    pending rows kept after it was sent. Those rows move down one place.
+    "Sent" is the stored row's database time, or the original queue time
+    of a promoted row.
+  - Only then is the stored row hidden, as replacement hides rows:
+    `visibility: 'internal'` plus `requeuedAt`, and the message count drops
+    by one. If hiding fails, the queued copy is cancelled and the row stays
+    in the conversation, so nothing is lost or run twice.
+  - Put-back and a `/stop`'s cancel hold one lock, and the cancel reads the
+    fence after the shift. A `/stop` after the turn ended but before the
+    put-back drops the put-back rows.
+  - Clients get `chat.steering` with `stage: 'returned'`, `messageId`,
+    `turnId` and `followupId`, then `chat.queue.updated`.
+  - The caller runs it as its own message after the turn: `run_followup`
+    for kept messages, or the restart path of `chat.send`.
+- **When nothing goes back.**
+  - A stopped turn: the stop drops the queue too.
+  - A server without a followup store.
+  - A turn started outside the chat (channels, schedules, routes): no
+    caller would run the row. Those keep today's note.
+- **Clients.**
+  - A steer's `chat.message` echo now carries `messageId` and `turnId`.
+  - The web tab that sent it turns the message into a kept one, shown as a
+    card. Other tabs drop their copy.
+  - The TUI removes the line and the "waiting to be read" note, and shows
+    the line again when the message starts.
+  - `SteerReceipts.forget` keeps a later read receipt off a returned steer.
+- **Transcript order.** It already follows time: the steer's row is stored
+  when it is steered.
+- **A turn that ends while the steer's row is stored.** The run never read
+  it. `take_unread` keeps such unlabelled steers unless the turn was
+  stopped, and the late label gets the text back. The row is hidden, and the
+  send goes on as not steered: `auto` queues it, `steer` refuses it so the
+  client queues it. If the row cannot be hidden, the steer is reported
+  unconfirmed.
+- **Promotions.** A place that finds no row waits while a promotion of the
+  owner's row is in flight, since that row can come back unsteered. The
+  promoted steer's echo is published before the row is marked sent.
+- **Queued sends** hold the put-back lock until their position is noted, so
+  a shift cannot hide a new row from a `/stop`'s fence.
+- Found by the independent review (round 1), all fixed:
+  - A CLI gave steers back in turns nobody puts back.
+  - The row was hidden before the queue write.
+  - A label arriving after the end lost the steer.
+  - CLI error and budget ends gave nothing back.
+  - The `/stop` fence raced the shift.
+  - The app clock was used for placement.
+  - `spoken` and `outputMode` were dropped.
+  - An unconfirmed steer could run twice.
+- Found by the independent review (round 2), all fixed:
+  - A late label put a steer back after a `/stop`.
+  - A promoted row could be left without a runner. This race existed before
+    S8.
+  - A late steer was lost when its row could not be hidden.
+  - A CLI could report a steer as unhandled and give it back too.
+  - Given-back steers skipped the root's next pass.
+  - A queued send's position could slip past a `/stop` fence.
+  - The promoted echo could arrive after `returned`.
+- **Known limits.**
+  - A CLI whose watcher took a steer before its row was labelled, and that
+    ends before the label arrives, keeps it noted as unhandled rather than
+    putting it back. Nothing is lost.
+  - Placement compares times at millisecond precision, so rows from the
+    same millisecond may swap.
+  - A turn cancelled by a `restart` send drops its unread steers like a
+    stop; their rows stay in the conversation.
+
 ## S9. Other senders
 
 - Channels keep `queue` as the default. Add `/steer <text>` in Telegram, Slack,

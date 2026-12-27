@@ -914,6 +914,32 @@ async fn root_row(
         .ok_or_else(|| NO_DEFAULT_MODEL.to_owned())
 }
 
+/// Whether a chat can start a pipeline: some model its messages may run on gets
+/// the full tool set ([`is_lite`] models get no pipelines). The lane depends on
+/// the message, so each one counts.
+pub(crate) async fn offers_pipelines(
+    state: &AppState,
+    user: &str,
+    session_id: &str,
+) -> Result<bool, String> {
+    let settings = AgentSettings::read(state).await;
+    let sp = Speech::new(state).map_err(|e| e.to_string())?;
+    let who = Requester {
+        user_id: Some(user),
+        in_space: false,
+        space_role: None,
+        sponsor: None,
+    };
+    for lane in ["everyday", "build", "verify", "research"] {
+        let row = root_row(state, &sp.registry, who, user, session_id, lane, None, None).await?;
+        let row = local_row_instead(state, &sp, row, session_id, true, Some(user)).await?;
+        if !is_lite(&row, &settings) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 async fn named_row(
     registry: &ModelRegistry,
     who: Requester<'_>,
@@ -2025,6 +2051,7 @@ impl AgentHost {
                         })
                     }))
                     .with_finished(finish_root_turn(Arc::downgrade(state), db.clone()))
+                    .with_notify(crate::reply_push::on_turn_end(Arc::downgrade(state)))
                     .with_side_question(Arc::new(
                         crate::gateway::handlers::side_question::DirectSide {
                             state: Arc::downgrade(state),

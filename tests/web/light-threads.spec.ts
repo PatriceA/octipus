@@ -92,6 +92,20 @@ test('a new thread starts from one text, by keyboard and with Companion off', as
   expect(posts[1]!.body.requestKey).not.toBe(posts[0]!.body.requestKey);
 });
 
+test('the cursor does not jump back while the title is typed', async ({ authenticatedPage: page }) => {
+  await open(page, started);
+  // A busy browser paints late: the form is there, and used, before its next frame.
+  await page.evaluate(() => {
+    const paint = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = callback => window.setTimeout(() => paint(callback), 1_000);
+  });
+  await newThread(page).click();
+  const title = page.getByRole('textbox', { name: 'Title (optional)' });
+  await title.focus();
+  await page.waitForTimeout(1_500);
+  await expect(title).toBeFocused();
+});
+
 test('a double click starts one thread', async ({ authenticatedPage: page }) => {
   const { gate, release } = held();
   const { posts } = await open(page, async post => { await gate; return started(post); });

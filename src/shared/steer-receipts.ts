@@ -71,6 +71,19 @@ export class SteerReceipts {
     return taken;
   }
 
+  /**
+   * The steer of `turnId` was never read and went back to the queue (S8):
+   * no receipt counts for it any more.
+   */
+  forget(turnId: string): void {
+    this.unassigned = this.unassigned.filter((t) => t !== turnId);
+    for (const [id, batch] of this.batches) {
+      const at = batch.indexOf(turnId);
+      if (at >= 0) batch.splice(at, 1);
+      if (!batch.length && !this.early.some((entry) => entry.id === id)) this.batches.delete(id);
+    }
+  }
+
   /** Every message still waiting to be read; the tracker is empty after. */
   drain(): string[] {
     const out = [...this.unassigned, ...[...this.batches.values()].flat()];

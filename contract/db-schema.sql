@@ -3314,6 +3314,7 @@ CREATE TABLE public.session_followups (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     workspace_id uuid,
+    notify boolean DEFAULT false NOT NULL,
     CONSTRAINT session_followups_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'dispatching'::text, 'dispatched'::text, 'cancelled'::text, 'interrupted'::text])))
 );
 
@@ -7270,7 +7271,7 @@ CREATE INDEX sessions_unpinned_updated_at_idx ON public.sessions USING btree (up
 -- Name: sessions_user_channel_active_uniq_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX sessions_user_channel_active_uniq_idx ON public.sessions USING btree (user_id, channel_type, channel_id) WHERE ((status = 'active'::public.session_status) AND (channel_type = ANY (ARRAY['telegram'::text, 'slack'::text, 'whatsapp'::text, 'teams'::text, 'discord'::text])) AND (group_channel_id IS NULL));
+CREATE UNIQUE INDEX sessions_user_channel_active_uniq_idx ON public.sessions USING btree (user_id, channel_type, channel_id) WHERE ((status = 'active'::public.session_status) AND (channel_type = ANY (ARRAY['telegram'::text, 'slack'::text, 'whatsapp'::text, 'teams'::text, 'discord'::text, 'mattermost'::text])) AND (group_channel_id IS NULL));
 
 
 --

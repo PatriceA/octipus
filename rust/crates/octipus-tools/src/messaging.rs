@@ -27,7 +27,7 @@ const MAX_ATTACHMENTS: usize = 5;
 const MAX_ATTACHMENT_BYTES: u64 = 20 * 1024 * 1024;
 const DEDUP_WINDOW: Duration = Duration::from_mins(1);
 /// `EXTERNAL_CHANNEL_TYPES` then `webchat`, as the description lists them.
-const CHANNEL_TYPES: &str = "telegram, slack, teams, whatsapp, email, webchat";
+const CHANNEL_TYPES: &str = "telegram, slack, mattermost, teams, whatsapp, email, webchat";
 const NOT_CONNECTED_SLACK: &str =
     "Slack is not connected. Configure the bot token on the Channels settings page.";
 const NOT_CONNECTED_M365: &str = "Microsoft 365 is not connected for this user. Connect the Microsoft account in Settings > Integrations.";
