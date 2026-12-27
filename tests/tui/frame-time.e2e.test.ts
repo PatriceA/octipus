@@ -20,6 +20,7 @@ vi.mock('../../src/tui-pi/gateway-adapter', () => ({ GatewayAdapter: class {
   queueList() { return true; }
   queueCancel() { return true; }
   queueHold() { return true; }
+  queueRelease() { return true; }
   queuePromote() { return true; }
   on(listener: (event: AgentSessionEvent) => void) { gateway.listener = listener; }
   sendCommand() { return true; }

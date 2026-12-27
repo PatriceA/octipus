@@ -15,6 +15,7 @@ const gateway = vi.hoisted(() => ({
   queueList: vi.fn((..._args: unknown[]) => true),
   queueCancel: vi.fn((..._args: unknown[]) => true),
   queueHold: vi.fn((..._args: unknown[]) => true),
+  queueRelease: vi.fn((..._args: unknown[]) => true),
   queuePromote: vi.fn((..._args: unknown[]) => true),
 }));
 vi.mock('./gateway-adapter', () => ({ GatewayAdapter: class {
@@ -453,5 +454,111 @@ test('a queued turn that starts before the answer of the one it waited for goes 
   expect(t.running()).toBe(true);
   const screen = t.screen();
   expect(screen.indexOf('First answer.')).toBeLessThan(screen.lastIndexOf('second'));
+  await t.app.stop();
+});
+
+// ── Second review of S7c ──
+
+test('an edit asked before the row was named comes back when the send turns out lost', async () => {
+  const t = mount({ sessionId: '44444444-4444-4444-8444-444444444444' });
+  t.submit('first');
+  t.submit('lost edit');
+  gateway.listener({ kind: 'status', status: 'disconnected' });
+  t.key('\x1be'); // Alt+E on a row with no id yet
+  gateway.listener({ kind: 'status', status: 'connected' });
+  gateway.listener({ kind: 'queue', items: [] });
+  expect(t.composer.getText()).toBe('lost edit');
+  await t.app.stop();
+});
+
+test('an edit asked before the row was named comes back when the send is refused', async () => {
+  const t = mount();
+  t.submit('first');
+  t.submit('refused edit');
+  t.key('\x1be');
+  gateway.listener({ kind: 'error', message: 'RATE_LIMITED: slow down', code: 'RATE_LIMITED', turnId: t.turnOf('refused edit') });
+  expect(t.composer.getText()).toBe('refused edit');
+  await t.app.stop();
+});
+
+test('a turn deferred behind one lost with the connection starts from the list after the reconnect', async () => {
+  const t = mount({ sessionId: '55555555-5555-4555-8555-555555555555' });
+  t.submit('first');
+  t.submit('second');
+  gateway.listener({ kind: 'queue', items: [keptRow('f-1', 'second', t.turnOf('second'))] });
+  gateway.listener({ kind: 'sent', messageId: 'msg-2', turnId: t.turnOf('second') }); // before first's answer: deferred
+  gateway.listener({ kind: 'status', status: 'disconnected' });
+  gateway.listener({ kind: 'status', status: 'connected' });
+  gateway.listener({ kind: 'queue', items: [{ ...keptRow('f-1', 'second', t.turnOf('second')), status: 'dispatching' }] });
+  expect(t.running()).toBe(true);
+  await t.app.stop();
+});
+
+test('a deferred turn that finished while away is not adopted later', async () => {
+  const t = mount({ sessionId: '66666666-6666-4666-8666-666666666666' });
+  t.submit('first');
+  t.submit('second');
+  gateway.listener({ kind: 'queue', items: [keptRow('f-1', 'second', t.turnOf('second'))] });
+  gateway.listener({ kind: 'sent', messageId: 'msg-2', turnId: t.turnOf('second') });
+  gateway.listener({ kind: 'status', status: 'disconnected' });
+  gateway.listener({ kind: 'status', status: 'connected' });
+  gateway.listener({ kind: 'queue', items: [] });
+  expect(t.running()).toBe(false);
+  t.submit('third');
+  gateway.listener({ kind: 'message', role: 'assistant', content: 'Third answer', turnId: t.turnOf('third') });
+  expect(t.running()).toBe(false);
+  await t.app.stop();
+});
+
+test('an interrupted row is taken back with a cancel (a hold refuses it)', async () => {
+  const t = mount();
+  gateway.listener({ kind: 'queue', items: [keptRow('f-3', 'half done', 't-3', 'interrupted')] });
+  t.key('\x1be');
+  expect(gateway.queueHold).not.toHaveBeenCalled();
+  expect(gateway.queueCancel).toHaveBeenCalledWith(expect.any(String), 'f-3');
+  expect(t.composer.getText()).toBe('half done');
+  expect(t.screen()).not.toContain('not run (server restart)');
+  await t.app.stop();
+});
+
+test('a hold whose answer was lost is sent again after the reconnect', async () => {
+  const t = mount({ sessionId: '77777777-7777-4777-8777-777777777777' });
+  t.submit('first');
+  t.submit('second');
+  gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: t.turnOf('second'), followupId: 'f-1' });
+  t.key('\x1be');
+  gateway.listener({ kind: 'status', status: 'disconnected' });
+  gateway.queueHold.mockClear();
+  gateway.listener({ kind: 'status', status: 'connected' });
+  expect(gateway.queueHold).toHaveBeenCalledWith(expect.any(String), 'f-1');
+  gateway.listener({ kind: 'queue.result', op: 'chat.queue.edit', id: 'f-1', result: 'done' });
+  expect(t.composer.getText()).toBe('second');
+  await t.app.stop();
+});
+
+test('Esc while an edit waits for its hold cancels the row and brings its text back', async () => {
+  const t = mount();
+  t.submit('first');
+  t.submit('second');
+  gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: t.turnOf('second'), followupId: 'f-1' });
+  t.key('\x1be');
+  t.key(ESC);
+  expect(gateway.queueCancel).toHaveBeenCalledWith(expect.any(String), 'f-1');
+  expect(t.composer.getText()).toBe('second');
+  // The late hold answer changes nothing.
+  gateway.listener({ kind: 'queue.result', op: 'chat.queue.edit', id: 'f-1', result: 'done' });
+  expect(t.composer.getText()).toBe('second');
+  await t.app.stop();
+});
+
+test('a server without a kept queue: a send lost with the connection comes back after the reconnect', async () => {
+  const t = mount({ sessionId: '88888888-8888-4888-8888-888888888888' });
+  t.submit('first');
+  t.submit('lost');
+  gateway.listener({ kind: 'status', status: 'disconnected' });
+  gateway.listener({ kind: 'status', status: 'connected' });
+  gateway.listener({ kind: 'queue.result', op: 'chat.queue.list', result: 'missing', reason: 'Queued messages are not kept on this server.' });
+  expect(t.composer.getText()).toBe('lost');
+  expect(t.screen()).not.toContain('⧗ queued');
   await t.app.stop();
 });

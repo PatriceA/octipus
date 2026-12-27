@@ -507,8 +507,21 @@ Effort: medium.
   The invariant suite checks the turns it started (`TUI_FUZZ_SEEDS=60`
   passed). `agent_service` now asserts `chat.sent` under each kept turn's
   id.
-- An independent review of the first version found the races above; each
-  has a test now.
+- Two independent reviews found the races above and these. Each has a test now:
+  - An edit asked before the row is named comes back if the send is lost or
+    refused.
+  - A hold whose answer was lost with the connection is sent again on the
+    reconnect.
+  - Esc while an edit waits for its hold cancels the row and brings its text
+    back.
+  - An interrupted row is taken back with a plain cancel, because a hold
+    refuses it.
+  - A turn deferred behind a turn lost with the connection starts from the
+    list after the reconnect, and is forgotten if it is gone from the list.
+  - Without a followup store, the list's `missing` answer settles sends whose
+    fate is unknown.
+- The fixture claims the next row before the previous answer goes out, as
+  `run_followup` does. `session.stop` always drops the rows.
 
 ## S8. Unread steers at turn end
 

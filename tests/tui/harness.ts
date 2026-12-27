@@ -148,7 +148,8 @@ export class TuiHarness {
           if (row) this.publishQueue(row.sessionId);
         }
         // A stop drops the kept messages too; each is answered as cancelled.
-        if ((msg.type === 'agent.stop' || msg.type === 'session.stop') && this.running) {
+        // `session.stop` always drops the kept rows; `agent.stop` only while the root runs.
+        if (msg.type === 'session.stop' || (msg.type === 'agent.stop' && this.running)) {
           const dropped = this.kept;
           this.kept = [];
           for (const row of dropped) this.emit('chat.error', { error: 'Dropped by /stop before it ran', cancelled: true, followupId: row.id, turnId: row.turnId }, row.sessionId);
@@ -239,11 +240,15 @@ export class TuiHarness {
     if ((type === 'chat.response' || type === 'chat.error') && this.lastTurnId && payload && typeof payload === 'object' && !('turnId' in payload)) {
       payload = { ...payload, turnId: this.lastTurnId };
     }
-    this.emit(type, payload, sessionId);
     const p = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
+    // As on the server (`run_followup`): a kept turn's place is free, and the next row claimed and
+    // listed `dispatching`, before the answer of the turn that ended goes out.
+    const ends = type === 'chat.response' || (type === 'chat.error' && !p.cancelled) || (type === 'agent.stopped' && p.root === true);
+    if (ends && this.claimed && p.turnId === this.claimed.turnId) { this.turnEnded(); this.emit(type, payload, sessionId); return; }
+    this.emit(type, payload, sessionId);
     if (type === 'agent.spawned' && p.root === true) this.running = true;
     // The turn's answer went out (or another tab's turn ended): the next kept message starts.
-    if (type === 'chat.response' || (type === 'chat.error' && !p.cancelled) || (type === 'agent.stopped' && p.root === true)) this.turnEnded();
+    if (ends) this.turnEnded();
   }
   private emit(type: string, payload: unknown, sessionId?: string): void {
     for (const socket of this.sockets) socket.send(JSON.stringify({ type: 'event', event: { type, payload, sessionId } }));

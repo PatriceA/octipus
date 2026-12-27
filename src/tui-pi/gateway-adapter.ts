@@ -163,7 +163,8 @@ export class GatewayAdapter {
       onQueueResult: (answer) => {
         const mine = this.getSessionId?.();
         if (mine && answer.sessionId !== mine) return;
-        if (answer.op === 'chat.queue.list') { if (answer.items) this.emit({ kind: 'queue', items: answer.items }); return; }
+        // A list the server cannot give (no followup store) comes as a result without items.
+        if (answer.op === 'chat.queue.list' && answer.items) { this.emit({ kind: 'queue', items: answer.items }); return; }
         this.emit({ kind: 'queue.result', op: answer.op, result: answer.result, ...(answer.id ? { id: answer.id } : {}), ...(answer.reason ? { reason: answer.reason } : {}) });
       },
       onEvent: (event) => this.decode(event),
@@ -230,6 +231,8 @@ export class GatewayAdapter {
   queueList(sessionId: string): boolean { return this.client.sendQueue({ type: 'chat.queue.list', sessionId }); }
   /** Keep a kept message from starting (an edit takes it back: hold, then cancel). */
   queueHold(sessionId: string, id: string): boolean { return this.client.sendQueue({ type: 'chat.queue.edit', sessionId, id, action: 'hold' }); }
+  /** Let a held kept message start again. */
+  queueRelease(sessionId: string, id: string): boolean { return this.client.sendQueue({ type: 'chat.queue.edit', sessionId, id, action: 'release' }); }
   /** Drop a kept message before it runs. */
   queueCancel(sessionId: string, id: string): boolean { return this.client.sendQueue({ type: 'chat.queue.cancel', sessionId, id }); }
   /** Steer a kept message into the running turn now. */
