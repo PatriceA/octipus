@@ -620,6 +620,9 @@ struct SteerFrom<'a> {
     spoken: bool,
     output_mode: Option<&'a str>,
     workspace_id: Option<&'a str>,
+    /// An unread steer goes back into the queue (S8): only for senders on
+    /// the chat socket, who get the answer of the queued copy.
+    requeue: bool,
 }
 
 /// The connection a chat frame came on (`ConnectionContext`).
@@ -1890,17 +1893,20 @@ impl<F: RootAgentFactory> AgentService<F> {
             .await
     }
 
-    /// Whether a root turn runs in the session now (a message would wait).
+    /// Whether a turn runs in the session now, also one still starting its
+    /// root agent: a message sent now waits for it.
     #[must_use]
     pub fn has_running_root(&self, session_id: &str) -> bool {
-        self.runner
-            .manager
-            .get_by_session(session_id)
-            .iter()
-            .any(|a| {
-                let c = a.context();
-                a.status() == AgentStatus::Running && c.root && !c.companion_briefing
-            })
+        self.turns.is_running(session_id)
+            || self
+                .runner
+                .manager
+                .get_by_session(session_id)
+                .iter()
+                .any(|a| {
+                    let c = a.context();
+                    a.status() == AgentStatus::Running && c.root && !c.companion_briefing
+                })
     }
 
     /// A steer from a sender outside the chat socket (S9): a channel's
@@ -1914,7 +1920,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         content: &str,
         source: &str,
     ) -> SteerAttempt {
-        let steer = self
+        let mut steer = self
             .steer_root_as(
                 session_id,
                 user_id,
@@ -1925,8 +1931,19 @@ impl<F: RootAgentFactory> AgentService<F> {
                 },
             )
             .await;
+        // A turn that has not started its root agent yet still runs: the
+        // message would wait for it.
+        if !steer.steered && !steer.running && self.turns.is_running(session_id) {
+            steer.running = true;
+            if !content.trim_start().starts_with('/') && !is_session_control_message(content) {
+                steer.reason =
+                    Some("The running turn is still starting and cannot take messages yet.".into());
+            }
+        }
         if steer.steered {
-            let mut payload = json!({"role": "user", "content": content, "injected": true});
+            // `from`: not the person's own composer, so clients show the text.
+            let mut payload =
+                json!({"role": "user", "content": content, "injected": true, "from": source});
             if let Some(id) = &steer.message_id {
                 payload["messageId"] = json!(id);
             }
@@ -2055,6 +2072,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 spoken: from.spoken,
                 output_mode: from.output_mode.map(str::to_owned),
                 workspace_id: from.workspace_id.map(str::to_owned),
+                requeue: from.requeue,
             },
         );
         // The turn ended while the row was stored, and never read it: the
@@ -2191,6 +2209,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                         spoken: send.spoken,
                         output_mode: send.output_mode.as_deref(),
                         workspace_id: send.workspace_id.as_deref(),
+                        requeue: true,
                     },
                 )
                 .await
@@ -2532,8 +2551,8 @@ impl<F: RootAgentFactory> AgentService<F> {
         let mut put_back = false;
         for steer in unread {
             let label = &steer.label;
-            // Only the turn's owner steers it.
-            if label.owner_id != owner {
+            // Only the turn's owner steers it; a sender off the socket stays put.
+            if label.owner_id != owner || !label.requeue {
                 continue;
             }
             let new = followups::NewFollowup {
@@ -2753,6 +2772,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                         spoken: row.spoken,
                         output_mode: row.output_mode.as_deref(),
                         workspace_id: row.workspace_id.as_deref(),
+                        requeue: true,
                     },
                 )
                 .await;

@@ -2596,6 +2596,7 @@ async fn a_steer_from_a_channel_reaches_the_turn_and_the_open_chats() {
     assert_eq!(injected.len(), 1);
     assert_eq!(injected[0]["source"], "steer:telegram");
     assert_eq!(injected[0]["payload"]["content"], "Use the other file.");
+    assert_eq!(injected[0]["payload"]["from"], "telegram");
     assert_eq!(injected[0]["payload"]["injected"], true);
     let seen = model.seen.lock().unwrap();
     assert!(
@@ -2612,4 +2613,48 @@ async fn a_steer_from_a_channel_reaches_the_turn_and_the_open_chats() {
         .map(|r| r.1)
         .collect();
     assert_eq!(users, ["Start the work.", "Use the other file."]);
+}
+
+#[tokio::test]
+async fn a_channel_steer_the_turn_never_read_stays_in_the_conversation() {
+    let gate = Arc::new(Notify::new());
+    let model = Scripted {
+        replies: Arc::new(Mutex::new(VecDeque::from(["!fail".to_owned()]))),
+        gate: Some(Arc::clone(&gate)),
+        ..Scripted::default()
+    };
+    let rig = Kept::new(ScriptedFactory(model.clone()));
+    // A turn started from the web, which puts its own unread steers back.
+    let first = rig.spawn_send(
+        json!({"type": "chat.send", "sessionId": SESSION, "content": "Start the work.", "turnId": "t1"}),
+    );
+    until_running(&rig.service, &model).await;
+    let attempt = rig
+        .service
+        .steer_from(SESSION, USER, "Use the other file.", "telegram")
+        .await;
+    assert!(attempt.steered, "{attempt:?}");
+    // The model call fails: the steer was never read.
+    gate.notify_one();
+    first.await.unwrap();
+    // Its sender gets answers only on Telegram: it is not queued again, where
+    // its answer would reach only the chat socket.
+    let returned: Vec<_> = rig
+        .published("chat.steering")
+        .into_iter()
+        .filter(|p| p["stage"] == "returned")
+        .collect();
+    assert!(returned.is_empty(), "{returned:?}");
+    // Only the first message's own kept row: nothing was queued again.
+    let kept: Vec<_> = rig.queue.rows().into_iter().map(|r| r.content).collect();
+    assert_eq!(kept, ["Start the work."], "{:?}", statuses(&rig.queue));
+    let shown: Vec<_> = rig
+        .store
+        .rows()
+        .into_iter()
+        .filter(|r| r.0 == "user" && r.2.get("visibility").is_none())
+        .map(|r| r.1)
+        .collect();
+    assert_eq!(shown, ["Start the work.", "Use the other file."]);
+    assert_eq!(model.seen.lock().unwrap().len(), 1);
 }

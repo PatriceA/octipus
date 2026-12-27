@@ -695,20 +695,34 @@ Effort: low.
   source `steer:<source>`), so open web and TUI chats show it.
   `has_running_root` says whether a message would wait.
 - **Channels.** `/steer <text>` (also `/steer@bot`) in the shared direct-chat
-  route (`channels/inbound.rs`: Telegram, Slack, Teams, WhatsApp, email).
+  route (`channels/inbound.rs`: Telegram, Slack, Teams, WhatsApp). Slack
+  delivers it as a slash command, which a DM routes as the message. Email
+  has no commands, so no `/steer`.
   - Steered: the bot answers `Steered: …`, or says the turn ended as it took
     the message.
   - Not steered while a turn runs: the bot says why at once, and the message
     runs as its own after the turn.
-  - No turn running: it simply runs. `/steer` alone explains the command.
+  - No turn running: it simply runs. `/steer` alone explains the command,
+    and a command after it runs as the command.
   - A message with attachments is never steered.
-  - Channel turns do not put unread steers back (S8 `Left`), so an unread
-    steer stays in the conversation.
+  - "Running" includes a turn still starting its root agent
+    (`TurnQueue::is_running`): the message waits for it, and the person is
+    told.
+  - Steers from these senders are never put back into the queue (S8): its
+    answers reach only the chat socket. `SteerLabel::requeue` is false, so
+    neither the service nor a CLI's give-back takes them; an unread one
+    stays in the conversation. The echo carries `from`, so the TUI shows
+    the text.
 - **REST and MCP.** `POST /api/chat` takes `mode` (`queue`, `steer`,
   `auto`); with it the answer has `delivery` (`steered`, `refused`,
   `queued`, `ran`) and `reason` / `steerReason`. Without `mode` the answer
   is as before. `octipus_chat` passes `mode` and shows `Delivery`.
   `fileRefs` are never steered, and only the conversation's owner steers it.
+- **Found by the independent review, all fixed:** a put-back channel steer
+  lost its answer; files reported the wrong running state; a starting turn
+  read as none; Slack swallowed `/steer`; the TUI did not show the text;
+  commands after `/steer` got a wrong note; email steered mails; `mode:
+  null` was refused.
 - **Not covered.** Group channels and rooms keep `queue`: their replies are
   posted and recorded per thread, so `/steer` there needs its own answer
   path. No acceptance criterion needs it.

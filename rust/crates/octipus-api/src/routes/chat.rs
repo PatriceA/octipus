@@ -180,7 +180,7 @@ fn parse_body(b: &Map<String, Value>) -> Result<ChatBody, Failure> {
         Some(_) => return Err(invalid()),
     };
     let mode = match b.get("mode") {
-        None => None,
+        None | Some(Value::Null) => None,
         Some(v) if v == "queue" => Some(Mode::Queue),
         Some(v) if v == "steer" => Some(Mode::Steer),
         Some(v) if v == "auto" => Some(Mode::Auto),
@@ -349,7 +349,7 @@ async fn chat_turn(
     if matches!(body.mode, Some(Mode::Steer | Mode::Auto)) {
         let attempt = if !body.file_refs.is_empty() {
             octipus_agent::service::SteerAttempt::no(
-                false,
+                service.has_running_root(&session_id),
                 "A message with files is never steered; it runs as its own turn.",
             )
         } else if own {
@@ -363,7 +363,7 @@ async fn chat_turn(
                 .await
         } else {
             octipus_agent::service::SteerAttempt::no(
-                false,
+                service.has_running_root(&session_id),
                 "Only the conversation's owner steers it.",
             )
         };
@@ -449,6 +449,10 @@ async fn chat_turn(
                     m.remove("outcome");
                 }
                 // Only when asked with a `mode`: the answer before S9 is kept.
+                // A command answered at once did not wait for the turn.
+                if r.control {
+                    delivery = delivery.map(|_| ("ran", None));
+                }
                 if let Some((how, why)) = &delivery {
                     m.insert("delivery".into(), json!(how));
                     if let Some(why) = why {
@@ -837,9 +841,10 @@ mod tests {
         assert!(mode(json!("queue")).is_ok_and(|m| m == Some(Mode::Queue)));
         assert!(mode(json!("steer")).is_ok_and(|m| m == Some(Mode::Steer)));
         assert!(mode(json!("auto")).is_ok_and(|m| m == Some(Mode::Auto)));
-        for bad in [json!("now"), json!(""), json!(1), Value::Null] {
+        for bad in [json!("now"), json!(""), json!(1)] {
             assert!(mode(bad.clone()).is_err(), "{bad}");
         }
+        assert!(mode(Value::Null).is_ok_and(|m| m.is_none()));
         let plain = parse_body(json!({"message": "hi"}).as_object().unwrap()).unwrap();
         assert!(plain.mode.is_none());
     }

@@ -44,20 +44,28 @@ Live swarm events (`swarm.node_spawned`, `swarm.node_completed`, `swarm.budget_w
 
 A message sent while a turn runs waits for it and runs as its own turn. To
 send it into the running turn instead, start it with `/steer` in a direct
-chat on Telegram, Slack, Teams, WhatsApp or email (`/steer@yourbot …` works
-too):
+chat on Telegram, Slack, Teams or WhatsApp (`/steer@yourbot …` works too):
 
 - `/steer use the other file` goes to the turn at its next step, and the bot
   answers `Steered: …`. If the turn ended as it took the message, the answer
   says so: send it again if no reply comes.
-- If the turn cannot take it (it belongs to someone else, it is a command,
-  the message has files, or the agent takes no input mid-turn), the bot
-  says `Not steered: …` and the message runs as its own after the turn.
-- With no turn running, the message simply runs.
+- If the turn cannot take it (it belongs to someone else, it is still
+  starting, the message has files, or the agent takes no input mid-turn),
+  the bot says `Not steered: …` and the message runs as its own after the
+  turn.
+- With no turn running, the message simply runs. A command after `/steer`
+  (`/steer /stop`) runs as the command.
 - `/steer` alone explains the command.
+- A steer the turn ends without reading (an error, a budget) stays in the
+  conversation, unanswered: send it again. Unlike a steer from the web or
+  the terminal app, it does not go back into the queue, whose answers reach
+  only those apps.
+- **Slack** takes a message that starts with `/` as a slash command. Create
+  a `/steer` slash command next to `/link` (Setup, step 7); in a DM it
+  works as described, elsewhere it answers with a hint.
 
-Group channels and rooms do not take `/steer` yet; there a message always
-waits for the turn.
+Email has no `/steer`: a mail's text is content. Group channels and rooms do
+not take `/steer` yet; there a message always waits for the turn.
 
 ### Side-channel messages
 
@@ -151,7 +159,7 @@ Notifications, hook `notify` actions, hook results (`notifyOwner`) and approval 
    - `files:read` — Access shared files
    - `files:write` — Send generated images and spoken replies into the thread
    - `app_mentions:read` — Listen for @mentions
-   - `commands` — only needed if you add the `/link` slash command (step 7)
+   - `commands` — only needed if you add the `/link` or `/steer` slash commands (step 7)
 4. Under **Socket Mode**, enable it and generate an **App-Level Token** (`xapp-…`) with `connections:write` scope. With Socket Mode on, Event Subscriptions and Interactivity are delivered over the WebSocket — **no Request URL / event endpoint is configured anywhere** (that's why Octipus settings don't ask for one; the bot connects outbound).
 5. Under **Event Subscriptions**, enable events and subscribe to these **bot events**:
    - `message.channels`
@@ -160,7 +168,7 @@ Notifications, hook `notify` actions, hook results (`notifyOwner`) and approval 
    - `message.mpim`
    - `app_mention`
 6. Under **App Home**, enable the **Messages Tab** and check "Allow users to send Slash commands and messages from the messages tab" — required for users to DM the bot.
-7. (Optional) Under **Slash Commands**, create `/link` (the Request URL field is ignored in Socket Mode — put any placeholder). Octipus also accepts the plain message `link`. Requires the `commands` scope.
+7. (Optional) Under **Slash Commands**, create `/link` (the Request URL field is ignored in Socket Mode — put any placeholder). Octipus also accepts the plain message `link`. Create `/steer` the same way to [steer a running turn](#steering-a-running-turn) from a DM. Requires the `commands` scope.
 8. **Install / Reinstall to Workspace.**
 
 > ⚠️ **The `xoxb-…` token is only valid after the app is installed to the workspace.** After installing, copy the **Bot User OAuth Token** from *OAuth & Permissions* and save it as the Slack Bot Token secret (system-scoped). If the bot fails every event with `invalid_auth` (Bolt authorizes each event via `auth.test`) and silently never replies, the loaded token is wrong/stale — re-copy and re-save. The save hot-reloads the token; if Slack still doesn't reconnect, restart the backend so it's re-read. Verify the value you save:

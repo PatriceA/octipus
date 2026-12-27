@@ -35,6 +35,10 @@ pub struct SteerLabel {
     pub output_mode: Option<String>,
     /// The workspace it was sent from: the queued copy keeps it.
     pub workspace_id: Option<String>,
+    /// It may go back into the queue when unread. A sender whose answer
+    /// comes only to the chat socket (S9: channels, REST) is not put back:
+    /// the steer stays in the conversation, as without S8.
+    pub requeue: bool,
 }
 
 /// A labelled steer the run did not read.
@@ -155,7 +159,7 @@ impl Steering {
     #[must_use = "false: the message was not taken back"]
     pub fn give_back(&self, ticket: u64, content: String) -> bool {
         let mut s = self.state();
-        if s.closed || !s.puts_back || !s.labels.contains_key(&ticket) {
+        if s.closed || !s.puts_back || !s.labels.get(&ticket).is_some_and(|l| l.requeue) {
             return false;
         }
         // Queued again: the root's loop reads it in order, or it comes out
@@ -246,6 +250,7 @@ mod tests {
             spoken: false,
             output_mode: None,
             workspace_id: None,
+            requeue: true,
         }
     }
 

@@ -12,7 +12,7 @@
 
 use std::sync::Arc;
 
-use octipus_agent::service::{MessageOptions, SteerAttempt};
+use octipus_agent::service::{MessageOptions, SteerAttempt, is_session_control_message};
 use sqlx::PgPool;
 
 use super::registry::{Channel, Outbound};
@@ -432,19 +432,30 @@ async fn steer_first(
         reply_to: reply_to.map(str::to_owned),
         ..Outbound::default()
     };
-    let Some(steer) = steer_text(&msg.text).map(str::trim) else {
+    let kind = channel.kind();
+    // A mail's text is content: it has no commands (CHANNELS.md, Email).
+    let steer = steer_text(&msg.text)
+        .map(str::trim)
+        .filter(|_| kind != "email");
+    let Some(steer) = steer else {
         return Ok(msg.text.clone());
     };
     if steer.is_empty() {
         return Err(Some(answer(STEER_USAGE.into())));
     }
-    let kind = channel.kind();
+    // A command runs as a command does (`/stop` at once), never as a steer.
+    if steer.starts_with('/') || is_session_control_message(steer) {
+        return Ok(steer.to_owned());
+    }
     let attempt = if msg.attachments.is_empty() {
         host.service
             .steer_from(session, &msg.user, steer, kind)
             .await
     } else {
-        SteerAttempt::no(true, "A message with files is never steered.")
+        SteerAttempt::no(
+            host.service.has_running_root(session),
+            "A message with files is never steered.",
+        )
     };
     let (note, runs) = steer_answer(&attempt);
     let note = note.map(answer);
