@@ -55,6 +55,8 @@ export class OlderTurns {
   /** Bumped by every replay and reset: a page that arrives for an older one is dropped. */
   private generation = 0;
   private loading = false;
+  /** The load that runs, or the last one. */
+  private latest: Promise<void> = Promise.resolve();
   private failedAt = 0;
   private failures = 0;
 
@@ -112,9 +114,30 @@ export class OlderTurns {
   }
 
   /** Load the page before the cursor and put it above the transcript. */
-  async load(): Promise<void> {
-    if (this.loading || !this.cursor) return;
-    if (this.pane.getOlder().state === 'failed' && this.now() - this.failedAt < Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** (this.failures - 1))) return;
+  load(): Promise<void> {
+    if (this.loading || !this.cursor) return this.latest;
+    if (this.pane.getOlder().state === 'failed' && this.now() - this.failedAt < Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** (this.failures - 1))) return this.latest;
+    this.latest = this.loadPage(this.cursor);
+    return this.latest;
+  }
+
+  /**
+   * Load pages until the message `id` is in the transcript. False when it did
+   * not get there: it is gone, a page failed, memory is full, or the
+   * transcript was replaced meanwhile.
+   */
+  async reach(id: string): Promise<boolean> {
+    const generation = this.generation;
+    while (!this.pane.has(id)) {
+      const { state } = this.pane.getOlder();
+      if ((state !== 'more' && state !== 'loading') || this.pane.room() === 0) return false;
+      await this.load();
+      if (generation !== this.generation) return false;
+    }
+    return true;
+  }
+
+  private async loadPage(before: string): Promise<void> {
     const generation = this.generation;
     const sessionId = this.sessionId();
     this.loading = true;
@@ -122,7 +145,7 @@ export class OlderTurns {
     this.changed();
     let page: HistoryPage;
     try {
-      const query = new URLSearchParams({ page: 'true', limit: String(OLDER_PAGE), before: this.cursor, roles: 'user,assistant', aggregate: 'false' });
+      const query = new URLSearchParams({ page: 'true', limit: String(OLDER_PAGE), before, roles: 'user,assistant', aggregate: 'false' });
       page = await this.getJson<HistoryPage>(`/sessions/${encodeURIComponent(sessionId)}/messages?${query}`);
       if (!Array.isArray(page?.messages)) throw new Error('the server sent no messages');
     } catch (error) {

@@ -26,6 +26,9 @@ mod replace;
 #[path = "agents_dark/branch.rs"]
 mod branch;
 
+#[path = "agents_dark/search.rs"]
+mod search;
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 
