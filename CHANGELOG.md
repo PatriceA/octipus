@@ -243,6 +243,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **A daily brief on the desktop home.** At the first use of the day, or after three
+  hours away, one card shows what needs you, today's to-dos, your next event and
+  what finished or failed. Close it and it stays closed. Where agents triaged
+  mail, saved drafts or made documents, it and the visit summary also show a
+  rough time-saved figure, labelled as an estimate.
+
 - **Triage on the to-do board.** A to-do assigned to the `pm` role is now broken
   into steps for the fitting roles, handed to one, or unassigned with a comment
   when it is too vague; a parent comes back to `pm` to be judged once its steps
