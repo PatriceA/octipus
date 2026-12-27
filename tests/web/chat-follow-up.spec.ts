@@ -175,3 +175,40 @@ test('the default follow-up is kept per device, and a conversation can have its 
   await expect.poll(() => page.evaluate((sid) => localStorage.getItem(`octipus.followUp.session.${sid}`), SESSION)).toBe('steer');
   expect(await page.evaluate(() => localStorage.getItem('octipus.followUp.default'))).toBe('queue');
 });
+
+test('a steer the turn never read goes back to the queue as a card (S8)', async ({ authenticatedPage: page }) => {
+  const { gateway, input } = await startTurn(page);
+  await input.fill('Use the staging database');
+  await input.press('Enter');
+  await expect.poll(() => sends(gateway).length).toBe(2);
+  const steer = sends(gateway)[1];
+  gateway.send({ type: 'chat.delivery', sessionId: SESSION, mode: 'auto', outcome: 'steered', turnId: steer.turnId });
+  const timeline = page.getByTestId('chat-timeline');
+  await expect(timeline.getByTestId('steer-badge')).toHaveText('Steer · waiting to be read');
+  // The turn failed before reading it: it is the queue's now.
+  const id = '00000000-0000-4000-8000-00000000000c';
+  gateway.event('chat.steering', { agentId: 'root', stage: 'returned', messageId: 'm-2', turnId: steer.turnId, followupId: id }, SESSION);
+  gateway.event('chat.queue.updated', { sessionId: SESSION, items: [{
+    id, content: 'Use the staging database', status: 'pending', position: 1, mode: 'auto', hasFiles: false, createdAt: new Date().toISOString(), turnId: steer.turnId,
+  }] }, SESSION);
+  await expect(timeline.getByTestId('steer-badge')).toHaveCount(0);
+  await expect(timeline.getByText('back in the queue and runs on its own', { exact: false })).toBeVisible();
+  const cards = page.getByRole('region', { name: 'Queued messages' });
+  await expect(cards.getByRole('listitem', { name: 'Queued: Use the staging database' })).toBeVisible();
+  await expect(timeline.getByText('Use the staging database', { exact: true })).toHaveCount(0);
+  // A read receipt that comes later is not this one's.
+  gateway.event('chat.steering', { agentId: 'root', stage: 'read', count: 1 }, SESSION);
+  await expect(timeline.getByTestId('steer-badge')).toHaveCount(0);
+});
+
+test('another tab drops its copy of a steer that went back to the queue (S8)', async ({ authenticatedPage: page }) => {
+  const { gateway } = await startTurn(page);
+  const timeline = page.getByTestId('chat-timeline');
+  // Steered from another tab: shown here by its stored row.
+  gateway.event('chat.message', { role: 'user', content: 'Sent from the phone', injected: true, messageId: 'm-9', turnId: 'phone-1' }, SESSION, { source: 'steer:phone' });
+  await expect(timeline.getByText('Sent from the phone', { exact: true })).toBeVisible();
+  gateway.event('chat.steering', { agentId: 'root', stage: 'returned', messageId: 'm-9', turnId: 'phone-1' }, SESSION);
+  await expect(timeline.getByText('Sent from the phone', { exact: true })).toHaveCount(0);
+  // The note is for the tab that sent it.
+  await expect(timeline.getByText('back in the queue', { exact: false })).toHaveCount(0);
+});

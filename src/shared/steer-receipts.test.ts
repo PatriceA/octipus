@@ -35,4 +35,16 @@ describe('SteerReceipts', () => {
     expect(r.read({ id: 'unknown' })).toEqual(['t1']);
     expect(r.drain()).toEqual(['t2']);
   });
+
+  test('a steer that went back to the queue takes no receipt', () => {
+    const r = new SteerReceipts();
+    r.steered('t1');
+    r.steered('t2');
+    r.forget('t1');
+    expect(r.read({ count: 1 })).toEqual(['t2']);
+    r.steered('t3');
+    r.submitted('b1', 1);
+    r.forget('t3');
+    expect(r.drain()).toEqual([]);
+  });
 });

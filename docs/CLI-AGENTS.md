@@ -719,10 +719,18 @@ Claude/Codex can make up to two follow-up invocations when guidance or unhandled
 root-plan feedback remains, within the remaining run budget. Each steering
 message grants one extra iteration, matching direct-provider workers. When no follow-up
 is possible (buffered adapters, an exhausted turn budget, or the follow-up
-limit), the run still completes with its result: Octipus appends a visible note
-naming how many guidance items were not applied and emits a `guidance_pending`
-event. Plan feedback stays pending in the durable record and steering text is
-already in the session history, so the next user message carries both. Feedback
+limit), the run still completes with its result. A person's steer that the CLI
+was never shown (no tool response carried it and it was not written as live
+input) goes back into the conversation's queue at the place it was sent, with
+a `guidance_returned` event; its row leaves the history and it runs as its own
+message after the turn. The same happens when the run ends on an error, a turn
+limit or a budget. This needs a server that keeps queued messages and a turn
+started from the chat; a stopped turn returns nothing. For what is left,
+Octipus appends a visible note naming how many guidance items were not applied
+and emits a `guidance_pending` event: plan feedback, steers the CLI may have
+seen without acknowledging them, and steers when there is no queue. Plan
+feedback stays pending in the durable record and steering text that stayed is
+in the session history, so the next user message carries both. Feedback
 marked `needs_clarification` remains visible for the user to answer.
 
 Bridge calls are serialized per worker so the native executor sees one call at

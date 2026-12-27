@@ -216,3 +216,28 @@ test('a steer that Esc brought back does not come back twice', async () => {
   expect(t.composer.getText()).toBe('second');
   await t.app.stop();
 });
+
+test('a steer the turn never read leaves the transcript and runs from the queue (S8)', async () => {
+  const t = mount();
+  t.submit('first');
+  const first = t.turnId();
+  t.submit('use the staging database');
+  const steer = t.turnId();
+  gateway.listener({ kind: 'delivery', outcome: 'steered', turnId: steer });
+  expect(t.screen()).toContain('│ use the staging database');
+  // The turn failed before reading it: the server put it back in the queue.
+  gateway.listener({ kind: 'steering', stage: 'returned', messageId: 'msg-2', turnId: steer });
+  gateway.listener({ kind: 'queue', items: [{ id: 'f-7', content: 'use the staging database', status: 'pending', position: 1, mode: 'auto', hasFiles: false, createdAt: '2026-12-27T00:00:00Z', turnId: steer }] });
+  expect(t.screen()).not.toContain('│ use the staging database');
+  expect(t.screen()).not.toContain('waiting to be read');
+  expect(t.screen()).toContain('back in the queue and runs on its own');
+  expect(t.screen()).toContain('⧗ queued 1 · use the staging database');
+  // A later read receipt is not taken for it.
+  gateway.listener({ kind: 'steering', stage: 'read', count: 1 });
+  expect(t.screen()).not.toContain('the agent read it');
+  // The first turn ends; the returned one starts as its own message.
+  gateway.listener({ kind: 'message', role: 'assistant', content: 'Failed.', turnId: first });
+  gateway.listener({ kind: 'sent', messageId: 'msg-3', turnId: steer });
+  expect(t.screen()).toContain('│ use the staging database');
+  await t.app.stop();
+});

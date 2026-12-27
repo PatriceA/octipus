@@ -765,12 +765,17 @@ fn now_iso() -> String {
 pub struct Message {
     pub role: String,
     pub content: String,
+    /// A person's steer: the id its root queue gave it, so a steer the CLI
+    /// was never shown can be given back at the end of the turn (S8).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 impl Message {
     #[must_use]
     pub fn user(content: impl Into<String>) -> Self {
         Self {
+            id: None,
             role: "user".into(),
             content: content.into(),
         }
@@ -1077,6 +1082,9 @@ struct Shared {
     terminal_emitted: bool,
     accepting_steering: bool,
     steering_queue: Vec<Message>,
+    /// The ids of steers the CLI was shown (a tool response, live input):
+    /// never given back, even if they are queued again (S8).
+    shown: HashSet<String>,
     live_guidance: Vec<(String, Vec<Message>)>,
     /// The CLI takes messages into the running turn (Codex over its
     /// app-server, an ACP agent): no interrupt, no waiting for a tool boundary.
@@ -1342,6 +1350,8 @@ impl Shared {
             return;
         }
         let guidance: Vec<Message> = std::mem::take(&mut self.steering_queue);
+        self.shown
+            .extend(guidance.iter().filter_map(|m| m.id.clone()));
         let uuid = uuid::Uuid::new_v4().to_string();
         let content: Vec<&str> = guidance.iter().map(|m| m.content.as_str()).collect();
         if self.native_steering {
@@ -2241,6 +2251,26 @@ impl CliWorker {
                 .any(|(id, _)| !sh.live_passed.contains(id))
     }
 
+    /// The person's steers still queued that the CLI was never shown: `(id,
+    /// content)`, oldest first (S8).
+    #[must_use]
+    pub fn unshown_steers(&self) -> Vec<(String, String)> {
+        let sh = self.lock();
+        sh.steering_queue
+            .iter()
+            .filter_map(|m| m.id.as_ref().map(|id| (id, &m.content)))
+            .filter(|(id, _)| !sh.shown.contains(*id))
+            .map(|(id, c)| (id.clone(), c.clone()))
+            .collect()
+    }
+
+    /// Take these steers out of the queue: they went back to their root.
+    pub fn drop_steers(&self, ids: &[String]) {
+        self.lock()
+            .steering_queue
+            .retain(|m| m.id.as_ref().is_none_or(|id| !ids.contains(id)));
+    }
+
     /// Appends guidance without waking the CLI (late plan feedback).
     pub fn queue_guidance(&self, message: Message) {
         self.lock().steering_queue.push(message);
@@ -2260,6 +2290,8 @@ impl CliWorker {
             } else {
                 sh.steering_queue.clone()
             };
+            let ids: Vec<String> = shown.iter().filter_map(|m| m.id.clone()).collect();
+            sh.shown.extend(ids);
             return (shown, true);
         }
         let presented: Vec<Message> = std::mem::take(&mut sh.steering_queue);

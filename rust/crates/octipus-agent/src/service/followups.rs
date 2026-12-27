@@ -180,6 +180,14 @@ pub struct Recovered {
 pub trait FollowupStore: Send + Sync {
     /// Keep a message at the end of its session's queue.
     fn add<'a>(&'a self, new: &'a NewFollowup) -> BoxFuture<'a, Result<Followup, StoreError>>;
+    /// Keep a message where it would stand had it been kept when it was sent
+    /// (`sent_at`): before the session's pending rows kept after that, which
+    /// move one place down. An unread steer goes back this way (S8).
+    fn add_at<'a>(
+        &'a self,
+        new: &'a NewFollowup,
+        sent_at: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<Followup, StoreError>>;
     /// Claim the owner's first pending row of the session placed after
     /// `after` (rows up to a `/stop`'s fence are being cancelled).
     fn claim_next<'a>(
@@ -328,6 +336,70 @@ impl FollowupStore for PgFollowups {
             .bind(&new.output_mode)
             .bind(&new.source)
             .bind(Value::Array(new.file_refs.clone()).to_string())
+            .bind(&new.workspace_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| err(&e))?;
+            tx.commit().await.map_err(|e| err(&e))?;
+            Ok(read(&row))
+        })
+    }
+
+    fn add_at<'a>(
+        &'a self,
+        new: &'a NewFollowup,
+        sent_at: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<Followup, StoreError>> {
+        Box::pin(async move {
+            let sent_ms = sent_at.timestamp_millis();
+            let mut tx = self.0.begin().await.map_err(|e| err(&e))?;
+            sqlx::query("SELECT 1 FROM sessions WHERE id = $1::uuid FOR UPDATE")
+                .bind(&new.session_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| err(&e))?;
+            let at: Option<i64> = sqlx::query_scalar(
+                "SELECT min(position) FROM session_followups
+                  WHERE session_id = $1::uuid AND status = 'pending'
+                    AND created_at > to_timestamp($2::int8 / 1000.0)",
+            )
+            .bind(&new.session_id)
+            .bind(sent_ms)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| err(&e))?;
+            if let Some(at) = at {
+                sqlx::query(
+                    "UPDATE session_followups SET position = position + 1
+                      WHERE session_id = $1::uuid AND position >= $2",
+                )
+                .bind(&new.session_id)
+                .bind(at)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| err(&e))?;
+            }
+            let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "INSERT INTO session_followups
+                   (session_id, owner_id, content, has_files, mode, turn_id, spoken, output_mode, source, file_refs, position, created_at, workspace_id)
+                 VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10::jsonb,
+                   coalesce($11, (SELECT coalesce(max(position), 0) + 1 FROM session_followups WHERE session_id = $1::uuid)),
+                   to_timestamp($12::int8 / 1000.0),
+                   coalesce((SELECT workspace_id FROM sessions WHERE id = $1::uuid), $13::uuid))
+                 RETURNING {COLUMNS}"
+            )))
+            .bind(&new.session_id)
+            .bind(&new.owner_id)
+            .bind(&new.content)
+            .bind(new.has_files)
+            .bind(&new.mode)
+            .bind(&new.turn_id)
+            .bind(new.spoken)
+            .bind(&new.output_mode)
+            .bind(&new.source)
+            .bind(Value::Array(new.file_refs.clone()).to_string())
+            .bind(at)
+            .bind(sent_ms)
             .bind(&new.workspace_id)
             .fetch_one(&mut *tx)
             .await
@@ -767,6 +839,62 @@ impl FollowupStore for MemFollowups {
         ready(Ok(row))
     }
 
+    fn add_at<'a>(
+        &'a self,
+        new: &'a NewFollowup,
+        sent_at: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<Followup, StoreError>> {
+        let row = self.with(|s| {
+            let at = s
+                .rows
+                .iter()
+                .filter(|r| {
+                    r.session_id == new.session_id
+                        && r.status == FollowupStatus::Pending
+                        && r.created_at > sent_at
+                })
+                .map(|r| r.position)
+                .min();
+            s.next += 1;
+            let last = s.positions.entry(new.session_id.clone()).or_insert(0);
+            *last += 1;
+            let position = match at {
+                Some(at) => {
+                    for r in s
+                        .rows
+                        .iter_mut()
+                        .filter(|r| r.session_id == new.session_id && r.position >= at)
+                    {
+                        r.position += 1;
+                    }
+                    at
+                }
+                None => *s.positions.get(&new.session_id).unwrap_or(&1),
+            };
+            let row = Followup {
+                id: format!("00000000-0000-4000-8000-{:012}", s.next),
+                session_id: new.session_id.clone(),
+                owner_id: new.owner_id.clone(),
+                content: new.content.clone(),
+                has_files: new.has_files,
+                file_refs: new.file_refs.clone(),
+                mode: new.mode.clone(),
+                turn_id: new.turn_id.clone(),
+                spoken: new.spoken,
+                output_mode: new.output_mode.clone(),
+                source: new.source.clone(),
+                workspace_id: new.workspace_id.clone(),
+                position,
+                status: FollowupStatus::Pending,
+                held_until: None,
+                created_at: sent_at,
+            };
+            s.rows.push(row.clone());
+            row
+        });
+        ready(Ok(row))
+    }
+
     fn claim_next<'a>(
         &'a self,
         session_id: &'a str,
@@ -1012,6 +1140,38 @@ mod tests {
             ids(&reordered(&current, &["x".into(), "b".into(), "b".into()])),
             [("b", 3), ("a", 5)]
         );
+    }
+
+    #[tokio::test]
+    async fn an_unread_steer_goes_back_before_what_was_kept_after_it() {
+        let store = MemFollowups::default();
+        let new = |content: &str| NewFollowup {
+            session_id: "s".into(),
+            owner_id: "u".into(),
+            content: content.into(),
+            mode: "auto".into(),
+            source: "webchat".into(),
+            ..NewFollowup::default()
+        };
+        let before = store.add(&new("before")).await.unwrap();
+        let sent_at = Utc::now();
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        let after = store.add(&new("after")).await.unwrap();
+        let steer = store.add_at(&new("steer"), sent_at).await.unwrap();
+        let rows = store.list("s", "u").await.unwrap();
+        let order: Vec<_> = rows.iter().map(|r| r.content.as_str()).collect();
+        assert_eq!(order, ["before", "steer", "after"]);
+        assert_eq!(steer.created_at, sent_at);
+        assert!(before.position < steer.position && steer.position < rows[2].position);
+        assert_eq!(rows[2].id, after.id);
+        // Nothing kept after it: at the end.
+        let last = store.add_at(&new("late steer"), Utc::now()).await.unwrap();
+        assert!(last.position > rows[2].position);
+        // The next claim is the first in that order.
+        let Claim::Row(first) = store.claim_next("s", "u", 0).await.unwrap() else {
+            panic!("nothing claimed");
+        };
+        assert_eq!(first.content, "before");
     }
 
     #[tokio::test]

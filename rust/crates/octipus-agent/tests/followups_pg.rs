@@ -243,3 +243,57 @@ async fn queued_messages_keep_their_order_edits_and_state_across_a_restart() {
     pool.close().await;
     drop(pg);
 }
+
+#[tokio::test]
+async fn an_unread_steer_goes_back_before_what_was_kept_after_it() {
+    let pg = Pg::start();
+    let pool = PgPool::connect(&pg.url).await.unwrap();
+    let migrations =
+        octipus_db::read_migrations(&repo_root().join(octipus_db::MIGRATIONS_DIR)).unwrap();
+    octipus_db::migrate(&mut pool.acquire().await.unwrap(), &migrations)
+        .await
+        .unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO users (id, username, email) VALUES ('{U}', 'u', 'u@example.test');
+         INSERT INTO workspaces (id, user_id, kind, name, slug, files_dir) VALUES ('{W}', '{U}', 'personal', 'A', 'a', '/w/a');
+         INSERT INTO sessions (id, user_id, channel_type, channel_id, workspace_id, title, status)
+              VALUES ('{S}', '{U}', 'api', 'api', '{W}', 'api conversation', 'active');"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let store = PgFollowups(pool.clone());
+    let before = store.add(&new(U, "before")).await.unwrap();
+    // Between the two rows, as the database clock sees them.
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    let sent_at = chrono::Utc::now();
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    let after = store.add(&new(U, "after")).await.unwrap();
+    let steer = store.add_at(&new(U, "steer"), sent_at).await.unwrap();
+    let rows = store.list(S, U).await.unwrap();
+    let order: Vec<_> = rows.iter().map(|r| r.content.as_str()).collect();
+    assert_eq!(order, ["before", "steer", "after"]);
+    assert_eq!(
+        steer.created_at.timestamp_millis(),
+        sent_at.timestamp_millis()
+    );
+    assert_eq!(before.position, 1);
+    assert_eq!(steer.position, 2);
+    assert_eq!(rows[2].id, after.id);
+    assert_eq!(rows[2].position, 3);
+    // Nothing kept after it: at the end.
+    let last = store
+        .add_at(
+            &new(U, "late"),
+            chrono::Utc::now() + chrono::Duration::seconds(5),
+        )
+        .await
+        .unwrap();
+    assert_eq!(last.position, 4);
+    let Claim::Row(first) = store.claim_next(S, U, 0).await.unwrap() else {
+        panic!("nothing claimed");
+    };
+    assert_eq!(first.content, "before");
+    pool.close().await;
+    drop(pg);
+}
