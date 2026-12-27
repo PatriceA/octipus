@@ -2005,6 +2005,7 @@ impl AgentHost {
                         })
                     }))
                     .with_finished(finish_root_turn(Arc::downgrade(state), db.clone()))
+                    .with_notify(crate::reply_push::on_turn_end(Arc::downgrade(state)))
                     .with_side_question(Arc::new(
                         crate::gateway::handlers::side_question::DirectSide {
                             state: Arc::downgrade(state),

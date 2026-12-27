@@ -623,6 +623,8 @@ pub struct ChatSend {
     pub replaces: Option<String>,
     /// The connection's workspace, set by the server: a frame names none.
     pub workspace_id: Option<String>,
+    /// Tell the user's phones when its turn ended.
+    pub notify: bool,
 }
 
 impl ChatSend {
@@ -651,6 +653,7 @@ impl ChatSend {
                 .unwrap_or_default(),
             replaces: s("replaces"),
             workspace_id: None,
+            notify: frame.get("notify").and_then(Value::as_bool) == Some(true),
         }
     }
 }
@@ -682,6 +685,8 @@ pub struct AgentService<F> {
     traces: Option<TraceHost>,
     /// Told each finished turn's session and result (`closeContextTurn`).
     finished: Option<TurnFinished>,
+    /// Told the end of a turn whose message asked for it (`notify`).
+    notify: Option<TurnNotify>,
     /// Where queued messages are kept (S5); `None`: in memory only.
     followups: Option<Arc<dyn FollowupStore>>,
     /// Woken when a queued message's edit ends, so a held queue moves on.
@@ -702,6 +707,10 @@ struct QueueMarks {
 
 /// What [`AgentService::with_finished`] is told: the session and the result.
 pub type TurnFinished = Arc<dyn Fn(&str, &MessageResult) + Send + Sync>;
+
+/// What [`AgentService::with_notify`] is told: the user, the session and how
+/// the turn ended.
+pub type TurnNotify = Arc<dyn Fn(&str, &str, &Result<MessageResult, TurnCancelled>) + Send + Sync>;
 
 /// Read the installation's current cumulative chat limit before starting a turn.
 type SessionBudgetDefault = Arc<dyn Fn() -> BoxFuture<'static, u64> + Send + Sync>;
@@ -756,6 +765,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             trajectories: None,
             traces: None,
             finished: None,
+            notify: None,
             followups: None,
             queue_changed: Arc::new(tokio::sync::Notify::new()),
             queue_marks: Arc::default(),
@@ -767,6 +777,13 @@ impl<F: RootAgentFactory> AgentService<F> {
     #[must_use]
     pub fn with_followups(mut self, store: Arc<dyn FollowupStore>) -> Self {
         self.followups = Some(store);
+        self
+    }
+
+    /// Tell `notify` how the turn of a `chat.send` with `notify` ended.
+    #[must_use]
+    pub fn with_notify(mut self, notify: TurnNotify) -> Self {
+        self.notify = Some(notify);
         self
     }
 
@@ -1921,15 +1938,13 @@ impl<F: RootAgentFactory> AgentService<F> {
     /// `handleChatSend` (and `handleChatSteer`, a text-only send): steer,
     /// queue or restart, run the turn, tell its end
     /// ([`Self::publish_turn_end`]). Frames for this connection only go to `reply`.
-    /// Answers how the message's own turn ended; `None` when it ran none (it was
-    /// refused, or steered a running turn) or was kept in the queue.
     #[allow(clippy::too_many_lines)] // one port of handleChatSend
     pub async fn chat_send(
         &self,
         conn: &ChatConnection,
         send: ChatSend,
         reply: &(dyn Fn(Value) + Sync),
-    ) -> Option<Result<MessageResult, TurnCancelled>> {
+    ) {
         let sid = send.session_id.as_str();
         let with_turn = |mut v: Value| {
             if let Some(t) = &send.turn_id {
@@ -1941,7 +1956,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             reply(with_turn(
                 json!({"type": "error", "code": "SESSION_NOT_FOUND", "message": refused, "sessionId": sid}),
             ));
-            return None;
+            return;
         }
         // A message in place of an earlier one runs at once: the answer it
         // would wait for is among what it replaces.
@@ -1973,7 +1988,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             };
             if let Err(why) = refused {
                 deliver("refused", None, Some(&why));
-                return None;
+                return;
             }
         }
 
@@ -2002,11 +2017,11 @@ impl<F: RootAgentFactory> AgentService<F> {
                     payload,
                 );
                 deliver("steered", None, steer.reason.as_deref());
-                return None;
+                return;
             }
             if mode == "steer" {
                 deliver("refused", None, steer.reason.as_deref());
-                return None;
+                return;
             }
             if steer.running {
                 queued_because = steer.reason;
@@ -2048,6 +2063,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                     output_mode: send.output_mode.clone(),
                     source: conn.client_type.clone(),
                     workspace_id: send.workspace_id.clone(),
+                    notify: send.notify,
                 };
                 match store.add(&new).await {
                     Ok(row) => Some((Arc::clone(store), row)),
@@ -2118,7 +2134,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             {
                 tracing::info!(connection_id = %conn.connection_id, session_id = sid, "Queued chat message dropped by stop");
             }
-            return None;
+            return;
         }
 
         let forced = match send.output_mode.as_deref() {
@@ -2147,7 +2163,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         }
         self.publish_turn_end(&conn.user_id, sid, send.turn_id.as_deref(), false, &ended)
             .await;
-        Some(ended)
+        self.notify_turn_end(send.notify, &conn.user_id, sid, &ended);
     }
 
     /// What every connection of the user is told when a turn ends, whichever
@@ -2188,6 +2204,18 @@ impl<F: RootAgentFactory> AgentService<F> {
         self.publish(kind, "rootAgent", user_id, session_id, payload);
         if ended.is_ok() {
             self.publish_session_stats(user_id, session_id).await;
+        }
+    }
+
+    fn notify_turn_end(
+        &self,
+        asked: bool,
+        user_id: &str,
+        session_id: &str,
+        ended: &Result<MessageResult, TurnCancelled>,
+    ) {
+        if let Some(notify) = self.notify.as_ref().filter(|_| asked) {
+            notify(user_id, session_id, ended);
         }
     }
 
@@ -2249,6 +2277,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         self.publish_queue(sid, owner).await;
         self.publish_turn_end(owner, sid, row.turn_id.as_deref(), false, &ran)
             .await;
+        self.notify_turn_end(row.notify, owner, sid, &ran);
         ran?;
         Ok(())
     }

@@ -188,8 +188,8 @@ A message sent with `notify: true` (`chat.send` or `POST /api/chat`) sends a pus
 to your phones when its turn ends with an answer or a failure. The mobile app
 sets it, unless you switch it off under Settings → Personal. There is no push
 for a command's answer, a turn you stopped, a program's turn (`oneShot`,
-`channel: "mcp"`), a message that steered a running turn, or one waiting in the
-queue behind a running turn over the gateway.
+`channel: "mcp"`) or a message that steered a running turn. A message that waited
+in the queue keeps the mark, also over a server restart.
 
 There is none either while one of your clients shows the chat. A client says so
 with `viewing` in its `ping`: the id of the chat on its screen. A `ping` without

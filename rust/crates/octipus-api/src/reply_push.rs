@@ -6,10 +6,10 @@
 //! of the answer: the chat's title at most, and not that either once the
 //! chat has read anything above "public".
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use octipus_agent::root_turn::TurnOutcome;
-use octipus_agent::service::{MessageResult, TurnCancelled};
+use octipus_agent::service::{MessageResult, TurnCancelled, TurnNotify};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -60,6 +60,15 @@ fn body(title: Option<&str>, level: Option<i16>) -> String {
 
 /// Its title, protection level and workspace.
 type Chat = (Option<String>, Option<i16>, Option<String>);
+
+/// [`turn_ended`] for the turns the agent service runs.
+pub(crate) fn on_turn_end(state: Weak<AppState>) -> TurnNotify {
+    Arc::new(move |user, session, ended| {
+        if let Some(state) = state.upgrade() {
+            turn_ended(&state, user, session, ended);
+        }
+    })
+}
 
 /// Best effort and off the turn's path, as the push of an approval.
 pub(crate) fn turn_ended(

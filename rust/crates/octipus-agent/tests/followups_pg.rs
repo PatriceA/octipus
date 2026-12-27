@@ -31,6 +31,7 @@ fn new(owner: &str, content: &str) -> NewFollowup {
         output_mode: Some("inline".into()),
         source: "webchat".into(),
         workspace_id: Some(W.into()),
+        notify: true,
         ..NewFollowup::default()
     }
 }
@@ -67,6 +68,7 @@ async fn queued_messages_keep_their_order_edits_and_state_across_a_restart() {
     assert_eq!(a.turn_id.as_deref(), Some("turn-a"));
     assert_eq!(a.output_mode.as_deref(), Some("inline"));
     assert_eq!(a.workspace_id.as_deref(), Some(W));
+    assert!(a.notify);
     assert_eq!(a.status, FollowupStatus::Pending);
 
     // Another owner's row is missing to this one.
