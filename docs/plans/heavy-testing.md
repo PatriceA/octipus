@@ -81,7 +81,7 @@ added to `tests/web-live`.
 Also compare the invented answers of the existing browser tests with the real
 backend again, and correct those that drifted.
 
-**On pull requests:** flows 1 to 6. **At night:** all of them.
+**On pull requests:** flows 1 to 7. **At night:** all of them.
 
 Flow 5 exists: [`plugins.rs`](../../rust/crates/octipus-web-live/tests/live/plugins.rs).
 It found that a message could go to an old chat instead of the new one; its pull
@@ -90,6 +90,13 @@ request fixes that.
 Flow 6 exists: [`two_users.rs`](../../rust/crates/octipus-web-live/tests/live/two_users.rs).
 It found nothing: a removed member loses the page that is open and gets 404 for
 every address that worked before.
+
+Flow 7 exists: [`pipelines.rs`](../../rust/crates/octipus-web-live/tests/live/pipelines.rs).
+It found the following, which its pull request fixes:
+
+- Mission control and the sidebar always said that no approval waits.
+- Mission control had no link to a pipeline's run.
+- The page of a run that waits did not follow it once the approval was given.
 
 Flows 3 and 4 exist: [`files.rs`](../../rust/crates/octipus-web-live/tests/live/files.rs),
 [`notes.rs`](../../rust/crates/octipus-web-live/tests/live/notes.rs) and

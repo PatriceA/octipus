@@ -155,6 +155,7 @@ export function SettingField({
         {setting.constraints?.enumOptions?.length ? (
           <>
             <select
+              id={`setting-${setting.key}`}
               value={String(value ?? '')}
               onChange={(e) => onChange(e.target.value)}
               onKeyDown={handleKeyDown}
@@ -173,6 +174,7 @@ export function SettingField({
           </>
         ) : setting.constraints?.enumValues?.length ? (
           <select
+            id={`setting-${setting.key}`}
             value={String(value ?? '')}
             onChange={(e) => onChange(e.target.value)}
             onKeyDown={handleKeyDown}
@@ -205,6 +207,7 @@ export function SettingField({
           <div className="flex gap-2">
             <div className="relative flex-1">
               <input
+                id={`setting-${setting.key}`}
                 type={showSecret ? 'text' : 'password'}
                 value={String(value || '')}
                 onChange={(e) => onChange(e.target.value)}
@@ -234,6 +237,7 @@ export function SettingField({
           />
         ) : setting.valueType === 'string_array' ? (
           <input
+            id={`setting-${setting.key}`}
             type="text"
             value={Array.isArray(value) ? (value as string[]).join(', ') : String(value || '')}
             onChange={(e) => onChange(e.target.value.split(',').map(s => s.trim()).filter(Boolean))}
@@ -243,6 +247,7 @@ export function SettingField({
           />
         ) : (
           <input
+            id={`setting-${setting.key}`}
             type="text"
             value={String(value || '')}
             onChange={(e) => onChange(e.target.value)}

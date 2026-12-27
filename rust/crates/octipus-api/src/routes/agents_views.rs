@@ -18,6 +18,7 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Local, NaiveTime, SecondsFormat, TimeZone, Utc};
 use octipus_agent::agent_manager::{AgentInfo, AgentManager, AgentStatus};
+use octipus_agent::permissions::PermissionManager;
 use octipus_models::js;
 use octipus_security::vault::{VaultCiphertext, VaultKeyRow};
 use octipus_tools::cli_agent::command::redacted_command;
@@ -327,9 +328,22 @@ fn to_run(m: Option<&AgentManager>, infos: &[AgentInfo], row: &Value, cost: Opti
     })
 }
 
+/// What waits on the user: approvals and permission requests, as the web app's
+/// banner lists them. `null` when they cannot be read.
+async fn pending_approvals(state: &AppState, db: &PgPool, user: &str) -> Value {
+    match PermissionManager::new(db.clone())
+        .pending_requests(user)
+        .await
+    {
+        Ok(requests) => json!(requests.len() + state.approvals.pending(Some(user)).len()),
+        Err(err) => {
+            tracing::warn!(%err, "the waiting permission requests could not be read");
+            Value::Null
+        }
+    }
+}
+
 /// `GET /api/agents/overview` (`readMissionControl`).
-// ponytail: pendingApprovals is always 0, no Rust ApprovalManager holds
-// pending requests yet; read it there once one does.
 pub(crate) async fn overview(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
@@ -416,7 +430,7 @@ pub(crate) async fn overview(
         },
         "runs": runs,
         "spendTodayUsd": js::number(spend),
-        "pendingApprovals": 0,
+        "pendingApprovals": pending_approvals(&state, db, &c.user.id).await,
         "upcoming": upcoming,
     })))
 }
@@ -443,8 +457,10 @@ pub(crate) async fn pulse(
             live += 1;
         }
     }
-    // ponytail: pendingApprovals 0, see `overview`.
-    Ok(Reply::ok(json!({ "live": live, "pendingApprovals": 0 })))
+    let waiting = pending_approvals(&state, db, &c.user.id).await;
+    Ok(Reply::ok(
+        json!({ "live": live, "pendingApprovals": waiting }),
+    ))
 }
 
 // ── /roster ──────────────────────────────────────────────────────────────

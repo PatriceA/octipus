@@ -571,6 +571,15 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- Mission control and the sidebar show the approvals and permission requests that
+  wait for you. They always said there were none.
+
+- Mission control links the runs of a pipeline's steps to the pipeline run, and
+  the page of a run that waits for approval updates once you answer.
+
+- The lists and text fields under Advanced configuration have their labels, for
+  screen readers.
+
 - **Typing on in a new note no longer loses text.** At its first automatic save
   the editor closed for a moment and let go of the cursor. What was typed next was
   read as shortcuts, and could start a second note. The same goes for the day's
