@@ -688,6 +688,14 @@ async fn a_save_that_is_stored_already_succeeds_again() {
             "{path}"
         );
     }
+    // A new folder that cannot be checked now does not hide the conflict.
+    // The disk answers neither yes nor no about such a name.
+    let unread = |revision: u32| json!({"expectedRevision": revision, "repos": [{"rootPath": w.repo(&"x".repeat(300))}]});
+    assert_eq!(w.put(PROJECT, unread(0)).await.0, StatusCode::CONFLICT);
+    assert_eq!(
+        w.put(PROJECT, unread(1)).await.0,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
     assert_eq!(w.get(PROJECT).await, saved);
     // The same request twice at once.
     let twice = json!({"expectedRevision": 1, "instructions": "Both"});

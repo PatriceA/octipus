@@ -14,7 +14,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use octipus_agent::prompt::workspace_instructions_block;
-use octipus_agent::service::generation_of;
+use octipus_agent::service::{began_without_instructions, generation_of};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -336,10 +336,11 @@ pub(crate) async fn put(
     let ws = id.to_lowercase();
     let outdated = i64::from(stored.revision) != change.expected;
     if let Some(repos) = change.repos.take() {
-        change.repos = match checked(&state, user, &ws, &stored.repos, repos).await? {
-            Ok(repos) => Some(repos),
-            Err(_) if outdated => return Ok(conflict()),
-            Err(reply) => return Ok(reply),
+        change.repos = match checked(&state, user, &ws, &stored.repos, repos).await {
+            Ok(Ok(repos)) => Some(repos),
+            Ok(Err(_)) | Err(_) if outdated => return Ok(conflict()),
+            Ok(Err(reply)) => return Ok(reply),
+            Err(failure) => return Err(failure),
         };
     }
     if outdated {
@@ -490,10 +491,7 @@ async fn conversation_instructions(db: &PgPool, session: &str) -> Result<String,
         return Ok(text.unwrap_or_default());
     }
     // It began before instructions were kept, thus without any.
-    let began = context
-        .pointer("/staticPrompt/generation")
-        .and_then(Value::as_str)
-        == Some(generation.as_str());
+    let began = began_without_instructions(&context, &generation);
     let first = if began { String::new() } else { now };
     // Of two agents that start at once the first decides.
     let text: Option<String> = sqlx::query_scalar(

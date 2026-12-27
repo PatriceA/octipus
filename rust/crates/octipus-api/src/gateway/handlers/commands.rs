@@ -1088,8 +1088,8 @@ async fn usable_session(
 
 /// Why [`resolve_session`] makes no conversation.
 pub(super) enum NotStarted {
-    /// The project folder the client names is refused.
-    Folder(String),
+    /// The project folder the client names is not taken.
+    Folder(crate::project_folder::NotAssigned),
     Other(String),
 }
 
@@ -1102,7 +1102,8 @@ impl From<String> for NotStarted {
 impl From<NotStarted> for String {
     fn from(e: NotStarted) -> Self {
         match e {
-            NotStarted::Folder(why) | NotStarted::Other(why) => why,
+            NotStarted::Folder(why) => why.message().to_owned(),
+            NotStarted::Other(why) => why,
         }
     }
 }
@@ -1130,24 +1131,9 @@ pub(super) async fn resolve_session(
     let ws = turn_workspace(db, user, workspace).await?;
     let context = match project {
         None => json!({}),
-        Some(_)
-            if crate::routes::sessions::is_shared_workspace(db, Some(&ws))
-                .await
-                .map_err(|e| e.to_string())? =>
-        {
-            return Err(NotStarted::Folder(
-                crate::project_folder::NOT_IN_SPACES.into(),
-            ));
-        }
-        Some(path) => {
-            let folder = crate::project_folder::resolve(state, user, Some(&ws), path)
-                .await
-                .map_err(|e| match e {
-                    crate::project_folder::Error::Refused(why) => NotStarted::Folder(why),
-                    crate::project_folder::Error::Failed(why) => NotStarted::Other(why),
-                })?;
-            crate::project_folder::context(&folder)
-        }
+        Some(path) => Box::pin(crate::project_folder::for_new(state, user, Some(&ws), path))
+            .await
+            .map_err(NotStarted::Folder)?,
     };
     let made = sqlx::query(
         "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, title, status, context)

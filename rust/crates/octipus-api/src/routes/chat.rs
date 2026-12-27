@@ -38,12 +38,16 @@ fn scope_missing() -> Reply {
     )
 }
 
-fn folder_refused(why: &NotAssigned) -> Reply {
+fn folder_refused(why: NotAssigned) -> Result<Reply, Failure> {
     let (status, code) = match why {
         NotAssigned::Busy(_) => (StatusCode::CONFLICT, "project_conflict"),
         NotAssigned::Refused(_) => (StatusCode::BAD_REQUEST, "project_unavailable"),
+        NotAssigned::Failed(why) => return Err(Failure::internal(why)),
     };
-    Reply::status(status, json!({ "error": why.message(), "code": code }))
+    Ok(Reply::status(
+        status,
+        json!({ "error": why.message(), "code": code }),
+    ))
 }
 
 fn model_unavailable(why: &str) -> Reply {
@@ -277,7 +281,7 @@ async fn chat_turn(
                 && let Err(why) =
                     Box::pin(project_folder::for_message(state, &user.id, id, path)).await
             {
-                return Ok(folder_refused(&why));
+                return folder_refused(why);
             }
             id.clone()
         }
@@ -569,22 +573,17 @@ async fn new_session(
     user: &str,
     body: &ChatBody,
 ) -> Result<Result<String, Reply>, Failure> {
-    let folder = match &body.project_path {
-        None => None,
+    let context = match &body.project_path {
+        None => json!({}),
         Some(path) => {
             let ws = personal(p);
-            match project_folder::resolve(state, user, ws.as_deref(), path).await {
-                Ok(folder) => Some(folder),
-                Err(project_folder::Error::Refused(why)) => {
-                    return Ok(Err(folder_refused(&NotAssigned::Refused(why))));
-                }
-                Err(project_folder::Error::Failed(why)) => return Err(Failure::internal(why)),
+            match Box::pin(project_folder::for_new(state, user, ws.as_deref(), path)).await {
+                Ok(context) => context,
+                Err(why) => return folder_refused(why).map(Err),
             }
         }
     };
-    create_session(db, p, user, body, folder.as_deref())
-        .await
-        .map(Ok)
+    create_session(db, p, user, body, context).await.map(Ok)
 }
 
 /// `repos.sessions.create` of an auto-created chat session.
@@ -593,7 +592,7 @@ async fn create_session(
     p: &Principal,
     user: &str,
     body: &ChatBody,
-    folder: Option<&str>,
+    mut context: Value,
 ) -> Result<String, Failure> {
     let ws = personal(p);
     if is_shared_workspace(db, ws.as_deref()).await? {
@@ -602,7 +601,6 @@ async fn create_session(
         ));
     }
     let suffix: String = uuid::Uuid::new_v4().simple().to_string()[..8].to_owned();
-    let mut context = folder.map_or_else(|| json!({}), project_folder::context);
     if body.one_shot {
         context["oneShot"] = json!(true);
     }

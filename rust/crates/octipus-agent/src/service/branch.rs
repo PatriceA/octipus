@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Row};
 
 use super::replace::{IN_CONVERSATION, Session, cut_snapshot, session};
-use super::store::{MessageCursor, generation_of};
+use super::store::{MessageCursor, began_without_instructions, generation_of};
 use crate::session_compaction::{checkpoint_of, through_of};
 
 /// The settings of a session that hold for a branch of it. The rest of a
@@ -245,15 +245,20 @@ pub async fn branch(
     .ok_or(BranchError::Refused(NOT_YOURS_ALONE))?;
 
     // The copied messages were answered with the instructions the original
-    // began with; without any kept for it, it began before they existed.
+    // began with, or without any. One that has not read them yet leaves the
+    // branch to read the current ones, as it does itself.
     sqlx::query(
         "INSERT INTO session_instructions (session_id, generation, instructions)
-         SELECT $2::uuid, '', coalesce((SELECT instructions FROM session_instructions
-                                         WHERE session_id = $1::uuid AND generation = $3), '')",
+         SELECT $2::uuid, '', text FROM (
+           SELECT coalesce((SELECT instructions FROM session_instructions
+                             WHERE session_id = $1::uuid AND generation = $3),
+                           CASE WHEN $4 THEN '' END) AS text) AS kept
+          WHERE text IS NOT NULL",
     )
     .bind(session_id)
     .bind(&branch)
     .bind(&generation)
+    .bind(began_without_instructions(&s.context, &generation))
     .execute(&mut *tx)
     .await?;
 

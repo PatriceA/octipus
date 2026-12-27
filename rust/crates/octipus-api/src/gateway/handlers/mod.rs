@@ -879,7 +879,7 @@ async fn ready_session(
             )
             .await
             .map_err(|e| match e {
-                commands::NotStarted::Folder(why) => ("PROJECT_UNAVAILABLE", why),
+                commands::NotStarted::Folder(why) => folder_error(&why),
                 commands::NotStarted::Other(why) => ("SESSION_NOT_STARTED", why),
             })?;
         }
@@ -889,13 +889,18 @@ async fn ready_session(
     };
     crate::project_folder::for_message(state, &conn.user_id, session, path)
         .await
-        .map_err(|why| {
-            let code = match &why {
-                crate::project_folder::NotAssigned::Busy(_) => "PROJECT_CONFLICT",
-                crate::project_folder::NotAssigned::Refused(_) => "PROJECT_UNAVAILABLE",
-            };
-            (code, why.message().to_owned())
-        })
+        .map_err(|why| folder_error(&why))
+}
+
+/// The `error` frame of a message whose project folder is not taken.
+fn folder_error(why: &crate::project_folder::NotAssigned) -> (&'static str, String) {
+    use crate::project_folder::NotAssigned;
+    let code = match why {
+        NotAssigned::Busy(_) => "PROJECT_CONFLICT",
+        NotAssigned::Refused(_) => "PROJECT_UNAVAILABLE",
+        NotAssigned::Failed(_) => "SESSION_ERROR",
+    };
+    (code, why.message().to_owned())
 }
 
 fn no_handler(gw: &Gateway, id: &str, kind: &str) {

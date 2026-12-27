@@ -11,7 +11,7 @@ const SPACE: &str = "aaaaaaaa-0000-4000-8000-0000000000ff";
 const HEADING: &str = "# Workspace instructions";
 
 /// Every route, as in production.
-fn whole(pool: &PgPool) -> Arc<AppState> {
+pub(super) fn whole(pool: &PgPool) -> Arc<AppState> {
     Arc::new(
         AppState::new(None, None)
             .unwrap()
@@ -733,6 +733,244 @@ async fn a_branch_keeps_the_instructions_of_its_chat() {
     let old = branch().await;
     new_chat(&app, json!({"message": "OLD-BRANCH", "sessionId": old})).await;
     assert!(!asked(&fake, "OLD-BRANCH").contains(HEADING));
+
+    // A chat whose only exchange reached no model reads the current text at
+    // its next message, and so does its branch.
+    chat(&app, "/clear").await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO messages (session_id, role, content, created_at) VALUES
+               ('{CHAT}', 'user', '/status', clock_timestamp()), ('{CHAT}', 'assistant', 'All fine', clock_timestamp())"
+        ),
+    )
+    .await;
+    let new = branch().await;
+    new_chat(&app, json!({"message": "NEW-BRANCH", "sessionId": new})).await;
+    assert!(asked(&fake, "NEW-BRANCH").contains("Answer in French."));
+    chat(&app, "ORIGINAL").await;
+    assert!(asked(&fake, "ORIGINAL").contains("Answer in French."));
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// With a default execution environment its folders decide, also for a new
+/// conversation: one it does not approve stores nothing, one it approves
+/// works, though the workspace paths say the opposite. A folder that cannot
+/// be checked now is no refusal.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_conversation_follows_the_default_environment() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let f = Folders::new(&pool, &fake).await;
+    let granted = f.outside.path().canonicalize().unwrap();
+    let inside = granted.join("repo");
+    std::fs::create_dir(&inside).unwrap();
+    std::os::unix::fs::symlink(f.repo(), granted.join("link")).unwrap();
+    std::os::unix::fs::symlink(granted.join("loop"), granted.join("loop")).unwrap();
+    let environment = json!([{
+        "id": "e", "name": "e", "userId": ALICE, "workspaceId": null, "backend": "host",
+        "hostIdentity": true, "roots": [granted], "enabled": true, "isDefault": true, "revision": 1,
+    }]);
+    setting(
+        &pool,
+        "security.executionEnvironments",
+        &environment.to_string(),
+        "json",
+    )
+    .await;
+    let whole = whole(&pool);
+    let app = router(Arc::clone(&whole));
+    let web = Live::serve(&whole).await;
+    let mut tui = web.again_as("tui").await;
+    tui.subscribe().await;
+    let sessions = async || -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM sessions")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let before = sessions().await;
+    let mut n = 0;
+    let mut frame = |text: &str, path: &Path| {
+        n += 1;
+        let id = format!("dddddddd-0000-4000-8000-{n:012}");
+        let frame =
+            json!({"type": "chat.send", "sessionId": id, "content": text, "projectPath": path});
+        (id, frame)
+    };
+    for (path, status, code) in [
+        (f.repo(), StatusCode::BAD_REQUEST, "PROJECT_UNAVAILABLE"),
+        (
+            granted.join("link"),
+            StatusCode::BAD_REQUEST,
+            "PROJECT_UNAVAILABLE",
+        ),
+        (
+            granted.join("loop"),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "SESSION_ERROR",
+        ),
+    ] {
+        let (answered, body) = new_chat(&app, json!({"message": "NO", "projectPath": path})).await;
+        assert_eq!(answered, status, "{path:?} {body}");
+        tui.send(frame("NO", &path).1).await;
+        let refused = tui.until("error").await;
+        assert_eq!(refused["code"], code, "{path:?} {refused}");
+    }
+    assert_eq!(sessions().await, before);
+
+    let (id, send) = frame("TUI-RUN", &inside);
+    tui.send(send).await;
+    tui.event("chat.response", &mut Vec::new()).await;
+    let (status, body) =
+        new_chat(&app, json!({"message": "REST-RUN", "projectPath": inside})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let inside = inside.to_string_lossy().into_owned();
+    assert_eq!(
+        folder_of(&pool, &id).await.as_deref(),
+        Some(inside.as_str())
+    );
+    for run in ["REST-RUN", "TUI-RUN"] {
+        assert!(asked(&fake, run).contains(&format!("WORKSPACE: Root is {inside}")));
+    }
+    drop(tui);
+    drop(web);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A first message without a folder decides too, from the moment its turn
+/// begins or waits, before its text is stored.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_conversation_has_begun_when_its_first_turn_runs_or_waits() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let f = Folders::new(&pool, &fake).await;
+    let app = router(whole(&pool));
+    let choose = async |session: &str| {
+        let body = json!({"message": "LATE", "sessionId": session, "projectPath": f.repo()});
+        let (status, body) = new_chat(&app, body).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["code"], "project_conflict");
+        let why = body["error"].as_str().unwrap();
+        assert!(why.contains("without a project folder"), "{why}");
+        assert_eq!(folder_of(&pool, session).await, None);
+    };
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id) VALUES ('{OTHER}', '{ALICE}', '{WS_A}', 'webchat', 'o');
+             INSERT INTO session_followups (session_id, owner_id, content, source, position) VALUES ('{OTHER}', '{ALICE}', 'kept', 'tui', 1)"
+        ),
+    )
+    .await;
+    choose(OTHER).await;
+
+    // The turn waits here to store its message.
+    let mut held = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE messages IN SHARE ROW EXCLUSIVE MODE")
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let first = tokio::spawn({
+        let app = app.clone();
+        async move { chat(&app, "FIRST").await }
+    });
+    for _ in 0..200 {
+        let waits: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND relation = 'messages'::regclass)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        if waits {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let messages: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM messages WHERE session_id::text = $1")
+            .bind(CHAT)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(messages, 0);
+    choose(CHAT).await;
+    held.rollback().await.unwrap();
+    let (status, body) = first.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A routine's run and a reply in its chat work with the instructions the
+/// chat began with, whichever way it runs, also in a chat of its own when the
+/// stored one is another user's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reply_to_a_routine_keeps_its_instructions() {
+    const BOB: &str = "22222222-2222-4222-8222-222222222222";
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let _folders = Folders::new(&pool, &fake).await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO users (id, username, is_admin) VALUES ('{BOB}', 'bob', false);
+             INSERT INTO sessions (id, user_id, channel_type, channel_id) VALUES ('{OTHER}', '{BOB}', 'webchat', 'b');
+             INSERT INTO hooks (user_id, name, trigger, trigger_config, action, action_config, session_id, is_enabled, next_run_at)
+             SELECT '{ALICE}', name, 'schedule', '{{\"cronExpression\":\"30 9 * * *\",\"timezone\":\"UTC\"}}', 'spawn_agent',
+                    jsonb_build_object('agentPrompt', name || '-RUN', 'orchestrated', orchestrated), session::uuid, true, now() - interval '1 minute'
+               FROM (VALUES ('DIRECT', false, NULL), ('ROOT', true, NULL), ('FOREIGN', false, '{OTHER}')) AS v(name, orchestrated, session);"
+        ),
+    )
+    .await;
+    let state = whole(&pool);
+    let app = router(Arc::clone(&state));
+    octipus_api::schedule_actions::bind(&state);
+    save(&app, WS_A, 0, json!({"instructions": "Answer in Dutch."})).await;
+    let env = Arc::new(octipus_core::config::Env::new());
+    for run in octipus_api::cron::tick(&pool, &env, chrono::Utc::now())
+        .await
+        .unwrap()
+    {
+        tokio::time::timeout(Duration::from_secs(60), run)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    save(&app, WS_A, 1, json!({"instructions": "Answer in French."})).await;
+    for name in ["DIRECT", "ROOT", "FOREIGN"] {
+        // A direct run stores its answer shortly after it ended.
+        let mut chat = None;
+        for _ in 0..100 {
+            chat = sqlx::query_scalar::<_, String>(
+                "SELECT s.id::text FROM sessions s WHERE s.title = 'Routine: ' || $1 AND s.user_id::text = $2
+                    AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'assistant')",
+            )
+            .bind(name)
+            .bind(ALICE)
+            .fetch_optional(&pool)
+            .await
+            .unwrap();
+            if chat.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let chat = chat.unwrap_or_else(|| panic!("no chat for {name}"));
+        let reply = format!("{name}-REPLY");
+        let (status, body) = new_chat(&app, json!({"message": reply, "sessionId": chat})).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        for marker in [format!("{name}-RUN"), reply] {
+            let prompt = asked(&fake, &marker);
+            assert_eq!(prompt.matches(HEADING).count(), 1, "{marker}: {prompt}");
+            assert!(prompt.contains("Answer in Dutch."), "{marker}: {prompt}");
+        }
+    }
     drop(fake);
     pool.close().await;
     drop(pg);
