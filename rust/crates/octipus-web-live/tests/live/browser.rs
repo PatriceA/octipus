@@ -309,6 +309,28 @@ impl Tab {
         self.page.evaluate(clear).await.unwrap();
     }
 
+    /// Choose `option` (its value) in the list `css`.
+    pub async fn pick(&self, css: &str, option: &str) {
+        println!("pick {option} in {css}");
+        let script = format!(
+            "(() => {{
+                const [css, option] = {};
+                const list = document.querySelector(css);
+                if (![...list?.options ?? []].some((o) => o.value === option)) return false;
+                list.focus();
+                list.value = option;
+                list.dispatchEvent(new Event('change', {{ bubbles: true }}));
+                return true;
+            }})()",
+            json!([css, option])
+        );
+        self.until(&format!("{option:?} in {css}"), async || {
+            let picked = self.page.evaluate(script.as_str()).await;
+            picked.is_ok_and(|p| p.value() == Some(&Value::Bool(true)))
+        })
+        .await;
+    }
+
     /// What the field holds, or the address of the page for `location`.
     pub async fn value(&self, css: &str) -> String {
         let script = format!(

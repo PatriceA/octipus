@@ -1682,7 +1682,12 @@ pub(crate) async fn model_controls(
                     out
                 })
                 .collect();
+            // Without a usable model the chat itself says what is missing.
+            let pipelines = crate::agent_host::offers_pipelines(&state, &user, &id)
+                .await
+                .unwrap_or(true);
             Ok(Reply::ok(json!({
+                "pipelines": pipelines,
                 "editable": !s.ctx_flag("companionSupervisor") && !s.ctx_flag("companionMaintenance"),
                 "revision": ctx.get("cliOverridesRevision").cloned().unwrap_or_else(|| json!(0)),
                 "overrides": overrides,

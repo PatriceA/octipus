@@ -75,8 +75,12 @@ export type AgentSessionEvent =
   | { kind: 'agent.stopped';  agentId: string; root?: boolean }
   /** A turn of this session failed or was dropped (`chat.error`, sent to every tab). */
   | { kind: 'chat.error';     message: string; cancelled: boolean; turnId?: string }
-  /** A root's steering receipt (`chat.steering`, S7). */
-  | { kind: 'steering';       stage: 'submitted' | 'read'; id?: string; count?: number }
+  /**
+   * A root's steering receipt (`chat.steering`, S7). `returned` (S8): the
+   * turn ended without reading the steer of `turnId`, stored as `messageId`;
+   * it left the conversation and waits in the queue as its own message.
+   */
+  | { kind: 'steering';       stage: 'submitted' | 'read' | 'returned'; id?: string; count?: number; messageId?: string; turnId?: string }
   /** What became of this client's `chat.send` (`chat.delivery`). */
   | { kind: 'delivery';       outcome: SendOutcome; turnId?: string; reason?: string; followupId?: string }
   /** The server's kept messages of this user in this session, in order (`chat.queue.updated`, `chat.queue.list`). */
@@ -640,6 +644,12 @@ export function decodeGatewayEvent(event: { type: string; payload?: unknown }): 
 
     case 'chat.steering': {
       const stage = pickString(payload, 'stage');
+      if (stage === 'returned') {
+        const messageId = pickString(payload, 'messageId');
+        const turnId = pickString(payload, 'turnId');
+        if (messageId || turnId) out.push({ kind: 'steering', stage, ...(messageId ? { messageId } : {}), ...(turnId ? { turnId } : {}) });
+        return out;
+      }
       if (stage !== 'submitted' && stage !== 'read') return out;
       const id = pickString(payload, 'id');
       const count = pickNumber(payload, 'count');

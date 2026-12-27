@@ -827,6 +827,7 @@ async fn rust_trace(root: &Path, s: &Value) -> Value {
             Ok(result) => {
                 worker.update_turn(|t| {
                     t.messages.push(Message {
+                        id: None,
                         role: "assistant".into(),
                         content: result.clone(),
                     });

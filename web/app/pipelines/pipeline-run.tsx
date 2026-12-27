@@ -27,7 +27,7 @@ export function PipelineRun({ id }: { id: string }) {
   const run = useQuery({
     queryKey: ['pipeline-run', workspaceId, id],
     queryFn: () => api.get<PipelineRunDetail>(`/pipelines/${encodeURIComponent(id)}`),
-    refetchInterval: query => query.state.data?.pipeline.status === 'running' ? 5000 : false,
+    refetchInterval: query => ['running', 'awaiting_approval'].includes(query.state.data?.pipeline.status ?? '') ? 5000 : false,
   });
   const result = run.data;
 

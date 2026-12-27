@@ -600,7 +600,7 @@ export class OctipusTuiApp {
       return;
     }
     this.folder.track(this.sessionId, turnId, { text, images: [] });
-    this.pushMessage('user', text);
+    this.pushMessage('user', text, turnId);
     this.steers.set(turnId, { text, delivered: false });
     this.showSteers();
   }
@@ -622,6 +622,19 @@ export class OctipusTuiApp {
       this.queue.setHint(`${reason ?? 'The running turn takes no steer'} It waits for the turn to end.`, 5000);
     }
     this.showSteers();
+  }
+
+  /**
+   * The turn ended before reading a steer (S8): its line leaves the
+   * transcript, and it waits in the queue as its own message, shown again
+   * when it starts.
+   */
+  private steerReturned(messageId: string | undefined, turnId: string | undefined): void {
+    const mine = !!turnId && this.steers.delete(turnId);
+    if (turnId) this.steerReceipts.forget(turnId);
+    const removed = this.messages.remove({ ...(messageId ? { id: messageId } : {}), ...(turnId ? { turnId } : {}) });
+    if (mine) this.queue.setHint('The turn ended before reading your steer: it is back in the queue and runs on its own', 5000);
+    if (mine || removed) { this.showSteers(); this.tui.requestRender(); }
   }
 
   private steersRead(turnIds: string[]): void {
@@ -1189,6 +1202,7 @@ export class OctipusTuiApp {
       case 'steering':
         if (event.stage === 'submitted' && event.id) this.steerReceipts.submitted(event.id, event.count ?? 1);
         if (event.stage === 'read') this.steersRead(this.steerReceipts.read({ id: event.id, count: event.count }));
+        if (event.stage === 'returned') this.steerReturned(event.messageId, event.turnId);
         return {};
       case 'queue': this.queueUpdated(event.items); return {};
       case 'queue.result': this.queueAnswered(event.op, event.id, event.result, event.reason); return {};
