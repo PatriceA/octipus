@@ -294,3 +294,195 @@ async fn a_cli_root_is_given_the_attached_image() {
     pool.close().await;
     drop(pg);
 }
+
+async fn send_file(app: &Router, session: &str, name: &str, bytes: &[u8]) -> String {
+    let mut body = format!("--qa\r\nContent-Disposition: form-data; name=\"files\"; filename=\"{name}\"\r\nContent-Type: image/png\r\n\r\n").into_bytes();
+    body.extend(bytes);
+    body.extend(b"\r\n--qa--\r\n");
+    let mut req = Request::builder()
+        .method("POST")
+        .uri(format!("/api/sessions/{session}/attachments"))
+        .header("authorization", "Bearer alice")
+        .header("content-type", "multipart/form-data; boundary=qa")
+        .header("content-length", body.len())
+        .body(Body::from(body))
+        .unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    body["uploaded"][0]["path"].as_str().unwrap().to_owned()
+}
+
+/// A file goes up before the first message, which chooses the folder. That
+/// message, the next ones and the file view read it; the files of another
+/// chat, and what a link leads to, stay out of reach.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_uploaded_before_the_folder_was_chosen_stays_readable() {
+    const OTHER: &str = "aaaaaaaa-0000-4000-8000-0000000000aa";
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let f = Folders::new(&pool, &fake).await;
+    sees(&pool, true).await;
+    exec(
+        &pool,
+        &format!("INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id) VALUES ('{OTHER}', '{ALICE}', '{WS_A}', 'webchat', 'o')"),
+    )
+    .await;
+    let app = router(crate::workspace_project::whole(&pool));
+    let png = image(8, image::ImageFormat::Png);
+    let own = send_file(&app, CHAT, "own.png", &png).await;
+    let foreign = send_file(&app, OTHER, "foreign.png", &png).await;
+    let leak = Path::new(&own).with_file_name("leak.png");
+    std::os::unix::fs::symlink(f.files().join(&foreign), f.files().join(&leak)).unwrap();
+
+    let (status, body) = request(
+        &app,
+        "POST",
+        "/api/chat",
+        json!({"message": "What is this?", "sessionId": CHAT, "projectPath": f.repo(),
+               "fileRefs": [{"path": own}, {"path": foreign}, {"path": leak}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let sent = last(&fake);
+    assert_eq!(images_sent(&sent).last().unwrap().len(), 1, "{sent}");
+    let text = sent["messages"].to_string();
+    for name in ["foreign.png", "leak.png"] {
+        assert!(
+            text.contains(&format!("{name} (could not be read: File not found)")),
+            "{text}"
+        );
+    }
+    chat(&app, "And now?").await;
+    let sent = last(&fake);
+    assert_eq!(images_sent(&sent).concat().len(), 1, "{sent}");
+    for (path, wanted) in [
+        (own.as_str(), StatusCode::OK),
+        (foreign.as_str(), StatusCode::NOT_FOUND),
+        (leak.to_str().unwrap(), StatusCode::NOT_FOUND),
+    ] {
+        let uri = format!("/api/sessions/{CHAT}/files?path={path}");
+        let (status, body) = request(&app, "GET", &uri, Value::Null).await;
+        assert_eq!(status, wanted, "{path}: {body}");
+    }
+    assert_eq!(f.found("own.png").len(), 2);
+    assert!(f.repo().join(&own).is_file());
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+fn git(at: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(at)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// Attachments in a project folder never show up in its repository: those
+/// copied for the first message, and those uploaded there later.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn attachments_stay_out_of_the_projects_repository() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let f = Folders::new(&pool, &fake).await;
+    std::fs::remove_dir(f.repo().join("listed-in-repo")).unwrap();
+    git(&f.repo(), &["init", "-q"]);
+    let app = router(crate::workspace_project::whole(&pool));
+    let png = image(8, image::ImageFormat::Png);
+    let first = send_file(&app, CHAT, "first.png", &png).await;
+    let (status, body) = request(
+        &app,
+        "POST",
+        "/api/chat",
+        json!({"message": "Look", "sessionId": CHAT, "projectPath": f.repo(), "fileRefs": [{"path": first}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(f.repo().join(&first).is_file());
+    assert_eq!(git(&f.repo(), &["status", "--porcelain"]), "");
+
+    std::fs::remove_dir_all(f.repo().join(".octipus")).unwrap();
+    let later = send_file(&app, CHAT, "later.png", &png).await;
+    assert!(f.repo().join(&later).is_file());
+    assert_eq!(git(&f.repo(), &["status", "--porcelain"]), "");
+    git(&f.repo(), &["add", "-A"]);
+    assert_eq!(git(&f.repo(), &["ls-files"]), "");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// An environment may name its folder by a link, and a project inside it may
+/// be one: the first message brings its file along all the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_reaches_a_project_behind_a_link_of_its_environment() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let f = Folders::new(&pool, &fake).await;
+    sees(&pool, true).await;
+    let outside = real(f.outside.path());
+    let (granted, root) = (outside.join("granted"), outside.join("root"));
+    std::fs::create_dir_all(granted.join("app")).unwrap();
+    std::os::unix::fs::symlink(&granted, &root).unwrap();
+    std::os::unix::fs::symlink(granted.join("app"), granted.join("link")).unwrap();
+    environment(&pool, &root).await;
+    let app = router(crate::workspace_project::whole(&pool));
+    let png = image(8, image::ImageFormat::Png);
+    let path = send_file(&app, CHAT, "own.png", &png).await;
+    let (status, body) = request(
+        &app,
+        "POST",
+        "/api/chat",
+        json!({"message": "Look", "sessionId": CHAT, "projectPath": root.join("link"), "fileRefs": [{"path": path}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let sent = last(&fake);
+    assert_eq!(images_sent(&sent).last().unwrap().len(), 1, "{sent}");
+    assert!(granted.join("app").join(&path).is_file());
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A chat that does not get the folder leaves no copy of its files there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_refused_folder_keeps_no_copy_of_the_files() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let f = Folders::new(&pool, &fake).await;
+    let app = router(crate::workspace_project::whole(&pool));
+    let png = image(8, image::ImageFormat::Png);
+    let path = send_file(&app, CHAT, "own.png", &png).await;
+    exec(
+        &pool,
+        &format!("INSERT INTO pipelines (id, root_agent_id, session_id, user_id, workspace_id, title, type, status) VALUES (gen_random_uuid(), 'root', '{CHAT}', '{ALICE}', '{WS_A}', 'Paused', 'general', 'paused')"),
+    )
+    .await;
+    let ask = || {
+        request(
+            &app,
+            "POST",
+            "/api/chat",
+            json!({"message": "Look", "sessionId": CHAT, "projectPath": f.repo(), "fileRefs": [{"path": path}]}),
+        )
+    };
+    let (status, body) = ask().await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(f.found("own.png"), [f.files().join(&path)]);
+    exec(&pool, "DELETE FROM pipelines").await;
+    let (status, body) = ask().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(f.found("own.png").len(), 2);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}

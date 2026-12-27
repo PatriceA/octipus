@@ -59,6 +59,8 @@ mod tests {
             modules_on: &[],
             extra_context: "",
             plugin_sections: &[],
+            workspace_instructions: "",
+            workspace_repositories: "",
             companion_autonomy: tools.map(|_| "coordinate"),
             companion_tools: tools,
             now: chrono::Utc::now(),

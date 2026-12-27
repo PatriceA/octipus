@@ -989,3 +989,76 @@ fn shell_guard_decision_benchmark() {
     assert_eq!(blocked, 20_000);
     eprintln!("shell guard: 40000 decisions in {elapsed:?} (observational)");
 }
+
+/// Linux passes no argument of 128 KiB or more: the run is refused with what
+/// to do, not with "Argument list too long". Nothing written for it stays:
+/// Claude Code's MCP config and Mistral Vibe's home hold the bridge key.
+#[test]
+fn a_prompt_too_long_for_the_command_line_is_refused_with_the_reason() {
+    let no_var = |_: &str| None;
+    let tmp = tempfile::tempdir().unwrap();
+    let env = BuildEnv {
+        tmp_dir: tmp.path().into(),
+        home: tmp.path().into(),
+        mcp: McpLaunch {
+            command: "octipus-mcp".into(),
+            args: vec![],
+        },
+        shell_guard_hook: None,
+        var: &no_var,
+    };
+    let connection = CliConnection::default();
+    let launch = |tool_name: &str, bytes: usize| {
+        build(
+            &env,
+            BuildRequest {
+                tool_name,
+                prompt: "a".repeat(bytes),
+                settings: &CliSettings::default(),
+                system_messages: &["a".repeat(bytes)],
+                system_prompt: None,
+                agent_id: Some("a"),
+                connection: Some(&connection),
+                resume: None,
+                max_token_budget: None,
+            },
+        )
+    };
+    let limit = 128 * 1024;
+    let built = launch("Claude Code", limit - 1).unwrap();
+    // The system agrees about the limit.
+    let run = |size: usize| {
+        std::process::Command::new("true")
+            .arg("a".repeat(size))
+            .status()
+    };
+    assert!(built.args.iter().any(|a| a.len() == limit - 1));
+    assert!(run(limit - 1).is_ok());
+    assert!(run(limit).is_err());
+    launch("Mistral Vibe", limit - 1).unwrap();
+    let written = |name: &str| {
+        std::fs::read_dir(tmp.path().join("octipus-cli"))
+            .unwrap()
+            .filter(|e| {
+                let entry = e.as_ref().unwrap().file_name();
+                entry.to_string_lossy().starts_with(name)
+            })
+            .count()
+    };
+    for (tool, file) in [
+        ("Claude Code", "mcp-config-"),
+        ("Mistral Vibe", "vibe-home-"),
+    ] {
+        assert_eq!(written(file), 1, "{tool}");
+        let why = launch(tool, limit).unwrap_err();
+        assert!(
+            why.starts_with(&format!("The prompt is too long for {tool}: it takes less than 128 KB at once, and this is 128 KB.")),
+            "{why}"
+        );
+        assert!(why.contains("workspace instructions"), "{why}");
+        // Claude Code's file has the agent's name, so the refused run's
+        // takes the place of the first one's.
+        let left = usize::from(tool == "Mistral Vibe");
+        assert_eq!(written(file), left, "{tool}");
+    }
+}

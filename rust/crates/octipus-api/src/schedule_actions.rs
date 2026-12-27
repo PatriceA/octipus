@@ -478,8 +478,8 @@ async fn stored_session(db: &PgPool, hook: &str) -> Result<Option<Option<String>
 /// `resolveOwnedHookSessionId` + `persistHookSessionId` for a scheduled
 /// run: the hook's own session when the owner holds it; else, with none
 /// stored, a minted session saved on the hook (a concurrent first run's
-/// wins); a foreign stored one gives a fresh unpersisted id. `None`: the
-/// hook was deleted.
+/// wins); a foreign stored one gives a fresh session the hook does not keep.
+/// `None`: the hook was deleted.
 async fn hook_session(db: &PgPool, hook: &DueHook) -> Result<Option<String>, sqlx::Error> {
     let Some(stored) = stored_session(db, &hook.id).await? else {
         return Ok(None);
@@ -490,7 +490,9 @@ async fn hook_session(db: &PgPool, hook: &DueHook) -> Result<Option<String>, sql
         }
         tracing::warn!(hook_id = %hook.id, user_id = %hook.user_id, session_id = %id,
             "Hook trigger named a session owned by another user; using the hook session instead");
-        return Ok(Some(uuid::Uuid::new_v4().to_string()));
+        let minted = uuid::Uuid::new_v4().to_string();
+        create_hook_session(db, &minted, hook).await?;
+        return Ok(Some(minted));
     }
     let minted = uuid::Uuid::new_v4().to_string();
     create_hook_session(db, &minted, hook).await?;

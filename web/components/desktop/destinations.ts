@@ -52,6 +52,7 @@ export const destinationGroups: DestinationGroup[] = [
     { id: 'agent-view', title: 'Agent details', href: '/agents/view', parent: 'agents', contextOnly: true },
     { id: 'run-trace', title: 'Run trace', href: '/runs/view', parent: 'agents', contextOnly: true },
     { id: 'goals', title: 'Goals & reports', href: '/companion', aliases: 'companion coordinator supervision', space: 'personal' },
+    { id: 'workspace-setup', title: 'Workspace setup', href: '/workspace-setup', aliases: 'instructions repositories project folder', space: 'personal' },
     { id: 'roster', title: 'Agent roster', href: '/agents/roster', aliases: 'agent roles' },
     { id: 'skills', title: 'Skills', href: '/skills', aliases: 'instructions capabilities' },
     { id: 'skill-suggestions', title: 'Skills · Suggestions', href: '/skills/proposals', aliases: 'proposals', parent: 'skills' },

@@ -70,3 +70,4 @@ export const PublicFormPage = lazy(() => import('./app/forms/page'));
 export const MyWorkPage = lazy(() => import('./app/my-work/page'));
 export const ToolsPage = lazy(() => import('./app/tools/page'));
 export const TopicsPage = lazy(() => import('./app/topics/page'));
+export const WorkspaceSetupPage = lazy(() => import('./app/workspace-setup/page'));

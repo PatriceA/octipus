@@ -794,3 +794,174 @@ async fn one_message_with_two_tasks_starts_two_threads() {
     pool.close().await;
     drop(pg);
 }
+
+/// Companion starts work in a listed repository, also one below an additional
+/// path that is a link, in the default one, or in none. A folder its owner
+/// may not use is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn companion_starts_work_in_the_repository_it_names() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let (root, real, outside) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    seed(&pool, root.path()).await;
+    let folder = real.path().canonicalize().unwrap();
+    let (api, web) = (folder.join("api"), folder.join("web"));
+    std::fs::create_dir(&api).unwrap();
+    std::fs::create_dir(&web).unwrap();
+    let link = outside.path().canonicalize().unwrap().join("projects");
+    std::os::unix::fs::symlink(&folder, &link).unwrap();
+    sql(
+        &pool,
+        &format!(
+            "INSERT INTO settings (key, value, value_type, category) VALUES ('workspace.additionalPaths', '[\"{}\"]', 'json', 'test');
+             INSERT INTO companion_settings (user_id, workspace_id, enabled, autonomy) VALUES ('{ALICE}', '{WS}', true, 'coordinate');
+             INSERT INTO workspace_project_repos (workspace_id, root_path, is_default) VALUES ('{WS}', '{}', true), ('{WS}', '{}', false);",
+            link.display(),
+            api.display(),
+            web.display(),
+        ),
+    )
+    .await;
+    let state = Arc::new(AppState::new(None, None).unwrap().with_native(Native::new(
+        pool.clone(),
+        HashMap::from([(
+            "MASTER_KEY".to_owned(),
+            "test-only-master-key-0123456789abcdef".to_owned(),
+        )]),
+    )));
+    let sup = async |n: u8| {
+        let session = controller(&pool, n).await;
+        sql(&pool, &format!("INSERT INTO messages (session_id, role, content) VALUES ('{session}', 'user', '{ASKED}')")).await;
+        session
+    };
+    let basis = json!({ "source": "owner_message", "quote": "ship the release notes" });
+    let key = |n: u8| format!("dddddddd-dddd-4ddd-8ddd-{n:012}");
+    let worked = async |started: Result<Value, String>| -> Option<String> {
+        let started = started.unwrap();
+        let session = started["sessionId"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{started}"));
+        sqlx::query_scalar("SELECT context->>'projectPath' FROM sessions WHERE id::text = $1")
+            .bind(session)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let shown = |p: &std::path::Path| Some(p.to_string_lossy().into_owned());
+    let cases = [
+        (Some(json!(web)), shown(&web)),
+        (Some(json!(link.join("web"))), shown(&web)),
+        (None, shown(&api)),
+        (Some(Value::Null), None),
+    ];
+    let mut n = 0;
+    for (path, wanted) in cases {
+        n += 1;
+        let mut args = json!({ "requestKey": key(n), "title": "Notes", "request": "Ship them", "basis": basis });
+        if let Some(path) = &path {
+            args["projectPath"] = path.clone();
+        }
+        let made = run(
+            &state,
+            &sup(n).await,
+            "user",
+            "companion__start_thread",
+            args,
+        )
+        .await;
+        assert_eq!(worked(made).await, wanted, "{path:?}");
+
+        n += 1;
+        let session = sup(n).await;
+        let goal = run(
+            &state,
+            &session,
+            "user",
+            "companion__create",
+            goal_args(&key(n), "ship the release notes"),
+        )
+        .await
+        .unwrap();
+        let mut input = json!({ "requestKey": key(n), "expectedRevision": goal["revision"] });
+        if let Some(path) = &path {
+            input["projectPath"] = path.clone();
+        }
+        let args = json!({ "id": goal["id"], "input": input, "basis": basis });
+        let made = run(&state, &session, "user", "companion__start_session", args).await;
+        assert_eq!(worked(made).await, wanted, "{path:?}");
+    }
+    let sessions = "SELECT count(*) FROM companion_actions";
+    let before: i64 = sqlx::query_scalar(sessions).fetch_one(&pool).await.unwrap();
+    for refused in [
+        outside.path().to_owned(),
+        folder.join("gone"),
+        "/etc".into(),
+    ] {
+        n += 1;
+        let args = json!({ "requestKey": key(n), "title": "Notes", "request": "Ship them",
+                           "projectPath": refused, "basis": basis });
+        let answer = run(
+            &state,
+            &sup(n).await,
+            "user",
+            "companion__start_thread",
+            args,
+        )
+        .await;
+        let answer = answer.map_or_else(|e| e, |v| v.to_string());
+        assert!(answer.contains("Project folder"), "{refused:?}: {answer}");
+    }
+    let after: i64 = sqlx::query_scalar(sessions).fetch_one(&pool).await.unwrap();
+    assert_eq!(after, before);
+
+    // Execution environments decide instead, and a Companion that works in one
+    // starts nothing outside it.
+    let (home, other) = (
+        outside.path().canonicalize().unwrap().join("home"),
+        outside.path().canonicalize().unwrap().join("other"),
+    );
+    std::fs::create_dir(&home).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    let environment = |id: &str, root: &std::path::Path, default: bool| {
+        json!({ "id": id, "name": id, "userId": ALICE, "workspaceId": null, "backend": "host", "hostIdentity": true,
+                "roots": [root], "enabled": true, "isDefault": default, "revision": 1 })
+    };
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('security.executionEnvironments', $1, 'json', 'test')")
+        .bind(json!([environment("home", &home, true), environment("other", &other, false)]).to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let state = Arc::new(AppState::new(None, None).unwrap().with_native(Native::new(
+        pool.clone(),
+        HashMap::from([(
+            "MASTER_KEY".to_owned(),
+            "test-only-master-key-0123456789abcdef".to_owned(),
+        )]),
+    )));
+    for (path, may) in [(&home, true), (&other, false), (&web, false)] {
+        n += 1;
+        let args = json!({ "requestKey": key(n), "title": "Notes", "request": "Ship them",
+                           "projectPath": path, "basis": basis });
+        let made = run(
+            &state,
+            &sup(n).await,
+            "user",
+            "companion__start_thread",
+            args,
+        )
+        .await;
+        if may {
+            assert_eq!(worked(made).await, shown(path));
+        } else {
+            let answer = made.map_or_else(|e| e, |v| v.to_string());
+            assert!(answer.contains("outside"), "{answer}");
+        }
+    }
+    let last: i64 = sqlx::query_scalar(sessions).fetch_one(&pool).await.unwrap();
+    assert_eq!(last, after + 1);
+    pool.close().await;
+    drop(pg);
+}

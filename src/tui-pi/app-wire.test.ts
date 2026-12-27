@@ -143,7 +143,11 @@ test('a refused chat.send (rate limited before the handler) ends that turn: the 
   t.submit('too fast');
   t.submit('next');
   t.socket.receive(errorFrame('RATE_LIMITED', 'Rate limited. Retry after 3s', { sessionId: t.sid(), turnId: t.lastTurnId() }));
-  expect(t.chats()).toEqual(['too fast', 'next']);
+  // The next message does not overtake the refused one: both wait for the user.
+  expect(t.chats()).toEqual(['too fast']);
+  expect(t.composer.getText()).toBe('too fast\nnext');
+  t.submit('too fast');
+  expect(t.chats()).toEqual(['too fast', 'too fast']);
   await t.app.stop();
 });
 

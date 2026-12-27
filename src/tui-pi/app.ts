@@ -51,6 +51,7 @@ import { Composer } from './components/composer';
 import { SubagentPanel } from './components/subagent-panel';
 import { MessagesPane } from './components/messages-pane';
 import { StatusBar } from './components/status-bar';
+import { ConversationFolder, type Refusal } from './conversation-folder';
 import { GatewayAdapter, type AgentSessionEvent } from './gateway-adapter';
 import { createOverlayController, type OverlayController } from './overlays/registry';
 import { OCTIPUS_APP_KEYBINDINGS } from './keybindings';
@@ -110,6 +111,7 @@ const CHAT_HOTKEYS = ['app.palette.open', 'app.help.open', 'app.subagents.toggle
 
 /** `level`: its sensitivity; null when protection levels were off, absent while nobody was asked. */
 type PendingImage = { marker: string; attachment: ChatAttachment; level?: ProtectionLevel | null };
+interface SentMessage { text: string; images: PendingImage[] }
 /** How long after the root agent finished the turn waits for its answer before it ends anyway. */
 const ANSWER_GRACE_MS = 5000;
 
@@ -166,7 +168,10 @@ export class OctipusTuiApp {
   private readonly exit: (code: number) => void;
   /** Gateway WS URL — also used to derive the HTTP base for status lookups. */
   private readonly gatewayUrl?: string;
+  /** The folder this terminal works in: paths, links and the title. */
   private projectPath?: string;
+  /** Which folder the server is told, and when. */
+  private readonly folder: ConversationFolder<SentMessage>;
   private readonly decisions: DecisionQueue;
   private paletteHandle: OverlayHandle | null = null;
   private loginHandle: OverlayHandle | null = null;
@@ -216,6 +221,8 @@ export class OctipusTuiApp {
   /** This client's steers of the running turn, by `turnId`: their text, and whether the server took them. */
   private readonly steers = new Map<string, { text: string; delivered: boolean }>();
   private steerReceipts = new SteerReceipts();
+  /** What the server refused last, as it stands at the top of the composer. */
+  private returned: { order: number; text: string } | null = null;
   private readonly settingsPath: string;
   private imageBusy = false;
   /** A message with images waits for their sensitivity. */
@@ -242,6 +249,8 @@ export class OctipusTuiApp {
     });
     this.gatewayUrl = options.gatewayUrl;
     this.projectPath = options.projectPath;
+    this.folder = new ConversationFolder(options.projectPath, 'choose another one first with /project <path>');
+    if (options.sessionId) this.folder.resume(options.sessionId);
     this.onShutdown = options.onShutdown;
     this.copy = options.copy;
     this.dumpToScrollback = options.dumpToScrollback;
@@ -267,7 +276,7 @@ export class OctipusTuiApp {
     this.older = new OlderTurns(this.messages, path => this.adapter.getJson(path), () => this.sessionId, () => tui.requestRender());
     this.session = new ChatSessionPresenter(tui, this.adapter, this.messages, this.status, this.activity, this.subagents, (role, text) => this.pushMessage(role, text));
 
-    this.status.setProject(this.projectPath?.split(/[/\\]/).pop());
+    this.showFolder();
     configureLinks({ enabled: hyperlinksEnabled(), cwd: this.projectPath ?? process.cwd() });
 
     // Layout: transcript, then activity, subagents, composer, status bar LAST.
@@ -448,17 +457,23 @@ export class OctipusTuiApp {
     this.pushMessage('system', 'Stopping the turn (Esc)…');
     // Steers the agent has not read yet come back too, ahead of the queue.
     const unread = [...this.steers.values()].map(steer => steer.text);
+    // They are back already: a late refusal does not bring them a second time.
+    for (const turnId of this.steers.keys()) this.folder.drop(turnId);
     this.forgetSteers();
     if (unread.length) this.pushMessage('system', `Not read before the stop, back in the composer:\n${unread.map(text => `> ${text.replace(/\n/g, '\n> ')}`).join('\n')}`);
-    const queued = this.queue.drain();
-    if (queued.length || unread.length) {
-      const draft = this.composer.getText();
-      this.composer.setText([...unread, ...queued.map(item => item.text), ...(draft ? [draft] : [])].join('\n'));
-      for (const item of queued) this.pendingImages.push(...item.extra);
-      const n = queued.length + unread.length;
-      this.queue.setHint(`${n} message${n === 1 ? ' is' : 's are'} back in the composer`, 3000);
-    }
+    this.queueToComposer(unread);
     this.tui.requestRender();
+  }
+
+  /** Nothing queued goes out by itself any more: it is the user's to send again. */
+  private queueToComposer(ahead: readonly string[] = []): void {
+    const queued = this.queue.drain();
+    const n = ahead.length + queued.length;
+    if (!n) return;
+    const draft = this.composer.getText();
+    this.composer.setText([...ahead, ...queued.map(item => item.text), ...(draft ? [draft] : [])].join('\n'));
+    for (const item of queued) this.pendingImages.push(...item.extra);
+    this.queue.setHint(`${n} message${n === 1 ? ' is' : 's are'} back in the composer`, 3000);
   }
 
   /** Take a queued message (the newest by default) back into the composer, ahead of what is typed there. */
@@ -497,11 +512,12 @@ export class OctipusTuiApp {
    */
   private steer(text: string): void {
     const turnId = randomUUID();
-    if (!this.adapter.sendChat(this.sessionId, text, this.projectPath, undefined, 'steer', turnId)) {
+    if (!this.adapter.sendChat(this.sessionId, text, this.folder.forMessage(this.sessionId), undefined, 'steer', turnId)) {
       this.queue.push({ text, extra: [] });
       this.tui.requestRender();
       return;
     }
+    this.folder.track(this.sessionId, turnId, { text, images: [] });
     this.pushMessage('user', text);
     this.steers.set(turnId, { text, delivered: false });
     this.showSteers();
@@ -580,7 +596,7 @@ export class OctipusTuiApp {
 
   /** The window title (and OSC 7501 status) says whether the chat waits for the user, works, or is idle. */
   private showState(): void {
-    this.attention?.setState(this.decisions.size ? 'waiting' : this.turn ? 'working' : 'idle', this.projectPath?.split(/[/\\]/).pop());
+    this.attention?.setState(this.decisions.size ? 'waiting' : this.turn ? 'working' : 'idle', this.folderName());
   }
 
   /** Drop the running turn, remembering its id so a late answer to it is recognised as stale. */
@@ -844,7 +860,7 @@ export class OctipusTuiApp {
   // ── UI plumbing ────────────────────────────────────────────────
 
   private welcome(): void {
-    const projectName = this.projectPath?.split(/[/\\]/).pop();
+    const projectName = this.folderName();
     const greeting = projectName
       ? `Welcome to Octipus. Project: ${projectName}`
       : 'Welcome to Octipus.';
@@ -872,10 +888,71 @@ export class OctipusTuiApp {
       this.speakNextReply = false;
       void this.voice?.say(event.content).catch(() => {});
     }
+    const refusal = this.folder.handleEvent(event, this.sessionId);
     const turn = this.trackTurn(event);
-    this.present(event, turn);
+    this.present(refusal && event.kind === 'error' ? { ...event, message: this.refusalText(refusal) } : event, turn);
+    if (refusal) {
+      if (event.kind === 'error' && event.turnId && this.steers.delete(event.turnId)) this.showSteers();
+      this.notTaken(refusal);
+    }
     // After the event is shown: the next queued message goes below the reply.
     if (turn.end) this.endTurn(turn.end);
+  }
+
+  private refusalText({ sessionId, reason, next, message }: Refusal<SentMessage>): string {
+    if (sessionId === this.sessionId) return `${reason} The message was not sent; it is back in the composer. ${next}`;
+    const key = getKeybindings().getKeys('app.history.search').map(String).join(' / ');
+    return `In the chat you left (${sessionId.slice(0, 8)}): ${reason} Your message there was not sent; it is in the input history (${key}).${message.images.length ? ' Its images have to be attached again.' : ''}`;
+  }
+
+  /** The server did not take a message: it comes back with those queued behind it, so that none of them overtakes it. */
+  private notTaken({ sessionId, message, order }: Refusal<SentMessage>): void {
+    // The composer and the queue belong to the chat that is open now.
+    if (sessionId !== this.sessionId) { this.remember(message.text); return; }
+    this.speakNextReply = false;
+    this.queueToComposer();
+    // A steer refused after the message it followed goes below that one.
+    const before = this.returned;
+    const draft = this.composer.getText();
+    if (before && before.order < order && draft.startsWith(before.text)) {
+      this.composer.setText(`${before.text}\n${message.text}${draft.slice(before.text.length)}`);
+      this.pendingImages.push(...message.images);
+      this.returned = { order, text: `${before.text}\n${message.text}` };
+    } else {
+      this.backToComposer(message.text, message.images);
+      this.returned = { order, text: message.text };
+    }
+    this.sessionUsed = this.folder.hasStarted(sessionId);
+    this.showFolder();
+    if (this.folder.of(sessionId) === undefined) void this.learnFolder();
+  }
+
+  private folderName(): string | undefined { return this.folder.of(this.sessionId)?.split(/[/\\]/).pop(); }
+
+  /** The status row names the folder the chat works in, nothing while that is not known. */
+  private showFolder(): void { this.status.setProject(this.folderName()); }
+
+  /** Ask the server for the folder of the open chat; the reason when it cannot be read. */
+  private async learnFolder(): Promise<string | null> {
+    const id = this.sessionId;
+    try {
+      const { context } = await this.adapter.getJson<{ context?: { projectPath?: string | null } | null }>(`/sessions/${encodeURIComponent(id)}`);
+      this.folder.learn(id, context?.projectPath || null);
+    } catch (error) {
+      // Nothing is shown then; `/project` asks again and says why.
+      return error instanceof Error ? error.message : String(error);
+    }
+    this.showFolder();
+    this.showState();
+    this.tui.requestRender();
+    return null;
+  }
+
+  private async tellFolder(): Promise<void> {
+    const id = this.sessionId;
+    const problem = this.folder.of(id) === undefined ? await this.learnFolder() : null;
+    if (this.sessionId !== id) return;
+    this.pushMessage('system', problem ? `Error: The project folder of this chat could not be read: ${problem}` : `Current project: ${this.folder.of(id) ?? '(none)'}`);
   }
 
   private present(event: AgentSessionEvent, turn: TurnContext): void {
@@ -914,13 +991,17 @@ export class OctipusTuiApp {
           if (!event.error && Array.isArray(event.data)) {
             this.sessionBeforeResume = null;
             this.renderHistory(event.data);
+            if (this.folder.of(this.sessionId) === undefined) void this.learnFolder();
             return;
           }
           // Refused or unknown: nothing may be sent under that id.
           const fallback = this.sessionBeforeResume ?? newSessionId();
           this.sessionBeforeResume = null;
           this.pushMessage('system', `Could not open session ${this.sessionId.slice(0, 8)}: ${event.error ?? String(event.result)} — continuing in ${fallback.slice(0, 8)}.`);
+          if (fallback !== this.sessionId) this.folder.forget(this.sessionId);
           this.sessionId = fallback;
+          this.sessionUsed = this.folder.hasStarted(fallback);
+          this.showFolder();
           return;
         }
         const cancelled = this.cancelledLists.indexOf(event.name as 'sessions' | 'skills' | 'model');
@@ -1068,7 +1149,8 @@ export class OctipusTuiApp {
       void this.sendWithImages(text, images, turnId, mode);
       return;
     }
-    if (!this.adapter.sendChat(this.sessionId, text, this.projectPath, undefined, mode, turnId)) { this.notSent(text, images); return; }
+    if (!this.adapter.sendChat(this.sessionId, text, this.folder.forMessage(this.sessionId), undefined, mode, turnId)) { this.notSent(text, images); return; }
+    this.folder.track(this.sessionId, turnId, { text, images });
     this.startTurn(text, turnId);
   }
 
@@ -1155,7 +1237,11 @@ export class OctipusTuiApp {
     this.sessionId = prepared.sessionId;
     const level = images[0]?.level;
     const refs = prepared.uploaded.map(file => ({ path: file.path, ...(level && { protectionLevel: level }) }));
-    if (this.adapter.sendChat(prepared.sessionId, text, this.projectPath, refs, mode, turnId)) return;
+    // The upload may have made the session; it takes its folder from the first message all the same.
+    if (this.adapter.sendChat(prepared.sessionId, text, this.folder.forMessage(prepared.sessionId), refs, mode, turnId)) {
+      this.folder.track(prepared.sessionId, turnId, { text, images });
+      return;
+    }
     // The connection went while uploading: the turn never started here.
     if (this.turn?.turnId === turnId) { this.turn = null; this.showState(); }
     this.pushMessage('system', 'Not sent yet: the connection went while the image uploaded.');
@@ -1240,7 +1326,7 @@ export class OctipusTuiApp {
   /** Send `text`, with the files of `question`, in its place. */
   private sendInPlaceOf(question: StoredMessage, text: string, retry: boolean): void {
     const turnId = randomUUID();
-    if (!this.mayReplace() || !this.adapter.sendChat(this.sessionId, text, this.projectPath, question.files.map(path => ({ path })), undefined, turnId, question.id)) {
+    if (!this.mayReplace() || !this.adapter.sendChat(this.sessionId, text, undefined, question.files.map(path => ({ path })), undefined, turnId, question.id)) {
       if (!retry) this.backToComposer(text, []);
       return;
     }
@@ -1485,6 +1571,8 @@ export class OctipusTuiApp {
     this.forgetTurn();
     if (this.queue.size) this.pushMessage('system', `${this.queue.drain().length} queued message(s) dropped: they were for the previous session.`);
     this.sessionId = id;
+    this.folder.resume(id);
+    this.showFolder();
     this.sessionUsed = true;
     this.older.reset();
     this.session.reset();
@@ -1662,10 +1750,13 @@ export class OctipusTuiApp {
       }
       case 'project': {
         if (!value) {
-          this.pushMessage('system', `Current project: ${this.projectPath ?? '(none)'}`);
+          void this.tellFolder();
+        } else if (this.sessionUsed) {
+          this.pushMessage('system', `Error: This conversation has started and keeps its project folder. To work in ${value}, start a new one: octi tui --project ${value}`);
         } else {
           this.projectPath = value;
-          this.status.setProject(value.split(/[/\\]/).pop());
+          this.folder.choose(value);
+          this.showFolder();
           configureLinks({ enabled: hyperlinksEnabled(), cwd: value });
           this.pushMessage('system', `Project set to: ${value}`);
         }
