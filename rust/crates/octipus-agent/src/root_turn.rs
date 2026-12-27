@@ -571,7 +571,8 @@ impl RootTurnRunner {
             )
             .await;
         // However it ended, nothing more is read: what is left was not.
-        result.unread = steering.take_unread();
+        // A stopped turn keeps nothing back for a late label either.
+        result.unread = steering.take_unread(result.outcome != TurnOutcome::Cancelled);
         result
     }
 

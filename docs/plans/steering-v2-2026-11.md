@@ -573,7 +573,9 @@ Status (2026-12-27): built.
   was sent. A steer whose delivery was reported unconfirmed gets no label:
   its sender was told to send it again, so it never runs twice.
   - When the root's run ends, `Steering::take_unread` returns the labelled
-    steers still queued, plus those a CLI gave back, in send order.
+    steers still queued, in send order. A steer a CLI gives back rejoins
+    that queue under its ticket, so the root's loop reads it in order when
+    it runs again.
   - Plan feedback and a parent's guidance have no label and are not
     returned.
 - **Built-in loop.** It reads all steering before it closes a turn, so a
@@ -622,9 +624,16 @@ Status (2026-12-27): built.
 - **Transcript order.** It already follows time: the steer's row is stored
   when it is steered.
 - **A turn that ends while the steer's row is stored.** The run never read
-  it. `take_unread` keeps such unlabelled steers, and the late label gets the
-  text back. The row is hidden, and the send goes on as not steered: `auto`
-  queues it, `steer` refuses it so the client queues it.
+  it. `take_unread` keeps such unlabelled steers unless the turn was
+  stopped, and the late label gets the text back. The row is hidden, and the
+  send goes on as not steered: `auto` queues it, `steer` refuses it so the
+  client queues it. If the row cannot be hidden, the steer is reported
+  unconfirmed.
+- **Promotions.** A place that finds no row waits while a promotion of the
+  owner's row is in flight, since that row can come back unsteered. The
+  promoted steer's echo is published before the row is marked sent.
+- **Queued sends** hold the put-back lock until their position is noted, so
+  a shift cannot hide a new row from a `/stop`'s fence.
 - Found by the independent review (round 1), all fixed:
   - A CLI gave steers back in turns nobody puts back.
   - The row was hidden before the queue write.
@@ -634,6 +643,23 @@ Status (2026-12-27): built.
   - The app clock was used for placement.
   - `spoken` and `outputMode` were dropped.
   - An unconfirmed steer could run twice.
+- Found by the independent review (round 2), all fixed:
+  - A late label put a steer back after a `/stop`.
+  - A promoted row could be left without a runner. This race existed before
+    S8.
+  - A late steer was lost when its row could not be hidden.
+  - A CLI could report a steer as unhandled and give it back too.
+  - Given-back steers skipped the root's next pass.
+  - A queued send's position could slip past a `/stop` fence.
+  - The promoted echo could arrive after `returned`.
+- **Known limits.**
+  - A CLI whose watcher took a steer before its row was labelled, and that
+    ends before the label arrives, keeps it noted as unhandled rather than
+    putting it back. Nothing is lost.
+  - Placement compares times at millisecond precision, so rows from the
+    same millisecond may swap.
+  - A turn cancelled by a `restart` send drops its unread steers like a
+    stop; their rows stay in the conversation.
 
 ## S9. Other senders
 

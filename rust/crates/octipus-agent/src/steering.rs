@@ -47,8 +47,6 @@ struct State {
     queue: Vec<(u64, Message)>,
     /// Labels of steers, by ticket, until they are read.
     labels: HashMap<u64, SteerLabel>,
-    /// Steers a CLI gave back unread, by ticket, with their text.
-    returned: Vec<(u64, String)>,
     /// The turn puts unread steers back in the queue ([`Self::puts_back`]):
     /// only then does a CLI give one back.
     puts_back: bool,
@@ -158,7 +156,12 @@ impl Steering {
         if s.closed || !s.puts_back || !s.labels.contains_key(&ticket) {
             return false;
         }
-        s.returned.push((ticket, content));
+        // Queued again: the root's loop reads it in order, or it comes out
+        // unread at the end.
+        s.queue.push((ticket, Message::user(content)));
+        s.queue.sort_by_key(|(t, _)| *t);
+        drop(s);
+        self.1.notify_waiters();
         true
     }
 
@@ -166,14 +169,13 @@ impl Steering {
     /// the order they were sent. Unlabelled guidance (not a person's stored
     /// message) is dropped as before.
     #[must_use]
-    pub fn take_unread(&self) -> Vec<UnreadSteer> {
+    pub fn take_unread(&self, keep_late: bool) -> Vec<UnreadSteer> {
         let mut s = self.state();
         s.closed = true;
-        let queued = std::mem::take(&mut s.queue)
+        let mut left: Vec<_> = std::mem::take(&mut s.queue)
             .into_iter()
-            .map(|(t, m)| (t, m.content));
-        let returned = std::mem::take(&mut s.returned);
-        let mut left: Vec<_> = returned.into_iter().chain(queued).collect();
+            .map(|(t, m)| (t, m.content))
+            .collect();
         left.sort_by_key(|(t, _)| *t);
         let labels = std::mem::take(&mut s.labels);
         let mut out = Vec::new();
@@ -183,9 +185,10 @@ impl Steering {
                     label: label.clone(),
                     content,
                 }),
-                None => {
+                None if keep_late => {
                     s.late.insert(t, content);
                 }
+                None => {}
             }
         }
         out
@@ -249,7 +252,7 @@ mod tests {
         let t = s.steer(Message::user("one")).unwrap();
         assert!(s.label(t, label("m1")).is_none());
         assert_eq!(s.drain().len(), 1);
-        assert!(s.take_unread().is_empty());
+        assert!(s.take_unread(true).is_empty());
     }
 
     #[test]
@@ -268,7 +271,7 @@ mod tests {
         // Not a person's steer: the reader keeps it.
         assert!(!s.give_back(c, "feedback".to_owned()));
         s.steer_again(b, Message::user("two"));
-        let unread = s.take_unread();
+        let unread = s.take_unread(true);
         let ids: Vec<_> = unread
             .iter()
             .map(|u| (u.label.message_id.as_str(), u.content.as_str()))
@@ -285,7 +288,7 @@ mod tests {
         let t = s.steer(Message::user("one")).unwrap();
         let _ = s.drain();
         assert!(s.label(t, label("m1")).is_none());
-        assert!(s.take_unread().is_empty());
+        assert!(s.take_unread(true).is_empty());
     }
 
     #[test]
@@ -297,7 +300,7 @@ mod tests {
         let held = s.drain_tickets();
         assert!(s.label(t, label("m1")).is_none());
         assert!(s.give_back(held[0].0, "one".to_owned()));
-        let unread = s.take_unread();
+        let unread = s.take_unread(true);
         assert_eq!(unread.len(), 1);
         assert_eq!(unread[0].label.message_id, "m1");
     }
@@ -308,7 +311,7 @@ mod tests {
         let t = s.steer(Message::user("one")).unwrap();
         assert!(s.label(t, label("m1")).is_none());
         assert!(s.take_back(t));
-        assert!(s.take_unread().is_empty());
+        assert!(s.take_unread(true).is_empty());
     }
 
     #[test]
@@ -327,10 +330,31 @@ mod tests {
         let unread = s.steer(Message::user("unread")).unwrap();
         let _ = s.drain_tickets().into_iter().find(|(t, _)| *t == read);
         s.steer_again(unread, Message::user("unread"));
-        assert!(s.take_unread().is_empty());
+        assert!(s.take_unread(true).is_empty());
         assert_eq!(s.label(unread, label("m2")).as_deref(), Some("unread"));
         // Only once; and a message the run read was not left.
         assert_eq!(s.label(unread, label("m2")), None);
         assert_eq!(s.label(read, label("m1")), None);
+    }
+
+    #[test]
+    fn a_stopped_turn_keeps_nothing_for_a_late_label() {
+        let s = Steering::default();
+        let t = s.steer(Message::user("unread")).unwrap();
+        assert!(s.take_unread(false).is_empty());
+        assert_eq!(s.label(t, label("m1")), None);
+    }
+
+    #[test]
+    fn a_steer_given_back_is_read_by_the_next_drain_in_order() {
+        let s = Steering::default();
+        s.puts_back();
+        let x = s.steer(Message::user("x")).unwrap();
+        assert!(s.label(x, label("m1")).is_none());
+        let held = s.drain_tickets();
+        let _y = s.steer(Message::user("y")).unwrap();
+        assert!(s.give_back(held[0].0, "x".to_owned()));
+        let read: Vec<_> = s.drain().into_iter().map(|m| m.content).collect();
+        assert_eq!(read, ["x", "y"]);
     }
 }

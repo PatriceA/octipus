@@ -391,6 +391,8 @@ struct RunState {
     bridge: Option<Arc<dyn RunBridge>>,
     /// Codex guidance shown but not acknowledged (`pendingCodexGuidance`), in order.
     pending_codex: Vec<(String, Message)>,
+    /// The turn's note counted the guidance left: it is not given back after.
+    steers_noted: bool,
     plan_mode: bool,
 }
 
@@ -1269,7 +1271,11 @@ impl CliAgentRun {
         };
         // However it ended (an error, a turn limit, a budget): the person's
         // steers it never saw go back too. The root drops them on a stop.
-        self.give_back_unshown();
+        // Once only: what a note already counted stays noted.
+        if !self.state().steers_noted {
+            self.worker.close_steering();
+            self.give_back_unshown();
+        }
         self.worker.finish();
         result
     }
@@ -1514,6 +1520,8 @@ Use list_tools and describe_tool to discover authorized Octipus tools, then call
             }
             self.check_late_feedback().await;
         }
+        // Closed first: the watcher cannot hand the CLI more in the meantime.
+        self.worker.close_steering();
         if !self.aborted() {
             self.give_back_unshown();
         }
@@ -1539,9 +1547,9 @@ Use list_tools and describe_tool to discover authorized Octipus tools, then call
             result = format!(
                 "{result}\n\n[Octipus] {pending} guidance/feedback item{s} {verb} unhandled at the end of this turn because {reason}. Send another message to continue with it."
             );
+            self.state().steers_noted = true;
         }
 
-        self.worker.close_steering();
         if self.aborted() {
             return Err(self.aborted_error());
         }

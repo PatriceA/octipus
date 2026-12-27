@@ -735,6 +735,9 @@ struct QueueMarks {
     untasked: usize,
     /// `/stop`s so far: a put-back after one is dropped like the queue.
     stops: u64,
+    /// Rows claimed by a promotion that has not settled: a place that finds
+    /// nothing waits for them, as one may come back unsteered.
+    promoting: usize,
 }
 
 /// What [`AgentService::with_finished`] is told: the session and the result.
@@ -2007,6 +2010,11 @@ impl<F: RootAgentFactory> AgentService<F> {
                     tracing::warn!(%err, session_id, "A steer the turn never read stays in the conversation");
                 }
             }
+            // Not read, and not queued: the sender is told it may not have been.
+            let mut attempt = attempt;
+            attempt.running = false;
+            attempt.reason = Some(STEER_UNCONFIRMED.to_owned());
+            return attempt;
         }
         attempt
     }
@@ -2177,8 +2185,11 @@ impl<F: RootAgentFactory> AgentService<F> {
             interrupted = Some(outcome);
         }
         // Kept before it waits (S5): not a command, not a restart.
+        // Held until its position is noted: a put-back (S8) moves positions.
+        let mut edits = None;
         let durable = match &self.followups {
             Some(store) if reservation.is_none() && !is_session_control_message(&send.content) => {
+                edits = Some(self.queue_edits.lock().await);
                 let new = followups::NewFollowup {
                     session_id: sid.to_owned(),
                     owner_id: conn.user_id.clone(),
@@ -2243,6 +2254,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             // Noted and reserved with no await between, so a `/stop` sees both
             // or neither (see `stop_queued`).
             self.note_kept(sid, &conn.user_id, row.position);
+            drop(edits);
             let place = self.turns.reserve(
                 sid,
                 TurnOptions {
@@ -2363,6 +2375,13 @@ impl<F: RootAgentFactory> AgentService<F> {
                     tokio::select! {
                         () = &mut changed => {}
                         () = tokio::time::sleep(wait) => {}
+                    }
+                }
+                // A promotion in flight may put its row back: wait for it.
+                Ok(followups::Claim::Empty) if self.is_promoting(sid, owner) => {
+                    tokio::select! {
+                        () = &mut changed => {}
+                        () = tokio::time::sleep(Duration::from_secs(30)) => {}
                     }
                 }
                 Ok(followups::Claim::Empty) => return Ok(()),
@@ -2517,6 +2536,23 @@ impl<F: RootAgentFactory> AgentService<F> {
         }
     }
 
+    /// A promotion of the owner's row starts (`true`) or has settled.
+    fn promoting(&self, sid: &str, owner: &str, starts: bool) {
+        let mut marks = self.marks();
+        let m = marks.entry((sid.to_owned(), owner.to_owned())).or_default();
+        m.promoting = if starts {
+            m.promoting + 1
+        } else {
+            m.promoting.saturating_sub(1)
+        };
+    }
+
+    fn is_promoting(&self, sid: &str, owner: &str) -> bool {
+        self.marks()
+            .get(&(sid.to_owned(), owner.to_owned()))
+            .is_some_and(|m| m.promoting > 0)
+    }
+
     /// `/stop`s of the owner in the session so far.
     fn stops(&self, sid: &str, owner: &str) -> u64 {
         self.marks()
@@ -2653,9 +2689,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 )
                 .await;
             if steer.steered {
-                if let Err(err) = store.dispatched(&row.id).await {
-                    tracing::warn!(%err, session_id = sid, "Promoted message not marked as sent");
-                }
+                // The echo first: a put-back (`returned`) must come after it.
                 let mut payload = json!({"role": "user", "content": row.content, "injected": true});
                 if row.spoken {
                     payload["spoken"] = json!(true);
@@ -2673,6 +2707,9 @@ impl<F: RootAgentFactory> AgentService<F> {
                     sid,
                     payload,
                 );
+                if let Err(err) = store.dispatched(&row.id).await {
+                    tracing::warn!(%err, session_id = sid, "Promoted message not marked as sent");
+                }
                 None
             } else {
                 Some(
@@ -2821,14 +2858,22 @@ impl<F: RootAgentFactory> AgentService<F> {
                     Err(err) => err.map_or_else(|| answer("missing", None), failed),
                 }
             }
-            "chat.queue.promote" => match store.claim(id, owner).await {
-                Ok(Ok(row)) => match self.promote_queued(store.as_ref(), conn, sid, &row).await {
-                    None => answer("done", None),
-                    Some(why) => answer("refused", Some(&why)),
-                },
-                Ok(Err(a)) => answer(a.as_str(), None),
-                Err(err) => failed(err),
-            },
+            "chat.queue.promote" => {
+                self.promoting(sid, owner, true);
+                let out = match store.claim(id, owner).await {
+                    Ok(Ok(row)) => match self.promote_queued(store.as_ref(), conn, sid, &row).await
+                    {
+                        None => answer("done", None),
+                        Some(why) => answer("refused", Some(&why)),
+                    },
+                    Ok(Err(a)) => answer(a.as_str(), None),
+                    Err(err) => failed(err),
+                };
+                // Settled: a row put back is pending again for its place.
+                self.promoting(sid, owner, false);
+                self.queue_changed.notify_waiters();
+                out
+            }
             _ => answer("missing", Some("Unknown queue operation.")),
         };
         reply(out);
