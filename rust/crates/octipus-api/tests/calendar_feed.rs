@@ -321,7 +321,6 @@ async fn seed(pool: &PgPool) {
     schedule(pool, "Busy", ALICE, "*/5 * * * *", true).await;
     schedule(pool, "Off", ALICE, "0 9 * * *", false).await;
     schedule(pool, "Bobs run", BOB, "0 9 * * *", true).await;
-
 }
 
 #[tokio::test]
