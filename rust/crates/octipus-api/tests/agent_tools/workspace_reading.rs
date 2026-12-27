@@ -70,6 +70,23 @@ async fn places(pool: &PgPool) {
     exec(
         pool,
         &format!(
+            "INSERT INTO documents (id, user_id, workspace_id, filename, original_name, mime_type, size, storage_path) VALUES
+               ('{da}', '{ALICE}', '{WS_A}', 'a', 'a', 'text/plain', 1, '/a'),
+               ('{db}', '{ALICE}', '{WS_B}', 'b', 'b', 'text/plain', 1, '/b'),
+               ('{dn}', '{ALICE}', NULL, 'n', 'n', 'text/plain', 1, '/n');
+             INSERT INTO artifacts (id, slug, title, type, workspace_id, created_by_user_id) VALUES
+               ('{aa}', 'aa', 'A', 'html', '{WS_A}', '{ALICE}'), ('{ab}', 'ab', 'B', 'html', '{WS_B}', '{ALICE}');",
+            da = id("7", "a"),
+            db = id("7", "b"),
+            dn = id("7", "9"),
+            aa = id("8", "a"),
+            ab = id("8", "b"),
+        ),
+    )
+    .await;
+    exec(
+        pool,
+        &format!(
             "INSERT INTO notes (id, user_id, slug, title, body, body_sha256) VALUES
                ('{far}', '{ALICE}', 'far', 'Lantern far', 'x', 'x');
              INSERT INTO knowledge_links (user_id, workspace_id, from_type, from_id, to_type, to_id, to_ref, link_type, origin) VALUES
@@ -204,14 +221,31 @@ async fn an_agent_reads_and_changes_only_what_its_workspace_reaches() {
             json!({"from_type": "memory", "from_id": id("6", "a"), "to_type": "note", "to_id": id("1", "9")}),
             json!({"from_type": "memory", "from_id": absent, "to_type": "note", "to_id": id("1", "9")}),
         ),
+        (
+            "link_knowledge",
+            json!({"from_type": "note", "from_id": id("1", "9"), "to_type": "document", "to_id": id("7", "a")}),
+            json!({"from_type": "note", "from_id": id("1", "9"), "to_type": "document", "to_id": absent}),
+        ),
+        (
+            "link_knowledge",
+            json!({"from_type": "artifact", "from_id": id("8", "a"), "to_ref": "x"}),
+            json!({"from_type": "artifact", "from_id": absent, "to_ref": "x"}),
+        ),
     ] {
         let own = foreign.clone();
         let foreign = ask(&b, name, foreign).await;
         let missing = ask(&b, name, missing).await;
         let blank = |text: &str| {
-            [a.as_str(), absent, &id("6", "a"), &id("2", "a")]
-                .iter()
-                .fold(text.to_owned(), |t, id| t.replace(id, "ID"))
+            [
+                a.as_str(),
+                absent,
+                &id("6", "a"),
+                &id("2", "a"),
+                &id("7", "a"),
+                &id("8", "a"),
+            ]
+            .iter()
+            .fold(text.to_owned(), |t, id| t.replace(id, "ID"))
         };
         assert_eq!(blank(&foreign), blank(&missing), "{name} {own}");
         assert!(
@@ -219,7 +253,54 @@ async fn an_agent_reads_and_changes_only_what_its_workspace_reaches() {
             "{name}: {foreign}"
         );
     }
+    // An end whose type is missing or unknown could not be checked.
+    let nine = id("1", "9");
+    for (args, why) in [
+        (
+            json!({"from_type": "note", "from_id": nine, "to_ref": "note-a", "to_id": id("1", "5")}),
+            "to_id needs to_type",
+        ),
+        (
+            json!({"from_type": "note", "from_id": nine, "to_ref": "note-a", "to_id": id("1", "5"), "to_type": "page"}),
+            "to_type must be",
+        ),
+        (
+            json!({"from_type": "page", "from_id": id("1", "5"), "to_ref": "x"}),
+            "from_type must be",
+        ),
+    ] {
+        let said = ask(&b, "link_knowledge", args).await;
+        assert!(said.contains(why), "{said}");
+    }
     assert_eq!(stored(&pool).await, before, "a refused call changed a row");
+
+    // Its own document and artifact, and a tag, can be linked.
+    for args in [
+        json!({"from_type": "note", "from_id": id("1", "b"), "to_type": "document", "to_id": id("7", "b")}),
+        json!({"from_type": "artifact", "from_id": id("8", "b"), "to_type": "document", "to_id": id("7", "9")}),
+        json!({"from_type": "note", "from_id": id("1", "b"), "to_type": "tag", "to_ref": "roof", "link_type": "tagged"}),
+    ] {
+        let said = ask(&b, "link_knowledge", args).await;
+        assert!(said.contains("\"linked\":true"), "{said}");
+    }
+
+    // Both workspaces can link the same note to the same name.
+    let a_tool = agent_in(&state, Some(WS_A)).await;
+    for (tool, to) in [(&a_tool, id("1", "a")), (&b, id("1", "b"))] {
+        let args = json!({"from_type": "note", "from_id": nine, "to_type": "note", "to_id": to, "to_ref": "twin"});
+        let said = ask(tool, "link_knowledge", args).await;
+        assert!(said.contains("\"linked\":true"), "{said}");
+    }
+    assert_eq!(
+        scalar(
+            &pool,
+            "SELECT count(DISTINCT to_id)::text FROM knowledge_links WHERE to_ref = 'twin'"
+        )
+        .await
+        .as_deref(),
+        Some("2")
+    );
+    exec(&pool, "DELETE FROM knowledge_links WHERE to_ref = 'twin'").await;
 
     // A link A already has stays A's: B cannot take it over by saving it again.
     let again = ask(
@@ -274,6 +355,7 @@ async fn an_agent_reads_and_changes_only_what_its_workspace_reaches() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[allow(clippy::too_many_lines)] // one container, one ordered scenario
 async fn a_request_finds_the_entries_of_its_workspace() {
     let (pg, _url, pool) = common::start_pg().await;
     let root = tempfile::tempdir().unwrap();
@@ -343,6 +425,66 @@ async fn a_request_finds_the_entries_of_its_workspace() {
         assert_eq!(of(&run, "pipelines", "title"), want, "{run}");
     }
 
+    // So does the agent itself once it has finished, and its events: this is
+    // what the page asks for before it shows the run.
+    exec(
+        &pool,
+        &["a", "b", "9", "5", "7"].map(|key| format!(
+            "INSERT INTO agents (id, session_id, user_id, workspace_id, status, completed_at)
+               SELECT 'root-{key}', id, user_id, workspace_id, 'completed', now() FROM sessions WHERE id = '{0}';
+             INSERT INTO agent_events (agent_id, session_id, type, data) VALUES ('root-{key}', '{0}', 'thought', '{{}}');",
+            id("3", key)
+        )).concat(),
+    )
+    .await;
+    let missing = json!({"error": "Agent not found"});
+    for (key, there) in [
+        ("a", true),
+        ("b", true),
+        ("9", true),
+        ("5", false),
+        ("7", false),
+    ] {
+        let agent = format!("/api/agents/root-{key}");
+        let (_, found) = request_in(&app, WS_B, "GET", &agent, Value::Null).await;
+        let (_, events) =
+            request_in(&app, WS_B, "GET", &format!("{agent}/events"), Value::Null).await;
+        if there {
+            assert_eq!(found["status"], "completed", "{found}");
+            assert_eq!(
+                events["events"].as_array().map(Vec::len),
+                Some(1),
+                "{events}"
+            );
+        } else {
+            assert_eq!((&found, &events), (&missing, &missing), "{key}");
+        }
+    }
+
+    // The session a role's pipeline runs in is no chat to find.
+    exec(
+        &pool,
+        &format!("INSERT INTO sessions (user_id, workspace_id, channel_type, channel_id, kind, title) VALUES ('{ALICE}', '{WS_B}', 'heartbeat', 'h', 'automation', 'Lantern run')"),
+    )
+    .await;
+    let found = get(WS_B, "/api/search?q=lantern&limit=50").await;
+    assert!(!found.to_string().contains("Lantern run"), "{found}");
+
+    // An admin's run list follows the workspace too, and names every user's
+    // run that applies to everything.
+    exec(
+        &pool,
+        &format!("UPDATE users SET is_admin = true WHERE id = '{ALICE}'"),
+    )
+    .await;
+    let runs = get(WS_B, "/api/pipelines").await;
+    assert_eq!(of(&runs, "pipelines", "title"), ["7", "9", "b"], "{runs}");
+    exec(
+        &pool,
+        &format!("UPDATE users SET is_admin = false WHERE id = '{ALICE}'"),
+    )
+    .await;
+
     // Everything -> A -> everything is cut in B, whole and by neighbourhood.
     let around = format!("entryType=note&entryId={}&hops=3", id("1", "9"));
     let near = get(WS_B, &format!("/api/graph?{around}")).await;
@@ -385,6 +527,7 @@ async fn a_request_finds_the_entries_of_its_workspace() {
 /// A wikilink binds to a note of its own workspace or one that applies to
 /// everything, whatever workspace the save came from.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[allow(clippy::too_many_lines)] // one container, one ordered scenario
 async fn a_wikilink_stays_in_its_workspace() {
     let (pg, _url, pool) = common::start_pg().await;
     let root = tempfile::tempdir().unwrap();
@@ -438,6 +581,86 @@ async fn a_wikilink_stays_in_its_workspace() {
     for from in [&in_a, &in_b, &id("1", "9")] {
         assert_eq!(bound(from, "quay").await.as_ref(), Some(&quay), "{from}");
     }
+
+    // A link bound to another workspace's note before: open to the reader,
+    // without the other note's id, and bound to the own note by the next save.
+    exec(
+        &pool,
+        &format!("UPDATE knowledge_links SET to_type = 'note', to_id = '{harbour}' WHERE to_ref = 'harbour'"),
+    )
+    .await;
+    let outgoing = async |ws: &str, id: &str| {
+        let (status, note) =
+            request_in(&app, ws, "GET", &format!("/api/notes/{id}"), Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{note}");
+        assert!(ws == WS_B || !note.to_string().contains(&harbour), "{note}");
+        let links = note["outgoing"].as_array().unwrap().clone();
+        links
+            .into_iter()
+            .map(|l| l["endpoint"].clone())
+            .find(|e| e["ref"] == "harbour" || e["slug"] == "harbour")
+            .unwrap()
+    };
+    let open = json!({"type": "note", "ref": "harbour", "resolved": false});
+    assert_eq!(outgoing(WS_A, &in_a).await, open);
+    assert_eq!(outgoing(WS_A, &id("1", "9")).await, open);
+    assert_eq!(outgoing(WS_B, &in_b).await["resolved"], true);
+    let (_, seen) = request_in(
+        &app,
+        WS_B,
+        "GET",
+        &format!("/api/notes/{harbour}"),
+        Value::Null,
+    )
+    .await;
+    assert!(!seen["backlinks"].to_string().contains(&in_a), "{seen}");
+    let own = save(WS_A, json!({"title": "Harbour", "body": "own"})).await;
+    assert_ne!(own, harbour);
+    assert_eq!(bound(&in_a, "harbour").await.as_ref(), Some(&own));
+    assert_eq!(bound(&in_b, "harbour").await.as_ref(), Some(&harbour));
+    exec(
+        &pool,
+        &format!("UPDATE knowledge_links SET to_id = '{harbour}' WHERE from_id = '{in_a}' AND to_ref = 'harbour'"),
+    )
+    .await;
+    save(
+        WS_A,
+        json!({"id": in_a, "title": "Pointer", "body": "[[harbour]] [[quay]] again"}),
+    )
+    .await;
+    assert_eq!(bound(&in_a, "harbour").await.as_ref(), Some(&own));
+
+    // A link of another workspace to the same name does not swallow the
+    // note's own one, and the workspace can still be deleted.
+    let nine = id("1", "9");
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO knowledge_links (user_id, workspace_id, from_type, from_id, to_ref, link_type, origin)
+               VALUES ('{ALICE}', '{WS_B}', 'note', '{nine}', 'pier', 'references', 'agent')"
+        ),
+    )
+    .await;
+    save(
+        WS_A,
+        json!({"id": nine, "title": "Lantern 9", "body": "[[pier]]"}),
+    )
+    .await;
+    let piers = "SELECT string_agg(coalesce(workspace_id::text, 'all') || ' ' || origin, ',' ORDER BY origin) FROM knowledge_links WHERE to_ref = 'pier'";
+    assert_eq!(
+        scalar(&pool, piers).await,
+        Some(format!("{WS_B} agent,all wikilink"))
+    );
+    let (status, gone) = request_in(
+        &app,
+        WS_A,
+        "DELETE",
+        &format!("/api/me/workspaces/{WS_B}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{gone}");
+    assert_eq!(scalar(&pool, piers).await.as_deref(), Some("all wikilink"));
     drop(fake);
     pool.close().await;
     drop(pg);
@@ -450,6 +673,17 @@ async fn chat_commands_save_and_look_in_the_chats_workspace() {
     let fake = Fake::start(Vec::new()).await;
     seed(&pool, &fake, root.path()).await;
     places(&pool).await;
+    let old = id("9", "1");
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO notes (id, user_id, slug, title, body, body_sha256, note_kind)
+               SELECT '{old}', '{ALICE}', 'daily/' || d, d, 'Old line', 'x', 'daily'
+                 FROM to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD') d"
+        ),
+    )
+    .await;
+    let old_day = format!("SELECT body FROM notes WHERE id = '{old}' AND workspace_id IS NULL");
     let mut live = Live::serve(&whole(&pool)).await;
     let say = async |app: &Router, ws: Option<&str>, message: &str, session: &str| {
         let body = json!({"message": message, "sessionId": session});
@@ -457,33 +691,144 @@ async fn chat_commands_save_and_look_in_the_chats_workspace() {
         let (status, body) = request_in(app, ws, "POST", "/api/chat", body).await;
         assert_eq!(status, StatusCode::OK, "{body}");
     };
-    for (chat, ws) in [(CHAT_B, Some(WS_B)), (CHAT, Some(WS_A)), (CHAT_NONE, None)] {
-        let mark = &chat[24..];
-        say(&live.app, ws, &format!("/capture kept-{mark}"), chat).await;
-        say(&live.app, ws, &format!("/todo todo-{mark}"), chat).await;
-        for sql in [
-            format!(
-                "SELECT coalesce(workspace_id::text, 'none') FROM notes WHERE body LIKE '%kept-{mark}%'"
+    // In the workspace of the chat; for a chat without one in that of the
+    // request, else of the connection (A); from a space, which only the
+    // socket serves, in the user's own list, never in the space.
+    let of_space = id("3", "5");
+    for (mark, chat, from, ws) in [
+        ("m1", CHAT_B, Some(WS_B), Some(WS_B)),
+        ("m2", CHAT, Some(WS_A), Some(WS_A)),
+        ("m3", CHAT_NONE, Some(WS_B), Some(WS_B)),
+        ("m4", CHAT_NONE, None, Some(WS_A)),
+        ("m5", &of_space, None, None),
+    ] {
+        for (said, table) in [
+            (
+                format!("/capture kept-{mark}"),
+                format!("notes WHERE body LIKE '%kept-{mark}%'"),
             ),
-            format!(
-                "SELECT coalesce(workspace_id::text, 'none') FROM tasks WHERE title = 'todo-{mark}'"
+            (
+                format!("/todo kept-{mark}"),
+                format!("tasks WHERE title = 'kept-{mark}'"),
             ),
         ] {
-            assert_eq!(
-                scalar(&pool, &sql).await.as_deref(),
-                Some(ws.unwrap_or("none")),
-                "{sql}"
-            );
+            if from.is_some() {
+                say(&live.app, from, &said, chat).await;
+            } else {
+                live.send(json!({"type": "chat.send", "sessionId": chat, "content": said}))
+                    .await;
+            }
+            let sql = format!("SELECT coalesce(workspace_id::text, 'none') FROM {table}");
+            let mut saved = None;
+            for _ in 0..100 {
+                saved = scalar(&pool, &sql).await;
+                if saved.is_some() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            assert_eq!(saved.as_deref(), Some(ws.unwrap_or("none")), "{sql}");
         }
+        // The day's note that applies to everything is not a workspace's.
+        let day = scalar(&pool, &old_day).await.unwrap();
+        assert_eq!(day == "Old line", ws.is_some(), "{day}");
     }
+    // The user's chat in a space they are no longer in does not decide.
+    let left = id("3", "72");
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO workspaces (id, user_id, slug, name, files_dir, kind) VALUES
+               ('{0}', NULL, 'other', 'Other', 'other', 'shared');
+             INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, kind) VALUES
+               ('{left}', '{ALICE}', '{0}', 'webchat', 'left', 'chat');",
+            id("a", "72")
+        ),
+    )
+    .await;
     // The connection is in the default workspace (A); the chat decides.
-    for (chat, seen) in [(CHAT_B, vec!["b", "9"]), (CHAT, vec!["a", "9"])] {
+    for (chat, seen) in [
+        (CHAT_B, vec!["b", "9"]),
+        (CHAT, vec!["a", "9"]),
+        (CHAT_NONE, vec!["a", "9"]),
+        (&of_space, vec![]),
+        (&left, vec!["a", "9"]),
+    ] {
         live.send(json!({"type": "command", "name": "sessions", "args": {}, "sessionId": chat}))
             .await;
         let answer = live.until("command.result").await;
         assert_eq!(named(&answer.to_string()), seen, "{answer}");
     }
     drop(live);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// Each workspace has its own note of a day. One that applies to everything
+/// stays in the list as it was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_workspace_has_its_own_note_of_a_day() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    seed(&pool, &fake, root.path()).await;
+    places(&pool).await;
+    let old = id("9", "1");
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO notes (id, user_id, slug, title, body, body_sha256, note_kind) VALUES
+               ('{old}', '{ALICE}', 'daily/2026-03-04', '2026-03-04', 'Old line', 'x', 'daily');
+             INSERT INTO skill_permissions (user_id, skill_id, action, level) VALUES ('{ALICE}', 'notes', 'write', 'ALLOW');"
+        ),
+    )
+    .await;
+    let kept = format!("SELECT to_jsonb(n)::text FROM notes n WHERE id = '{old}'");
+    let before = scalar(&pool, &kept).await;
+    let state = whole(&pool);
+    let app = router(Arc::clone(&state));
+    let day = "/api/notes/daily?date=2026-03-04";
+    let post = async |path: &str, body: Value| {
+        let (status, body) = request_in(&app, WS_B, "POST", path, body).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        body
+    };
+    let (_, none) = request_in(&app, WS_B, "GET", day, Value::Null).await;
+    assert_eq!(none["note"], Value::Null, "{none}");
+    let captured = post(
+        "/api/notes/capture",
+        json!({"text": "first", "date": "2026-03-04"}),
+    )
+    .await;
+    let own = captured["id"].as_str().unwrap().to_owned();
+    assert_ne!(own, old);
+    let opened = post("/api/notes/daily", json!({"date": "2026-03-04"})).await;
+    assert_eq!(opened["note"]["id"], own.as_str(), "{opened}");
+    let b = agent_in(&state, Some(WS_B)).await;
+    let said = ask(
+        &b,
+        "capture_note",
+        json!({"text": "second", "date": "2026-03-04"}),
+    )
+    .await;
+    assert!(said.contains(&own), "{said}");
+    let (_, now) = request_in(&app, WS_B, "GET", day, Value::Null).await;
+    let body = now["note"]["body"].as_str().unwrap();
+    assert!(body.contains("first") && body.contains("second"), "{body}");
+    assert_eq!(scalar(&pool, &kept).await, before);
+    let (_, list) = request_in(&app, WS_B, "GET", "/api/notes?limit=100", Value::Null).await;
+    let list = list.to_string();
+    assert!(list.contains(&old) && list.contains(&own), "{list}");
+    // Without a workspace the day is the one that applies to everything.
+    let anywhere = agent_in(&state, None).await;
+    let said = ask(
+        &anywhere,
+        "capture_note",
+        json!({"text": "third", "date": "2026-03-04"}),
+    )
+    .await;
+    assert!(said.contains(&old), "{said}");
     drop(fake);
     pool.close().await;
     drop(pg);
