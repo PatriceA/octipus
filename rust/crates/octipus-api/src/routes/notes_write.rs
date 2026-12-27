@@ -480,7 +480,8 @@ async fn resolve_personal(db: &PgPool, user: &str, r#ref: &str, to: &Value) -> R
 
 /// `pred`: the link scope's predicate over `$1`, and `$1` (the user for
 /// [`K_PERSONAL`], the space for [`K_SPACE`]). `ws`: only this workspace's
-/// edges.
+/// edges. A `wikilink` edge bound to a note its own workspace does not reach
+/// counts as open, unless its workspace has a note of that name for it.
 async fn resolve_edges(
     db: &PgPool,
     (pred, key): (&str, &str),
@@ -493,7 +494,12 @@ async fn resolve_edges(
            confidence = CASE WHEN k.origin = 'wikilink' THEN NULL ELSE k.confidence END,
            updated_at = date_trunc('milliseconds', clock_timestamp())
          WHERE {pred} AND ($4::uuid IS NULL OR k.workspace_id = $4::uuid) AND k.to_ref = $2
-           AND (k.to_id IS NULL OR (k.confidence IS NOT NULL AND k.origin = 'wikilink'))
+           AND (k.to_id IS NULL OR (k.origin = 'wikilink' AND (k.confidence IS NOT NULL
+             OR (k.to_type = 'note'
+               AND EXISTS (SELECT 1 FROM notes far WHERE far.id = k.to_id AND far.workspace_id IS NOT NULL
+                 AND far.workspace_id IS DISTINCT FROM k.workspace_id)
+               AND ($4::uuid IS NOT NULL OR NOT EXISTS (SELECT 1 FROM notes own
+                 WHERE own.workspace_id = k.workspace_id AND own.slug = k.to_ref AND own.id <> $3::uuid))))))
            AND k.link_type <> 'tagged'"
     )))
     .bind(key)
@@ -1153,14 +1159,14 @@ pub(crate) struct SaveInput<'a> {
     pub(crate) tags: Vec<String>,
     pub(crate) frontmatter: Option<Map<String, Value>>,
     pub(crate) create_only: bool,
+    /// Which note `slug` names, when not [`PERSONAL_SLUG`]'s.
+    pub(crate) slug_rule: Option<&'static str>,
     pub(crate) if_sha: Option<&'a str>,
     pub(crate) defer_index: bool,
     /// `createdByAgentId`: stamped on a new note and on the edges written.
     pub(crate) created_by_agent_id: Option<&'a str>,
     /// Refuse ([`Refused::Markers`]) a save whose old or new body carries a
     /// to-do marker (the agent tool's own choice).
-    /// Which note `slug` names, when not [`PERSONAL_SLUG`]'s.
-    pub(crate) slug_rule: Option<&'static str>,
     pub(crate) refuse_markers: bool,
 }
 
@@ -1582,13 +1588,13 @@ async fn get_or_create_daily(db: &PgPool, s: Scope<'_>, day: &str) -> Result<Val
             note_kind: Some("daily"),
             note_date: Some(day),
             create_only: true,
+            slug_rule: Some(PERSONAL_DAY),
             ..SaveInput::default()
         },
     )
     .await?;
     match made {
         Ok(saved) => Ok(saved.note),
-            slug_rule: Some(PERSONAL_DAY),
         Err(Refused::Exists { id, .. }) => note_by_id(db, s, &id).await?.ok_or_else(|| {
             Failure::internal(format!("Daily note {slug} vanished while opening it"))
         }),
@@ -2214,21 +2220,31 @@ pub(crate) async fn one(
         || format!("{K_PERSONAL} AND (k.workspace_id = $2::uuid OR k.workspace_id IS NULL)"),
         Space::link_rule,
     );
+    // An edge whose other end belongs to another workspace is left out; an
+    // outgoing link to such a note stays, as one not resolved yet.
+    let near = area
+        .space
+        .is_none()
+        .then(|| octipus_rag::link_rule("k", "$1", "$2"));
+    let near = near.as_deref().unwrap_or("TRUE");
     let edges = |side: &str| {
         AssertSqlSafe(format!(
             "SELECT {EDGE_COLUMNS} FROM knowledge_links k WHERE {link_rule} AND {side}"
         ))
     };
-    let backlinks: Vec<EdgeRow> =
-        sqlx::query_as(edges("k.to_type = 'note' AND k.to_id = $3::uuid"))
-            .bind(s.user)
-            .bind(s.ws)
-            .bind(nid)
-            .fetch_all(db)
-            .await?;
+    let backlinks: Vec<EdgeRow> = sqlx::query_as(edges(&format!(
+        "k.to_type = 'note' AND k.to_id = $3::uuid AND {near} ORDER BY k.updated_at, k.created_at, k.id"
+    )))
+    .bind(s.user)
+    .bind(s.ws)
+    .bind(nid)
+    .fetch_all(db)
+    .await?;
     let backlinks: Vec<Edge> = backlinks.into_iter().map(Edge::from).collect();
     let outgoing: Vec<EdgeRow> =
-        sqlx::query_as(edges("k.from_type = 'note' AND k.from_id = $3::uuid"))
+        sqlx::query_as(edges(&format!(
+            "k.from_type = 'note' AND k.from_id = $3::uuid AND (k.to_id IS NULL OR k.to_type = 'note' OR ({near}))"
+        )))
             .bind(s.user)
             .bind(s.ws)
             .bind(nid)
@@ -2291,9 +2307,11 @@ pub(crate) async fn one(
         .map(|e| {
             let kind = e.to_type.as_deref().unwrap_or("note");
             match &e.to_id {
-                Some(to) => view(e, endpoint(kind, to)),
-                // A ghost edge: the target note does not exist yet.
-                None => view(
+                Some(to) if kind != "note" || area.space.is_some() || titles.contains_key(to) => {
+                    view(e, endpoint(kind, to))
+                }
+                // A ghost edge: the target note does not exist yet, or not here.
+                _ => view(
                     e,
                     json!({ "type": kind, "ref": e.to_ref, "resolved": false }),
                 ),
