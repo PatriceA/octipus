@@ -74,6 +74,7 @@ Register a second model (e.g. `nomic-embed-text`) and bind it to the
 | Setting | Env var | Default | Purpose |
 |---|---|---|---|
 | `agent.promptTier` | `AGENT_PROMPT_TIER` | `auto` | `auto` derives the prompt tier from model size; pin to `lite` to force the small-model path. |
+| `agent.liteModelMaxParams` | `AGENT_LITE_MAX_PARAMS` | `30e9` | Below this size `auto` picks the `lite` tier for the root agent. The size comes from the model's details or its name (`qwen3:8b`). Without one, cloud providers and well-known large families count as large, everything else as small. |
 | `agent.smallModelMaxParams` | `AGENT_SMALL_MODEL_MAX_PARAMS` | `10e9` | The "small model" threshold: below it prompts and tool sets are trimmed everywhere. Named for the router mode it used to select, which no longer exists. |
 | `agent.liteMaxIterations` | `AGENT_LITE_MAX_ITERATIONS` | `20` | Hard iteration cap for a lite-tier root agent. 8 cut a 26B model off mid-fix (read, test, edit, re-test needs ~10); plan-only turns do not count, up to 3. |
 | `agent.smallModelMaxTools` | `AGENT_SMALL_MODEL_MAX_TOOLS` | `7` | Max tools handed to a small-tier worker — fewer tools, more reliable tool calls. |
@@ -112,7 +113,7 @@ extraction/judgment/research return parseable output instead of prose.
 | RAG + long-term memory | Needs an embedding model |
 | Document OCR / vision | Needs a vision model |
 | Deep research synthesis, weekly knowledge review | ❌ Unreliable on small models |
-| Parallel swarms / pipelines | ❌ Disabled in the lite tier by design |
+| Parallel swarms / pipelines | ❌ Disabled in the lite tier by design; the chat's *Turn into…* then offers no pipeline |
 
 ## Troubleshooting
 
