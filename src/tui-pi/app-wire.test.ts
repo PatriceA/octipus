@@ -32,6 +32,7 @@ async function mount() {
   const composer = root.children.find((c) => c instanceof Composer) as Composer;
   const sent = (type: string) => FakeSocket.all.flatMap(s => s.sent).filter(frame => frame.type === type);
   const chats = () => sent('chat.send');
+  const started = new Set<string>();
   return {
     app, composer, socket,
     submit: (text: string) => composer.onSubmit?.(text),
@@ -42,6 +43,17 @@ async function mount() {
     /** The session the chat sends under (the adapter drops events of any other). */
     sid: () => String(FakeSocket.all.flatMap(s => s.sent).find(frame => typeof frame.sessionId === 'string')?.sessionId),
     lastTurnId: () => chats().at(-1)?.turnId as string | undefined,
+    /** The turn id the send of `text` carried. */
+    turnOf: (text: string) => chats().find(frame => frame.content === text)?.turnId as string,
+    /** The mode the send of `text` asked for (`queue`: it waits in the server's queue). */
+    modeOf: (text: string) => chats().find(frame => frame.content === text)?.mode,
+    /** The server starts the oldest message it kept (S7c): `chat.sent` with its turn id. */
+    runNext: () => {
+      const next = chats().find(frame => frame.mode === 'queue' && !started.has(String(frame.turnId)));
+      if (!next) throw new Error('nothing queued');
+      started.add(String(next.turnId));
+      FakeSocket.latest().event(wire.chatSent(String(next.sessionId), `msg-${started.size}`, String(next.turnId)));
+    },
   };
 }
 
@@ -61,12 +73,15 @@ test('a worker finishing does not end the turn while the root still runs, nor wi
   t.socket.event(wire.workerSpawned(sid, 'worker-1', 'root-1'));
   t.submit('later');
   t.socket.event(wire.workerCompleted(sid, 'worker-1'));
-  expect(t.chats()).toEqual(['fan out']);
+  // Still the turn: the message waits in the server's queue behind it.
+  expect(t.chats()).toEqual(['fan out', 'later']);
+  expect(t.modeOf('later')).toBe('queue');
   expect(t.screen()).toContain('⧗ queued 1 · later');
   expect(t.screen()).toContain('Working on it, the root streams');
   t.socket.event(wire.rootCompleted(sid, 'root-1'));
-  t.socket.event(wire.chatResponse(sid, 'All done.', t.lastTurnId()));
-  expect(t.chats()).toEqual(['fan out', 'later']);
+  t.socket.event(wire.chatResponse(sid, 'All done.', t.turnOf('fan out')));
+  t.runNext();
+  expect(t.screen()).not.toContain('⧗ queued');
   await t.app.stop();
 });
 
@@ -108,12 +123,14 @@ test('a session stop that stopped something ends the turn', async () => {
   const sid = t.sid();
   t.key(ESC);
   t.socket.event(wire.sessionStopped(sid, 2, 0));
-  // The queued message came back to the composer; nothing more was sent.
-  expect(t.chats()).toEqual(['quick']);
+  // The queued message came back to the composer (the stop dropped it on the server).
+  expect(t.chats()).toEqual(['quick', 'next one']);
   expect(t.composer.getText()).toBe('next one');
-  // The turn is over: the next message goes out at once instead of queueing.
+  expect(t.screen()).not.toContain('⧗ queued');
+  // The turn is over: the next message starts a turn instead of queueing.
   t.submit('again');
-  expect(t.chats()).toEqual(['quick', 'again']);
+  expect(t.chats()).toEqual(['quick', 'next one', 'again']);
+  expect(t.modeOf('again')).toBeUndefined();
   await t.app.stop();
 });
 
@@ -128,13 +145,16 @@ test('errors that are not this turn failing do not end it: permission, approval,
   t.socket.receive(errorFrame('APPROVAL_EXPIRED', 'The approval expired'));
   t.socket.receive(errorFrame('RATE_LIMITED', 'Rate limited. Retry after 3s'));
   t.socket.receive({ type: 'events_dropped', count: 4, reason: 'slow consumer' });
-  expect(t.chats()).toEqual(['long job']);
+  expect(t.modeOf('queued behind it')).toBe('queue');
   expect(t.screen()).toContain('⧗ queued 1 · queued behind it');
   expect(t.screen()).toContain('Still streaming here');
   expect(t.screen()).toContain('Rate limited');
-  // The turn's own failure does end it.
-  t.socket.receive(errorFrame('CHAT_ERROR', 'model failed', { sessionId: sid, turnId: t.lastTurnId() }));
-  expect(t.chats()).toEqual(['long job', 'queued behind it']);
+  // The turn's own failure does end it; the server then starts the queued one.
+  t.socket.receive(errorFrame('CHAT_ERROR', 'model failed', { sessionId: sid, turnId: t.turnOf('long job') }));
+  t.runNext();
+  expect(t.screen()).not.toContain('⧗ queued');
+  t.submit('behind the new turn');
+  expect(t.modeOf('behind the new turn')).toBe('queue');
   await t.app.stop();
 });
 
@@ -142,7 +162,10 @@ test('a refused chat.send (rate limited before the handler) ends that turn: the 
   const t = await mount();
   t.submit('too fast');
   t.submit('next');
-  t.socket.receive(errorFrame('RATE_LIMITED', 'Rate limited. Retry after 3s', { sessionId: t.sid(), turnId: t.lastTurnId() }));
+  t.socket.receive(errorFrame('RATE_LIMITED', 'Rate limited. Retry after 3s', { sessionId: t.sid(), turnId: t.turnOf('too fast') }));
+  // That turn is over: the message the server kept behind it runs now.
+  t.runNext();
+  expect(t.screen()).not.toContain('⧗ queued');
   expect(t.chats()).toEqual(['too fast', 'next']);
   await t.app.stop();
 });
@@ -160,15 +183,16 @@ test('the late failure of a stopped turn neither ends the next turn nor wipes it
   t.socket.event(wire.rootSpawned(sid, 'root-2'));
   t.socket.event(wire.delta(sid, 'root-2', 'Second reply streaming'));
   t.submit('third');
+  expect(t.modeOf('third')).toBe('queue');
   // What the server sends for the stopped send, late.
   t.socket.receive(errorFrame('CHAT_CANCELLED', 'Task was stopped', { sessionId: sid, turnId: first }));
   t.socket.event(wire.chatError(sid, 'Task was stopped', { cancelled: true, turnId: first }));
   t.socket.event(wire.chatResponse(sid, 'Stopped.', first));
-  expect(t.chats()).toEqual(['first', 'second']);
   expect(t.screen()).toContain('Second reply streaming');
   expect(t.screen()).toContain('⧗ queued 1 · third');
-  t.socket.event(wire.chatResponse(sid, 'Second answer.', t.lastTurnId()));
-  expect(t.chats()).toEqual(['first', 'second', 'third']);
+  t.socket.event(wire.chatResponse(sid, 'Second answer.', t.turnOf('second')));
+  t.runNext();
+  expect(t.screen()).not.toContain('⧗ queued');
   await t.app.stop();
 });
 
@@ -184,10 +208,11 @@ test('another tab stopping its own turn, or a background reply, does not end thi
   t.socket.event(wire.agentStopped(undefined, 'root-x', true));
   // A scheduled wake-up answering in this session, with no turn id.
   t.socket.event(wire.backgroundResponse(sid, 'Your reminder.'));
-  expect(t.chats()).toEqual(['mine']);
+  expect(t.screen()).toContain('⧗ queued 1 · after mine');
   expect(t.screen()).toContain('Your reminder.');
-  t.socket.event(wire.chatResponse(sid, 'Mine answered.', t.lastTurnId()));
-  expect(t.chats()).toEqual(['mine', 'after mine']);
+  t.socket.event(wire.chatResponse(sid, 'Mine answered.', t.turnOf('mine')));
+  t.runNext();
+  expect(t.screen()).not.toContain('⧗ queued');
   await t.app.stop();
 });
 
@@ -213,10 +238,10 @@ test('the next queued message goes below the reply it waited for, in the transcr
   t.submit('second question');
   // The real order: the root's worker_completed, then the reply, then the stats.
   t.socket.event(wire.rootCompleted(sid, 'root-1'));
-  expect(t.chats()).toEqual(['first question']);
-  t.socket.event(wire.chatResponse(sid, 'First answer.', t.lastTurnId()));
+  t.socket.event(wire.chatResponse(sid, 'First answer.', t.turnOf('first question')));
   t.socket.event(wire.sessionStats(sid));
-  expect(t.chats()).toEqual(['first question', 'second question']);
+  t.runNext();
+  expect(t.screen()).not.toContain('⧗ queued');
   const [question, answer, next] = order(t.screen(), 'first question', 'First answer.', 'second question');
   expect(question).toBeGreaterThan(-1);
   expect(answer).toBeGreaterThan(question);
@@ -236,7 +261,8 @@ test('a failed turn shows its error before the next queued message', async () =>
   t.submit('will fail');
   const sid = t.sid();
   t.submit('after the failure');
-  t.socket.receive(errorFrame('CHAT_ERROR', 'model failed', { sessionId: sid, turnId: t.lastTurnId() }));
+  t.socket.receive(errorFrame('CHAT_ERROR', 'model failed', { sessionId: sid, turnId: t.turnOf('will fail') }));
+  t.runNext();
   const [failure, next] = order(t.screen(), 'model failed', 'after the failure');
   expect(failure).toBeGreaterThan(-1);
   expect(next).toBeGreaterThan(failure);

@@ -1,4 +1,4 @@
-/** Esc stops the running turn; messages typed during a turn wait, visibly, and go out when it ends. */
+/** Esc stops the running turn; messages typed during a turn wait in the server's queue, visibly, and run when it ends. */
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { Container, TUI } from '@/tui-kit';
 import { OctipusTuiApp } from './app';
@@ -12,8 +12,14 @@ const gateway = vi.hoisted(() => ({
   sendChat: vi.fn((..._args: unknown[]) => true),
   stopAgent: vi.fn((..._args: unknown[]) => true),
   stopSession: vi.fn((..._args: unknown[]) => true),
+  queueList: vi.fn((..._args: unknown[]) => true),
+  queueCancel: vi.fn((..._args: unknown[]) => true),
+  queuePromote: vi.fn((..._args: unknown[]) => true),
 }));
 vi.mock('./gateway-adapter', () => ({ GatewayAdapter: class {
+  queueList = gateway.queueList;
+  queueCancel = gateway.queueCancel;
+  queuePromote = gateway.queuePromote;
   on(listener: (event: AgentSessionEvent) => void) { gateway.listener = listener; }
   sendCommand = gateway.sendCommand;
   sendChat = gateway.sendChat;
@@ -28,7 +34,7 @@ vi.mock('@/client/cli-session', () => ({ readCliSession: () => null, clearCliSes
 const strip = (lines: readonly string[]) => lines.join('\n').replace(/\x1b\[[0-9;]*m/g, '');
 const ESC = '\x1b';
 
-function mount() {
+function mount(options: { sessionId?: string } = {}) {
   let root!: Container;
   let input: (data: string) => unknown = () => undefined;
   const tui = {
@@ -36,8 +42,9 @@ function mount() {
     addInputListener: (fn: (data: string) => unknown) => { input = fn; }, terminal: { rows: 30, columns: 100 },
   } as unknown as TUI;
   // These tests hold messages typed during a turn; steering has its own (app-steer.test.ts).
-  const app = new OctipusTuiApp(tui, { followUp: 'queue' });
+  const app = new OctipusTuiApp(tui, { followUp: 'queue', ...options });
   const composer = root.children.find((c) => c instanceof Composer) as Composer;
+  const started = new Set<string>();
   gateway.listener({ kind: 'status', status: 'connected' });
   return {
     app, composer,
@@ -47,29 +54,47 @@ function mount() {
     chats: () => gateway.sendChat.mock.calls.map(call => call[1]),
     /** The turn id the latest send carried: the gateway echoes it on that turn's answer. */
     turnId: () => gateway.sendChat.mock.calls.at(-1)?.[5] as string,
+    /** The turn id the send of `text` carried. */
+    turnOf: (text: string) => gateway.sendChat.mock.calls.find(call => call[1] === text)?.[5] as string,
+    /** The mode the send of `text` asked for (`queue`: it waits in the server's queue). */
+    modeOf: (text: string) => gateway.sendChat.mock.calls.find(call => call[1] === text)?.[4],
+    /** Whether the chat counts a turn as running. */
+    running: () => (app as unknown as { turn: unknown }).turn !== null,
+    /** The server starts the oldest message it kept (S7c): `chat.sent` with its turn id. */
+    runNext: () => {
+      const next = gateway.sendChat.mock.calls.find(call => call[4] === 'queue' && !started.has(String(call[5])));
+      if (!next) throw new Error('nothing queued');
+      started.add(String(next[5]));
+      gateway.listener({ kind: 'sent', messageId: `msg-${started.size}`, turnId: String(next[5]) });
+    },
   };
 }
 
-beforeEach(() => { gateway.sendCommand.mockClear(); gateway.sendChat.mockClear(); gateway.stopAgent.mockClear(); gateway.stopSession.mockClear(); installOctipusKeybindings({}); });
+beforeEach(() => { gateway.sendCommand.mockClear(); gateway.sendChat.mockClear(); gateway.stopAgent.mockClear(); gateway.stopSession.mockClear(); gateway.queueList.mockClear(); gateway.queueCancel.mockClear(); gateway.queuePromote.mockClear(); installOctipusKeybindings({}); });
 afterEach(() => { vi.useRealTimers(); });
 
-test('a message typed during a turn is queued above the composer and sent when the turn ends', async () => {
+test('a message typed during a turn waits in the server\'s queue above the composer and runs when the turn ends', async () => {
   const t = mount();
   t.submit('first');
   t.submit('second');
   t.submit('third');
-  expect(t.chats()).toEqual(['first']);
+  // The server keeps them: they run after the turn even if this terminal closes.
+  expect(t.chats()).toEqual(['first', 'second', 'third']);
+  expect([t.modeOf('first'), t.modeOf('second'), t.modeOf('third')]).toEqual([undefined, 'queue', 'queue']);
   expect(t.screen()).toContain('⧗ queued 1 · second');
   expect(t.screen()).toContain('⧗ queued 2 · third');
   expect(t.screen()).toContain('sent when the turn ends');
-  gateway.listener({ kind: 'message', role: 'assistant', content: 'Reply one', turnId: t.turnId() });
-  // One at a time, as its own turn: the next waits for this one to end.
-  expect(gateway.sendChat.mock.calls.at(-1)).toEqual([expect.any(String), 'second', undefined, undefined, 'queue', expect.any(String)]);
+  gateway.listener({ kind: 'message', role: 'assistant', content: 'Reply one', turnId: t.turnOf('first') });
+  expect(t.running()).toBe(false);
+  // One at a time, as its own turn: the server starts the next.
+  t.runNext();
+  expect(t.running()).toBe(true);
   expect(t.screen()).not.toContain('queued 2');
   expect(t.screen()).toContain('⧗ queued 1 · third');
-  gateway.listener({ kind: 'error', message: 'CHAT_ERROR: model failed', code: 'CHAT_ERROR', turnId: t.turnId() });
-  expect(t.chats()).toEqual(['first', 'second', 'third']);
+  gateway.listener({ kind: 'error', message: 'CHAT_ERROR: model failed', code: 'CHAT_ERROR', turnId: t.turnOf('second') });
+  t.runNext();
   expect(t.screen()).not.toContain('⧗ queued');
+  expect(t.chats()).toEqual(['first', 'second', 'third']);
   await t.app.stop();
 });
 
@@ -77,12 +102,33 @@ test('a queued message can be taken back to edit or remove it before it is sent'
   const t = mount();
   t.submit('first');
   t.submit('typo mesage');
+  gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: t.turnOf('typo mesage'), followupId: 'f-1' });
   t.key('\x1be'); // Alt+E
   expect(t.composer.getText()).toBe('typo mesage');
   expect(t.screen()).not.toContain('⧗ queued');
-  gateway.listener({ kind: 'message', role: 'assistant', content: 'Reply', turnId: t.turnId() });
-  // Nothing left in the queue: nothing goes out by itself.
-  expect(t.chats()).toEqual(['first']);
+  // The server drops its row; its cancellation says nothing here.
+  expect(gateway.queueCancel).toHaveBeenCalledWith(expect.any(String), 'f-1');
+  gateway.listener({ kind: 'chat.error', message: 'Cancelled', cancelled: true, turnId: t.turnOf('typo mesage') });
+  expect(t.screen()).not.toContain('did not run');
+  gateway.listener({ kind: 'message', role: 'assistant', content: 'Reply', turnId: t.turnOf('first') });
+  expect(t.running()).toBe(false);
+  // Nothing left in the queue: the next message starts a turn.
+  t.submit('fixed message');
+  expect(t.modeOf('fixed message')).toBeUndefined();
+  await t.app.stop();
+});
+
+test('a message taken back before the server named its row is cancelled once it does', async () => {
+  const t = mount();
+  t.submit('first');
+  t.submit('too quick');
+  t.key('\x1be'); // Alt+E, before the delivery answer
+  expect(t.composer.getText()).toBe('too quick');
+  expect(t.screen()).not.toContain('⧗ queued');
+  expect(gateway.queueCancel).not.toHaveBeenCalled();
+  gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: t.turnOf('too quick'), followupId: 'f-2' });
+  expect(gateway.queueCancel).toHaveBeenCalledWith(expect.any(String), 'f-2');
+  expect(t.screen()).not.toContain('⧗ queued');
   await t.app.stop();
 });
 
@@ -97,7 +143,9 @@ test('Esc stops the running turn by its root agent; queued messages come back to
   expect(t.screen()).toContain('Stopping the turn (Esc)');
   expect(t.composer.getText()).toBe('follow-up');
   gateway.listener({ kind: 'agent.stopped', agentId: 'root-1', root: true });
-  expect(t.chats()).toEqual(['long task']);
+  // The stop dropped it on the server; nothing runs by itself.
+  expect(t.chats()).toEqual(['long task', 'follow-up']);
+  expect(t.screen()).not.toContain('⧗ queued');
   // The agent is idle now: the second Esc clears the draft.
   t.key(ESC);
   expect(t.composer.getText()).toBe('');
@@ -150,11 +198,13 @@ test('the turn a subagent finishing does not end; the root finishing waits for i
   gateway.listener({ kind: 'agent.start', role: 'research', model: 'm', nodeId: 'child-1', subagent: true });
   t.submit('later');
   gateway.listener({ kind: 'agent.end', stats: { tokens: 1, cost: 0 }, nodeId: 'child-1', role: 'research', root: false });
-  expect(t.chats()).toEqual(['fan out']);
+  expect(t.running()).toBe(true);
   gateway.listener({ kind: 'agent.end', stats: { tokens: 1, cost: 0 }, nodeId: 'root-1', role: 'general', root: true });
-  expect(t.chats()).toEqual(['fan out']);
-  gateway.listener({ kind: 'message', role: 'assistant', content: 'Fanned out.', turnId: t.turnId() });
-  expect(t.chats()).toEqual(['fan out', 'later']);
+  expect(t.running()).toBe(true);
+  gateway.listener({ kind: 'message', role: 'assistant', content: 'Fanned out.', turnId: t.turnOf('fan out') });
+  expect(t.running()).toBe(false);
+  t.runNext();
+  expect(t.screen()).not.toContain('⧗ queued');
   await t.app.stop();
 });
 
@@ -166,9 +216,9 @@ test('a root that finished without an answer ends the turn after a grace period'
   t.submit('next');
   gateway.listener({ kind: 'agent.end', stats: { tokens: 1, cost: 0 }, nodeId: 'root-1', role: 'general', root: true });
   vi.advanceTimersByTime(4000);
-  expect(t.chats()).toEqual(['lost answer']);
+  expect(t.running()).toBe(true);
   vi.advanceTimersByTime(2000);
-  expect(t.chats()).toEqual(['lost answer', 'next']);
+  expect(t.running()).toBe(false);
   await t.app.stop();
 });
 
@@ -178,22 +228,100 @@ test("a command's answer from another client does not end the running turn", asy
   t.submit('second');
   gateway.listener({ kind: 'message', role: 'assistant', content: 'Status: working', turnId: 'other-tab', control: true });
   expect(t.screen()).toContain('Status: working');
-  expect(t.chats()).toEqual(['first']);
-  gateway.listener({ kind: 'message', role: 'assistant', content: 'Reply one', turnId: t.turnId() });
+  expect(t.running()).toBe(true);
+  gateway.listener({ kind: 'message', role: 'assistant', content: 'Reply one', turnId: t.turnOf('first') });
+  t.runNext();
   // Its own command is answered like a turn: the queue goes on.
-  gateway.listener({ kind: 'message', role: 'assistant', content: 'Cleared', turnId: t.turnId(), control: true });
+  gateway.listener({ kind: 'message', role: 'assistant', content: 'Cleared', turnId: t.turnOf('second'), control: true });
+  expect(t.running()).toBe(false);
   t.submit('third');
   expect(t.chats()).toEqual(['first', 'second', 'third']);
+  expect(t.modeOf('third')).toBeUndefined();
   await t.app.stop();
 });
 
 test("a command's answer does not end a turn another client started", async () => {
   const t = mount();
-  gateway.listener({ kind: 'agent.start', nodeId: 'root-1', root: true } as AgentSessionEvent);
+  gateway.listener({ kind: 'agent.start', role: 'general', model: 'm', nodeId: 'root-1', root: true });
   t.submit('next');
   gateway.listener({ kind: 'message', role: 'assistant', content: 'Status: working', turnId: 'other-tab', control: true });
-  expect(t.chats()).toEqual([]);
+  expect(t.running()).toBe(true);
+  // It waits in the server's queue behind the other client's turn.
+  expect(t.modeOf('next')).toBe('queue');
   gateway.listener({ kind: 'message', role: 'assistant', content: 'Reply', turnId: 'their-turn' });
-  expect(t.chats()).toEqual(['next']);
+  expect(t.running()).toBe(false);
+  t.runNext();
+  expect(t.running()).toBe(true);
+  expect(t.screen()).not.toContain('⧗ queued');
+  await t.app.stop();
+});
+
+const keptRow = (id: string, content: string, turnId: string, status: 'pending' | 'interrupted' = 'pending') =>
+  ({ id, content, status, position: 1, mode: 'queue', hasFiles: false, createdAt: '2026-12-27T00:00:00Z', turnId });
+
+test('a new chat asks for no kept rows: the server has no such session yet', async () => {
+  const t = mount();
+  expect(gateway.queueList).not.toHaveBeenCalled();
+  await t.app.stop();
+});
+
+test('rows the server kept from an earlier run show after connecting, and their turn starts here', async () => {
+  const t = mount({ sessionId: '22222222-2222-4222-8222-222222222222' });
+  expect(gateway.queueList).toHaveBeenCalledWith('22222222-2222-4222-8222-222222222222');
+  gateway.listener({ kind: 'queue', items: [keptRow('f-9', 'left from before', 't-old')] });
+  expect(t.screen()).toContain('⧗ queued 1 · left from before');
+  // Typed now, it waits behind the kept one.
+  t.submit('typed now');
+  expect(t.modeOf('typed now')).toBe('queue');
+  gateway.listener({ kind: 'sent', messageId: 'msg-1', turnId: 't-old' });
+  expect(t.running()).toBe(true);
+  gateway.listener({ kind: 'queue', items: [{ ...keptRow('f-9', 'left from before', 't-old'), status: 'dispatching' }] });
+  expect(t.screen()).toContain('⧗ queued 1 · typed now');
+  expect(t.screen()).not.toContain('queued 2');
+  await t.app.stop();
+});
+
+test('a row interrupted by a server restart is shown, never waited for', async () => {
+  const t = mount();
+  gateway.listener({ kind: 'queue', items: [keptRow('f-3', 'half done', 't-3', 'interrupted')] });
+  expect(t.screen()).toContain('⚠ not run (server restart) · half done');
+  t.submit('fresh');
+  expect(t.modeOf('fresh')).toBeUndefined();
+  expect(t.running()).toBe(true);
+  await t.app.stop();
+});
+
+test('a kept message another tab\'s /stop dropped says so and leaves the queue', async () => {
+  const t = mount();
+  t.submit('first');
+  t.submit('second');
+  gateway.listener({ kind: 'chat.error', message: 'Dropped by /stop before it ran', cancelled: true, turnId: t.turnOf('second') });
+  expect(t.screen()).toContain('A queued message did not run: Dropped by /stop before it ran');
+  expect(t.screen()).not.toContain('⧗ queued');
+  // The running turn is not the one that failed.
+  expect(t.running()).toBe(true);
+  await t.app.stop();
+});
+
+test('a message refused by the queue goes back to the composer', async () => {
+  const t = mount();
+  t.submit('first');
+  t.submit('too long for the queue');
+  gateway.listener({ kind: 'delivery', outcome: 'refused', turnId: t.turnOf('too long for the queue'), reason: 'the queue is full' });
+  expect(t.composer.getText()).toBe('too long for the queue');
+  expect(t.screen()).toContain('Message not queued: the queue is full');
+  expect(t.screen()).not.toContain('⧗ queued');
+  await t.app.stop();
+});
+
+test('the server listing this client\'s own new turn for a moment does not show it as queued', async () => {
+  const t = mount();
+  t.submit('right away');
+  gateway.listener({ kind: 'queue', items: [keptRow('f-1', 'right away', t.turnOf('right away'))] });
+  expect(t.screen()).not.toContain('⧗ queued');
+  gateway.listener({ kind: 'message', role: 'assistant', content: 'Answered.', turnId: t.turnOf('right away') });
+  expect(t.running()).toBe(false);
+  t.submit('next');
+  expect(t.modeOf('next')).toBeUndefined();
   await t.app.stop();
 });

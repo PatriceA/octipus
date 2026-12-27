@@ -19,6 +19,9 @@ const gateway = vi.hoisted(() => ({
   getJson: vi.fn(async (_path: string): Promise<unknown> => ({ enabled: [] })),
 }));
 vi.mock('./gateway-adapter', () => ({ GatewayAdapter: class {
+  queueList() { return true; }
+  queueCancel() { return true; }
+  queuePromote() { return true; }
   on(listener: (event: AgentSessionEvent) => void) { gateway.listener = listener; }
   sendCommand() { return true; }
   sendChat = gateway.sendChat;

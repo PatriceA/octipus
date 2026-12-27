@@ -1,10 +1,9 @@
 # Steering v2: messages sent while a CLI turn runs (2026-11)
 
-Date: 2026-11-25, updated 2026-12-25
-Status, 2026-12-26: S1, S5 and S6 are built, and S7 is built for the web
-client (which is also the PWA). S7b, the same conventions in the TUI, is
-built except the kept queue, which is S7c (next). S3 and S4 are partly built (see their sections), and S2 grows with each
-adapter. When the work started on 2026-12-23 (`main` at
+Date: 2026-11-25, updated 2026-12-27
+Status, 2026-12-27: S1, S5, S6 and S10 are built. S7 is built for the web
+client (which is also the PWA) and, as S7b and S7c, for the TUI. S3 and S4
+are partly built (see their sections), and S2 grows with each adapter. When the work started on 2026-12-23 (`main` at
 `095edf6`, after the Rust backend landed in PR #634; `v0.8.0` is the last
 Node.js release), no item was started. The port carried the Node behaviour over
 almost unchanged, including the double-send race (G4/S1). One thing is
@@ -438,7 +437,7 @@ Effort: medium.
   `octipus-agent` `root_turn` and `agent_service` cover `chat.steering` and
   the restart promote.
 
-**S7b, TUI. Built 2026-12-26, except the kept queue (S7c).**
+**S7b, TUI. Built 2026-12-26.**
 
 - Enter sends with the default, `steer` unless `followUp` in
   `~/.octipus/tui.json` says `queue`. `Alt+Enter` (also `Ctrl+Enter` where
@@ -448,7 +447,7 @@ Effort: medium.
   `↳ Steer · waiting to be read` until a `chat.steering` read receipt matches
   it, then `Sent mid-turn: the agent read it`. Receipts are matched by the
   shared `src/shared/steer-receipts.ts`, which the web client now imports.
-- A `refused` delivery queues the message locally with the server's reason. A
+- A `refused` delivery queues the message with the server's reason (in the server's queue since S7c). A
   `steered` delivery that carries a reason says `Delivery not confirmed`. A
   message with images never steers.
 - `Alt+G` steers the first queued message without images.
@@ -458,15 +457,37 @@ Effort: medium.
   and the real-terminal steer case in `tests/tui/turn.e2e.test.ts`. The
   suites that test the hold set `followUp: queue`.
 
-**S7c, the kept queue in the TUI (next).** The TUI still holds a queued
-message itself and sends it when the turn ends. It should send it at once
-with `mode: queue`, show the server's `chat.queue.updated` items as its
-`⧗ queued` rows, and edit, delete and steer them with `chat.queue.*`. Then a
-queued message outlives the TUI and shows in the browser. This changes how
-the TUI tracks a turn: the server starts the queued turn, and the TUI has to
-adopt its `turnId`. A message typed while disconnected still waits locally,
-because nothing reaches the server then. The invariant suite's model of the
-turn changes with it.
+**S7c, the kept queue in the TUI. Built 2026-12-27.**
+
+- While a turn runs, a queued message goes out at once with `mode: queue`.
+  The server keeps it, and the rows above the composer are the server's
+  list (`chat.queue.updated`, and `chat.queue.list` on connecting for a
+  session that exists). The TUI adds its own sends until the server lists
+  them. So a queued message outlives the terminal and shows in the browser,
+  and rows queued in the browser show in the TUI.
+- When the server starts a queued message, it publishes `chat.sent` with the
+  row's `turnId`. The TUI then takes that turn as its own and adds the
+  message to the transcript, below the reply it waited for. A reply that
+  arrives without the `chat.sent` before it works the same way.
+- `Alt+E` or a click takes a row back with `chat.queue.cancel`. A row the
+  server has not named yet is cancelled as soon as it does. `Alt+G` steers
+  the first row with `chat.queue.promote`. A refused promote leaves the row
+  and shows the reason. A steer the server refuses is sent again to wait in
+  the queue.
+- `Esc` stops the turn, which also drops the kept rows on the server
+  (`stop_queued`), and puts their text back in the draft. The `chat.error`
+  of a row this client dropped shows nothing. A row another tab's `/stop`
+  dropped says so.
+- A row the server lists that is this client's own new turn (kept for a
+  moment even when it starts at once) is not shown. An interrupted row shows
+  as not run and does not hold back new messages.
+- What still waits in the terminal: a message with images (its upload starts
+  the turn) and one typed while disconnected.
+- Tests: `src/tui-pi/app-turn.test.ts`, `app-wire.test.ts`,
+  `app-steer.test.ts`. The real-terminal fixture gateway
+  (`tests/tui/harness.ts`) keeps a queue the way the server does. The
+  invariant suite checks the turns it started (`TUI_FUZZ_SEEDS=60` passed).
+  `agent_service` now asserts `chat.sent` under each kept turn's id.
 
 ## S8. Unread steers at turn end
 
@@ -527,12 +548,32 @@ response or a flavor entry says otherwise.
 
 Effort: medium, inside the ACP work.
 
-**Status, 2026-12-24:** strategy 2 and the queue for unknown agents are built
-(`MidTurn` in `octipus-tools/src/cli_agent/acp.rs`), Antigravity behind
-`OCTIPUS_ANTIGRAVITY_TRANSPORT=acp`. Measured with `agy` 1.6.3: the first prompt
-is answered at once, the second one joins the running turn and answers for it.
-While a permission question is open the prompt is refused; Octipus sends it
-again. Strategies 1 and 3 wait for an agent that needs them.
+**Status, 2026-12-26: built.** Checked against the code (`MidTurn` and the
+flavors in `octipus-tools/src/cli_agent/acp.rs`):
+
+- Strategy 1: Copilot (`MidTurn::Steering`, since 1.0.129) sends
+  `_session/steering`. When the answer is not `injected`, the message goes
+  again as a prompt once no turn runs, so nothing is lost.
+- Strategy 2: Antigravity (`MidTurn::Prompt`, since 1.5), behind
+  `OCTIPUS_ANTIGRAVITY_TRANSPORT=acp` (F4). Measured with `agy` 1.6.3, the
+  first prompt is answered at once and the second one joins the running turn
+  and answers for it. While a permission question is open the prompt is
+  refused, and Octipus sends it again.
+- Unknown agents get `MidTurn::None`: the message waits for the next turn.
+- Both steering agents report when the agent read the message
+  (`steering_delivered`), which the gateway publishes as `chat.steering`, so
+  the web and TUI badges work for them.
+- A message with files is never steered, for any agent (`service/mod.rs`).
+- Strategy 3 (`session/cancel`, then send again) waits for an agent that
+  needs it.
+
+What is still open belongs to F3 and F4, not here:
+
+- The minimum version (`Flavor::since`) is only named in the error shown when
+  no session opens. Nothing checks it at start.
+- Cursor and OpenCode are not added yet.
+- Antigravity on ACP is off by default because of its 3-minute limit on a
+  tool call.
 
 ---
 

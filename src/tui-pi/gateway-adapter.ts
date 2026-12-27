@@ -9,7 +9,7 @@
  * `kind` without re-parsing payload shapes.
  */
 import { type ConnectionStatus, type FileRef, GatewayClient, type GatewayClientOptions, type UploadedAttachment } from '@/client/gateway-client';
-import type { SendMode, SendOutcome } from '@/shared/gateway-protocol';
+import type { QueuedChatMessage, SendMode, SendOutcome } from '@/shared/gateway-protocol';
 import type { ChatAttachment } from '@/shared/chat-attachments';
 
 export type Role = 'user' | 'assistant' | 'system';
@@ -78,7 +78,11 @@ export type AgentSessionEvent =
   /** A root's steering receipt (`chat.steering`, S7). */
   | { kind: 'steering';       stage: 'submitted' | 'read'; id?: string; count?: number }
   /** What became of this client's `chat.send` (`chat.delivery`). */
-  | { kind: 'delivery';       outcome: SendOutcome; turnId?: string; reason?: string }
+  | { kind: 'delivery';       outcome: SendOutcome; turnId?: string; reason?: string; followupId?: string }
+  /** The server's kept messages of this user in this session, in order (`chat.queue.updated`, `chat.queue.list`). */
+  | { kind: 'queue';          items: QueuedChatMessage[] }
+  /** The answer to a `chat.queue.cancel` or `chat.queue.promote` of this client. */
+  | { kind: 'queue.result';   op: string; id?: string; result: 'done' | 'dispatched' | 'missing' | 'refused'; reason?: string }
   /** The message sent with `turnId` is stored as `messageId` (`chat.sent`). */
   | { kind: 'sent';           messageId: string; turnId: string }
   /** `messageId` and everything after it left the conversation; the message of `turnId` takes its place (`chat.rewound`). */
@@ -154,7 +158,13 @@ export class GatewayAdapter {
       onDelivery: (delivery) => {
         const mine = this.getSessionId?.();
         if (mine && delivery.sessionId !== mine) return;
-        this.emit({ kind: 'delivery', outcome: delivery.outcome, ...(delivery.turnId ? { turnId: delivery.turnId } : {}), ...(delivery.reason ? { reason: delivery.reason } : {}) });
+        this.emit({ kind: 'delivery', outcome: delivery.outcome, ...(delivery.turnId ? { turnId: delivery.turnId } : {}), ...(delivery.reason ? { reason: delivery.reason } : {}), ...(delivery.followupId ? { followupId: delivery.followupId } : {}) });
+      },
+      onQueueResult: (answer) => {
+        const mine = this.getSessionId?.();
+        if (mine && answer.sessionId !== mine) return;
+        if (answer.op === 'chat.queue.list') { if (answer.items) this.emit({ kind: 'queue', items: answer.items }); return; }
+        this.emit({ kind: 'queue.result', op: answer.op, result: answer.result, ...(answer.id ? { id: answer.id } : {}), ...(answer.reason ? { reason: answer.reason } : {}) });
       },
       onEvent: (event) => this.decode(event),
       onIdentityChange: (identity) => this.emit({ kind: 'identity', user: identity?.username ?? null }),
@@ -215,6 +225,13 @@ export class GatewayAdapter {
   }
 
   isConnected(): boolean { return this.client.getStatus() === 'connected'; }
+
+  /** Ask for this user's kept messages of a session; they come as a `queue` event. */
+  queueList(sessionId: string): boolean { return this.client.sendQueue({ type: 'chat.queue.list', sessionId }); }
+  /** Drop a kept message before it runs. */
+  queueCancel(sessionId: string, id: string): boolean { return this.client.sendQueue({ type: 'chat.queue.cancel', sessionId, id }); }
+  /** Steer a kept message into the running turn now. */
+  queuePromote(sessionId: string, id: string): boolean { return this.client.sendQueue({ type: 'chat.queue.promote', sessionId, id }); }
 
   /** Stop an agent of this user (the running turn's root, for Esc). */
   stopAgent(agentId: string): boolean {
@@ -609,6 +626,12 @@ export function decodeGatewayEvent(event: { type: string; payload?: unknown }): 
     case 'chat.message':
       if (payload.injected === true) out.push({ kind: 'message', role: 'system', content: 'Steering the running turn with your message.' });
       return out;
+
+    case 'chat.queue.updated': {
+      const items = Array.isArray(payload.items) ? (payload.items as QueuedChatMessage[]).filter(item => item && typeof item.id === 'string' && typeof item.content === 'string') : null;
+      if (items) out.push({ kind: 'queue', items });
+      return out;
+    }
 
     case 'chat.steering': {
       const stage = pickString(payload, 'stage');
