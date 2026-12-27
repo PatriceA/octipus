@@ -1,5 +1,5 @@
 //! `GET /api/search?q&limit` (src/api/routes/search.ts): the command
-//! palette's search over the caller's sessions and hooks, the models and
+//! palette's search over the caller's sessions and hooks of the request's workspace, the models and
 //! skills they may see, their knowledge (keyword search), and, for an admin,
 //! the enabled tools. Each section fails on its own (`Promise.allSettled`):
 //! a failed one contributes nothing.
@@ -10,7 +10,7 @@ use axum::Extension;
 use axum::extract::{RawQuery, State};
 use octipus_models::js;
 use octipus_models::registry::ModelRegistry;
-use octipus_rag::{GuestKnowledge, KnowledgeScope, SearchScope};
+use octipus_rag::{GuestKnowledge, KnowledgeScope, SearchScope, workspace_rule};
 use octipus_tools::{WorkspaceConfig, WorkspaceFs};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -60,21 +60,27 @@ fn sql_limit(limit: f64) -> Option<i64> {
     (limit.is_finite() && limit >= 0.0).then(|| limit.min(9.0e18) as i64)
 }
 
+/// The rows of `sql` over `$1` the user, `$2` the pattern, `$3` the limit and
+/// `more` from `$4`.
 async fn json_rows(
     db: &PgPool,
     sql: &str,
     uid: &str,
     pattern: &str,
     limit: Option<i64>,
+    more: &[Option<&str>],
 ) -> Vec<Value> {
     let Some(limit) = limit else {
         return vec![];
     };
-    sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql.to_owned()))
+    let mut q = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql.to_owned()))
         .bind(uid)
         .bind(pattern)
-        .bind(limit)
-        .fetch_all(db)
+        .bind(limit);
+    for value in more {
+        q = q.bind(value);
+    }
+    q.fetch_all(db)
         .await
         .ok()
         .and_then(|t| super::notes::rows(&t).ok())
@@ -231,24 +237,21 @@ pub(crate) async fn search(
     let lower = term.to_lowercase();
     let lim = sql_limit(limit);
 
-    let sessions = json_rows(
-        db,
+    let ws = [p.workspace_id()];
+    let sessions_sql = format!(
         "SELECT json_build_object('id', id, 'title', title, 'channelType', channel_type, 'status', status)::text
-         FROM sessions s WHERE s.user_id::text = $1
-           AND (s.workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspaces w WHERE w.id = s.workspace_id AND w.kind = 'personal'))
+         FROM sessions s WHERE s.user_id::text = $1 AND {}
            AND s.title ILIKE $2 LIMIT $3",
-        &user.id,
-        &pattern,
-        lim,
+        workspace_rule("s.workspace_id", "$4")
     );
-    let hooks = json_rows(
-        db,
+    let sessions = json_rows(db, &sessions_sql, &user.id, &pattern, lim, &ws);
+    let hooks_sql = format!(
         "SELECT json_build_object('id', id, 'name', name, 'description', description, 'trigger', trigger)::text
-         FROM hooks WHERE user_id::text = $1 AND (name ILIKE $2 OR description ILIKE $2) LIMIT $3",
-        &user.id,
-        &pattern,
-        lim,
+         FROM hooks h WHERE h.user_id::text = $1 AND {}
+           AND (name ILIKE $2 OR description ILIKE $2) LIMIT $3",
+        workspace_rule("h.workspace_id", "$4")
     );
+    let hooks = json_rows(db, &hooks_sql, &user.id, &pattern, lim, &ws);
     let skills = json_rows(
         db,
         "SELECT json_build_object('id', id, 'name', name, 'description', description, 'category', category)::text
@@ -258,6 +261,7 @@ pub(crate) async fn search(
         &user.id,
         &pattern,
         lim,
+        &[],
     );
     let models = async {
         let rows = ModelRegistry::new(db.clone())

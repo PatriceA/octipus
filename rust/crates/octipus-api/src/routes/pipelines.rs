@@ -25,11 +25,13 @@ use octipus_agent::pipeline_walk::{
 use octipus_agent::work_plan::sync_work_plan;
 use octipus_artifacts::repository::assert_no_credential_templates;
 use octipus_models::js;
+use octipus_rag::workspace_rule;
 use octipus_tools::plan::normalize_acceptance;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use sqlx::{AssertSqlSafe, PgConnection, PgPool};
 
+use super::notifications::query_map;
 use super::spaces::{Out, Refusal, Sp, done, iso, object};
 use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
@@ -583,23 +585,32 @@ pub(crate) fn profile_valid(v: &Value) -> bool {
 
 // ── runs ─────────────────────────────────────────────────────────────────
 
-/// `GET /api/pipelines`: an admin sees every run, a user theirs; never a
-/// space's (`withoutSpaceRows`).
+/// `GET /api/pipelines`: the runs of the request's workspace and those
+/// without one; an admin sees every user's, a user theirs; never a space's
+/// (`withoutSpaceRows`). With `rootAgentId`, the run that agent leads,
+/// whatever personal workspace it is in: an agent's page opens from any.
 pub(crate) async fn list(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
+    RawQuery(raw): RawQuery,
 ) -> Result<Reply, Failure> {
     done(
         async {
             let w = who(&p)?;
+            let q = query_map(raw.as_deref());
+            let root = q.get("rootAgentId");
+            let ws = p.workspace_id().filter(|_| root.is_none());
             let rows: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-                "SELECT {} FROM pipelines p WHERE ($1 OR p.user_id = $2::uuid)
-                   AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.id = p.workspace_id AND w.kind = 'shared')
+                "SELECT {} FROM pipelines p WHERE ($1 OR p.user_id = $2::uuid) AND {}
+                   AND ($4::text IS NULL OR p.root_agent_id = $4)
                  ORDER BY p.created_at DESC",
-                pipeline_json()
+                pipeline_json(),
+                workspace_rule("p.workspace_id", "$3")
             )))
             .bind(w.admin)
             .bind(&w.id)
+            .bind(ws)
+            .bind(root)
             .fetch_all(db(&state)?)
             .await?;
             Ok(Reply::ok(json!({ "pipelines": parse_all(&rows)? })))
@@ -658,26 +669,29 @@ pub(crate) async fn create_run(
                 str_of(matched, "id").to_owned(),
                 str_of(matched, "name").to_owned(),
             );
-            if let Some(session) = &body.session {
-                // `repos.sessions.findById`: the caller's own session.
-                let found: bool = is_uuid(session)
-                    && sqlx::query_scalar(
-                        "SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1::uuid AND user_id = $2::uuid)",
-                    )
-                    .bind(session)
-                    .bind(&w.id)
-                    .fetch_one(db)
-                    .await?;
-                if !found {
-                    return refused(StatusCode::NOT_FOUND, "Session not found");
-                }
-            }
             // ponytail: a space run needs `resolveAgentScope` (member role,
             // space trigger and funding); refused loudly until it is ported.
             if w.space.is_some() {
                 return Err(fail(
                     "Pipelines in a shared space are not supported natively yet",
                 ));
+            }
+            if let Some(session) = &body.session {
+                // `repos.sessions.findById`: the caller's own session, of the
+                // request's workspace.
+                let found: bool = is_uuid(session)
+                    && sqlx::query_scalar(AssertSqlSafe(format!(
+                        "SELECT EXISTS (SELECT 1 FROM sessions s WHERE s.id = $1::uuid AND s.user_id = $2::uuid AND {})",
+                        workspace_rule("s.workspace_id", "$3")
+                    )))
+                    .bind(session)
+                    .bind(&w.id)
+                    .bind(p.workspace_id())
+                    .fetch_one(db)
+                    .await?;
+                if !found {
+                    return refused(StatusCode::NOT_FOUND, "Session not found");
+                }
             }
             let registry = octipus_models::registry::ModelRegistry::new(db.clone());
             if registry.get_default_model().await?.is_none() {
