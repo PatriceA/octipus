@@ -92,7 +92,11 @@ export type GatewayEventType =
   | 'agent.stopped'
   // A root's steering receipt (steering v2, S7): `stage` `submitted` (a
   // CLI took `count` steers as batch `id`) or `read` (the model has batch
-  // `id`, or the next `count` steers). Envelope `sessionId`.
+  // `id`, or the next `count` steers). `returned` (S8): the turn ended
+  // without reading the steer sent as `turnId` and stored as `messageId`;
+  // that row left the conversation and the steer waits in the queue as
+  // `followupId`. A steer's `chat.message` echo carries `messageId` and
+  // `turnId`. Envelope `sessionId`.
   | 'chat.steering'
   // The caller's kept messages of a session changed (S6): `items` in queue
   // order, as `chat.queue.list` answers. Envelope `sessionId`.

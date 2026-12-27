@@ -250,6 +250,9 @@ pub struct TurnResult {
     pub transcript: Vec<octipus_models::Message>,
     /// The answering call's billable tokens (the session's token count).
     pub answer_tokens: u64,
+    /// The person's steers the run never read, in the order they were sent
+    /// (steering v2, S8): the turn's owner queues them again.
+    pub unread: Vec<crate::steering::UnreadSteer>,
 }
 
 /// What `runRootAgent` adds to a turn beyond [`RootTurn`].
@@ -558,13 +561,18 @@ impl RootTurnRunner {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(id.clone(), agent.steering());
         let _unsteer = Unsteer(Arc::clone(&self.steering), id);
-        self.drive(
-            turn,
-            agent.with_handle(Arc::clone(&handle)),
-            &handle,
-            extras,
-        )
-        .await
+        let steering = agent.steering();
+        let mut result = self
+            .drive(
+                turn,
+                agent.with_handle(Arc::clone(&handle)),
+                &handle,
+                extras,
+            )
+            .await;
+        // However it ended, nothing more is read: what is left was not.
+        result.unread = steering.take_unread();
+        result
     }
 
     #[allow(clippy::too_many_lines)] // one port of the root runner's terminal paths
@@ -705,6 +713,7 @@ impl RootTurnRunner {
                     transcript.pop();
                 }
                 return TurnResult {
+                    unread: Vec::new(),
                     response,
                     agent_id,
                     // ponytail: still Success to the session, so the reply
@@ -737,6 +746,7 @@ impl RootTurnRunner {
                 terminal("cancelled", None),
             );
             return TurnResult {
+                unread: Vec::new(),
                 response: STOPPED_RESPONSE.into(),
                 agent_id,
                 outcome: TurnOutcome::Cancelled,
@@ -765,6 +775,7 @@ impl RootTurnRunner {
             terminal(status, error_text),
         );
         TurnResult {
+            unread: Vec::new(),
             response: format!(
                 "I encountered an error while processing your request: {}",
                 humanize_provider_error(&message)

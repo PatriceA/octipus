@@ -165,6 +165,13 @@ impl ChatModel for Scripted {
             if let Some(g) = gate {
                 g.notified().await;
             }
+            if text == "!fail" {
+                return Err(ClassifiedError::new(
+                    octipus_core::classification::FailoverReason::AbortFatal,
+                    octipus_core::classification::RecoveryAction::Abort,
+                    "The provider failed.",
+                ));
+            }
             Ok(Completion {
                 content: text,
                 tool_calls: Vec::new(),
@@ -309,6 +316,22 @@ impl ChatStore for MemStore {
             });
             Ok(id)
         })
+    }
+    fn take_out_message<'a>(
+        &'a self,
+        _session_id: &'a str,
+        message_id: &'a str,
+    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+        let index = message_id
+            .strip_prefix('m')
+            .and_then(|n| n.parse::<usize>().ok());
+        let mut all = self.messages.lock().unwrap();
+        let hit = index
+            .and_then(|n| all.get_mut(n.wrapping_sub(1)))
+            .filter(|m| m.role == "user" && m.metadata.get("visibility").is_none())
+            .map(|m| m.metadata["visibility"] = json!("internal"))
+            .is_some();
+        Box::pin(async move { Ok(hit) })
     }
     fn patch_context_if_generation<'a>(
         &'a self,
@@ -687,9 +710,20 @@ async fn replays_the_node_recorded_steer_into_a_running_turn() {
         assert_eq!(read.len(), 1, "run {run}: one read receipt");
         assert_eq!(read[0]["event"]["payload"]["stage"], "read");
         assert_eq!(read[0]["event"]["payload"]["count"], 1);
+        // So is the steer's stored row on its echo (S8): checked, then left out.
         let frames: Vec<Value> = all
             .into_iter()
             .filter(|f| f["event"]["type"] != "chat.steering")
+            .map(|mut f| {
+                if f["event"]["type"] == "chat.message" {
+                    let payload = f["event"]["payload"].as_object_mut().unwrap();
+                    assert!(
+                        payload.remove("messageId").is_some_and(|v| v.is_string()),
+                        "run {run}: the steer's row"
+                    );
+                }
+                f
+            })
             .collect();
         let id = agent_id(&frames);
         let got = normalize(
@@ -914,7 +948,7 @@ async fn a_steer_reaches_the_running_root_and_is_stored() {
     assert_eq!(injected.len(), 1);
     assert_eq!(
         injected[0]["payload"],
-        json!({"role": "user", "content": "Keep going.", "injected": true})
+        json!({"role": "user", "content": "Keep going.", "injected": true, "messageId": "m2"})
     );
     assert_eq!(injected[0]["source"], "steer:c0ffee");
     // The guidance reached the model's second call, and the turn answered after it.
@@ -2309,4 +2343,155 @@ async fn queue_operations_refuse_what_they_cannot_do() {
     b.await.unwrap();
     assert!(rig.user_rows().is_empty());
     assert!(rig.published("chat.response").is_empty());
+}
+
+// ── Steering v2, S8: unread steers go back into the queue ────────────────
+
+/// Wait until the session's root is running its first model call.
+async fn until_running<F>(service: &AgentService<F>, model: &Scripted) {
+    for _ in 0..5_000 {
+        let running = service
+            .runner
+            .manager
+            .get_by_session(SESSION)
+            .iter()
+            .any(|a| a.status() == AgentStatus::Running);
+        if running && !model.seen.lock().unwrap().is_empty() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    panic!("the root never ran");
+}
+
+#[tokio::test]
+async fn an_unread_steer_goes_back_to_its_place_in_the_queue_and_runs_on_its_own() {
+    let gate = Arc::new(Notify::new());
+    let model = Scripted {
+        replies: Arc::new(Mutex::new(VecDeque::from([
+            "!fail".to_owned(),
+            "On it.".to_owned(),
+            "Later done.".to_owned(),
+        ]))),
+        gate: Some(Arc::clone(&gate)),
+        ..Scripted::default()
+    };
+    let rig = Kept::new(ScriptedFactory(model.clone()));
+    let first = rig.spawn_send(
+        json!({"type": "chat.send", "sessionId": SESSION, "content": "Start the work.", "turnId": "t1"}),
+    );
+    until_running(&rig.service, &model).await;
+    // Steered into the running turn, then a message kept behind it.
+    rig.spawn_send(json!({"type": "chat.send", "sessionId": SESSION, "content": "Keep going.", "turnId": "t2", "mode": "steer"}))
+        .await
+        .unwrap();
+    let later = rig.spawn_send(
+        json!({"type": "chat.send", "sessionId": SESSION, "content": "And later this.", "turnId": "t3", "mode": "queue"}),
+    );
+    rig.until("the later row", |r| r.service.turns.queued(SESSION) == 1)
+        .await;
+    let steered = rig.published("chat.message");
+    assert_eq!(steered[0]["messageId"], "m2");
+    assert_eq!(steered[0]["turnId"], "t2");
+    // The model call fails: the steer was never read.
+    gate.notify_one();
+    first.await.unwrap();
+    later.await.unwrap();
+
+    let returned: Vec<_> = rig
+        .published("chat.steering")
+        .into_iter()
+        .filter(|p| p["stage"] == "returned")
+        .collect();
+    assert_eq!(returned.len(), 1, "{returned:?}");
+    assert_eq!(returned[0]["messageId"], "m2");
+    assert_eq!(returned[0]["turnId"], "t2");
+    assert!(returned[0]["followupId"].is_string());
+    // Its stored row left the conversation; it ran as its own message, before
+    // the one kept after it was sent.
+    let rows = rig.store.rows();
+    assert_eq!(rows[1].1, "Keep going.");
+    assert_eq!(rows[1].2["visibility"], "internal");
+    let shown: Vec<_> = rows
+        .iter()
+        .filter(|r| r.0 == "user" && r.2.get("visibility").is_none())
+        .map(|r| r.1.as_str())
+        .collect();
+    assert_eq!(shown, ["Start the work.", "Keep going.", "And later this."]);
+    let started: Vec<_> = rig
+        .published("chat.sent")
+        .iter()
+        .map(|p| p["turnId"].clone())
+        .collect();
+    assert_eq!(started, [json!("t1"), json!("t2"), json!("t3")]);
+    let seen = model.seen.lock().unwrap();
+    assert_eq!(seen.len(), 3);
+    assert!(
+        rig.queue
+            .rows()
+            .iter()
+            .all(|r| r.status == FollowupStatus::Dispatched),
+        "{:?}",
+        statuses(&rig.queue)
+    );
+}
+
+#[tokio::test]
+async fn without_a_queue_an_unread_steer_stays_in_the_conversation() {
+    let gate = Arc::new(Notify::new());
+    let model = Scripted {
+        replies: Arc::new(Mutex::new(VecDeque::from(["!fail".to_owned()]))),
+        gate: Some(Arc::clone(&gate)),
+        ..Scripted::default()
+    };
+    let rig = Rig::new(ScriptedFactory(model.clone()), 4);
+    let turn =
+        rig.send(json!({"type": "chat.send", "sessionId": SESSION, "content": "Start the work."}));
+    let steer = async {
+        until_running(&rig.service, &model).await;
+        rig.send(json!({"type": "chat.send", "sessionId": SESSION, "content": "Keep going.", "mode": "steer"}))
+            .await;
+        gate.notify_one();
+    };
+    tokio::join!(turn, steer);
+    let rows = rig.store.rows();
+    assert_eq!(rows[1].1, "Keep going.");
+    assert!(rows[1].2.get("visibility").is_none());
+    assert!(
+        rig.published()
+            .iter()
+            .all(|e| e["type"] != "chat.steering" || e["payload"]["stage"] != "returned")
+    );
+    assert_eq!(model.seen.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_stopped_turn_does_not_put_its_unread_steer_back() {
+    let gate = Arc::new(Notify::new());
+    let model = Scripted {
+        replies: Arc::new(Mutex::new(VecDeque::from(["Never seen.".to_owned()]))),
+        gate: Some(Arc::clone(&gate)),
+        ..Scripted::default()
+    };
+    let rig = Kept::new(ScriptedFactory(model.clone()));
+    let first = rig.spawn_send(
+        json!({"type": "chat.send", "sessionId": SESSION, "content": "Start the work.", "turnId": "t1"}),
+    );
+    until_running(&rig.service, &model).await;
+    rig.spawn_send(json!({"type": "chat.send", "sessionId": SESSION, "content": "Keep going.", "turnId": "t2", "mode": "steer"}))
+        .await
+        .unwrap();
+    for agent in rig.service.runner.manager.get_by_session(SESSION) {
+        agent.stop("user_stop");
+    }
+    gate.notify_one();
+    first.await.unwrap();
+    assert!(
+        rig.published("chat.steering")
+            .iter()
+            .all(|p| p["stage"] != "returned")
+    );
+    assert!(rig.store.rows()[1].2.get("visibility").is_none());
+    assert_eq!(rig.queue.rows().len(), 1);
+    assert_eq!(model.seen.lock().unwrap().len(), 1);
 }

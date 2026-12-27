@@ -1683,10 +1683,12 @@ export default function ChatPage() {
         if (!target || typeof payload.content !== 'string') break;
         // Another tab answered a view: the block shows that answer, fetched again.
         if (typeof payload.inlineUiAction?.blockId === 'string') refreshInlineUiBlock(target, payload.inlineUiAction.blockId);
+        // A steer goes by its stored row: a turn that never reads it takes it back (S8).
+        const shownId = payload.injected === true && typeof payload.messageId === 'string' ? payload.messageId : `gw-${event.id}`;
         updateSessionState(target, (prev) => ({
           ...prev,
-          messages: prev.messages.some((m) => m.id === `gw-${event.id}`) ? prev.messages : [...prev.messages, {
-            id: `gw-${event.id}`,
+          messages: prev.messages.some((m) => m.id === shownId) ? prev.messages : [...prev.messages, {
+            id: shownId,
             role: payload.role === 'user' ? 'user' : 'assistant',
             content: payload.content,
             timestamp: new Date(event.timestamp),
@@ -1723,6 +1725,22 @@ export default function ChatPage() {
         const count = typeof payload.count === 'number' ? payload.count : undefined;
         if (payload.stage === 'submitted' && id) receipts.submitted(id, count ?? 1);
         if (payload.stage === 'read') setSteerState(sid, receipts.read({ id, count }), 'read');
+        if (payload.stage === 'returned') {
+          // The turn ended without reading it (S8): it waits in the queue as
+          // its own message. This tab's stays where it was typed, as a kept
+          // one, and moves to the end when it starts; another tab's leaves.
+          const turnId = typeof payload.turnId === 'string' ? payload.turnId : undefined;
+          const messageId = typeof payload.messageId === 'string' ? payload.messageId : undefined;
+          if (turnId) receipts.forget(turnId);
+          const own = !!turnId && ownTurnsRef.current.has(turnId);
+          if (own) keptTurnsRef.current.add(turnId);
+          updateSessionState(sid, prev => ({ ...prev, messages: prev.messages.flatMap(m => {
+            if (m.role !== 'user') return [m];
+            if (own && m.turnId === turnId) return [{ ...m, steer: undefined, steerTurn: undefined }];
+            return messageId && m.id === messageId ? [] : [m];
+          }) }));
+          if (own) noteInChat(sid, 'The turn ended before reading your steer: it is back in the queue and runs on its own.');
+        }
         break;
       }
       case 'session.stopped':

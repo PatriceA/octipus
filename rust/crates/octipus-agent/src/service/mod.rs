@@ -496,6 +496,8 @@ pub struct MessageOptions {
     /// The client's id for this turn: with it, `chat.sent` tells the client
     /// which stored row its message became.
     pub turn_id: Option<String>,
+    /// What becomes of the person's steers the turn does not read (S8).
+    pub unread_steers: UnreadSteers,
 }
 
 /// Runs after the turn's admission and before it starts; an `Err` ends the
@@ -561,6 +563,11 @@ pub struct SteerAttempt {
     /// Why it was not steered; on a steered message, that the turn ended
     /// right after taking it, so nobody knows whether the model used it.
     pub reason: Option<String>,
+    /// The steering ticket of a steered message, for its label.
+    pub ticket: Option<u64>,
+    /// The stored row of a steered message: a client drops it by this id
+    /// when the steer goes back into the queue (`chat.steering` `returned`).
+    pub message_id: Option<String>,
 }
 
 const STEER_UNCONFIRMED: &str = "The turn ended just as it took this message; it may not have been acted on. Send it again if you miss an answer.";
@@ -571,6 +578,8 @@ impl SteerAttempt {
             steered: false,
             running,
             reason: Some(reason.to_owned()),
+            ticket: None,
+            message_id: None,
         }
     }
 }
@@ -590,6 +599,8 @@ fn hand_over(steering: &Steering, content: &str, ended: impl FnOnce() -> bool) -
         steered: true,
         running: !ended,
         reason: ended.then(|| STEER_UNCONFIRMED.to_owned()),
+        ticket: Some(ticket),
+        message_id: None,
     }
 }
 
@@ -684,6 +695,18 @@ pub struct AgentService<F> {
     queue_marks: Arc<Mutex<HashMap<(String, String), QueueMarks>>>,
 }
 
+/// What becomes of the steers a turn did not read (steering v2, S8).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum UnreadSteers {
+    /// They are left as they are: in the conversation, with the runner's
+    /// note, if any. A turn whose caller runs no kept messages.
+    #[default]
+    Left,
+    /// They go back into the queue (when there is one) and run as their own
+    /// messages, which the caller runs after the turn (`run_returned`).
+    Requeued,
+}
+
 /// Where an owner's kept messages of a session stand in this process.
 #[derive(Debug, Default, Clone, Copy)]
 struct QueueMarks {
@@ -692,6 +715,9 @@ struct QueueMarks {
     /// Rows up to here were dropped by `/stop` and are being cancelled:
     /// no turn claims them.
     fence: i64,
+    /// Unread steers put back in the queue (S8) that no task runs yet: the
+    /// owner's `run_followup` runs that many more once its turn is over.
+    untasked: usize,
 }
 
 /// What [`AgentService::with_finished`] is told: the session and the result.
@@ -1573,6 +1599,11 @@ impl<F: RootAgentFactory> AgentService<F> {
             .runner
             .run_spawned(&turn, agent, Arc::clone(&handle), &extras)
             .await;
+        // Still in the turn's place: an unread steer goes back before the
+        // next kept message is claimed. A stop drops them, as it drops the queue.
+        if opts.unread_steers == UnreadSteers::Requeued && ran.outcome != TurnOutcome::Cancelled {
+            self.requeue_unread(sid, &ran.agent_id, &ran.unread).await;
+        }
         if ran.outcome == TurnOutcome::Success
             && let Err(err) = store.increment_message_count(sid, ran.answer_tokens).await
         {
@@ -1818,6 +1849,21 @@ impl<F: RootAgentFactory> AgentService<F> {
         user_id: &str,
         content: &str,
     ) -> SteerAttempt {
+        self.steer_root_as(session_id, user_id, content, None, "")
+            .await
+    }
+
+    /// [`Self::steer_running_root`], with the client's id for the message and
+    /// the client it came from: an unread steer is queued again with them (S8).
+    async fn steer_root_as(
+        &self,
+        session_id: &str,
+        user_id: &str,
+        content: &str,
+        turn_id: Option<&str>,
+        source: &str,
+    ) -> SteerAttempt {
+        let sent_at = chrono::Utc::now();
         let running: Vec<_> = self
             .runner
             .manager
@@ -1867,6 +1913,22 @@ impl<F: RootAgentFactory> AgentService<F> {
             .store
             .create_message(row(session_id, "user", content, None, json!({})), None)
             .await;
+        if let (Ok(Some(cursor)), Some(ticket)) = (&stored, attempt.ticket) {
+            steering.label(
+                ticket,
+                crate::steering::SteerLabel {
+                    message_id: cursor.id.clone(),
+                    owner_id: user_id.to_owned(),
+                    turn_id: turn_id.map(str::to_owned),
+                    source: source.to_owned(),
+                    sent_at,
+                },
+            );
+        }
+        let mut attempt = attempt;
+        if let Ok(Some(cursor)) = &stored {
+            attempt.message_id = Some(cursor.id.clone());
+        }
         let counted = match stored {
             Ok(_) => self.store.increment_message_count(session_id, 0).await,
             Err(e) => Err(e),
@@ -1976,14 +2038,27 @@ impl<F: RootAgentFactory> AgentService<F> {
                     "A message with files is never steered; it runs as its own turn.",
                 )
             } else {
-                self.steer_running_root(sid, &conn.user_id, &send.content)
-                    .await
+                self.steer_root_as(
+                    sid,
+                    &conn.user_id,
+                    &send.content,
+                    send.turn_id.as_deref(),
+                    &conn.client_type,
+                )
+                .await
             };
             if steer.steered {
                 let mut payload =
                     json!({"role": "user", "content": send.content, "injected": true});
                 if send.spoken {
                     payload["spoken"] = json!(true);
+                }
+                // Its row and turn: what a client drops if it goes back to the queue.
+                if let Some(id) = &steer.message_id {
+                    payload["messageId"] = json!(id);
+                }
+                if let Some(t) = &send.turn_id {
+                    payload["turnId"] = json!(t);
                 }
                 self.publish(
                     "chat.message",
@@ -2124,10 +2199,12 @@ impl<F: RootAgentFactory> AgentService<F> {
             attached_files: send.file_refs.clone(),
             replaces: send.replaces.clone(),
             turn_id: send.turn_id.clone(),
+            unread_steers: UnreadSteers::Requeued,
             ..MessageOptions::default()
         };
         // Boxed: the turn's future (the whole agent loop) is large.
         let ended = Box::pin(self.handle_message(sid, &conn.user_id, &send.content, opts)).await;
+        let returned = self.take_untasked(sid);
         if let Err(cancelled) = &ended {
             tracing::info!(connection_id = %conn.connection_id, session_id = sid, "Queued chat message dropped by stop");
             reply(with_turn(
@@ -2136,6 +2213,9 @@ impl<F: RootAgentFactory> AgentService<F> {
         }
         self.publish_turn_end(&conn.user_id, sid, send.turn_id.as_deref(), false, &ended)
             .await;
+        if let Some(store) = self.followups.clone() {
+            self.run_returned(&*store, sid, returned).await;
+        }
     }
 
     /// What every connection of the user is told when a turn ends, whichever
@@ -2227,17 +2307,145 @@ impl<F: RootAgentFactory> AgentService<F> {
             reservation: Some(place),
             attached_files: row.file_refs.clone(),
             turn_id: row.turn_id.clone(),
+            unread_steers: UnreadSteers::Requeued,
             ..MessageOptions::default()
         };
         let ran = Box::pin(self.handle_message(sid, owner, &row.content, opts)).await;
+        let returned = self.take_untasked(sid);
         if let Err(err) = store.dispatched(&row.id).await {
             tracing::warn!(%err, session_id = sid, followup_id = %row.id, "Queued message not marked as sent");
         }
         self.publish_queue(sid, owner).await;
         self.publish_turn_end(owner, sid, row.turn_id.as_deref(), false, &ran)
             .await;
+        self.run_returned(store, sid, returned).await;
         ran?;
         Ok(())
+    }
+
+    /// Run the steers a turn put back in the queue (S8): a place each, taken
+    /// now behind the ones already waiting. Which place claims which row
+    /// does not matter: each claims its owner's first row.
+    async fn run_returned(&self, store: &dyn FollowupStore, sid: &str, returned: Vec<String>) {
+        let places: Vec<_> = returned
+            .into_iter()
+            .map(|owner| {
+                let place = self.turns.reserve(
+                    sid,
+                    TurnOptions {
+                        owner: Some(owner.clone()),
+                        ..TurnOptions::default()
+                    },
+                );
+                (owner, place)
+            })
+            .collect();
+        for (owner, place) in places {
+            if Box::pin(self.run_followup(store, sid, &owner, place))
+                .await
+                .is_err()
+            {
+                tracing::info!(
+                    session_id = sid,
+                    "A steer put back in the queue was dropped by stop"
+                );
+            }
+        }
+    }
+
+    /// Put the person's steers the turn never read back into the queue,
+    /// where they would stand had they been kept when sent, and take their
+    /// rows out of the conversation: each runs as its own message (S8).
+    /// Without a queue they stay as they are.
+    async fn requeue_unread(
+        &self,
+        sid: &str,
+        agent_id: &str,
+        unread: &[crate::steering::UnreadSteer],
+    ) {
+        let Some(store) = &self.followups else {
+            return;
+        };
+        let mut owners = Vec::new();
+        for steer in unread {
+            let label = &steer.label;
+            match self.store.take_out_message(sid, &label.message_id).await {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(err) => {
+                    tracing::warn!(%err, session_id = sid, "Unread steer left in the conversation");
+                    continue;
+                }
+            }
+            let new = followups::NewFollowup {
+                session_id: sid.to_owned(),
+                owner_id: label.owner_id.clone(),
+                content: steer.content.clone(),
+                mode: "auto".to_owned(),
+                turn_id: label.turn_id.clone(),
+                source: if label.source.is_empty() {
+                    "api".to_owned()
+                } else {
+                    label.source.clone()
+                },
+                ..followups::NewFollowup::default()
+            };
+            let row = match store.add_at(&new, label.sent_at).await {
+                Ok(row) => row,
+                Err(err) => {
+                    tracing::error!(%err, session_id = sid, "Unread steer not queued again; it is lost");
+                    continue;
+                }
+            };
+            self.shifted(sid, &label.owner_id, row.position);
+            let mut payload = json!({"agentId": agent_id, "stage": "returned",
+                "messageId": label.message_id, "followupId": row.id});
+            if let Some(t) = &label.turn_id {
+                payload["turnId"] = json!(t);
+            }
+            self.publish("chat.steering", "rootAgent", &label.owner_id, sid, payload);
+            if !owners.contains(&label.owner_id) {
+                owners.push(label.owner_id.clone());
+            }
+        }
+        for owner in owners {
+            self.publish_queue(sid, &owner).await;
+        }
+    }
+
+    /// A row went in at `position` and the rows from there moved one place
+    /// down: the marks of the session move with them, and the owner's row
+    /// waits for a task.
+    fn shifted(&self, sid: &str, owner: &str, position: i64) {
+        let mut marks = self.marks();
+        for ((s, _), m) in marks.iter_mut() {
+            if s == sid {
+                if m.added >= position {
+                    m.added += 1;
+                }
+                if m.fence >= position {
+                    m.fence += 1;
+                }
+            }
+        }
+        let m = marks.entry((sid.to_owned(), owner.to_owned())).or_default();
+        m.added = m.added.max(position);
+        m.untasked += 1;
+    }
+
+    /// The session's rows put back without a task, now the caller's: one
+    /// owner per row.
+    fn take_untasked(&self, sid: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for ((s, owner), m) in self.marks().iter_mut() {
+            if s == sid {
+                out.extend(std::iter::repeat_n(
+                    owner.clone(),
+                    std::mem::take(&mut m.untasked),
+                ));
+            }
+        }
+        out
     }
 
     /// `chat.queue.updated`: the owner's kept messages of the session, in
@@ -2312,7 +2520,15 @@ impl<F: RootAgentFactory> AgentService<F> {
         } else if row.content.trim_start().starts_with('/') {
             Some("A command is never a steer.".to_owned())
         } else {
-            let steer = self.steer_running_root(sid, owner, &row.content).await;
+            let steer = self
+                .steer_root_as(
+                    sid,
+                    owner,
+                    &row.content,
+                    row.turn_id.as_deref(),
+                    &row.source,
+                )
+                .await;
             if steer.steered {
                 if let Err(err) = store.dispatched(&row.id).await {
                     tracing::warn!(%err, session_id = sid, "Promoted message not marked as sent");
@@ -2320,6 +2536,12 @@ impl<F: RootAgentFactory> AgentService<F> {
                 let mut payload = json!({"role": "user", "content": row.content, "injected": true});
                 if row.spoken {
                     payload["spoken"] = json!(true);
+                }
+                if let Some(id) = &steer.message_id {
+                    payload["messageId"] = json!(id);
+                }
+                if let Some(t) = &row.turn_id {
+                    payload["turnId"] = json!(t);
                 }
                 self.publish(
                     "chat.message",

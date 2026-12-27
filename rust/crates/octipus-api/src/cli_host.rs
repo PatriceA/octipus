@@ -307,10 +307,12 @@ fn split(req: &Request) -> (String, Vec<CliMessage>) {
         match m.role {
             Role::System => system.push(m.content.clone()),
             Role::Tool => rest.push(CliMessage {
+                id: None,
                 role: "user".into(),
                 content: format!("[tool result] {}", m.content),
             }),
             ref r => rest.push(CliMessage {
+                id: None,
                 role: r.as_str().into(),
                 content: m.content.clone(),
             }),
@@ -656,6 +658,7 @@ async fn agent_run(
         run.worker().update_turn(|t| {
             t.system_messages.push(system.clone());
             t.messages.push(CliMessage {
+                id: None,
                 role: "system".into(),
                 content: system,
             });
@@ -697,17 +700,18 @@ async fn agent_run(
                     tokio::time::sleep(Duration::from_millis(500)).await;
                     continue;
                 }
-                let mut left = queue.drain().into_iter();
-                while let Some(m) = left.next() {
+                // Each under its ticket: a steer the CLI is never shown can
+                // be given back at the end (`give_back_steer`, S8).
+                let mut left = queue.drain_tickets().into_iter();
+                while let Some((ticket, m)) = left.next() {
                     let sent = run.steer(CliMessage {
                         role: "user".into(),
                         content: m.content.clone(),
+                        id: Some(ticket.to_string()),
                     });
                     if !sent {
-                        let _ = queue.steer(m);
-                        left.for_each(|m| {
-                            let _ = queue.steer(m);
-                        });
+                        queue.steer_again(ticket, m);
+                        left.for_each(|(t, m)| queue.steer_again(t, m));
                         break;
                     }
                 }
@@ -1784,6 +1788,16 @@ impl RunHost for Host {
             host_services: p["hostServices"] == true,
             background_ask: p["background"] == "ask",
         })
+    }
+    fn give_back_steer(&self, id: &str, content: &str) -> bool {
+        let Ok(ticket) = id.parse::<u64>() else {
+            return false;
+        };
+        let Some(state) = self.state.upgrade() else {
+            return false;
+        };
+        crate::swarm_host::steering_of(&state, &self.agent_id)
+            .is_some_and(|q| q.give_back(ticket, content.to_owned()))
     }
     fn detached_count(&self) -> usize {
         self.children().map_or(0, |c| c.count())

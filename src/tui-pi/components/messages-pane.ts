@@ -258,6 +258,17 @@ export class MessagesPane implements Component {
     const message = this.history.findLast((item): item is ChatMessage => isMessage(item) && item.turnId === turnId);
     if (message) message.id = id;
   }
+  /** Drop the one message stored as `id` or sent for `turnId` (a steer gone back to the queue). False when it is not in memory. */
+  remove(match: { id?: string; turnId?: string }): boolean {
+    const at = this.history.findLastIndex(item => isMessage(item) && item.role === 'user'
+      && ((match.id !== undefined && item.id === match.id) || (match.turnId !== undefined && item.turnId === match.turnId)));
+    if (at < 0) return false;
+    this.history.splice(at, 1);
+    this.windowStart = Math.min(this.windowStart, this.history.length);
+    this.topAnchor = null;
+    this.changed();
+    return true;
+  }
   /** Drop the stored message `id` and everything after it. False when it is not in memory. */
   rewind(id: string): boolean {
     const at = this.history.findIndex(item => isMessage(item) && item.id === id);

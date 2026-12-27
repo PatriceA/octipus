@@ -320,6 +320,12 @@ pub trait RunHost: WorkerHost {
     fn environment(&self) -> Option<RunEnvironment> {
         None
     }
+    /// Give a person's steer the CLI was never shown back to its root queue,
+    /// which puts it back in the session's queue (S8). False: the host keeps
+    /// none (a child's guidance, no queue), and the steer stays noted.
+    fn give_back_steer(&self, _id: &str, _content: &str) -> bool {
+        false
+    }
     // The detached-child manager.
     fn detached_count(&self) -> usize;
     fn detached_list(&self) -> Vec<PendingDetached>;
@@ -497,6 +503,26 @@ impl CliAgentRun {
 
     fn buffered(&self) -> bool {
         cli_tool_for(&self.model).is_some_and(super::worker::CliTool::buffers_output)
+    }
+
+    /// No follow-up reads them: the person's steers the CLI was never shown
+    /// go back to their root, to run as their own messages (S8). What the
+    /// host does not take stays queued, and noted as unhandled.
+    fn give_back_unshown(&self) {
+        let returned: Vec<String> = self
+            .worker
+            .unshown_steers()
+            .into_iter()
+            .filter(|(id, content)| self.host.give_back_steer(id, content))
+            .map(|(id, _)| id)
+            .collect();
+        if !returned.is_empty() {
+            self.worker.drop_steers(&returned);
+            self.emit(
+                "thought",
+                json!({ "type": "guidance_returned", "count": returned.len() }),
+            );
+        }
     }
 
     fn pending_guidance_count(&self) -> usize {
@@ -1071,6 +1097,7 @@ impl CliAgentRun {
         self.worker.update_turn(|t| {
             t.system_messages.push(content.clone());
             t.messages.push(Message {
+                id: None,
                 role: "system".into(),
                 content,
             });
@@ -1080,6 +1107,7 @@ impl CliAgentRun {
     fn push(&self, role: &str, content: String) {
         self.worker.update_turn(|t| {
             t.messages.push(Message {
+                id: None,
                 role: role.into(),
                 content,
             });
@@ -1483,6 +1511,9 @@ Use list_tools and describe_tool to discover authorized Octipus tools, then call
             }
             self.check_late_feedback().await;
         }
+        if !self.aborted() {
+            self.give_back_unshown();
+        }
         let pending = self.pending_guidance_count();
         if !self.aborted() && pending > 0 {
             let snap = self.worker.snapshot();
@@ -1594,9 +1625,14 @@ mod tests {
 
     type Answer<'a, T> = BoxFuture<'a, Result<T, String>>;
 
-    /// A host and bridge that only record; the run is never started.
+    /// A host and bridge that only record; the run is never started. The
+    /// third list: the steers given back (all but id `keep`).
     #[derive(Default)]
-    struct Quiet(Mutex<Vec<bool>>, Mutex<Vec<String>>);
+    struct Quiet(
+        Mutex<Vec<bool>>,
+        Mutex<Vec<String>>,
+        Mutex<Vec<(String, String)>>,
+    );
 
     impl RunBridge for Arc<Quiet> {
         fn url(&self) -> String {
@@ -1671,6 +1707,16 @@ mod tests {
     }
 
     impl RunHost for Quiet {
+        fn give_back_steer(&self, id: &str, content: &str) -> bool {
+            if id == "keep" {
+                return false;
+            }
+            self.2
+                .lock()
+                .unwrap()
+                .push((id.to_owned(), content.to_owned()));
+            true
+        }
         fn session_access(&self) -> Answer<'_, Option<Value>> {
             unreachable!()
         }
@@ -1831,6 +1877,46 @@ mod tests {
         let error = approval_wait_reason(APPROVAL_TIMEOUT_REASON, Some("shell-3"));
         assert_eq!(run.worker.snapshot().run_error, Some(error.clone()));
         assert_eq!(*quiet.1.lock().unwrap(), [error]);
+    }
+
+    fn steer(content: &str, id: Option<&str>) -> Message {
+        Message {
+            role: "user".into(),
+            content: content.into(),
+            id: id.map(str::to_owned),
+        }
+    }
+
+    /// Only the person's steers the CLI never saw go back; plan feedback,
+    /// what it was shown and what the host refuses stay noted (S8).
+    #[tokio::test]
+    async fn only_unshown_steers_go_back_to_the_root() {
+        let quiet = Arc::new(Quiet::default());
+        let run = running(&quiet);
+        assert!(run.worker.steer(steer("seen", Some("1"))));
+        // A context read shows it to the CLI (and takes it from the queue).
+        assert_eq!(run.worker.present_guidance().0.len(), 1);
+        assert!(run.worker.steer(steer("unseen", Some("2"))));
+        assert!(run.worker.steer(steer("refused", Some("keep"))));
+        run.worker
+            .queue_guidance(Message::user("New plan feedback arrived."));
+        assert_eq!(run.pending_guidance_count(), 3);
+        run.give_back_unshown();
+        assert_eq!(
+            *quiet.2.lock().unwrap(),
+            [("2".to_owned(), "unseen".to_owned())]
+        );
+        let left: Vec<String> = run
+            .worker
+            .snapshot()
+            .steering_queue
+            .into_iter()
+            .map(|m| m.content)
+            .collect();
+        assert_eq!(left, ["refused", "New plan feedback arrived."]);
+        // Nothing unshown is left to give back.
+        run.give_back_unshown();
+        assert_eq!(quiet.2.lock().unwrap().len(), 1);
     }
 
     #[test]

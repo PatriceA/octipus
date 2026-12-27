@@ -565,6 +565,53 @@ a turn with steers follows time (OpenBot #7717).
 
 Effort: low–medium.
 
+Status (2026-12-27): built.
+
+- **Which steers.** A steer is a person's message stored by
+  `steer_running_root`. Its steering ticket gets a label: the stored row, the
+  owner, the client's turn id, the source and when it was sent.
+  - When the root's run ends, `Steering::take_unread` returns the labelled
+    steers still queued, plus those a CLI gave back, in send order.
+  - Plan feedback and a parent's guidance have no label and are not
+    returned.
+- **Built-in loop.** It reads all steering before it closes a turn, so a
+  steer is unread only when the turn ends on an error: the model, a tool, a
+  merge or the budget.
+- **CLI agents.** The watcher hands each steer over with its ticket as the
+  message `id`. When no follow-up run is possible, steers the CLI was never
+  shown go back (`RunHost::give_back_steer`).
+  - "Shown" means a tool response carried it or it was written as live input.
+  - What it was shown but did not acknowledge (Codex, live input) keeps the
+    note. Running it again could make the agent act on it twice. This is
+    stricter than OpenBot's rule above.
+  - Follow-up runs stay as they were.
+- **Back into the queue.** It happens while the turn still holds its place.
+  - The stored row is hidden as replacement hides rows: `visibility:
+    'internal'` plus `requeuedAt`, and the message count drops by one.
+  - The row goes in with `FollowupStore::add_at`, ahead of the session's
+    pending rows kept after it was sent. Those rows move down one place.
+  - Clients get `chat.steering` with `stage: 'returned'`, `messageId`,
+    `turnId` and `followupId`, then `chat.queue.updated`.
+  - The caller runs it as its own message after the turn: `run_followup`
+    for kept messages, or the restart path of `chat.send`.
+- **When nothing goes back.**
+  - A stopped turn: the stop drops the queue too.
+  - A server without a followup store.
+  - A turn started outside the chat (channels, schedules, routes): no
+    caller would run the row. Those keep today's note.
+- **Clients.**
+  - A steer's `chat.message` echo now carries `messageId` and `turnId`.
+  - The web tab that sent it turns the message into a kept one, shown as a
+    card. Other tabs drop their copy.
+  - The TUI removes the line and the "waiting to be read" note, and shows
+    the line again when the message starts.
+  - `SteerReceipts.forget` keeps a later read receipt off a returned steer.
+- **Transcript order.** It already follows time: the steer's row is stored
+  when it is steered.
+- **Known limit.** A turn can end in the moment between handing a steer to
+  the root and storing its row. The steer then has no label yet and is not
+  returned. It keeps the `STEER_UNCONFIRMED` reason it already had.
+
 ## S9. Other senders
 
 - Channels keep `queue` as the default. Add `/steer <text>` in Telegram, Slack,
