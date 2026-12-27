@@ -946,6 +946,9 @@ labels reflect blast radius, not contract guarantees.
   ignored the `fileRefs` of `chat.send`, which the web, terminal and mobile
   apps use while connected, so the files were uploaded but the model was not
   told about them. Only messages sent over REST kept them.
+- Starting a thread from the project home: the cursor no longer jumps back to
+  the request when you go straight to the title, which put the title into the
+  request.
 
 ### Rust port
 

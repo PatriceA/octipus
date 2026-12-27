@@ -80,9 +80,10 @@ export function ProjectThreads({ workspaceId, threads, onMore }: {
   const markDone = (thread: CompanionThread) => act(thread, 'done', { through: thread.finishedAt }, `“${thread.title}” is done.`);
   const cancel = (thread: CompanionThread) => act(thread, 'cancel', {}, `“${thread.title}” is cancelled.`);
 
-  const focusForm = () => requestAnimationFrame(() => document.getElementById(REQUEST_FIELD)?.focus());
+  /** At once: a frame later, the user may be typing the title already. */
+  const focusForm = () => document.getElementById(REQUEST_FIELD)?.focus();
   function openForm() {
-    setStarting(true); setNotice('');
+    flushSync(() => { setStarting(true); setNotice(''); });
     focusForm();
   }
   /** Whether nothing but the form had the keyboard: its button is disabled or gone once it is used. */
@@ -135,7 +136,7 @@ export function ProjectThreads({ workspaceId, threads, onMore }: {
       if (mine) newThread.current?.focus();
       void refresh();
     }} onFailed={() => {
-      setStarting(true);
+      flushSync(() => setStarting(true));
       // Not for a page or workspace that was left, nor while the user types a title.
       if (section.current && formHadFocus() && !document.activeElement?.matches('input, textarea')) focusForm();
     }} />}
