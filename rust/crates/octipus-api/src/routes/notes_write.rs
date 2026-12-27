@@ -1598,9 +1598,12 @@ async fn get_or_create_daily(db: &PgPool, s: Scope<'_>, day: &str) -> Result<Val
         Err(Refused::Exists { id, .. }) => note_by_id(db, s, &id).await?.ok_or_else(|| {
             Failure::internal(format!("Daily note {slug} vanished while opening it"))
         }),
-        Err(Refused::Duplicate) => Err(Failure::internal(
-            "duplicate key value violates unique constraint",
-        )),
+        // Made by another request between the lookup and the insert.
+        Err(Refused::Duplicate) => by_slug_in(db, PERSONAL_DAY, (s.user, s.ws), &slug)
+            .await?
+            .ok_or_else(|| {
+                Failure::internal(format!("Daily note {slug} vanished while opening it"))
+            }),
         Err(_) => Err(Failure::internal(format!(
             "Daily note {slug} was not created"
         ))),
@@ -1808,7 +1811,6 @@ pub(crate) async fn capture(
             "slug": text(&note, "slug"),
         }))),
         Captured::Archived { id, slug } => Ok(archived(&id, &slug)),
-        Captured::Refused(Refused::Stale(sha)) => Ok(stale(&sha)),
         Captured::Refused(_) => Err(Failure::internal(format!(
             "Daily note daily/{day} could not take the capture"
         ))),
@@ -1826,10 +1828,14 @@ pub(crate) enum Captured {
 }
 
 /// `NoteService.capture` in a personal scope for a checked `YYYY-MM-DD`
-/// day: `- HH:MM line` at the end of the day's note (made on first use).
+/// day: `- HH:MM line` at the end of the day's note (made on first use). A
+/// line written meanwhile is kept: the capture is made again on top of it.
 pub(crate) async fn capture_line(
     db: &PgPool,
     s: Scope<'_>,
+/// How often a capture starts again from the note as another writer left it.
+const CAPTURE_TRIES: u32 = 25;
+
     day: &str,
     line: &str,
     refuse_markers: bool,
@@ -1838,6 +1844,30 @@ pub(crate) async fn capture_line(
     let daily = get_or_create_daily(db, s, day).await?;
     let (id, slug) = (text(&daily, "id"), text(&daily, "slug"));
     // An archived day's note stays archived: the line is not hidden in it.
+) -> Result<Captured, Failure> {
+    let mut tries = 1;
+    loop {
+        let done = capture_once(db, s, day, line, refuse_markers).await?;
+        if !matches!(done, Captured::Refused(Refused::Stale(_))) {
+            return Ok(done);
+        }
+        if tries == CAPTURE_TRIES {
+            return Err(Failure::internal(format!(
+                "Daily note daily/{day} changed {CAPTURE_TRIES} times during one capture; the line was not saved"
+            )));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(u64::from(5 * tries))).await;
+        tries += 1;
+    }
+}
+
+/// One attempt of [`capture_line`]: `Stale` when the note changed under it.
+async fn capture_once(
+    db: &PgPool,
+    s: Scope<'_>,
+    day: &str,
+    line: &str,
+    refuse_markers: bool,
     if !daily["archivedAt"].is_null() {
         return Ok(Captured::Archived {
             id: id.to_owned(),
@@ -1862,6 +1892,7 @@ pub(crate) async fn capture_line(
         },
     )
     .await?;
+            if_sha: Some(text(&daily, "bodySha256")),
     Ok(match saved {
         Ok(saved) => Captured::Note(saved.note),
         Err(refused) => Captured::Refused(refused),

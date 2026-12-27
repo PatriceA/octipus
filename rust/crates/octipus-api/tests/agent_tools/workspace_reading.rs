@@ -892,3 +892,33 @@ async fn a_vendor_cli_reaches_only_its_chats_workspace() {
     pool.close().await;
     drop(pg);
 }
+/// Captures at the same time make one note of the day and keep every line.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn captures_at_the_same_time_keep_every_line() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    seed(&pool, &fake, root.path()).await;
+    let app = router(whole(&pool));
+    let sent = (0..12).map(|n| {
+        let app = app.clone();
+        tokio::spawn(async move {
+            let line = json!({"text": format!("line-{n};"), "date": "2026-03-04"});
+            request_in(&app, WS_A, "POST", "/api/notes/capture", line).await
+        })
+    });
+    for one in sent.collect::<Vec<_>>() {
+        let (status, body) = one.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let bodies = "SELECT string_agg(body, '|') FROM notes WHERE slug = 'daily/2026-03-04'";
+    let body = scalar(&pool, bodies).await.unwrap();
+    assert!(!body.contains('|'), "one note: {body}");
+    for n in 0..12 {
+        assert_eq!(body.matches(&format!("line-{n};")).count(), 1, "{body}");
+    }
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
