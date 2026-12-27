@@ -2115,7 +2115,7 @@
       }
     },
     {
-      "description": "Send a message to a specific channel (telegram, slack, teams, whatsapp, webchat).",
+      "description": "Send a message to a specific channel (telegram, slack, mattermost, teams, whatsapp, webchat).",
       "gating": {
         "capabilities": [],
         "modules": [
@@ -2127,7 +2127,7 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "properties": {
           "channel": {
-            "description": "Channel type: telegram, slack, teams, whatsapp, or webchat",
+            "description": "Channel type: telegram, slack, mattermost, teams, whatsapp, or webchat",
             "type": "string"
           },
           "message": {

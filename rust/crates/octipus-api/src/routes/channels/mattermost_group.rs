@@ -17,7 +17,7 @@ use super::super::group::{
 };
 use super::super::group_store::GroupChannel;
 use super::super::registry::Channel;
-use super::{Mattermost, files_of, is_id, str_of};
+use super::{Mattermost, files_of, is_id, not_a_person, str_of};
 use crate::AppState;
 
 static HINTS: LazyLock<Hints> = LazyLock::new(|| {
@@ -97,6 +97,13 @@ pub(super) fn to_inbound(post: &Value, bot: &str, base: &str) -> Option<GroupInb
     })
 }
 
+/// The member who wrote a post. A webhook's post carries the id of whoever
+/// made the hook, and is not their words; the bot's own posts are its own.
+fn author<'a>(post: &'a Value, bot: Option<&str>) -> Option<&'a str> {
+    let user = str_of(post, "user_id");
+    (!user.is_empty() && (Some(user) == bot || !not_a_person(post))).then_some(user)
+}
+
 /// A post's creation time (milliseconds) as an ISO time.
 fn ms_iso(post: &Value) -> String {
     chrono::DateTime::from_timestamp_millis(post["create_at"].as_i64().unwrap_or_default())
@@ -164,9 +171,12 @@ impl GroupDeps for Deps {
             return None;
         }
         let v = self.mm.get(&format!("channels/{chat}")).await.ok()?;
-        Some(str_of(&v, "name"))
+        // A group message's `name` is a hash; its `display_name` the members.
+        let group = str_of(&v, "type") == "G";
+        let name = str_of(&v, if group { "display_name" } else { "name" });
+        Some(name)
             .filter(|n| !n.is_empty())
-            .map(|n| format!("~{n}"))
+            .map(|n| if group { n.to_owned() } else { format!("~{n}") })
     }
     async fn display_name(&self, user: &str) -> String {
         self.mm.user_name(user).await
@@ -196,11 +206,14 @@ impl GroupDeps for Deps {
         };
         let mut messages = Vec::new();
         for p in posts_of(&list, limit) {
-            let user = str_of(p, "user_id");
+            let user = author(p, self.bot_user_id());
             messages.push(Buffered {
                 id: str_of(p, "id").to_owned(),
-                author: self.mm.user_name(user).await,
-                author_id: Some(user.to_owned()),
+                author: match user {
+                    Some(u) => self.mm.user_name(u).await,
+                    None => "an app".into(),
+                },
+                author_id: user.map(str::to_owned),
                 text: str_of(p, "message").to_owned(),
                 at: ms_iso(p),
                 addressed: false,
@@ -234,7 +247,7 @@ impl GroupDeps for Deps {
         Some(Post {
             id: id.to_owned(),
             text: str_of(&p, "message").to_owned(),
-            user: s("user_id"),
+            user: author(&p, self.bot_user_id()).map(str::to_owned),
             thread: s("root_id"),
         })
     }
@@ -306,14 +319,9 @@ pub(super) async fn reaction(
     let emoji = str_of(&reaction, "emoji_name");
     let deps = Deps::new(mm, state, Value::Null);
     let outcome = match feedback_value(emoji) {
-        Some(value) => {
-            // Feedback counts on the bot's posts only.
-            let author = deps.read_message(&chat, &id).await.and_then(|p| p.user);
-            if author.is_none() || author.as_deref() != deps.bot_user_id() {
-                return;
-            }
-            group::handle_feedback(&user, &chat, &id, value, removed, &deps).await
-        }
+        // Counts on the bot's posts in an enrolled channel only, which
+        // `handle_feedback` checks before reading the post back.
+        Some(value) => group::handle_feedback(&user, &chat, &id, value, removed, &deps).await,
         None if !removed && emoji == TAKE_REACTION => {
             group::handle_reaction(&user, &chat, &id, &deps).await
         }
@@ -371,6 +379,15 @@ mod tests {
             json!({ "id": id, "channel_id": "c", "user_id": "u", "root_id": "r", "message": "ok" });
         let i = to_inbound(&reply, "octipus", "https://mm.test").expect("a reply");
         assert_eq!((i.reply_thread.as_str(), i.mentioned), ("r", false));
+    }
+
+    #[test]
+    fn a_webhooks_post_is_not_its_makers_words() {
+        let hook = json!({ "user_id": "u", "props": { "from_webhook": "true" } });
+        assert_eq!(author(&hook, Some("bot")), None);
+        let own = json!({ "user_id": "bot", "props": { "from_bot": "true" } });
+        assert_eq!(author(&own, Some("bot")), Some("bot"));
+        assert_eq!(author(&json!({ "user_id": "u" }), Some("bot")), Some("u"));
     }
 
     #[test]

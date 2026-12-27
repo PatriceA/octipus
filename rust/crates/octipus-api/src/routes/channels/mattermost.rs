@@ -39,6 +39,8 @@ const MAX_FILES: usize = 5;
 /// The server pings every minute; a connection silent for longer is dead.
 const IDLE: Duration = Duration::from_secs(100);
 const PING: Duration = Duration::from_secs(30);
+/// How long the upgrade and the `hello` event may take.
+const HELLO: Duration = Duration::from_secs(20);
 
 /// A failed REST call: the status, when the server answered, and its words.
 struct Failed {
@@ -61,6 +63,7 @@ pub(crate) struct Mattermost {
     base: String,
     connected: AtomicBool,
     stopped: AtomicBool,
+    stopping: tokio::sync::Notify,
     http: reqwest::Client,
     state: Weak<AppState>,
     /// `users/me`: the bot's id and username, learned once connected.
@@ -100,6 +103,16 @@ fn append(text: &mut String, line: &str) {
     text.push_str(line);
 }
 
+/// `@all`, `@channel` and `@here` notify a whole channel; text that came from
+/// outside (a hook's event, a tool's output) must not.
+fn without_mass_mentions(text: &str) -> std::borrow::Cow<'_, str> {
+    static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)(^|\W)@(all|channel|here)\b")
+            .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+    });
+    RE.replace_all(text, "$1@\u{2060}$2")
+}
+
 /// The files of a post, by the file API of `base`.
 fn files_of(post: &Value, base: &str) -> Vec<Attachment> {
     post.pointer("/metadata/files")
@@ -129,6 +142,7 @@ impl Mattermost {
             base: base.trim().trim_end_matches('/').to_owned(),
             connected: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
+            stopping: tokio::sync::Notify::new(),
             http: reqwest::Client::builder()
                 .timeout(Duration::from_secs(30))
                 .build()
@@ -191,19 +205,28 @@ impl Mattermost {
         .await
     }
 
-    /// The bot's id and username; without them no post counts as a mention.
-    async fn identity(&self) -> Result<(String, String), String> {
-        if let Some(me) = self.me.get() {
-            return Ok(me.clone());
-        }
+    /// Asks the server who the token is: refused once the token is revoked.
+    async fn whoami(&self) -> Result<(String, String), Failed> {
         let v = self.get("users/me").await?;
         let me = (
             str_of(&v, "id").to_owned(),
             str_of(&v, "username").to_owned(),
         );
         if !is_id(&me.0) || me.1.is_empty() {
-            return Err("Mattermost users/me answered without an id and username".into());
+            return Err(Failed {
+                status: None,
+                message: "users/me answered without an id and username".into(),
+            });
         }
+        Ok(me)
+    }
+
+    /// The bot's id and username; without them no post counts as a mention.
+    async fn identity(&self) -> Result<(String, String), String> {
+        if let Some(me) = self.me.get() {
+            return Ok(me.clone());
+        }
+        let me = self.whoami().await?;
         Ok(self.me.get_or_init(|| me).clone())
     }
 
@@ -277,7 +300,7 @@ impl Mattermost {
         text: &str,
         files: &[String],
     ) -> Result<String, String> {
-        let mut body = json!({ "channel_id": channel, "message": text });
+        let mut body = json!({ "channel_id": channel, "message": without_mass_mentions(text) });
         if let Some(root) = root {
             body["root_id"] = json!(root);
         }
@@ -419,7 +442,10 @@ impl Mattermost {
 
     /// One websocket connection, until it breaks or the adapter stops.
     async fn session(self: &Arc<Self>) -> Result<(), String> {
-        self.identity().await?;
+        // The server accepts the upgrade for any token and then stays silent,
+        // so the token is checked here and `hello` is what counts as connected.
+        let me = self.whoami().await?;
+        self.me.get_or_init(|| me);
         // `http` → `ws`, `https` → `wss`.
         let url = self.base.replacen("http", "ws", 1) + "/api/v4/websocket";
         let mut request = url.into_client_request().map_err(|e| e.to_string())?;
@@ -429,15 +455,21 @@ impl Mattermost {
                 .parse()
                 .map_err(|_| "the Mattermost token has characters a header cannot carry")?,
         );
-        let (mut ws, _) = tokio_tungstenite::connect_async(request)
+        let (mut ws, _) = tokio::time::timeout(HELLO, tokio_tungstenite::connect_async(request))
             .await
+            .map_err(|_| "the websocket upgrade timed out")?
             .map_err(|e| e.to_string())?;
-        self.connected.store(true, Ordering::Release);
-        tracing::info!("Mattermost bot connected");
+        let started = tokio::time::Instant::now();
+        let mut heard = started;
         let mut ping = tokio::time::interval(PING);
-        let mut heard = tokio::time::Instant::now();
+        let mut pings = 0_u32;
         while !self.stopped.load(Ordering::Acquire) {
+            let hello_due = !self.connected.load(Ordering::Acquire);
             tokio::select! {
+                () = self.stopping.notified() => break,
+                () = tokio::time::sleep_until(started + HELLO), if hello_due => {
+                    return Err("no hello from the server: is the bot token still valid?".into());
+                }
                 frame = ws.next() => {
                     let Some(frame) = frame else { break };
                     let frame = frame.map_err(|e| e.to_string())?;
@@ -445,6 +477,10 @@ impl Mattermost {
                     if let Ws::Text(t) = frame
                         && let Ok(v) = serde_json::from_str::<Value>(t.as_str())
                     {
+                        if str_of(&v, "event") == "hello" {
+                            self.connected.store(true, Ordering::Release);
+                            tracing::info!("Mattermost bot connected");
+                        }
                         self.event(&v);
                     }
                 }
@@ -453,6 +489,15 @@ impl Mattermost {
                         return Err("the websocket went silent".into());
                     }
                     ws.send(Ws::Ping(Vec::new().into())).await.map_err(|e| e.to_string())?;
+                    // A revoked token leaves the socket open and answering,
+                    // with no more events: ask once a minute.
+                    pings = pings.wrapping_add(1);
+                    if pings.is_multiple_of(2)
+                        && let Err(f) = self.whoami().await
+                        && f.status == Some(401)
+                    {
+                        return Err("the Mattermost bot token is no longer accepted".into());
+                    }
                 }
             }
         }
@@ -475,7 +520,10 @@ impl Mattermost {
                 Ok(()) => tracing::warn!("Mattermost closed the websocket; reconnecting"),
                 Err(err) => tracing::error!(%err, "Mattermost connection failed"),
             }
-            tokio::time::sleep(backoff).await;
+            tokio::select! {
+                () = self.stopping.notified() => break,
+                () = tokio::time::sleep(backoff) => {}
+            }
             backoff = (backoff * 2).min(Duration::from_mins(1));
         }
     }
@@ -497,6 +545,7 @@ impl Channel for Mattermost {
     }
     fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
+        self.stopping.notify_one();
     }
 
     async fn typing(&self, target: &str) {

@@ -9079,7 +9079,7 @@
     "id": "messaging",
     "name": "Cross-Channel Messaging",
     "version": "1.1.0",
-    "description": "Send messages across channels (Telegram, Slack, Teams, WhatsApp, WebChat), read and search channel history, list channels, and look up user contacts.",
+    "description": "Send messages across channels (Telegram, Slack, Mattermost, Teams, WhatsApp, WebChat), read and search channel history, list channels, and look up user contacts.",
     "permissions": [
      {
       "action": "send",

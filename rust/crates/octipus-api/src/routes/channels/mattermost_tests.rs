@@ -25,7 +25,7 @@ impl Seen {
 }
 
 /// The calls the adapter makes, refused without the bot's token.
-async fn server() -> (String, Seen, tokio::task::JoinHandle<()>) {
+async fn server(hello: bool) -> (String, Seen, tokio::task::JoinHandle<()>) {
     let seen = Seen::default();
     let app = axum::Router::new()
         .route(
@@ -74,9 +74,13 @@ async fn server() -> (String, Seen, tokio::task::JoinHandle<()>) {
         .route(
             "/api/v4/websocket",
             get(
-                |AxState(s): AxState<Seen>, ws: WebSocketUpgrade| async move {
+                move |AxState(s): AxState<Seen>, ws: WebSocketUpgrade| async move {
                     ws.on_upgrade(move |mut socket| async move {
                         s.push("websocket", Value::Null);
+                        if hello {
+                            let frame = json!({ "event": "hello", "data": {} });
+                            let _ = socket.send(Message::text(frame.to_string())).await;
+                        }
                         let dm = json!({ "id": "postpostpostpostpostpost02", "user_id": USER,
                         "channel_id": DM, "message": "hello", "type": "", "props": {} });
                         let bot = json!({ "id": "postpostpostpostpostpost03", "user_id": USER,
@@ -120,7 +124,7 @@ fn adapter(base: &str) -> Arc<Mattermost> {
 
 #[tokio::test]
 async fn a_send_to_a_user_opens_the_direct_channel_and_a_channel_is_used_as_it_is() {
-    let (base, seen, server) = server().await;
+    let (base, seen, server) = server(true).await;
     let mm = adapter(&base);
     mm.send(USER, &Outbound::text("to you")).await.unwrap();
     let mut reply = Outbound::text("in the thread");
@@ -153,7 +157,7 @@ async fn a_send_to_a_user_opens_the_direct_channel_and_a_channel_is_used_as_it_i
 
 #[tokio::test]
 async fn long_text_is_split_and_a_bad_target_is_refused() {
-    let (base, seen, server) = server().await;
+    let (base, seen, server) = server(true).await;
     let mm = adapter(&base);
     mm.send(CHANNEL, &Outbound::text("x".repeat(MAX_POST + 1)))
         .await
@@ -170,25 +174,59 @@ async fn long_text_is_split_and_a_bad_target_is_refused() {
     assert_eq!(posts, [MAX_POST, 1]);
 }
 
-/// The websocket delivers a person's direct message and drops a bot's. With no
-/// app state the message cannot be routed, so the connection is what shows.
-#[tokio::test]
-async fn it_connects_with_the_token_and_stops() {
-    let (base, seen, server) = server().await;
-    let mm = adapter(&base);
-    let run = tokio::spawn(Arc::clone(&mm).run());
+async fn until(what: impl Fn() -> bool) -> bool {
     for _ in 0..100 {
-        if mm.connected() {
-            break;
+        if what() {
+            return true;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert!(mm.connected());
+    false
+}
+
+#[tokio::test]
+async fn it_is_connected_after_hello_and_stop_ends_the_loop() {
+    let (base, seen, server) = server(true).await;
+    let mm = adapter(&base);
+    let run = tokio::spawn(Arc::clone(&mm).run());
+    assert!(until(|| mm.connected()).await);
     assert_eq!(mm.me.get().unwrap().1, "octipus");
     mm.stop();
-    run.abort();
+    tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .expect("stop ends the loop")
+        .unwrap();
+    assert!(!mm.connected());
     server.abort();
     assert_eq!(seen.take()[0].0, "websocket");
+}
+
+/// A server upgrades a websocket for any token and then says nothing.
+#[tokio::test]
+async fn a_socket_without_hello_is_not_connected() {
+    let (base, seen, server) = server(false).await;
+    let mm = adapter(&base);
+    let run = tokio::spawn(Arc::clone(&mm).run());
+    assert!(until(|| !seen.0.lock().unwrap().is_empty()).await);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!mm.connected());
+    mm.stop();
+    tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .expect("stop ends the loop")
+        .unwrap();
+    server.abort();
+}
+
+#[test]
+fn a_post_cannot_notify_a_whole_channel() {
+    assert_eq!(
+        without_mass_mentions("@all, @Channel and (@here)"),
+        "@\u{2060}all, @\u{2060}Channel and (@\u{2060}here)"
+    );
+    for kept in ["@allison", "@octipus", "mail a@all.example"] {
+        assert_eq!(without_mass_mentions(kept), kept);
+    }
 }
 
 #[test]
