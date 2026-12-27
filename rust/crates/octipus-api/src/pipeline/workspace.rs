@@ -59,6 +59,10 @@ pub(crate) fn is_denied_exempt(method: &Method, path: &str) -> bool {
     under(path, "/api/auth")
         || under(path, "/api/health")
         || path == "/api/me/workspaces"
+        // They name the workspace themselves, also once it is deleted.
+        || path.strip_prefix("/api/me/workspaces/").is_some_and(|rest| {
+            rest.ends_with("/deletion") || (method == Method::DELETE && !rest.contains('/'))
+        })
         || (method == Method::GET
             && (path == "/api/spaces"
                 // The rest of what a picker lists.
@@ -226,9 +230,9 @@ async fn resolve_header(
     }
     let by_uuid = is_uuid(trimmed);
     let owned: Option<String> = sqlx::query_scalar(if by_uuid {
-        "SELECT id::text FROM workspaces WHERE id = $2::uuid AND user_id = $1::uuid LIMIT 1"
+        "SELECT id::text FROM workspaces WHERE id = $2::uuid AND user_id = $1::uuid AND kind = 'personal' LIMIT 1"
     } else {
-        "SELECT id::text FROM workspaces WHERE user_id = $1::uuid AND slug = $2 LIMIT 1"
+        "SELECT id::text FROM workspaces WHERE user_id = $1::uuid AND slug = $2 AND kind = 'personal' LIMIT 1"
     })
     .bind(user_id)
     .bind(trimmed)
@@ -299,7 +303,7 @@ async fn try_default_workspace(db: &PgPool, user_id: &str) -> Result<Option<Stri
         return Ok(Some(id));
     }
     let by_slug: Option<String> = sqlx::query_scalar(
-        "SELECT id::text FROM workspaces WHERE user_id = $1::uuid AND slug = 'default' LIMIT 1",
+        "SELECT id::text FROM workspaces WHERE user_id = $1::uuid AND slug = 'default' AND kind = 'personal' LIMIT 1",
     )
     .bind(user_id)
     .fetch_optional(db)
@@ -308,7 +312,7 @@ async fn try_default_workspace(db: &PgPool, user_id: &str) -> Result<Option<Stri
         Some(id) => {
             sqlx::query_scalar(
                 "UPDATE workspaces SET is_default = true, updated_at = now()
-                 WHERE id = $1::uuid AND user_id = $2::uuid AND NOT EXISTS
+                 WHERE id = $1::uuid AND user_id = $2::uuid AND kind = 'personal' AND NOT EXISTS
                    (SELECT 1 FROM workspaces d WHERE d.user_id = $2::uuid AND d.is_default)
                  RETURNING id::text",
             )

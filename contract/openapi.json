@@ -29788,7 +29788,134 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "digest": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "digest",
+                  "name"
+                ]
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "workspaceId": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "stopping",
+                        "deleting",
+                        "cleaning",
+                        "done"
+                      ]
+                    },
+                    "left": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "workspaceId",
+                    "name",
+                    "state",
+                    "left"
+                  ]
+                }
+              }
+            },
+            "description": "The workspace was deleted by an earlier request"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "workspaceId": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "stopping",
+                        "deleting",
+                        "cleaning",
+                        "done"
+                      ]
+                    },
+                    "left": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "workspaceId",
+                    "name",
+                    "state",
+                    "left"
+                  ]
+                }
+              }
+            },
+            "description": "The agreement is stored and the workspace is being deleted. The preview route answers how far it is, or the preview again when its work did not stop and nothing was deleted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "cannot_delete_default",
+                        "confirmation_required",
+                        "name_mismatch"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            },
+            "description": "The default workspace, or no matching agreement"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -29807,26 +29934,196 @@
             },
             "description": "Authentication required"
           },
-          "422": {
+          "403": {
             "content": {
               "application/json": {
                 "schema": {
+                  "type": "object",
                   "properties": {
                     "error": {
-                      "const": "Invalid request data"
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "in_person_required"
+                      ]
                     }
                   },
                   "required": [
-                    "error"
-                  ],
-                  "type": "object"
+                    "error",
+                    "code"
+                  ]
                 }
               }
             },
-            "description": "Validation failed"
+            "description": "Not the owner in person: an API token, an agent, or an admin acting as the owner"
           },
-          "default": {
-            "description": "Response body not declared by the route; the conformance baseline records it."
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "workspace_not_found"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            },
+            "description": "Not a personal workspace of the caller"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "content_changed"
+                      ]
+                    },
+                    "preview": {
+                      "type": "object",
+                      "properties": {
+                        "workspaceId": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "digest": {
+                          "type": "string"
+                        },
+                        "counts": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string"
+                              },
+                              "count": {
+                                "type": "integer",
+                                "minimum": 1
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "count"
+                            ]
+                          }
+                        },
+                        "files": {
+                          "type": "object",
+                          "properties": {
+                            "count": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "bytes": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "complete": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "count",
+                            "bytes",
+                            "complete"
+                          ]
+                        },
+                        "stays": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string"
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "count": {
+                                "type": "integer",
+                                "minimum": 1
+                              }
+                            },
+                            "required": [
+                              "kind"
+                            ]
+                          }
+                        },
+                        "running": {
+                          "type": "object",
+                          "properties": {
+                            "chats": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "agents": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "pipelines": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "jobs": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "companion": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "chats",
+                            "agents",
+                            "pipelines",
+                            "jobs",
+                            "companion"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "workspaceId",
+                        "name",
+                        "digest",
+                        "counts",
+                        "files",
+                        "stays",
+                        "running"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code",
+                    "preview"
+                  ]
+                }
+              }
+            },
+            "description": "The content is not what was agreed to; `preview` has what it is now"
           }
         },
         "security": [
@@ -29981,6 +30278,566 @@
           },
           "default": {
             "description": "Response body not declared by the route; the conformance baseline records it."
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "tags": [
+          "workspaces"
+        ],
+        "x-auth": "session"
+      }
+    },
+    "/api/me/workspaces/{id}/deletion": {
+      "get": {
+        "operationId": "get /api/me/workspaces/:id/deletion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "workspaceId": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "digest": {
+                          "type": "string"
+                        },
+                        "counts": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string"
+                              },
+                              "count": {
+                                "type": "integer",
+                                "minimum": 1
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "count"
+                            ]
+                          }
+                        },
+                        "files": {
+                          "type": "object",
+                          "properties": {
+                            "count": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "bytes": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "complete": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "count",
+                            "bytes",
+                            "complete"
+                          ]
+                        },
+                        "stays": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string"
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "count": {
+                                "type": "integer",
+                                "minimum": 1
+                              }
+                            },
+                            "required": [
+                              "kind"
+                            ]
+                          }
+                        },
+                        "running": {
+                          "type": "object",
+                          "properties": {
+                            "chats": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "agents": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "pipelines": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "jobs": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "companion": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "chats",
+                            "agents",
+                            "pipelines",
+                            "jobs",
+                            "companion"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "workspaceId",
+                        "name",
+                        "digest",
+                        "counts",
+                        "files",
+                        "stays",
+                        "running"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "workspaceId": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "stopping",
+                            "deleting",
+                            "cleaning",
+                            "done"
+                          ]
+                        },
+                        "left": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "workspaceId",
+                        "name",
+                        "state",
+                        "left"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "What deleting the workspace deletes, what stays and what is running; or how far it is, once its owner agreed to it"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "cannot_delete_default"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            },
+            "description": "The default workspace"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "in_person_required"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            },
+            "description": "Not the owner in person: an API token, an agent, or an admin acting as the owner"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "workspace_not_found"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            },
+            "description": "Not a personal workspace of the caller"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "tags": [
+          "workspaces"
+        ],
+        "x-auth": "session"
+      }
+    },
+    "/api/me/workspaces/{id}/deletion/stop": {
+      "post": {
+        "operationId": "post /api/me/workspaces/:id/deletion/stop",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "workspaceId": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "digest": {
+                          "type": "string"
+                        },
+                        "counts": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string"
+                              },
+                              "count": {
+                                "type": "integer",
+                                "minimum": 1
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "count"
+                            ]
+                          }
+                        },
+                        "files": {
+                          "type": "object",
+                          "properties": {
+                            "count": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "bytes": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "complete": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "count",
+                            "bytes",
+                            "complete"
+                          ]
+                        },
+                        "stays": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string"
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "count": {
+                                "type": "integer",
+                                "minimum": 1
+                              }
+                            },
+                            "required": [
+                              "kind"
+                            ]
+                          }
+                        },
+                        "running": {
+                          "type": "object",
+                          "properties": {
+                            "chats": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "agents": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "pipelines": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "jobs": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "companion": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "chats",
+                            "agents",
+                            "pipelines",
+                            "jobs",
+                            "companion"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "workspaceId",
+                        "name",
+                        "digest",
+                        "counts",
+                        "files",
+                        "stays",
+                        "running"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "workspaceId": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "stopping",
+                            "deleting",
+                            "cleaning",
+                            "done"
+                          ]
+                        },
+                        "left": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "workspaceId",
+                        "name",
+                        "state",
+                        "left"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The work in the workspace was asked to stop. Answers what the preview does now"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "cannot_delete_default"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            },
+            "description": "The default workspace"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "in_person_required"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            },
+            "description": "Not the owner in person: an API token, an agent, or an admin acting as the owner"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "workspace_not_found"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            },
+            "description": "Not a personal workspace of the caller"
           }
         },
         "security": [

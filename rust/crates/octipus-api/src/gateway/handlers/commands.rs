@@ -431,7 +431,7 @@ async fn place(
           WHERE w.id::text IN ((SELECT s.workspace_id::text FROM sessions s WHERE s.id::text = $1), $2)
             AND CASE WHEN w.kind = 'shared'
                 THEN EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = w.id AND m.user_id::text = $3)
-                ELSE w.user_id::text = $3 END
+                ELSE w.kind = 'personal' AND w.user_id::text = $3 END
           ORDER BY w.id::text IS NOT DISTINCT FROM $2 LIMIT 1",
     )
     .bind(session)
@@ -1251,7 +1251,7 @@ async fn turn_workspace(
         return Err("Workspace not found".into());
     }
     let owned: Option<String> = sqlx::query_scalar(
-        "SELECT id::text FROM workspaces WHERE id = $1::uuid AND user_id = $2::uuid",
+        "SELECT id::text FROM workspaces WHERE id = $1::uuid AND user_id = $2::uuid AND kind = 'personal'",
     )
     .bind(ws)
     .bind(user)

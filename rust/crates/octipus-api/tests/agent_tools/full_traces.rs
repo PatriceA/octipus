@@ -538,17 +538,18 @@ async fn only_the_owner_of_a_personal_workspace_opts_in() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["metadata"], json!({"fullTrace": false}));
 
-    // A deleted workspace takes its traces with it; its sessions stay.
-    put_trace(root.path(), 0, CHAT, mine, 1);
-    put_trace(root.path(), 0, CHAT, WS_B, 1);
-    let (status, body) = request(
-        &app,
-        "DELETE",
-        &format!("/api/me/workspaces/{mine}"),
-        json!({}),
+    // A deleted workspace takes its traces with it, those of its owner's
+    // other workspaces stay.
+    exec(
+        &pool,
+        &format!(
+            "DELETE FROM impersonation_sessions; UPDATE workspaces SET user_id = '{ALICE}' WHERE id = '{mine}';"
+        ),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    put_trace(root.path(), 0, CHAT, mine, 1);
+    put_trace(root.path(), 0, CHAT, WS_B, 1);
+    delete_workspace(&app, "", mine).await;
     let left = trace_files(root.path());
     assert!(
         left.len() == 1 && left[0].ends_with(format!("{CHAT}.bbbb.jsonl")),

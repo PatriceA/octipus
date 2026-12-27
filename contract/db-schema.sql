@@ -181,7 +181,8 @@ CREATE TYPE public.audit_action AS ENUM (
     'federation_instance_blocked',
     'federation_instance_unblocked',
     'remote_space_joined',
-    'remote_space_left'
+    'remote_space_left',
+    'workspace_deleted'
 );
 
 
@@ -3910,6 +3911,27 @@ CREATE TABLE public.verification_evidence (
 
 
 --
+-- Name: workspace_deletions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.workspace_deletions (
+    workspace_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    name text NOT NULL,
+    files_dir text NOT NULL,
+    state text DEFAULT 'stopping'::text NOT NULL,
+    digest text NOT NULL,
+    counts jsonb DEFAULT '[]'::jsonb NOT NULL,
+    work jsonb DEFAULT '{}'::jsonb NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    last_error text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT workspace_deletions_state_chk CHECK ((state = ANY (ARRAY['stopping'::text, 'purging'::text, 'files'::text, 'done'::text])))
+);
+
+
+--
 -- Name: workspace_invites; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -4022,7 +4044,7 @@ CREATE TABLE public.workspaces (
     sponsor_models jsonb DEFAULT '[]'::jsonb NOT NULL,
     CONSTRAINT workspaces_agent_edit_mode_chk CHECK ((agent_edit_mode = ANY (ARRAY['suggest'::text, 'direct'::text]))),
     CONSTRAINT workspaces_agent_funding_chk CHECK ((agent_funding = ANY (ARRAY['own'::text, 'unattended'::text, 'sponsored'::text]))),
-    CONSTRAINT workspaces_kind_chk CHECK ((((kind = 'personal'::text) AND (user_id IS NOT NULL)) OR ((kind = 'shared'::text) AND (user_id IS NULL) AND (is_default = false))))
+    CONSTRAINT workspaces_kind_chk CHECK ((((kind = 'personal'::text) AND (user_id IS NOT NULL)) OR ((kind = 'deleting'::text) AND (user_id IS NOT NULL) AND (is_default = false)) OR ((kind = 'shared'::text) AND (user_id IS NULL) AND (is_default = false))))
 );
 
 ALTER TABLE ONLY public.workspaces FORCE ROW LEVEL SECURITY;
@@ -5363,6 +5385,14 @@ ALTER TABLE ONLY public.vault
 
 ALTER TABLE ONLY public.verification_evidence
     ADD CONSTRAINT verification_evidence_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: workspace_deletions workspace_deletions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workspace_deletions
+    ADD CONSTRAINT workspace_deletions_pkey PRIMARY KEY (workspace_id);
 
 
 --

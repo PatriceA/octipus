@@ -1,6 +1,6 @@
 'use client';
 
-import { Archive, Briefcase, Check, ChevronDown, Globe, Link2, Pencil, Plus, Search, Send, Settings, SlidersHorizontal, Users, UsersRound, type LucideIcon } from 'lucide-react';
+import { Archive, Briefcase, Check, ChevronDown, Globe, Link2, Pencil, Plus, Search, Send, Settings, SlidersHorizontal, Trash2, Users, UsersRound, type LucideIcon } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { useWorkspaceOverview } from '@/hooks/useWorkspaceOverview';
@@ -11,6 +11,7 @@ import { overlayOpen } from '@/lib/shortcut-guard';
 import { cn } from '@/lib/utils';
 import { type SpaceRole, useWorkspace } from '@/lib/workspace-context';
 import { moveNoteDrafts } from '@/lib/note-drafts';
+import { DeleteWorkspaceDialog, PendingDeletions } from './workspace-delete';
 
 /** A member's role in a space, as a small badge (owner stands out). */
 export function RoleBadge({ role }: { role: SpaceRole }) {
@@ -84,6 +85,7 @@ export function WorkspacePicker() {
   // Renaming the selected workspace.
   const [renameName, setRenameName] = useState<string | null>(null);
   const [renameError, setRenameError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
   const [filter, setFilter] = useState('');
   const ref = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -473,6 +475,7 @@ export function WorkspacePicker() {
                         className="p-2 sm:p-1 rounded-xs text-on-surface-variant hover:text-primary cursor-pointer"><Settings aria-hidden className="w-3 h-3" /></button>} />)}
                   </ul>
                 </>}
+                <PendingDeletions />
               </div>
               <div className="border-t border-outline-variant/40 py-0.5">
                 {activeWorkspace?.kind === 'personal' && <>
@@ -492,6 +495,13 @@ export function WorkspacePicker() {
                     <Send aria-hidden className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">transfer {activeWorkspace.name}…</span>
                   </button>
+                  {!activeWorkspace.isDefault && <button type="button" onClick={() => {
+                    setDeleting({ id: activeWorkspace.id, name: activeWorkspace.name });
+                    close();
+                  }} className={cn(listAction, 'text-error hover:text-error')}>
+                    <Trash2 aria-hidden className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">delete {activeWorkspace.name}…</span>
+                  </button>}
                 </>}
                 <button
                   onClick={() => { router.push('/spaces/join-remote'); setIsOpen(false); }}
@@ -571,6 +581,7 @@ export function WorkspacePicker() {
           )}
         </div>
       )}
+      {deleting && <DeleteWorkspaceDialog key={deleting.id} workspace={deleting} onClose={() => setDeleting(null)} />}
     </div>
   );
 }

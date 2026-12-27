@@ -648,10 +648,10 @@ async fn one_of_two_first_messages_decides_the_folder() {
     drop(pg);
 }
 
-/// A chat outlives its workspace and goes on with the instructions it began
-/// with; a new part after `/clear` has none.
+/// A chat that has no workspace any more goes on with the instructions it
+/// began with; a new part after `/clear` has none.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_chat_keeps_its_instructions_when_its_workspace_is_deleted() {
+async fn a_chat_without_a_workspace_keeps_its_instructions() {
     let (pg, _url, pool) = common::start_pg().await;
     let fake = Fake::start(Vec::new()).await;
     let _folders = Folders::new(&pool, &fake).await;
@@ -669,9 +669,11 @@ async fn a_chat_keeps_its_instructions_when_its_workspace_is_deleted() {
     save(&app, OTHER, 0, json!({"instructions": "Answer in Welsh."})).await;
     save(&app, WS_A, 0, json!({"instructions": "Answer in Dutch."})).await;
     other_chat(&app, "BEFORE").await;
-    let uri = format!("/api/me/workspaces/{OTHER}");
-    let (status, body) = request(&app, "DELETE", &uri, Value::Null).await;
-    assert!(status.is_success(), "{body}");
+    exec(
+        &pool,
+        &format!("UPDATE sessions SET workspace_id = NULL WHERE id = '{OTHER}'"),
+    )
+    .await;
     let go_on = async |message: &str| {
         let (status, body) = new_chat(&app, json!({"message": message, "sessionId": OTHER})).await;
         assert_eq!(status, StatusCode::OK, "{body}");

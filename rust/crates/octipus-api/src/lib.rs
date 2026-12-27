@@ -1379,7 +1379,15 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         ),
         (
             route("DELETE", "/api/me/workspaces/{id}", workspaces),
-            delete(routes::workspaces::delete),
+            delete(routes::workspace_deletion::delete),
+        ),
+        (
+            route("GET", "/api/me/workspaces/{id}/deletion", workspaces),
+            get(routes::workspace_deletion::preview),
+        ),
+        (
+            route("POST", "/api/me/workspaces/{id}/deletion/stop", workspaces),
+            post(routes::workspace_deletion::stop_work),
         ),
         (
             route("POST", "/api/me/workspaces/{id}/default", workspaces),

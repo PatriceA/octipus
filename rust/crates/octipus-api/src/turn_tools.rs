@@ -1414,7 +1414,7 @@ async fn runtime_of(
     // `workspaceSegment`: the personal workspace's stored `files_dir`.
     let segment = match &turn.workspace_id {
         Some(ws) => sqlx::query_scalar::<_, String>(
-            "SELECT files_dir FROM workspaces WHERE id::text = $1 AND user_id::text = $2",
+            "SELECT files_dir FROM workspaces WHERE id::text = $1 AND user_id::text = $2 AND kind <> 'shared'",
         )
         .bind(ws)
         .bind(&turn.user_id)
@@ -1433,7 +1433,8 @@ async fn runtime_of(
         .fetch_optional(&db)
         .await
         .map_err(|e| e.to_string())?
-        .unwrap_or(false),
+        // Not the default workspace's files instead.
+        .ok_or("The workspace of this turn is gone")?,
         None => false,
     };
     let space = turn

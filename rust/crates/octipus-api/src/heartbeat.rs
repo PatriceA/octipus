@@ -3014,8 +3014,12 @@ async fn run_role_pipeline(
             .bind(&task_id)
             .fetch_optional(db)
             .await;
-    // Unread, the run would not know its workspace: it does not start.
-    let unread = row.as_ref().err().map(ToString::to_string);
+    // Unread or gone, the run would not know its workspace: it does not start.
+    let unread = match &row {
+        Ok(Some(_)) => None,
+        Ok(None) => Some("the task was deleted".to_owned()),
+        Err(e) => Some(e.to_string()),
+    };
     let (title, notes, workspace) = row.ok().flatten().unwrap_or_default();
     let comment = |body: String| {
         let (db, user, session, role, id) = (

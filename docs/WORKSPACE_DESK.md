@@ -119,6 +119,20 @@ requests, the desktop tray, quick ask, a reload and the browser's Back button. A
 link to something you cannot open says so and leaves your workspace as it is. If the
 server cannot say where a session is, the page says that and offers another try.
 
+**Deleting a workspace.** Select it and choose "delete …" below the list. The
+dialog counts what is deleted, lists what stays and says what is running. Type the
+name of the workspace to agree. Running work is stopped, then everything that
+belongs only to this workspace is deleted, and you go on in your default
+workspace. This cannot be undone. No Git repository is deleted, also none in the
+workspace's own folder: the dialog lists each with its path.
+
+If something was added meanwhile, the dialog shows the new list and asks again. If
+agents keep changing it, choose "Stop the work only" first. You can close the
+dialog while the workspace is being deleted; a message says how it ended. If work
+does not stop, the workspace stays. Files that could not be removed are listed at
+the end of the workspace list. Your default workspace cannot be deleted. The
+[API reference](API.md#deleting-a-workspace) lists every kind.
+
 ## Navigation and page language
 
 The shared application uses a light work canvas, an ink navigation rail, clear

@@ -871,6 +871,16 @@
       "group": "workspaces"
     },
     {
+      "method": "GET",
+      "path": "/api/me/workspaces/{id}/deletion",
+      "group": "workspaces"
+    },
+    {
+      "method": "POST",
+      "path": "/api/me/workspaces/{id}/deletion/stop",
+      "group": "workspaces"
+    },
+    {
       "method": "POST",
       "path": "/api/me/workspaces/{id}/default",
       "group": "workspaces"

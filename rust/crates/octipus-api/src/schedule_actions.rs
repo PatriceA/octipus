@@ -441,20 +441,30 @@ async fn notify_owner_with_result(db: PgPool, user: String, result: String) {
 /// `resolveSession(id, user, 'hook')` for a fresh uuid: a `hook` session in
 /// the user's default workspace, named after the routine so it can be found
 /// and answered there.
+///
+/// # Errors
+/// The database error, or `RowNotFound` when the hook was deleted meanwhile,
+/// alone or with its workspace: it must not go on in another one.
 async fn create_hook_session(db: &PgPool, id: &str, hook: &DueHook) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, title, status)
-         VALUES ($1::uuid, $2::uuid,
-                 (SELECT id FROM workspaces WHERE user_id = $2::uuid AND is_default = true LIMIT 1),
-                 'hook', $1, left('Routine: ' || $3, 200), 'active')
-         ON CONFLICT (id) DO NOTHING",
+    let lives: Option<i32> = sqlx::query_scalar(
+        "WITH h AS (
+           SELECT 1 FROM hooks h LEFT JOIN workspaces w ON w.id = h.workspace_id
+            WHERE h.id = $4::uuid AND w.kind IS DISTINCT FROM 'deleting' FOR KEY SHARE OF h),
+         made AS (
+           INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, title, status)
+           SELECT $1::uuid, $2::uuid,
+                  (SELECT id FROM workspaces WHERE user_id = $2::uuid AND is_default = true LIMIT 1),
+                  'hook', $1, left('Routine: ' || $3, 200), 'active' FROM h
+           ON CONFLICT (id) DO NOTHING)
+         SELECT 1 FROM h",
     )
     .bind(id)
     .bind(&hook.user_id)
     .bind(&hook.name)
-    .execute(db)
-    .await
-    .map(drop)
+    .bind(&hook.id)
+    .fetch_optional(db)
+    .await?;
+    lives.map(drop).ok_or(sqlx::Error::RowNotFound)
 }
 
 /// Whether `session` is a personal session `user` owns (`canActInSession`
@@ -517,14 +527,21 @@ async fn hook_session(db: &PgPool, hook: &DueHook) -> Result<Option<String>, sql
 }
 
 /// `resolveAgentScope`: the session's workspace, else the user's default.
+///
+/// # Errors
+/// The database error, or `RowNotFound` for a session that was deleted
+/// meanwhile, alone or with its workspace: its work must not go on elsewhere.
 async fn workspace(
     db: &PgPool,
     session: Option<&str>,
     user: &str,
 ) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT coalesce((SELECT workspace_id FROM sessions WHERE id = $1::uuid),
-                         (SELECT id FROM workspaces WHERE user_id = $2::uuid AND is_default = true LIMIT 1))::text",
+        "SELECT coalesce(s.workspace_id,
+                         (SELECT id FROM workspaces WHERE user_id = $2::uuid AND is_default = true LIMIT 1))::text
+           FROM (SELECT 1) one LEFT JOIN sessions s ON s.id = $1::uuid
+          WHERE $1::uuid IS NULL OR (s.id IS NOT NULL AND NOT EXISTS
+                (SELECT 1 FROM workspaces w WHERE w.id = s.workspace_id AND w.kind = 'deleting'))",
     )
     .bind(session)
     .bind(user)
@@ -1231,7 +1248,13 @@ pub(crate) async fn execute_tool(
             Ok(false) => None,
             Err(e) => return failed(e.to_string()),
         },
-        Ok(_) => None,
+        Ok(Some(None)) => None,
+        Ok(None) => {
+            return failed(format!(
+                "Hook {} was deleted before its run started",
+                hook.id
+            ));
+        }
         Err(e) => return failed(e.to_string()),
     };
     let ws = match workspace(db, own.as_deref(), &hook.user_id).await {

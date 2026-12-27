@@ -708,15 +708,7 @@ async fn a_wikilink_stays_in_its_workspace() {
         scalar(&pool, piers).await,
         Some(format!("{WS_B} agent,all wikilink"))
     );
-    let (status, gone) = request_in(
-        &app,
-        WS_A,
-        "DELETE",
-        &format!("/api/me/workspaces/{WS_B}"),
-        Value::Null,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{gone}");
+    delete_workspace(&app, WS_A, WS_B).await;
     assert_eq!(scalar(&pool, piers).await.as_deref(), Some("all wikilink"));
     drop(fake);
     pool.close().await;
@@ -824,9 +816,7 @@ async fn chat_commands_save_and_look_in_the_chats_workspace() {
         &format!("UPDATE workspaces SET is_default = false WHERE id = '{WS_A}'; UPDATE workspaces SET is_default = true WHERE id = '{WS_B}';"),
     )
     .await;
-    let path = format!("/api/me/workspaces/{WS_A}");
-    let (status, gone) = request_in(&live.app, WS_B, "DELETE", &path, Value::Null).await;
-    assert_eq!(status, StatusCode::OK, "{gone}");
+    delete_workspace(&live.app, WS_B, WS_A).await;
     for name in ["capture", "todo"] {
         live.send(json!({"type": "chat.send", "sessionId": CHAT_NONE, "content": format!("/{name} orphan")}))
             .await;

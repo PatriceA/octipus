@@ -95,7 +95,7 @@ pub use store::{
 pub use worktree::{
     MergeOutcome, Removal, SERVER_GIT_CONFIG, StaleReport, StaleWorktreeResult,
     WORKTREE_BRANCH_PREFIX, WorktreeHandle, WorktreeReport, WorktreeSweep, create_worktree,
-    finish_worktree, git_top_level_of, has_lane_worktrees, has_tracked_changes,
+    finish_worktree, git_top_level_of, has_lane_worktrees, has_tracked_changes, has_uncommitted,
     inherited_tree_metadata, is_lane_worktree_id, is_valid_worktree_id, is_worktree_live,
     prepare_worktree, reap_stale_worktrees, release_worktree, remove_worktree, settle_worktree,
     worktree_cwd_override, worktrees_root,

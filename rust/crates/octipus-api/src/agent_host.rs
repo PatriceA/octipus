@@ -311,7 +311,9 @@ pub(crate) async fn plugin_sections(state: &Arc<AppState>, role: &str) -> Vec<(S
 }
 
 /// `WorkspaceFS.forPrincipal`'s root of a user's personal turn:
-/// `<root>/users/<user>/workspaces/<filesDir>/files`.
+/// `<root>/users/<user>/workspaces/<filesDir>/files`. A workspace that is gone
+/// gives the folder its id names, never the default workspace's: what still
+/// runs for it must not write there.
 pub(crate) async fn workspace_root(
     db: &PgPool,
     root: &str,
@@ -319,15 +321,21 @@ pub(crate) async fn workspace_root(
     ws: Option<&str>,
 ) -> PathBuf {
     let segment = match ws {
-        Some(ws) => sqlx::query_scalar::<_, String>(
-            "SELECT files_dir FROM workspaces WHERE id::text = $1 AND user_id::text = $2",
-        )
-        .bind(ws)
-        .bind(user)
-        .fetch_optional(db)
-        .await
-        .ok()
-        .flatten(),
+        Some(ws) => {
+            let found = sqlx::query_scalar::<_, String>(
+                "SELECT CASE WHEN kind = 'shared' THEN 'default' ELSE files_dir END FROM workspaces
+                 WHERE id::text = $1 AND (user_id::text = $2 OR kind = 'shared')",
+            )
+            .bind(ws)
+            .bind(user)
+            .fetch_optional(db)
+            .await;
+            if let Err(err) = &found {
+                tracing::error!(%err, workspace_id = ws, "The folder of a workspace could not be read");
+            }
+            let named = crate::pipeline::workspace::is_uuid(ws).then(|| ws.to_lowercase());
+            found.ok().flatten().or(named)
+        }
         None => None,
     };
     let mut path = install_root(root);
@@ -1821,6 +1829,18 @@ impl octipus_agent::agent_manager::SpawnAdmission for Admission {
     {
         use octipus_agent::agent_manager::SpendCheck;
         Box::pin(async move {
+            // An agent of a workspace that is being deleted would write into it.
+            match crate::routes::workspace_deletion::gone(
+                &self.db,
+                opts.workspace_id.as_deref(),
+                &opts.session_id,
+            )
+            .await
+            {
+                Ok(false) => {}
+                Ok(true) => return Err(SpendCheck::Exceeded("This workspace was deleted".into())),
+                Err(e) => return Err(SpendCheck::Unavailable(e.to_string())),
+            }
             // ponytail: sponsored spawns skip the space-budget half of
             // `checkSpend`; add when the space budgets are ported.
             if opts.funding.as_deref() == Some("sponsor") {

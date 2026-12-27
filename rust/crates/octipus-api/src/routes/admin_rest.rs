@@ -553,7 +553,7 @@ pub(crate) async fn user_workspaces(
     }
     let texts: Vec<String> = sqlx::query_scalar(
         "SELECT json_build_object('id', w.id, 'name', w.name, 'slug', w.slug, 'isDefault', w.is_default)::text
-         FROM workspaces w WHERE w.user_id = $1::uuid",
+         FROM workspaces w WHERE w.user_id = $1::uuid AND w.kind = 'personal'",
     )
     .bind(&id)
     .fetch_all(state.db()?)
