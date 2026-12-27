@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
 use wayland_client::protocol::{wl_registry::WlRegistry, wl_seat::WlSeat};
-use wayland_client::{delegate_noop, Connection, Dispatch, QueueHandle};
+use wayland_client::{delegate_noop, Connection, Dispatch, Proxy as _, QueueHandle};
 use wayland_protocols::ext::idle_notify::v1::client::{
     ext_idle_notification_v1::{self, ExtIdleNotificationV1},
     ext_idle_notifier_v1::ExtIdleNotifierV1,
@@ -24,12 +24,25 @@ use x11rb::connection::Connection as _;
 use x11rb::protocol::screensaver::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
 use zbus::blocking::{connection, Connection as Bus};
+use zbus::message::Message;
 use zbus::zvariant::OwnedValue;
 
 use super::Sample;
 
 /// A desktop service that does not answer must not stall the watch.
 const BUS_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The screen savers that say whether they are showing: name and object.
+const SCREEN_SAVERS: [(&str, &str); 5] = [
+    (
+        "org.freedesktop.ScreenSaver",
+        "/org/freedesktop/ScreenSaver",
+    ),
+    ("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver"),
+    ("org.cinnamon.ScreenSaver", "/org/cinnamon/ScreenSaver"),
+    ("org.mate.ScreenSaver", "/org/mate/ScreenSaver"),
+    ("org.xfce.ScreenSaver", "/org/xfce/ScreenSaver"),
+];
 
 pub struct Source {
     idle_after: Duration,
@@ -74,8 +87,9 @@ impl Source {
         }
     }
 
+    /// `None` where nothing here would ever say "locked".
     fn locked(&mut self) -> Option<bool> {
-        let logind = self.system.as_ref().map_or([None, None], |bus| {
+        let logind = self.system.as_ref().is_some_and(|bus| {
             let property = |name: &str| -> Option<bool> {
                 let reply = bus
                     .call_method(
@@ -89,33 +103,46 @@ impl Source {
                 bool::try_from(reply.body().deserialize::<OwnedValue>().ok()?).ok()
             };
             // An inactive session is one another user has switched away from.
-            [
-                property("LockedHint"),
-                property("Active").map(|active| !active),
-            ]
+            property("LockedHint") == Some(true) || property("Active") == Some(false)
         });
-        let savers = [
-            (
-                "org.freedesktop.ScreenSaver",
-                "/org/freedesktop/ScreenSaver",
-            ),
-            ("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver"),
-        ]
-        .map(|(name, path)| {
-            let reply = self
-                .session
-                .as_ref()?
-                .call_method(Some(name), path, Some(name), "GetActive", &())
-                .ok()?;
-            reply.body().deserialize::<bool>().ok()
-        });
-        let answers: Vec<bool> = logind.into_iter().chain(savers).flatten().collect();
-        (!answers.is_empty()).then(|| answers.contains(&true))
+        let savers: Vec<bool> = SCREEN_SAVERS
+            .iter()
+            .filter_map(|(name, path)| {
+                let reply = ask(self.session.as_ref()?, name, path, "GetActive")?;
+                reply.body().deserialize::<bool>().ok()
+            })
+            .collect();
+        if logind || savers.contains(&true) {
+            return Some(true);
+        }
+        // logind says "not locked" whether or not any locker ever tells it, so
+        // only a screen saver that answers shows that a lock would be seen.
+        (!savers.is_empty()).then_some(false)
     }
 }
 
 fn bus(builder: zbus::Result<connection::Builder<'_>>) -> Option<Bus> {
     builder.ok()?.method_timeout(BUS_TIMEOUT).build().ok()
+}
+
+/// Calls a service's method, but only while the service runs: a call to one
+/// that does not would start it, and a second screen locker with it.
+fn ask(bus: &Bus, service: &str, path: &str, method: &str) -> Option<Message> {
+    let owned = bus
+        .call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "NameHasOwner",
+            &service,
+        )
+        .ok()?;
+    if !owned.body().deserialize::<bool>().ok()? {
+        return None;
+    }
+    // Each of these services names its interface after itself.
+    bus.call_method(Some(service), path, Some(service), method, &())
+        .ok()
 }
 
 enum Idle {
@@ -151,15 +178,12 @@ impl Idle {
 }
 
 fn gnome_idle(session: Option<&Bus>) -> Option<Duration> {
-    let reply = session?
-        .call_method(
-            Some("org.gnome.Mutter.IdleMonitor"),
-            "/org/gnome/Mutter/IdleMonitor/Core",
-            Some("org.gnome.Mutter.IdleMonitor"),
-            "GetIdletime",
-            &(),
-        )
-        .ok()?;
+    let reply = ask(
+        session?,
+        "org.gnome.Mutter.IdleMonitor",
+        "/org/gnome/Mutter/IdleMonitor/Core",
+        "GetIdletime",
+    )?;
     reply
         .body()
         .deserialize::<u64>()
@@ -188,9 +212,15 @@ impl Wayland {
         let (globals, mut queue) = registry_queue_init::<Listener>(&connection).ok()?;
         let handle = queue.handle();
         let seat: WlSeat = globals.bind(&handle, 1..=1, ()).ok()?;
-        let notifier: ExtIdleNotifierV1 = globals.bind(&handle, 1..=1, ()).ok()?;
+        let notifier: ExtIdleNotifierV1 = globals.bind(&handle, 1..=2, ()).ok()?;
         let timeout = u32::try_from(idle_after.as_millis()).unwrap_or(u32::MAX);
-        notifier.get_idle_notification(timeout, &seat, &handle, ());
+        // Away is about input, as on the other systems: a playing video does not
+        // keep the user here. Version 1 can only ask the other way.
+        if notifier.version() >= 2 {
+            notifier.get_input_idle_notification(timeout, &seat, &handle, ());
+        } else {
+            notifier.get_idle_notification(timeout, &seat, &handle, ());
+        }
         connection.flush().ok()?;
         let told = Arc::new(Mutex::new(Told::default()));
         let mut listener = Listener(told.clone());

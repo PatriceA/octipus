@@ -39,10 +39,14 @@ fn idle() -> Option<Duration> {
     }
     // SAFETY: takes nothing and cannot fail.
     let now = unsafe { GetTickCount() };
-    // Both count milliseconds since the start and wrap together.
-    Some(Duration::from_millis(u64::from(
-        now.wrapping_sub(info.dwTime),
-    )))
+    Some(since(now, info.dwTime))
+}
+
+/// Both ticks count milliseconds since the start and wrap together. Injected
+/// input can carry a tick a little ahead of ours: that is "just now", not 49 days.
+fn since(now: u32, last: u32) -> Duration {
+    let ago = now.wrapping_sub(last);
+    Duration::from_millis(u64::from(if ago > u32::MAX / 2 { 0 } else { ago }))
 }
 
 /// Locked, or not the session on screen (another user, a dropped remote desktop).
@@ -82,5 +86,17 @@ fn locked() -> Option<bool> {
         WTS_SESSIONSTATE_LOCK => Some(true),
         WTS_SESSIONSTATE_UNLOCK => Some(false),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tick_wraps_and_may_run_ahead() {
+        assert_eq!(since(5_000, 2_000), Duration::from_secs(3));
+        assert_eq!(since(1_000, u32::MAX - 999), Duration::from_secs(2));
+        assert_eq!(since(2_000, 2_005), Duration::ZERO);
     }
 }

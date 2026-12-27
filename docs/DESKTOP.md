@@ -182,12 +182,16 @@ what your computer can tell. Held notifications are lost if the app quits.
 | Windows | the session's last input | the session's lock state |
 | macOS | the login session's last input | the login window (no permission needed) |
 | Linux, GNOME | GNOME's idle monitor | logind and the screen saver |
-| Linux, other Wayland (KDE, Sway, Hyprland) | the `ext-idle-notify` protocol; a playing video that inhibits idling counts as present | logind and the screen saver |
+| Linux, other Wayland (KDE, Sway, Hyprland) | the `ext-idle-notify` protocol | logind and the screen saver |
 | Linux, X11 | the X screen saver extension | logind and the screen saver |
 
-What a system cannot say counts as present, so nothing is held on a guess. A
-screen locker that reports to neither logind nor a screen saver (swaylock on its
-own) is not seen; the 5 minutes without input still are. The Linux rows were
+Only input counts: watching a video without touching anything is away. The
+exception is a Wayland compositor with only the first version of the protocol
+(Sway 1.9, say), where a video that keeps the screen awake counts as present.
+The screen savers asked are those of GNOME, KDE (the freedesktop one),
+Cinnamon, MATE and Xfce. What a system cannot say counts as present, so nothing
+is held on a guess. A screen locker that reports to neither logind nor a screen
+saver (swaylock on its own) is not seen; the 5 minutes without input still are. The Linux rows were
 tried against a virtual X display, a headless Sway and stand-ins for the GNOME
 and logind services, not on a real desktop. The Windows and macOS code is built
 and asked once by CI, and was not tried with a person leaving the computer.
