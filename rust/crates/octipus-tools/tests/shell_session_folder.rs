@@ -46,6 +46,7 @@ fn shell(workspace: WorkspaceConfig) -> Shell {
         sandbox_mode: SandboxMode::Off,
         ssh_agent: false,
         cli_runtimes: Vec::new(),
+        heavy: octipus_tools::heavy::HeavyLimits::default(),
     })
 }
 

@@ -1273,6 +1273,32 @@ main tree, where the line only affects an untracked root `node_modules`.
 - Server-side git calls run with repository hooks and fsmonitor disabled, so
   project hooks do not run on the server's commits and merges.
 
+## Builds and test runs
+
+Several agents that build at once can fill the disk and the memory. So all agents
+of an install share `agent.heavyCommandLimit` slots (default 2) for builds and test
+runs. A build holds one slot while it runs. Without a free one it waits up to 8
+minutes; then it does not start and the agent is told to try later. None starts
+below `agent.heavyCommandMinFreeDiskMb` or `agent.heavyCommandMinFreeMemoryMb`
+either, and the agent is told which one is short
+([settings](CONFIGURATION.md#pipeline-config)).
+
+A build or test run is a command that starts `cargo build`, `test`, `clippy` and the
+like, `npm`, `pnpm`, `yarn` or `bun` with a `build` or `test` script, `make`,
+`gradle`, `mvn`, `go build`, `pytest`, `docker build` and similar tools, also behind
+`cd … &&`, `timeout` or `bash -c`. Dev servers and watchers are not counted.
+
+| Who starts it | Slot |
+|---|---|
+| Octipus's shell tool, verification checks and evidence hooks | held while it runs |
+| Claude Code in `full` mode, or when Claude asks before the command; Codex | held while it runs: a line in front of the command takes the slot |
+| Claude Code, when one of its own allow rules lets the command through; Antigravity | starts only when a slot is free, but does not hold it |
+| Other CLI agents, and Codex or Antigravity with `agent.cliShellGuard` off | not limited |
+| A build in an SSH environment, or inside a script the agent wrote | not limited |
+
+The slots are files under `~/.octipus/heavy`, locked while they are held. A crash
+frees them.
+
 ## Validation scope
 
 Deterministic tests cover private capabilities, cross-run isolation, invalid

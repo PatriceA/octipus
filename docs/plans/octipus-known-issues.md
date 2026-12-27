@@ -11,7 +11,6 @@ from the old Node backend.
 
 | # | What | Next step |
 |---|---|---|
-| 92 | Builds in parallel worktrees have no limit on disk, memory or number, and merged worktrees keep their build output | To be fixed |
 | 72 | The licences of the Postgres libraries shipped with the embedded database are not reviewed | The owner signs off |
 | 51, 52 | The mobile app does not show a pipeline's or an agent's question. The backend half is done | Mobile app |
 | 38 | A terminal test sometimes misses the last frame after a resize | Terminal client |
@@ -114,7 +113,7 @@ Status format: `fixed in <commit>` means the Rust fix and its named regression t
 | 89 | The backend no longer runs natively on Windows | deferred: user decision of 18 Dec 2026, Windows is supported through WSL2 or Docker only (25b4ec7c); native Windows comes later |
 | 90 | A secret setting's `settings:changed` event carries no value | fixed in `4288d6d0`; tests in `docs/handoffs/ad09077b.md` |
 | 91 | The next item does not start after a lane merges while a stale decision is still recorded | fixed: a question goes away once its stage finishes without asking again, or its item is done or skipped. The Rust scheduler already started the next item after a merge; tests ending in `_issue91` in `rust/crates/octipus-agent/tests/pipeline_lanes.rs` |
-| 92 | Fan-out subagents build in separate worktrees with no disk, RAM or concurrency cap | open: found 19 Dec 2026 after the known-issues gate, outside the 66 F1–F8 entries of KI-C `ad09077b`; no limit in the code as of 25 Dec 2026 |
+| 92 | Fan-out subagents build in separate worktrees with no disk, RAM or concurrency cap | fixed on 26 Dec 2026; the `_issue92` tests in `octipus-tools`, `octipus-agent` and `bin/octipus` |
 | 93 | A model with a strict chat template gets several system messages and refuses every turn | fixed; tests `a_custom_model_gets_one_system_message_at_the_front` and the declared deviations in `node_parity.rs` |
 | 94 | A local model searches for its file tools and loses its thinking on every step | fixed; tests `a_local_model_is_shown_the_file_and_shell_tools`, `a_custom_server_gets_the_thinking_of_its_tool_calls_back`, `old_thinking.rs`, and the declared deviations in `node_parity.rs` |
 | 95 | Without a project, the shell does not start where the file tools write | fixed; tests in `shell_session_folder.rs` |
@@ -980,6 +979,8 @@ Before the cutover Node booted the conformance stack, so its own probe wrote the
 **Cause.** Nothing limits how many worktrees build or run the test gate at once, nothing checks free disk or memory before a build, and worktrees are never cleaned of build output after their branch merges. Host-side mitigation (not part of Octipus): `~/.cargo/config.toml` now sets line-tables-only debuginfo, no incremental builds, 12 jobs, and a global rustc slot limit (`~/.local/bin/rustc-slot`, 12 slots).
 
 **Rust requirement.** Cap concurrent heavy commands (builds, test gates) across all lanes and subagents with a configurable limit. Refuse to start a build when free disk or memory is below a threshold, and report it instead of starting. Delete build output from a subagent or lane worktree once its branch has merged. Regression: with the cap at 2, three subagents starting a gate at once run at most two at a time, and a merged worktree has no build directory left.
+
+**Rust behaviour.** `octipus-tools/src/heavy.rs`: a build or test run holds one of `agent.heavyCommandLimit` slots (default 2) while it runs, and none starts below the set free disk space and memory. That covers the shell tool, verification checks and evidence hooks, and Claude Code and Codex through their pre-tool hook; [CLI-AGENTS.md](../CLI-AGENTS.md) lists what is not covered. A merged worktree is removed with its build output, as before; now a test holds it.
 
 
 ## 93. A model with a strict chat template gets several system messages and refuses every turn
