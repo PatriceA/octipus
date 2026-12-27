@@ -71,8 +71,8 @@ export function ChannelsTab() {
           <h3 className="font-medium text-on-surface">Link a Channel</h3>
         </div>
         <p className="text-sm text-on-surface-variant mb-3">
-          To link your Telegram, Slack, or WhatsApp account, send <code className="font-mono bg-primary/15 px-1 rounded text-primary">/link</code> to the bot,
-          then enter the 6-character code below.
+          To link your Telegram, Slack, Mattermost, or WhatsApp account, send <code className="font-mono bg-primary/15 px-1 rounded text-primary">/link</code> to the bot
+          (in Mattermost, the word <code className="font-mono bg-primary/15 px-1 rounded text-primary">link</code>), then enter the 6-character code below.
         </p>
 
         <div className="flex gap-2">
