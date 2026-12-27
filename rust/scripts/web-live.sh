@@ -51,6 +51,7 @@ for version in 1 2; do
   python3 - "$fixture/octipus-plugin.json" "$plugins/greeter-$version/octipus-plugin.json" "$version" <<'PY'
 import json, sys
 manifest = json.load(open(sys.argv[1]))
+manifest["settings"] = [{"key": "tone", "label": "Tone", "type": "text", "required": True}]
 if sys.argv[3] == "2":
     manifest["version"] = "2.0.0"
     manifest["tools"]["goodbye"] = {"effect": "read", "description": "Say goodbye to someone"}

@@ -149,7 +149,6 @@ async fn dark_artifacts_follow_node_store_rules() {
     assert_eq!(st, StatusCode::CREATED, "{body}");
     let board = body["artifact"]["id"].as_str().unwrap().to_owned();
     assert!(body["artifact"]["currentVersionId"].is_string());
-    // Node's quirk, kept for parity: a slug clash is a 500 `create failed`.
     let (st, body) = call(
         &app,
         "POST",
@@ -162,8 +161,11 @@ async fn dark_artifacts_follow_node_store_rules() {
     assert_eq!(
         (st, body),
         (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "create failed" })
+            StatusCode::CONFLICT,
+            json!({
+                "error": "slug \"board\" is already used in this workspace",
+                "code": "slug_taken", "slug": "board", "suggestedSlug": "board-2",
+            })
         )
     );
     let (st, body) = call(

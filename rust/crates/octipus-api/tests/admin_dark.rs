@@ -847,7 +847,7 @@ async fn dark_admin_user_writes_reconnect_sockets_and_stay_with_node_without_the
     let (st, body) = call(&app, "POST", users, "root", Some(json!({"username": "~x"}))).await;
     assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
 
-    // Create, then the duplicate (the unique index's 500, as in Node).
+    // Create, then the duplicate (the unique index's 409).
     let (st, dave) = call(
         &app,
         "POST",
@@ -884,7 +884,7 @@ async fn dark_admin_user_writes_reconnect_sockets_and_stay_with_node_without_the
         Some(json!({"username": "dave"})),
     )
     .await;
-    assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(st, StatusCode::CONFLICT);
 
     // The list: local accounts only.
     let (st, list) = call(&app, "GET", users, "root", None).await;

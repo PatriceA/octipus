@@ -356,8 +356,8 @@ async fn chunk_d_routes_stay_native() {
     assert_eq!(
         (st, duplicate),
         (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error": "The scan folder could not be changed"})
+            StatusCode::CONFLICT,
+            json!({"error": "This folder is already set up"})
         )
     );
     let (st, v) = c.call("GET", "/api/scan-folders", None).await;

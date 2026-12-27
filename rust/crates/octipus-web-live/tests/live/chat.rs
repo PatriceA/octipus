@@ -12,6 +12,9 @@ const SLOW: &str = "{
     };
 }";
 
+const QUEUE: &str = "document.activeElement.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }))";
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "run by scripts/web-live.sh"]
 async fn a_new_chat_opens_although_the_list_of_chats_comes_late() {
@@ -30,5 +33,45 @@ async fn a_new_chat_opens_although_the_list_of_chats_comes_late() {
     tab.wait("p", "Greet me second").await;
     // The message went to the new chat, not to the one before it.
     tab.gone("p", "Greet me first").await;
+    tab.assert_no_errors();
+}
+
+/// Two tabs on one chat: a message is taken out in one while its text is being
+/// changed in the other.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "run by scripts/web-live.sh"]
+async fn an_edit_is_kept_when_its_message_stops_waiting() {
+    let url = env("OCTIPUS_LIVE_URL");
+    let tab = Tab::launch(&url).await;
+    sign_in(&tab).await;
+    tab.open("/chat?new=1").await;
+    tab.click("button", "Create Session").await;
+    tab.fill(COMPOSER, "Think for a long time").await;
+    tab.click("button[title='Send message']", "").await;
+    tab.wait("button", "Stop").await;
+    tab.keys("Greet me next").await;
+    // Ctrl+Enter: it waits for its own turn.
+    tab.page.evaluate(QUEUE).await.unwrap();
+    tab.wait("li", "Greet me next").await;
+    let other = Tab::launch(&url).await;
+    sign_in(&other).await;
+    other.open(&tab.address().await).await;
+    other.wait("li", "Greet me next").await;
+    tab.click("button", "Edit queued message").await;
+    tab.replace("li textarea", "Greet me in the harbour").await;
+    other.click("button", "Delete queued message").await;
+    tab.gone("li", "Edit queued message").await;
+    tab.wait("p", "The edited text is back in the composer")
+        .await;
+    assert!(tab.value(COMPOSER).await.contains("in the harbour"));
+    tab.replace(COMPOSER, "Greet me after this").await;
+    tab.page.evaluate(QUEUE).await.unwrap();
+    tab.click("li button", "Edit queued message").await;
+    tab.replace("li textarea", "Greet me at sea").await;
+    tab.click("button", "Stop").await;
+    // Only the changed text comes back.
+    tab.wait("p", "back in the composer:").await;
+    tab.gone("li", "Edit queued message").await;
+    assert_eq!(tab.value(COMPOSER).await.trim(), "Greet me at sea");
     tab.assert_no_errors();
 }

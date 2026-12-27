@@ -49,6 +49,10 @@ export async function stubHealth(page: Page): Promise<void> {
   await page.route('**/api/health/**', (route) =>
     json(route, 200, { status: 'ok', timestamp: new Date().toISOString() }),
   );
+  await page.route('**/api/health/time', (route) =>
+    json(route, 200, { serverTime: new Date().toISOString(), timezone: 'UTC', utcOffset: 0 }),
+  );
+  await page.route('**/api/health/channels', (route) => json(route, 200, { channels: [] }));
 }
 
 export async function stubSessions(page: Page): Promise<void> {
@@ -303,16 +307,12 @@ export async function stubMcp(page: Page, circuitState: 'closed' | 'open' | 'hal
 
 export async function stubKnowledge(page: Page, opts: { ready?: boolean } = {}): Promise<void> {
   const ready = opts.ready !== false;
-  // Real endpoint is /readiness, not /ready
+  // 503 when its self-check fails; `checks` only for admins.
   await page.route('**/api/knowledge/readiness', (route) =>
-    route.fulfill({
-      status: ready ? 200 : 503,
-      contentType: 'application/json',
-      body: JSON.stringify(
-        ready
-          ? { ready: true, checks: { db: 'ok', embedding: 'ok', vectorStore: 'ok' } }
-          : { ready: false, reason: 'embedding model initializing' },
-      ),
+    json(route, ready ? 200 : 503, {
+      ready,
+      lastCheckedAt: new Date().toISOString(),
+      ...(ready ? {} : { reason: 'embedding model initializing' }),
     }),
   );
   // List entries
@@ -320,7 +320,7 @@ export async function stubKnowledge(page: Page, opts: { ready?: boolean } = {}):
     json(route, 200, { entries: [], total: 0 }),
   );
   await page.route('**/api/knowledge/stats', (route) =>
-    json(route, 200, { total: 0, bySourceType: {}, models: [] }),
+    json(route, 200, { total: 0, byPurpose: {}, models: [] }),
   );
   await page.route('**/api/knowledge/search', (route) => {
     const body = route.request().postDataJSON() as { query?: string } | null;
@@ -483,11 +483,13 @@ export async function stubTools(page: Page): Promise<void> {
     }),
   );
   await page.route('**/api/tools/permissions**', (route) => json(route, 200, { permissions: [] }));
+  await page.route('**/api/tools/role-map', (route) => json(route, 200, { byTool: {}, roles: [] }));
 }
 
 export async function stubHooks(page: Page): Promise<void> {
   await page.route('**/api/hooks', (route) => json(route, 200, { hooks: [] }));
   await page.route('**/api/hooks/**', (route) => json(route, 200, {}));
+  await page.route('**/api/hooks/suggestions', (route) => json(route, 200, { suggestions: [] }));
   await page.route('**/api/recurring-tasks', (route) => json(route, 200, { tasks: [] }));
   await page.route('**/api/recurring-tasks/**', (route) => json(route, 200, {}));
 }
@@ -513,6 +515,7 @@ export async function stubVault(page: Page): Promise<void> {
 export async function stubEvaluations(page: Page): Promise<void> {
   await page.route('**/api/evaluations**', (route) => json(route, 200, { evaluations: [] }));
   await page.route('**/api/eval**', (route) => json(route, 200, { results: [] }));
+  await page.route('**/api/eval/status', (route) => json(route, 200, { running: false }));
 }
 
 export async function stubProfiles(page: Page): Promise<void> {

@@ -23,7 +23,7 @@ export function SecretRequestForm({ requestId, secret, onDeny }: {
     setError('');
     try {
       // `approval.resolved` takes the card away.
-      await api.post(`/api/chat/approvals/${requestId}/secret`, { value, connect });
+      await api.post(`/chat/approvals/${requestId}/secret`, { value, connect });
       setValue('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'The secret could not be saved');

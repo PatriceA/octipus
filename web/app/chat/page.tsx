@@ -425,6 +425,8 @@ export default function ChatPage() {
   const savedEditsRef = useRef(new Map<string, string>());
   /** Kept messages this tab deleted: their cancellation is not an error. */
   const deletedQueuedRef = useRef(new Set<string>());
+  /** Queued messages whose text is being changed in this tab, by id. */
+  const queueDraftsRef = useRef(new Map<string, { sessionId: string; draft: string }>());
   /** The session this tab asked to stop: what it had not read comes back to the composer. */
   const stoppingRef = useRef<string | null>(null);
   const [followUp, setFollowUp] = useState<FollowUpDefault>(() => readFollowUpDefault(null));
@@ -503,7 +505,11 @@ export default function ChatPage() {
     // The DOM check also covers a pane removed before its effects are cleaned up.
     return !!paneRoot.current?.isConnected && !paneRoot.current.closest('[data-desktop-pane][hidden]');
   }
-  const activeQueue = useMemo(() => (activeSessionId ? queues[activeSessionId] : undefined) ?? NO_QUEUE, [queues, activeSessionId]);
+  // The server lists a message until its turn ends; one that runs waits no more.
+  const activeQueue = useMemo(() => {
+    const kept = activeSessionId ? queues[activeSessionId] : undefined;
+    return kept?.filter(item => item.status !== 'dispatching') ?? NO_QUEUE;
+  }, [queues, activeSessionId]);
   // A kept message shows as its card above the composer until it starts.
   const messages = useMemo(() => {
     const all = activeState?.messages || [welcomeMessage()];
@@ -1070,13 +1076,25 @@ export default function ChatPage() {
     }
   });
 
+  /** The server's list of kept messages. An unsaved edit of one that waits no more is given back. */
+  const showQueue = (sessionId: string, items: QueuedChatMessage[]) => {
+    for (const item of items) if (item.turnId) keptTurnsRef.current.add(item.turnId);
+    setQueues(prev => ({ ...prev, [sessionId]: items }));
+    for (const [id, edit] of queueDraftsRef.current) {
+      if (edit.sessionId !== sessionId || items.some(item => item.id === id && item.status !== 'dispatching')) continue;
+      queueDraftsRef.current.delete(id);
+      const why = 'That message no longer waits, so the edit was not applied.';
+      if (sessionId === activeSessionId) {
+        composerRef.current?.appendText(edit.draft);
+        noteInChat(sessionId, `${why} The edited text is back in the composer.`);
+      } else noteInChat(sessionId, `${why} The edited text was:\n\n> ${edit.draft.replace(/\n/g, '\n> ')}`);
+    }
+  };
   /** The answer to this tab's `chat.queue.*` frame (S7). */
   const handleQueueResult = (message: Extract<GatewayMessage, { type: 'chat.queue.result' }>) => {
     const sessionId = message.sessionId;
     if (message.op === 'chat.queue.list' && message.items) {
-      const items = message.items;
-      for (const item of items) if (item.turnId) keptTurnsRef.current.add(item.turnId);
-      setQueues(prev => ({ ...prev, [sessionId]: items }));
+      showQueue(sessionId, message.items);
       return;
     }
     const id = message.id;
@@ -1143,6 +1161,10 @@ export default function ChatPage() {
       });
       queueOp({ type: 'chat.queue.reorder', ids });
     },
+    onDraft: (id: string, draft: string | null) => {
+      if (draft === null || !activeSessionId) queueDraftsRef.current.delete(id);
+      else queueDraftsRef.current.set(id, { sessionId: activeSessionId, draft });
+    },
   };
   /** Mod+Shift+Enter: the first queued message that can be a steer. */
   const steerFirstQueued = () => {
@@ -1170,7 +1192,8 @@ export default function ChatPage() {
     const state = sessionStates.get(sessionId);
     const steers = (state?.messages ?? []).filter(m => m.role === 'user' && m.steer === 'waiting' && m.steerTurn && unread.includes(m.steerTurn));
     const queued = (queues[sessionId] ?? []).filter(item => item.status === 'pending');
-    const texts = [...steers.map(m => m.content), ...queued.map(item => item.content)];
+    const texts = [...steers.map(m => m.content), ...queued.map(item => queueDraftsRef.current.get(item.id)?.draft ?? item.content)];
+    for (const item of queued) queueDraftsRef.current.delete(item.id);
     if (steers.length) setSteerState(sessionId, steers.map(m => m.steerTurn!), undefined);
     if (!texts.length) return;
     for (const item of queued) if (item.turnId) deletedQueuedRef.current.add(item.turnId);
@@ -1644,20 +1667,23 @@ export default function ChatPage() {
         break;
       }
 
-      case 'chat.error':
+      case 'chat.error': {
         // A kept message cancelled before it ran (deleted, or dropped by a
-        // stop): not the running turn's error, which goes on.
-        if (payload.cancelled === true && typeof payload.turnId === 'string' && keptTurnsRef.current.has(payload.turnId)) {
-          const turnId = payload.turnId;
+        // stop, here or in another tab): not the running turn's error, which goes on.
+        const keptOnly = payload.cancelled === true && typeof payload.turnId === 'string' && keptTurnsRef.current.has(payload.turnId);
+        if (keptOnly) {
+          const turnId = payload.turnId as string;
           keptTurnsRef.current.delete(turnId);
           if (sid && deletedQueuedRef.current.delete(turnId)) {
             updateSessionState(sid, prev => ({ ...prev, messages: prev.messages.filter(m => !(m.role === 'user' && m.turnId === turnId)) }));
             break;
           }
         }
+        const goesOn = keptOnly && !!sid && !!queues[sid]?.some(item => item.status === 'dispatching');
         // A resend that was still in the queue: what ran before it goes on.
-        if (!settleResend(payload.turnId, String(payload.error ?? 'The turn failed.')) && concernsThisTab(eventSessionId)) turnOver();
-        setStreaming((prev) => (prev && prev.sessionId !== sid ? prev : null));
+        const settled = settleResend(payload.turnId, String(payload.error ?? 'The turn failed.'));
+        if (!settled && !goesOn && concernsThisTab(eventSessionId)) turnOver();
+        if (!goesOn) setStreaming((prev) => (prev && prev.sessionId !== sid ? prev : null));
         // The voice hook unsticks itself from 'thinking' on isLoading's falling edge.
         if (sid) {
           updateSessionState(sid, (prev) => ({
@@ -1672,6 +1698,7 @@ export default function ChatPage() {
           }));
         }
         break;
+      }
 
       case 'chat.message': {
         if (payload.injected === true) {
@@ -1714,8 +1741,7 @@ export default function ChatPage() {
       case 'chat.queue.updated':
         if (sid && Array.isArray(payload.items)) {
           const items = payload.items as QueuedChatMessage[];
-          for (const item of items) if (item.turnId) keptTurnsRef.current.add(item.turnId);
-          setQueues(prev => ({ ...prev, [sid]: items }));
+          showQueue(sid, items);
           setCannotSteer(prev => {
             const known = prev[sid];
             if (!known) return prev;
@@ -2945,7 +2971,7 @@ export default function ChatPage() {
             </span>)}
           </div>}
           {activeSessionId && (
-            <QueuedMessages items={activeQueue} running={isLoading} cannotSteer={cannotSteer[activeSessionId] ?? {}} {...queueActions} />
+            <QueuedMessages sessionId={activeSessionId} items={activeQueue} running={isLoading} cannotSteer={cannotSteer[activeSessionId] ?? {}} {...queueActions} />
           )}
           <PromptInput
             onSend={sendMessage}

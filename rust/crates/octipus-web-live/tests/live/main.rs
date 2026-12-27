@@ -11,5 +11,6 @@ mod nightly_schedule;
 mod notes;
 mod pipelines;
 mod plugins;
+mod secrets;
 mod todos;
 mod two_users;

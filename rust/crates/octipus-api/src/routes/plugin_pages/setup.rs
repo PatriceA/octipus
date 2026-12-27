@@ -10,7 +10,6 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use octipus_plugins::manifest::validate_record_data;
-use octipus_plugins::service::PackageRow;
 use octipus_tools::environment::path_in_environment;
 use octipus_tools::permissions::{Level, Rules, Scope, check as perm_check};
 use serde_json::{Map, Value, json};
@@ -18,13 +17,14 @@ use sqlx::PgPool;
 
 use super::bridge::{CallError, call_tool};
 use super::{
-    Out, Params, admin_denied, body_object, db, find_row, invalid, limited, max_len, name_ok,
-    now_iso, ok, param, protection, query_map, reply, runtime, str_list, tool_effect, user_id,
-    workspace_id,
+    Out, Params, admin_denied, body_object, db, effective_max_protection, find_row, invalid,
+    limited, max_len, name_ok, now_iso, ok, param, protection, query_map, reply, runtime, str_list,
+    tool_effect, user_id, workspace_id,
 };
 use crate::AppState;
 use crate::pipeline::{Failure, Principal};
 use crate::routes::plugin_host::HostCallKind;
+use crate::routes::plugin_market::previews;
 
 /// A refusal of a setup step: `PluginPackageError` (409) or another error (400).
 #[derive(Debug, PartialEq, Eq)]
@@ -705,21 +705,29 @@ fn setup_body(b: &Map<String, Value>) -> Result<SetupBody, Failure> {
     })
 }
 
-/// The manifest setup works on: the installed row's, if it is `name` at `hash`.
-// ponytail: an install preview (`setupPreview`) is held by the marketplace
-// half of P3r-d (plugin_market.rs); until it lands a previewId finds none,
-// as for an expired preview, and the installed row is used.
+/// The manifest setup works on, if it is `name` at `hash`: the caller's live
+/// install preview's, else the installed row's.
 async fn setup_manifest(
     state: &Arc<AppState>,
     name: &str,
     body: &SetupBody,
-) -> Result<Option<PackageRow>, Failure> {
-    let _ = &body.preview_id;
-    let rt = runtime(state).await?;
-    Ok(find_row(&rt, name).await?.filter(|r| {
-        r.manifest.get("name").and_then(Value::as_str) == Some(name)
-            && r.content_hash.as_deref() == Some(body.hash.as_str())
-    }))
+    user: &str,
+) -> Result<Option<Value>, Failure> {
+    let preview = body
+        .preview_id
+        .as_deref()
+        .and_then(|id| previews().manifest(id, user));
+    let found = if preview.is_some() {
+        preview
+    } else {
+        let row = find_row(&*runtime(state).await?, name).await?;
+        row.and_then(|r| Some((r.manifest, r.content_hash?)))
+    };
+    Ok(found
+        .filter(|(m, hash)| {
+            m.get("name").and_then(Value::as_str) == Some(name) && *hash == body.hash
+        })
+        .map(|(m, _)| m))
 }
 
 fn fields_of(m: &Value) -> Vec<Value> {
@@ -754,13 +762,13 @@ pub(crate) async fn put_draft(
     if let Some(r) = admin_denied(&state, &principal, &method, &headers, "api:admin").await? {
         return Ok(r);
     }
-    let Some(row) = setup_manifest(&state, name, &body).await? else {
+    let Some(manifest) = setup_manifest(&state, name, &body, user_id(&principal)).await? else {
         return Ok(fail(SetupError::Package(
             "The package changed or the preview expired. Reload setup before saving.".into(),
         )));
     };
     // Incomplete fields can be parked; execution checks required values later.
-    let fields: Vec<Value> = fields_of(&row.manifest)
+    let fields: Vec<Value> = fields_of(&manifest)
         .into_iter()
         .map(|mut f| {
             if let Some(o) = f.as_object_mut() {
@@ -795,13 +803,12 @@ pub(crate) async fn put_draft(
 #[allow(clippy::too_many_lines)] // validateSetupSettings, resource by resource
 /// `validateSetupSettings`: the values, with each selected resource checked again.
 async fn validate_setup_settings(
-    state: &AppState,
-    row: &PackageRow,
+    state: &Arc<AppState>,
+    m: &Value,
     input: &Map<String, Value>,
     user: &str,
     workspace: Option<&str>,
 ) -> Result<Result<(), SetupError>, Failure> {
-    let m = &row.manifest;
     let values = match validate_record_data(&fields_of(m), &Value::Object(input.clone())) {
         Ok(v) => v,
         Err(p) => return Ok(Err(SetupError::Other(p.join("; ")))),
@@ -815,7 +822,19 @@ async fn validate_setup_settings(
     if resources.is_empty() {
         return Ok(Ok(()));
     }
-    let cap = protection::package_level(&db(state)?, row).await?;
+    let name = m.get("name").and_then(Value::as_str).unwrap_or_default();
+    let installed = find_row(&*runtime(state).await?, name).await?;
+    let cap = match installed.filter(|r| r.manifest == *m) {
+        Some(row) => protection::package_level(&db(state)?, &row).await?,
+        // Not installed yet: what it may show once everything it asks for is agreed.
+        None => effective_max_protection(
+            m,
+            &str_list(m.get("host"))
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>(),
+        ),
+    };
     let mut envs = environments(state, user, workspace).await?;
     if str_list(m.get("host")).contains(&"repos:collect") {
         envs.retain(|e| e.get("backend").and_then(Value::as_str) == Some("host"));
@@ -958,7 +977,7 @@ pub(crate) async fn preflight(
     if let Some(r) = admin_denied(&state, &principal, &method, &headers, "api:admin").await? {
         return Ok(r);
     }
-    let Some(row) = setup_manifest(&state, name, &body).await? else {
+    let Some(manifest) = setup_manifest(&state, name, &body, user_id(&principal)).await? else {
         return Ok(fail(SetupError::Package(
             "The package changed or the preview expired. Reload setup.".into(),
         )));
@@ -966,7 +985,7 @@ pub(crate) async fn preflight(
     Ok(
         match validate_setup_settings(
             &state,
-            &row,
+            &manifest,
             &body.settings,
             user_id(&principal),
             workspace_id(&principal),

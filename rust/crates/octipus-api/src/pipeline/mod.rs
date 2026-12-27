@@ -186,6 +186,9 @@ pub enum Failure {
     /// A route schema rejected the input: 422 `Invalid request data`.
     #[error("invalid {0}")]
     Validation(String),
+    /// A name or id that must be unique is in use: 409 `That already exists`.
+    #[error("{0}")]
+    Taken(String),
     /// Anything else: 500 `Internal server error`, logged.
     #[error("{0}")]
     Internal(String),
@@ -199,7 +202,14 @@ impl Failure {
 
 impl From<sqlx::Error> for Failure {
     fn from(err: sqlx::Error) -> Self {
-        Self::Internal(err.to_string())
+        let taken = err
+            .as_database_error()
+            .is_some_and(sqlx::error::DatabaseError::is_unique_violation);
+        if taken {
+            Self::Taken(err.to_string())
+        } else {
+            Self::Internal(err.to_string())
+        }
     }
 }
 
@@ -212,6 +222,13 @@ impl IntoResponse for Failure {
                 json_response(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     &json!({ "error": "Invalid request data" }),
+                )
+            }
+            Self::Taken(detail) => {
+                tracing::warn!(detail, "Already exists");
+                json_response(
+                    StatusCode::CONFLICT,
+                    &json!({ "error": "That already exists", "code": "already_exists" }),
                 )
             }
             Self::Internal(detail) => {
