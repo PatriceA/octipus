@@ -131,15 +131,15 @@ async fn a_pipeline_waits_for_approval_before_its_last_step() {
         tab.reload().await;
     }
 
-    // Stopped instead: the last step never runs.
+    // Stopped instead: the last step never runs, and the run can be resumed.
     start(&tab).await;
     tab.click("button", "Stop Pipeline").await;
     tab.gone(BANNER.0, BANNER.1).await;
     open_run(&tab, "No approvals waiting").await;
     for _ in 0..2 {
-        tab.wait("main", "stopped").await;
+        tab.wait("main", "Stopped by user at stage: Publish").await;
         let (status, steps) = run(&tab).await;
-        assert_eq!(status, "stopped");
+        assert_eq!(status, "paused");
         assert_eq!(steps[1].1, "", "the last step ran although stopped");
         tab.reload().await;
     }
