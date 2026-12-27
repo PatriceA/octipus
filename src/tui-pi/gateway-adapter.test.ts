@@ -326,6 +326,13 @@ describe('decodeGatewayEvent — steering acknowledgement', () => {
     const out = decodeGatewayEvent({ type: 'chat.message', payload: { role: 'user', content: 'also X', injected: true } });
     expect(out).toEqual([{ kind: 'message', role: 'system', content: 'Steering the running turn with your message.' }]);
   });
+  test('a steer from another sender shows its text (S9)', () => {
+    const out = decodeGatewayEvent({ type: 'chat.message', payload: { role: 'user', content: 'use the other file', injected: true, from: 'telegram', messageId: 'm7' } });
+    expect(out).toEqual([
+      { kind: 'message', role: 'user', content: 'use the other file', messageId: 'm7' },
+      { kind: 'message', role: 'system', content: 'Steering the running turn with your message from telegram.' },
+    ]);
+  });
   test('an ordinary chat.message echo is ignored (the TUI already shows the user line)', () => {
     expect(decodeGatewayEvent({ type: 'chat.message', payload: { role: 'user', content: 'hi' } })).toEqual([]);
   });

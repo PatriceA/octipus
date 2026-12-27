@@ -95,9 +95,23 @@ struct ChatBody {
     /// The client's own id for this turn, echoed on `chat.sent` and on the
     /// events that end it.
     turn_id: Option<String>,
+    /// `mode` (S9): `None` queues as before; `steer` and `auto` try the
+    /// running turn first, and the answer says what happened (`delivery`).
+    mode: Option<Mode>,
     /// Tell the user's phones when the turn ended ([`crate::reply_push`]).
     notify: bool,
     want: Diagnostics,
+}
+
+/// How a REST message reaches a turn that is running (S9).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Waits for the running turn and runs as its own.
+    Queue,
+    /// Goes into the running turn, or is refused.
+    Steer,
+    /// Goes into the running turn, or else runs as its own.
+    Auto,
 }
 
 impl ChatBody {
@@ -168,6 +182,13 @@ fn parse_body(b: &Map<String, Value>) -> Result<ChatBody, Failure> {
         }
         Some(_) => return Err(invalid()),
     };
+    let mode = match b.get("mode") {
+        None | Some(Value::Null) => None,
+        Some(v) if v == "queue" => Some(Mode::Queue),
+        Some(v) if v == "steer" => Some(Mode::Steer),
+        Some(v) if v == "auto" => Some(Mode::Auto),
+        Some(_) => return Err(invalid()),
+    };
     let turn_id = string("turnId")?;
     if turn_id
         .as_ref()
@@ -187,6 +208,7 @@ fn parse_body(b: &Map<String, Value>) -> Result<ChatBody, Failure> {
         model: string("model")?,
         project_path: string("projectPath")?.filter(|p| !p.is_empty()),
         turn_id,
+        mode,
         notify: boolean("notify")?,
         want: Diagnostics {
             tools_used: boolean("toolsUsed")?,
@@ -328,6 +350,57 @@ async fn chat_turn(
         }
     }
     let service = &host(state)?.service;
+    // S9: `steer` and `auto` try the running turn first.
+    let mut delivery = body.mode.map(|_| ("ran", None::<String>));
+    if matches!(body.mode, Some(Mode::Steer | Mode::Auto)) {
+        let attempt = if !body.file_refs.is_empty() {
+            octipus_agent::service::SteerAttempt::no(
+                service.has_running_root(&session_id),
+                "A message with files is never steered; it runs as its own turn.",
+            )
+        } else if own {
+            service
+                .steer_from(
+                    &session_id,
+                    &user.id,
+                    &body.message,
+                    body.channel.as_deref().unwrap_or("api"),
+                )
+                .await
+        } else {
+            octipus_agent::service::SteerAttempt::no(
+                service.has_running_root(&session_id),
+                "Only the conversation's owner steers it.",
+            )
+        };
+        if attempt.steered {
+            let mut out = json!({"sessionId": session_id, "delivery": "steered"});
+            if let Some(id) = &attempt.message_id {
+                out["messageId"] = json!(id);
+            }
+            if let Some(why) = &attempt.reason {
+                out["reason"] = json!(why);
+            }
+            return Ok(Reply::ok(out));
+        }
+        let why = attempt
+            .reason
+            .unwrap_or_else(|| "No turn is running to steer.".into());
+        if body.mode == Some(Mode::Steer) {
+            return Ok(Reply::ok(json!({
+                "sessionId": session_id,
+                "delivery": "refused",
+                "reason": why,
+            })));
+        }
+        delivery = Some(if attempt.running {
+            ("queued", Some(why))
+        } else {
+            ("ran", None)
+        });
+    } else if body.mode == Some(Mode::Queue) && service.has_running_root(&session_id) {
+        delivery = Some(("queued", None));
+    }
     let result = service
         .handle_message(
             &session_id,
@@ -383,6 +456,17 @@ async fn chat_turn(
                 // Only what is not a plain success is told (`notStarted` too).
                 if r.outcome == Some(TurnOutcome::Success) {
                     m.remove("outcome");
+                }
+                // Only when asked with a `mode`: the answer before S9 is kept.
+                // A command answered at once did not wait for the turn.
+                if r.control {
+                    delivery = delivery.map(|_| ("ran", None));
+                }
+                if let Some((how, why)) = &delivery {
+                    m.insert("delivery".into(), json!(how));
+                    if let Some(why) = why {
+                        m.insert("steerReason".into(), json!(why));
+                    }
                 }
             }
             // ponytail: no inline-UI fallback text and no speech-source
@@ -753,6 +837,25 @@ mod tests {
         for field in ["oneShot", "waitForApproval", "spoken", "toolsUsed", "usage"] {
             assert_eq!(body[field]["type"], "boolean", "{field}");
         }
+        assert_eq!(body["mode"]["enum"], json!(["queue", "steer", "auto"]));
+    }
+
+    #[test]
+    fn a_mode_is_one_of_three_and_none_keeps_the_old_answer() {
+        let mode = |v: Value| {
+            let mut body = json!({"message": "hi"});
+            body["mode"] = v;
+            parse_body(body.as_object().unwrap()).map(|b| b.mode)
+        };
+        assert!(mode(json!("queue")).is_ok_and(|m| m == Some(Mode::Queue)));
+        assert!(mode(json!("steer")).is_ok_and(|m| m == Some(Mode::Steer)));
+        assert!(mode(json!("auto")).is_ok_and(|m| m == Some(Mode::Auto)));
+        for bad in [json!("now"), json!(""), json!(1)] {
+            assert!(mode(bad.clone()).is_err(), "{bad}");
+        }
+        assert!(mode(Value::Null).is_ok_and(|m| m.is_none()));
+        let plain = parse_body(json!({"message": "hi"}).as_object().unwrap()).unwrap();
+        assert!(plain.mode.is_none());
     }
 
     #[test]

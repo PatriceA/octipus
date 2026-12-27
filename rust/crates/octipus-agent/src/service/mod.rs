@@ -576,7 +576,9 @@ pub struct SteerAttempt {
 const STEER_UNCONFIRMED: &str = "The turn ended just as it took this message; it may not have been acted on. Send it again if you miss an answer.";
 
 impl SteerAttempt {
-    fn no(running: bool, reason: &str) -> Self {
+    /// Not steered, for `reason`.
+    #[must_use]
+    pub fn no(running: bool, reason: &str) -> Self {
         Self {
             steered: false,
             running,
@@ -618,6 +620,9 @@ struct SteerFrom<'a> {
     spoken: bool,
     output_mode: Option<&'a str>,
     workspace_id: Option<&'a str>,
+    /// An unread steer goes back into the queue (S8): only for senders on
+    /// the chat socket, who get the answer of the queued copy.
+    requeue: bool,
     notify: bool,
 }
 
@@ -1906,6 +1911,71 @@ impl<F: RootAgentFactory> AgentService<F> {
             .await
     }
 
+    /// Whether a turn runs in the session now, also one still starting its
+    /// root agent: a message sent now waits for it.
+    #[must_use]
+    pub fn has_running_root(&self, session_id: &str) -> bool {
+        self.turns.is_running(session_id)
+            || self
+                .runner
+                .manager
+                .get_by_session(session_id)
+                .iter()
+                .any(|a| {
+                    let c = a.context();
+                    a.status() == AgentStatus::Running && c.root && !c.companion_briefing
+                })
+    }
+
+    /// A steer from a sender outside the chat socket (S9): a channel's
+    /// `/steer` or `POST /api/chat` with a `mode`. It goes to the person's
+    /// running root turn and is stored like a composer steer, and their
+    /// open chats see it (`chat.message`, `injected`).
+    pub async fn steer_from(
+        &self,
+        session_id: &str,
+        user_id: &str,
+        content: &str,
+        source: &str,
+    ) -> SteerAttempt {
+        let mut steer = self
+            .steer_root_as(
+                session_id,
+                user_id,
+                content,
+                SteerFrom {
+                    source,
+                    ..SteerFrom::default()
+                },
+            )
+            .await;
+        // A turn that has not started its root agent yet still runs: the
+        // message would wait for it.
+        if !steer.steered && !steer.running && self.turns.is_running(session_id) {
+            steer.running = true;
+            if !content.trim_start().starts_with('/') && !is_session_control_message(content) {
+                steer.reason =
+                    Some("The running turn is still starting and cannot take messages yet.".into());
+            }
+        }
+        if steer.steered {
+            // `from`: not the person's own composer, so clients show the text.
+            let mut payload =
+                json!({"role": "user", "content": content, "injected": true, "from": source});
+            if let Some(id) = &steer.message_id {
+                payload["messageId"] = json!(id);
+            }
+            self.publish(
+                "chat.message",
+                format!("steer:{source}"),
+                user_id,
+                session_id,
+                payload,
+            );
+        }
+        steer
+    }
+
     /// [`Self::steer_running_root`], with the client's id for the message and
     /// the client it came from: an unread steer is queued again with them (S8).
     async fn steer_root_as(
@@ -2020,6 +2090,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 spoken: from.spoken,
                 output_mode: from.output_mode.map(str::to_owned),
                 workspace_id: from.workspace_id.map(str::to_owned),
+                requeue: from.requeue,
                 notify: from.notify,
             },
         );
@@ -2157,6 +2228,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                         spoken: send.spoken,
                         output_mode: send.output_mode.as_deref(),
                         workspace_id: send.workspace_id.as_deref(),
+                        requeue: true,
                         notify: send.notify,
                     },
                 )
@@ -2514,8 +2586,8 @@ impl<F: RootAgentFactory> AgentService<F> {
         let mut put_back = false;
         for steer in unread {
             let label = &steer.label;
-            // Only the turn's owner steers it.
-            if label.owner_id != owner {
+            // Only the turn's owner steers it; a sender off the socket stays put.
+            if label.owner_id != owner || !label.requeue {
                 continue;
             }
             let new = followups::NewFollowup {
@@ -2736,6 +2808,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                         spoken: row.spoken,
                         output_mode: row.output_mode.as_deref(),
                         workspace_id: row.workspace_id.as_deref(),
+                        requeue: true,
                         notify: row.notify,
                     },
                 )

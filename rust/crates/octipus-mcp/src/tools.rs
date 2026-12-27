@@ -318,10 +318,35 @@ async fn chat(client: &OctiClient, args: &JsonObject) -> CallToolResult {
         body.insert("sessionId".into(), json!(id));
     }
     body.insert("channel".into(), json!("mcp"));
+    // S9: how the message meets a turn already running in the session.
+    if let Some(mode) = arg(args, "mode") {
+        body.insert("mode".into(), json!(mode));
+    }
     match client
         .post("/api/chat", &Value::Object(body), Some(key.clone()))
         .await
     {
+        // Into the running turn, or refused: there is no answer of its own.
+        Ok(r)
+            if matches!(
+                r.get("delivery").and_then(Value::as_str),
+                Some("steered" | "refused")
+            ) =>
+        {
+            let how = js_string(r.get("delivery"));
+            let mut out = if how == "steered" {
+                "Steered into the running turn: it reads the message at its next step.".to_owned()
+            } else {
+                "Not steered and not sent.".to_owned()
+            };
+            if let Some(why) = r.get("reason").filter(|v| truthy(v)) {
+                out = format!("{out}\nReason: {}", js_string(Some(why)));
+            }
+            text(format!(
+                "{out}\n\n---\nSession: {} | Delivery: {how}",
+                js_string(r.get("sessionId"))
+            ))
+        }
         Ok(r) => {
             let meta = r.get("metadata");
             let field = |name: &str| meta.and_then(|m| m.get(name));
@@ -343,6 +368,12 @@ async fn chat(client: &OctiClient, args: &JsonObject) -> CallToolResult {
             }
             if field("cached").is_some_and(truthy) {
                 parts.push("Cached: yes".into());
+            }
+            if let Some(v) = r.get("delivery").filter(|v| truthy(v)) {
+                parts.push(format!("Delivery: {}", js_string(Some(v))));
+            }
+            if let Some(v) = r.get("steerReason").filter(|v| truthy(v)) {
+                parts.push(format!("Not steered: {}", js_string(Some(v))));
             }
             text(format!(
                 "{}\n\n---\n{}",
