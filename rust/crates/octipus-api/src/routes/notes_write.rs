@@ -36,8 +36,8 @@ use sqlx::{AssertSqlSafe, PgPool, Postgres, QueryBuilder};
 
 use super::knowledge::embedding_on;
 use super::notes::{
-    Area, OWNER, PERSONAL, PERSONAL_SLUG, ROW_JSON, area_or_reply, body_object, by_slug,
-    by_slug_in, day_exists, day_shape, opt_str, personal, rows, utf16_len,
+    Area, OWNER, PERSONAL, PERSONAL_DAY, PERSONAL_SLUG, ROW_JSON, area_or_reply, body_object,
+    by_slug, by_slug_in, day_exists, day_shape, opt_str, personal, rows, utf16_len,
 };
 use super::notes_space::{self, Space};
 use super::notifications::query_map;
@@ -1159,6 +1159,8 @@ pub(crate) struct SaveInput<'a> {
     pub(crate) created_by_agent_id: Option<&'a str>,
     /// Refuse ([`Refused::Markers`]) a save whose old or new body carries a
     /// to-do marker (the agent tool's own choice).
+    /// Which note `slug` names, when not [`PERSONAL_SLUG`]'s.
+    pub(crate) slug_rule: Option<&'static str>,
     pub(crate) refuse_markers: bool,
 }
 
@@ -1265,7 +1267,8 @@ pub(crate) async fn save_with(
             None => return Ok(Err(Refused::NotFound)),
         }
     } else if let Some(slug) = desired.as_deref().filter(|d| !d.is_empty()) {
-        by_slug(db, s.user, s.ws, slug).await?
+        let rule = input.slug_rule.unwrap_or(PERSONAL_SLUG);
+        by_slug_in(db, rule, (s.user, s.ws), slug).await?
     } else {
         None
     };
@@ -1561,11 +1564,12 @@ pub(crate) async fn create_in_space(
     Ok(Ok(id))
 }
 
-/// `getOrCreateDaily`: the day's note, else one made from the template
-/// (create-only: a note written meanwhile is kept).
+/// `getOrCreateDaily`: the workspace's own note of the day
+/// ([`PERSONAL_DAY`]), else one made from the template (create-only: a note
+/// written meanwhile is kept).
 async fn get_or_create_daily(db: &PgPool, s: Scope<'_>, day: &str) -> Result<Value, Failure> {
     let slug = format!("daily/{day}");
-    if let Some(note) = by_slug(db, s.user, s.ws, &slug).await? {
+    if let Some(note) = by_slug_in(db, PERSONAL_DAY, (s.user, s.ws), &slug).await? {
         return Ok(note);
     }
     let made = save(
@@ -1584,6 +1588,7 @@ async fn get_or_create_daily(db: &PgPool, s: Scope<'_>, day: &str) -> Result<Val
     .await?;
     match made {
         Ok(saved) => Ok(saved.note),
+            slug_rule: Some(PERSONAL_DAY),
         Err(Refused::Exists { id, .. }) => note_by_id(db, s, &id).await?.ok_or_else(|| {
             Failure::internal(format!("Daily note {slug} vanished while opening it"))
         }),
@@ -1885,7 +1890,7 @@ pub(crate) async fn daily_post(
         return daily_post_space(&state, space, day, (restore, fresh)).await;
     }
     let slug = format!("daily/{day}");
-    let found = by_slug(db, s.user, s.ws, &slug).await?;
+    let found = by_slug_in(db, PERSONAL_DAY, (s.user, s.ws), &slug).await?;
     if let Some(note) = found.filter(|n| !n["archivedAt"].is_null()) {
         let id = text(&note, "id");
         if restore {
