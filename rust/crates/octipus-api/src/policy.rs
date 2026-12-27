@@ -81,7 +81,9 @@ impl Policy {
             .map(|(k, v)| format!("locks {k} = {v}"))
             .collect();
         if self.channels_off {
-            lines.push("turns off the Telegram, Slack, Teams, WhatsApp and email chats".into());
+            lines.push(
+                "turns off the Telegram, Slack, Mattermost, Teams, WhatsApp and email chats".into(),
+            );
         }
         if self.browser_off {
             lines.push("turns off the browser tools".into());

@@ -1,6 +1,11 @@
 {
   "models": ["fake-model"],
   "rules": [
+    {"match": {"lastUser": "with the template .Harbour report", "afterTool": false}, "reply": {"toolCalls": [{"name": "create_pipeline", "arguments": {"templateName": "Harbour report", "title": "Report of the day", "description": "Arrivals on Monday"}}]}},
+    {"match": {"lastUser": "with the template .Harbour report", "afterTool": true}, "reply": {"text": "The report is under way."}},
+    {"match": {"lastUser": "Arrivals on Monday, please"}, "reply": {"text": "I can report on them."}},
+    {"match": {"lastUser": "Count the ships for: Arrivals on Monday"}, "reply": {"text": "Three ships arrived."}},
+    {"match": {"lastUser": "Publish this: .*Three ships arrived"}, "reply": {"text": "Published for the harbour master."}},
     {"match": {"lastUser": "When does the harbour open", "anyText": "The harbour opens at nine"}, "reply": {"text": "It opens at nine."}},
     {"match": {"lastUser": "Greet Ada with the plugin", "tool": "mcp__plugin_greeter__hello", "afterTool": false}, "reply": {"toolCalls": [{"name": "mcp__plugin_greeter__hello", "arguments": {"name": "Ada"}}]}},
     {"match": {"lastUser": "Greet Ada with the plugin", "afterTool": true, "anyText": "Hello, Ada, from version one"}, "reply": {"text": "The plugin answered as version one."}},

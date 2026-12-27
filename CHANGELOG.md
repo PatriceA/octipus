@@ -13,6 +13,9 @@ labels reflect blast radius, not contract guarantees.
   calendar app subscribes to, with your dated to-dos, goals and scheduled runs.
   Anyone who has the link can read their titles and times; it is shown once, and
   you can replace or remove it. See [CALENDAR.md](docs/CALENDAR.md).
+- **Mattermost.** A bot on your Mattermost server works like the Slack one:
+  direct chats, channels and threads, files, approvals and notifications. See
+  [CHANNELS.md](docs/CHANNELS.md#mattermost).
 
 ### Security
 
@@ -570,6 +573,18 @@ labels reflect blast radius, not contract guarantees.
   [Chat continuity](docs/CHAT-CONTINUITY.md#search).
 
 ### Fixed
+
+- Mission control and the sidebar show the approvals and permission requests that
+  wait for you. They always said there were none.
+
+- Mission control links the runs of a pipeline's steps to the pipeline run, and
+  the page of a run that waits for approval updates once you answer.
+
+- A chat's "Turn into…" no longer offers a pipeline when all the chat's models are
+  too small to run one. It used to send the request, and nothing started.
+
+- The lists and text fields under Advanced configuration have their labels, for
+  screen readers.
 
 - **Typing on in a new note no longer loses text.** At its first automatic save
   the editor closed for a moment and let go of the cursor. What was typed next was

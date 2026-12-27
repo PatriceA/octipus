@@ -7,6 +7,7 @@ mod browser;
 mod chat;
 mod files;
 mod notes;
+mod pipelines;
 mod plugins;
 mod todos;
 mod two_users;

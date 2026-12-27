@@ -69,7 +69,8 @@ changed since.
 | Goal | A [Companion goal](COMPANION-SUPERVISION.md) with your outcome and the points that show it is done. The chat is linked as the goal's work. |
 | Pipeline | A message in the same chat asks Octipus to start the template you pick. The usual permission questions follow. |
 
-Goals and pipelines are offered in your personal workspace only.
+Goals and pipelines are offered in your personal workspace only. *Pipeline* is not
+offered when every model the chat may use is [too small](SMALL-MODELS.md) to run one.
 
 ### TUI / Gateway Commands (Additional)
 
@@ -114,7 +115,7 @@ Handled by `octi tui` itself ([guide](guides/tui.md#chat-shortcuts-and-commands)
 | Command | Where | Description |
 |---------|-------|-------------|
 | `/start` | Telegram, WhatsApp | Initialize bot connection |
-| `/link` | Telegram, Slack, WhatsApp | Get a 6-character code to link your channel account to your web account |
+| `/link` | Telegram, Slack, WhatsApp (in Mattermost: `link`) | Get a 6-character code to link your channel account to your web account |
 
 ---
 

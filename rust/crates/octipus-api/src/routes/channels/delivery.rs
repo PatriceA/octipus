@@ -35,7 +35,14 @@ const FLUSH_INTERVAL: Duration = Duration::from_secs(15);
 const PROCESS_KEY: &str = "__process";
 
 /// `EXTERNAL_CHANNEL_TYPES`.
-pub(crate) const EXTERNAL: [&str; 5] = ["telegram", "slack", "teams", "whatsapp", "email"];
+pub(crate) const EXTERNAL: [&str; 6] = [
+    "telegram",
+    "slack",
+    "mattermost",
+    "teams",
+    "whatsapp",
+    "email",
+];
 
 const NOT_ALLOWED: &str = "not linked to you and not an approved shared destination; ask an admin to add it under Admin → Notification destinations";
 const TEAMS_UNRESOLVED: &str = "the Teams conversation cannot be resolved yet; the user must message the bot in Teams once (after a restart or before the first send)";

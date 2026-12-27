@@ -19,6 +19,7 @@ Every channel extends `BaseChannel` and plugs into the **Unified Message Interfa
 ```
 User ─── Telegram ──┐
 User ─── Slack ─────┤
+User ─── Mattermost ┤
 User ─── Teams ─────┼──► UMI ──► Root agent ──► Worker(s) ──► UMI ──► Channel ──► User
 User ─── WhatsApp ──┤
 User ─── Email ─────┤
@@ -73,9 +74,9 @@ not take `/steer` yet; there a message always waits for the turn.
 
 ## Account Linking
 
-All external channels (Telegram, Slack, Teams, WhatsApp, Email) use the same account linking flow (on [Email](#email): a mail with the subject `link`):
+All external channels (Telegram, Slack, Mattermost, Teams, WhatsApp, Email) use the same account linking flow (on [Email](#email): a mail with the subject `link`):
 
-1. Send `/link` in the channel
+1. Send `/link` in the channel (in Mattermost: `link`)
 2. You receive a 6-character code (valid for 5 minutes)
 3. Enter the code in the web UI at **Settings > Channels**
 
@@ -422,6 +423,41 @@ the space's board, and the space's funding applies (its budget replaces the
 channel's while the space sponsors its turns). Linked people who are not members get a private hint and no turn.
 The full rules are in [SPACES.md → Group channels bound to a
 space](SPACES.md#group-channels-bound-to-a-space).
+
+---
+
+## Mattermost
+
+**Protocol:** the bot's websocket to your server (Octipus needs no public URL)
+**Source:** `rust/crates/octipus-api/src/routes/channels/mattermost.rs`
+
+### Setup
+
+1. In Mattermost, **System Console → Integrations → Bot Accounts**: enable bot account creation.
+2. **Integrations → Bot Accounts → Add Bot Account.** Keep the access token it shows: Mattermost shows it once.
+3. Add the bot to your team, and to each channel it should be in.
+4. In Octipus, turn on the **Channels** module if it is off, set the server address under **Settings → Channels → Mattermost**, and save the token on the **Secrets** page's **Mattermost** card. Then restart the backend.
+
+### Configuration
+
+| Setting | Env Var | Store | Description |
+|---------|---------|-------|-------------|
+| `mattermost.url` | `MATTERMOST_URL` | DB-settings | The server's address, `https://chat.example.com` |
+| `mattermost.botToken` | `MATTERMOST_BOT_TOKEN` | Vault | The bot's access token |
+
+Use `https`. With an `http` address the token and every message cross the network unencrypted; Octipus warns in the log and connects anyway.
+
+### Using it
+
+Send the bot the word `link` in a direct message and enter the code under **Settings → Channels**. (Mattermost keeps messages starting with `/` for its own commands, so there is no `/link`.)
+
+In channels and group messages the [group channel rules](#group-channels) apply: `@botname join` enrols a channel, the bot answers when mentioned or in a thread it follows, 🐙 on a message asks it to take that on, and ✅ or ❌ on one of its replies is feedback.
+
+Where Mattermost differs from Slack:
+
+- Hints that Slack shows only to you arrive as a **direct message** from the bot: Mattermost does not let a bot post a message only one person can see.
+- What is written while the connection is down is **not delivered later**. Send it again.
+- To let notifications and hooks post in a channel, an admin adds the channel's ID (**View Info** in the channel menu) under **Admin → Notification destinations**.
 
 ---
 
@@ -851,6 +887,10 @@ SLACK_BOT_TOKEN=                       # xoxb-...
 SLACK_APP_TOKEN=                       # xapp-...
 SLACK_SIGNING_SECRET=                  # From app settings
 
+# ─── Mattermost ─────────────────────────────────────────────
+MATTERMOST_URL=                        # https://chat.example.com
+MATTERMOST_BOT_TOKEN=                  # Bot account access token
+
 # ─── Microsoft Teams ────────────────────────────────────────
 TEAMS_APP_ID=                          # Azure App ID
 TEAMS_APP_PASSWORD=                    # Azure Client Secret
@@ -876,6 +916,7 @@ WHATSAPP_BUSINESS_ACCOUNT_ID=         # Business Account ID (optional)
 
 - **Telegram**: Verify the bot token is valid by visiting `https://api.telegram.org/bot<TOKEN>/getMe`
 - **Slack**: Ensure Socket Mode is enabled and the app is installed to the workspace
+- **Mattermost**: `curl -H "Authorization: Bearer <token>" https://chat.example.com/api/v4/users/me` must answer with the bot; the bot must be a member of the channel
 - **Teams**: Verify the messaging endpoint URL is reachable from Azure
 - **WhatsApp**: Check that the webhook is verified (green checkmark in Meta dashboard) and subscribed to `messages`
 

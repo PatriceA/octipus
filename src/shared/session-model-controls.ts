@@ -21,6 +21,8 @@ export interface SessionCliBinding {
 }
 export interface SessionModelControls {
   editable?: boolean;
+  /** False when every model this chat may use is too small to run pipelines. */
+  pipelines?: boolean;
   revision: number;
   overrides: SessionCliOverride[];
   bindings: SessionCliBinding[];
