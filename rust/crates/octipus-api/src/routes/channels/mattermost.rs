@@ -107,10 +107,23 @@ fn append(text: &mut String, line: &str) {
 /// outside (a hook's event, a tool's output) must not.
 fn without_mass_mentions(text: &str) -> std::borrow::Cow<'_, str> {
     static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?i)(^|\W)@(all|channel|here)\b")
+        regex::Regex::new(r"(?i)@(all|channel|here)")
             .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
     });
-    RE.replace_all(text, "$1@\u{2060}$2")
+    // Mattermost ignores underscores around a mention: `_@all_` notifies too.
+    RE.replace_all(text, |c: &regex::Captures<'_>| {
+        let (start, end) = c.get(0).map_or((0, 0), |m| (m.start(), m.end()));
+        let before = text[..start].chars().next_back();
+        let after = text[end..].trim_start_matches('_').chars().next();
+        if [before, after]
+            .iter()
+            .any(|c| c.is_some_and(char::is_alphanumeric))
+        {
+            c[0].to_owned()
+        } else {
+            format!("@\u{2060}{}", &c[1])
+        }
+    })
 }
 
 /// The files of a post, by the file API of `base`.
@@ -590,7 +603,8 @@ impl Channel for Mattermost {
         }
         // The text in as many posts as it needs, the files on the last one
         // and on further posts after it.
-        let mut texts = inbound::split_message(&text, MAX_POST);
+        // Neutralised before splitting: it lengthens the text.
+        let mut texts = inbound::split_message(&without_mass_mentions(&text), MAX_POST);
         let mut groups = files.chunks(MAX_FILES);
         let last = texts.pop().unwrap_or_default();
         for part in &texts {

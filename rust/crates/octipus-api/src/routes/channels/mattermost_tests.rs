@@ -224,7 +224,12 @@ fn a_post_cannot_notify_a_whole_channel() {
         without_mass_mentions("@all, @Channel and (@here)"),
         "@\u{2060}all, @\u{2060}Channel and (@\u{2060}here)"
     );
-    for kept in ["@allison", "@octipus", "mail a@all.example"] {
+    // Underscores around it do not stop Mattermost from notifying.
+    assert_eq!(
+        without_mass_mentions("_@all_ __@channel__ @here_ @all @here"),
+        "_@\u{2060}all_ __@\u{2060}channel__ @\u{2060}here_ @\u{2060}all @\u{2060}here"
+    );
+    for kept in ["@allison", "@all_hands", "@octipus", "mail a@all.example"] {
         assert_eq!(without_mass_mentions(kept), kept);
     }
 }
