@@ -33,8 +33,10 @@
  * frames that are not the turn failing (a stale permission answer, an
  * expired approval, a rate limit, dropped events, another tab's stop) and
  * ones that are (CHAT_ERROR for this turn's send), and the connection dropped
- * and restored with a message typed while it was down. After every step the
- * messages the chat sent must be the model's, in its order, and the window
+ * and restored with a message typed while it was down. Messages typed during
+ * a turn wait in the fixture's kept queue, as the server keeps them, and start
+ * there when the turn ends (S7c). After every step the turns started must be
+ * the model's, in its order, and the window
  * title must say whether a turn runs; at the end every message typed has
  * been sent exactly once, in the order it was typed.
  *
@@ -297,7 +299,10 @@ function stepFrom(rand: () => number, pending: number, agents: string[], pickerO
 const settle = () => new Promise(resolve => setTimeout(resolve, 70));
 
 /** The tagged messages the chat sent, in order. */
-const sentTags = (h: TuiHarness) => h.commands.filter(c => c.type === 'chat.send').map(c => /^m-\d+/.exec(String(c.content))?.[0] ?? String(c.content));
+/** What started a turn on the fixture's server, in order: a message sent as its own turn, or one it kept and started (S7c). */
+const sentTags = (h: TuiHarness) => h.started.map(content => /^m-\d+/.exec(content)?.[0] ?? content);
+/** Every message went out once: as a turn, or to wait in the server's queue. */
+const sendCount = (h: TuiHarness) => h.commands.filter(c => c.type === 'chat.send').length;
 /** Whether the window title (set last) says a turn runs, waits for the user, or neither. */
 function titleState(h: TuiHarness): 'working' | 'waiting' | 'idle' {
   const titles = [...h.rawOutput().matchAll(/\x1b\]0;([^\x07]*)\x07/g)];
@@ -375,5 +380,6 @@ describe.skipIf(process.platform === 'win32')('chat frame invariants under rando
     }
     expect(model.queue, `seed ${seed}: queue left after draining`).toEqual([]);
     expect(sentTags(tui), `seed ${seed}: sends\nsteps: ${log.join(' → ')}`).toEqual(model.typed);
+    expect(sendCount(tui), `seed ${seed}: each message sent once`).toBe(model.typed.length);
   });
 });

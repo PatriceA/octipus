@@ -448,6 +448,8 @@ export default function ChatPage() {
   // file deliverable. Sticky across messages until the user changes it.
   const [outputMode, setOutputMode] = useSessionValue<'auto' | 'chat' | 'file'>('output-mode', activeSessionId, 'auto');
   const [showNewSessionDialog, setShowNewSessionDialog] = useState(false);
+  const choosingNewSession = useRef(false);
+  choosingNewSession.current = showNewSessionDialog;
   const [pendingDraft, setPendingDraft] = useSessionValue<string | null>('pending-draft', null, null);
   const clearPendingDraft = useCallback((id: string) => {
     setPendingDraft(current => current === id ? null : current);
@@ -945,7 +947,9 @@ export default function ChatPage() {
         }
         return;
       }
-      if (!activeSessionId && !sessionParam) {
+      // A list that comes late must not open an old chat under a new one:
+      // the next message would go there.
+      if (!activeSessionId && !sessionParam && !choosingNewSession.current && !creatingSession.current) {
         const saved = !isSidePane ? localStorage.getItem(STORAGE_KEY_ACTIVE) : null;
         const target = items.find(session => session.id === saved)?.id ?? items[0]?.id;
         if (target) activateSession(target, true);

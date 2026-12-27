@@ -17,6 +17,8 @@ export interface CompanionPrefs {
   notifyFailed: boolean;
   /** Only notify when the conversation isn't on screen. */
   onlyWhenAway: boolean;
+  /** Desktop: keep notifications back while the computer is left, and sum them up on return. */
+  holdWhileAway: boolean;
   /** A short chime with each notification. */
   sound: boolean;
   /** Show status in the tab icon and count unseen moments in the title. */
@@ -32,6 +34,7 @@ export const DEFAULT_COMPANION_PREFS: CompanionPrefs = {
   notifyInput: true,
   notifyFailed: true,
   onlyWhenAway: true,
+  holdWhileAway: true,
   sound: false,
   tabIcon: true,
 };

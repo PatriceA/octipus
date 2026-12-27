@@ -266,6 +266,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **The desktop app waits for you.** While the screen is locked or you have not
+  touched the computer for 5 minutes, it holds its notifications; when you are
+  back you get the one you missed, or one summary and the daily brief. Works on
+  Windows, macOS and Linux (X11 and Wayland). It is on by default: switch off
+  *Hold them while I’m away* on the Persona page to be notified at once.
+
 - **Instructions and repositories for a workspace.** The owner of a personal
   workspace can give it instructions that every new conversation there follows,
   including child agents, pipeline stages, vendor CLIs and Companion, and a list of
@@ -552,6 +558,15 @@ labels reflect blast radius, not contract guarantees.
   transcript as well.
 
 ### Fixed
+
+- **Pipelines with parallel items no longer hang.** A lane could stand still in the
+  middle of a database change while the pipeline waited for the same record, for
+  good. This happened rarely, mostly after an open question or a plan edit. Update
+  if your pipelines work on several items at once.
+
+- **A new chat opens although the connection is slow.** When the list of chats
+  arrived while a new one was being created, the web app opened the latest old chat
+  instead, and the next message went there.
 
 - Linking a document to a case in a personal workspace failed.
 - Lines captured into the daily note at the same time could replace each other, and

@@ -1,9 +1,11 @@
 'use client';
 
+import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { type CompanionPrefs, setCompanionPrefs, useCompanionPrefs } from '@/lib/companion-prefs';
 import { useCompanionPresence } from '@/lib/companion-presence';
 import { isDesktop } from '@/lib/tauri-backend';
+import { readDevicePresence } from '@/lib/tauri-companion';
 import { CompanionAvatar } from './companion-avatar';
 
 const MOMENTS: Array<{ key: keyof CompanionPrefs; label: string }> = [
@@ -12,6 +14,14 @@ const MOMENTS: Array<{ key: keyof CompanionPrefs; label: string }> = [
   { key: 'notifyFailed', label: 'Something went wrong' },
 ];
 
+/** What "away" can mean here; a computer that cannot tell holds nothing. */
+function awayMeans(device: Awaited<ReturnType<typeof readDevicePresence>> | undefined): string {
+  if (device && !device.seesIdle && !device.seesLock) return 'This computer tells neither the idle time nor a locked screen, so nothing is held.';
+  if (device && !device.seesIdle) return 'Away means the screen is locked. This computer does not tell the idle time.';
+  if (device && !device.seesLock) return 'Away means no input for 5 minutes. This computer does not tell when the screen is locked.';
+  return 'Away means the screen is locked, or no input for 5 minutes.';
+}
+
 /** Per-device settings for how the companion reaches you outside the chat. */
 export function PresenceSettings({ name }: { name: string }) {
   const prefs = useCompanionPrefs();
@@ -19,6 +29,8 @@ export function PresenceSettings({ name }: { name: string }) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const desktop = isDesktop();
+  // What this computer can tell, so the setting below promises no more.
+  const { data: device } = useQuery({ queryKey: ['device-presence'], queryFn: readDevicePresence, enabled: desktop, refetchInterval: 10_000 });
   const permission = presence?.permission ?? 'unsupported';
   const blocked = !desktop && (permission === 'denied' || permission === 'unsupported');
 
@@ -78,6 +90,15 @@ export function PresenceSettings({ name }: { name: string }) {
             <input type="checkbox" checked={prefs.onlyWhenAway} onChange={e => setCompanionPrefs({ onlyWhenAway: e.target.checked })} />
             Only when that conversation isn’t on screen
           </label>
+          {desktop && (
+            <div>
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={prefs.holdWhileAway} onChange={e => setCompanionPrefs({ holdWhileAway: e.target.checked })} />
+                Hold them while I’m away, and sum them up when I’m back
+              </label>
+              <p className="ml-6 mt-1 text-xs text-on-surface-variant">{awayMeans(device)}</p>
+            </div>
+          )}
           <button type="button" onClick={() => void test()} className="rounded-xl border border-outline-variant px-3 py-1 text-xs">
             Send a test notification
           </button>
