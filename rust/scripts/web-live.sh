@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # The web app on the real backend (docs/plans/heavy-testing.md, step 1): start
 # rust/docker/docker-compose.yml on empty volumes and the scripted model
-# provider, then run the browser tests of tests/web-live against them. Nothing
-# in the browser is stubbed. Removes everything it started on exit.
+# provider, then run the browser tests against them: those of tests/web-live and
+# those of rust/crates/octipus-web-live. New ones go to the Rust crate, which
+# needs no Node. Nothing in the browser is stubbed. Removes everything it started
+# on exit.
 #
 #   rust/scripts/web-live.sh [playwright arguments]
+#   OCTIPUS_LIVE_RUST_ONLY=1 rust/scripts/web-live.sh    without Node
 #
-# Needs Docker, the pinned Rust and `npm ci` in the repository root. Playwright
-# drives the browser from outside; the server under test has no Node.
+# Needs Docker, the pinned Rust with the wasm32-wasip2 target and, unless
+# OCTIPUS_LIVE_RUST_ONLY=1, `npm ci` in the repository root. The Rust tests take
+# the Chromium of OCTIPUS_TEST_CHROMIUM, else the newest in Playwright's cache.
 #
 # OCTIPUS_SKIP_BUILD=1 reuses the image as built (see install-lib.sh).
 # OCTIPUS_LIVE_BIN=<octipus> with OCTIPUS_LIVE_WEB=<web dist> tests that program
@@ -28,6 +32,29 @@ log "building the scripted model provider"
 (cd "$repo/rust" && cargo build --locked -p octipus-models --example fake_provider) >"$work/provider-build.log" 2>&1 \
   || { tail -40 "$work/provider-build.log" >&2; fail "cargo build of the model provider failed"; }
 
+log "building the plugin the tests install"
+# In a folder of its own: $work is private to this user, the image's user is not.
+plugins=$(mktemp -d)
+cleanups+=("rm -rf '$plugins'")
+chmod 755 "$plugins"
+fixture="$repo/rust/crates/octipus-plugins/fixtures/greeter"
+for version in 1 2; do
+  features=()
+  [[ "$version" == 1 ]] || features=(--features v2)
+  (cd "$repo/rust" && cargo build --locked --release --target wasm32-wasip2 -p octipus-plugin-greeter-fixture "${features[@]}") \
+    >"$work/plugin-build.log" 2>&1 || { tail -40 "$work/plugin-build.log" >&2; fail "cargo build of the test plugin failed"; }
+  mkdir "$plugins/greeter-$version"
+  cp "$repo/rust/target/wasm32-wasip2/release/greeter.wasm" "$plugins/greeter-$version/"
+  python3 - "$fixture/octipus-plugin.json" "$plugins/greeter-$version/octipus-plugin.json" "$version" <<'PY'
+import json, sys
+manifest = json.load(open(sys.argv[1]))
+if sys.argv[3] == "2":
+    manifest["version"] = "2.0.0"
+    manifest["tools"]["goodbye"] = {"effect": "read", "description": "Say goodbye to someone"}
+json.dump(manifest, open(sys.argv[2], "w"))
+PY
+done
+
 # The tests open pages faster than a person: the limits per address and user, which
 # have their own Rust tests, are off.
 model_port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("", 0)); print(s.getsockname()[1])')
@@ -36,10 +63,12 @@ provider="$repo/rust/target/debug/examples/fake_provider"
 if [[ -n "${OCTIPUS_LIVE_BIN:-}" ]]; then
   # Only the database runs in Docker.
   model_host=127.0.0.1
+  plugins_seen=$plugins
 else
   # The container reaches the provider on the host.
   model_host=host.docker.internal
-  sed -i '/^  octipus:$/a\    extra_hosts: ["host.docker.internal:host-gateway"]\n    environment: ["API_RATE_LIMIT_PER_MINUTE=0", "RATE_LIMIT_MAX=0"]' "$work/labels.yml"
+  plugins_seen=/opt/test-plugins
+  sed -i '/^  octipus:$/a\    extra_hosts: ["host.docker.internal:host-gateway"]\n    environment: ["API_RATE_LIMIT_PER_MINUTE=0", "RATE_LIMIT_MAX=0"]\n    volumes: ["'"$plugins"':/opt/test-plugins:ro"]' "$work/labels.yml"
 fi
 "$provider" "0.0.0.0:$model_port" "$script" >"$work/provider.log" 2>&1 &
 cleanups+=("kill $!")
@@ -68,9 +97,14 @@ wait_healthy "http://127.0.0.1:$OCTIPUS_API_PORT/health"
 
 log "running the browser tests"
 status=0
-(cd "$repo" && OCTIPUS_LIVE_URL="http://localhost:$OCTIPUS_API_PORT" OCTIPUS_LIVE_MODEL_URL="http://$model_host:$model_port/v1" \
-  npx --no-install playwright test -c tests/web-live/playwright.config.ts "$@") || status=$?
+export OCTIPUS_LIVE_URL="http://localhost:$OCTIPUS_API_PORT" OCTIPUS_LIVE_MODEL_URL="http://$model_host:$model_port/v1"
+if [[ "${OCTIPUS_LIVE_RUST_ONLY:-}" != 1 ]]; then
+  (cd "$repo" && npx --no-install playwright test -c tests/web-live/playwright.config.ts "$@") || status=$?
+fi
+(cd "$repo/rust" && OCTIPUS_LIVE_PLUGINS=$plugins_seen \
+  cargo test --locked -p octipus-web-live -- --ignored --test-threads 1) || status=$?
 if [[ "$status" != 0 ]]; then
+  mkdir -p "$repo/test-results"
   server_log >"$repo/test-results/live-server.log" 2>&1 || true
   cp "$work/provider.log" "$repo/test-results/live-model.log" || true
   log "logs: test-results/live-server.log and live-model.log (model requests without an answer in the script)"

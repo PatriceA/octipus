@@ -542,6 +542,15 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **Pipelines with parallel items no longer hang.** A lane could stand still in the
+  middle of a database change while the pipeline waited for the same record, for
+  good. This happened rarely, mostly after an open question or a plan edit. Update
+  if your pipelines work on several items at once.
+
+- **A new chat opens although the connection is slow.** When the list of chats
+  arrived while a new one was being created, the web app opened the latest old chat
+  instead, and the next message went there.
+
 - The first message of a new conversation in the terminal app got "Session not
   found" from the Rust backend. It now also counts the `workspaceId` that a client
   sends with it.

@@ -1,0 +1,13 @@
+{
+  "name": "greeter",
+  "version": "1.0.0",
+  "apiVersion": "1.0.0",
+  "title": "Greeter",
+  "description": "Test fixture: greets people.",
+  "publisher": "Octipus tests",
+  "runtime": "wasm",
+  "entry": "greeter.wasm",
+  "tools": {
+    "hello": { "effect": "read", "description": "Greet someone" }
+  }
+}
