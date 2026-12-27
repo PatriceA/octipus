@@ -12,6 +12,13 @@ type Task = Todo;
 const PRIORITY = ['none', 'low', 'medium', 'high'] as const;
 /** The board's lanes, left to right. Archived stays out of the way, as in the list. */
 const BOARD_COLUMNS: readonly TaskStatus[] = ['open', 'in_progress', 'done'];
+/** A status column, or the optional Triage lane to its left. */
+type Column = TaskStatus | 'triage';
+/** The role whose heartbeat breaks a to-do down (`heartbeat.rs`, TRIAGE_ROLE). */
+export const TRIAGE_ROLE = 'pm';
+const columnTitle = (c: Column) => (c === 'triage' ? 'Triage' : TASK_STATUS_TITLE[c]);
+const inTriage = (t: Task, progress: { total: number } | null) =>
+  t.status === 'open' && t.assigneeKind === 'role' && t.assigneeRef === TRIAGE_ROLE && !progress;
 
 function priorityClasses(p: number): string {
   if (p >= 3) return 'text-error';
@@ -57,6 +64,8 @@ export function TaskBoard({
   tasks,
   lookup,
   onSetStatus,
+  onTriage,
+  triage = false,
   onDelete,
   onRelease,
   onEdit,
@@ -66,6 +75,10 @@ export function TaskBoard({
   tasks: Task[];
   lookup: ReadonlyMap<string, Task>;
   onSetStatus: (t: Task, status: TaskStatus) => void;
+  /** A card moved into the Triage lane (`true`), or out of it to `status`. */
+  onTriage: (t: Task, into: boolean, status: TaskStatus) => void;
+  /** Show the Triage lane. */
+  triage?: boolean;
   onDelete: (id: string) => void;
   onRelease: (t: Task) => void;
   onEdit: (t: Task) => void;
@@ -74,17 +87,29 @@ export function TaskBoard({
   canComment: boolean;
 }) {
   const [dragging, setDragging] = useState<string | null>(null);
-  const [over, setOver] = useState<TaskStatus | null>(null);
+  const [over, setOver] = useState<Column | null>(null);
 
   const lanes = [...new Set(tasks.map((t) => t.category?.trim()).filter((c): c is string => !!c))].sort((a, b) => a.localeCompare(b));
   const laneOf = (t: Task) => t.category?.trim() || '';
   const laneKeys = [...lanes, ''];
 
-  const drop = (status: TaskStatus) => {
+  const all = [...lookup.values()];
+  const columns: readonly Column[] = triage ? ['triage', ...BOARD_COLUMNS] : BOARD_COLUMNS;
+  const columnOf = (t: Task): Column => (triage && inTriage(t, subtaskProgress(t, all)) ? 'triage' : t.status);
+  const move = (task: Task, to: Column) => {
+    const from = columnOf(task);
+    if (to === from) return;
+    // A to-do already split into steps cannot go back to Triage.
+    if (to === 'triage') {
+      if (!subtaskProgress(task, all)) onTriage(task, true, 'open');
+    } else if (from === 'triage') onTriage(task, false, to);
+    else onSetStatus(task, to);
+  };
+  const drop = (column: Column) => {
     const task = dragging ? lookup.get(dragging) : undefined;
     setDragging(null);
     setOver(null);
-    if (task) onSetStatus(task, status);
+    if (task) move(task, column);
   };
 
   if (tasks.length === 0) {
@@ -98,13 +123,13 @@ export function TaskBoard({
 
   return (
     <div className="overflow-x-auto" data-testid="task-board">
-      <div className="grid gap-3 min-w-[42rem]" style={{ gridTemplateColumns: `repeat(${BOARD_COLUMNS.length}, minmax(0, 1fr))` }}>
-        {BOARD_COLUMNS.map((status, col) => {
-          const inColumn = tasks.filter((t) => t.status === status);
+      <div className={`grid gap-3 ${triage ? 'min-w-[56rem]' : 'min-w-[42rem]'}`} style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))` }}>
+        {columns.map((status, col) => {
+          const inColumn = tasks.filter((t) => columnOf(t) === status);
           return (
             <section
               key={status}
-              aria-label={TASK_STATUS_TITLE[status]}
+              aria-label={columnTitle(status)}
               data-testid={`board-column-${status}`}
               onDragOver={(e) => {
                 if (!dragging) return;
@@ -119,8 +144,13 @@ export function TaskBoard({
               className={`rounded-xs border p-2 min-h-[12rem] transition-colors ${over === status ? 'border-primary bg-primary/5' : 'border-outline-variant/10 bg-surface-container-low/40'}`}
             >
               <h2 className="section-label mb-2">
-                {TASK_STATUS_TITLE[status]} ({inColumn.length})
+                {columnTitle(status)} ({inColumn.length})
               </h2>
+              {status === 'triage' && (
+                <p className="mb-2 text-xs text-on-surface-variant">
+                  Assigned to the {TRIAGE_ROLE} role. With its agent on it breaks these into steps; otherwise they wait for you.
+                </p>
+              )}
               <div className="space-y-3">
                 {laneKeys.map((lane) => {
                   const cards = inColumn.filter((t) => laneOf(t) === lane);
@@ -136,11 +166,11 @@ export function TaskBoard({
                             key={task.id}
                             task={task}
                             waiting={waitingText(task, lookup)}
-                            subtasks={subtaskProgress(task, [...lookup.values()])}
+                            subtasks={subtaskProgress(task, all)}
                             parentTitle={task.parentId ? (lookup.get(task.parentId)?.title ?? null) : null}
                             dragging={dragging === task.id}
-                            prev={col > 0 ? BOARD_COLUMNS[col - 1] : null}
-                            next={col < BOARD_COLUMNS.length - 1 ? BOARD_COLUMNS[col + 1] : null}
+                            prev={col > 0 && !(columns[col - 1] === 'triage' && subtaskProgress(task, all)) ? columns[col - 1] : null}
+                            next={col < columns.length - 1 ? columns[col + 1] : null}
                             onDragStart={(e) => {
                               e.dataTransfer.setData('text/plain', task.id);
                               e.dataTransfer.effectAllowed = 'move';
@@ -150,7 +180,7 @@ export function TaskBoard({
                               setDragging(null);
                               setOver(null);
                             }}
-                            onMove={(st) => onSetStatus(task, st)}
+                            onMove={(to) => move(task, to)}
                             onDelete={() => onDelete(task.id)}
                             onRelease={() => onRelease(task)}
                             onEdit={() => onEdit(task)}
@@ -193,11 +223,11 @@ function BoardCard({
   subtasks: { done: number; total: number } | null;
   parentTitle: string | null;
   dragging: boolean;
-  prev: TaskStatus | null;
-  next: TaskStatus | null;
+  prev: Column | null;
+  next: Column | null;
   onDragStart: (e: React.DragEvent<HTMLDivElement>) => void;
   onDragEnd: () => void;
-  onMove: (status: TaskStatus) => void;
+  onMove: (to: Column) => void;
   onDelete: () => void;
   onRelease: () => void;
   onEdit: () => void;
@@ -261,7 +291,7 @@ function BoardCard({
             <button
               onClick={() => prev && onMove(prev)}
               disabled={!prev}
-              aria-label={prev ? `Move to ${TASK_STATUS_TITLE[prev]}` : 'Already in the first column'}
+              aria-label={prev ? `Move to ${columnTitle(prev)}` : 'Already in the first column'}
               className="text-on-surface-variant hover:text-primary disabled:opacity-30"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
@@ -269,7 +299,7 @@ function BoardCard({
             <button
               onClick={() => next && onMove(next)}
               disabled={!next}
-              aria-label={next ? `Move to ${TASK_STATUS_TITLE[next]}` : 'Already in the last column'}
+              aria-label={next ? `Move to ${columnTitle(next)}` : 'Already in the last column'}
               className="text-on-surface-variant hover:text-primary disabled:opacity-30"
             >
               <ArrowRight className="w-3.5 h-3.5" />

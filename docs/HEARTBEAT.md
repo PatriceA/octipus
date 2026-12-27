@@ -66,6 +66,25 @@ in task comments; completion is recorded only through actual task completion.
 An explicitly configured role can work tasks through a pipeline template rather
 than a single worker. Pipeline outcomes remain visible on the Pipelines page.
 
+## Triage: the `pm` role
+
+A task assigned to `pm` is triage. Turn on **Triage column** on the to-do board
+to see those still waiting to be broken down, and drag a card there to assign
+it. For each, the `pm` worker:
+
+- splits it into sub-tasks assigned to roles (chosen by their descriptions),
+  with blockers where one step waits for another;
+- hands a single-step task to the role that fits;
+- unassigns one that is not clear enough to plan, with a comment saying why.
+
+The parent stays open while any sub-task is. When the last one finishes it
+returns to `pm`, which judges the result and completes it or adds steps. One
+heartbeat takes at most three triage tasks; the personal fallback takes one.
+
+Automatic or manual follows the `pm` role agent: on (or following the personal
+heartbeat), triage runs by itself; paused, the items wait for you. It needs
+`tasks/write` set to Allow, like any role.
+
 ## Inbox watch
 
 **Watch my inbox** reports new mail through notifications. It does not start a

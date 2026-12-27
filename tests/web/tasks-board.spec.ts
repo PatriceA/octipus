@@ -537,3 +537,43 @@ test.describe('tasks — work board (assignees, claims, comments, role agents)',
     await expect(deploy.getByLabel('Assignee kind')).toHaveValue('user');
   });
 });
+
+test.describe('tasks — the board’s optional Triage column', () => {
+  test('a card dropped in Triage is assigned to pm, and leaving it unassigns', async ({ authenticatedPage: page }) => {
+    await stubAllDefaults(page);
+    const patches: Record<string, unknown>[] = [];
+    const rows: Record<string, unknown>[] = tasks.map((t) => ({ ...t }));
+    await page.route('**/api/tasks', (route) => json(route, 200, { tasks: rows }));
+    await page.route('**/api/tasks/*', (route) => {
+      if (route.request().method() !== 'PATCH') return json(route, 200, {});
+      const id = new URL(route.request().url()).pathname.split('/').pop()!;
+      const body = route.request().postDataJSON();
+      patches.push(body);
+      const row = rows.find((t) => t.id === id)!;
+      Object.assign(row, body);
+      return json(route, 200, row);
+    });
+    await page.goto('/tasks');
+    await page.getByTestId('tasks-view-board').click();
+    const board = page.getByTestId('task-board');
+    await expect(board.getByTestId('board-column-triage')).toHaveCount(0);
+    await page.getByRole('checkbox', { name: 'Triage column' }).check();
+    const triage = board.getByTestId('board-column-triage');
+    await expect(triage.locator('h2')).toHaveText('Triage (0)');
+    // A phase with steps is already broken down: it cannot go to Triage.
+    const phase = board.getByTestId('board-card').filter({ hasText: 'Phase 1: auth' }).first();
+    await expect(phase.getByRole('button', { name: 'Already in the first column' })).toBeVisible();
+
+    await board.getByTestId('board-card').filter({ hasText: 'Buy milk' }).dragTo(triage);
+    await expect(triage.locator('h2')).toHaveText('Triage (1)');
+    await expect(board.getByTestId('board-column-open').locator('h2')).toHaveText('Open (2)');
+    expect(patches.at(-1)).toEqual({ assigneeKind: 'role', assigneeRef: 'pm', status: 'open' });
+
+    // The choice is remembered.
+    await page.reload();
+    await expect(triage.locator('h2')).toHaveText('Triage (1)');
+    await triage.getByRole('button', { name: 'Move to Open' }).click();
+    await expect(triage.locator('h2')).toHaveText('Triage (0)');
+    expect(patches.at(-1)).toEqual({ assigneeKind: null, assigneeRef: null, status: 'open' });
+  });
+});

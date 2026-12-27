@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { usePageOn } from '@/lib/modules';
-import { blockedText, subtaskProgress, TaskBoard } from '@/components/tasks/task-board';
+import { blockedText, subtaskProgress, TaskBoard, TRIAGE_ROLE } from '@/components/tasks/task-board';
 import { RemoteTasks } from '@/components/tasks/remote-tasks';
 import { type AssigneeFilter, matchesAssigneeFilter, RoleAgentsPanel } from '@/components/tasks/work-board';
 import { CaptureBar } from '@/components/todos/capture-bar';
@@ -29,6 +29,7 @@ import { pageShortcutAllowed, shortcutBelongsToPage } from '@/lib/shortcut-guard
 type View = 'list' | 'board';
 const VIEW_KEY = 'octipus.tasks.view';
 const LIST_KEY = 'octipus.todos.list';
+const TRIAGE_KEY = 'octipus.tasks.triage';
 /** Completed row is shown for a beat before it moves to the done part. */
 const COMPLETE_MS = 420;
 const DRAG_TYPE = 'application/x-octipus-todo';
@@ -548,6 +549,12 @@ function BoardView({ todos, lookup, filter, setFilter, canWrite, canComment, onO
   const { tasks } = todos;
   const assignedRoles = [...new Set(tasks.filter((t) => t.assigneeKind === 'role' && t.assigneeRef).map((t) => t.assigneeRef as string))].sort((a, b) => a.localeCompare(b));
   const assignmentKey = tasks.map((t) => `${t.id}:${t.assigneeKind ?? ''}:${t.assigneeRef ?? ''}:${t.status}`).join('|');
+  // Off until chosen; this browser remembers.
+  const [triage, setTriage] = useState(() => readLocal(TRIAGE_KEY, false, (raw) => raw === '1'));
+  const toggleTriage = (on: boolean) => {
+    setTriage(on);
+    writeLocal(TRIAGE_KEY, on ? '1' : '0');
+  };
   const shown = tasks.filter((t) => t.status !== 'archived' && matchesAssigneeFilter(t, filter));
   return (
     <div className="space-y-4">
@@ -556,6 +563,10 @@ function BoardView({ todos, lookup, filter, setFilter, canWrite, canComment, onO
       <div className="flex flex-wrap items-center gap-2 text-sm text-on-surface-variant">
         <span>{canWrite ? 'Columns by status, lanes by list. Drag a card, or use its arrows.' : 'Columns by status, lanes by list.'}</span>
         <label className="ml-auto inline-flex items-center gap-2">
+          <input type="checkbox" checked={triage} onChange={(e) => toggleTriage(e.target.checked)} />
+          Triage column
+        </label>
+        <label className="inline-flex items-center gap-2">
           Assignee
           <select value={filter} onChange={(e) => setFilter(e.target.value as AssigneeFilter)} data-testid="assignee-filter" className="todo-field">
             <option value="all">all</option>
@@ -572,6 +583,10 @@ function BoardView({ todos, lookup, filter, setFilter, canWrite, canComment, onO
         tasks={shown}
         lookup={lookup}
         onSetStatus={(t, s) => void todos.setStatus(t, s)}
+        triage={triage}
+        onTriage={(t, into, status) => void todos.update(t, into
+          ? { assigneeKind: 'role', assigneeRef: TRIAGE_ROLE, status }
+          : { assigneeKind: null, status })}
         onDelete={(id) => { const t = tasks.find((x) => x.id === id); if (t) todos.remove(t); }}
         onRelease={(t) => void todos.release(t)}
         onEdit={onOpen}
