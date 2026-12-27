@@ -502,7 +502,8 @@ pub(super) async fn purge(db: &PgPool, t: &Target, places: &Places) -> Result<Pu
     .execute(&mut *c)
     .await?;
     sqlx::query(
-        "UPDATE workspace_deletions SET state = 'files', work = $2::jsonb, last_error = NULL WHERE workspace_id = $1::uuid",
+        "UPDATE workspace_deletions SET state = 'files', files_at = now(), attempts = 0, work = work || $2::jsonb, last_error = NULL
+          WHERE workspace_id = $1::uuid",
     )
     .bind(&t.id)
     .bind(work.to_string())
@@ -547,7 +548,8 @@ async fn remains(c: &mut PgConnection, t: &Target) -> Result<(), Failure> {
 }
 
 /// Files in `.octipus` that anything which stays names, as
-/// `others(name)`: chats, goals, notes, artifacts, tasks and schedules.
+/// `others(name)`: chats, goals, notes, artifacts, tasks with their comments,
+/// memory facts, records and schedules.
 const OTHERS: &str = "others AS MATERIALIZED (
            SELECT 'attachments/' || id AS name FROM sessions WHERE workspace_id IS DISTINCT FROM '$W'::uuid
            UNION SELECT rtrim(m[1], '.') FROM (
@@ -558,6 +560,11 @@ const OTHERS: &str = "others AS MATERIALIZED (
                    UNION ALL SELECT concat_ws(' ', v.html_template, v.css, v.schema_json) FROM artifact_versions v
                      JOIN artifacts a ON a.id = v.artifact_id WHERE a.workspace_id IS DISTINCT FROM '$W'::uuid
                    UNION ALL SELECT concat_ws(' ', title, notes, source_ref::text) FROM tasks WHERE workspace_id IS DISTINCT FROM '$W'::uuid
+                   UNION ALL SELECT k.body FROM task_comments k JOIN tasks x ON x.id = k.task_id
+                    WHERE x.workspace_id IS DISTINCT FROM '$W'::uuid
+                   UNION ALL SELECT concat_ws(' ', content, source_quote) FROM memories WHERE workspace_id IS DISTINCT FROM '$W'::uuid
+                   UNION ALL SELECT concat_ws(' ', title, data::text) FROM records WHERE workspace_id IS DISTINCT FROM '$W'::uuid
+                      AND type_id NOT IN (SELECT id FROM record_types WHERE workspace_id = '$W'::uuid)
                    UNION ALL SELECT concat_ws(' ', description, trigger_config::text, action_config::text) FROM hooks WHERE workspace_id IS DISTINCT FROM '$W'::uuid) o
                 WHERE strpos(o.body, '.octipus/') > 0
                UNION ALL SELECT g.attachments::text FROM companion_goals g WHERE g.workspace_id <> '$W'::uuid
@@ -696,11 +703,12 @@ pub(super) async fn late(
     Ok(deleted)
 }
 
-/// The repository a worktree belongs to, from the link git keeps in it.
+/// The repository a worktree belongs to, from the link git keeps in it, which
+/// can be relative to the worktree.
 pub(super) fn repo_of(worktree: &Path) -> Option<std::path::PathBuf> {
     let link = std::fs::read_to_string(worktree.join(".git")).ok()?;
-    let git = Path::new(link.trim().strip_prefix("gitdir: ")?);
-    let dot_git = git.parent()?.parent()?;
+    let git = worktree.join(link.trim().strip_prefix("gitdir: ")?);
+    let dot_git = std::fs::canonicalize(git.parent()?.parent()?).ok()?;
     dot_git
         .ends_with(".git")
         .then(|| dot_git.parent().map(Path::to_owned))?

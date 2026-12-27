@@ -151,7 +151,7 @@ labels reflect blast radius, not contract guarantees.
   only to it are deleted for good. Before, most of that turned into entries of all
   your workspaces. "delete …" in the workspace list first shows what goes, what
   stays and what is still running, and asks for the name of the workspace. Running
-  work is stopped. No Git repository is deleted, also none in the workspace's folder.
+  work is stopped, also what its schedules started in other chats. No Git repository is deleted, also none in the workspace's folder.
   Entries that apply to everything, the usage costs and the audit log (without
   content) stay too. So does what earlier deletions turned into entries for
   everything, because it cannot be told apart from your other entries: delete it by

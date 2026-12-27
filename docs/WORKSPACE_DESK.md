@@ -130,7 +130,8 @@ could not look at every file.
 If something was added meanwhile, the dialog shows the new list and asks again. If
 agents keep changing it, choose "Stop the work only" first. You can close the
 dialog while the workspace is being deleted; a message says how it ended. If work
-does not stop, the workspace stays. Files that could not be removed are listed at
+does not stop, the workspace stays. Work that a schedule of this workspace does in a
+chat of another one is stopped too; the rest of that chat goes on. Files that could not be removed are listed at
 the end of the workspace list. Your default workspace cannot be deleted. The
 [API reference](API.md#deleting-a-workspace) lists every kind.
 

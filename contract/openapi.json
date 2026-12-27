@@ -29671,8 +29671,97 @@
             },
             "description": "Authentication required"
           },
-          "default": {
-            "description": "Response body not declared by the route; the conformance baseline records it."
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "workspaces": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "userId": {
+                            "type": "string"
+                          },
+                          "slug": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "isDefault": {
+                            "type": "boolean"
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "updatedAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "userId",
+                          "slug",
+                          "name",
+                          "isDefault",
+                          "createdAt",
+                          "updatedAt"
+                        ]
+                      }
+                    },
+                    "deletions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "workspaceId": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "stopping",
+                              "deleting",
+                              "cleaning",
+                              "done"
+                            ]
+                          },
+                          "left": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "failing": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "workspaceId",
+                          "name",
+                          "state",
+                          "left",
+                          "failing"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "workspaces"
+                  ]
+                }
+              }
+            },
+            "description": "The caller's own workspaces, and `deletions` when some were deleted in the last 30 days"
           }
         },
         "security": [

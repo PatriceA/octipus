@@ -433,6 +433,7 @@ impl World {
                 .await
                 .unwrap();
         }
+        std::fs::create_dir(at("data")).unwrap();
         let (state, app) = server(&pool);
         Self {
             pg,
@@ -557,7 +558,7 @@ impl World {
     async fn sweep_later(&self) {
         exec(
             &self.pool,
-            "UPDATE workspace_deletions SET created_at = created_at - interval '1 hour'",
+            "UPDATE workspace_deletions SET created_at = created_at - interval '1 hour', files_at = files_at - interval '1 hour'",
         )
         .await;
         super::sweep(&self.state).await;
@@ -1077,7 +1078,7 @@ async fn only_the_owner_in_person_and_only_what_was_shown() {
     let (status, again) = w
         .send("DELETE", &uri(GOES), "alice", HOME, Some(agreed.clone()))
         .await;
-    let done = json!({ "workspaceId": GOES.ws(), "name": "", "state": "done", "left": [], "failing": false });
+    let done = json!({ "workspaceId": GOES.ws(), "name": "Work dddddddd", "state": "done", "left": [], "failing": false });
     assert_eq!((status, &again), (StatusCode::OK, &done));
     assert_eq!(w.preview().await, done);
     assert_eq!(
@@ -1989,6 +1990,172 @@ async fn a_later_try_does_not_take_what_others_use_by_then() {
     w.end().await;
 }
 
+/// What the pass for late files cannot remove is said, and tried again. When
+/// that pass itself fails it waits.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_late_file_that_cannot_be_removed_is_told() {
+    let w = World::small().await;
+    write(&w.home(GOES).join("files/a.txt"));
+    assert_eq!(w.delete_now().await["state"], "done");
+    let state = "SELECT state || attempts || (finished_at > now() + interval '50 minutes')::text FROM workspace_deletions";
+    std::fs::rename(w.at("data"), w.at("away")).unwrap();
+    super::sweep(&w.state).await;
+    assert_eq!(w.texts(state).await, ["done0true"], "the disk is not there");
+    super::sweep(&w.state).await;
+    assert_eq!(w.preview().await["failing"], false);
+    std::fs::rename(w.at("away"), w.at("data")).unwrap();
+    // It cannot be looked at: a link in a circle on the way.
+    let user = w.home(GOES).parent().unwrap().to_owned();
+    std::fs::rename(&user, w.at("workspaces")).unwrap();
+    std::os::unix::fs::symlink(&user, &user).unwrap();
+    exec(
+        &w.pool,
+        "UPDATE workspace_deletions SET finished_at = now()",
+    )
+    .await;
+    super::sweep(&w.state).await;
+    let shown = w.preview().await;
+    assert_eq!(
+        (&shown["state"], &shown["name"], &shown["left"]),
+        (
+            &json!("cleaning"),
+            &json!("Work dddddddd"),
+            &json!([w.home(GOES)])
+        ),
+        "{shown}"
+    );
+    std::fs::remove_file(&user).unwrap();
+    std::fs::rename(w.at("workspaces"), &user).unwrap();
+    write(&w.home(GOES).join("late.txt"));
+    w.sweep_later().await;
+    assert!(!w.home(GOES).exists());
+    super::sweep(&w.state).await;
+    assert_eq!(
+        w.texts("SELECT state || attempts || name || work::text FROM workspace_deletions")
+            .await,
+        ["done0{}"]
+    );
+    w.end().await;
+}
+
+/// The days until files are given up count from when they began to go, not
+/// from the agreement.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_files_have_their_own_days() {
+    let mut w = World::small().await;
+    marked(&w, "purging").await;
+    let day = w.at("2026-12-01.jsonl");
+    write(&day.join("x"));
+    exec(&w.pool, &format!(
+        "UPDATE workspace_deletions SET created_at = now() - interval '30 days', attempts = 12;
+         INSERT INTO trajectory_runs (user_id, workspace_id, root_session_id, outcome, started_at, ended_at, jsonl_path, jsonl_line)
+           VALUES ('{ALICE}', '{0}', '{1}', 'success', now(), now(), '{2}', 1);",
+        GOES.ws(), GOES.id("sessions"), day.display())).await;
+    w.restart();
+    super::sweep(&w.state).await;
+    let shown = w.preview().await;
+    assert_eq!(
+        (&shown["state"], &shown["left"], &shown["failing"]),
+        (&json!("cleaning"), &json!([day]), &json!(false)),
+        "{shown}"
+    );
+    w.end().await;
+}
+
+/// More than is named is counted.
+#[test]
+fn what_is_left_is_named_up_to_a_number() {
+    let left: Vec<PathBuf> = (0..23).map(|i| format!("/f/{i}").into()).collect();
+    let lines = super::lines(&left);
+    assert_eq!(lines.lines().count(), 21);
+    assert!(lines.ends_with("/f/19\nand 3 more, named in the server log"));
+    assert_eq!(super::lines(&left[..1]), "/f/0");
+}
+
+/// What stays where the deletion does not go is said before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_it_does_not_reach_is_told() {
+    let w = World::small().await;
+    // An admin moved the workspace to another disk, and later the documents.
+    let home = w.home(GOES);
+    write(&w.at("disk/files/a.txt"));
+    std::fs::create_dir_all(home.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(w.at("disk"), &home).unwrap();
+    for name in ["a.pdf", "b.pdf"] {
+        write(&w.at("old").join(name));
+    }
+    write(&w.at("documents/c.pdf"));
+    let project = w.at("project");
+    std::fs::create_dir(&project).unwrap();
+    let chat = GOES.id("sessions");
+    exec(&w.pool, &format!(
+        "INSERT INTO documents (user_id, workspace_id, filename, original_name, mime_type, size, storage_path)
+           SELECT '{ALICE}', '{0}', 'x', 'x', 'x', 1, '{1}' || p FROM (VALUES ('old/a.pdf'), ('old/b.pdf'), ('documents/c.pdf')) v(p);
+         INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, context)
+           VALUES ('{chat}', '{ALICE}', '{0}', 'webchat', 'c', jsonb_build_object('projectPath', '{2}'));",
+        GOES.ws(), w.at("").display(), project.display())).await;
+    let shown = w.preview().await;
+    let stays = shown["stays"].as_array().unwrap();
+    for told in [
+        json!({ "kind": "linked_folder", "label": w.at("disk") }),
+        json!({ "kind": "documents_elsewhere", "label": w.at("old"), "count": 2 }),
+    ] {
+        assert!(stays.contains(&told), "{told}: {shown}");
+    }
+    assert_eq!(shown["files"]["complete"], true);
+    // Nobody can look at what Octipus kept in this project.
+    std::fs::remove_dir(&project).unwrap();
+    std::os::unix::fs::symlink(&project, &project).unwrap();
+    assert_eq!(w.preview().await["files"]["complete"], false);
+    std::fs::remove_file(&project).unwrap();
+    std::fs::rename(w.at("data"), w.at("away")).unwrap();
+    assert_eq!(
+        w.preview().await["files"]["complete"],
+        false,
+        "the data folder is not there"
+    );
+    std::fs::rename(w.at("away"), w.at("data")).unwrap();
+    assert_eq!(w.delete_now().await["state"], "done");
+    assert!(!home.is_symlink() && w.at("disk/files/a.txt").exists());
+    assert!(w.at("old/a.pdf").exists() && !w.at("documents/c.pdf").exists());
+    w.end().await;
+}
+
+/// Outside the workspace's folder too, what a chat of another workspace works
+/// in stays, by whatever name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_in_an_upload_that_others_work_in_stays() {
+    let w = World::small().await;
+    let chat = GOES.id("sessions");
+    let project = w.at("project");
+    let upload = project.join(format!(".octipus/attachments/{chat}"));
+    write(&upload.join("unpacked/work.rs"));
+    write(&upload.join("a.png"));
+    let third = w.home(GOES).join("files/third");
+    write(&third.join("work.rs"));
+    write(&w.home(GOES).join("files/a.txt"));
+    std::os::unix::fs::symlink(&third, w.at("shortcut")).unwrap();
+    exec(&w.pool, &format!(
+        "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, context) VALUES
+           ('{chat}', '{ALICE}', '{0}', 'webchat', 'c', jsonb_build_object('projectPath', '{1}')),
+           ('{2}', '{ALICE}', '{3}', 'webchat', 'h', jsonb_build_object('projectPath', '{4}')),
+           ('{5}', '{ALICE}', '{3}', 'webchat', 's', jsonb_build_object('projectPath', '{6}'));",
+        GOES.ws(), project.display(), HOME.id("sessions"), HOME.ws(), upload.join("unpacked").display(),
+        HOME.id("second"), w.at("shortcut").display())).await;
+    let shown = w.preview().await;
+    for path in [upload.join("unpacked"), third.clone()] {
+        let told = json!({ "kind": "repository", "label": path });
+        assert!(
+            shown["stays"].as_array().unwrap().contains(&told),
+            "{told}: {shown}"
+        );
+    }
+    assert_eq!(w.delete_now().await["state"], "done");
+    assert!(upload.join("unpacked/work.rs").exists() && !upload.join("a.png").exists());
+    assert!(third.join("work.rs").exists() && !w.home(GOES).join("files/a.txt").exists());
+    w.end().await;
+}
+
 /// Files nobody can remove are given up in the end, and still named.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn files_that_never_go_are_left_to_the_owner() {
@@ -2000,13 +2167,30 @@ async fn files_that_never_go_are_left_to_the_owner() {
         &w.pool,
         &format!(
             "DELETE FROM sessions; DELETE FROM workspaces WHERE id = '{}';
-         UPDATE workspace_deletions SET created_at = now() - interval '8 days', work = '{}';",
+         UPDATE workspace_deletions SET created_at = now() - interval '20 days', files_at = now() - interval '8 days', attempts = 8, work = '{}';",
             GOES.ws(),
-            json!({ "trajectories": [day], "homes": [w.home(GOES)] })
+            json!({ "roots": [w.at("disk")], "trajectories": [day], "homes": [w.home(GOES)] })
         ),
     )
     .await;
     w.restart();
+    let now = "SELECT state || attempts || (work = '{}')::text FROM workspace_deletions";
+    super::sweep(&w.state).await;
+    assert_eq!(w.texts(now).await, ["files9false"]);
+    assert!(
+        w.home(GOES).join("files/a.txt").exists(),
+        "the disk is not there: nothing counts as removed"
+    );
+    // A try that did not come to the files gives nothing up.
+    exec(&w.pool, "UPDATE workspace_deletions SET attempts = 20").await;
+    super::sweep(&w.state).await;
+    assert_eq!(w.texts(now).await, ["files21false"]);
+    // Neither does one that was off for so long and has just begun again.
+    std::fs::create_dir(w.at("disk")).unwrap();
+    exec(&w.pool, "UPDATE workspace_deletions SET attempts = 2").await;
+    super::sweep(&w.state).await;
+    assert_eq!(w.texts(now).await, ["files3false"]);
+    exec(&w.pool, "UPDATE workspace_deletions SET attempts = 9").await;
     super::sweep(&w.state).await;
     super::sweep(&w.state).await;
     let shown = w.preview().await;
@@ -2018,7 +2202,7 @@ async fn files_that_never_go_are_left_to_the_owner() {
     assert_eq!(
         w.texts("SELECT work::text || attempts FROM workspace_deletions")
             .await,
-        ["{}1"]
+        ["{}10"]
     );
     assert!(!w.home(GOES).exists());
     w.end().await;
@@ -2056,6 +2240,19 @@ async fn the_work_can_be_stopped_without_deleting() {
     assert_eq!(w.preview().await["running"]["pipelines"], 1);
     let (status, body) = w.send("POST", &path, "alice", GOES, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    let why = [
+        "SELECT error FROM background_jobs",
+        "SELECT to_jsonb(p)::text FROM pipelines p WHERE title = 'P'",
+    ];
+    assert_eq!(
+        w.texts(why[0]).await,
+        ["The owner stopped the work in the workspace."]
+    );
+    let pipeline = w.texts(why[1]).await.concat();
+    assert!(
+        pipeline.contains("workspace_stopped") && !pipeline.contains("deleted"),
+        "{pipeline}"
+    );
     assert_eq!(
         body["running"],
         json!({ "chats": 0, "agents": 0, "pipelines": 0, "jobs": 0, "scans": 0, "companion": false })
@@ -2218,7 +2415,7 @@ async fn a_scan_removes_no_file_of_a_workspace_that_goes() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn what_stays_is_found_behind_a_linked_data_folder() {
     let mut w = World::small().await;
-    std::fs::create_dir(w.at("disk")).unwrap();
+    std::fs::rename(w.at("data"), w.at("disk")).unwrap();
     std::os::unix::fs::symlink(w.at("disk"), w.at("data")).unwrap();
     let files = w.home(GOES).join("files");
     let stays = ["listed", "others", "others-real", "environment", "chat"];
@@ -2275,7 +2472,10 @@ async fn a_file_somebody_names_by_then_stays() {
     marked(&w, "files").await;
     let (project, documents) = (w.at("project"), w.at("documents"));
     let output = |n: &str| format!("tool-output/call_{n}.txt");
-    let names = ["chat", "note", "task", "nobody"].map(output);
+    let names = [
+        "chat", "note", "task", "artifact", "schedule", "comment", "fact", "record", "nobody",
+    ]
+    .map(output);
     for name in &names {
         write(&project.join(".octipus").join(name));
     }
@@ -2290,13 +2490,24 @@ async fn a_file_somebody_names_by_then_stays() {
          INSERT INTO messages (session_id, role, content) VALUES ('{chat}', 'tool', 'saved at /p/.octipus/{0} ');
          INSERT INTO notes (user_id, slug, title, body, body_sha256) VALUES ('{ALICE}', 'n', 'N', 'See .octipus/{1}.', 'x');
          INSERT INTO tasks (user_id, workspace_id, title, notes) VALUES ('{ALICE}', '{home}', 'T', '.octipus/{2}');
-         INSERT INTO documents (user_id, filename, original_name, mime_type, size, storage_path) VALUES ('{ALICE}', 'x', 'x', 'x', 1, '{3}');",
-        names[0], names[1], names[2], stored[0].display(), goes = GOES.ws(), home = HOME.ws(), chat = HOME.id("sessions"),
+         INSERT INTO artifacts (id, slug, workspace_id, created_by_user_id, title, type) VALUES ('{artifact}', 'a', '{home}', '{ALICE}', 'A', (enum_range(NULL::artifact_type))[1]);
+         INSERT INTO artifact_versions (artifact_id, html_template) VALUES ('{artifact}', '<img src=\".octipus/{3}\">');
+         INSERT INTO hooks (user_id, workspace_id, name, trigger, trigger_config, action, action_config) VALUES
+           ('{ALICE}', '{home}', 'H', 'schedule', '{{}}', 'spawn_agent', '{{\"agentPrompt\":\"Read .octipus/{4}\"}}');
+         INSERT INTO task_comments (task_id, user_id, author_kind, author_ref, body) SELECT id, user_id, 'user', user_id::text, 'See .octipus/{5}' FROM tasks;
+         INSERT INTO memories (user_id, fact_type, content, embedding, embedding_version) VALUES ('{ALICE}', 'x', 'It is in .octipus/{6}', '[0.5]', 'x');
+         INSERT INTO record_types (id, user_id, workspace_id, key, name) VALUES ('{artifact}', '{ALICE}', '{home}', 'k', 'K');
+         INSERT INTO records (user_id, workspace_id, type_id, data) VALUES ('{ALICE}', '{home}', '{artifact}', '{{\"file\":\".octipus/{7}\"}}');
+         INSERT INTO documents (user_id, filename, original_name, mime_type, size, storage_path) VALUES ('{ALICE}', 'x', 'x', 'x', 1, '{document}');",
+        names[0], names[1], names[2], names[3], names[4], names[5], names[6], names[7],
+        document = stored[0].display(), artifact = HOME.id("artifacts"), goes = GOES.ws(), home = HOME.ws(), chat = HOME.id("sessions"),
         work = json!({ "folders": [project], "kept": names, "documentsRoot": documents, "documents": stored }))).await;
     w.restart();
     super::sweep(&w.state).await;
-    let there = names.map(|n| project.join(".octipus").join(n).exists());
-    assert_eq!(there, [true, true, true, false]);
+    let there = names
+        .clone()
+        .map(|n| project.join(".octipus").join(n).exists());
+    assert_eq!(there, std::array::from_fn(|i| i < 8), "{names:?}");
     assert_eq!(stored.map(|d| d.exists()), [true, false]);
     w.end().await;
 }
@@ -2309,13 +2520,17 @@ fn with_own_worktrees(name: &str) -> bool {
         return true;
     }
     let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    std::fs::create_dir(home.join("trees")).unwrap();
     let run = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             &format!("routes::workspace_deletion::pg_tests::{name}"),
             "--exact",
             "--nocapture",
         ])
-        .env("OCTIPUS_WORKTREES_DIR", dir.path().canonicalize().unwrap())
+        .env("OCTIPUS_WORKTREES_DIR", home.join("trees"))
+        // The lanes of pipelines are below it.
+        .env("HOME", &home)
         .env(RUN, "1")
         .status()
         .unwrap();
@@ -2323,21 +2538,25 @@ fn with_own_worktrees(name: &str) -> bool {
     false
 }
 
-/// A clean worktree goes, its branch and everything only it has stay.
+/// A clean worktree goes, its branch and everything only it has stay. The
+/// lanes of pipelines are where the product makes them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_worktree_goes_unless_something_is_only_in_it() {
     if !with_own_worktrees("a_worktree_goes_unless_something_is_only_in_it") {
         return;
     }
-    let w = World::small().await;
-    let git = |dir: &Path, args: &[&str]| {
-        let run = std::process::Command::new("git")
+    let mut w = World::small().await;
+    let run = |dir: &Path, args: &[&str]| {
+        std::process::Command::new("git")
             .arg("-C")
             .arg(dir)
             .args(["-c", "user.name=t", "-c", "user.email=t@t"])
             .args(args)
             .output()
-            .unwrap();
+            .unwrap()
+    };
+    let git = |dir: &Path, args: &[&str]| {
+        let run = run(dir, args);
         assert!(run.status.success(), "{args:?}: {run:?}");
         String::from_utf8(run.stdout).unwrap()
     };
@@ -2347,58 +2566,150 @@ async fn a_worktree_goes_unless_something_is_only_in_it() {
     git(&repo, &["init", "-q"]);
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-q", "-m", "c"]);
-    let trees = PathBuf::from(std::env::var("OCTIPUS_WORKTREES_DIR").unwrap());
-    let ids = ["clean", "dirty", "nested", "modules"];
-    for id in ids {
-        let (tree, branch) = (trees.join(id), format!("octipus/{id}"));
-        git(
-            &repo,
-            &[
-                "worktree",
-                "add",
-                "-q",
-                "-b",
-                &branch,
-                tree.to_str().unwrap(),
-            ],
-        );
-        write(&tree.join("build/out.o"));
-        exec(&w.pool, &format!(
+    let trees = octipus_agent::swarm::worktrees_root();
+    let lanes_home = crate::agent_host::pipeline_effects::lanes_home();
+    let lanes =
+        |run: &str| octipus_agent::pipeline_lanes::lanes_for(repo.clone(), &lanes_home, run);
+    let add = |tree: &Path, branch: &str| {
+        let tree = tree.to_str().unwrap();
+        git(&repo, &["worktree", "add", "-q", "-b", branch, tree]);
+        write(&Path::new(tree).join("build/out.o"));
+    };
+    // The chat, run and item of a worktree.
+    let mut n = 0;
+    let mut record = |id: &str, tree: &Path| {
+        n += 1;
+        format!(
             "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id) VALUES
                ('{0}', '{ALICE}', '{1}', 'webchat', '{id}');
              INSERT INTO pipelines (id, root_agent_id, session_id, user_id, workspace_id, title, type, status) VALUES
                ('{0}', 'a', '{0}', '{ALICE}', '{1}', 'P', 'custom', 'completed');
              INSERT INTO plan_items (pipeline_id, ordinal, title, lane) VALUES
-               ('{0}', 1, 'i', jsonb_build_object('worktree', jsonb_build_object('path', '{2}')));",
-            GOES.id(id), GOES.ws(), tree.display())).await;
+               ('{0}', {n}, 'i', jsonb_build_object('worktree', jsonb_build_object('path', '{2}')));",
+            GOES.id(id), GOES.ws(), tree.display())
+    };
+    let ids = ["clean", "dirty", "nested", "modules", "relative", "used"];
+    for id in ids {
+        add(&trees.join(id), &format!("octipus/{id}"));
+        exec(&w.pool, &record(id, &trees.join(id))).await;
+    }
+    let lane_ids = ["clean", "dirty", "locked", "later"];
+    let lane = lane_ids.map(|id| lanes(&format!("{id}-0000-run")).path(&format!("{id}-0000-item")));
+    for (id, tree) in lane_ids.iter().zip(&lane) {
+        let branch = octipus_agent::pipeline_lanes::GitLanes::branch(&format!("{id}-0000-item"));
+        add(tree, &branch);
+        exec(&w.pool, &record(&format!("lane-{id}"), tree)).await;
     }
     write(&trees.join("dirty/new.rs"));
+    write(&lane[1].join("new.rs"));
     // Git ignores it and says that the worktree is clean.
     write(&trees.join("nested/build/clone/unpushed.rs"));
     git(&trees.join("nested/build/clone"), &["init", "-q"]);
     std::fs::create_dir_all(repo.join(".git/worktrees/modules/modules/sub")).unwrap();
-    let shown = w.preview().await;
-    let stays: Vec<&Value> = shown["stays"]
-        .as_array()
-        .unwrap()
+    // Git can link a worktree by a relative path.
+    let up = "../".repeat(trees.join("relative").components().count() - 1);
+    let link = format!("{up}{}", repo.display().to_string().trim_start_matches('/'));
+    std::fs::write(
+        trees.join("relative/.git"),
+        format!("gitdir: {link}/.git/worktrees/relative\n"),
+    )
+    .unwrap();
+    // A chat of another workspace works in a clean one.
+    exec(
+        &w.pool,
+        &format!(
+        "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, context) VALUES
+           ('{}', '{ALICE}', '{}', 'webchat', 'h', jsonb_build_object('projectPath', '{}'))",
+        HOME.id("sessions"), HOME.ws(), trees.join("used").display()),
+    )
+    .await;
+    let staying = |shown: &Value| -> Vec<Value> {
+        let stays = shown["stays"].as_array().unwrap().iter();
+        stays
+            .filter(|s| s["kind"] == "worktree")
+            .map(|s| s["label"].clone())
+            .collect()
+    };
+    let mut told: Vec<PathBuf> = ["dirty", "modules", "nested", "used"]
         .iter()
-        .filter(|s| s["kind"] == "worktree")
-        .map(|s| &s["label"])
+        .map(|id| trees.join(id))
+        .chain([lane[1].clone()])
         .collect();
+    let sorted = |paths: &[PathBuf]| {
+        let mut all: Vec<Value> = paths.iter().map(|p| json!(p)).collect();
+        all.sort_by_key(ToString::to_string);
+        all
+    };
+    let before = w.preview().await;
+    let mut shown = staying(&before);
+    shown.sort_by_key(ToString::to_string);
+    assert_eq!(shown, sorted(&told));
+
+    // Another one stays: that is agreed to again.
+    write(&trees.join("clean/new.rs"));
+    let (status, asked) = w.delete(&before).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{asked}");
+    told.push(trees.join("clean"));
+    let mut shown = staying(&asked["preview"]);
+    shown.sort_by_key(ToString::to_string);
+    assert_eq!(shown, sorted(&told));
+    std::fs::remove_file(trees.join("clean/new.rs")).unwrap();
+
+    // Git refuses to remove a locked one, whoever asks. Another gets its
+    // first change only after it was shown.
+    git(&repo, &["worktree", "lock", lane[2].to_str().unwrap()]);
+    let before = w.preview().await;
+    let digest = before["digest"].as_str().unwrap().to_owned();
+    let t = super::Target {
+        id: GOES.ws(),
+        user_id: ALICE.into(),
+        name: "Work dddddddd".into(),
+        files_dir: GOES.ws(),
+    };
+    let lease = super::mark(&w.state, &w.pool, &t, &digest)
+        .await
+        .unwrap()
+        .unwrap_or_else(|_| panic!("it changed"));
+    write(&lane[3].join("new.rs"));
+    std::fs::remove_file(trees.join("dirty/new.rs")).unwrap();
+    super::agreed(&w.state, &t).await.unwrap();
+    lease.release().await;
+    let shown = w.preview().await;
+    let mut left = shown["left"].as_array().unwrap().clone();
+    left.sort_by_key(ToString::to_string);
     assert_eq!(
-        json!(stays),
-        json!(["dirty", "modules", "nested"].map(|id| trees.join(id)))
+        (&shown["state"], left),
+        (&json!("cleaning"), sorted(&lane[2..])),
+        "{shown}"
     );
-    assert_eq!(w.delete_now().await["state"], "done");
+    assert!(!trees.join("clean").exists() && !trees.join("relative").exists());
+    assert!(!lane[0].parent().unwrap().exists(), "nor its folder");
+    for (stays, file) in [
+        // It was shown to stay, so it does, also when it is clean by now.
+        (trees.join("dirty"), "a.rs"),
+        (trees.join("modules"), "build/out.o"),
+        (trees.join("nested"), "build/clone/unpushed.rs"),
+        (trees.join("used"), "build/out.o"),
+        (lane[1].clone(), "new.rs"),
+        (lane[2].clone(), "build/out.o"),
+        (lane[3].clone(), "new.rs"),
+    ] {
+        assert!(stays.join(file).exists(), "{}", stays.display());
+    }
+
+    // Once nothing is in the way any more the rest goes too.
+    git(&repo, &["worktree", "unlock", lane[2].to_str().unwrap()]);
+    std::fs::remove_file(lane[3].join("new.rs")).unwrap();
+    w.restart();
+    w.sweep_later().await;
+    assert_eq!(w.preview().await["state"], "done");
+    assert!(!lane[2].exists() && !lane[3].exists() && lane[1].exists());
+    let branches = git(&repo, &["branch", "--list", "octipus*"]);
     assert_eq!(
-        ids.map(|id| trees.join(id).join("build/out.o").exists()),
-        [false, true, true, true]
+        branches.lines().count(),
+        ids.len() + lane.len(),
+        "{branches}"
     );
-    assert!(!trees.join("clean").exists());
-    assert!(trees.join("dirty/new.rs").exists());
-    assert!(trees.join("nested/build/clone/unpushed.rs").exists());
-    let branches = git(&repo, &["branch", "--list", "octipus/*"]);
-    assert_eq!(branches.lines().count(), 4, "{branches}");
     w.end().await;
 }
 

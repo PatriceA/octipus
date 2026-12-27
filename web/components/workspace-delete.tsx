@@ -60,7 +60,9 @@ function staying({ kind, label = '', count = 0 }: WorkspaceDeletion['stays'][num
     case 'usage_history': return 'What the work here has cost, without its content: spending limits still count it';
     case 'audit_history': return 'The audit log, without the content of this workspace';
     case 'vendor_history': return 'The history that command-line agents such as Claude Code or Codex keep themselves';
-    case 'worktree': return `The worktree ${label}: it holds changes nobody committed or a repository of its own`;
+    case 'worktree': return `The worktree ${label}: it holds changes nobody committed or a repository of its own, or something else works in it`;
+    case 'linked_folder': return `The files in ${label}: the workspace’s folder is a link to them`;
+    case 'documents_elsewhere': return `${several(count, 'document file', 'document files')} in ${label}, outside the folder for documents`;
     case 'backups': return 'Backups made before now, until the server replaces them';
     default: return [`Other: ${kind}`, count ? number(count) : '', label].filter(Boolean).join(' ');
   }
@@ -85,9 +87,10 @@ const list = 'mt-1 list-disc space-y-0.5 pl-5 text-on-surface-variant [overflow-
 
 /** Shows what deleting `workspace` does, and does it once its name is typed. */
 export function DeleteWorkspaceDialog({ workspace, onClose }: { workspace: { id: string; name: string }; onClose: () => void }) {
-  const { deleteWorkspace } = useWorkspace();
+  const { deleteWorkspace, followDeletion } = useWorkspace();
   const { forget } = useChatMemory();
   const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const problem = useRef<HTMLParagraphElement>(null);
   const [shown, setShown] = useState<WorkspaceDeletion | null>(null);
   const [typed, setTyped] = useState('');
@@ -96,6 +99,8 @@ export function DeleteWorkspaceDialog({ workspace, onClose }: { workspace: { id:
   /** How far it is, once the server has confirmed it. */
   const [now, setNow] = useState<DeletionProgress | null>(null);
   const [error, setError] = useState('');
+  /** The user stopped the work, and nothing runs any more. */
+  const [stopped, setStopped] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [left] = useState(() => new AbortController());
 
@@ -137,6 +142,7 @@ export function DeleteWorkspaceDialog({ workspace, onClose }: { workspace: { id:
     setBusy(agreed ? 'deleting' : 'following');
     setNow(null);
     setError('');
+    setStopped(false);
     try {
       await deleteWorkspace({ id, name: agreed?.called ?? name }, agreed && { digest: agreed.digest, name: agreed.name }, left.signal, setNow);
       if (left.signal.aborted) return;
@@ -172,20 +178,33 @@ export function DeleteWorkspaceDialog({ workspace, onClose }: { workspace: { id:
 
   /** A deletion goes on without the dialog. */
   function close() {
-    if (busy === 'deleting' || busy === 'following') left.abort();
+    left.abort();
     onClose();
   }
 
   async function stopWork() {
+    if (busy) return;
     setBusy('stopping');
     setError('');
+    setStopped(false);
     setTyped('');
     try {
       const answer = deletionAnswerSchema.parse(await api.post<unknown>(`/me/workspaces/${id}/deletion/stop`));
+      if (left.signal.aborted) {
+        // Agreed to elsewhere meanwhile: this dialog is not there to say so.
+        if ('state' in answer) followDeletion({ id, name });
+        return;
+      }
       if ('state' in answer) return await run(null);
       setShown(answer);
       if (working(answer.running).length) setError('Some work is still running. It may need a moment longer, or new work has started.');
+      else {
+        // The button goes, and the list may have changed: read it from the start.
+        setStopped(true);
+        heading.current?.focus();
+      }
     } catch (err) {
+      if (left.signal.aborted) return;
       console.warn('Stopping the work of a workspace failed', err);
       setError(`The work could not be stopped: ${err instanceof Error ? err.message : 'unknown error'}`);
     }
@@ -198,6 +217,7 @@ export function DeleteWorkspaceDialog({ workspace, onClose }: { workspace: { id:
   }
 
   const work = shown ? working(shown.running) : [];
+  const deleting = busy === 'deleting' || busy === 'following';
   return (
     <dialog
       ref={dialog}
@@ -208,11 +228,10 @@ export function DeleteWorkspaceDialog({ workspace, onClose }: { workspace: { id:
     >
       <form className="space-y-4 p-4 sm:p-5" onSubmit={submit}>
         <div className="space-y-1">
-          <h2 id="delete-workspace-title" tabIndex={-1} autoFocus className="text-base font-semibold [overflow-wrap:anywhere] focus:outline-none">Delete {shown?.name ?? workspace.name}?</h2>
+          <h2 ref={heading} id="delete-workspace-title" tabIndex={-1} autoFocus className="text-base font-semibold [overflow-wrap:anywhere] focus:outline-none">Delete {shown?.name ?? workspace.name}?</h2>
           <p>The workspace and everything that belongs to it alone is deleted. <strong className="font-semibold">This cannot be undone.</strong></p>
         </div>
         {error && <p ref={problem} role="alert" tabIndex={-1} className="rounded-lg bg-error-container/60 px-3 py-2 text-on-surface [overflow-wrap:anywhere] focus:outline-none">{error}</p>}
-        {!shown && !error && !busy && <p role="status" className="text-on-surface-variant">Looking up what is in it…</p>}
         {shown && <>
           <section aria-labelledby="delete-workspace-gone">
             <h3 id="delete-workspace-gone" className={section}>What is deleted</h3>
@@ -238,7 +257,7 @@ export function DeleteWorkspaceDialog({ workspace, onClose }: { workspace: { id:
             <p className="mt-1 text-on-surface-variant">
               {work.length ? `Running or waiting now: ${work.join(', ')}.` : 'Nothing is running in it right now.'} Whatever still runs when you delete it is stopped first and does not continue.
             </p>
-            {work.length > 0 && <button type="button" disabled={!!busy} onClick={() => void stopWork()} className="desk-secondary mt-2 disabled:cursor-not-allowed disabled:opacity-50">
+            {work.length > 0 && <button type="button" aria-disabled={!!busy} onClick={() => void stopWork()} className="desk-secondary mt-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-50">
               {busy === 'stopping' ? 'Stopping…' : 'Stop the work only'}
             </button>}
           </section>
@@ -248,7 +267,7 @@ export function DeleteWorkspaceDialog({ workspace, onClose }: { workspace: { id:
               type="text"
               value={typed}
               onChange={event => setTyped(event.target.value)}
-              disabled={!!busy}
+              readOnly={!!busy}
               autoComplete="off"
               autoCapitalize="off"
               spellCheck={false}
@@ -256,16 +275,19 @@ export function DeleteWorkspaceDialog({ workspace, onClose }: { workspace: { id:
             />
           </label>
         </>}
-        {(busy === 'deleting' || busy === 'following') && <p role="status" className="text-on-surface-variant">
-          {busy === 'deleting' && !now ? 'The server has not confirmed this yet. If you close this, a message says how it ended.'
-            : <>{busy === 'following' && 'You already agreed to this. '}Stopping its work and deleting. {now?.failing ? FAILING : 'This can take half a minute, and goes on when you close this.'}</>}
-        </p>}
+        {/* Always there, so that a screen reader says what appears in it. */}
+        <p role="status" className="text-on-surface-variant empty:!mt-0">
+          {deleting ? busy === 'deleting' && !now ? 'The server has not confirmed this yet. If you close this, a message says how it ended.'
+            : <>{busy === 'following' && 'You already agreed to this. '}Stopping its work and deleting. {now?.failing ? FAILING : 'This can take half a minute, and goes on when you close this.'}</>
+            : stopped ? 'The work was stopped. Nothing was deleted.'
+              : !shown && !error && 'Looking up what is in it…'}
+        </p>
         <div className="flex flex-wrap justify-end gap-2">
-          <button type="button" onClick={close} className="desk-secondary">{busy === 'deleting' || busy === 'following' ? 'Close' : 'Keep it'}</button>
+          <button type="button" onClick={close} className="desk-secondary">{shown && !deleting ? 'Keep it' : 'Close'}</button>
           {!shown && error && !busy && <button type="button" onClick={() => { setError(''); setAttempt(n => n + 1); }} className="desk-primary">Try again</button>}
-          {shown && <button type="submit" disabled={!!busy || !isWorkspaceName(typed, shown.name)}
-            className="inline-flex items-center justify-center rounded-lg bg-error px-3.5 py-2.5 text-xs font-semibold text-on-error disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer">
-            {busy === 'deleting' || busy === 'following' ? 'Deleting…' : 'Delete workspace'}
+          {shown && <button type="submit" disabled={!isWorkspaceName(typed, shown.name)} aria-disabled={!!busy}
+            className="inline-flex items-center justify-center rounded-lg bg-error px-3.5 py-2.5 text-xs font-semibold text-on-error disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 cursor-pointer">
+            {deleting ? 'Deleting…' : 'Delete workspace'}
           </button>}
         </div>
       </form>

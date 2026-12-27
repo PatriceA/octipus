@@ -50,17 +50,34 @@ fn open() -> String {
         "(CASE WHEN state = 'done' THEN work <> '{{}}' AND finished_at <= now() - interval '{late} seconds' ELSE {DUE} END)"
     )
 }
-/// One that failed is tried again 2, 4, 8 … minutes after the agreement, and
-/// every six hours in the end.
-const DUE: &str = "(attempts = 0 OR now() >= created_at + interval '1 minute' *
+/// One that failed is tried again 2, 4, 8 … minutes after the agreement, or
+/// after the files began to go, and every six hours in the end.
+const DUE: &str = "(attempts = 0 OR now() >= coalesce(files_at, created_at) + interval '1 minute' *
     (CASE WHEN attempts < 9 THEN power(2, attempts) ELSE 360 * (attempts - 8) END))";
 /// A repeated request gets its answer for this long.
 const KEEP_ANSWER: &str = "30 days";
-/// Files that could not be removed for so long are left to the owner.
-const OVERDUE: &str = "state = 'files' AND created_at < now() - interval '7 days'";
+/// Files that could not be removed for so long, and so often, are left to the
+/// owner. A server that was off did not try.
+const OVERDUE: &str = "state = 'files' AND files_at < now() - interval '7 days' AND attempts >= 9";
 /// So many of the things that are left are named.
 const MAX_LEFT: usize = 20;
-const REASON: &str = "The workspace is being deleted.";
+
+/// Why the work is stopped, as whoever finds it stopped reads it.
+#[derive(Clone, Copy)]
+struct Why {
+    reason: &'static str,
+    /// `interruption.event` of a pipeline.
+    event: &'static str,
+}
+
+const DELETING: Why = Why {
+    reason: "The workspace is being deleted.",
+    event: "workspace_deleted",
+};
+const STOP_ONLY: Why = Why {
+    reason: "The owner stopped the work in the workspace.",
+    event: "workspace_stopped",
+};
 
 /// Held while a process works on one deletion. It is a lock of a database
 /// connection of its own, so that it ends with the process.
@@ -182,7 +199,8 @@ fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 async fn places(state: &AppState, t: &Target) -> Result<Places, Failure> {
-    let home = workspace_dir(&data_root(native(state)?).await?, &t.user_id, &t.files_dir)?;
+    let data = data_root(native(state)?).await?;
+    let home = workspace_dir(&data, &t.user_id, &t.files_dir)?;
     let documents_root = super::documents::documents_root(state).await;
     let sp = match super::spaces::Sp::new(state).await {
         Ok(sp) => sp,
@@ -192,6 +210,7 @@ async fn places(state: &AppState, t: &Target) -> Result<Places, Failure> {
     let bundles = super::artifacts::bundles_root(&sp);
     let mut found = Places {
         home,
+        data,
         documents: documents_root
             .join("users")
             .join(&t.user_id)
@@ -242,14 +261,24 @@ fn roots(environment: &Value) -> Vec<String> {
 }
 
 /// The worktrees of `paths` that stay, as far as they are Octipus's own.
-async fn unsaved(paths: &[String]) -> Vec<String> {
+/// `used` is what something else uses.
+async fn unsaved(paths: &[PathBuf], used: &[PathBuf]) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    for path in paths.iter().filter(|p| own_worktree(FsPath::new(p))) {
-        if worktree_stays(FsPath::new(path)).await {
+    for path in paths.iter().filter(|p| own_worktree(p).is_some()) {
+        if !files::is_missing(path).unwrap_or(false)
+            && (has_one_of(path, used) || worktree_stays(path).await)
+        {
             out.push(path.clone());
         }
     }
     out
+}
+
+/// Whether one of `used` is in `path`, or is it.
+fn has_one_of(path: &FsPath, used: &[PathBuf]) -> bool {
+    files::both(&[path.to_owned()])
+        .iter()
+        .any(|p| used.iter().any(|u| u.starts_with(p)))
 }
 
 /// Something is only in this worktree: uncommitted work, or a repository that
@@ -264,18 +293,72 @@ async fn worktree_stays(path: &FsPath) -> bool {
         .unwrap_or(true)
 }
 
-fn own_worktree(path: &FsPath) -> bool {
-    path.is_dir()
-        && path.parent().is_some_and(|p| {
-            p == octipus_agent::swarm::worktrees_root()
-                || p == crate::agent_host::pipeline_effects::lanes_home()
-        })
+/// The branch of a worktree that Octipus made at `path`, for an agent or for
+/// a lane of a pipeline; `None` for any other folder.
+fn own_worktree(path: &FsPath) -> Option<String> {
+    let (id, parent) = (path.file_name()?.to_str()?, path.parent()?);
+    if is_lanes(parent) {
+        return Some(octipus_agent::pipeline_lanes::GitLanes::branch(id));
+    }
+    (parent == octipus_agent::swarm::worktrees_root())
+        .then(|| format!("{}{id}", octipus_agent::swarm::WORKTREE_BRANCH_PREFIX))
+}
+
+/// Whether `dir` holds the lanes of one pipeline.
+fn is_lanes(dir: &FsPath) -> bool {
+    dir.parent() == Some(&crate::agent_host::pipeline_effects::lanes_home())
+        && dir
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("lanes-"))
+}
+
+/// Whether the worktree is gone. Its branch stays.
+async fn remove_own_worktree(path: &FsPath, branch: &str) -> bool {
+    match files::is_missing(path) {
+        Ok(true) => {}
+        Ok(false) => {
+            let (Some(repo), Some(id)) = (
+                purge::repo_of(path),
+                path.file_name().and_then(|n| n.to_str()),
+            ) else {
+                tracing::warn!(path = %path.display(), "A worktree of a deleted workspace has no repository any more; it stays");
+                return false;
+            };
+            if worktree_stays(path).await {
+                tracing::warn!(path = %path.display(), "A worktree of a deleted workspace holds something that is only there; it stays");
+                return false;
+            }
+            let done = octipus_agent::swarm::remove_worktree(id, &repo, path, branch, false).await;
+            if !done.removed {
+                // Why is in the log.
+                return false;
+            }
+        }
+        Err(e) => {
+            tracing::warn!(path = %path.display(), err = %e, "A worktree of a deleted workspace cannot be read");
+            return false;
+        }
+    }
+    // The last one of a pipeline; not while it has another.
+    if let Some(lanes) = path.parent().filter(|p| is_lanes(p)) {
+        let _ = std::fs::remove_dir(lanes);
+    }
+    true
 }
 
 async fn look(c: &mut PgConnection, t: &Target, places: &Places) -> Result<Preview, Failure> {
     let tree = content::tree(c, t, places).await?;
-    let unsaved = unsaved(&content::worktrees(c, &t.id).await?).await;
-    content::preview(c, t, places, &tree, &unsaved).await
+    let worktrees = content::worktrees(c, &t.id).await?;
+    let worktrees: Vec<PathBuf> = worktrees.into_iter().map(PathBuf::from).collect();
+    let used = content::shared_folders(c, &t.id, &worktrees, &places.other_roots).await?;
+    let staying = unsaved(&worktrees, &used).await;
+    let mut preview = content::preview(c, t, places, &tree, &staying).await?;
+    preview.work = Work {
+        roots: tree.roots,
+        staying,
+        ..Work::default()
+    };
+    Ok(preview)
 }
 
 fn no_store(reply: Reply) -> Response {
@@ -350,7 +433,7 @@ pub(crate) async fn stop_work(
     let found = target(&mut *db.acquire().await?, user, &id, "").await?;
     if let Ok(t) = found {
         // What still runs then is in the answer.
-        stopped(&state, db, &t, STOP_ONLY_WITHIN).await?;
+        stopped(&state, db, &t, STOP_ONLY_WITHIN, STOP_ONLY).await?;
     }
     shown(&state, user, &id).await.map(no_store)
 }
@@ -498,7 +581,7 @@ async fn agreed_before(db: &PgPool, user: &str, id: &str, reply: Reply) -> Resul
 /// After [`mark`]: stop the work and delete, or leave the workspace as it was.
 async fn agreed(state: &Arc<AppState>, t: &Target) -> Result<(), Failure> {
     let db = state.db()?;
-    let stopped = stopped(state, db, t, STOP_WITHIN).await;
+    let stopped = stopped(state, db, t, STOP_WITHIN, DELETING).await;
     if !matches!(stopped, Ok(true)) {
         if undo(db, &t.id).await? {
             tracing::warn!(workspace = %t.id, "A workspace was not deleted: its work did not stop");
@@ -548,8 +631,8 @@ async fn mark(
         .execute(&mut *tx)
         .await?;
     sqlx::query(
-        "INSERT INTO workspace_deletions (workspace_id, user_id, name, files_dir, digest, counts)
-         VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6::jsonb)",
+        "INSERT INTO workspace_deletions (workspace_id, user_id, name, files_dir, digest, counts, work)
+         VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6::jsonb, $7::jsonb)",
     )
     .bind(&t.id)
     .bind(&t.user_id)
@@ -557,6 +640,7 @@ async fn mark(
     .bind(&now.files_dir)
     .bind(digest)
     .bind(json!(content::map(&seen.counts)).to_string())
+    .bind(json!(seen.work).to_string())
     .execute(&mut *tx)
     .await?;
     // Before a sweep can see the row. Only one that has just taken an earlier
@@ -605,10 +689,11 @@ async fn stopped(
     db: &PgPool,
     t: &Target,
     within: Duration,
+    why: Why,
 ) -> Result<bool, Failure> {
     let until = tokio::time::Instant::now() + within;
     loop {
-        if !stop(state, db, t).await? {
+        if !stop(state, db, t, why).await? {
             return Ok(true);
         }
         if tokio::time::Instant::now() >= until {
@@ -619,11 +704,14 @@ async fn stopped(
 }
 
 /// Ask everything that runs in the workspace to stop; true while some does.
-async fn stop(state: &Arc<AppState>, db: &PgPool, t: &Target) -> Result<bool, Failure> {
+async fn stop(state: &Arc<AppState>, db: &PgPool, t: &Target, why: Why) -> Result<bool, Failure> {
     let user = t.user_id.as_str();
-    // Its schedules can work in a chat of another workspace: what they started
-    // there has the workspace's id, the chat goes on.
     let sessions = content::sessions(&mut *db.acquire().await?, &t.id).await?;
+    // Its schedules can work in a chat of another workspace. An agent there
+    // has the id of that workspace, and its origin names the schedule, also
+    // for a pipeline it started; the other work of the chat goes on.
+    let schedules = content::schedules(&mut *db.acquire().await?, &t.id).await?;
+    crate::schedule_actions::stop_runs(&schedules);
     let mut runs = false;
     let host = state.agents.get();
     if let Some(host) = host {
@@ -635,26 +723,29 @@ async fn stop(state: &Arc<AppState>, db: &PgPool, t: &Target) -> Result<bool, Fa
     let manager = crate::agent_host::live_manager(state);
     if let Some(manager) = &manager {
         let _ = manager.stop_workspace(&t.id, None, None);
+        let _ = manager.stop_hooks(&schedules);
         for session in &sessions {
             let _ = manager.stop_session(session, Some(user));
         }
     }
     state
         .approvals
-        .expire_scope(state, Some(user), Some(&t.id), REASON)
+        .expire_scope(state, Some(user), Some(&t.id), why.reason)
         .await?;
 
     let actor = octipus_agent::pipeline_walk::StopActor {
         user_id: user.to_owned(),
-        event: "workspace_deleted".into(),
+        event: why.event.into(),
     };
     let pipelines: Vec<(String, bool)> = sqlx::query_as(
         "SELECT id::text, status IN ('planning', 'running', 'awaiting_approval') FROM pipelines
-          WHERE (workspace_id = $1::uuid OR session_id::text = ANY($2))
+          WHERE (workspace_id = $1::uuid OR session_id::text = ANY($2)
+                 OR EXISTS (SELECT 1 FROM agents a WHERE a.id = root_agent_id AND a.origin->>'hookId' = ANY($3)))
             AND status NOT IN ('completed', 'failed')",
     )
     .bind(&t.id)
     .bind(&sessions)
+    .bind(&schedules)
     .fetch_all(db)
     .await?;
     for (id, open) in pipelines {
@@ -676,7 +767,7 @@ async fn stop(state: &Arc<AppState>, db: &PgPool, t: &Target) -> Result<bool, Fa
           WHERE workspace_id = $1::uuid AND status = 'queued'",
     )
     .bind(&t.id)
-    .bind(REASON)
+    .bind(why.reason)
     .execute(db)
     .await?;
     // A document that is being read ends by itself once its row is gone.
@@ -687,7 +778,7 @@ async fn stop(state: &Arc<AppState>, db: &PgPool, t: &Target) -> Result<bool, Fa
     .fetch_all(db)
     .await?;
     for id in &jobs {
-        super::plugin_host::stop_plugin_run(id, REASON);
+        super::plugin_host::stop_plugin_run(id, why.reason);
     }
 
     if let Some(host) = host {
@@ -696,7 +787,8 @@ async fn stop(state: &Arc<AppState>, db: &PgPool, t: &Target) -> Result<bool, Fa
             .any(|s| host.service.turns.is_running(s) || host.service.turns.queued(s) > 0);
     }
     let recorded: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT EXISTS (SELECT 1 FROM agents WHERE status = 'running' AND (workspace_id = $1::uuid OR session_id::text = ANY($2)))
+        "SELECT EXISTS (SELECT 1 FROM agents WHERE status = 'running' AND (workspace_id = $1::uuid OR session_id::text = ANY($2)
+                   OR origin->>'hookId' = ANY($3)))
              OR EXISTS (SELECT 1 FROM pipelines WHERE status IN ('planning', 'running', 'awaiting_approval')
                    AND (workspace_id = $1::uuid OR session_id::text = ANY($2)))
              OR {}",
@@ -704,8 +796,10 @@ async fn stop(state: &Arc<AppState>, db: &PgPool, t: &Target) -> Result<bool, Fa
     )))
     .bind(&t.id)
     .bind(&sessions)
+    .bind(&schedules)
     .fetch_one(db)
     .await?;
+    runs |= content::starting(&mut *db.acquire().await?, &schedules).await? > 0;
     // It ends at its next file.
     runs |= super::scan_folders::scanning(&mut *db.acquire().await?, &t.id).await? > 0;
     Ok(runs || recorded || !jobs.is_empty())
@@ -715,38 +809,46 @@ async fn stop(state: &Arc<AppState>, db: &PgPool, t: &Target) -> Result<bool, Fa
 
 /// Do the steps from `step` on. What fails is noted and done again by the
 /// sweep; files that cannot be removed for days are left to the owner, who
-/// is shown which.
+/// is shown which. Not after a try that did not come to all of them.
 async fn finish(state: &Arc<AppState>, db: &PgPool, t: &Target, step: &str) -> Result<(), Failure> {
-    let left = match steps(state, db, t, step).await {
+    let (left, all) = match steps(state, db, t, step).await {
         Ok(left) if left.is_empty() => {
             tracing::info!(workspace = %t.id, "Workspace deleted");
             return Ok(());
         }
-        Ok(left) => left,
+        Ok(left) => (left, true),
         Err(e) => {
             tracing::error!(workspace = %t.id, err = %e, "A step of deleting a workspace failed");
-            Vec::new()
+            (Vec::new(), false)
         }
     };
     tracing::error!(workspace = %t.id, ?left, "The deletion of a workspace is not finished yet");
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE workspace_deletions SET attempts = attempts + 1, last_error = coalesce(nullif($2, ''), last_error),
-                finished_at = CASE WHEN {OVERDUE} THEN now() END, state = CASE WHEN {OVERDUE} THEN 'done' ELSE state END
+                finished_at = CASE WHEN $3 AND {OVERDUE} THEN now() END, state = CASE WHEN $3 AND {OVERDUE} THEN 'done' ELSE state END
           WHERE workspace_id = $1::uuid"
     )))
     .bind(&t.id)
     .bind(lines(&left))
+    .bind(all)
     .execute(db)
     .await?;
     Ok(())
 }
 
+/// `left` for its owner, a line each.
 fn lines(left: &[PathBuf]) -> String {
-    let named: Vec<String> = left
+    let mut named: Vec<String> = left
         .iter()
         .take(MAX_LEFT)
         .map(|l| l.to_string_lossy().replace('\n', " "))
         .collect();
+    if left.len() > MAX_LEFT {
+        named.push(format!(
+            "and {} more, named in the server log",
+            left.len() - MAX_LEFT
+        ));
+    }
     named.join("\n")
 }
 
@@ -779,10 +881,10 @@ async fn steps(
     if !left.is_empty() {
         return Ok(left);
     }
-    // The name and the folder were its owner's; the ids are needed once more.
+    // What is needed once more, by [`late`].
     sqlx::query(
-        "UPDATE workspace_deletions SET state = 'done', name = '', files_dir = '', attempts = 0, last_error = NULL, finished_at = now(),
-                work = jsonb_build_object('homes', work->'homes', 'keep', work->'keep', 'going', work->'going')
+        "UPDATE workspace_deletions SET state = 'done', attempts = 0, last_error = NULL, finished_at = now(),
+                work = jsonb_build_object('roots', work->'roots', 'homes', work->'homes', 'keep', work->'keep', 'going', work->'going')
           WHERE workspace_id = $1::uuid AND state = 'files'",
     )
     .bind(&t.id)
@@ -791,10 +893,18 @@ async fn steps(
     Ok(left)
 }
 
-/// `workspace_deletions.work`, as [`purge`] writes it.
+/// `workspace_deletions.work`: `roots` and `staying` are of the preview that
+/// was agreed to, [`purge`] adds the rest.
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 struct Work {
+    /// What the files are below: nothing is removed while one is not there.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    roots: Vec<PathBuf>,
+    /// The worktrees the owner was told stay. They do, also when nothing is
+    /// only in them any more.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    staying: Vec<PathBuf>,
     /// The folders that go, but for what is in `keep`.
     homes: Vec<PathBuf>,
     keep: Vec<PathBuf>,
@@ -831,14 +941,14 @@ async fn work(db: &PgPool, id: &str) -> Result<Work, Failure> {
     serde_json::from_str(&raw).map_err(|e| Failure::internal(e.to_string()))
 }
 
-/// Remove what `work` lists and nothing else uses by now. Everything is tried;
-/// what could not be removed is answered and stays in `work`, with the homes.
-async fn remove_files(
+/// Take out of `work` what something else uses by now. Answers the folders
+/// that are used.
+async fn drop_used(
     state: &AppState,
     db: &PgPool,
     t: &Target,
     work: &mut Work,
-) -> Result<files::Failed, Failure> {
+) -> Result<Vec<PathBuf>, Failure> {
     // Somebody may have started to use a folder since the last try.
     let others: Vec<String> = super::sessions::configured_environments(state)
         .await?
@@ -846,8 +956,11 @@ async fn remove_files(
         .filter(|e| text(e, "backend") != Some("ssh") && text(e, "workspaceId") != Some(&t.id))
         .flat_map(roots)
         .collect();
+    let mut places = work.homes.clone();
+    places.extend(work.folders.iter().flat_map(|f| files::kept_areas(f)));
+    places.extend(work.worktrees.iter().cloned());
     let shared =
-        content::shared_folders(&mut *db.acquire().await?, &t.id, &work.homes, &others).await?;
+        content::shared_folders(&mut *db.acquire().await?, &t.id, &places, &others).await?;
     let kept: Vec<&str> = work.kept.iter().map(String::as_str).collect();
     let paths: Vec<&str> = work
         .documents
@@ -860,29 +973,46 @@ async fn remove_files(
     work.indexed.retain(|k| !used.contains(k));
     work.documents
         .retain(|d| !used.iter().any(|u| d == FsPath::new(u)));
-    for path in std::mem::take(&mut work.worktrees)
-        .iter()
-        .filter(|p| own_worktree(p))
-    {
-        let (Some(repo), Some(id)) = (
-            purge::repo_of(path),
-            path.file_name().and_then(|n| n.to_str()),
-        ) else {
-            tracing::warn!(path = %path.display(), "A worktree of a deleted workspace has no repository any more; it stays");
+    work.worktrees
+        .retain(|path| !work.staying.contains(path) && !has_one_of(path, &shared));
+    Ok(shared)
+}
+
+/// Remove what `work` lists and nothing else uses by now. Everything is tried;
+/// what could not be removed is answered and stays in `work`, with the homes.
+async fn remove_files(
+    state: &AppState,
+    db: &PgPool,
+    t: &Target,
+    work: &mut Work,
+) -> Result<files::Failed, Failure> {
+    // Everything on a disk that is not mounted looks as if it was gone.
+    for root in &work.roots {
+        if files::is_missing(root).unwrap_or(true) {
+            return Err(Failure::internal(format!(
+                "{} is not there",
+                root.display()
+            )));
+        }
+    }
+    let shared = drop_used(state, db, t, work).await?;
+    let mut worktrees = Vec::new();
+    for path in std::mem::take(&mut work.worktrees) {
+        let Some(branch) = own_worktree(&path) else {
             continue;
         };
-        if worktree_stays(path).await {
-            // Its owner was told.
-            continue;
+        if !remove_own_worktree(&path, &branch).await {
+            worktrees.push(path);
         }
-        let branch = format!("{}{id}", octipus_agent::swarm::WORKTREE_BRANCH_PREFIX);
-        octipus_agent::swarm::remove_worktree(id, &repo, path, &branch, false).await;
     }
+    work.worktrees = worktrees;
     let mut todo = std::mem::take(work);
     let (after, failed) = tokio::task::spawn_blocking(move || {
         let work = &mut todo;
         let sessions: HashSet<String> = work.of("session").into_iter().collect();
-        let mut failed = Vec::new();
+        // A worktree that got something only it has is tried again too: its
+        // owner can save that.
+        let mut failed = work.worktrees.clone();
         // Whether something of it is left.
         let mut left = |now: files::Failed| {
             let some = !now.is_empty();
@@ -910,7 +1040,15 @@ async fn remove_files(
         }
         let (root, keep) = (&work.documents_root, &work.keep);
         work.documents
-            .retain(|path| left(files::remove_document(root, path, keep)));
+            .retain(|path| match files::is_elsewhere(root, path) {
+                // Its owner was told.
+                Ok(true) => false,
+                Ok(false) => left(files::remove(path, keep)),
+                Err(e) => {
+                    tracing::warn!(path = %path.display(), err = %e, "A document of a deleted workspace could not be looked at");
+                    left(vec![path.clone()])
+                }
+            });
         // Only the first step names the folder of the bundles.
         if !work.bundles.as_os_str().is_empty() {
             let mut some = false;
@@ -1026,8 +1164,22 @@ async fn sweep_all(state: &Arc<AppState>) -> Result<(), Failure> {
     Ok(())
 }
 
-/// What a turn that was just ending wrote after its workspace was gone.
+/// What a turn that was just ending wrote after its workspace was gone. One
+/// that fails is done again an hour later.
 async fn late(state: &AppState, db: &PgPool, t: &Target) -> Result<(), Failure> {
+    let done = once_more(state, db, t).await;
+    if done.is_err() {
+        sqlx::query(
+            "UPDATE workspace_deletions SET finished_at = now() + interval '1 hour' WHERE workspace_id = $1::uuid AND state = 'done'",
+        )
+        .bind(&t.id)
+        .execute(db)
+        .await?;
+    }
+    done
+}
+
+async fn once_more(state: &AppState, db: &PgPool, t: &Target) -> Result<(), Failure> {
     let work = work(db, &t.id).await?;
     let rows = purge::late(db, t, &work.going).await?;
     if rows > 0 {
@@ -1035,19 +1187,36 @@ async fn late(state: &AppState, db: &PgPool, t: &Target) -> Result<(), Failure> 
     }
     crate::trace_store::workspace_deleted(state, &t.id, &work.of("session")).await;
     let mut again = Work {
+        roots: work.roots,
         homes: work.homes,
         keep: work.keep,
+        going: work.going,
         ..Work::default()
     };
-    // What cannot be removed was tried often enough, or shows up now.
     let left = remove_files(state, db, t, &mut again).await?;
-    sqlx::query(
-        "UPDATE workspace_deletions SET work = '{}', last_error = coalesce(last_error, nullif($2, ''))
-          WHERE workspace_id = $1::uuid AND state = 'done'",
-    )
-    .bind(&t.id)
-    .bind(lines(&left))
-    .execute(db)
-    .await?;
+    // What could not be removed for days is given up: `last_error` names it.
+    // Anything else starts over, and is given up after days too.
+    let retried = !left.is_empty()
+        && sqlx::query(
+            "UPDATE workspace_deletions SET state = 'files', files_at = now(), attempts = 1, last_error = $2, finished_at = NULL, work = $3::jsonb
+              WHERE workspace_id = $1::uuid AND state = 'done' AND attempts = 0",
+        )
+        .bind(&t.id)
+        .bind(lines(&left))
+        .bind(json!(again).to_string())
+        .execute(db)
+        .await?
+        .rows_affected()
+            == 1;
+    if !retried {
+        // The name and the folder were its owner's.
+        sqlx::query(
+            "UPDATE workspace_deletions SET work = '{}', files_dir = '', name = CASE WHEN last_error IS NULL THEN '' ELSE name END
+              WHERE workspace_id = $1::uuid AND state = 'done'",
+        )
+        .bind(&t.id)
+        .execute(db)
+        .await?;
+    }
     Ok(())
 }

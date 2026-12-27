@@ -11,6 +11,7 @@ const shown = {
   files: { count: 40, bytes: 1_572_864, complete: false },
   stays: [
     { kind: 'global_entries', count: 1 }, { kind: 'repository', label: '/home/me/projects/solar' }, { kind: 'shared_folder', label: '/data/default' }, { kind: 'worktree', label: '/home/me/worktrees/solar-1' },
+    { kind: 'linked_folder', label: '/disk/solar' }, { kind: 'documents_elsewhere', label: '/old/solar', count: 2 },
     { kind: 'branches' }, { kind: 'remote_files', label: 'box' }, { kind: 'learned' }, { kind: 'global_schedule', count: 1 }, { kind: 'usage_history' }, { kind: 'audit_history' }, { kind: 'vendor_history' }, { kind: 'backups' }, { kind: 'moon' },
   ],
   running: { chats: 1, agents: 2, pipelines: 0, jobs: 0, scans: 1, companion: true },
@@ -83,7 +84,8 @@ for (const [device, viewport] of [['desktop', { width: 1280, height: 800 }], ['s
       ]);
       await expect(items(page, 'What stays')).toHaveText([
         /^Every Git repository/, /^Repositories that are not in this list/, '1 entry that applies to all your workspaces', 'Your folder /home/me/projects/solar and the work in it',
-        'The folder /data/default: work without a workspace uses it too', 'The worktree /home/me/worktrees/solar-1: it holds changes nobody committed or a repository of its own',
+        'The folder /data/default: work without a workspace uses it too', 'The worktree /home/me/worktrees/solar-1: it holds changes nobody committed or a repository of its own, or something else works in it',
+        'The files in /disk/solar: the workspace’s folder is a link to them', '2 document files in /old/solar, outside the folder for documents',
         'The Git branches of its worktrees, with their commits', 'Files on the other machine of the environment box', /^What Octipus learned about you/,
         '1 schedule for all your workspaces: the next run starts a new chat in your default workspace',
         /^What the work here has cost/, /^The audit log/, /command-line agents/, /^Backups/, 'Other: moon', 'Your other workspaces and shared spaces',
@@ -165,8 +167,12 @@ test('closing the dialog leaves the workspace, and how it ended is said later', 
   await expect(dialog(page)).toHaveCount(0);
   await expect(notice(page)).toHaveText('Solar map is being deleted.');
   await expect(picker(page)).toContainText('default');
-  // It may come back, so its drafts are still there.
+  // It may come back, so its drafts are still there. Until then nobody goes back into it.
   expect((await drafts(page)).length).toBe(2);
+  await picker(page).click();
+  await expect(popup(page).getByRole('list', { name: 'Deleted workspaces' })).toContainText('Solar map is being deleted.');
+  await expect(popup(page).getByTestId('my-workspaces')).not.toContainText('Solar map');
+  await page.keyboard.press('Escape');
   state.now = shown;
   state.gone = false;
   await expect(notice(page)).toContainText('Solar map was not deleted: some of its work did not stop in time');
@@ -239,8 +245,10 @@ test('a changed workspace is shown again before it can be deleted', async ({ aut
     state.now = idle;
     return json(route, 200, idle);
   });
-  await dialog(page).getByRole('button', { name: 'Stop the work only' }).click();
+  await dialog(page).getByRole('button', { name: 'Stop the work only' }).press('Enter');
   await expect(dialog(page).getByRole('region', { name: 'Running work is stopped' })).toContainText('Nothing is running in it right now.');
+  await expect(dialog(page).getByRole('status')).toHaveText('The work was stopped. Nothing was deleted.');
+  await expect(dialog(page).getByRole('heading', { level: 2 })).toBeFocused();
   await expect(alert).toHaveCount(0);
   await expect(dialog(page).getByRole('button', { name: 'Stop the work only' })).toHaveCount(0);
   await field(page).fill('Solar map');
@@ -433,6 +441,13 @@ test('an answer nobody can read ends the asking, and says so', async ({ authenti
   const before = asked;
   await page.waitForTimeout(2500);
   expect(asked).toBe(before);
+  // Nothing is shown to keep; and it is asked about again once it is named elsewhere.
+  await expect(dialog(page).getByRole('button', { name: 'Keep it' })).toHaveCount(0);
+  await dialog(page).getByRole('button', { name: 'Close' }).click();
+  state.now = progress('done');
+  state.gone = true;
+  await denied(page, 'deleting');
+  await expect(notice(page)).toHaveText('Deleted Solar map.');
 });
 
 test('closed before the server confirmed it, the page claims no more than it knows', async ({ authenticatedPage: page }) => {
@@ -467,4 +482,115 @@ test('a deletion that keeps failing is told as that', async ({ authenticatedPage
   await picker(page).click();
   const pending = popup(page).getByRole('list', { name: 'Deleted workspaces' });
   await expect(pending).toContainText('Solar map is being deleted. This keeps failing.');
+});
+
+test('closing while the work is being stopped ends nothing else', async ({ authenticatedPage: page }) => {
+  const { state, becomes } = await setup(page);
+  let answer = () => {};
+  await page.route('**/api/me/workspaces/ws-solar/deletion/stop', async route => {
+    await new Promise<void>(resolve => { answer = resolve; });
+    return json(route, 200, state.now);
+  });
+  const reopen = async () => {
+    await picker(page).click();
+    await popup(page).getByRole('button', { name: 'delete Solar map…' }).click();
+    await expect(field(page)).toBeVisible();
+  };
+  await open(page);
+  const stop = dialog(page).getByRole('button', { name: /Stop/ });
+  await stop.press('Enter');
+  await expect(stop).toHaveText('Stopping…');
+  await expect(stop).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toHaveCount(0);
+  await reopen();
+  await field(page).fill('Solar');
+  const answered = page.waitForResponse('**/deletion/stop');
+  answer();
+  await answered;
+  await page.waitForTimeout(300);
+  await expect(field(page)).toHaveValue('Solar');
+
+  // Agreed to on another device meanwhile: the page says how it ends, and the dialog opened since stays.
+  await stop.press('Enter');
+  await expect(stop).toHaveText('Stopping…');
+  await page.keyboard.press('Escape');
+  await reopen();
+  becomes('stopping');
+  answer();
+  await page.waitForTimeout(300);
+  await expect(dialog(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  becomes('done');
+  await expect(notice(page)).toHaveText('Deleted Solar map.');
+});
+
+test('it is asked for less and less often', async ({ authenticatedPage: page }) => {
+  const { state } = await setup(page);
+  state.now = progress('deleting');
+  let asked = 0;
+  page.on('request', request => { if (request.url().endsWith('/ws-solar/deletion')) asked += 1; });
+  await page.clock.install();
+  await page.goto('/');
+  await picker(page).click();
+  await popup(page).getByRole('button', { name: 'delete Solar map…' }).click();
+  await expect(dialog(page).getByRole('status')).toContainText('You already agreed to this.');
+  /** So much time on the page, with a moment for each answer to arrive. */
+  const pass = async (seconds: number) => {
+    const before = asked;
+    for (let i = 0; i < seconds; i += 1) {
+      await page.clock.runFor(1000);
+      await page.waitForTimeout(10);
+    }
+    return asked - before;
+  };
+  const first = await pass(20);
+  expect(first).toBeGreaterThanOrEqual(5);
+  expect(first).toBeLessThanOrEqual(12);
+  await pass(160);
+  const later = await pass(90);
+  expect(later).toBeGreaterThanOrEqual(2);
+  expect(later).toBeLessThanOrEqual(4);
+});
+
+/** Sign out and let `user` sign in, without a reload. */
+async function signInAs(page: Page, user: { id: string; username: string }, token?: string) {
+  await page.route('**/api/auth/login', route => json(route, 200, { token, user: { ...user, isAdmin: true } }));
+  await page.getByRole('button', { name: /^(e2etest|bob)$/ }).click();
+  await page.getByRole('button', { name: 'sign out' }).click();
+  await expect(page).toHaveURL(/\/login/);
+  await page.getByPlaceholder('alice').fill(user.username);
+  await page.getByPlaceholder('••••••••').first().fill('TestP@ssw0rd!');
+  await page.locator('form').getByRole('button', { name: /sign in/i }).click();
+  await expect(page.getByRole('button', { name: user.username, exact: true })).toBeVisible();
+}
+
+for (const token of ['with a bearer token', 'signed in by cookie alone']) test(`the next account hears nothing of the last one’s deletion, ${token}`, async ({ authenticatedPage: page }) => {
+  if (token !== 'with a bearer token') await page.addInitScript(() => localStorage.removeItem('auth_token'));
+  const answers: Answer[] = [];
+  const { accepted, becomes, state } = await setup(page, answers);
+  answers.push(accepted('stopping'));
+  let who = 'alice';
+  await page.route('**/api/auth/logout', route => { who = ''; return json(route, 200, {}); });
+  await page.route('**/api/me/workspaces/ws-solar/deletion', route => who === 'alice' ? route.fallback()
+    : json(route, who === 'bob' ? 404 : 401, { error: who === 'bob' ? 'Workspace not found' : 'Authentication required', code: 'workspace_not_found' }));
+  await open(page);
+  if (token !== 'with a bearer token') expect(await page.evaluate(() => localStorage.getItem('auth_token'))).toBeNull();
+  await field(page).fill('Solar map');
+  await confirm(page).click();
+  await expect(dialog(page).getByRole('status')).toContainText('goes on when you close this');
+  await dialog(page).getByRole('button', { name: 'Close' }).click();
+  await expect(notice(page)).toHaveText('Solar map is being deleted.');
+  state.deletions = [];
+  const own = token === 'with a bearer token' ? 'token-b' : undefined;
+  page.on('request', request => { if (request.url().endsWith('/auth/login')) who = request.postDataJSON().username === 'bob' ? 'bob' : 'alice'; });
+  await signInAs(page, { id: 'bob-id', username: 'bob' }, own);
+  await expect(notice(page)).toHaveCount(0);
+  await page.waitForTimeout(2500);
+  await expect(notice(page)).toHaveCount(0);
+  // The first one comes back without a reload and is told.
+  becomes('stopping');
+  await signInAs(page, { id: 'e2e-user-id', username: 'e2etest' }, own);
+  becomes('done');
+  await expect(notice(page)).toHaveText('Deleted Solar map.');
 });

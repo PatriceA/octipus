@@ -2138,7 +2138,7 @@ impl AgentHost {
                     None,
                     "user",
                     None,
-                    &octipus_agent::persistence::AmbientOrigin::default(),
+                    &crate::schedule_actions::origin(),
                 )),
                 ..SpawnOptions::default()
             })

@@ -1574,6 +1574,7 @@ impl WorkerHost for Host {
             companion_briefing: false,
             execution_environment_id: None,
             pipeline_owned: false,
+            hook_id: None,
             status: AgentStatus::Running,
             created_at: now,
             updated_at: now,

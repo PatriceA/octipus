@@ -2188,6 +2188,7 @@ async fn spawn_agent(
     now: DateTime<Utc>,
     cancel: CancellationToken,
 ) -> ActionResult {
+    crate::schedule_actions::stops(&cancel);
     let own_role = hook_role(&hook.trigger_config);
     let message = ctx
         .pointer("/message/content")
@@ -2471,7 +2472,7 @@ async fn run_worker(
                 None,
                 "heartbeat",
                 Some("heartbeat"),
-                &octipus_agent::persistence::AmbientOrigin::default(),
+                &crate::schedule_actions::origin(),
             )),
             ..SpawnOptions::default()
         })

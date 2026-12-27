@@ -126,6 +126,8 @@ pub(super) struct Target {
 pub(super) struct Places {
     /// `<rootPath>/users/<user>/workspaces/<files_dir>`.
     pub home: PathBuf,
+    /// `<rootPath>`.
+    pub data: PathBuf,
     /// `<documentsPath>/users/<user>/workspaces/<id>`.
     pub documents: PathBuf,
     pub documents_root: PathBuf,
@@ -171,6 +173,25 @@ impl Places {
         homes
     }
 
+    /// The folders that something of the workspace is below. While one of
+    /// them is not there its disk is not either, and nothing is removed.
+    fn roots(&self, documents: &[String]) -> Vec<PathBuf> {
+        let below = |root: &Path| {
+            [root.join("users"), root.to_owned()]
+                .into_iter()
+                .find(|p| p.exists())
+        };
+        let mut roots = vec![below(&self.data).unwrap_or_else(|| self.data.clone())];
+        roots.extend(below(&self.documents_root).or_else(|| {
+            let stored = documents
+                .iter()
+                .any(|d| Path::new(d).starts_with(&self.documents_root));
+            stored.then(|| self.documents_root.clone())
+        }));
+        roots.extend(self.bundles.exists().then(|| self.bundles.clone()));
+        roots
+    }
+
     /// Whether a chat with this environment and folder works on another
     /// machine.
     pub fn is_remote(&self, environment: Option<&str>, folder: &str) -> bool {
@@ -186,6 +207,8 @@ pub(super) struct Preview {
     pub digest: String,
     pub counts: Vec<(String, i64)>,
     pub body: Value,
+    /// What the removal has to know of it.
+    pub work: super::Work,
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -242,6 +265,7 @@ async fn counts(
 /// What something else uses in `homes`, or a home itself: another workspace,
 /// an entry for everything, an environment or a chat that stays. It is not the
 /// workspace's alone, so it stays; a folder in a repository with all of that.
+/// A folder has many names, so they are compared with their links resolved.
 pub(super) async fn shared_folders(
     c: &mut PgConnection,
     ws: &str,
@@ -249,15 +273,15 @@ pub(super) async fn shared_folders(
     other_roots: &[String],
 ) -> Result<Vec<PathBuf>, sqlx::Error> {
     let homes = files::both(homes);
+    // Octipus itself wrote where a document is, and there can be very many.
     let mut found: Vec<PathBuf> = sqlx::query_scalar::<_, String>(
-        "SELECT DISTINCT path FROM (
-           SELECT root_path AS path FROM workspace_project_repos WHERE workspace_id <> $1::uuid
-           UNION ALL SELECT root_path FROM workspace_repos WHERE workspace_id IS DISTINCT FROM $1::uuid
-           UNION ALL SELECT path FROM scan_folders WHERE workspace_id IS DISTINCT FROM $1::uuid
-           UNION ALL SELECT context->>'projectPath' FROM sessions
-              WHERE workspace_id IS DISTINCT FROM $1::uuid AND context ? 'projectPath'
-           UNION ALL SELECT storage_path FROM documents WHERE workspace_id IS DISTINCT FROM $1::uuid) p
-          WHERE EXISTS (SELECT 1 FROM unnest($2::text[]) h WHERE path = h OR starts_with(path, h || '/'))",
+        "SELECT root_path FROM workspace_project_repos WHERE workspace_id <> $1::uuid
+           UNION SELECT root_path FROM workspace_repos WHERE workspace_id IS DISTINCT FROM $1::uuid
+           UNION SELECT path FROM scan_folders WHERE workspace_id IS DISTINCT FROM $1::uuid
+           UNION SELECT context->>'projectPath' FROM sessions
+              WHERE workspace_id IS DISTINCT FROM $1::uuid AND context->>'projectPath' IS NOT NULL
+           UNION SELECT storage_path FROM documents WHERE workspace_id IS DISTINCT FROM $1::uuid
+              AND EXISTS (SELECT 1 FROM unnest($2::text[]) h WHERE storage_path = h OR starts_with(storage_path, h || '/'))",
     )
     .bind(ws)
     .bind(homes.iter().map(|h| h.to_string_lossy()).collect::<Vec<_>>())
@@ -267,13 +291,13 @@ pub(super) async fn shared_folders(
     .map(PathBuf::from)
     .collect();
     found.extend(other_roots.iter().map(PathBuf::from));
-    Ok(whole(found, &homes))
+    Ok(whole(&found, &homes))
 }
 
-/// Those of `paths` that are in one of `homes`, each as the outermost
-/// repository around it there, and none twice.
-fn whole(paths: Vec<PathBuf>, homes: &[PathBuf]) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = paths
+/// Those of `paths` that are in one of `homes`, by any name, each as the
+/// outermost repository around it there, and none twice.
+fn whole(paths: &[PathBuf], homes: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = files::both(paths)
         .into_iter()
         .filter_map(|p| {
             let home = homes.iter().find(|h| p.starts_with(h))?;
@@ -298,10 +322,12 @@ pub(super) async fn kept_folders(
     ws: &str,
     places: &Places,
 ) -> Result<Vec<PathBuf>, sqlx::Error> {
-    let homes = places.homes(ws);
+    let mut homes = places.homes(ws);
+    let worked = worked_folders(c, ws, places).await?;
+    homes.extend(worked.iter().flat_map(|f| files::kept_areas(f)));
     let mut kept = shared_folders(c, ws, &homes, &places.other_roots).await?;
     kept.extend(repositories(c, ws).await?.into_iter().map(PathBuf::from));
-    Ok(whole(kept, &files::both(&homes)))
+    Ok(whole(&kept, &files::both(&homes)))
 }
 
 /// The folders the workspace lists as its repositories.
@@ -347,11 +373,22 @@ async fn stays(
     }
     folders.sort_unstable();
     folders.dedup_by(|inner, outer| inner.starts_with(outer));
+    // One folder by two names.
+    let mut told = HashSet::new();
+    folders.retain(|f| told.insert(std::fs::canonicalize(f).unwrap_or_else(|_| f.clone())));
     out.extend(
         folders
             .iter()
             .map(|path| json!({ "kind": "repository", "label": path })),
     );
+    out.extend(
+        tree.linked
+            .iter()
+            .map(|path| json!({ "kind": "linked_folder", "label": path })),
+    );
+    out.extend(tree.elsewhere.iter().map(
+        |(path, count)| json!({ "kind": "documents_elsewhere", "label": path, "count": count }),
+    ));
     let scans: Vec<String> = sqlx::query_scalar(
         "SELECT path FROM scan_folders WHERE workspace_id = $1::uuid ORDER BY path",
     )
@@ -439,7 +476,7 @@ pub(super) async fn preview(
     t: &Target,
     places: &Places,
     tree: &Tree,
-    unsaved: &[String],
+    unsaved: &[PathBuf],
 ) -> Result<Preview, Failure> {
     let mut hash = Sha256::new();
     hash.update(format!("{}\n", json!(t.name)));
@@ -450,8 +487,10 @@ pub(super) async fn preview(
             .fetch_optional(&mut *c)
             .await?;
     hash.update(format!(
-        "project:{project:?}\nfiles:{}:{}\n",
-        tree.own, tree.own_bytes
+        "project:{project:?}\nfiles:{}:{}\nworktrees:{}\n",
+        tree.own,
+        tree.own_bytes,
+        json!(unsaved)
     ));
     let digest = hex(&hash.finalize());
     let mut stays = stays(c, t, places, tree).await?;
@@ -473,6 +512,7 @@ pub(super) async fn preview(
         digest,
         counts,
         body,
+        work: super::Work::default(),
     })
 }
 
@@ -483,12 +523,18 @@ pub(super) async fn running(
     ws: &str,
 ) -> Result<Value, sqlx::Error> {
     let sessions = sessions(c, ws).await?;
+    // A schedule can work in a chat of another workspace.
+    let schedules = schedules(c, ws).await?;
+    let starting = starting(c, &schedules).await?;
     let (agents, pipelines, jobs, companion): (i64, i64, i64, bool) =
         sqlx::query_as(AssertSqlSafe(format!(
         "SELECT (SELECT count(*) FROM agents WHERE status = 'running' AND (workspace_id = $1::uuid
-                    OR session_id IN (SELECT id FROM sessions WHERE workspace_id = $1::uuid))),
+                    OR session_id IN (SELECT id FROM sessions WHERE workspace_id = $1::uuid)
+                    OR origin->>'hookId' IN (SELECT id::text FROM hooks WHERE workspace_id = $1::uuid))),
                 (SELECT count(*) FROM pipelines WHERE status IN ('planning', 'running', 'awaiting_approval')
-                    AND (workspace_id = $1::uuid OR session_id IN (SELECT id FROM sessions WHERE workspace_id = $1::uuid))),
+                    AND (workspace_id = $1::uuid OR session_id IN (SELECT id FROM sessions WHERE workspace_id = $1::uuid)
+                      OR EXISTS (SELECT 1 FROM agents a WHERE a.id = root_agent_id
+                           AND a.origin->>'hookId' IN (SELECT id::text FROM hooks WHERE workspace_id = $1::uuid)))),
                 (SELECT count(*) FROM background_jobs WHERE workspace_id = $1::uuid AND status IN ('queued', 'running')),
                 {COMPANION_RUNS}"
     )))
@@ -504,8 +550,36 @@ pub(super) async fn running(
             .count()
     });
     Ok(
-        json!({ "chats": chats, "agents": agents, "pipelines": pipelines, "jobs": jobs, "scans": scans, "companion": companion }),
+        json!({ "chats": chats, "agents": agents + starting, "pipelines": pipelines, "jobs": jobs, "scans": scans, "companion": companion }),
     )
+}
+
+/// The schedules of the workspace.
+pub(super) async fn schedules(c: &mut PgConnection, ws: &str) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT id::text FROM hooks WHERE workspace_id = $1::uuid")
+        .bind(ws)
+        .fetch_all(c)
+        .await
+}
+
+/// How many runs of `schedules` have no agent at work: it waits for its chat,
+/// is just being started, or the run has none.
+pub(super) async fn starting(
+    c: &mut PgConnection,
+    schedules: &[String],
+) -> Result<i64, sqlx::Error> {
+    let mut runs = crate::schedule_actions::under_way();
+    runs.retain(|hook| schedules.contains(hook));
+    if runs.is_empty() {
+        return Ok(0);
+    }
+    sqlx::query_scalar(
+        "SELECT count(*) FROM unnest($1::text[]) r WHERE NOT EXISTS
+            (SELECT 1 FROM agents WHERE status = 'running' AND origin->>'hookId' = r)",
+    )
+    .bind(runs)
+    .fetch_one(c)
+    .await
 }
 
 /// The chats of the workspace.
@@ -567,6 +641,14 @@ pub(super) async fn tree(
             .fetch_all(&mut *c)
             .await?;
     let folders = worked_folders(c, &t.id, places).await?;
+    let documents: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT x.storage_path FROM documents x WHERE x.workspace_id = $1::uuid AND x.storage_path <> ''
+            AND NOT EXISTS (SELECT 1 FROM scan_folders s WHERE s.workspace_id = $1::uuid
+                             AND starts_with(x.storage_path, rtrim(s.path, '/') || '/'))",
+    )
+    .bind(&t.id)
+    .fetch_all(&mut *c)
+    .await?;
     let (places, homes) = (places.clone(), places.homes(&t.id));
     let uploads = tokio::task::spawn_blocking({
         let folders = folders.clone();
@@ -584,12 +666,33 @@ pub(super) async fn tree(
     tokio::task::spawn_blocking(move || {
         let mut tree = Tree::default();
         let mut inside = Tree::default();
-        for (_, path) in folders.iter().flat_map(|f| files::kept_paths(f, &kept)) {
-            files::measure(&path, &[], false, &mut inside);
+        for folder in &folders {
+            match files::kept_paths(folder, &kept) {
+                Ok(found) => found
+                    .iter()
+                    .for_each(|(_, path)| files::measure(path, &keep, false, &mut inside)),
+                Err(_) => inside.complete = false,
+            }
         }
         tree.repositories = inside.repositories;
-        for home in homes {
-            files::measure(&home, &keep, home != places.documents, &mut tree);
+        tree.complete = inside.complete && places.data.exists();
+        for home in &homes {
+            files::measure(home, &keep, *home != places.documents, &mut tree);
+        }
+        tree.linked.sort_unstable();
+        tree.linked.dedup();
+        tree.roots = places.roots(&documents);
+        let homes = files::both(&homes);
+        for path in documents.iter().map(Path::new) {
+            match files::is_elsewhere(&places.documents_root, path) {
+                // In a folder that goes it goes too.
+                Ok(true) if !homes.iter().any(|h| path.starts_with(h)) => {
+                    let folder = path.parent().unwrap_or(path).to_owned();
+                    *tree.elsewhere.entry(folder).or_default() += 1;
+                }
+                Ok(_) => {}
+                Err(_) => tree.complete = false,
+            }
         }
         for id in artifacts {
             files::measure(&places.bundles.join(id), &[], false, &mut tree);

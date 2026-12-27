@@ -160,6 +160,8 @@ pub struct AgentContext {
     pub companion_briefing: bool,
     pub execution_environment_id: Option<String>,
     pub pipeline_owned: bool,
+    /// The schedule it works for (`origin.hookId`).
+    pub hook_id: Option<String>,
     pub status: AgentStatus,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -680,11 +682,20 @@ impl AgentManager {
     /// # Errors
     /// The admitted (idle or running) agents plus a kept chat slot already
     /// fill the cap.
-    pub fn spawn(&self, opts: SpawnOptions) -> Result<Arc<AgentHandle>, ConcurrencyLimitError> {
+    pub fn spawn(&self, mut opts: SpawnOptions) -> Result<Arc<AgentHandle>, ConcurrencyLimitError> {
         let max = self.0.max_concurrent.load(Ordering::Relaxed);
         let mut r = lock(&self.0.registry);
         if Self::occupied(&r) + usize::from(opts.keep_chat_slot) >= max {
             return Err(ConcurrencyLimitError { max });
+        }
+        // Whoever works for an agent of a schedule works for the schedule.
+        let parent = opts.parent_agent_id.as_ref();
+        let schedule = parent.and_then(|p| r.agents.get(p)?.context().hook_id);
+        if let Some(hook) = schedule {
+            let origin = opts
+                .origin
+                .get_or_insert_with(|| json!({"source": "spawned"}));
+            origin["hookId"] = hook.into();
         }
         let id = opts
             .id
@@ -716,6 +727,11 @@ impl AgentManager {
                     companion_briefing: opts.companion_briefing,
                     execution_environment_id: opts.execution_environment_id.clone(),
                     pipeline_owned: opts.pipeline_owned,
+                    hook_id: opts
+                        .origin
+                        .as_ref()
+                        .and_then(|o| o["hookId"].as_str())
+                        .map(str::to_owned),
                     status: AgentStatus::Idle,
                     created_at: now,
                     updated_at: now,
@@ -1037,6 +1053,14 @@ impl AgentManager {
                 && user_id.is_none_or(|u| c.user_id == u)
                 && funding.is_none_or(|f| c.funding.as_deref() == Some(f))
         });
+        self.stop_all_of(&agents, None)
+    }
+
+    /// Stop every agent that works for one of these schedules, in whichever
+    /// chat.
+    #[must_use = "the count/flag reports what was stopped"]
+    pub fn stop_hooks(&self, hooks: &[String]) -> usize {
+        let agents = self.matching(|c| c.hook_id.as_ref().is_some_and(|h| hooks.contains(h)));
         self.stop_all_of(&agents, None)
     }
 

@@ -3,7 +3,7 @@
 //! as a link; nothing behind one is touched. A git repository stays, wherever
 //! it is found.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
@@ -25,6 +25,13 @@ pub(super) struct Tree {
     pub own_bytes: u64,
     /// The git repositories it came to: they stay.
     pub repositories: Vec<PathBuf>,
+    /// What a folder that is itself a link leads to: that stays too.
+    pub linked: Vec<PathBuf>,
+    /// The folders outside the documents folder with how many documents they
+    /// have: those stay.
+    pub elsewhere: BTreeMap<PathBuf, u64>,
+    /// The folders that have to be there when something is removed.
+    pub roots: Vec<PathBuf>,
     seen: usize,
 }
 
@@ -37,6 +44,9 @@ impl Default for Tree {
             own: 0,
             own_bytes: 0,
             repositories: Vec::new(),
+            linked: Vec::new(),
+            elsewhere: BTreeMap::new(),
+            roots: Vec::new(),
             seen: 0,
         }
     }
@@ -77,10 +87,22 @@ pub(super) fn both(paths: &[PathBuf]) -> Vec<PathBuf> {
 /// Add the files under `root` to `tree`, without those in `keep` or in a
 /// repository.
 pub(super) fn measure(root: &Path, keep: &[PathBuf], own: bool, tree: &mut Tree) {
-    let root = match real(root) {
-        Ok(root) if std::fs::symlink_metadata(&root).is_ok_and(|m| m.is_dir()) => root,
-        // Not there, or a link: it goes as one.
-        _ => return,
+    let looked = real(root).and_then(|root| Ok((std::fs::symlink_metadata(&root)?, root)));
+    let root = match looked {
+        Ok((meta, root)) if meta.is_dir() => root,
+        Ok((_, root)) => {
+            // It goes as a link.
+            match std::fs::canonicalize(&root) {
+                Ok(target) if target != root => tree.linked.push(target),
+                Ok(_) => {}
+                Err(_) => tree.linked.extend(std::fs::read_link(&root).ok()),
+            }
+            return;
+        }
+        Err(e) => {
+            tree.complete &= missing(&e);
+            return;
+        }
     };
     let keep = both(keep);
     let mut todo = vec![(root, own)];
@@ -226,28 +248,50 @@ pub(super) fn holds_repository(path: &Path) -> bool {
 }
 
 /// Where `<folder>/.octipus/<name>` is for each of `names`, such as
-/// `attachments/<chat>`. The folder can belong to a project, and a link in it
-/// leads into something else: nothing behind one is answered.
-pub(super) fn kept_paths(folder: &Path, names: &HashSet<String>) -> Vec<(String, PathBuf)> {
-    let real = |dir: &Path| std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir());
-    let own = folder.join(".octipus");
-    if !real(&own) {
-        return Vec::new();
-    }
-    let inside = |name: &Path| {
-        name.components().all(|c| matches!(c, Component::Normal(_)))
-            && name.ancestors().skip(1).all(|p| real(&own.join(p)))
+/// `attachments/<chat>`; an error when nobody can tell. The folder can belong
+/// to a project, and a link in it leads into something else: nothing behind
+/// one is answered.
+pub(super) fn kept_paths(
+    folder: &Path,
+    names: &HashSet<String>,
+) -> std::io::Result<Vec<(String, PathBuf)>> {
+    let real = |dir: &Path| match std::fs::symlink_metadata(dir) {
+        Ok(meta) => Ok(meta.is_dir()),
+        Err(e) if missing(&e) => Ok(false),
+        Err(e) => Err(e),
     };
-    let found = names.iter().filter(|name| inside(Path::new(name)));
-    found.map(|name| (name.clone(), own.join(name))).collect()
+    let own = folder.join(".octipus");
+    let mut found = Vec::new();
+    if names.is_empty() || !real(&own)? {
+        return Ok(found);
+    }
+    for name in names {
+        let path = Path::new(name);
+        let mut inside = path.components().all(|c| matches!(c, Component::Normal(_)));
+        for parent in path.ancestors().skip(1) {
+            inside = inside && real(&own.join(parent))?;
+        }
+        if inside {
+            found.push((name.clone(), own.join(name)));
+        }
+    }
+    Ok(found)
+}
+
+/// Where Octipus keeps files for the chats that worked in `folder`.
+pub(super) fn kept_areas(folder: &Path) -> [PathBuf; 3] {
+    ["attachments", "media", "tool-output"].map(|area| folder.join(".octipus").join(area))
 }
 
 /// Whether a git repository is among what Octipus kept in `folder` for any
 /// chat; also when nobody can tell.
 pub(super) fn kept_repository(folder: &Path) -> bool {
     let mut tree = Tree::default();
-    for (_, path) in kept_paths(folder, &["attachments", "media"].map(str::to_owned).into()) {
-        measure(&path, &[], false, &mut tree);
+    match kept_paths(folder, &["attachments", "media"].map(str::to_owned).into()) {
+        Ok(found) => found
+            .iter()
+            .for_each(|(_, path)| measure(path, &[], false, &mut tree)),
+        Err(_) => return true,
     }
     !tree.complete || !tree.repositories.is_empty()
 }
@@ -260,12 +304,26 @@ pub(super) fn remove_kept(
     keep: &[PathBuf],
     failed: &mut Failed,
 ) -> Vec<String> {
-    let mut again = Vec::new();
-    for (name, path) in kept_paths(folder, names) {
+    let found = match kept_paths(folder, names) {
+        Ok(found) => found,
+        Err(e) => {
+            note(&folder.join(".octipus"), &e, failed);
+            return names.iter().cloned().collect();
+        }
+    };
+    let (keep, mut again) = (both(keep), Vec::new());
+    for (name, path) in found {
+        // In a folder that something else works in.
+        if both(std::slice::from_ref(&path))
+            .iter()
+            .any(|p| keep.iter().any(|k| p.starts_with(k)))
+        {
+            continue;
+        }
         if is_repository(&path).is_ok_and(|is| !is) {
             remove_copies(folder, &path);
         }
-        let left = remove(&path, keep);
+        let left = remove(&path, &keep);
         if !left.is_empty() {
             again.push(name);
             failed.extend(left);
@@ -303,21 +361,25 @@ fn remove_copies(folder: &Path, path: &Path) {
     }
 }
 
-/// Remove one stored document, only inside `root` with links resolved.
-pub(super) fn remove_document(root: &Path, path: &Path, keep: &[PathBuf]) -> Failed {
-    let inside = |root: PathBuf| real(path).map(|found| found.starts_with(root));
-    match std::fs::canonicalize(root).and_then(inside) {
-        Ok(true) => remove(path, keep),
-        Ok(false) => {
-            tracing::warn!(path = %path.display(), "A document of a deleted workspace is outside the documents folder; its file stays");
-            Vec::new()
-        }
-        Err(e) if missing(&e) => Vec::new(),
-        Err(e) => {
-            let mut failed = Vec::new();
-            note(path, &e, &mut failed);
-            failed
-        }
+/// Whether the stored document `path` is there, but outside `root` with links
+/// resolved: then its file stays.
+pub(super) fn is_elsewhere(root: &Path, path: &Path) -> std::io::Result<bool> {
+    let found = real(path).and_then(|p| std::fs::symlink_metadata(&p).map(|_| p));
+    match (found, std::fs::canonicalize(root)) {
+        (Ok(found), Ok(root)) => Ok(!found.starts_with(root)),
+        // Below no folder that is there, so not in that one either.
+        (Ok(_), Err(e)) if missing(&e) => Ok(true),
+        (Err(e), _) if missing(&e) => Ok(false),
+        (Ok(_), Err(e)) | (Err(e), _) => Err(e),
+    }
+}
+
+/// Whether nothing is at `path`; an error when nobody can tell.
+pub(super) fn is_missing(path: &Path) -> std::io::Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(false),
+        Err(e) if missing(&e) => Ok(true),
+        Err(e) => Err(e),
     }
 }
 
@@ -445,17 +507,21 @@ mod tests {
     }
 
     #[test]
-    fn a_document_is_removed_only_inside_the_documents_folder() {
+    fn a_document_outside_the_documents_folder_is_told() {
         let dir = tempfile::tempdir().unwrap();
         let (root, outside) = (dir.path().join("documents"), dir.path().join("outside"));
         write(&root.join("a.pdf"));
         write(&outside.join("b.pdf"));
         symlink(&outside, root.join("link")).unwrap();
-        assert!(remove_document(&root, &root.join("a.pdf"), &[]).is_empty());
-        assert!(remove_document(&root, &outside.join("b.pdf"), &[]).is_empty());
-        assert!(remove_document(&root, &root.join("link/b.pdf"), &[]).is_empty());
-        assert!(!root.join("a.pdf").exists());
-        assert!(outside.join("b.pdf").exists());
+        let elsewhere = |root: &Path, path: &Path| is_elsewhere(root, path).unwrap();
+        assert!(!elsewhere(&root, &root.join("a.pdf")));
+        assert!(!elsewhere(&root, &root.join("missing.pdf")));
+        assert!(elsewhere(&root, &outside.join("b.pdf")));
+        assert!(elsewhere(&root, &root.join("link/b.pdf")));
+        assert!(elsewhere(&dir.path().join("missing"), &root.join("a.pdf")));
+        let circle = dir.path().join("circle");
+        symlink(&circle, &circle).unwrap();
+        assert!(is_elsewhere(&circle, &root.join("a.pdf")).is_err());
     }
 
     #[test]
@@ -478,6 +544,9 @@ mod tests {
         assert!(!disk.join("ws/files/c.txt").exists());
         // A home that is a link itself goes as one.
         symlink(disk.join("ws"), dir.path().join("home")).unwrap();
+        let mut tree = Tree::default();
+        measure(&dir.path().join("home"), &[], true, &mut tree);
+        assert_eq!((tree.count, tree.linked), (0, vec![disk.join("ws")]));
         assert!(remove(&root.join("../home"), &[]).is_empty());
         assert!(!dir.path().join("home").exists() && disk.join("ws/files/other").exists());
     }
@@ -493,7 +562,7 @@ mod tests {
         assert!(kept_gone(dir.path(), &names));
         assert!(upload.join("unpacked/work.rs").exists() && !upload.join("notes.txt").exists());
         let mut tree = Tree::default();
-        for (_, path) in kept_paths(dir.path(), &names) {
+        for (_, path) in kept_paths(dir.path(), &names).unwrap() {
             measure(&path, &[], false, &mut tree);
         }
         assert_eq!(tree.repositories.len(), 1);
@@ -518,6 +587,19 @@ mod tests {
         symlink(&circle, &circle).unwrap();
         assert!(is_repository(&circle).is_err());
         assert_eq!(remove(&circle.join("x"), &[]), [circle.join("x")]);
+        let mut tree = Tree::default();
+        measure(&dir.path().join("missing"), &[], true, &mut tree);
+        assert!(tree.complete);
+        measure(&circle.join("x"), &[], true, &mut tree);
+        assert!(!tree.complete, "nobody could look");
+        // What was kept in a folder that cannot be read is tried again.
+        let names = HashSet::from(["attachments/mine".to_owned()]);
+        let mut failed = Vec::new();
+        assert_eq!(
+            remove_kept(&circle, &names, &[], &mut failed),
+            ["attachments/mine"]
+        );
+        assert_eq!(failed, [circle.join(".octipus")]);
         assert!(remove(&circle, &[]).is_empty() && !circle.is_symlink());
     }
 

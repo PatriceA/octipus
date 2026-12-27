@@ -25,6 +25,7 @@ CREATE TABLE workspace_deletions (
   attempts integer NOT NULL DEFAULT 0,
   last_error text,
   created_at timestamp with time zone NOT NULL DEFAULT now(),
+  files_at timestamp with time zone,
   finished_at timestamp with time zone,
   CONSTRAINT workspace_deletions_state_chk CHECK (state IN ('stopping', 'purging', 'files', 'done'))
 );

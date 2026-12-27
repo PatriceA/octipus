@@ -819,6 +819,40 @@ async fn zero_cap_refuses_a_turn_without_events_or_model_calls() {
     assert!(rig.runner.manager.list().is_empty());
 }
 
+/// Whoever an agent of a schedule starts works for the schedule too, also when
+/// that agent has ended.
+#[test]
+fn a_stop_of_a_schedule_reaches_its_agents_and_theirs() {
+    let m = AgentManager::new(10);
+    let spawn = |parent: Option<String>, hook: Option<&str>, pipeline_owned: bool| {
+        let h = m
+            .spawn(SpawnOptions {
+                session_id: "s".into(),
+                parent_agent_id: parent,
+                origin: hook.map(|h| json!({"source": "schedule", "hookId": h})),
+                pipeline_owned,
+                ..SpawnOptions::default()
+            })
+            .unwrap();
+        h.start();
+        h
+    };
+    let root = spawn(None, Some("h1"), false);
+    let theirs = [
+        spawn(Some(root.id()), None, false),
+        spawn(Some(root.id()), None, true),
+    ];
+    let others = [spawn(None, Some("h2"), false), spawn(None, None, false)];
+    root.complete("started them");
+    assert_eq!(m.stop_hooks(&["h1".into()]), 2);
+    for h in &theirs {
+        assert_eq!(h.status(), AgentStatus::Stopped);
+    }
+    for h in &others {
+        assert_eq!(h.status(), AgentStatus::Running);
+    }
+}
+
 #[test]
 fn workspace_stop_respects_user_and_funding_boundaries() {
     let manager = AgentManager::new(10);
