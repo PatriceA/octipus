@@ -96,7 +96,8 @@ the chat, is refused with `409` and the reason.
 A search finds what was said in your chats, not only their names. In the web
 app it is the search field of **Sessions**: matching messages are listed under
 **In conversations**, and one opens its chat at that message, which is outlined.
-In the terminal app it is `/find <words>`. The mobile app does not offer it yet.
+In the terminal app it is `/find <words>`, in the mobile app the field above the
+session list.
 
 - Every word must be in the same message, or in the chat's title. Case does not
   matter, and a part of a word is enough. `"in quotes"` is one phrase.
