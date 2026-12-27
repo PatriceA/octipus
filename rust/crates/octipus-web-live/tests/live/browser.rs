@@ -2,9 +2,13 @@
 //! text they show (or their `aria-label`); every step waits for its element,
 //! and clicks and keys go through the browser as a person's do.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use chromiumoxide::cdp::browser_protocol::browser::{
+    SetDownloadBehaviorBehavior, SetDownloadBehaviorParams,
+};
+use chromiumoxide::cdp::browser_protocol::dom::SetFileInputFilesParams;
 use chromiumoxide::cdp::browser_protocol::page::{
     EventJavascriptDialogOpening, HandleJavaScriptDialogParams,
 };
@@ -26,6 +30,7 @@ pub struct Tab {
     // Dropped last: the process is killed with it, its profile goes after.
     _browser: Browser,
     _profile: tempfile::TempDir,
+    downloads: tempfile::TempDir,
 }
 
 /// `OCTIPUS_TEST_CHROMIUM`, else the newest one in the Playwright cache.
@@ -62,6 +67,13 @@ impl Tab {
             .unwrap();
         let (browser, mut handler) = Browser::launch(config).await.unwrap();
         tokio::spawn(async move { while handler.next().await.is_some() {} });
+        let downloads = tempfile::tempdir().unwrap();
+        let allow = SetDownloadBehaviorParams::builder()
+            .behavior(SetDownloadBehaviorBehavior::Allow)
+            .download_path(downloads.path().to_string_lossy())
+            .build()
+            .unwrap();
+        browser.execute(allow).await.unwrap();
         let page = browser.new_page("about:blank").await.unwrap();
         let errors = Arc::<Mutex<Vec<String>>>::default();
         let asked = Arc::<Mutex<Vec<String>>>::default();
@@ -92,6 +104,7 @@ impl Tab {
             asked,
             _browser: browser,
             _profile: profile,
+            downloads,
         }
     }
 
@@ -220,6 +233,51 @@ impl Tab {
                 .is_ok_and(|kept| kept.value() == Some(&Value::Bool(true)))
         })
         .await;
+    }
+
+    /// Type `text` wherever the cursor is; without one the page gets the keys.
+    pub async fn keys(&self, text: &str) {
+        let body = self.page.find_element("body").await.unwrap();
+        body.type_str(text).await.unwrap();
+    }
+
+    pub async fn press(&self, key: &str) {
+        let body = self.page.find_element("body").await.unwrap();
+        body.press_key(key).await.unwrap();
+    }
+
+    /// Put `value` in place of what the field holds.
+    pub async fn replace(&self, css: &str, value: &str) {
+        self.click(css, "").await;
+        self.page
+            .evaluate("document.activeElement.select()")
+            .await
+            .unwrap();
+        self.keys(value).await;
+    }
+
+    /// Choose files in a file input, which the page keeps hidden.
+    pub async fn choose(&self, css: &str, files: &[&Path]) {
+        println!("choose {files:?}");
+        let input = self.page.find_element(css).await.unwrap();
+        let mut choice = SetFileInputFilesParams::new(
+            files
+                .iter()
+                .map(|f| f.to_string_lossy().into_owned())
+                .collect::<Vec<_>>(),
+        );
+        choice.backend_node_id = Some(input.backend_node_id);
+        self.page.execute(choice).await.unwrap();
+    }
+
+    /// The downloaded file `name`, once it is whole; removed from the folder.
+    pub async fn downloaded(&self, name: &str) -> Vec<u8> {
+        let file = self.downloads.path().join(name);
+        self.until(&format!("the download {name}"), async || file.exists())
+            .await;
+        let bytes = std::fs::read(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        bytes
     }
 
     /// Run `script` in every page opened from here on, before the page's own.

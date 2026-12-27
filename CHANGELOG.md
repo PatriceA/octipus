@@ -549,6 +549,16 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **Typing on in a new note no longer loses text.** At its first automatic save
+  the editor closed for a moment and let go of the cursor. What was typed next was
+  read as shortcuts, and could start a second note. The same goes for the day's
+  note on the Today page.
+
+- A document the server does not take, such as one that is too large, is named in
+  the upload dialog with the reason. The dialog closed as if it had been uploaded.
+
+- A to-do deleted just before the page closes or reloads stays deleted.
+
 - **Pipelines with parallel items no longer hang.** A lane could stand still in the
   middle of a database change while the pipeline waited for the same record, for
   good. This happened rarely, mostly after an open question or a plan edit. Update

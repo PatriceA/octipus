@@ -256,7 +256,8 @@ export function useTodos({ withArchived = false }: { withArchived?: boolean } = 
         setTasks((xs) => (xs.some((t) => t.id === id) ? xs : [...xs, task]));
       },
       () => {
-        void write(null, () => api.patch(`/tasks/${id}`, { status: 'archived' })).then((archivedRow) => {
+        // Also when the page is closing, which ends the offer.
+        void write(null, () => api.patchOnLeaving(`/tasks/${id}`, { status: 'archived' })).then((archivedRow) => {
           pendingDeletes.current.delete(id);
           // Not archived (the error shows): the to-do comes back.
           if (archivedRow === undefined) void fetchTasks();

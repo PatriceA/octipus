@@ -81,11 +81,22 @@ added to `tests/web-live`.
 Also compare the invented answers of the existing browser tests with the real
 backend again, and correct those that drifted.
 
-**On pull requests:** flows 1, 2 and 5. **At night:** all of them.
+**On pull requests:** flows 1 to 5. **At night:** all of them.
 
 Flow 5 exists: [`plugins.rs`](../../rust/crates/octipus-web-live/tests/live/plugins.rs).
 It found that a message could go to an old chat instead of the new one; its pull
 request fixes that.
+
+Flows 3 and 4 exist: [`files.rs`](../../rust/crates/octipus-web-live/tests/live/files.rs),
+[`notes.rs`](../../rust/crates/octipus-web-live/tests/live/notes.rs) and
+[`todos.rs`](../../rust/crates/octipus-web-live/tests/live/todos.rs). Calendar events
+need a Google or Microsoft account, so the browser only checks the to-dos due in the
+calendar; events stay with the Rust tests. The flows found the following, which their
+pull request fixes:
+
+- Typing on while a new note saved itself lost text, or started a second note.
+- A document that was too large disappeared without a word.
+- A to-do deleted just before the page closed came back.
 
 Flows 1 and 2 exist: [`tests/web-live`](../../tests/web-live), without the long chat, and light threads have a spec there too.
 They found that approvals did not appear in an open chat, fixed in #745 in the

@@ -101,6 +101,8 @@ export interface NoteEditorProps {
    * host's to manage, so none of those controls show.
    */
   textOnly?: boolean;
+  /** Which note's text the editor holds: a new note keeps its name when it is saved. Default: the open note's id. */
+  editorKey?: string;
   /** Put the caret in the text when the editor mounts (a new note). */
   autoFocus?: boolean;
   /** Escape in the text: the page's shortcuts take over. */
@@ -357,7 +359,7 @@ export function NoteEditor(props: NoteEditorProps) {
     <div className="py-2 text-[13px] text-on-surface-variant inline-flex items-center gap-2"><Loader2 size={13} className="animate-spin" /> Opening the note…</div>
   ) : (
     <NotesMarkdownEditor
-      key={collab ? `${live?.session.noteId}:${live?.version}` : `plain:${selectedId ?? 'new'}`}
+      key={collab ? `${live?.session.noteId}:${live?.version}` : `plain:${props.editorKey ?? selectedId}`}
       ref={editorRef}
       collab={collab}
       value={draftBody}
