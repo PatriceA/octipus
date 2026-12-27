@@ -62,8 +62,15 @@ const VALID_ACTIONS: [&str; 5] = [
     "execute_tool",
 ];
 /// `TEST_CHANNEL_TYPES`.
-const TEST_CHANNEL_TYPES: [&str; 7] = [
-    "telegram", "teams", "slack", "whatsapp", "webchat", "api", "qa-demo",
+const TEST_CHANNEL_TYPES: [&str; 8] = [
+    "telegram",
+    "teams",
+    "slack",
+    "mattermost",
+    "whatsapp",
+    "webchat",
+    "api",
+    "qa-demo",
 ];
 
 /// A hook row as Drizzle's `select()` returns it.
