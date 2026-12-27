@@ -864,8 +864,8 @@ server goes on by itself. From then on `GET .../deletion` answers the same shape
 |---|---|
 | `stopping` | Running work is being stopped, which can take 25 seconds. If it does not stop, or the server is restarted, nothing is deleted: the workspace is as before, without the work that did stop, and `GET` shows what a deletion does again |
 | `deleting` | The entries are being deleted. There is no way back |
-| `cleaning` | The entries are gone and files are being removed, also after a restart. `left` has the paths of what could not be removed yet, up to 20 and then how many more. `Settings: execution environments` in it stands for the workspace's environments. A worktree that got uncommitted changes after you agreed is there too, until you save them |
-| `done` | Finished. Files that cannot be removed for 7 days of tries are given up and stay in `left`. A file that running work wrote at the last moment is removed a minute later; if that fails the state is `cleaning` again |
+| `cleaning` | The entries are gone and files are being removed, also after a restart. `left` has the paths of what could not be removed yet, up to 20 and then how many more. `Settings: execution environments` in it stands for the workspace's environments. A worktree that got uncommitted changes after you agreed is there too, until you commit or remove them |
+| `done` | Finished. Files that cannot be removed in 7 days and at least nine tries are given up and stay in `left`. A file that running work wrote at the last moment is removed a minute later; if that fails the state is `cleaning` again |
 
 A step that fails is tried again by itself, after 2, 4, 8 minutes and so on, and every
 six hours in the end. The files have their own count, from when they begin to go.

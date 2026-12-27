@@ -2238,6 +2238,10 @@ async fn the_work_can_be_stopped_without_deleting() {
         (StatusCode::FORBIDDEN, &json!("in_person_required"))
     );
     assert_eq!(w.preview().await["running"]["pipelines"], 1);
+    exec(&w.pool, &format!(
+        "INSERT INTO agent_approvals (id, user_id, session_id, agent_id, boot_id, summary, question, options) VALUES
+           (gen_random_uuid(), '{ALICE}', '{}', 'a', '{}', '', '{{\"no', '7')",
+        GOES.id("sessions"), w.state.approvals.boot)).await;
     let (status, body) = w.send("POST", &path, "alice", GOES, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let why = [
@@ -2247,6 +2251,12 @@ async fn the_work_can_be_stopped_without_deleting() {
     assert_eq!(
         w.texts(why[0]).await,
         ["The owner stopped the work in the workspace."]
+    );
+    assert_eq!(
+        w.texts("SELECT status || ': ' || response FROM agent_approvals")
+            .await,
+        ["expired: The owner stopped the work in the workspace."],
+        "also a question that cannot be read"
     );
     let pipeline = w.texts(why[1]).await.concat();
     assert!(
