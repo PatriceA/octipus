@@ -49,6 +49,12 @@ const DAYS_OF_WEEK = [
 
 // ── Helpers ─────────────────────────────────────────────────────────
 
+/** A minute or hour the plain-words forms can say: one number, or `*`. */
+const plain = (field: string) => field === '*' || /^\d+$/.test(field);
+
+/** Weekdays they can say: numbers and ranges, with 0 or 7 for Sunday. */
+const plainDays = (field: string) => field === '*' || /^[0-7](-[0-7])?(,[0-7](-[0-7])?)*$/.test(field);
+
 /** Parse an existing cron expression into a mode + state */
 function parseCron(cron: string): {
   mode: ScheduleMode;
@@ -64,7 +70,12 @@ function parseCron(cron: string): {
   const parts = cron.trim().split(/\s+/);
   if (parts.length !== 5) return { mode: 'cron', ...defaults };
 
-  const [minP, hourP, , , dowP] = parts;
+  const [minP, hourP, domP, monthP, dowP] = parts;
+  // What the other modes cannot hold stays as typed, or saving would change it.
+  if (domP !== '*' || monthP !== '*' || !plainDays(dowP)) return { mode: 'cron', ...defaults };
+  const minuteStep = /^\*\/\d+$/.test(minP) && hourP === '*';
+  const hourStep = /^\*\/\d+$/.test(hourP) && plain(minP);
+  if (minuteStep || hourStep ? dowP !== '*' : !plain(minP) || !plain(hourP)) return { mode: 'cron', ...defaults };
 
   // Check for */N minute interval
   const minInterval = minP.match(/^\*\/(\d+)$/);
@@ -111,13 +122,13 @@ function parseDayOfWeek(dow: string): number[] {
     if (range) {
       const start = parseInt(range[1]);
       const end = parseInt(range[2]);
-      for (let i = start; i <= end; i++) days.push(i);
+      for (let i = start; i <= end; i++) days.push(i % 7);
     } else {
       const num = parseInt(part);
-      if (!isNaN(num)) days.push(num);
+      if (!isNaN(num)) days.push(num % 7);
     }
   }
-  return days;
+  return [...new Set(days)];
 }
 
 function buildCron(
@@ -154,17 +165,21 @@ export function describeCron(cron: string): string {
   const parts = cron.trim().split(/\s+/);
   if (parts.length !== 5) return cron;
 
-  const [minP, hourP, , , dowP] = parts;
+  const [minP, hourP, domP, monthP, dowP] = parts;
+  // Plain words only for what they can say in full; else the expression itself.
+  if (domP !== '*' || monthP !== '*' || !plainDays(dowP)) return cron;
 
   const minInterval = minP.match(/^\*\/(\d+)$/);
-  if (minInterval && hourP === '*') return `Every ${minInterval[1]} minutes`;
+  if (minInterval && hourP === '*') return dowP === '*' ? `Every ${minInterval[1]} minutes` : cron;
 
   const hourInterval = hourP.match(/^\*\/(\d+)$/);
   if (hourInterval) {
+    if (dowP !== '*' || !plain(minP)) return cron;
     const min = parseInt(minP) || 0;
     return `Every ${hourInterval[1]} hours` + (min > 0 ? ` at :${String(min).padStart(2, '0')}` : '');
   }
 
+  if (!plain(minP) || !plain(hourP)) return cron;
   const hour = hourP === '*' ? null : parseInt(hourP);
   const minute = minP === '*' ? 0 : parseInt(minP);
   const timeStr = hour !== null ? `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}` : null;
@@ -176,7 +191,7 @@ export function describeCron(cron: string): string {
   }
 
   if (timeStr && dowP === '*') return `Every day at ${timeStr}`;
-  if (hourP === '*' && minP !== '*') return `Every hour at :${String(minute).padStart(2, '0')}`;
+  if (hourP === '*' && dowP === '*' && minP !== '*') return `Every hour at :${String(minute).padStart(2, '0')}`;
 
   return cron;
 }

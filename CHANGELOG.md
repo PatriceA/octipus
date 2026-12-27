@@ -566,6 +566,14 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **Schedules follow their days.** Only the minute and hour of a cron expression
+  were read, so "Weekdays at 9 AM", "Every Monday" and the seeded Daily Briefing
+  ran every day. Days of the month, months, weekdays, ranges and lists are now
+  followed. A schedule already waiting runs once more at its saved time and then
+  keeps to its days. An expression for a date that never comes (30 February) is
+  now refused, and one saved earlier no longer runs. The app shows the
+  expression itself where it cannot put a schedule into words.
+
 - **Pipelines with parallel items no longer hang.** A lane could stand still in the
   middle of a database change while the pipeline waited for the same record, for
   good. This happened rarely, mostly after an open question or a plan edit. Update
