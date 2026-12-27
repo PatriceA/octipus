@@ -1,6 +1,8 @@
 //! Whose `embeddings` rows a search may read (src/core/rag/knowledge-scope.ts
 //! `scopePredicate(scope, 'read')`, unaliased columns as the searches use it).
 
+use std::fmt::Write as _;
+
 use sqlx::{Postgres, QueryBuilder};
 
 /// `metadata.source` of the product documentation corpus, readable everywhere.
@@ -33,6 +35,49 @@ pub struct GuestKnowledge {
 
 /// `notInSpaceSql()`: a user-level row or one of a personal workspace.
 pub(crate) const NOT_IN_SPACE: &str = "(workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspaces pw WHERE pw.id = workspace_id AND pw.kind = 'personal'))";
+
+/// Which rows a personal turn or request in the workspace `ws` (a bind such
+/// as `$2`) reaches, by their workspace `column`: those of that workspace and
+/// those that apply to everything, never another workspace's or a space's.
+/// Without a workspace (`ws` is null) every personal workspace is reached.
+/// The owner check is the caller's.
+#[must_use]
+pub fn workspace_rule(column: &str, ws: &str) -> String {
+    format!(
+        "({ws}::uuid IS NULL OR {column} = {ws}::uuid OR {column} IS NULL)
+    AND ({column} IS NULL OR EXISTS (SELECT 1 FROM workspaces pw WHERE pw.id = {column} AND pw.kind = 'personal'))"
+    )
+}
+
+/// The entities a `knowledge_links` row can join that belong to a workspace:
+/// the link's type name, the table and its owner column. A profile belongs to
+/// the user alone, a tag has no row.
+pub const LINKED_ENTITIES: [(&str, &str, &str); 4] = [
+    ("note", "notes", "user_id"),
+    ("document", "documents", "user_id"),
+    ("memory", "memories", "user_id"),
+    ("artifact", "artifacts", "created_by_user_id"),
+];
+
+/// The links of `user` that a personal turn or request in `ws` reaches: the
+/// [`workspace_rule`] on the link itself, and neither end may belong to
+/// another workspace. `links` is the table's name or alias in the query.
+#[must_use]
+pub fn link_rule(links: &str, user: &str, ws: &str) -> String {
+    let mut sql = format!(
+        "{links}.user_id = {user}::uuid AND {}",
+        workspace_rule(&format!("{links}.workspace_id"), ws)
+    );
+    for (kind, table, _) in LINKED_ENTITIES {
+        let _ = write!(
+            sql,
+            "
+    AND ({ws}::uuid IS NULL OR NOT EXISTS (SELECT 1 FROM {table} le WHERE le.workspace_id <> {ws}::uuid
+      AND le.id IN (CASE WHEN {links}.from_type = '{kind}' THEN {links}.from_id END, CASE WHEN {links}.to_type = '{kind}' THEN {links}.to_id END)))"
+        );
+    }
+    sql
+}
 
 /// `productDocsSql()`.
 pub(crate) fn push_product_docs(qb: &mut QueryBuilder<Postgres>) {

@@ -30,7 +30,7 @@ use sqlx::{AssertSqlSafe, PgPool};
 use super::notifications::{js_parse_int, query_map};
 use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
-use crate::pipeline::{Failure, Principal, Reply, Workspace, js_trim};
+use crate::pipeline::{Failure, Principal, Reply, js_trim};
 
 /// One `notes` row as Drizzle returns it, `JSON.stringify`-ready (schema
 /// field order, `date` as text, timestamps as `Date.toISOString`).
@@ -159,11 +159,7 @@ pub(crate) fn personal(p: &Principal) -> Result<(&str, Option<&str>), Reply> {
             json!({ "error": "Not authenticated" }),
         ));
     };
-    let ws = match &p.workspace {
-        Some(Workspace::Personal { id } | Workspace::Shared { id, .. }) => Some(id.as_str()),
-        None => None,
-    };
-    Ok((&user.id, ws))
+    Ok((&user.id, p.workspace_id()))
 }
 
 pub(crate) fn rows(texts: &[String]) -> Result<Vec<Value>, Failure> {

@@ -43,7 +43,8 @@ use std::sync::Arc;
 use chrono::{DateTime, Datelike, Duration, SecondsFormat, Utc};
 use octipus_models::js::{number_to_string, utf16_to_byte};
 use octipus_rag::{
-    GuestKnowledge, KnowledgeScope, SearchResult, SearchScope, push_scope_predicate, slugify,
+    GuestKnowledge, KnowledgeScope, LINKED_ENTITIES, SearchResult, SearchScope, link_rule,
+    push_scope_predicate, slugify, workspace_rule,
 };
 use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Postgres, QueryBuilder};
@@ -128,9 +129,6 @@ fn space_link_scope(folders_at: usize, guest: Option<&[String]>) -> (String, Opt
 /// One `knowledge_links` row as the graph reads it.
 const LINK_ROW: &str = "json_build_object('id', id, 'fromType', from_type, 'fromId', from_id,
     'toType', to_type, 'toId', to_id, 'linkType', link_type, 'label', label, 'origin', origin)::text";
-
-/// `linkScope(userId)`: the user's personal edges, never a space's.
-const LINK_SCOPE: &str = "user_id = $1::uuid AND (workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspaces pw WHERE pw.id = workspace_id AND pw.kind = 'personal'))";
 
 /// `generateEmbedding(query, 'query')`: the query embedded by the model bound
 /// to the `embedding` topic, its query prefix prepended (`Err`: the provider
@@ -1533,8 +1531,7 @@ impl Knowledge {
             );
             return Ok(Value::Object(out));
         }
-        let user = require_user(ctx, "Knowledge access")?;
-        let reached = self.traverse(user, &entries, 1.0, "both", None, 25).await?;
+        let reached = self.traverse(ctx, &entries, 1.0, "both", None, 25).await?;
         out.insert(
             "linked".into(),
             reached
@@ -1813,41 +1810,27 @@ impl Knowledge {
         }))
     }
 
-    /// The edges of `linkScope` (`$1`: the user, or the space in a space)
-    /// matching `condition` (`$2`…: `binds`).
+    /// The edges a turn reaches matching `condition` (`$2`…: `binds`): the
+    /// user's of its workspace ([`link_rule`]), or the space's in a space.
     async fn links(
         &self,
         ctx: &ToolContext,
         condition: &str,
         binds: &[Value],
     ) -> Result<Vec<Value>, ToolError> {
-        match &ctx.space {
+        let last = binds.len() + 2;
+        let (scope_sql, folders) = match &ctx.space {
             None => {
-                let user = require_user(ctx, "Knowledge access")?;
-                self.query_links(user, LINK_SCOPE, None, condition, binds)
-                    .await
+                require_user(ctx, "Knowledge access")?;
+                let rule = link_rule("knowledge_links", "$1", &format!("${last}"));
+                (rule, None)
             }
-            Some(space) => {
-                let (sql, folders) =
-                    space_link_scope(binds.len() + 2, space.guest_folders.as_deref());
-                self.query_links(&space.workspace_id, &sql, folders, condition, binds)
-                    .await
-            }
-        }
-    }
-
-    async fn query_links(
-        &self,
-        owner: &str,
-        scope_sql: &str,
-        folders: Option<Vec<String>>,
-        condition: &str,
-        binds: &[Value],
-    ) -> Result<Vec<Value>, ToolError> {
+            Some(space) => space_link_scope(last, space.guest_folders.as_deref()),
+        };
         let sql =
             format!("SELECT {LINK_ROW} FROM knowledge_links WHERE {scope_sql} AND {condition}");
-        let mut q =
-            sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql)).bind(owner.to_owned());
+        let owner = ctx.space.as_ref().map_or(&ctx.user_id, |s| &s.workspace_id);
+        let mut q = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql)).bind(owner.clone());
         for b in binds {
             q = match b {
                 Value::Array(a) => q.bind(
@@ -1859,7 +1842,9 @@ impl Knowledge {
                 other => q.bind(other.as_str().unwrap_or_default().to_owned()),
             };
         }
-        if let Some(folders) = folders {
+        if ctx.space.is_none() {
+            q = q.bind(ctx.workspace_id.clone());
+        } else if let Some(folders) = folders {
             q = q.bind(folders);
         }
         let rows = q.fetch_all(&self.db).await.map_err(|e| db_failure(&e))?;
@@ -1868,10 +1853,51 @@ impl Knowledge {
             .collect()
     }
 
-    /// `KnowledgeGraph.traverse`: bounded BFS over resolved edges of one user.
+    /// Whether the turn reaches the entity `id` of type `kind` as an end of a
+    /// link. A type without rows of its own (a tag) has nothing to check.
+    async fn reaches(&self, ctx: &ToolContext, kind: &str, id: &str) -> Result<bool, ToolError> {
+        let entity = LINKED_ENTITIES.iter().find(|(k, _, _)| *k == kind);
+        let (table, rule, binds) = match (&ctx.space, entity) {
+            _ if kind == "profile" => (
+                "profiles",
+                "e.user_id = $2::uuid".to_owned(),
+                vec![Some(&ctx.user_id)],
+            ),
+            (_, None) => return Ok(true),
+            (Some(space), Some((_, table, _))) => (
+                // A space keeps its memory in a table of its own.
+                if kind == "memory" {
+                    "space_memory"
+                } else {
+                    *table
+                },
+                "e.workspace_id = $2::uuid".to_owned(),
+                vec![Some(&space.workspace_id)],
+            ),
+            (None, Some((_, table, owner))) => (
+                *table,
+                format!(
+                    "e.{owner} = $2::uuid AND {}",
+                    workspace_rule("e.workspace_id", "$3")
+                ),
+                vec![Some(&ctx.user_id), ctx.workspace_id.as_ref()],
+            ),
+        };
+        let mut q = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT EXISTS (SELECT 1 FROM {table} e WHERE e.id = $1::uuid AND {rule})"
+        )))
+        .bind(id);
+        for b in binds {
+            q = q.bind(b);
+        }
+        q.fetch_one(&self.db).await.map_err(|e| db_failure(&e))
+    }
+
+    /// `KnowledgeGraph.traverse`: bounded BFS over the resolved edges the
+    /// turn reaches.
     async fn traverse(
         &self,
-        user: &str,
+        ctx: &ToolContext,
         entry: &[(String, String)],
         hops: f64,
         direction: &str,
@@ -1900,13 +1926,7 @@ impl Knowledge {
                 let binds = [json!(t), Value::Array(ids)];
                 if matches!(direction, "out" | "both") {
                     for e in self
-                        .query_links(
-                            user,
-                            LINK_SCOPE,
-                            None,
-                            "from_type = $2 AND from_id = ANY($3::uuid[])",
-                            &binds,
-                        )
+                        .links(ctx, "from_type = $2 AND from_id = ANY($3::uuid[])", &binds)
                         .await?
                     {
                         level.push((e, "out"));
@@ -1914,13 +1934,7 @@ impl Knowledge {
                 }
                 if matches!(direction, "in" | "both") {
                     for e in self
-                        .query_links(
-                            user,
-                            LINK_SCOPE,
-                            None,
-                            "to_type = $2 AND to_id = ANY($3::uuid[])",
-                            &binds,
-                        )
+                        .links(ctx, "to_type = $2 AND to_id = ANY($3::uuid[])", &binds)
                         .await?
                     {
                         level.push((e, "in"));
@@ -1989,7 +2003,28 @@ impl Knowledge {
                 )));
             }
         }
-        let row: (String, bool) = sqlx::query_as(
+        let from_type = js_string(args.get("from_type").unwrap_or(&Value::Null));
+        let to_type = truthy_text(args, "to_type");
+        // An entity of another workspace answers as one that does not exist.
+        for (name, kind, id) in [
+            ("from_id", Some(&from_type), Some(&from_id)),
+            ("to_id", to_type.as_ref(), to_id.as_ref()),
+        ] {
+            if let (Some(kind), Some(id)) = (kind, id)
+                && !self.reaches(ctx, kind, id).await?
+            {
+                return Err(ToolError::NotExecuted(format!(
+                    "{name}: no {kind} \"{id}\" found."
+                )));
+            }
+        }
+        // The same edge may exist elsewhere: only one in reach is updated.
+        let known = if ctx.space.is_some() {
+            "knowledge_links.workspace_id = $2::uuid".to_owned()
+        } else {
+            workspace_rule("knowledge_links.workspace_id", "$2")
+        };
+        let row: Option<(String, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "INSERT INTO knowledge_links (user_id, workspace_id, from_type, from_id, to_type, to_id, to_ref, link_type, label, origin, created_by_agent_id)
              VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5, $6::uuid, $7, $8, $9, 'agent', $10)
              ON CONFLICT (user_id, from_type, from_id, to_ref, link_type) DO UPDATE SET
@@ -1997,21 +2032,27 @@ impl Knowledge {
                to_id = COALESCE(EXCLUDED.to_id, knowledge_links.to_id),
                to_type = COALESCE(EXCLUDED.to_type, knowledge_links.to_type),
                updated_at = now()
-             RETURNING id::text, to_id IS NOT NULL",
-        )
+             WHERE {known}
+             RETURNING id::text, to_id IS NOT NULL"
+        )))
         .bind(user)
         .bind(&ctx.workspace_id)
-        .bind(js_string(args.get("from_type").unwrap_or(&Value::Null)))
+        .bind(&from_type)
         .bind(&from_id)
-        .bind(truthy_text(args, "to_type"))
+        .bind(&to_type)
         .bind(&to_id)
         .bind(slugify(&to_ref))
         .bind(truthy_text(args, "link_type").unwrap_or_else(|| "references".into()))
         .bind(truthy_text(args, "label"))
         .bind(&ctx.agent_id)
-        .fetch_one(&self.db)
+        .fetch_optional(&self.db)
         .await
         .map_err(|e| db_failure(&e))?;
+        let Some(row) = row else {
+            return Err(ToolError::NotExecuted(
+                "This link cannot be saved here; nothing was changed.".into(),
+            ));
+        };
         Ok(json!({ "linked": true, "id": row.0, "resolved": row.1 }))
     }
 
@@ -2054,7 +2095,7 @@ impl Knowledge {
         args: &Map<String, Value>,
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
-        let user = require_user(ctx, "Knowledge access")?;
+        require_user(ctx, "Knowledge access")?;
         let link_types: Option<HashSet<String>> = args
             .get("link_types")
             .and_then(Value::as_str)
@@ -2073,7 +2114,7 @@ impl Knowledge {
         let direction = truthy_text(args, "direction").unwrap_or_else(|| "both".into());
         let reached = self
             .traverse(
-                user,
+                ctx,
                 &entry,
                 number_or(args, "hops", 2.0),
                 &direction,
