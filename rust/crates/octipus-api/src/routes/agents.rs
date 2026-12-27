@@ -150,17 +150,21 @@ fn parse_rows(rows: &[String]) -> Result<Vec<Value>, Failure> {
         .collect()
 }
 
-/// `contentRepos(principal).agents.findById(id)`.
+/// `contentRepos(principal).agents.findById(id)`; and, outside a space, the
+/// caller's own agent in any of their personal workspaces: its page opens
+/// from any.
 async fn find_row(db: &PgPool, p: &Principal, id: &str) -> Result<Option<Value>, Failure> {
     let (owner, ws, space) = own_binds(p, true);
     let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-        "SELECT {} FROM agents a WHERE a.id = $4 AND {OWN} LIMIT 1",
-        row_json()
+        "SELECT {} FROM agents a WHERE a.id = $4 AND (({OWN}) OR (NOT $3::boolean AND a.user_id::text = $5 AND {})) LIMIT 1",
+        row_json(),
+        octipus_rag::workspace_rule("a.workspace_id", "NULL")
     )))
     .bind(owner)
     .bind(ws)
     .bind(space)
     .bind(id)
+    .bind(p.user.as_ref().map(|u| u.id.as_str()))
     .fetch_optional(db)
     .await?;
     row.map(|r| serde_json::from_str(&r).map_err(|e| Failure::internal(e.to_string())))
