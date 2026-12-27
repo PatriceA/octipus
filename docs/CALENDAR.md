@@ -141,6 +141,45 @@ a deletion would reach guests, the page says how many people get an email and
 waits for you to agree. The server checks this itself: without your agreement
 it answers 409 with the number of guests and changes nothing.
 
+## Calendar feed: your Octipus work in another calendar app
+
+The other direction of this page: **Settings → Personal → Calendar feed** makes
+a link that Google Calendar, Apple Calendar, Outlook and others can subscribe
+to. It needs no connected account and no module.
+
+**The link is the only key.** Anyone who has it can read the titles and times in
+the feed, without signing in. A calendar service you add it to keeps its own
+copy. So:
+
+- The link is shown once; Octipus stores only its hash. **New link** ends the
+  old one, **Remove link** ends the feed. The page shows when it was last read.
+- Only you, signed in to the app, can make or remove it: not an API token, an
+  agent or an admin acting as you.
+- Use it over `https`. A web server or proxy in front of Octipus may write the
+  full address into its access log.
+
+What is in the feed:
+
+| Entry | When |
+|---|---|
+| An open to-do with a due date (up to 90 days past, a year ahead) | Its due time, or the whole day |
+| An open to-do in My Day that is not due today or earlier | Today, all day |
+| `Goal: …`, an open goal whose to-do has a due date | That due date |
+| `Needs you: …`, a goal that waits for your decision | Today, all day |
+| `Scheduled: …`, an enabled schedule | Its runs in the next month; for one that runs more often than daily, the next run |
+
+Only your personal workspaces are read, not shared spaces. A goal at protection
+level 3 or 4, or one labelled secret, by itself or through one of its
+conversations, appears as "Protected goal". To-dos and schedules have no
+protection level, so their titles are always shown. A run that the scheduler
+later skips (cooldown, daily limit, repeated failures) may still be listed.
+Notes and descriptions are never in the feed. Times of day are saved in UTC and shown by your app in its own zone;
+whole days follow the time zone in your profile.
+
+For Google Calendar the address must be reachable from the internet (set
+`PUBLIC_URL`); an app on your own computer can read it on your network. Each app
+chooses how often it reads the feed; Google can take several hours.
+
 ## Agents
 
 Agents have Google Workspace and Microsoft 365 calendar read, create, update

@@ -29,9 +29,12 @@ pub fn should_audit(method: &Method, path: &str) -> bool {
         && !SKIP_PREFIXES.iter().any(|p| path.starts_with(p))
 }
 
-/// `auditedPath`: a space invite token never lands in the log.
+/// `auditedPath`: a space invite or calendar feed token never lands in the log.
 #[must_use]
 pub fn audited_path(path: &str) -> String {
+    if path.starts_with("/api/feeds/calendar/") {
+        return octipus_core::telemetry::redact_path(path);
+    }
     match path.strip_prefix("/api/invites/") {
         Some(rest) if !rest.is_empty() && !rest.starts_with('/') => {
             let tail = rest.find('/').map_or("", |i| &rest[i..]);
@@ -126,6 +129,10 @@ mod tests {
 
     #[test]
     fn invite_tokens_are_masked_and_resource_is_the_first_segment() {
+        assert_eq!(
+            audited_path("/api/feeds/calendar/secret.ics"),
+            "/api/feeds/calendar/[REDACTED]"
+        );
         assert_eq!(
             audited_path("/api/invites/secret/accept"),
             "/api/invites/[token]/accept"
