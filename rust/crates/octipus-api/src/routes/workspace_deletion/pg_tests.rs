@@ -1651,10 +1651,18 @@ async fn a_restart_finishes_or_takes_it_back() {
         super::sweep(&w.state).await;
         assert_eq!(w.preview().await["state"], "deleting");
         lease.release().await;
-        super::sweep(&w.state).await;
+        // The database gives the lock back a moment after its connection ends.
+        for _ in 0..100 {
+            super::sweep(&w.state).await;
+            if w.preview().await["state"] == "done" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
         assert_eq!(
-            w.texts("SELECT state FROM workspace_deletions").await,
-            ["done"],
+            w.texts("SELECT state || attempts FROM workspace_deletions")
+                .await,
+            ["done0"],
             "{state}"
         );
         assert!(w.texts("SELECT id::text FROM sessions").await.is_empty());
