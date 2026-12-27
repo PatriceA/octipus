@@ -7,15 +7,11 @@ import { api } from './api';
 export type { ModuleView, ModulesResponse, ProtectionStatus } from '../../src/shared/modules';
 
 export const modulesKey = ['modules'] as const;
+export const modulesQuery = { queryKey: modulesKey, queryFn: () => api.get<ModulesResponse>('/modules') };
 
 /** What is on (docs/MODULES.md): the launcher and Settings → Features read it. */
 export function useModules(enabled = true) {
-  return useQuery({
-    queryKey: modulesKey,
-    queryFn: () => api.get<ModulesResponse>('/modules'),
-    enabled,
-    staleTime: 60_000,
-  });
+  return useQuery({ ...modulesQuery, enabled, staleTime: 60_000 });
 }
 
 const under = (pathname: string, page: string) => pathname === page || pathname.startsWith(`${page}/`);

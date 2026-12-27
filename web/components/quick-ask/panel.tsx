@@ -12,13 +12,12 @@ import { api, ApiError } from '@/lib/api';
 import { admitFiles, MAX_FILES } from '@/lib/attach-files';
 import { useAuth } from '@/lib/auth-context';
 import { useAnswerShownHere } from '@/lib/notified';
-import { useModules } from '@/lib/modules';
+import { modulesQuery, useModules } from '@/lib/modules';
 import { usePermissions } from '@/lib/permission-context';
 import { type Waiting, waitingApproval, waitingPermission } from '@/lib/pending-requests';
 import { useWorkspace } from '@/lib/workspace-context';
 import { randomId } from '@/lib/random-id';
-import { focusQuickAsk, hideQuickAsk, onShortcut, openFromQuickAsk, quickAskHeld } from '@/lib/tauri-quick-ask';
-import { refuseStrayDrops } from '@/lib/stray-drops';
+import { focusQuickAsk, hideQuickAsk, onShortcut, openFromQuickAsk, quickAskHeld, showQuickAsk } from '@/lib/tauri-quick-ask';
 import type { TranscribeAnswer, VoiceStatus } from '@/lib/types/voice';
 import { audioFormatOf, blobToBase64, type ClipRecorder, microphoneError, startClipRecorder } from '@/lib/voice-audio';
 import type { ProtectionLevel } from '../../../src/shared/protection';
@@ -93,7 +92,6 @@ function Frame({ state, children, onHover, onHide = hideQuickAsk, onFiles }: {
   onFiles?: (files: File[]) => void;
 }) {
   const [over, setOver] = useState(false);
-  useEffect(refuseStrayDrops, []);
   const persona = useQuery({
     queryKey: ['persona', 'me'],
     queryFn: () => api.get<{ name?: string; appearance?: CompanionAppearance }>('/persona'),
@@ -182,9 +180,6 @@ function Ask({ session }: { session: string }) {
   const [level, setLevel] = useState<ProtectionLevel | ''>('');
   const modules = useModules();
   const asksLevel = files.length > 0 && (modules.data?.enabled.includes('protection') ?? false);
-  /** The same for `send`, which must not change while a recording runs. */
-  const attached = useRef({ files, level, asksLevel });
-  useLayoutEffect(() => { attached.current = { files, level, asksLevel }; });
   const [slow, setSlow] = useState(false);
   const [hovered, setHovered] = useState(false);
   /** Bumped when the shortcut shows the panel again, to restart its timer. */
@@ -194,8 +189,16 @@ function Ask({ session }: { session: string }) {
   const [turnId, setTurnId] = useState<string | null>(null);
   /** Hidden by the panel itself: not every webview tells a page that its window is hidden. */
   const [hidden, setHidden] = useState(false);
+  /** What `send` needs of all this; it must not change while a recording runs. */
+  const now = useRef({ files, level, hidden });
+  useLayoutEffect(() => { now.current = { files, level, hidden }; });
   useAnswerShownHere(hidden ? null : turnId, { focused: false });
   const hide = useCallback(() => { setHidden(true); return hideQuickAsk(); }, []);
+  /** Closed by the user: files put aside this way must not go with a later question. */
+  const dismiss = () => {
+    if (phase.name === 'typing') { setFiles([]); setLevel(''); }
+    return hide();
+  };
   const openChat = (id: string) => { setHidden(true); void openFromQuickAsk(id); };
   const release = useRef<() => void>(() => {});
   const pending = [...permissions.map(waitingPermission), ...approvals.map(waitingApproval)]
@@ -212,12 +215,7 @@ function Ask({ session }: { session: string }) {
   }, []);
 
   const send = useCallback(async (message: string) => {
-    const { files, level, asksLevel } = attached.current;
-    const giveBack = (why: string) => {
-      setText(draft => [message, draft].filter(Boolean).join(' '));
-      type(why);
-    };
-    if (asksLevel && level === '') return giveBack('Choose how sensitive the files are, then send.');
+    const { files, level } = now.current;
     busy.current = true;
     setSlow(false);
     setPhase({ name: 'thinking' });
@@ -225,6 +223,12 @@ function Ask({ session }: { session: string }) {
     setTurnId(turnId);
     const timer = setTimeout(() => setSlow(true), STILL_WORKING_MS);
     try {
+      if (files.length && level === '') {
+        // Asked now: this window stays loaded while protection is switched in the main one.
+        const { enabled } = await queries.fetchQuery({ ...modulesQuery, staleTime: 0 })
+          .catch(reason => { throw new NotSent(reason); });
+        if (enabled.includes('protection')) throw new NotSent('Choose how sensitive the files are, then send.');
+      }
       const uploaded = files.length ? (await api.upload<{ uploaded: Array<{ path: string }> }>(`/sessions/${session}/attachments`, files)
         .catch(reason => { throw new NotSent(reason); })).uploaded : [];
       const answer = await api.post<{ response?: string }>('/chat', {
@@ -241,7 +245,16 @@ function Ask({ session }: { session: string }) {
       setLevel('');
       setPhase({ name: 'reply', text: plainText(answer.response ?? '') || 'Done.' });
     } catch (reason) {
-      if (reason instanceof NotSent) return giveBack(`Not sent: ${reason.message}`);
+      if (reason instanceof NotSent) {
+        setText(draft => [message, draft].filter(Boolean).join(' '));
+        const note = `Not sent: ${reason.message}`;
+        if (!now.current.hidden) return type(note);
+        // Nothing else would tell that the question went nowhere.
+        setHidden(false);
+        setPhase({ name: 'typing', note });
+        void showQuickAsk();
+        return;
+      }
       setFiles([]);
       setLevel('');
       setPhase({ name: 'failed', text: reason instanceof Error ? reason.message : String(reason) });
@@ -249,7 +262,7 @@ function Ask({ session }: { session: string }) {
       clearTimeout(timer);
       busy.current = false;
     }
-  }, [session, type]);
+  }, [queries, session, type]);
 
   const talk = useCallback(async () => {
     const pressedAt = Date.now();
@@ -323,11 +336,12 @@ function Ask({ session }: { session: string }) {
     if (admitted.length) {
       setFiles([...files, ...admitted]);
       setLevel('');
+      void modules.refetch();
     }
     type(refused ?? undefined);
   };
   return (
-    <Frame state={needsYou ? 'waiting' : AVATAR[phase.name]} onHover={setHovered} onHide={hide}
+    <Frame state={needsYou ? 'waiting' : AVATAR[phase.name]} onHover={setHovered} onHide={dismiss}
       onFiles={phase.name === 'listening' || phase.name === 'sending' || phase.name === 'thinking' ? undefined : drop}>
       {approvalNotice ? <button type="button" className="line-clamp-4 text-left text-error" title="Dismiss" onClick={dismissApprovalNotice}>{approvalNotice}</button>
         : request ? <Request key={request.id} request={request}
@@ -339,7 +353,7 @@ function Ask({ session }: { session: string }) {
           : phase.name === 'reply' ? <button type="button" className="line-clamp-6 text-left" title="Open chat" onClick={open}>{phase.text}</button>
             : phase.name === 'failed' ? <><p className="line-clamp-4 text-error">{phase.text}</p><button type="button" className="text-left underline" onClick={open}>Open chat</button></>
               : phase.name === 'typing' ? (
-                <form className="w-full" onSubmit={event => {
+                <form className="w-full" onPointerDown={() => void focusQuickAsk()} onSubmit={event => {
                   event.preventDefault();
                   const message = text.trim();
                   if ((!message && !files.length) || busy.current) return;

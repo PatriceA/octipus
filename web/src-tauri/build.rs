@@ -14,6 +14,7 @@ fn main() {
         "companion_away",
         "quick_ask_held",
         "quick_ask_hide",
+        "quick_ask_show",
         "quick_ask_focus",
         "quick_ask_open",
       ]),

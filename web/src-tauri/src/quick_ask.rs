@@ -57,19 +57,23 @@ fn press(app: &AppHandle) {
             return;
         }
     };
-    // Shown without taking the keyboard from the program in use.
+    reveal(app, &window);
+    // A new window asks with `quick_ask_held` once its page listens.
+    if existing.is_some() {
+        emit(app, "quick-ask:press");
+    }
+}
+
+/// Shows the panel without taking the keyboard from the program in use.
+fn reveal(app: &AppHandle, window: &WebviewWindow) {
     for result in [
         window.set_focusable(false),
-        place(app, &window),
+        place(app, window),
         window.show(),
     ] {
         if let Err(e) = result {
             log::warn!("could not show the quick-ask panel: {e}");
         }
-    }
-    // A new window asks with `quick_ask_held` once its page listens.
-    if existing.is_some() {
-        emit(app, "quick-ask:press");
     }
 }
 
@@ -162,6 +166,16 @@ pub fn quick_ask_held(held: tauri::State<'_, Held>) -> bool {
 #[tauri::command]
 pub fn quick_ask_hide(app: AppHandle) -> Result<(), String> {
     hide(&app)
+}
+
+/// Show the hidden panel again: it has something to say.
+#[tauri::command]
+pub fn quick_ask_show(app: AppHandle) -> Result<(), String> {
+    let window = app
+        .get_webview_window(LABEL)
+        .ok_or("the panel is not open")?;
+    reveal(&app, &window);
+    Ok(())
 }
 
 /// Give the panel the keyboard, for typing.

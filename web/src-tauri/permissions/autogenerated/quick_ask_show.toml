@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-quick-ask-show"
+description = "Enables the quick_ask_show command without any pre-configured scope."
+commands.allow = ["quick_ask_show"]
+
+[[permission]]
+identifier = "deny-quick-ask-show"
+description = "Denies the quick_ask_show command without any pre-configured scope."
+commands.deny = ["quick_ask_show"]

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { usePathname } from 'next/navigation';
 import { type ReactNode, useState } from 'react';
 import { DesktopConnectionGate } from '@/components/desktop-connection-gate';
+import { StrayDrops } from '@/components/stray-drops';
 import { ApiError } from '@/lib/api';
 import { AuthProvider } from '@/lib/auth-context';
 import { CompanionPresenceProvider } from '@/lib/companion-presence';
@@ -56,5 +57,8 @@ export function Providers({ children }: { children: ReactNode }) {
     </QueryClientProvider>
   );
 
-  return IS_DESKTOP_BUILD ? <DesktopConnectionGate compact={quickAsk}>{tree}</DesktopConnectionGate> : tree;
+  return <>
+    <StrayDrops />
+    {IS_DESKTOP_BUILD ? <DesktopConnectionGate compact={quickAsk}>{tree}</DesktopConnectionGate> : tree}
+  </>;
 }

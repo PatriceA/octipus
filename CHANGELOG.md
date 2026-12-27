@@ -974,8 +974,7 @@ labels reflect blast radius, not contract guarantees.
   request.
 
 - **Files can be dropped on the chat in the desktop app.** The app's window kept
-  every dropped file to itself, so the composer never saw it. A file dropped
-  beside the composer no longer opens in place of the app.
+  every dropped file to itself, so the composer never saw it.
 
 ### Rust port
 
