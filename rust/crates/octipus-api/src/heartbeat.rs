@@ -2931,6 +2931,20 @@ async fn run_session(
     create_session(db, user, workspace, &title).await
 }
 
+/// The session [`run_session`] made for a run that did not start goes again.
+async fn drop_run_session(db: &PgPool, role_session: &str, run_session: &str) {
+    if run_session == role_session {
+        return;
+    }
+    if let Err(err) = sqlx::query("DELETE FROM sessions WHERE id = $1::uuid")
+        .bind(run_session)
+        .execute(db)
+        .await
+    {
+        tracing::warn!(%err, session_id = run_session, "role pipeline: the unused session was not removed");
+    }
+}
+
 /// `runRoleTaskPipeline`: one heartbeat turn of a pipeline role agent. The
 /// first ready task it can claim runs through the template as an unattended
 /// pipeline run; the run's outcome closes the task (done), or hands it back
@@ -3110,21 +3124,29 @@ async fn run_role_pipeline(
     };
     let prepared = match own {
         Err(e) => Err(e),
-        Ok(s) => persist_task_provenance(db, user, &s, &task_id)
-            .await
-            .map(|()| s),
+        Ok(s) => match persist_task_provenance(db, user, &s, &task_id).await {
+            Ok(()) => Ok(s),
+            Err(e) => {
+                drop_run_session(db, session, &s).await;
+                Err(e)
+            }
+        },
     };
     let ran = match prepared {
         Err(e) => Err(e),
         Ok(run_session) => {
-            crate::routes::pipelines::run_unattended(
+            let ran = crate::routes::pipelines::run_unattended(
                 state,
                 (user, &run_session),
                 (&template, &specs),
                 (&title, &description),
                 started,
             )
-            .await
+            .await;
+            if ran.is_err() && pipeline_id.get().is_none() {
+                drop_run_session(db, session, &run_session).await;
+            }
+            ran
         }
     };
     // Awaited: a renewal in flight cannot re-claim the task after release.

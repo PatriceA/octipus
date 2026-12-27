@@ -240,7 +240,7 @@ pub(crate) async fn search(
     let ws = [p.workspace_id()];
     let sessions_sql = format!(
         "SELECT json_build_object('id', id, 'title', title, 'channelType', channel_type, 'status', status)::text
-         FROM sessions s WHERE s.user_id::text = $1 AND {}
+         FROM sessions s WHERE s.user_id::text = $1 AND s.kind <> 'automation' AND {}
            AND s.title ILIKE $2 LIMIT $3",
         workspace_rule("s.workspace_id", "$4")
     );

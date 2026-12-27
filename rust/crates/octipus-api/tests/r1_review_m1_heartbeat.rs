@@ -601,3 +601,41 @@ async fn a_roles_pipeline_runs_in_the_workspace_of_its_task() {
         assert!(!answer.contains("Kept there"), "{answer}");
     }
 }
+
+/// A run that cannot start leaves no empty session behind.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_roles_pipeline_that_does_not_start_leaves_no_session() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    let (root, _seen) = fake("notes__list_notes", json!({})).await;
+    bob_with_a_model(&pool, &root).await;
+    let mine = "55555555-5555-4555-8555-555555555551";
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO workspaces (id, user_id, slug, name, files_dir, kind) VALUES
+               ('{mine}', '{BOB}', 'mine', 'Mine', 'mine', 'personal');
+             INSERT INTO pipeline_templates (user_id, name, is_preset, steps) VALUES
+               ('{BOB}', 'reading', false, '[{{\"name\": \"Read\", \"topic\": \"research\", \"promptTemplate\": \"read it\"}}]');
+             INSERT INTO tasks (user_id, workspace_id, title, assignee_kind, assignee_ref)
+               VALUES ('{BOB}', '{mine}', 'Read the notes', 'role', 'coding');
+             ALTER TABLE pipelines ADD CONSTRAINT no_run_starts CHECK (false);"
+        ),
+    )
+    .await;
+    let st = state(&pool);
+    hook(
+        &pool,
+        BOB,
+        &json!({"role": "coding", "pipelineTemplate": "reading"}),
+    )
+    .await;
+    tick(&st).await;
+    let handed_back: String = one(&pool, "SELECT assignee_kind::text FROM tasks").await;
+    assert_eq!(handed_back, "user");
+    let left: i64 = one(
+        &pool,
+        &format!("SELECT count(*) FROM sessions WHERE workspace_id = '{mine}'"),
+    )
+    .await;
+    assert_eq!(left, 0);
+}
