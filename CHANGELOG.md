@@ -572,6 +572,14 @@ labels reflect blast radius, not contract guarantees.
   `GET /api/sessions/search`; see
   [Chat continuity](docs/CHAT-CONTINUITY.md#search).
 
+- **The phone tells you when an answer is ready.** Send a message from the mobile
+  app, put the phone away, and it notifies you when the answer is there or the
+  turn failed. There is no notification while the phone shows that chat. It names
+  the chat but never contains the answer, and leaves the title out when the chat
+  has read content that is not public. Needs push set up as for approvals and an
+  updated mobile app, where you can switch it off. See
+  [CHAT-CONTINUITY.md](docs/CHAT-CONTINUITY.md#told-on-the-phone).
+
 ### Fixed
 
 - Mission control and the sidebar show the approvals and permission requests that
@@ -938,6 +946,9 @@ labels reflect blast radius, not contract guarantees.
   ignored the `fileRefs` of `chat.send`, which the web, terminal and mobile
   apps use while connected, so the files were uploaded but the model was not
   told about them. Only messages sent over REST kept them.
+- Starting a thread from the project home: the cursor no longer jumps back to
+  the request when you go straight to the title, which put the title into the
+  request.
 
 ### Rust port
 

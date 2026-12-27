@@ -39,6 +39,8 @@ pub struct SteerLabel {
     /// comes only to the chat socket (S9: channels, REST) is not put back:
     /// the steer stays in the conversation, as without S8.
     pub requeue: bool,
+    /// Tell the user's phones when its own turn ended.
+    pub notify: bool,
 }
 
 /// A labelled steer the run did not read.
@@ -251,6 +253,7 @@ mod tests {
             output_mode: None,
             workspace_id: None,
             requeue: true,
+            notify: false,
         }
     }
 

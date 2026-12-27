@@ -126,7 +126,7 @@
           "const": true,
           "description": "A command (`/status`, `/stop`) that is answered at once: a running turn goes on.",
           "type": "boolean"
-          },
+        },
         "followupId": {
           "description": "Set for `queued` when the server keeps queued messages: the kept message's id, for `chat.queue.*`.",
           "type": "string"
@@ -1738,6 +1738,9 @@
             ],
             "type": "string"
           },
+          "notify": {
+            "type": "boolean"
+          },
           "outputMode": {
             "enum": [
               "inline",
@@ -1988,6 +1991,11 @@
         "properties": {
           "type": {
             "const": "ping",
+            "type": "string"
+          },
+          "viewing": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
             "type": "string"
           }
         },

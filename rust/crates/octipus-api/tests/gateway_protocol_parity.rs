@@ -26,7 +26,11 @@ use sha2::{Digest, Sha256};
 const U: &str = "123e4567-e89b-12d3-a456-426614174000";
 
 /// Client fields the recorded reference never had: message type and field.
-const ADDED_SINCE: [(&str, &str); 1] = [("chat.send", "replaces")];
+const ADDED_SINCE: [(&str, &str); 3] = [
+    ("chat.send", "replaces"),
+    ("chat.send", "notify"),
+    ("ping", "viewing"),
+];
 
 fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/gateway_protocol_fixture.json")
@@ -370,6 +374,19 @@ fn a_message_to_replace_is_named_by_its_id() {
         let why = send(&bad).unwrap_err();
         assert!(why.starts_with("Invalid message: replaces"), "{why}");
     }
+}
+
+#[test]
+fn a_push_is_asked_for_and_the_open_chat_named() {
+    let said = |frame: Value| parse_client_message(&frame.to_string());
+    let send = |notify: Value| {
+        said(json!({"type": "chat.send", "sessionId": U, "content": "a", "notify": notify}))
+    };
+    assert_eq!(send(json!(true)).unwrap()["notify"], true);
+    assert!(send(json!("yes")).is_err());
+    let ping = |chat: Value| said(json!({"type": "ping", "viewing": chat}));
+    assert_eq!(ping(json!(U)).unwrap()["viewing"], U);
+    assert!(ping(json!("chat")).is_err());
 }
 
 /// The corpus reaches every message type, accepted and refused.

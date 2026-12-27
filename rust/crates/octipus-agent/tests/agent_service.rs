@@ -2383,7 +2383,7 @@ async fn an_unread_steer_goes_back_to_its_place_in_the_queue_and_runs_on_its_own
     );
     until_running(&rig.service, &model).await;
     // Steered into the running turn, then a message kept behind it.
-    rig.spawn_send(json!({"type": "chat.send", "sessionId": SESSION, "content": "Keep going.", "turnId": "t2", "mode": "steer"}))
+    rig.spawn_send(json!({"type": "chat.send", "sessionId": SESSION, "content": "Keep going.", "turnId": "t2", "mode": "steer", "notify": true}))
         .await
         .unwrap();
     let later = rig.spawn_send(
@@ -2425,6 +2425,10 @@ async fn an_unread_steer_goes_back_to_its_place_in_the_queue_and_runs_on_its_own
         .map(|p| p["turnId"].clone())
         .collect();
     assert_eq!(started, [json!("t1"), json!("t2"), json!("t3")]);
+    // It still asks for the push it was sent with.
+    let asking: Vec<_> = rig.queue.rows().into_iter().filter(|r| r.notify).collect();
+    assert_eq!(asking.len(), 1);
+    assert_eq!(asking[0].content, "Keep going.");
     let seen = model.seen.lock().unwrap();
     assert_eq!(seen.len(), 3);
     assert!(
