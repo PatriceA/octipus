@@ -102,6 +102,21 @@ const THEME_DESCRIPTIONS: Record<ThemeSetting, string> = {
 /** Input history kept for Ctrl+R: the newest first, no repeats. */
 const HISTORY_MAX = 500;
 
+/** A message this client sent to wait in the server's queue (S7c). */
+interface KeptEntry {
+  text: string;
+  /** The kept row's id, once the server named it (`chat.delivery`, `chat.queue.updated`). */
+  followupId?: string;
+  /** A queue update showed it. */
+  listed?: boolean;
+  /** Taken back before the server named its row: `edit` holds and cancels it then, `stop` cancels it. */
+  takeBack?: 'edit' | 'stop';
+  /** The server keeps no rows (no followup store): it runs after the turn, but cannot be edited or steered. */
+  unmanaged?: boolean;
+  /** Sent just before the connection dropped, with no answer: the list after the reconnect says whether it arrived. */
+  unsure?: boolean;
+}
+
 function newSessionId(): string {
   return randomUUID();
 }
@@ -217,20 +232,26 @@ export class OctipusTuiApp {
   /** This client's steers of the running turn, by `turnId`: their text, and whether the server took them. */
   private readonly steers = new Map<string, { text: string; delivered: boolean }>();
   private steerReceipts = new SteerReceipts();
-  /**
-   * Messages this client sent to wait in the server's queue (S7c), by
-   * `turnId`: their text, and the kept row's id once the server named it.
-   * `listed` is set once a queue update showed the row.
-   */
-  private readonly kept = new Map<string, { text: string; followupId?: string; listed?: boolean; cancel?: boolean }>();
+  /** Messages this client sent to wait in the server's queue (S7c), by `turnId`. */
+  private readonly kept = new Map<string, KeptEntry>();
   /** The server's kept messages of this user in this session (`chat.queue.updated`), in order. */
   private serverQueue: QueuedChatMessage[] = [];
   /** Queued turns not run yet, by `turnId`: their text, for when their turn starts. */
   private readonly queuedTurns = new Map<string, string>();
-  /** Kept messages this client dropped (Esc, edit): their `chat.error` says nothing. */
-  private readonly dropped = new Set<string>();
+  /**
+   * Kept messages this client took back (Esc, edit), by `turnId`, with their
+   * text: their `chat.error` says nothing, and if one still starts (the
+   * server had claimed it) its turn is taken as this client's all the same.
+   */
+  private readonly dropped = new Map<string, string>();
   /** `chat.queue.promote` asked, by kept row id. */
   private readonly promoting = new Map<string, { turnId: string; text: string }>();
+  /** An edit holds the row first (`chat.queue.edit` hold), by kept row id; the answer decides. */
+  private readonly holding = new Map<string, { turnId?: string; text: string }>();
+  /** Cancels sent by a stop: their answers say nothing. */
+  private readonly stopCancels = new Set<string>();
+  /** A queued turn that started while this client's turn still waited for its answer: taken once that one ends. */
+  private deferredTurn: string | null = null;
   private readonly settingsPath: string;
   private imageBusy = false;
   /** A message with images waits for their sensitivity. */
@@ -506,6 +527,7 @@ export class OctipusTuiApp {
   /** Alt+G: the first queued message (without images) goes into the running turn now. */
   private steerFirstQueued(): void {
     const row = this.keptRows().find(r => !r.interrupted && !r.hasFiles);
+    if (row?.unmanaged) { this.queue.setHint('This server does not keep queued messages: they cannot be steered from the queue', 4000); this.tui.requestRender(); return; }
     if (row) {
       if (!row.id || !this.adapter.queuePromote(this.sessionId, row.id)) { this.queue.setHint('Still being queued; try again in a moment', 3000); this.tui.requestRender(); return; }
       if (row.turnId) this.promoting.set(row.id, { turnId: row.turnId, text: row.text });
@@ -575,17 +597,18 @@ export class OctipusTuiApp {
   /**
    * The rows of the server's queue, in its order: what it listed, then what
    * this client sent that it has not listed yet. A row that is running
-   * (`dispatching`) is the turn, not a row.
+   * (`dispatching`) is a turn, not a row; one being taken back is hidden.
    */
-  private keptRows(): Array<{ text: string; id?: string; turnId?: string; hasFiles?: boolean; interrupted?: boolean }> {
-    const rows: Array<{ text: string; id?: string; turnId?: string; hasFiles?: boolean; interrupted?: boolean }> = [];
+  private keptRows(): Array<{ text: string; id?: string; turnId?: string; hasFiles?: boolean; interrupted?: boolean; unmanaged?: boolean }> {
+    const rows: Array<{ text: string; id?: string; turnId?: string; hasFiles?: boolean; interrupted?: boolean; unmanaged?: boolean }> = [];
     for (const item of this.serverQueue) {
-      if (item.status === 'dispatching' || this.dropped.has(item.turnId ?? item.id)) continue;
+      if (item.status === 'dispatching' || this.holding.has(item.id) || (item.turnId && this.dropped.has(item.turnId))) continue;
       rows.push({ text: item.content, id: item.id, hasFiles: item.hasFiles, interrupted: item.status === 'interrupted', ...(item.turnId ? { turnId: item.turnId } : {}) });
     }
     for (const [turnId, entry] of this.kept) {
-      if (entry.listed || entry.cancel || rows.some(row => row.turnId === turnId)) continue;
-      rows.push({ text: entry.text, turnId, ...(entry.followupId ? { id: entry.followupId } : {}) });
+      if (entry.listed || entry.takeBack || this.dropped.has(turnId) || rows.some(row => row.turnId === turnId)) continue;
+      if (entry.followupId && this.holding.has(entry.followupId)) continue;
+      rows.push({ text: entry.text, turnId, ...(entry.followupId ? { id: entry.followupId } : {}), ...(entry.unmanaged ? { unmanaged: true } : {}) });
     }
     return rows;
   }
@@ -595,9 +618,13 @@ export class OctipusTuiApp {
     if (this.sessionUsed) this.adapter.queueList(this.sessionId);
   }
 
-  /** Something the server still runs before what waits here (an interrupted row never runs). */
+  /**
+   * Something the server runs before what waits here: a row (an interrupted
+   * one never runs), or one it is starting (`dispatching`, before its
+   * `chat.sent`).
+   */
   private serverHolds(): boolean {
-    return this.keptRows().some(row => !row.interrupted);
+    return this.keptRows().some(row => !row.interrupted) || this.serverQueue.some(item => item.status === 'dispatching');
   }
 
   private showKept(): void {
@@ -615,77 +642,144 @@ export class OctipusTuiApp {
     return true;
   }
 
-  /** The server's list of kept messages changed. */
+  /** The server's list of kept messages changed, or answered a `chat.queue.list` (both are the whole list). */
   private queueUpdated(items: QueuedChatMessage[]): void {
     // The server keeps even a message that starts at once, for a moment: this client's own turn is not a row.
     const ownTurn = (turnId?: string) => !!turnId && (turnId === this.turn?.turnId || this.endedTurnIds.includes(turnId));
     items = items.filter(item => !ownTurn(item.turnId));
     this.serverQueue = items;
+    const starting: string[] = [];
     for (const item of items) {
       if (!item.turnId) continue;
-      if (item.status !== 'interrupted') this.queuedTurns.set(item.turnId, item.content);
+      // Claimed: its turn starts now, before its `chat.sent`.
+      if (item.status === 'dispatching') { if (this.queuedTurns.has(item.turnId) || this.dropped.has(item.turnId)) starting.push(item.turnId); continue; }
+      if (item.status === 'pending' && !this.dropped.has(item.turnId)) this.queuedTurns.set(item.turnId, item.content);
       const entry = this.kept.get(item.turnId);
-      if (entry?.cancel) { this.kept.delete(item.turnId); this.adapter.queueCancel(this.sessionId, item.id); }
-      else if (entry) { entry.listed = true; entry.followupId = item.id; }
+      if (!entry) continue;
+      entry.listed = true;
+      entry.unsure = false;
+      this.named(item.turnId, entry, item.id);
     }
-    // Listed once and gone now: it runs (its turn starts here) or was dropped.
     for (const [turnId, entry] of this.kept) {
-      if (entry.listed && !items.some(item => item.turnId === turnId && item.status !== 'dispatching')) this.kept.delete(turnId);
+      const listed = items.some(item => item.turnId === turnId);
+      // Listed once and gone now: it ran (its turn started here) or was dropped.
+      if (entry.listed && !listed) this.kept.delete(turnId);
+      // Sent as the connection went, and not on the server: it never arrived.
+      else if (entry.unsure && !listed) {
+        this.kept.delete(turnId);
+        this.queuedTurns.delete(turnId);
+        if (entry.takeBack) continue;
+        this.backToComposer(entry.text, []);
+        this.pushMessage('system', 'A queued message may not have reached the server before the connection dropped. It is back in the composer: check the chat, then send it again.');
+      }
     }
+    for (const turnId of starting) this.queuedStarted(turnId);
     this.showKept();
     if (!this.turn && !this.serverHolds() && this.lastStatus === 'connected') this.sendNextQueued();
   }
 
-  /** Take a kept message back into the composer: the server drops it. */
-  private editKept(row: { text: string; id?: string; turnId?: string }): void {
+  /** The server named a kept message's row: carry out a take-back asked before it did. */
+  private named(turnId: string, entry: KeptEntry, followupId: string): void {
+    entry.followupId = followupId;
+    if (entry.takeBack === 'edit') { entry.takeBack = undefined; this.holdToTakeBack(followupId, turnId, entry.text); }
+    else if (entry.takeBack === 'stop') { this.kept.delete(turnId); this.stopCancels.add(followupId); this.adapter.queueCancel(this.sessionId, followupId); }
+  }
+
+  /** Take a kept message back into the composer: held first, so it cannot start while it is taken back. */
+  private editKept(row: { text: string; id?: string; turnId?: string; unmanaged?: boolean }): void {
+    if (row.unmanaged) { this.queue.setHint('This server does not keep queued messages: it runs after the turn and cannot be taken back', 4000); this.tui.requestRender(); return; }
     const entry = row.turnId ? this.kept.get(row.turnId) : undefined;
     if (row.id) {
-      if (!this.adapter.queueCancel(this.sessionId, row.id)) { this.queue.setHint('Not connected: it stays queued', 3000); this.tui.requestRender(); return; }
-      if (row.turnId) this.kept.delete(row.turnId);
+      if (!this.holdToTakeBack(row.id, row.turnId, row.text)) { this.queue.setHint('Not connected: it stays queued', 3000); this.tui.requestRender(); return; }
     } else if (entry) {
-      // The server has not named its row yet: cancelled as soon as it does.
-      entry.cancel = true;
+      // The server has not named its row yet: held and taken back as soon as it does.
+      entry.takeBack = 'edit';
     } else {
       return;
     }
-    this.dropped.add(row.turnId ?? row.id ?? '');
-    if (row.turnId) this.queuedTurns.delete(row.turnId);
+    this.queue.setHint('Taking it back…', 3000);
+    this.showKept();
+  }
+
+  private holdToTakeBack(id: string, turnId: string | undefined, text: string): boolean {
+    if (!this.adapter.queueHold(this.sessionId, id)) return false;
+    this.holding.set(id, { ...(turnId ? { turnId } : {}), text });
+    return true;
+  }
+
+  /** The hold answered: held, it is cancelled and its text comes back; otherwise it had already started. */
+  private heldForTakeBack(id: string, result: string): void {
+    const asked = this.holding.get(id);
+    this.holding.delete(id);
+    if (!asked) return;
+    if (result !== 'done') {
+      this.queue.setHint('Too late to take it back: it had already started', 4000);
+      this.showKept();
+      return;
+    }
+    this.adapter.queueCancel(this.sessionId, id);
+    if (asked.turnId) { this.dropped.set(asked.turnId, asked.text); this.queuedTurns.delete(asked.turnId); this.kept.delete(asked.turnId); }
     const draft = this.composer.getText();
-    this.composer.setText(draft ? `${row.text}\n${draft}` : row.text);
+    this.composer.setText(draft ? `${asked.text}\n${draft}` : asked.text);
     this.queue.setHint('Edit and send it again, or clear it with Esc Esc', 3000);
     this.tui.setFocus(this.composer);
     this.showKept();
   }
 
-  /** Forget the kept messages (a stop drops them on the server; another session has its own). */
+  /**
+   * A stop takes the kept messages back: each is cancelled (the server's stop
+   * drops them only while the root still runs). Interrupted rows stay: the
+   * stop leaves them on the server.
+   */
   private dropKept(): void {
-    for (const row of this.keptRows()) this.dropped.add(row.turnId ?? row.id ?? '');
-    for (const turnId of this.kept.keys()) this.queuedTurns.delete(turnId);
-    for (const item of this.serverQueue) if (item.turnId) this.queuedTurns.delete(item.turnId);
-    this.kept.clear();
-    this.serverQueue = [];
+    for (const row of this.keptRows()) {
+      if (row.interrupted) continue;
+      if (row.turnId) { this.dropped.set(row.turnId, row.text); this.queuedTurns.delete(row.turnId); }
+      if (row.id) { this.stopCancels.add(row.id); this.adapter.queueCancel(this.sessionId, row.id); }
+      else if (row.turnId && this.kept.has(row.turnId)) { const entry = this.kept.get(row.turnId); if (entry) entry.takeBack = 'stop'; continue; }
+      if (row.turnId) this.kept.delete(row.turnId);
+    }
+    this.serverQueue = this.serverQueue.filter(item => item.status === 'interrupted');
+    this.holding.clear();
     this.promoting.clear();
     this.showKept();
   }
 
-  /** A queued message's turn started on the server: it is the turn now, below the reply it waited for. */
+  /**
+   * A queued message's turn started on the server (`chat.sent`, or its row
+   * claimed). While this client's own turn still waits for its answer it is
+   * taken once that turn ends, so it goes below that reply.
+   */
+  private queuedStarted(turnId: string): void {
+    if (this.turn?.turnId === turnId || this.deferredTurn === turnId) return;
+    if (this.turn?.turnId && !this.turn.stopping) { this.deferredTurn = turnId; return; }
+    this.adoptQueuedTurn(turnId);
+  }
+
+  /** It is the turn now, below the reply it waited for. */
   private adoptQueuedTurn(turnId: string): void {
-    const text = this.queuedTurns.get(turnId);
+    const taken = this.dropped.get(turnId);
+    const text = this.queuedTurns.get(turnId) ?? taken;
     if (text === undefined) return;
     this.queuedTurns.delete(turnId);
+    this.dropped.delete(turnId);
+    if (this.deferredTurn === turnId) this.deferredTurn = null;
     if (this.turn?.turnId === turnId) return;
     this.kept.delete(turnId);
     if (this.turn) this.forgetTurn();
     this.pushMessage('user', text, turnId);
+    if (taken !== undefined) this.pushMessage('system', 'That message had already started when it was taken back: it runs now, and its text is in the composer too.');
     this.sessionUsed = true;
     this.turn = { rootAgentId: null, stopping: false, turnId };
     this.showState();
     this.showKept();
   }
 
-  /** The answer to this client's `chat.queue.cancel` or `chat.queue.promote`. */
+  /** The answer to this client's `chat.queue.edit`, `chat.queue.cancel` or `chat.queue.promote`. */
   private queueAnswered(op: string, id: string | undefined, result: string, reason?: string): void {
-    if (op === 'chat.queue.promote' && id) {
+    if (!id) return;
+    if (op === 'chat.queue.edit') { this.heldForTakeBack(id, result); return; }
+    if (op === 'chat.queue.promote') {
       const asked = this.promoting.get(id);
       this.promoting.delete(id);
       if (!asked) return;
@@ -701,10 +795,8 @@ export class OctipusTuiApp {
       this.showKept();
       return;
     }
-    if (op === 'chat.queue.cancel' && result !== 'done') {
-      this.queue.setHint('Too late to take it back: it had already started. Its text is in the composer too.', 5000);
-      this.tui.requestRender();
-    }
+    // A stop's cancel that finds nothing: the stop had dropped it already. If it had started, its turn is taken.
+    if (op === 'chat.queue.cancel') this.stopCancels.delete(id);
   }
 
   /** What the server did with a message this client sent to its queue. */
@@ -714,13 +806,18 @@ export class OctipusTuiApp {
     if (outcome === 'refused') {
       this.kept.delete(turnId);
       this.queuedTurns.delete(turnId);
-      this.backToComposer(entry.text, []);
-      this.pushMessage('system', `Error: Message not queued: ${reason ?? 'the gateway refused it'}. It is back in the composer.`);
-    } else if (followupId && entry.cancel) {
-      this.kept.delete(turnId);
-      this.adapter.queueCancel(this.sessionId, followupId);
+      if (!entry.takeBack) {
+        this.backToComposer(entry.text, []);
+        this.pushMessage('system', `Error: Message not queued: ${reason ?? 'the gateway refused it'}. It is back in the composer.`);
+      }
     } else if (followupId) {
-      entry.followupId = followupId;
+      entry.unsure = false;
+      this.named(turnId, entry, followupId);
+    } else if (outcome === 'queued') {
+      // Kept in memory only (no followup store): it runs, but has no row to edit.
+      entry.unsure = false;
+      entry.unmanaged = true;
+      if (entry.takeBack === 'edit') { entry.takeBack = undefined; this.queue.setHint('This server does not keep queued messages: it runs after the turn and cannot be taken back', 4000); }
     }
     this.showKept();
   }
@@ -751,6 +848,9 @@ export class OctipusTuiApp {
     // What the turn took as steers it handled, or the server runs next.
     this.forgetSteers();
     this.forgetTurn();
+    const deferred = this.deferredTurn;
+    this.deferredTurn = null;
+    if (deferred) { this.adoptQueuedTurn(deferred); return; }
     this.notReplaced(outcome === 'stopped' ? 'it was stopped' : 'the turn failed');
     this.showState();
     if (!this.queue.total) this.attention?.notify(outcome === 'reply' ? 'The reply is ready' : outcome === 'error' ? 'The turn failed' : 'The turn was stopped');
@@ -880,6 +980,8 @@ export class OctipusTuiApp {
         // limit, an expired approval, dropped events or a late CHAT_ERROR of a
         // stopped turn are shown and nothing more.
         if (this.turn?.turnId && event.turnId === this.turn.turnId) return { endsTurn: true, end: this.turn.stopping ? 'stopped' : 'error' };
+        // An error frame answering a send to the queue: it is not kept.
+        if (event.turnId && this.kept.has(event.turnId)) { this.keptAnswered(event.turnId, 'refused', event.message.replace(/^[A-Z_]+: /, '')); return {}; }
         return {};
       case 'steering':
         if (event.stage === 'submitted' && event.id) this.steerReceipts.submitted(event.id, event.count ?? 1);
@@ -888,7 +990,7 @@ export class OctipusTuiApp {
       case 'queue': this.queueUpdated(event.items); return {};
       case 'queue.result': this.queueAnswered(event.op, event.id, event.result, event.reason); return {};
       case 'sent':
-        if (this.queuedTurns.has(event.turnId)) this.adoptQueuedTurn(event.turnId);
+        if (this.queuedTurns.has(event.turnId) || this.dropped.has(event.turnId)) this.queuedStarted(event.turnId);
         return {};
       case 'delivery':
         if (event.turnId && this.steers.has(event.turnId)) { this.steerAnswered(event.turnId, event.outcome, event.reason); return {}; }
@@ -910,6 +1012,8 @@ export class OctipusTuiApp {
         if (event.status === 'connected') { this.queue.waitingFor = 'turn'; this.listKept(); if (!this.turn) this.sendNextQueued(); }
         else {
           this.forgetTurn();
+          // Sent with no answer yet: the list after the reconnect says whether it arrived.
+          for (const entry of this.kept.values()) if (!entry.followupId && !entry.unmanaged) entry.unsure = true;
           this.notReplaced('the connection was lost while sending. The server may have taken it: check with /history once connected');
           this.queue.waitingFor = 'connection';
         }
@@ -1065,12 +1169,13 @@ export class OctipusTuiApp {
       const text = this.queuedTurns.get(event.turnId);
       this.queuedTurns.delete(event.turnId);
       this.kept.delete(event.turnId);
+      if (this.deferredTurn === event.turnId) this.deferredTurn = null;
       if (!this.dropped.delete(event.turnId) && text !== undefined) this.pushMessage('system', `A queued message did not run: ${event.message}\n> ${text.replace(/\n/g, '\n> ')}`);
       this.showKept();
       return;
     }
     // A reply to a queued message whose start was not seen: it was the turn.
-    if (event.kind === 'message' && event.role === 'assistant' && event.turnId && this.queuedTurns.has(event.turnId)) this.adoptQueuedTurn(event.turnId);
+    if (event.kind === 'message' && event.role === 'assistant' && event.turnId && (this.queuedTurns.has(event.turnId) || this.dropped.has(event.turnId))) this.adoptQueuedTurn(event.turnId);
     const turn = this.trackTurn(event);
     this.present(event, turn);
     // After the event is shown: the next queued message goes below the reply.
@@ -1695,7 +1800,7 @@ export class OctipusTuiApp {
     if (this.queue.size) this.pushMessage('system', `${this.queue.drain().length} queued message(s) dropped: they were for the previous session.`);
     const kept = this.keptRows().length;
     if (kept) this.pushMessage('system', `${kept} queued message(s) stay queued in the previous session and run there.`);
-    this.kept.clear(); this.serverQueue = []; this.queuedTurns.clear(); this.promoting.clear(); this.showKept();
+    this.kept.clear(); this.serverQueue = []; this.queuedTurns.clear(); this.promoting.clear(); this.holding.clear(); this.dropped.clear(); this.stopCancels.clear(); this.deferredTurn = null; this.showKept();
     this.sessionId = id;
     this.sessionUsed = true;
     this.listKept();

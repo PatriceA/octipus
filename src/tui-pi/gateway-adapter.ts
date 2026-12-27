@@ -81,7 +81,7 @@ export type AgentSessionEvent =
   | { kind: 'delivery';       outcome: SendOutcome; turnId?: string; reason?: string; followupId?: string }
   /** The server's kept messages of this user in this session, in order (`chat.queue.updated`, `chat.queue.list`). */
   | { kind: 'queue';          items: QueuedChatMessage[] }
-  /** The answer to a `chat.queue.cancel` or `chat.queue.promote` of this client. */
+  /** The answer to a `chat.queue.edit`, `chat.queue.cancel` or `chat.queue.promote` of this client. */
   | { kind: 'queue.result';   op: string; id?: string; result: 'done' | 'dispatched' | 'missing' | 'refused'; reason?: string }
   /** The message sent with `turnId` is stored as `messageId` (`chat.sent`). */
   | { kind: 'sent';           messageId: string; turnId: string }
@@ -228,6 +228,8 @@ export class GatewayAdapter {
 
   /** Ask for this user's kept messages of a session; they come as a `queue` event. */
   queueList(sessionId: string): boolean { return this.client.sendQueue({ type: 'chat.queue.list', sessionId }); }
+  /** Keep a kept message from starting (an edit takes it back: hold, then cancel). */
+  queueHold(sessionId: string, id: string): boolean { return this.client.sendQueue({ type: 'chat.queue.edit', sessionId, id, action: 'hold' }); }
   /** Drop a kept message before it runs. */
   queueCancel(sessionId: string, id: string): boolean { return this.client.sendQueue({ type: 'chat.queue.cancel', sessionId, id }); }
   /** Steer a kept message into the running turn now. */

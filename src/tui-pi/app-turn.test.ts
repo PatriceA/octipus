@@ -14,11 +14,13 @@ const gateway = vi.hoisted(() => ({
   stopSession: vi.fn((..._args: unknown[]) => true),
   queueList: vi.fn((..._args: unknown[]) => true),
   queueCancel: vi.fn((..._args: unknown[]) => true),
+  queueHold: vi.fn((..._args: unknown[]) => true),
   queuePromote: vi.fn((..._args: unknown[]) => true),
 }));
 vi.mock('./gateway-adapter', () => ({ GatewayAdapter: class {
   queueList = gateway.queueList;
   queueCancel = gateway.queueCancel;
+  queueHold = gateway.queueHold;
   queuePromote = gateway.queuePromote;
   on(listener: (event: AgentSessionEvent) => void) { gateway.listener = listener; }
   sendCommand = gateway.sendCommand;
@@ -70,7 +72,7 @@ function mount(options: { sessionId?: string } = {}) {
   };
 }
 
-beforeEach(() => { gateway.sendCommand.mockClear(); gateway.sendChat.mockClear(); gateway.stopAgent.mockClear(); gateway.stopSession.mockClear(); gateway.queueList.mockClear(); gateway.queueCancel.mockClear(); gateway.queuePromote.mockClear(); installOctipusKeybindings({}); });
+beforeEach(() => { gateway.sendCommand.mockClear(); gateway.sendChat.mockClear(); gateway.stopAgent.mockClear(); gateway.stopSession.mockClear(); gateway.queueList.mockClear(); gateway.queueCancel.mockClear(); gateway.queueHold.mockClear(); gateway.queuePromote.mockClear(); installOctipusKeybindings({}); });
 afterEach(() => { vi.useRealTimers(); });
 
 test('a message typed during a turn waits in the server\'s queue above the composer and runs when the turn ends', async () => {
@@ -104,8 +106,13 @@ test('a queued message can be taken back to edit or remove it before it is sent'
   t.submit('typo mesage');
   gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: t.turnOf('typo mesage'), followupId: 'f-1' });
   t.key('\x1be'); // Alt+E
-  expect(t.composer.getText()).toBe('typo mesage');
+  // Held first, so it cannot start while it is taken back.
+  expect(gateway.queueHold).toHaveBeenCalledWith(expect.any(String), 'f-1');
+  expect(gateway.queueCancel).not.toHaveBeenCalled();
   expect(t.screen()).not.toContain('⧗ queued');
+  expect(t.screen()).toContain('Taking it back');
+  gateway.listener({ kind: 'queue.result', op: 'chat.queue.edit', id: 'f-1', result: 'done' });
+  expect(t.composer.getText()).toBe('typo mesage');
   // The server drops its row; its cancellation says nothing here.
   expect(gateway.queueCancel).toHaveBeenCalledWith(expect.any(String), 'f-1');
   gateway.listener({ kind: 'chat.error', message: 'Cancelled', cancelled: true, turnId: t.turnOf('typo mesage') });
@@ -123,11 +130,13 @@ test('a message taken back before the server named its row is cancelled once it 
   t.submit('first');
   t.submit('too quick');
   t.key('\x1be'); // Alt+E, before the delivery answer
-  expect(t.composer.getText()).toBe('too quick');
   expect(t.screen()).not.toContain('⧗ queued');
-  expect(gateway.queueCancel).not.toHaveBeenCalled();
+  expect(gateway.queueHold).not.toHaveBeenCalled();
   gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: t.turnOf('too quick'), followupId: 'f-2' });
+  expect(gateway.queueHold).toHaveBeenCalledWith(expect.any(String), 'f-2');
+  gateway.listener({ kind: 'queue.result', op: 'chat.queue.edit', id: 'f-2', result: 'done' });
   expect(gateway.queueCancel).toHaveBeenCalledWith(expect.any(String), 'f-2');
+  expect(t.composer.getText()).toBe('too quick');
   expect(t.screen()).not.toContain('⧗ queued');
   await t.app.stop();
 });
@@ -323,5 +332,126 @@ test('the server listing this client\'s own new turn for a moment does not show 
   expect(t.running()).toBe(false);
   t.submit('next');
   expect(t.modeOf('next')).toBeUndefined();
+  await t.app.stop();
+});
+
+// ── Review of S7c: the races between the server's order and the turn here ──
+
+test('a kept row the server claimed is the turn before its chat.sent: nothing local overtakes it', async () => {
+  const t = mount();
+  t.submit('first');
+  t.submit('second');
+  gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: t.turnOf('second'), followupId: 'f-1' });
+  gateway.listener({ kind: 'queue', items: [keptRow('f-1', 'second', t.turnOf('second'))] });
+  gateway.listener({ kind: 'message', role: 'assistant', content: 'Reply one', turnId: t.turnOf('first') });
+  // Claimed: dispatching, and its chat.sent is still to come.
+  gateway.listener({ kind: 'queue', items: [{ ...keptRow('f-1', 'second', t.turnOf('second')), status: 'dispatching' }] });
+  expect(t.running()).toBe(true);
+  t.submit('typed in the gap');
+  expect(t.modeOf('typed in the gap')).toBe('queue');
+  gateway.listener({ kind: 'sent', messageId: 'msg-2', turnId: t.turnOf('second') });
+  expect(t.running()).toBe(true);
+  expect(t.screen().split('second').length - 1).toBe(1);
+  await t.app.stop();
+});
+
+test('a take-back that comes too late leaves the message queued and running, not duplicated', async () => {
+  const t = mount();
+  t.submit('first');
+  t.submit('second');
+  gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: t.turnOf('second'), followupId: 'f-1' });
+  t.key('\x1be'); // Alt+E
+  gateway.listener({ kind: 'queue.result', op: 'chat.queue.edit', id: 'f-1', result: 'dispatched' });
+  expect(t.composer.getText()).toBe('');
+  expect(gateway.queueCancel).not.toHaveBeenCalled();
+  expect(t.screen()).toContain('Too late to take it back');
+  gateway.listener({ kind: 'message', role: 'assistant', content: 'Reply one', turnId: t.turnOf('first') });
+  gateway.listener({ kind: 'sent', messageId: 'msg-2', turnId: t.turnOf('second') });
+  expect(t.running()).toBe(true);
+  await t.app.stop();
+});
+
+test('Esc cancels each kept row too; one that still starts is the turn here', async () => {
+  const t = mount();
+  t.submit('first');
+  gateway.listener({ kind: 'agent.start', role: 'general', model: 'm', nodeId: 'root-1', root: true });
+  t.submit('second');
+  gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: t.turnOf('second'), followupId: 'f-1' });
+  t.key(ESC);
+  // The server's stop drops kept rows only while the root runs: each is cancelled as well.
+  expect(gateway.queueCancel).toHaveBeenCalledWith(expect.any(String), 'f-1');
+  expect(t.composer.getText()).toBe('second');
+  gateway.listener({ kind: 'agent.stopped', agentId: 'root-1', root: true });
+  expect(t.running()).toBe(false);
+  // It had been claimed already: it runs, and is tracked.
+  gateway.listener({ kind: 'queue.result', op: 'chat.queue.cancel', id: 'f-1', result: 'missing' });
+  gateway.listener({ kind: 'sent', messageId: 'msg-2', turnId: t.turnOf('second') });
+  expect(t.running()).toBe(true);
+  expect(t.screen()).toContain('had already started when it was taken back');
+  await t.app.stop();
+});
+
+test('a server without a kept queue: the message runs after the turn, and says it cannot be taken back', async () => {
+  const t = mount();
+  t.submit('first');
+  t.submit('second');
+  gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: t.turnOf('second') });
+  expect(t.screen()).toContain('⧗ queued 1 · second');
+  t.key('\x1be'); // Alt+E
+  expect(gateway.queueHold).not.toHaveBeenCalled();
+  expect(t.screen()).toContain('cannot be taken back');
+  expect(t.composer.getText()).toBe('');
+  gateway.listener({ kind: 'message', role: 'assistant', content: 'Reply one', turnId: t.turnOf('first') });
+  t.runNext();
+  expect(t.running()).toBe(true);
+  expect(t.screen()).not.toContain('⧗ queued');
+  await t.app.stop();
+});
+
+test('a queued send lost with the connection comes back to the composer after the reconnect', async () => {
+  const t = mount({ sessionId: '33333333-3333-4333-8333-333333333333' });
+  t.submit('first');
+  t.submit('lost in transit');
+  gateway.listener({ kind: 'status', status: 'disconnected' });
+  gateway.listener({ kind: 'status', status: 'connected' });
+  // The list after the reconnect does not have it.
+  gateway.listener({ kind: 'queue', items: [] });
+  expect(t.composer.getText()).toBe('lost in transit');
+  expect(t.screen()).toContain('may not have reached the server');
+  expect(t.screen()).not.toContain('⧗ queued');
+  await t.app.stop();
+});
+
+test('an error frame answering a send to the queue takes it out of the queue', async () => {
+  const t = mount();
+  t.submit('first');
+  t.submit('rate limited');
+  gateway.listener({ kind: 'error', message: 'RATE_LIMITED: Rate limited. Retry after 3s', code: 'RATE_LIMITED', turnId: t.turnOf('rate limited') });
+  expect(t.screen()).not.toContain('⧗ queued');
+  expect(t.composer.getText()).toBe('rate limited');
+  expect(t.running()).toBe(true);
+  await t.app.stop();
+});
+
+test('an interrupted row stays shown after Esc: the stop leaves it on the server', async () => {
+  const t = mount();
+  gateway.listener({ kind: 'queue', items: [keptRow('f-3', 'half done', 't-3', 'interrupted')] });
+  t.submit('first');
+  t.key(ESC);
+  expect(t.screen()).toContain('⚠ not run (server restart) · half done');
+  expect(gateway.queueCancel).not.toHaveBeenCalled();
+  await t.app.stop();
+});
+
+test('a queued turn that starts before the answer of the one it waited for goes below that answer', async () => {
+  const t = mount();
+  t.submit('first');
+  t.submit('second');
+  gateway.listener({ kind: 'sent', messageId: 'msg-2', turnId: t.turnOf('second') });
+  // Still the first turn until its answer.
+  gateway.listener({ kind: 'message', role: 'assistant', content: 'First answer.', turnId: t.turnOf('first') });
+  expect(t.running()).toBe(true);
+  const screen = t.screen();
+  expect(screen.indexOf('First answer.')).toBeLessThan(screen.lastIndexOf('second'));
   await t.app.stop();
 });

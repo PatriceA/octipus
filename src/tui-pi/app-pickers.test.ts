@@ -16,6 +16,7 @@ const gateway = vi.hoisted(() => ({
 vi.mock('./gateway-adapter', () => ({ GatewayAdapter: class {
   queueList() { return true; }
   queueCancel() { return true; }
+  queueHold() { return true; }
   queuePromote() { return true; }
   constructor(options: { getSessionId: () => string }) { gateway.getSessionId = options.getSessionId; }
   on(listener: (event: AgentSessionEvent) => void) { gateway.listener = listener; }

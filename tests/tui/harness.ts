@@ -86,11 +86,17 @@ export class TuiHarness {
   /** The `turnId` of the running turn: the fixture gateway answers it, as the real one echoes it. */
   private lastTurnId: string | undefined;
   /**
-   * The fixture's kept queue (steering v2, S5–S7c), as the server keeps one:
-   * a `chat.send` with `mode: queue` while a turn runs waits here and starts
-   * (`chat.sent` with its turn id) when that turn's answer has gone out.
+   * The fixture's kept queue (steering v2, S5–S7c), as the server keeps one.
+   * Every message that is not a steer is kept: one sent while idle is listed
+   * `pending`, claimed (`dispatching`) and started at once; one sent with
+   * `mode: queue` while a turn runs waits. A row is claimed (`dispatching`)
+   * when the turn before it ended, and its `chat.sent` comes a moment later,
+   * as the server's checks before a turn take time. An edit can hold the
+   * head row, which then waits; a stop drops the rows only while a turn runs.
    */
-  private kept: Array<{ id: string; turnId: string; content: string; sessionId: string }> = [];
+  private kept: Array<{ id: string; turnId: string; content: string; sessionId: string; held?: boolean }> = [];
+  /** The row whose turn runs, listed as `dispatching` until it ends. */
+  private claimed: { id: string; turnId: string; content: string; sessionId: string } | null = null;
   private keptIds = 0;
   /** Whether a turn runs on the fixture's server: one it started, or a root another tab started. */
   private running = false;
@@ -127,6 +133,13 @@ export class TuiHarness {
         const msg = JSON.parse(String(raw)); this.commands.push(msg);
         if (msg.type === 'auth') { socket.send(JSON.stringify({ type: 'auth_ok' })); setTimeout(() => this.startNext(), 0); }
         if (msg.type === 'chat.queue.list') socket.send(JSON.stringify({ type: 'chat.queue.result', op: msg.type, sessionId: msg.sessionId, result: 'done', items: this.keptItems() }));
+        if (msg.type === 'chat.queue.edit') {
+          const row = this.kept.find(r => r.id === msg.id);
+          if (row && msg.action === 'hold') row.held = true;
+          if (row && msg.action !== 'hold') { row.held = false; setTimeout(() => this.startNext(), 0); }
+          socket.send(JSON.stringify({ type: 'chat.queue.result', op: msg.type, sessionId: msg.sessionId, id: msg.id, result: row ? 'done' : this.claimed?.id === msg.id ? 'dispatched' : 'missing' }));
+          if (row) this.publishQueue(row.sessionId);
+        }
         if (msg.type === 'chat.queue.cancel' || msg.type === 'chat.queue.promote') {
           const row = this.kept.find(r => r.id === msg.id);
           this.kept = this.kept.filter(r => r !== row);
@@ -135,7 +148,7 @@ export class TuiHarness {
           if (row) this.publishQueue(row.sessionId);
         }
         // A stop drops the kept messages too; each is answered as cancelled.
-        if (msg.type === 'agent.stop' || msg.type === 'session.stop') {
+        if ((msg.type === 'agent.stop' || msg.type === 'session.stop') && this.running) {
           const dropped = this.kept;
           this.kept = [];
           for (const row of dropped) this.emit('chat.error', { error: 'Dropped by /stop before it ran', cancelled: true, followupId: row.id, turnId: row.turnId }, row.sessionId);
@@ -151,13 +164,15 @@ export class TuiHarness {
         }
         if (msg.type === 'chat.send' && msg.mode === 'steer') {
           // Steered into the running turn: no turn of its own. A test answers it with a frame.
-        } else if (msg.type === 'chat.send' && msg.mode === 'queue' && (this.running || this.kept.length)) {
-          const row = { id: `f-${++this.keptIds}`, turnId: String(msg.turnId), content: String(msg.content), sessionId: String(msg.sessionId) };
+        } else if (msg.type === 'chat.send' && typeof msg.turnId === 'string' && (msg.mode === 'queue' || (!this.running && !this.kept.length))) {
+          const row = { id: `f-${++this.keptIds}`, turnId: msg.turnId, content: String(msg.content), sessionId: String(msg.sessionId) };
           this.kept.push(row);
-          socket.send(JSON.stringify({ type: 'chat.delivery', sessionId: row.sessionId, turnId: row.turnId, mode: 'queue', outcome: 'queued', ahead: this.kept.length, followupId: row.id }));
+          socket.send(JSON.stringify({ type: 'chat.delivery', sessionId: row.sessionId, turnId: row.turnId, mode: msg.mode ?? 'auto', outcome: 'queued', ahead: Number(this.running) + this.kept.length - 1, followupId: row.id }));
           this.publishQueue(row.sessionId);
+          // Nothing ahead of it: claimed and started at once.
+          if (!this.running && this.kept[0] === row) this.claim(false);
         } else if (msg.type === 'chat.send') {
-          this.startTurn(typeof msg.turnId === 'string' ? msg.turnId : undefined, String(msg.content), msg.sessionId, false);
+          this.startTurn(typeof msg.turnId === 'string' ? msg.turnId : undefined, String(msg.content), msg.sessionId);
         }
       });
       socket.on('close', () => this.sockets.delete(socket));
@@ -234,26 +249,46 @@ export class TuiHarness {
     for (const socket of this.sockets) socket.send(JSON.stringify({ type: 'event', event: { type, payload, sessionId } }));
   }
   private keptItems() {
-    return this.kept.map((row, index) => ({ id: row.id, content: row.content, status: 'pending', position: index + 1, mode: 'queue', hasFiles: false, createdAt: '2026-12-27T00:00:00Z', turnId: row.turnId }));
+    const item = (row: { id: string; content: string; turnId: string }, status: string, position: number) =>
+      ({ id: row.id, content: row.content, status, position, mode: 'queue', hasFiles: false, createdAt: '2026-12-27T00:00:00Z', turnId: row.turnId });
+    return [...(this.claimed ? [item(this.claimed, 'dispatching', 0)] : []), ...this.kept.map((row, index) => item(row, 'pending', index + 1))];
   }
   private publishQueue(sessionId: string): void { this.emit('chat.queue.updated', { sessionId, items: this.keptItems() }, sessionId); }
-  private startTurn(turnId: string | undefined, content: string, sessionId: string | undefined, fromQueue: boolean): void {
+  /** A turn starts: its stored message (`chat.sent`) and the first of its reply. */
+  private startTurn(turnId: string | undefined, content: string, sessionId: string | undefined): void {
     this.running = true;
     this.lastTurnId = turnId;
     this.started.push(content);
-    if (fromQueue && turnId) this.emit('chat.sent', { messageId: `msg-${this.started.length}`, turnId }, sessionId);
+    this.emitStart(turnId, sessionId);
+  }
+  private emitStart(turnId: string | undefined, sessionId: string | undefined): void {
+    if (turnId) this.emit('chat.sent', { messageId: `msg-${this.started.length}`, turnId }, sessionId);
     this.emit('chat.delta', { delta: 'A streaming reply', iteration: 1 }, sessionId);
   }
   private turnEnded(): void {
     this.running = false;
+    if (this.claimed) {
+      const done = this.claimed;
+      this.claimed = null;
+      this.publishQueue(done.sessionId);
+    }
     this.startNext();
   }
   private startNext(): void {
-    if (this.running || !this.sockets.size) return;
+    if (this.running || !this.sockets.size || !this.kept.length || this.kept[0]?.held) return;
+    this.claim(true);
+  }
+  /** The head row is claimed: listed as `dispatching`, then (after the server's checks, `later`) its turn starts. */
+  private claim(later: boolean): void {
     const row = this.kept.shift();
     if (!row) return;
+    this.claimed = row;
+    this.running = true;
+    this.lastTurnId = row.turnId;
+    this.started.push(row.content);
     this.publishQueue(row.sessionId);
-    this.startTurn(row.turnId, row.content, row.sessionId, true);
+    if (later) setTimeout(() => this.emitStart(row.turnId, row.sessionId), 15);
+    else this.emitStart(row.turnId, row.sessionId);
   }
   /** Send a raw server frame (an `error`, `events_dropped`, …). */
   frame(frame: Record<string, unknown>): void {
@@ -266,6 +301,7 @@ export class TuiHarness {
   dropConnections(): void {
     // The server's turn ends while nobody is connected; its kept messages start once someone is.
     this.running = false;
+    this.claimed = null;
     for (const socket of this.sockets) socket.terminate();
     this.sockets.clear();
   }

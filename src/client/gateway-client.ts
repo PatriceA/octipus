@@ -398,8 +398,8 @@ export class GatewayClient {
    * open (disconnected, reconnecting) — so a caller can say so or hold the
    * frame instead of believing it went out.
    */
-  /** A `chat.queue.*` frame: list, cancel or steer a kept message. False when not connected. */
-  sendQueue(msg: Extract<ClientMessage, { type: 'chat.queue.list' | 'chat.queue.cancel' | 'chat.queue.promote' }>): boolean {
+  /** A `chat.queue.*` frame: list, hold, cancel or steer a kept message. False when not connected. */
+  sendQueue(msg: Extract<ClientMessage, { type: 'chat.queue.list' | 'chat.queue.edit' | 'chat.queue.cancel' | 'chat.queue.promote' }>): boolean {
     return this.send(msg);
   }
 

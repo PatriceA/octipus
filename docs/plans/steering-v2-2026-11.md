@@ -465,29 +465,50 @@ Effort: medium.
   session that exists). The TUI adds its own sends until the server lists
   them. So a queued message outlives the terminal and shows in the browser,
   and rows queued in the browser show in the TUI.
-- When the server starts a queued message, it publishes `chat.sent` with the
-  row's `turnId`. The TUI then takes that turn as its own and adds the
-  message to the transcript, below the reply it waited for. A reply that
-  arrives without the `chat.sent` before it works the same way.
-- `Alt+E` or a click takes a row back with `chat.queue.cancel`. A row the
-  server has not named yet is cancelled as soon as it does. `Alt+G` steers
-  the first row with `chat.queue.promote`. A refused promote leaves the row
-  and shows the reason. A steer the server refuses is sent again to wait in
-  the queue.
-- `Esc` stops the turn, which also drops the kept rows on the server
-  (`stop_queued`), and puts their text back in the draft. The `chat.error`
-  of a row this client dropped shows nothing. A row another tab's `/stop`
-  dropped says so.
+- A queued message's turn starts here as soon as the server claims its row
+  (`dispatching`), before its `chat.sent` (which comes after the server's
+  checks and can wait for a free agent slot). So nothing typed in between
+  overtakes it. When the server starts a queued message, it publishes
+  `chat.sent` with the row's `turnId`, and the TUI adds the message to the
+  transcript below the reply it waited for. A reply that arrives without the
+  `chat.sent` before it works the same way. If the next turn starts before
+  the answer of the turn it waited for, it is taken once that answer is in.
+- `Alt+E` or a click takes a row back: `chat.queue.edit` hold first, then
+  `chat.queue.cancel` once the hold is done. Only then does the text come back
+  to the composer. A hold that comes too late leaves the message running
+  without a copy in the composer. A row the server has not named yet is held
+  as soon as it is named. `Alt+G` steers the first row with
+  `chat.queue.promote`. A refused promote leaves the row and shows the reason.
+  A steer the server refuses is sent again to wait in the queue.
+- `Esc` stops the turn and also cancels each kept row, because the server's
+  stop drops them only while the root still runs (`agent_stop`). The text
+  goes back in the draft. A row that had already been claimed still runs: its
+  turn is tracked here and a line says its text is in the composer too. The
+  `chat.error` of a row this client dropped shows nothing; a row another
+  tab's `/stop` dropped says so. Interrupted rows stay shown, as the stop
+  leaves them on the server.
+- Without a followup store on the server, a delivery has no `followupId`. The
+  message still runs after the turn, but cannot be taken back or steered,
+  and the TUI says so.
+- A queued send with no answer when the connection drops is checked against
+  the list after the reconnect. If it is not there, it is back in the
+  composer with a note. An `error` frame answering a send to the queue takes
+  it out of the queue and back to the composer.
 - A row the server lists that is this client's own new turn (kept for a
   moment even when it starts at once) is not shown. An interrupted row shows
   as not run and does not hold back new messages.
 - What still waits in the terminal: a message with images (its upload starts
   the turn) and one typed while disconnected.
-- Tests: `src/tui-pi/app-turn.test.ts`, `app-wire.test.ts`,
-  `app-steer.test.ts`. The real-terminal fixture gateway
-  (`tests/tui/harness.ts`) keeps a queue the way the server does. The
-  invariant suite checks the turns it started (`TUI_FUZZ_SEEDS=60` passed).
-  `agent_service` now asserts `chat.sent` under each kept turn's id.
+- Tests: `src/tui-pi/app-turn.test.ts` (one case per race above),
+  `app-wire.test.ts`, `app-steer.test.ts`. The real-terminal fixture gateway
+  (`tests/tui/harness.ts`) keeps a queue like the server's. It keeps every
+  message, lists `pending`, then `dispatching`, then sends `chat.sent` a
+  moment later, holds rows, and drops rows on a stop only while a turn runs.
+  The invariant suite checks the turns it started (`TUI_FUZZ_SEEDS=60`
+  passed). `agent_service` now asserts `chat.sent` under each kept turn's
+  id.
+- An independent review of the first version found the races above; each
+  has a test now.
 
 ## S8. Unread steers at turn end
 
