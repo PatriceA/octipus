@@ -9,6 +9,8 @@
 //! - `postgres.credentials` (0600): the generated passwords of the `postgres`
 //!   superuser, the `octipus` application role and the `octipus_scratch`
 //!   role.
+//! - `octipus.lock`: locked while a process runs the cluster, so a Postgres
+//!   found running by the next one was left by a killed process.
 //! - `postgres.json` (0600, while running): port, URLs and binary directory,
 //!   for the Node backend behind the strangler front and for tooling.
 //!
@@ -48,6 +50,8 @@ pub struct Embedded {
     pg: PostgreSQL,
     info_file: PathBuf,
     passwords: Passwords,
+    /// Freed last, once the server is down; the kernel frees it after a kill.
+    _lock: fs::File,
 }
 
 /// A libpq connection for `psql`/`pg_dump`/`pg_restore`: `info` (no password)
@@ -163,6 +167,7 @@ pub async fn start(data_dir: &Path, port: u16) -> anyhow::Result<Embedded> {
         "this octipus binary was built without the embedded Postgres bundle (OCTIPUS_PG_BUNDLE=off or an unsupported target); use STORAGE_MODE=external"
     );
     create_private_dir(data_dir)?;
+    let lock = lock(data_dir).await?;
     let installation_dir = install(data_dir)?;
     let passwords = passwords(&data_dir.join("postgres.credentials"))?;
     // Read by `initdb --pwfile` only, then removed.
@@ -179,7 +184,12 @@ pub async fn start(data_dir: &Path, port: u16) -> anyhow::Result<Embedded> {
         password: passwords.superuser.clone(),
         temporary: false,
         timeout: Some(Duration::from_mins(2)),
-        configuration: HashMap::from([("listen_addresses".into(), "127.0.0.1".into())]),
+        configuration: HashMap::from([
+            ("listen_addresses".into(), "127.0.0.1".into()),
+            // `postgresql_embedded` starts with `-F`, for tests: a power cut
+            // could then break the cluster. The later option wins.
+            ("fsync".into(), "on".into()),
+        ]),
         trust_installation_dir: true,
         socket_dir: None,
     };
@@ -192,6 +202,7 @@ pub async fn start(data_dir: &Path, port: u16) -> anyhow::Result<Embedded> {
     pg.setup()
         .await
         .context("cannot set up the embedded Postgres")?;
+    clear_leftover(&pg, &pgdata).await?;
     pg.start().await.with_context(|| {
         format!(
             "cannot start the embedded Postgres (log: {})",
@@ -202,6 +213,7 @@ pub async fn start(data_dir: &Path, port: u16) -> anyhow::Result<Embedded> {
         pg,
         info_file: data_dir.join("postgres.json"),
         passwords,
+        _lock: lock,
     };
     provision(&embedded).await?;
     let info = json!({
@@ -218,6 +230,67 @@ pub async fn start(data_dir: &Path, port: u16) -> anyhow::Result<Embedded> {
         "embedded Postgres started"
     );
     Ok(embedded)
+}
+
+/// How long a start waits for the process before it to finish stopping.
+const LOCK_WAIT: Duration = Duration::from_secs(15);
+
+/// The lock on `data_dir`, held as long as its cluster runs.
+async fn lock(data_dir: &Path) -> anyhow::Result<fs::File> {
+    let path = data_dir.join("octipus.lock");
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .with_context(|| format!("cannot open {}", path.display()))?;
+    let end = std::time::Instant::now() + LOCK_WAIT;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(fs::TryLockError::Error(e)) => {
+                return Err(e).with_context(|| format!("cannot lock {}", path.display()));
+            }
+            Err(fs::TryLockError::WouldBlock) => {}
+        }
+        anyhow::ensure!(
+            std::time::Instant::now() < end,
+            "another Octipus process uses DATA_DIR {}; stop it first",
+            data_dir.display()
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// With the lock held, a Postgres on `pgdata` belongs to a killed process:
+/// stop it. Without one, a pid file is a leftover too, and its number may by
+/// now be another process, which Postgres would take for itself.
+async fn clear_leftover(pg: &PostgreSQL, pgdata: &Path) -> anyhow::Result<()> {
+    let pid_file = pgdata.join("postmaster.pid");
+    // ponytail: Linux `/proc`, the only target with a bundle.
+    if !pid_file.exists() || !Path::new("/proc/self/cwd").exists() {
+        return Ok(());
+    }
+    if runs(pgdata) {
+        tracing::warn!("Octipus was killed and left its Postgres running; stopping that first");
+        return pg
+            .stop()
+            .await
+            .context("cannot stop the embedded Postgres a killed Octipus left running");
+    }
+    fs::remove_file(&pid_file).with_context(|| format!("cannot remove {}", pid_file.display()))
+}
+
+/// Whether a process works in `pgdata`, as every Postgres process of it does.
+fn runs(pgdata: &Path) -> bool {
+    let Ok(pgdata) = pgdata.canonicalize() else {
+        return false;
+    };
+    fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .any(|p| fs::read_link(p.path().join("cwd")).is_ok_and(|cwd| cwd == pgdata))
 }
 
 /// `initdb` with a fixed locale, whatever the host's (`postgresql_embedded`

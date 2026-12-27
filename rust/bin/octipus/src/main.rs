@@ -412,8 +412,6 @@ async fn serve(
     if let Some(otel) = otel {
         otel.shutdown().await;
     }
-    // ponytail: a SIGKILLed front leaves the embedded server running; the next
-    // start then fails until it is stopped (`pg_ctl stop -D DATA_DIR/postgres`).
     stop_embedded(db).await?;
     served
 }
