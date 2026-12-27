@@ -1,8 +1,9 @@
-import { readClipboardImage, readImageFile } from './image-attachments';
+import { readAttachment, readClipboardImage } from './attachments';
 import { lacksLocalModel } from '@/shared/attachment-sensitivity';
 import type { ChatAttachment } from '@/shared/chat-attachments';
 import type { ModulesResponse } from '@/shared/modules';
 import type { ProtectionLevel } from '@/shared/protection';
+import { fileSize } from '@/shared/user-attachments';
 import { handleTerminalCommand } from '@/tui-pi/terminal-actions';
 import { ChatFooter, renderChatFrame } from './components/chat-frame';
 import { createTranscriptView, type TranscriptScroll } from './components/transcript-view';
@@ -138,8 +139,8 @@ function newSessionId(): string {
 const CHAT_HOTKEYS = ['app.palette.open', 'app.help.open', 'app.subagents.toggle', 'app.subagents.scrollUp', 'app.subagents.scrollDown', 'app.voice.talk', 'app.transcript.dump', 'app.queue.edit', 'app.tools.toggle', 'app.history.search', 'app.copy.code', 'app.quit'] as const;
 
 /** `level`: its sensitivity; null when protection levels were off, absent while nobody was asked. */
-type PendingImage = { marker: string; attachment: ChatAttachment; level?: ProtectionLevel | null };
-interface SentMessage { text: string; images: PendingImage[] }
+type PendingFile = { marker: string; attachment: ChatAttachment; level?: ProtectionLevel | null };
+interface SentMessage { text: string; files: PendingFile[] }
 /** How long after the root agent finished the turn waits for its answer before it ends anyway. */
 const ANSWER_GRACE_MS = 5000;
 
@@ -223,9 +224,9 @@ export class OctipusTuiApp {
   private speakNextReply = false;
   /** Guards the async windows of toggleTalk (init / transcription) against re-entrant key presses. */
   private talkBusy = false;
-  private pendingImages: PendingImage[] = [];
+  private pendingFiles: PendingFile[] = [];
   /** Messages typed while a turn runs; the first goes out when it ends. */
-  private readonly queue = new QueuedMessages<PendingImage[]>(() => getKeybindings().getKeys('app.queue.edit').map(String).join(' / ') || 'Alt+E');
+  private readonly queue = new QueuedMessages<PendingFile[]>(() => getKeybindings().getKeys('app.queue.edit').map(String).join(' / ') || 'Alt+E');
   private turn: RunningTurn | null = null;
   /** Turns of this client that ended before their answer came (stopped, disconnected): that answer is stale. */
   private readonly endedTurnIds: string[] = [];
@@ -285,10 +286,10 @@ export class OctipusTuiApp {
    */
   private returned: Array<{ order: number; text: string }> = [];
   private readonly settingsPath: string;
-  private imageBusy = false;
-  /** A message with images waits for their sensitivity. */
+  private attachBusy = false;
+  /** A message with files waits for their sensitivity. */
   private askingSensitivity = false;
-  private imageCounter = 0;
+  private attachCounter = 0;
   /** The earlier message the composer changes (`/edit`). */
   private editing: StoredMessage | null = null;
   /** Sent in place of an earlier message, not yet taken or refused by the server. */
@@ -384,7 +385,7 @@ export class OctipusTuiApp {
       if (kb.matches(data, 'app.palette.open')) { this.openCommandPalette(); return { consume: true }; }
       if (kb.matches(data, 'app.help.open')) { this.pushMessage('system', this.hotkeysText()); return { consume: true }; }
       if (kb.matches(data, 'app.quit')) { this.quit(); return { consume: true }; }
-      if (kb.matches(data, 'app.image.attach')) { void this.attachImage(); return { consume: true }; }
+      if (kb.matches(data, 'app.image.attach')) { void this.attachFile(); return { consume: true }; }
       if (kb.matches(data, 'app.voice.talk')) { void this.toggleTalk(); return { consume: true }; }
       if (kb.matches(data, 'app.subagents.scrollUp')) { if (this.subagents.scroll(-1)) { this.tui.requestRender(); return { consume: true }; } }
       if (kb.matches(data, 'app.subagents.scrollDown')) { if (this.subagents.scroll(1)) { this.tui.requestRender(); return { consume: true }; } }
@@ -488,7 +489,7 @@ export class OctipusTuiApp {
     if (again) {
       this.composer.setText('');
       this.setEditing(null);
-      this.pendingImages = [];
+      this.pendingFiles = [];
       this.lastEscape = 0;
       this.queue.setHint(null);
     } else {
@@ -545,7 +546,7 @@ export class OctipusTuiApp {
     if (!n) return;
     const draft = this.composer.getText();
     this.composer.setText([...ahead, ...queued.map(item => item.text), ...(draft ? [draft] : [])].join('\n'));
-    for (const item of queued) this.pendingImages.push(...item.extra);
+    for (const item of queued) this.pendingFiles.push(...item.extra);
     this.queue.setHint(`${n} message${n === 1 ? ' is' : 's are'} back in the composer`, 3000);
   }
 
@@ -557,7 +558,7 @@ export class OctipusTuiApp {
     if (!item) return;
     const draft = this.composer.getText();
     this.composer.setText(draft ? `${item.text}\n${draft}` : item.text);
-    this.pendingImages.push(...item.extra);
+    this.pendingFiles.push(...item.extra);
     this.queue.setHint('Edit and send it again, or clear it with Esc Esc', 3000);
     this.tui.setFocus(this.composer);
     this.tui.requestRender();
@@ -573,7 +574,7 @@ export class OctipusTuiApp {
     try { this.handleSubmit(raw); } finally { this.followUpOverride = null; }
   }
 
-  /** Alt+G: the first queued message (without images) goes into the running turn now. */
+  /** Alt+G: the first queued message (without files) goes into the running turn now. */
   private steerFirstQueued(): void {
     const row = this.keptRows().find(r => !r.interrupted && !r.hasFiles);
     if (row?.unmanaged) { this.queue.setHint('This server does not keep queued messages: they cannot be steered from the queue', 4000); this.tui.requestRender(); return; }
@@ -583,7 +584,7 @@ export class OctipusTuiApp {
       return;
     }
     const index = this.queue.all().findIndex(item => !item.extra.length);
-    if (index < 0) { this.queue.setHint('A message with images is never steered; it runs as its own turn', 3000); this.tui.requestRender(); return; }
+    if (index < 0) { this.queue.setHint('A message with files is never steered; it runs as its own turn', 3000); this.tui.requestRender(); return; }
     const item = this.queue.take(index);
     if (item) this.steer(item.text);
   }
@@ -599,7 +600,7 @@ export class OctipusTuiApp {
       this.tui.requestRender();
       return;
     }
-    this.folder.track(this.sessionId, turnId, { text, images: [] });
+    this.folder.track(this.sessionId, turnId, { text, files: [] });
     this.pushMessage('user', text, turnId);
     this.steers.set(turnId, { text, delivered: false });
     this.showSteers();
@@ -700,7 +701,7 @@ export class OctipusTuiApp {
   private sendKept(text: string): boolean {
     const turnId = randomUUID();
     if (!this.adapter.sendChat(this.sessionId, text, this.folder.forMessage(this.sessionId), undefined, 'queue', turnId)) return false;
-    const order = this.folder.track(this.sessionId, turnId, { text, images: [] });
+    const order = this.folder.track(this.sessionId, turnId, { text, files: [] });
     this.kept.set(turnId, { text, order });
     this.queuedTurns.set(turnId, text);
     this.showKept();
@@ -1095,7 +1096,7 @@ export class OctipusTuiApp {
   }
 
   private sendNextQueued(): void {
-    // Not past the message whose images are being asked about; `askSensitivity` goes on with the queue.
+    // Not past the message whose files are being asked about; `askSensitivity` goes on with the queue.
     if (this.askingSensitivity) return;
     this.queue.waitingFor = this.adapter.isConnected() ? 'turn' : 'connection';
     // What the server keeps runs first; its turns start here as they come.
@@ -1117,8 +1118,8 @@ export class OctipusTuiApp {
   }
 
   /** A message that could not go out: back to the front of the queue, sent when the connection is back. */
-  private holdForConnection(text: string, images: PendingImage[]): void {
-    this.queue.unshift({ text, extra: images });
+  private holdForConnection(text: string, files: PendingFile[]): void {
+    this.queue.unshift({ text, extra: files });
     this.queue.waitingFor = 'connection';
     this.queue.setHint('Not connected: the message waits in the queue and goes out when the connection is back', 4000);
     this.tui.requestRender();
@@ -1418,7 +1419,7 @@ export class OctipusTuiApp {
   private refusalText({ sessionId, reason, next, message }: Refusal<SentMessage>): string {
     if (sessionId === this.sessionId) return `${reason} The message was not sent; it is back in the composer. ${next}`;
     const key = getKeybindings().getKeys('app.history.search').map(String).join(' / ');
-    return `In the chat you left (${sessionId.slice(0, 8)}): ${reason} Your message there was not sent; it is in the input history (${key}).${message.images.length ? ' Its images have to be attached again.' : ''}`;
+    return `In the chat you left (${sessionId.slice(0, 8)}): ${reason} Your message there was not sent; it is in the input history (${key}).${message.files.length ? ' Its files have to be attached again.' : ''}`;
   }
 
   /** The server did not take a message: it comes back with those queued behind it, so that none of them overtakes it. */
@@ -1441,7 +1442,7 @@ export class OctipusTuiApp {
     const rest = keep ? draft.slice(prefix.length).replace(/^\n/, '') : draft;
     const top = blocks.map(block => block.text).join('\n');
     this.composer.setText(rest ? `${top}\n${rest}` : top);
-    this.pendingImages.push(...refused.images);
+    this.pendingFiles.push(...refused.files);
     this.tui.requestRender();
     this.returned = blocks;
     this.sessionUsed = this.folder.hasStarted(sessionId);
@@ -1620,36 +1621,36 @@ export class OctipusTuiApp {
       return;
     }
     if (this.editing) { this.sendInPlaceOf(this.editing, text, false); return; }
-    const images = this.pendingImages.filter(image => text.includes(image.marker));
-    this.pendingImages = [];
+    const files = this.pendingFiles.filter(file => text.includes(file.marker));
+    this.pendingFiles = [];
     // Not connected: asked when it goes out (`sendNow`).
-    if (images.length && this.adapter.isConnected()) {
-      void this.askSensitivity(text, images, asked => this.deliver(text, asked));
+    if (files.length && this.adapter.isConnected()) {
+      void this.askSensitivity(text, files, asked => this.deliver(text, asked));
       return;
     }
-    this.deliver(text, images);
+    this.deliver(text, files);
   }
 
   /** Send a chat message, or hold it until the running turn ends or the connection is back. */
-  private deliver(text: string, images: PendingImage[]): void {
+  private deliver(text: string, files: PendingFile[]): void {
     // A turn is running: steer it (the default), or hold the message,
-    // visibly, until it ends. A message with images is never a steer.
+    // visibly, until it ends. A message with files is never a steer.
     if (this.turn) {
-      if ((this.followUpOverride ?? this.followUp) === 'steer' && !images.length && !this.turn.stopping && this.adapter.isConnected()) {
+      if ((this.followUpOverride ?? this.followUp) === 'steer' && !files.length && !this.turn.stopping && this.adapter.isConnected()) {
         this.steer(text);
         return;
       }
       // The server keeps it: it runs after the turn even if this terminal
-      // closes. One with images waits here (its upload starts the turn).
-      if (!images.length && !this.turn.stopping && this.sendKept(text)) return;
-      this.queue.push({ text, extra: images });
+      // closes. One with files waits here (its upload starts the turn).
+      if (!files.length && !this.turn.stopping && this.sendKept(text)) return;
+      this.queue.push({ text, extra: files });
       this.tui.requestRender();
       return;
     }
     // Not connected: a frame sent now is dropped by the socket. Hold it,
     // visibly, and send it when the connection is back.
     if (!this.adapter.isConnected()) {
-      this.queue.push({ text, extra: images });
+      this.queue.push({ text, extra: files });
       this.queue.waitingFor = 'connection';
       this.queue.setHint('Not connected: the message goes out when the connection is back', 4000);
       this.tui.requestRender();
@@ -1657,32 +1658,32 @@ export class OctipusTuiApp {
     }
     // Between two kept messages: behind them, not ahead.
     if (this.serverHolds()) {
-      if (!images.length && this.sendKept(text)) return;
-      this.queue.push({ text, extra: images });
+      if (!files.length && this.sendKept(text)) return;
+      this.queue.push({ text, extra: files });
       this.tui.requestRender();
       return;
     }
-    this.sendNow(text, images);
+    this.sendNow(text, files);
   }
 
   /** Send a chat message now; it starts the turn this client waits on. `queue` never steers a turn another tab started. */
-  private sendNow(text: string, images: PendingImage[], mode?: 'queue'): void {
-    if (images.some(image => image.level === undefined)) {
+  private sendNow(text: string, files: PendingFile[], mode?: 'queue'): void {
+    if (files.some(file => file.level === undefined)) {
       // A turn another tab started meanwhile does not hold it: `mode` says what to do then.
-      void this.askSensitivity(text, images, asked => {
+      void this.askSensitivity(text, files, asked => {
         if (this.adapter.isConnected()) this.sendNow(text, asked, mode);
         else this.holdForConnection(text, asked);
       });
       return;
     }
     const turnId = randomUUID();
-    if (images.length) {
+    if (files.length) {
       this.startTurn(text, turnId);
-      void this.sendWithImages(text, images, turnId, mode);
+      void this.sendWithFiles(text, files, turnId, mode);
       return;
     }
-    if (!this.adapter.sendChat(this.sessionId, text, this.folder.forMessage(this.sessionId), undefined, mode, turnId)) { this.notSent(text, images); return; }
-    this.folder.track(this.sessionId, turnId, { text, images });
+    if (!this.adapter.sendChat(this.sessionId, text, this.folder.forMessage(this.sessionId), undefined, mode, turnId)) { this.notSent(text, files); return; }
+    this.folder.track(this.sessionId, turnId, { text, files });
     this.startTurn(text, turnId);
   }
 
@@ -1698,37 +1699,37 @@ export class OctipusTuiApp {
    * the queue for the connection. Connected: the client refused it (over the
    * frame cap, and said so) — it goes back to the composer to shorten.
    */
-  private notSent(text: string, images: PendingImage[]): void {
-    if (!this.adapter.isConnected()) { this.holdForConnection(text, images); return; }
-    this.backToComposer(text, images);
+  private notSent(text: string, files: PendingFile[]): void {
+    if (!this.adapter.isConnected()) { this.holdForConnection(text, files); return; }
+    this.backToComposer(text, files);
   }
 
   /** Put an unsent message back into the composer, ahead of what is typed there. */
-  private backToComposer(text: string, images: PendingImage[]): void {
+  private backToComposer(text: string, files: PendingFile[]): void {
     const draft = this.composer.getText();
     this.composer.setText(draft ? `${text}\n${draft}` : text);
-    this.pendingImages.push(...images);
+    this.pendingFiles.push(...files);
     this.tui.requestRender();
   }
 
   /**
-   * How sensitive the message's images are, asked while protection levels are
+   * How sensitive the message's files are, asked while protection levels are
    * on, as the web composer does: the server refuses files without a level.
-   * `send` gets the images with the answer. Without one (Esc, a level that
+   * `send` gets the files with the answer. Without one (Esc, a level that
    * needs a missing local model, the server not answering) the message goes
    * back to the composer.
    */
-  private async askSensitivity(text: string, images: PendingImage[], send: (asked: PendingImage[]) => void): Promise<void> {
+  private async askSensitivity(text: string, files: PendingFile[], send: (asked: PendingFile[]) => void): Promise<void> {
     this.askingSensitivity = true;
     const from = this.sessionId;
     const answer = (level: ProtectionLevel | null) => {
       this.askingSensitivity = false;
-      send(images.map(image => ({ ...image, level })));
+      send(files.map(file => ({ ...file, level })));
     };
     const unsent = (why?: string) => {
       this.askingSensitivity = false;
       if (why) this.pushMessage('system', `Message not sent: ${why}`);
-      this.backToComposer(text, images);
+      this.backToComposer(text, files);
       if (!this.turn && this.adapter.isConnected()) this.sendNextQueued();
     };
     let modules: ModulesResponse;
@@ -1742,42 +1743,42 @@ export class OctipusTuiApp {
     if (!modules.enabled.includes('protection')) { answer(null); return; }
     const status = modules.protection;
     const picker = this.openPicker<ProtectionLevel>(
-      images.length === 1 ? 'How sensitive is the image?' : 'How sensitive are the images? Choose by the most sensitive one',
+      files.length === 1 ? files[0].attachment.mimeType.startsWith('image/') ? 'How sensitive is the image?' : 'How sensitive is the file?' : 'How sensitive are the files? Choose by the most sensitive one',
       sensitivityItems(status),
       level => { if (lacksLocalModel(level, status)) unsent(status?.missing ?? undefined); else answer(level); },
       level => sensitivityPreview(level, status), undefined, () => unsent());
-    if (!picker) unsent('another list was open, so the sensitivity of the image could not be asked. Send it again.');
+    if (!picker) unsent('another list was open, so the sensitivity of its files could not be asked. Send it again.');
   }
 
   /**
-   * Upload the message's images over REST, then send the turn naming them
+   * Upload the message's files over REST, then send the turn naming them
    * (`fileRefs`), as the web does: the gateway frame carries no file bytes,
-   * so its size cap does not limit the image. A session the server has not
+   * so its size cap does not limit the file. A session the server has not
    * seen yet is created by the upload, and the TUI continues in it.
    */
-  private async sendWithImages(text: string, images: PendingImage[], turnId: string, mode?: 'queue'): Promise<void> {
+  private async sendWithFiles(text: string, files: PendingFile[], turnId: string, mode?: 'queue'): Promise<void> {
     const from = this.sessionId;
     let prepared: Awaited<ReturnType<GatewayAdapter['uploadAttachments']>>;
     try {
-      prepared = await this.adapter.uploadAttachments(from, images.map(image => image.attachment), text);
+      prepared = await this.adapter.uploadAttachments(from, files.map(file => file.attachment), text);
     } catch (error) {
-      this.pushMessage('system', `Message not sent: the image upload failed (${error instanceof Error ? error.message : String(error)}). Attach it again.`);
+      this.pushMessage('system', `Message not sent: the upload failed (${error instanceof Error ? error.message : String(error)}). Attach ${files.length === 1 ? 'the file' : 'the files'} again.`);
       this.endTurn('error');
       return;
     }
     if (this.sessionId !== from) return; // switched sessions while uploading
     this.sessionId = prepared.sessionId;
-    const level = images[0]?.level;
+    const level = files[0]?.level;
     const refs = prepared.uploaded.map(file => ({ path: file.path, ...(level && { protectionLevel: level }) }));
     // The upload may have made the session; it takes its folder from the first message all the same.
     if (this.adapter.sendChat(prepared.sessionId, text, this.folder.forMessage(prepared.sessionId), refs, mode, turnId)) {
-      this.folder.track(prepared.sessionId, turnId, { text, images });
+      this.folder.track(prepared.sessionId, turnId, { text, files });
       return;
     }
     // The connection went while uploading: the turn never started here.
     if (this.turn?.turnId === turnId) { this.turn = null; this.showState(); }
-    this.pushMessage('system', 'Not sent yet: the connection went while the image uploaded.');
-    this.notSent(text, images);
+    this.pushMessage('system', 'Not sent yet: the connection went while its files uploaded.');
+    this.notSent(text, files);
   }
 
   // ── Edit, try again, branch ────────────────────────────────────
@@ -1788,7 +1789,7 @@ export class OctipusTuiApp {
     this.pickStored('Edit a message', message => message.replaceable, 'Enter edits it. Sending it takes this message and everything after it out of the chat.', 'No message of yours here can be edited.', message => {
       const draft = this.composer.getText().trim();
       if (draft) this.remember(draft);
-      this.pendingImages = [];
+      this.pendingFiles = [];
       this.setEditing(message);
       this.composer.setText(message.content);
       if (draft) this.queue.setHint('Your draft is in the input history (Ctrl+R)', 4000);
@@ -1947,26 +1948,27 @@ export class OctipusTuiApp {
     this.command('history');
   }
 
-  private async attachImage(path?: string): Promise<void> {
-    if (this.imageBusy) return;
+  private async attachFile(path?: string): Promise<void> {
+    if (this.attachBusy) return;
     if (this.editing) { this.pushMessage('system', 'An edited message keeps the files it had; it takes no new ones. Send it, or leave it with Esc Esc.'); return; }
-    if (this.pendingImages.length >= 10) { this.pushMessage('system', 'Attach at most 10 images per message.'); return; }
-    this.imageBusy = true;
+    if (this.pendingFiles.length >= 10) { this.pushMessage('system', 'Attach at most 10 files per message.'); return; }
+    this.attachBusy = true;
     const sessionId = this.sessionId;
     try {
-      const attachment = path ? await readImageFile(path, this.projectPath ?? process.cwd()) : await readClipboardImage();
+      const attachment = path ? await readAttachment(path, this.projectPath ?? process.cwd()) : await readClipboardImage();
       if (this.sessionId !== sessionId) return;
-      const marker = `[image${++this.imageCounter}]`;
-      this.pendingImages.push({ marker, attachment });
+      const image = attachment.mimeType.startsWith('image/');
+      const marker = `[${image ? 'image' : 'file'}${++this.attachCounter}]`;
+      this.pendingFiles.push({ marker, attachment });
       this.composer.insertTextAtCursor(marker + ' ');
-      this.pushMessage('system', `${marker} received: ${attachment.name}. Send your message to pass it to the agent.`);
+      this.pushMessage('system', `${marker} received: ${attachment.name}${image ? '' : ` (${fileSize(Buffer.byteLength(attachment.data, 'base64'))})`}. Send your message to pass it to the agent.`);
       // Drawn where the terminal draws images; a line naming it elsewhere.
-      this.messages.pushItem({ kind: 'image', name: attachment.name, mimeType: attachment.mimeType, data: attachment.data });
+      if (image) this.messages.pushItem({ kind: 'image', name: attachment.name, mimeType: attachment.mimeType, data: attachment.data });
       if (this.messages.getScrollOffset() === 0) this.messages.scrollToBottom();
       this.tui.requestRender();
     } catch (error) {
-      this.pushMessage('system', `Image not attached: ${error instanceof Error ? error.message : String(error)}`);
-    } finally { this.imageBusy = false; }
+      this.pushMessage('system', `Not attached: ${error instanceof Error ? error.message : String(error)}`);
+    } finally { this.attachBusy = false; }
   }
 
   // ── Voice (push-to-talk) ───────────────────────────────────────
@@ -2141,7 +2143,7 @@ export class OctipusTuiApp {
   /** Re-point every later command and chat at another session and replay its transcript. */
   private resumeSession(id: string): void {
     this.sessionBeforeResume = this.sessionId;
-    this.pendingImages = [];
+    this.pendingFiles = [];
     this.replacement = null;
     this.replayAfter = null;
     this.setEditing(null);
@@ -2263,7 +2265,7 @@ export class OctipusTuiApp {
     // request split the old TUI-local counter never had.
     switch (name) {
       case 'attach':
-        void this.attachImage(value || undefined); return;
+        void this.attachFile(value || undefined); return;
       case 'edit':
         this.openEditPicker(); return;
       case 'retry':

@@ -9,7 +9,7 @@ import type { AgentSessionEvent } from './gateway-adapter';
 import { installOctipusKeybindings } from './keybindings';
 
 const image = { name: 'clipboard.png', mimeType: 'image/png', data: 'aW1hZ2U=' };
-vi.mock('./image-attachments', () => ({ readClipboardImage: async () => image, readImageFile: async () => image }));
+vi.mock('./attachments', () => ({ readClipboardImage: async () => image, readAttachment: async () => image }));
 
 const gateway = vi.hoisted(() => ({
   listener: (_event: AgentSessionEvent) => {},

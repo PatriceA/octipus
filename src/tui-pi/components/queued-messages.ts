@@ -3,7 +3,7 @@
  * composer until they run. The server keeps most of them (`kept`, steering
  * v2 S7c): they run after the turn even when this terminal closes, and the
  * browser shows them too. The rest wait here (`items`): a message typed while
- * disconnected, or one with images, goes out when the turn ends.
+ * disconnected, or one with files, goes out when the turn ends.
  *
  * Each one can be taken back into the composer to edit or remove it before
  * it goes out: click its row, or the `app.queue.edit` key (the newest one).
@@ -14,7 +14,7 @@ import { chalk, getPalette } from '../theme/defaults';
 
 export interface QueuedMessage<Extra = unknown> {
   text: string;
-  /** What else travels with the message (its image attachments). */
+  /** What else travels with the message (its attached files). */
   extra: Extra;
 }
 
