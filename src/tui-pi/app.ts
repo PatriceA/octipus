@@ -276,8 +276,11 @@ export class OctipusTuiApp {
   private serverKeepsQueue: boolean | null = null;
   /** A `chat.queue.list` of this client is unanswered. */
   private listing = false;
-  /** What the server refused last, as it stands at the top of the composer. */
-  private returned: { order: number; text: string } | null = null;
+  /**
+   * What came back after refusals, as it stands at the top of the composer:
+   * each message with its place among those sent, in that order.
+   */
+  private returned: Array<{ order: number; text: string }> = [];
   private readonly settingsPath: string;
   private imageBusy = false;
   /** A message with images waits for their sensitivity. */
@@ -881,14 +884,14 @@ export class OctipusTuiApp {
    * is cancelled, its text returned. One that had started all the same is
    * taken as the turn, with a note. What went before it stays queued.
    */
-  private takeBackOwnKept(after: number): string[] {
-    const texts: string[] = [];
+  private takeBackOwnKept(after: number): Array<{ order: number; text: string }> {
+    const texts: Array<{ order: number; text: string }> = [];
     for (const [turnId, entry] of [...this.kept]) {
       if (entry.order <= after || entry.unmanaged || entry.takeBack === 'stop') continue;
       // An edit in flight: the cancel takes it, held or not, and its text comes back here.
       if (entry.followupId) this.holding.delete(entry.followupId);
       entry.takeBack = undefined;
-      texts.push(entry.text);
+      texts.push({ order: entry.order, text: entry.text });
       this.dropped.set(turnId, entry.text);
       this.queuedTurns.delete(turnId);
       this.folder.drop(turnId);
@@ -1405,19 +1408,19 @@ export class OctipusTuiApp {
     this.speakNextReply = false;
     // What this client queued behind it on the server comes back too, right below it, so that none of it overtakes it.
     const behind = this.takeBackOwnKept(order);
-    const message = behind.length ? { ...refused, text: [refused.text, ...behind].join('\n') } : refused;
     this.queueToComposer();
-    // A steer refused after the message it followed goes below that one.
-    const before = this.returned;
+    if (behind.length) this.queue.setHint(`${behind.length} queued message${behind.length === 1 ? ' is' : 's are'} back in the composer too`, 3000);
+    // What came back before, still on top of the composer, and this: in the order they were sent, whatever the order of the answers.
     const draft = this.composer.getText();
-    if (before && before.order < order && draft.startsWith(before.text)) {
-      this.composer.setText(`${before.text}\n${message.text}${draft.slice(before.text.length)}`);
-      this.pendingImages.push(...message.images);
-      this.returned = { order, text: `${before.text}\n${message.text}` };
-    } else {
-      this.backToComposer(message.text, message.images);
-      this.returned = { order, text: message.text };
-    }
+    const prefix = this.returned.map(block => block.text).join('\n');
+    const keep = this.returned.length > 0 && draft.startsWith(prefix);
+    const blocks = [...(keep ? this.returned : []), { order, text: refused.text }, ...behind].sort((a, b) => a.order - b.order);
+    const rest = keep ? draft.slice(prefix.length).replace(/^\n/, '') : draft;
+    const top = blocks.map(block => block.text).join('\n');
+    this.composer.setText(rest ? `${top}\n${rest}` : top);
+    this.pendingImages.push(...refused.images);
+    this.tui.requestRender();
+    this.returned = blocks;
     this.sessionUsed = this.folder.hasStarted(sessionId);
     this.showFolder();
     if (this.folder.of(sessionId) === undefined) void this.learnFolder();

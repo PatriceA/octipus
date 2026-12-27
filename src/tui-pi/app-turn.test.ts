@@ -811,3 +811,16 @@ test('an edit pending when an earlier message is refused comes back below it', a
   expect(t.composer.getText()).toBe('first\nsecond');
   await t.app.stop();
 });
+
+test('a steer between a refused message and a queued one comes back between them', async () => {
+  const t = mount();
+  t.submit('first');
+  (t.app as unknown as { steer(text: string): void }).steer('nudge');
+  const nudge = gateway.sendChat.mock.calls.at(-1)?.[5] as string;
+  t.submit('later');
+  gateway.listener({ kind: 'error', message: 'RATE_LIMITED: slow down', code: 'RATE_LIMITED', turnId: t.turnOf('first') });
+  expect(t.composer.getText()).toBe('first\nlater');
+  gateway.listener({ kind: 'error', message: 'RATE_LIMITED: slow down', code: 'RATE_LIMITED', turnId: nudge });
+  expect(t.composer.getText()).toBe('first\nnudge\nlater');
+  await t.app.stop();
+});
