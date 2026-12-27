@@ -829,7 +829,6 @@ async fn write_lesson_merge(
             tags,
             frontmatter: None,
             create_only: false,
-            slug_rule: None,
             if_sha: None,
             defer_index: false,
             created_by_agent_id: None,

@@ -300,7 +300,7 @@ pub(crate) async fn resolve_slug(
     resolve_slug_in(db, PERSONAL_SLUG, (s.user, s.ws), slug).await
 }
 
-/// [`resolve_slug`] under `rule` ([`Area::slug_rule`]).
+/// [`resolve_slug`] under `rule`.
 async fn resolve_slug_in(
     db: &PgPool,
     rule: &str,
@@ -480,8 +480,10 @@ async fn resolve_personal(db: &PgPool, user: &str, r#ref: &str, to: &Value) -> R
 
 /// `pred`: the link scope's predicate over `$1`, and `$1` (the user for
 /// [`K_PERSONAL`], the space for [`K_SPACE`]). `ws`: only this workspace's
-/// edges. A `wikilink` edge bound to a note its own workspace does not reach
-/// counts as open, unless its workspace has a note of that name for it.
+/// edges; its note comes before one that applies to everything, as in a
+/// lookup by slug. A `wikilink` edge bound to a note its own workspace does
+/// not reach counts as open, unless its workspace has a note of that name for
+/// it.
 async fn resolve_edges(
     db: &PgPool,
     (pred, key): (&str, &str),
@@ -496,7 +498,8 @@ async fn resolve_edges(
          WHERE {pred} AND ($4::uuid IS NULL OR k.workspace_id = $4::uuid) AND k.to_ref = $2
            AND (k.to_id IS NULL OR (k.origin = 'wikilink' AND (k.confidence IS NOT NULL
              OR (k.to_type = 'note'
-               AND EXISTS (SELECT 1 FROM notes far WHERE far.id = k.to_id AND far.workspace_id IS NOT NULL
+               AND EXISTS (SELECT 1 FROM notes far WHERE far.id = k.to_id
+                 AND ($4::uuid IS NOT NULL OR far.workspace_id IS NOT NULL)
                  AND far.workspace_id IS DISTINCT FROM k.workspace_id)
                AND ($4::uuid IS NOT NULL OR NOT EXISTS (SELECT 1 FROM notes own
                  WHERE own.workspace_id = k.workspace_id AND own.slug = k.to_ref AND own.id <> $3::uuid))))))
@@ -1159,8 +1162,6 @@ pub(crate) struct SaveInput<'a> {
     pub(crate) tags: Vec<String>,
     pub(crate) frontmatter: Option<Map<String, Value>>,
     pub(crate) create_only: bool,
-    /// Which note `slug` names, when not [`PERSONAL_SLUG`]'s.
-    pub(crate) slug_rule: Option<&'static str>,
     pub(crate) if_sha: Option<&'a str>,
     pub(crate) defer_index: bool,
     /// `createdByAgentId`: stamped on a new note and on the edges written.
@@ -1273,7 +1274,12 @@ pub(crate) async fn save_with(
             None => return Ok(Err(Refused::NotFound)),
         }
     } else if let Some(slug) = desired.as_deref().filter(|d| !d.is_empty()) {
-        let rule = input.slug_rule.unwrap_or(PERSONAL_SLUG);
+        // A day's note is the workspace's own, however it is written.
+        let rule = if slug.strip_prefix("daily/").is_some_and(day_shape) {
+            PERSONAL_DAY
+        } else {
+            PERSONAL_SLUG
+        };
         by_slug_in(db, rule, (s.user, s.ws), slug).await?
     } else {
         None
@@ -1588,7 +1594,6 @@ async fn get_or_create_daily(db: &PgPool, s: Scope<'_>, day: &str) -> Result<Val
             note_kind: Some("daily"),
             note_date: Some(day),
             create_only: true,
-            slug_rule: Some(PERSONAL_DAY),
             ..SaveInput::default()
         },
     )
@@ -1827,23 +1832,18 @@ pub(crate) enum Captured {
     Refused(Refused),
 }
 
+/// How often a capture starts again from the note as another writer left it.
+const CAPTURE_TRIES: u32 = 25;
+
 /// `NoteService.capture` in a personal scope for a checked `YYYY-MM-DD`
 /// day: `- HH:MM line` at the end of the day's note (made on first use). A
 /// line written meanwhile is kept: the capture is made again on top of it.
 pub(crate) async fn capture_line(
     db: &PgPool,
     s: Scope<'_>,
-/// How often a capture starts again from the note as another writer left it.
-const CAPTURE_TRIES: u32 = 25;
-
     day: &str,
     line: &str,
     refuse_markers: bool,
-) -> Result<Captured, Failure> {
-    let time = chrono::Utc::now().format("%H:%M").to_string();
-    let daily = get_or_create_daily(db, s, day).await?;
-    let (id, slug) = (text(&daily, "id"), text(&daily, "slug"));
-    // An archived day's note stays archived: the line is not hidden in it.
 ) -> Result<Captured, Failure> {
     let mut tries = 1;
     loop {
@@ -1868,6 +1868,11 @@ async fn capture_once(
     day: &str,
     line: &str,
     refuse_markers: bool,
+) -> Result<Captured, Failure> {
+    let time = chrono::Utc::now().format("%H:%M").to_string();
+    let daily = get_or_create_daily(db, s, day).await?;
+    let (id, slug) = (text(&daily, "id"), text(&daily, "slug"));
+    // An archived day's note stays archived: the line is not hidden in it.
     if !daily["archivedAt"].is_null() {
         return Ok(Captured::Archived {
             id: id.to_owned(),
@@ -1887,12 +1892,12 @@ async fn capture_once(
             body: Some(&body),
             note_kind: Some("daily"),
             note_date: Some(day),
+            if_sha: Some(text(&daily, "bodySha256")),
             refuse_markers,
             ..SaveInput::default()
         },
     )
     .await?;
-            if_sha: Some(text(&daily, "bodySha256")),
     Ok(match saved {
         Ok(saved) => Captured::Note(saved.note),
         Err(refused) => Captured::Refused(refused),

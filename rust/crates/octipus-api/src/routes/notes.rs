@@ -380,7 +380,9 @@ pub(crate) async fn query(
 
 // ── GET /api/notes/index, /tags ──────────────────────────────────────────
 
-/// `GET /api/notes/index`: `{id,title,slug,noteKind,movedFrom?}` of active notes.
+/// `GET /api/notes/index`: `{id,title,slug,noteKind,workspaceId,movedFrom?}` of
+/// active notes, by title; the workspace's own before one that applies to
+/// everything.
 pub(crate) async fn index(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
@@ -388,10 +390,10 @@ pub(crate) async fn index(
     let area = area_or_reply!(state, principal);
     let rule = area.rule();
     let found: Vec<(String, Option<String>)> = sqlx::query_as(AssertSqlSafe(format!(
-        "SELECT json_build_object('id', n.id, 'title', n.title, 'slug', n.slug, 'noteKind', n.note_kind)::text,
+        "SELECT json_build_object('id', n.id, 'title', n.title, 'slug', n.slug, 'noteKind', n.note_kind, 'workspaceId', n.workspace_id)::text,
                 (n.frontmatter -> 'movedFrom')::text
          FROM notes n WHERE {rule} AND n.archived_at IS NULL
-         ORDER BY n.title LIMIT 2000"
+         ORDER BY n.title, n.workspace_id IS NULL, n.slug LIMIT 2000"
     )))
     .bind(&area.user)
     .bind(&area.ws)
@@ -487,7 +489,7 @@ pub(crate) async fn by_slug(
     by_slug_in(db, PERSONAL_SLUG, (user, ws), slug).await
 }
 
-/// [`by_slug`] under `rule` ([`Area::slug_rule`]).
+/// [`by_slug`] under `rule`.
 pub(crate) async fn by_slug_in(
     db: &PgPool,
     rule: &str,

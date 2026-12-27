@@ -551,6 +551,63 @@ async fn a_wikilink_stays_in_its_workspace() {
         )
         .await
     };
+    // A link to a day goes to the workspace's own note of it once there is
+    // one, made after the link or before it; elsewhere it stays.
+    let day = id("1", "dd");
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO notes (id, user_id, slug, title, body, body_sha256, note_kind)
+               VALUES ('{day}', '{ALICE}', 'daily/2026-03-04', '2026-03-04', 'x', 'x', 'daily')"
+        ),
+    )
+    .await;
+    let today = json!({"title": "Diary", "body": "[[daily/2026-03-04]]"});
+    let (diary_a, diary_b) = (save(WS_A, today.clone()).await, save(WS_B, today).await);
+    for diary in [&diary_a, &diary_b] {
+        assert_eq!(bound(diary, "daily/2026-03-04").await.as_ref(), Some(&day));
+    }
+    // Written by its slug, the day is the workspace's own too.
+    let mine = save(
+        WS_A,
+        json!({"slug": "daily/2026-03-04", "title": "2026-03-04", "body": "mine"}),
+    )
+    .await;
+    assert_ne!(mine, day);
+    let kept = format!("SELECT body FROM notes WHERE id = '{day}'");
+    assert_eq!(scalar(&pool, &kept).await.as_deref(), Some("x"));
+    assert_eq!(
+        bound(&diary_a, "daily/2026-03-04").await.as_ref(),
+        Some(&mine)
+    );
+    assert_eq!(
+        bound(&diary_b, "daily/2026-03-04").await.as_ref(),
+        Some(&day)
+    );
+    exec(
+        &pool,
+        &format!("UPDATE knowledge_links SET to_id = '{day}' WHERE from_id = '{diary_a}'"),
+    )
+    .await;
+    save(
+        WS_A,
+        json!({"id": diary_a, "title": "Diary", "body": "[[daily/2026-03-04]] again"}),
+    )
+    .await;
+    assert_eq!(
+        bound(&diary_a, "daily/2026-03-04").await.as_ref(),
+        Some(&mine)
+    );
+    let (_, index) = request_in(&app, WS_A, "GET", "/api/notes/index", Value::Null).await;
+    let days: Vec<_> = index["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["slug"] == "daily/2026-03-04")
+        .map(|n| (n["id"].as_str().unwrap(), n["workspaceId"].as_str()))
+        .collect();
+    assert_eq!(days, [(mine.as_str(), Some(WS_A)), (day.as_str(), None)]);
+
     let link = json!({"title": "Pointer", "body": "[[harbour]] [[quay]]"});
     let (in_a, in_b) = (save(WS_A, link.clone()).await, save(WS_B, link).await);
     // The note that applies to everything, saved from B.
