@@ -1749,7 +1749,7 @@ async fn dark_admin_console_rest_matches_node_and_stays_with_node_without_the_sw
         (st, e["error"].clone()),
         (
             StatusCode::BAD_REQUEST,
-            json!("channelType must be one of telegram, slack, teams, whatsapp")
+            json!("channelType must be one of telegram, slack, mattermost, teams, whatsapp")
         )
     );
     let (st, e) = call(

@@ -10,6 +10,7 @@ pub(crate) mod email;
 pub(crate) mod group;
 pub(crate) mod group_store;
 pub(crate) mod inbound;
+pub(crate) mod mattermost;
 pub(crate) mod media;
 #[cfg(test)]
 mod media_tests_pg;
@@ -101,7 +102,7 @@ pub(crate) async fn start(state: Arc<AppState>) {
     };
     if !external_enabled(state.env()) {
         tracing::warn!(
-            "OCTIPUS_CHANNELS=off or the policy file: outside chat adapters (Telegram, Slack, Teams, WhatsApp, email) are not started in this process"
+            "OCTIPUS_CHANNELS=off or the policy file: outside chat adapters (Telegram, Slack, Mattermost, Teams, WhatsApp, email) are not started in this process"
         );
         return;
     }
@@ -159,6 +160,9 @@ pub(crate) async fn start(state: Arc<AppState>) {
             tracing::warn!("Slack tokens not configured");
         }
     }
+    if start_mattermost(&state, weak.clone()).await {
+        started.push("mattermost");
+    }
     if start_whatsapp(&state, weak.clone()).await {
         started.push("whatsapp");
     }
@@ -167,6 +171,39 @@ pub(crate) async fn start(state: Arc<AppState>) {
     }
     tracing::info!(registered = ?started, "Channels initialized");
     tokio::spawn(delivery::run(db));
+}
+
+/// The Mattermost adapter, registered when the server's address and the bot
+/// token are set.
+async fn start_mattermost(state: &AppState, weak: std::sync::Weak<AppState>) -> bool {
+    let url = credential(state, "mattermost.url", "MATTERMOST_URL", None).await;
+    let token = credential(
+        state,
+        "mattermost.botToken",
+        "MATTERMOST_BOT_TOKEN",
+        Some("mattermost_bot_token"),
+    )
+    .await;
+    match (url, token) {
+        (Some(url), Some(token)) if url.starts_with("http://") || url.starts_with("https://") => {
+            if url.starts_with("http://") {
+                tracing::warn!(
+                    "Mattermost is set to an http:// address: the bot token and every message cross the network unencrypted"
+                );
+            }
+            let m = mattermost::Mattermost::new(&url, token, weak);
+            registry::register(m.clone());
+            tokio::spawn(m.run());
+            true
+        }
+        (None, None) => false,
+        _ => {
+            tracing::warn!(
+                "Mattermost needs both a server address (http:// or https://) and a bot token"
+            );
+            false
+        }
+    }
 }
 
 /// The `WhatsApp` adapter, registered when its access token and phone number

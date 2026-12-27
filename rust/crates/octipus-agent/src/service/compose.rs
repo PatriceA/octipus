@@ -654,7 +654,7 @@ fn intent(id: &str) -> Option<&'static JsRegex> {
             ("knowledge", r"\b(knowledge|kb|rag|embedding|prior\s+work|what\s+do\s+we\s+know|documentation|docs)\b"),
             ("notes", r"\b(my\s+notes?|a\s+note|the\s+note|notes?\s+(app|tab|file)|note\s+(it|this|that)?\s*down|write\s+(it|this|that)?\s*down|jot|memo|wiki|do\s*n[o']?t\s+forget)\b|\[\["),
             ("tasks", r"\b(to-?do|todo|task\s+(list|board|tab)|backlog|checklist|track\s+(this|that|it)|remind\s+me)\b"),
-            ("messaging", r"\b(message|messages|slack|teams|discord|chat|channel|notify|dm|send\s+(a|this|it|them))\b"),
+            ("messaging", r"\b(message|messages|slack|mattermost|teams|discord|chat|channel|notify|dm|send\s+(a|this|it|them))\b"),
             ("companion", r"\b(companion|supervis\w*|briefings?|incidents?|unblock\w*|heartbeat|(other|project|existing|linked|that|my)\s+(sessions?|conversations?)|session\s+(status|title)|park\s+(this|that|it|the)|for\s+a?\s*later\s+heartbeat)\b"),
             ("repo_registry", r"\b(repo|repos|repository|repositories|registry|clone|check\s*out|remote|origin)\b"),
             ("monitor", r"\b(monitor\w*|watch\s+(for|the|it|this|that|until)|keep\s+an\s+eye|wait(ing)?\s+(for|until)|notify\s+me|let\s+me\s+know\s+(when|once|if)|check\s+back|poll(ing)?\s+(the|it|for|until)|deploy(ment)?\s+(finishes|is\s+done|completes|lands|status)|(build|ci|job|pipeline|run|workflow)\s+(finishes|is\s+(done|green|red)|completes|passes|fails|status))\b"),

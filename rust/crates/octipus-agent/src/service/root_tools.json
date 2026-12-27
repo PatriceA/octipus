@@ -2851,7 +2851,7 @@
     "properties": {
      "channel": {
       "type": "string",
-      "description": "Channel type: telegram, slack, teams, whatsapp, webchat"
+      "description": "Channel type: telegram, slack, mattermost, teams, whatsapp, webchat"
      },
      "target": {
       "type": "string",

@@ -386,8 +386,11 @@ function chatSteps(plan: Plan, a: Answers, s: OnboardingState): void {
     kind: 'todo',
     title: `Connect ${channel === 'teams' ? 'Microsoft Teams' : channel[0].toUpperCase() + channel.slice(1)}`,
     detail: s.channels.configured.includes(channel)
-      ? 'Message the Octipus bot there and send /link; enter the code under Settings → Channels.'
-      : s.isAdmin ? 'Its app credentials go under Settings → Channels.' : 'Ask your admin to connect it under Settings → Channels.',
+      // Mattermost keeps a leading slash for its own commands.
+      ? `Message the Octipus bot there and send ${channel === 'mattermost' ? 'the word link' : '/link'}; enter the code under Settings → Channels.`
+      : !s.isAdmin ? 'Ask your admin to connect it under Settings → Channels.'
+        : channel === 'mattermost' ? 'Set the server address under Settings → Channels and the bot token under Secrets, then restart the backend.'
+          : 'Its app credentials go under Settings → Channels.',
     href: '/settings',
   });
 }
