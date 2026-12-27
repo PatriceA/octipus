@@ -251,6 +251,8 @@ starting the run (`rust/crates/octipus-api/src/routes/tasks/role_agents.rs`).
   agent (`<role>@<hook session>`), comments which pipeline run took it, and
   renews the claim while the run goes. When more tasks are ready afterwards,
   the hook is due again at once; quiet hours and the daily cap still apply.
+- **In the task's workspace.** The run and its steps reach what that workspace
+  reaches, not your other workspaces.
 - **Completed** → the run's summary is added as a comment and the task is done.
 - **Anything else** (failed, stopped, paused at an approval nobody answered)
   → a comment says where it stopped, the claim is given back and the task is
@@ -297,4 +299,4 @@ All paths are under `/api` and act on the caller's own tasks.
 | PUT | `/api/tasks/role-agents` | Turn a role agent on or off; body `{ role, enabled }`. |
 | GET | `/api/admin/audit?action=task_mutated` | Admin only: task mutation audit rows. |
 
-**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
+**Last updated 2026-12-27.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

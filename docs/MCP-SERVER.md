@@ -36,6 +36,10 @@ The standalone Rust binary `octipus-mcp` that exposes Octipus capabilities as MC
 | `octipus_transcribe_audio` | Transcribe base64 audio with the Transcription lane |
 | `octipus_speak` | Speak text with the Speech lane; returns an MCP `audio` part |
 
+The server names no workspace, so its tools work in the account's default
+workspace and see what applies to everything. Entries of other workspaces do not
+appear.
+
 The table above shows commonly used tools. The [MCP tool contract](../contract/mcp-tools.json) lists 88 tools. Ask the running server for `tools/list` to see the tools available to its account.
 
 ### Compact toolset (`--toolset compact`)
@@ -172,4 +176,4 @@ key. All clients use the same backend account configured through `OCTIPUS_*`;
 this is not per-user authentication. Use TLS for remote deployment. This is
 the legacy HTTP+SSE transport. See the [Rust entry point](../rust/crates/octipus-mcp/src/main.rs) for configuration and lifecycle.
 
-**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.
+**Last updated 2026-12-27.** Checked against the Rust source and local documentation links. Runtime examples were not executed.

@@ -23,6 +23,7 @@ import { cn } from '@/lib/utils';
 import { useWorkspace, useWorkspaceAccess, useWorkspaceId } from '@/lib/workspace-context';
 import { NoteEditor, type EditorMode } from '../notes/note-editor';
 import { DraftNoticeBar } from '../notes/draft-notice';
+import { noteForLink } from '../notes/note-for-link';
 import type { NoteDetail, NoteIndexEntry, TagCount } from '../notes/types';
 import { useNoteDraft } from '../notes/use-note-draft';
 import { useNoteTodos } from '../notes/use-note-todos';
@@ -496,8 +497,7 @@ function TodayNote({ day, isSpace, canWrite, todos, onOpenTask }: {
   };
 
   const openSlug = (target: string) => {
-    const wanted = target.trim().toLowerCase();
-    const hit = (index.data?.notes ?? []).find((n) => n.slug === wanted || n.title.toLowerCase() === wanted || n.movedFrom?.includes(wanted));
+    const hit = noteForLink(index.data?.notes ?? [], target);
     if (hit) router.push(`/notes?note=${encodeURIComponent(hit.id)}`);
     else setError(`No note “${target}” yet.`);
   };

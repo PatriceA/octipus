@@ -1331,7 +1331,8 @@ async fn hidden_foreign_role_activity_cannot_bypass_migration_guard() {
         .unwrap();
     assert!(no_op.applied.is_empty());
     admin.close().await.unwrap();
-    let resumed = migrate_waiting(&mut rust, &pending, Duration::ZERO)
+    // The server lists a closed session a moment longer.
+    let resumed = migrate_waiting(&mut rust, &pending, Duration::from_secs(10))
         .await
         .unwrap();
     assert_eq!(resumed.applied, ["second"]);
@@ -1377,7 +1378,8 @@ async fn disabled_activity_tracking_cannot_bypass_migration_guard() {
         .unwrap();
     assert!(no_op.applied.is_empty());
     other.close().await.unwrap();
-    let resumed = migrate_waiting(&mut rust, &pending, Duration::ZERO)
+    // The server lists a closed session a moment longer.
+    let resumed = migrate_waiting(&mut rust, &pending, Duration::from_secs(10))
         .await
         .unwrap();
     assert_eq!(resumed.applied, ["second"]);

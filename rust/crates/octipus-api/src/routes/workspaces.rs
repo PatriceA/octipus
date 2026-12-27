@@ -477,6 +477,15 @@ pub(crate) async fn delete(
     .bind(&id)
     .execute(&mut *tx)
     .await?;
+    // The links it leaves behind apply to everything: one that is there already stays.
+    sqlx::query(
+        "DELETE FROM knowledge_links k USING knowledge_links u
+         WHERE k.workspace_id = $1::uuid AND u.workspace_id IS NULL AND u.user_id = k.user_id
+           AND u.from_type = k.from_type AND u.from_id = k.from_id AND u.to_ref = k.to_ref AND u.link_type = k.link_type",
+    )
+    .bind(&id)
+    .execute(&mut *tx)
+    .await?;
     let deleted = sqlx::query(
         "DELETE FROM workspaces WHERE id = $1::uuid AND user_id = $2::uuid AND kind = 'personal'",
     )

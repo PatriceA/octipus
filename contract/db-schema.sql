@@ -3312,6 +3312,7 @@ CREATE TABLE public.session_followups (
     held_until timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    workspace_id uuid,
     CONSTRAINT session_followups_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'dispatching'::text, 'dispatched'::text, 'cancelled'::text, 'interrupted'::text])))
 );
 
@@ -6573,7 +6574,7 @@ CREATE INDEX knowledge_links_to_idx ON public.knowledge_links USING btree (user_
 -- Name: knowledge_links_unique_edge_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX knowledge_links_unique_edge_idx ON public.knowledge_links USING btree (user_id, from_type, from_id, to_ref, link_type);
+CREATE UNIQUE INDEX knowledge_links_unique_edge_idx ON public.knowledge_links USING btree (user_id, workspace_id, from_type, from_id, to_ref, link_type) NULLS NOT DISTINCT;
 
 
 --

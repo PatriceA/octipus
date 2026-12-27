@@ -29,7 +29,8 @@ pub use index::{
 };
 
 pub use scope::{
-    GuestKnowledge, KnowledgeScope, PRODUCT_DOCS_SOURCE, posix_join, push_scope_predicate, slugify,
+    GuestKnowledge, KnowledgeScope, LINKED_ENTITIES, PRODUCT_DOCS_SOURCE, link_rule, posix_join,
+    push_scope_predicate, slugify, workspace_rule,
 };
 pub use search::{
     AnyTermCandidate, AnyTermOptions, AnyTermSearch, MAX_KEYWORD_LEXEMES, SearchResult,

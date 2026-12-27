@@ -171,7 +171,7 @@ export async function serve(page: Page, init: { tasks?: Row[]; notes?: Row[]; li
     const path = url.pathname.replace(/^.*\/api\/notes/, '') || '/';
     const body = req.postData() ? req.postDataJSON() : undefined;
     s.calls.push({ method: req.method(), path: `/notes${path}`, body });
-    if (path === '/index') return json(route, 200, { notes: s.notes.map((n) => ({ id: n.id, title: n.title, slug: n.slug, noteKind: n.noteKind })) });
+    if (path === '/index') return json(route, 200, { notes: s.notes.map((n) => ({ id: n.id, title: n.title, slug: n.slug, noteKind: n.noteKind, workspaceId: n.workspaceId })) });
     if (path === '/tags') return json(route, 200, { tags: [] });
     if (path.endsWith('/suggestions')) return json(route, 200, { suggestions: [] });
     if (path === '/daily') {

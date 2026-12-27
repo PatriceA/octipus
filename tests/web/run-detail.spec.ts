@@ -32,7 +32,7 @@ const run = {
 async function stubPage(page: Page) {
   await page.route('**/api/agents/*/events**', (route) => json(route, 200, { source: 'persisted', events: [], nextCursor: 0, hasMore: false }));
   await page.route('**/api/verification/**', (route) => json(route, 200, { sessionId: 's1', verified: false, evidence: [] }));
-  await page.route('**/api/pipelines', (route) => json(route, 200, { pipelines: [] }));
+  await page.route('**/api/pipelines?*', (route) => json(route, 200, { pipelines: [] }));
 }
 const agent = { id: 'w1', sessionId: 's1', userId: 'u', topic: 'writing', model: 'm', status: 'completed', iteration: 2, createdAt: now, metadata: {} };
 

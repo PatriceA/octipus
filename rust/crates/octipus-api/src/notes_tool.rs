@@ -21,7 +21,7 @@
 //! an unknown note, where Node throws Drizzle's `Failed query: …`.
 
 use octipus_models::js;
-use octipus_rag::slugify;
+use octipus_rag::{link_rule, slugify};
 use octipus_tools::middleware::CREDENTIAL_REFUSAL;
 use octipus_tools::permissions::{Level, Permission};
 use octipus_tools::{Handler, ToolContext, ToolError, ToolGroup, parameter_schema};
@@ -36,8 +36,8 @@ use crate::pipeline::Failure;
 use crate::routes::knowledge::embedding_on;
 use crate::routes::notes::{PERSONAL, ROW_JSON, rows};
 use crate::routes::notes_write::{
-    Captured, K_PERSONAL, Refused, SaveInput, Scope, archive, capture_line, linked_tasks,
-    note_by_id, resolve_slug, save, text, today,
+    Captured, Refused, SaveInput, Scope, archive, capture_line, linked_tasks, note_by_id,
+    resolve_slug, save, text, today,
 };
 
 const ID: &str = "notes";
@@ -863,8 +863,7 @@ impl Notes {
             ws: ctx.workspace_id.as_deref(),
         };
         let found = match (&id, &slug) {
-            // By id: across the user's personal workspaces (`notesScope(context, false)`).
-            (Some(id), _) => note_by_id(&self.db, Scope { user, ws: None }, id).await,
+            (Some(id), _) => note_by_id(&self.db, narrow, id).await,
             // A slug the note was moved away from still finds it.
             (None, Some(slug)) => resolve_slug(&self.db, narrow, &slugify(slug)).await,
             (None, None) => Ok(None),
@@ -876,13 +875,16 @@ impl Notes {
             Err(e) => return Err(failed(&e)),
         };
         let nid = text(&note, "id");
-        // `getBacklinks(userId, …)`: the user's personal edges, in read order.
+        // `getBacklinks(userId, …)`: the edges in reach, the one changed last at the end.
         let backlinks: Vec<(String, String, String, Option<String>)> =
             sqlx::query_as(AssertSqlSafe(format!(
                 "SELECT k.from_type, k.from_id::text, k.link_type, k.label FROM knowledge_links k
-             WHERE {K_PERSONAL} AND k.to_type = 'note' AND k.to_id = $2::uuid"
+             WHERE {} AND k.to_type = 'note' AND k.to_id = $3::uuid
+             ORDER BY k.updated_at, k.created_at, k.id",
+                link_rule("k", "$1", "$2")
             )))
             .bind(user)
+            .bind(narrow.ws)
             .bind(nid)
             .fetch_all(&self.db)
             .await
@@ -926,7 +928,6 @@ impl Notes {
     ) -> Result<Value, ToolError> {
         let user = user(ctx)?;
         let limit = limit(args, "limit", 50.0, None)?;
-        // `notesScope(context, false)`: every personal workspace of the user.
         let texts: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
             "SELECT {ROW_JSON} FROM notes n
              WHERE {PERSONAL} AND ($3::text IS NULL OR n.note_kind = $3) AND ($4::text IS NULL OR $4 = ANY(n.tags))
@@ -936,7 +937,7 @@ impl Notes {
              LIMIT $5 OFFSET 0"
         )))
         .bind(user)
-        .bind(None::<&str>)
+        .bind(&ctx.workspace_id)
         .bind(truthy_text(args, "kind"))
         .bind(truthy_text(args, "tag"))
         .bind(limit)
@@ -990,7 +991,11 @@ impl Notes {
     ) -> Result<Value, ToolError> {
         let user = user(ctx)?;
         let id = args.get("id").map(js_string).unwrap_or_default();
-        let archived = match archive(&self.db, Scope { user, ws: None }, &id).await {
+        let s = Scope {
+            user,
+            ws: ctx.workspace_id.as_deref(),
+        };
+        let archived = match archive(&self.db, s, &id).await {
             Ok(done) => done,
             Err(e) if bad_uuid(&e) => false,
             Err(e) => return Err(failed(&e)),
@@ -1041,7 +1046,6 @@ impl Notes {
             Value::String(s) if !s.is_empty() => Some(f.to_string()),
             _ => None,
         });
-        // `NoteRepository.query(userId, …)`: every personal workspace of the user.
         let texts: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
             "SELECT {ROW_JSON} FROM notes n
              WHERE {PERSONAL} AND ($3::text IS NULL OR n.note_kind = $3) AND ($4::text IS NULL OR $4 = ANY(n.tags))
@@ -1050,7 +1054,7 @@ impl Notes {
              LIMIT $6"
         )))
         .bind(user)
-        .bind(None::<&str>)
+        .bind(&ctx.workspace_id)
         .bind(truthy_text(args, "kind"))
         .bind(truthy_text(args, "tag"))
         .bind(fm)
@@ -1173,7 +1177,7 @@ impl Notes {
         };
         let note_id = text(&saved.note, "id").to_owned();
         let recorded = self
-            .link_meeting_attendees(Scope { user, ws }, &note_id, &attendees, &names)
+            .link_meeting_attendees(user, &note_id, &attendees, &names)
             .await;
         let mut out = json!({
             "noteId": note_id,
@@ -1303,7 +1307,7 @@ impl Notes {
 
     async fn link_meeting_attendees(
         &self,
-        scope: Scope<'_>,
+        user: &str,
         note_id: &str,
         attendees: &[Attendee],
         names: &[String],
@@ -1314,18 +1318,19 @@ impl Notes {
             if to_ref.is_empty() {
                 continue;
             }
-            let profile = attendee_profile(&self.db, scope.user, attendee).await;
+            let profile = attendee_profile(&self.db, user, attendee).await;
             let linked = sqlx::query(
+                // The edge belongs to the note's workspace, as its wikilinks do.
                 "INSERT INTO knowledge_links (user_id, workspace_id, from_type, from_id, to_type, to_id, to_ref, link_type, label, origin)
-                 VALUES ($1::uuid, $2::uuid, 'note', $3::uuid, $4, $5::uuid, $6, 'attended', $7, 'agent')
-                 ON CONFLICT (user_id, from_type, from_id, to_ref, link_type) DO UPDATE SET
+                 SELECT n.user_id, n.workspace_id, 'note', n.id, $3, $4::uuid, $5, 'attended', $6, 'agent'
+                   FROM notes n WHERE n.id = $2::uuid AND n.user_id = $1::uuid
+                 ON CONFLICT (user_id, workspace_id, from_type, from_id, to_ref, link_type) DO UPDATE SET
                    label = EXCLUDED.label, origin = EXCLUDED.origin, confidence = NULL,
                    to_id = COALESCE(EXCLUDED.to_id, knowledge_links.to_id),
                    to_type = COALESCE(EXCLUDED.to_type, knowledge_links.to_type),
                    updated_at = now()",
             )
-            .bind(scope.user)
-            .bind(scope.ws)
+            .bind(user)
             .bind(note_id)
             .bind(profile.as_ref().map(|_| "profile"))
             .bind(&profile)
@@ -1390,7 +1395,10 @@ impl Notes {
                 credential: crate::pipeline::Credential::ApiToken,
                 actor_user_id: None,
             }),
-            workspace: None,
+            workspace: ctx
+                .workspace_id
+                .clone()
+                .map(|id| crate::pipeline::Workspace::Personal { id }),
         };
         match crate::routes::graph::canvas(
             axum::extract::State(Arc::clone(state)),

@@ -30,6 +30,7 @@ fn new(owner: &str, content: &str) -> NewFollowup {
         turn_id: Some(format!("turn-{content}")),
         output_mode: Some("inline".into()),
         source: "webchat".into(),
+        workspace_id: Some(W.into()),
         ..NewFollowup::default()
     }
 }
@@ -65,6 +66,7 @@ async fn queued_messages_keep_their_order_edits_and_state_across_a_restart() {
     );
     assert_eq!(a.turn_id.as_deref(), Some("turn-a"));
     assert_eq!(a.output_mode.as_deref(), Some("inline"));
+    assert_eq!(a.workspace_id.as_deref(), Some(W));
     assert_eq!(a.status, FollowupStatus::Pending);
 
     // Another owner's row is missing to this one.
@@ -214,6 +216,29 @@ async fn queued_messages_keep_their_order_edits_and_state_across_a_restart() {
     assert_eq!(listed, [e.content]);
     // Theirs is untouched.
     assert_eq!(store.list(S, OTHER).await.unwrap().len(), 1);
+
+    // Its workspace is deleted, before or after it was kept: the message
+    // still names it, so a command in it is not run anywhere else.
+    sqlx::query("DELETE FROM workspaces WHERE id = $1::uuid")
+        .bind(W)
+        .execute(&pool)
+        .await
+        .unwrap();
+    store.add(&new(U, "f")).await.unwrap();
+    let named: Vec<_> = store
+        .list(S, U)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.content, r.workspace_id))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("e".to_owned(), Some(W.to_owned())),
+            ("f".to_owned(), Some(W.to_owned())),
+        ]
+    );
 
     pool.close().await;
     drop(pg);

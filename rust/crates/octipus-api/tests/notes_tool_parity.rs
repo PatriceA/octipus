@@ -122,15 +122,17 @@ fn op(c: Value, tool: &str, args: Value) -> Value {
 
 fn ops() -> Vec<Value> {
     let a = || ctx(U1, Some(WS1), false);
+    // Node read and archived by id across the workspaces, as an agent without
+    // one still does; with one, `workspace_reading.rs` checks the refusal.
+    let anywhere = || ctx(U1, None, false);
     vec![
-        op(a(), "list_notes", json!({})),
+        op(anywhere(), "list_notes", json!({})),
         op(a(), "list_notes", json!({ "kind": "moc" })),
         op(a(), "list_notes", json!({ "tag": "project", "limit": 1 })),
         op(ctx(U2, None, false), "list_notes", json!({})),
         op(a(), "read_note", json!({})),
         op(a(), "read_note", json!({ "id": N2 })),
-        // By id: every personal workspace; by slug: the agent's.
-        op(a(), "read_note", json!({ "id": N3 })),
+        op(anywhere(), "read_note", json!({ "id": N3 })),
         op(a(), "read_note", json!({ "slug": "gamma" })),
         op(
             ctx(U1, Some(WS2), false),
@@ -214,8 +216,8 @@ fn ops() -> Vec<Value> {
             "capture_note",
             json!({ "text": "iso", "date": "2020-01-04T10:00:00Z" }),
         ),
-        op(a(), "archive_note", json!({ "id": N3 })),
-        op(a(), "archive_note", json!({ "id": N3 })),
+        op(anywhere(), "archive_note", json!({ "id": N3 })),
+        op(anywhere(), "archive_note", json!({ "id": N3 })),
         op(a(), "archive_note", json!({ "id": N8 })),
         op(a(), "query_notes", json!({ "sort": "bogus" })),
         op(a(), "query_notes", json!({ "order": "up" })),
@@ -496,6 +498,21 @@ fn recorded() -> Value {
         .unwrap()
 }
 
+/// Node's answer with the one difference Rust makes on purpose: the note that
+/// applies to everything links to `gamma`, which exists in P1 only. Node bound
+/// that link to P1's note; here it stays open.
+fn expected() -> Value {
+    let link = |target: &str| {
+        format!(
+            "{U1} | - | note | {N2} | {target} | gamma | references | - | wikilink | agent-1 | - | t"
+        )
+    };
+    let saved = recorded().to_string();
+    let bound = link("note | <new 3>");
+    assert_eq!(saved.matches(&bound).count(), 1, "the saved link moved");
+    serde_json::from_str(&saved.replace(&bound, &link("- | -"))).unwrap()
+}
+
 /// The recorded Node result, replayed against Rust alone (no Node needed).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_matches_the_recorded_fixture() {
@@ -503,7 +520,7 @@ async fn rust_matches_the_recorded_fixture() {
     let rust_url = database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let got = snapshot(rust(&db, &ops()).await, rows(&db).await);
-    assert_eq!(got, recorded());
+    assert_eq!(got, expected());
 }
 
 /// What Rust does not serve yet is refused before anything is written, and

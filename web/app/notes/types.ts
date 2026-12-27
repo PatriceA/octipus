@@ -9,6 +9,8 @@ export interface NoteRow {
   slug: string;
   title: string;
   noteKind: string;
+  /** None for a note that applies to every workspace. */
+  workspaceId?: string | null;
   tags: string[];
   pinned: boolean;
   updatedAt: string;
@@ -28,6 +30,8 @@ export interface NoteIndexEntry {
   title: string;
   slug: string;
   noteKind: string;
+  /** None for a note that applies to every workspace. */
+  workspaceId?: string | null;
   /** Slugs the note was moved away from (`POST /notes/:id/move`): a `[[link]]` to one still means it. */
   movedFrom?: string[];
 }

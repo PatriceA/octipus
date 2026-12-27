@@ -58,6 +58,12 @@ INSERT INTO workspaces (id, user_id, kind, name, slug, files_dir) VALUES
   ('33333333-3333-4333-8333-333333333332', NULL, 'shared', 'S', 's', '/w/s');
 INSERT INTO documents (id, user_id, filename, original_name, mime_type, size, storage_path) VALUES
   ('dddddddd-dddd-4ddd-8ddd-ddddddddddd1', '11111111-1111-4111-8111-111111111111', 'c.pdf', 'c.pdf', 'application/pdf', 1, '/d/c.pdf');
+INSERT INTO notes (id, user_id, slug, title, body, body_sha256) VALUES
+  ('cccccccc-cccc-4ccc-8ccc-ccccccccccc1', '11111111-1111-4111-8111-111111111111', 'n1', 'N1', '', ''),
+  ('cccccccc-cccc-4ccc-8ccc-ccccccccccc2', '11111111-1111-4111-8111-111111111111', 'n2', 'N2', '', ''),
+  ('cccccccc-cccc-4ccc-8ccc-ccccccccccc3', '11111111-1111-4111-8111-111111111111', 'n3', 'N3', '', '');
+INSERT INTO profiles (id, user_id, name) VALUES
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1', '11111111-1111-4111-8111-111111111111', 'P1');
 INSERT INTO embeddings (id, user_id, workspace_id, purpose, source_id, content, abstract, embedding, model,
     content_sha256, embedding_version, metadata, created_at, access_count) VALUES
   ('eeeeeeee-eeee-4eee-8eee-eeeeeeeeee01', '11111111-1111-4111-8111-111111111111', NULL, 'note', 'note:cccccccc-cccc-4ccc-8ccc-ccccccccccc1',

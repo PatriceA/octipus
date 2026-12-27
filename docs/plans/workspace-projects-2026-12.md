@@ -1,7 +1,7 @@
 # Workspaces as projects (2026-12)
 
 Date: 2026-12-23
-Status: phases 0, 1, 1b, 2 and 3a and M1 built, the rest proposed. Checked by reading the code at `906f86c`; no
+Status: phases 0, 1, 1b, 2 and 3a, M1, M2 and the reading part of 3d built, the rest proposed. Checked by reading the code at `906f86c`; no
 tests or app runs were done for this plan.
 
 ## Goal
@@ -270,11 +270,22 @@ another workspace does not, and one repository works in two projects.
 
 Comes right after 3a, before the model settings. Two pull requests.
 
-**Reading.** An agent's note tools, the search page, the `/sessions` command, the
-pipeline list, the note graph and the agent's hook list show what belongs to the
-current workspace and what applies to everything. Places that are meant to cover
-all workspaces ("My work", the memory page, the switcher counts) stay and name the
-workspace of each entry.
+**Reading (built).** An agent's note, knowledge and hook tools, the header search,
+the `/sessions` command, the pipeline list and the note graph show what belongs to
+the current workspace and what applies to everything. The same holds for changing
+an entry: one of another workspace answers as if it did not exist. `/capture` and
+`/todo` save in the workspace of the chat, each workspace has its own daily note,
+wikilinks bind only inside their
+workspace or to notes that apply to everything, and a role agent's pipeline runs
+in the workspace of its task. Places that are meant to cover all workspaces ("My
+work", the memory page, the switcher counts, what needs you) stay and name the
+workspace of each entry. `/status` and `/abort` count and stop your agents in all
+of them. An agent's page and its pipeline open from any workspace.
+
+- A session without a workspace, such as a role agent's own heartbeat, still
+  reaches every personal workspace.
+- A wikilink that was bound across workspaces before shows as unresolved. Saving
+  a note again binds it to the workspace's own note of that name.
 
 **Deleting.** Deleting a workspace deletes everything that belongs only to it,
 instead of turning it into entries of every workspace.
@@ -287,8 +298,7 @@ instead of turning it into entries of every workspace.
   changed since it was shown. Agents cannot delete a workspace.
 - Running work is stopped first. Rows, search index entries and files go
   together; a delete that was interrupted is finished later, never left half done.
-- The default workspace cannot be deleted. Archiving stays the way to hide one
-  and keep its content.
+- The default workspace cannot be deleted.
 
 **Done when** an agent in workspace B cannot list or read a note of A, a deleted
 workspace leaves no row, file or index entry of its own, everything of other
@@ -444,6 +454,8 @@ and an offline edit made in A is sent to A after switching to B.
 
 ### M2: project home and threads
 
+Status: built.
+
 Needs phases 1 and 2.
 
 - The Projects tab becomes the selected project's home: thread groups with
@@ -484,10 +496,10 @@ stored per server and account so both can exist together.
 | 1b Quick switching: server and web | 1 for the counts | M |
 | M1 Mobile switcher | 1b server part | M |
 | 2 Light threads | 1 | M |
-| M2 Mobile home and threads | M1, 2 | M |
+| M2 Mobile home and threads (built) | M1, 2 | M |
 | 3a Instructions and repositories (built) | 0 | M |
-| 3d Keep workspaces apart: reading | 3a | S |
-| 3d Keep workspaces apart: deleting | 3a | M |
+| 3d Keep workspaces apart: reading (built) | 3a | M |
+| 3d Keep workspaces apart: deleting | 3a | L |
 | 3b Model settings | 3a | S |
 | 3c Skills for one workspace | 3a | M |
 | 4 Worktree per thread | 0, 2, 3a | L |
