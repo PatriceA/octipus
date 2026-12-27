@@ -991,7 +991,8 @@ fn shell_guard_decision_benchmark() {
 }
 
 /// Linux passes no argument of 128 KiB or more: the run is refused with what
-/// to do, not with "Argument list too long", and its files are removed.
+/// to do, not with "Argument list too long". Nothing written for it stays:
+/// Claude Code's MCP config and Mistral Vibe's home hold the bridge key.
 #[test]
 fn a_prompt_too_long_for_the_command_line_is_refused_with_the_reason() {
     let no_var = |_: &str| None;
@@ -1012,7 +1013,7 @@ fn a_prompt_too_long_for_the_command_line_is_refused_with_the_reason() {
             &env,
             BuildRequest {
                 tool_name,
-                prompt: "x".into(),
+                prompt: "a".repeat(bytes),
                 settings: &CliSettings::default(),
                 system_messages: &["a".repeat(bytes)],
                 system_prompt: None,
@@ -1034,10 +1035,30 @@ fn a_prompt_too_long_for_the_command_line_is_refused_with_the_reason() {
     assert!(built.args.iter().any(|a| a.len() == limit - 1));
     assert!(run(limit - 1).is_ok());
     assert!(run(limit).is_err());
-    let why = launch("Claude Code", limit).unwrap_err();
-    assert!(
-        why.starts_with("The prompt is too long for Claude Code: it takes less than 128 KB at once, and this is 128 KB."),
-        "{why}"
-    );
-    assert!(why.contains("workspace instructions"), "{why}");
+    launch("Mistral Vibe", limit - 1).unwrap();
+    let written = |name: &str| {
+        std::fs::read_dir(tmp.path().join("octipus-cli"))
+            .unwrap()
+            .filter(|e| {
+                let entry = e.as_ref().unwrap().file_name();
+                entry.to_string_lossy().starts_with(name)
+            })
+            .count()
+    };
+    for (tool, file) in [
+        ("Claude Code", "mcp-config-"),
+        ("Mistral Vibe", "vibe-home-"),
+    ] {
+        assert_eq!(written(file), 1, "{tool}");
+        let why = launch(tool, limit).unwrap_err();
+        assert!(
+            why.starts_with(&format!("The prompt is too long for {tool}: it takes less than 128 KB at once, and this is 128 KB.")),
+            "{why}"
+        );
+        assert!(why.contains("workspace instructions"), "{why}");
+        // Claude Code's file has the agent's name, so the refused run's
+        // takes the place of the first one's.
+        let left = usize::from(tool == "Mistral Vibe");
+        assert_eq!(written(file), left, "{tool}");
+    }
 }

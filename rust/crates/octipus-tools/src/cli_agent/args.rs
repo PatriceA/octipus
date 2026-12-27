@@ -654,15 +654,37 @@ pub fn build(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltCommand, 
         other => Err(format!("Unknown CLI tool: {other}")),
     }?;
     if let Err(why) = fits_command_line(tool_name, &built.args) {
-        // A prepared home holds the run's bridge key.
-        for path in &built.cleanup_paths {
-            if let Err(err) = std::fs::remove_dir_all(path) {
+        // They hold the run's bridge key.
+        let written = launch_files(&built, connection.is_some());
+        for path in built.cleanup_paths.iter().chain(&written) {
+            let removed = if path.is_dir() {
+                fs::remove_dir_all(path)
+            } else {
+                fs::remove_file(path)
+            };
+            if let Err(err) = removed {
                 tracing::warn!(%err, path = %path.display(), "CLI run files were not removed");
             }
         }
         return Err(why);
     }
     Ok(built)
+}
+
+/// What [`build`] wrote for this launch alone beside `cleanup_paths`, and its
+/// caller removes: the per-launch `VIBE_HOME` and, for a `bridged` run, the
+/// MCP config.
+pub(super) fn launch_files(built: &BuiltCommand, bridged: bool) -> Vec<PathBuf> {
+    let home = built.env.iter().find(|(k, _)| k == "VIBE_HOME");
+    let config = built.args.iter().position(|a| a == "--mcp-config");
+    let config = config
+        .filter(|_| bridged)
+        .and_then(|i| built.args.get(i + 1));
+    home.map(|(_, v)| v)
+        .into_iter()
+        .chain(config)
+        .map(PathBuf::from)
+        .collect()
 }
 
 /// The longest argument Linux passes to a program (`MAX_ARG_STRLEN`), without
