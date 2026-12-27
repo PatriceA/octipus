@@ -585,6 +585,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **Slack direct messages count as yours.** A permission request from a
+  conversation in a Slack DM was not posted there (it waited in the web app),
+  approvals came without their details, and replies from background runs and
+  notifications to the DM were refused. After updating, send the bot one
+  message.
+
 - **A plugin with settings can be installed in the web app again.** "Continue to
   review" always answered that the package changed or the preview expired, and what
   you had typed was not kept. Plugins without settings showed the same error, but
