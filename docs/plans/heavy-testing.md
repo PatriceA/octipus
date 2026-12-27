@@ -98,6 +98,8 @@ runs on pull requests and on `main`.
 Flow 5 exists: [`plugins.rs`](../../rust/crates/octipus-web-live/tests/live/plugins.rs).
 It found that a message could go to an old chat instead of the new one; its pull
 request fixes that.
+With a plugin that has a required setting it found later that no such plugin could be
+installed in the web app: the setup did not know the package that was being looked at.
 
 Flow 6 exists: [`two_users.rs`](../../rust/crates/octipus-web-live/tests/live/two_users.rs).
 It found nothing: a removed member loses the page that is open and gets 404 for
@@ -155,6 +157,31 @@ Each operation gets an expected answer in a table: refused, or allowed and why.
 A new operation without an entry fails the test, so the table stays complete.
 
 This is a Rust test and runs with the others.
+
+It exists: [`permissions.rs`](../../rust/bin/octipus/tests/permissions.rs) starts the
+shipped server with one row in every table that is Alice's or her shared space's.
+Then a stranger, a viewer of the space, a guest, an admin and somebody signed out
+send every operation and every `/gateway` message with her ids. The test looks for
+her data in each answer, compares her rows before and after, and listens on the
+others' sockets for her events. What is meant to be so is in
+[`expected.rs`](../../rust/bin/octipus/tests/permissions/expected.rs), each with its
+reason; so are the operations that need more than a row, such as a mail server, and
+therefore prove nothing here.
+
+**Nobody saw, changed or heard anything of hers.** It found the following, which its
+pull request fixes:
+
+- A name or id that is taken was answered with 500. It is 409 now.
+- Two saves of the first permission rule of a tool at the same moment failed with 500.
+
+Answers of 500 that harm nobody and are still open:
+
+- `GET /api/sessions/{id}/model-controls/catalog` for a model that is not available.
+- `PUT /api/onboarding/standing-instructions` when two saves meet.
+- `PATCH` and `DELETE /api/skills/topics/{id}` with an id that is not a UUID.
+- `GET /api/agents/{id}/run` for an agent of a shared space. The agent page asks for it.
+
+Still to do: the MCP and agent tools as another user.
 
 **Done when** the table covers all operations, and every wrong answer is fixed.
 

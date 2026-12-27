@@ -32,7 +32,7 @@ use octipus_artifacts::repository::{
     ARTIFACT_COLUMNS, Artifact, assert_no_credential_templates, get_by_id, get_version,
     list_share_links, list_versions, revoke_share_link,
 };
-use octipus_artifacts::slug::{is_valid_slug, public_slug_conflict};
+use octipus_artifacts::slug::{is_valid_slug, public_slug_conflict, slug_taken_conflict};
 use octipus_artifacts::toolbox::collectors::{self, Collected};
 use octipus_artifacts::version_writer::{
     WriteVersion, build_failed_warning, restore_version, write_version,
@@ -484,11 +484,16 @@ pub(crate) async fn create(
         .bind(&s.user)
         .fetch_one(s.db())
         .await;
-        // ponytail: Node answers a slug clash with 500 `create failed`: its
-        // `uniqueViolation` reads `constraint`, postgres.js sets
-        // `constraint_name` (known-issue candidate, docs/handoffs/e261bee9.md).
-        // Kept for parity; the fix answers `slugTakenConflict` (409).
-        let id = created.map_err(|e| create_failed(&e))?;
+        let id = match created {
+            Ok(id) => id,
+            Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
+                let c = slug_taken_conflict(s.db(), &s.workspace, slug, public)
+                    .await
+                    .map_err(fail)?;
+                return Ok(Reply::status(StatusCode::CONFLICT, serde_json::to_value(c).map_err(fail)?));
+            }
+            Err(e) => return Err(create_failed(&e)),
+        };
         let mut warnings = vec![];
         if template.is_some_and(|t| !t.is_empty()) || css.is_some_and(|c| !c.is_empty()) {
             let w = WriteVersion {

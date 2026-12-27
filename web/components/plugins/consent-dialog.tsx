@@ -138,12 +138,6 @@ export function ConsentDialog({ source, onClose, onDone, enableByDefault }: {
     saving.current = next.catch(error => { setSetupError(problemsOf(error)); });
     return next;
   }, [data, hydrated, values, stage]);
-  useEffect(() => {
-    if (!hydrated || stage !== 'configure' && stage !== 'review') return;
-    const timer = setTimeout(() => { void saveDraft().catch(error => setSetupError(problemsOf(error))); }, 800);
-    return () => clearTimeout(timer);
-    // Save only edits, not the save receipt itself.
-  }, [saveDraft, hydrated, stage]);
   const preflight = useMutation({
     mutationFn: async () => {
       if (!data?.configuration) return;
@@ -172,8 +166,10 @@ export function ConsentDialog({ source, onClose, onDone, enableByDefault }: {
   const required = data ? requiredConsentIds(data.declarations) : [];
   const allTicked = required.every((id) => ticked[id]);
   const submit = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       if (!data) throw new Error('Nothing to agree to');
+      // A draft on its way needs the preview, which the install uses up.
+      await saving.current;
       // Every required item, and an optional choice only when ticked (never pre-ticked).
       const accepted = data.declarations.filter((i) => !i.carried && ticked[i.id] === true).map((i) => i.id);
       const configuration = data.configuration ? { settings: fromFieldValues(data.configuration.fields, values), secrets: secretValues } : {};
@@ -189,6 +185,13 @@ export function ConsentDialog({ source, onClose, onDone, enableByDefault }: {
       else setStage('ready');
     },
   });
+  useEffect(() => {
+    // The install uses the preview up, and a draft needs one.
+    if (submit.isPending || !hydrated || stage !== 'configure' && stage !== 'review') return;
+    const timer = setTimeout(() => { void saveDraft().catch(error => setSetupError(problemsOf(error))); }, 800);
+    return () => clearTimeout(timer);
+    // Save only edits, not the save receipt itself.
+  }, [saveDraft, hydrated, stage, submit.isPending]);
   const recover = useMutation({ mutationFn: () => data ? load({ kind: 'installed', name: data.name }) : Promise.reject(new Error('No package to inspect')),
     onSuccess: installed => {
       if (installed.contentHash !== data?.contentHash) { setSetupError('The installed content differs. Close this dialog and review the installed package.'); return; }

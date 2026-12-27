@@ -22,6 +22,11 @@ filter = 'package(octipus-tools) & binary_id(/^octipus-tools::(cli_agent_run_par
 test-group = 'serial-parity'
 priority = 50
 
+# One test of a few minutes.
+[[profile.default.overrides]]
+filter = 'binary_id(octipus::permissions)'
+priority = 50
+
 [[profile.default.overrides]]
 filter = 'package(octipus-tools) & binary_id(octipus-tools::browser_parity)'
 test-group = 'serial-browser'

@@ -582,6 +582,13 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **A plugin with settings can be installed in the web app again.** "Continue to
+  review" always answered that the package changed or the preview expired, and what
+  you had typed was not kept. Plugins without settings showed the same error, but
+  could be installed.
+- A name that is already taken, such as a username, an artifact's slug or a folder, is
+  answered with 409 and says so. It was a 500. Saving the first permission rule of a
+  tool twice at the same moment no longer fails.
 - A secret that an agent asks for in the web app can be saved again. The card answered
   "Not found".
 - A chat message is no longer listed as waiting while it is being answered. When a

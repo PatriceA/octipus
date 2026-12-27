@@ -168,7 +168,7 @@ pub(crate) async fn create(
     }
     let db = state.db()?;
     let hash = password_hash(e.password).await?;
-    // A duplicate username is the unique index's error: Node's 500 too.
+    // A username that is taken is the unique index's error: a 409.
     let user = one(sqlx::query_scalar(AssertSqlSafe(format!(
         "INSERT INTO users AS u (username, email, password_hash, is_admin, is_active, deactivated_by, install_models)
          VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING {}",
