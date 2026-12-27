@@ -8,17 +8,23 @@
 #[allow(clippy::duplicate_mod)]
 mod common;
 
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::State;
+use octipus_agent::classifier::Classification;
+use octipus_agent::hub::Hub;
 use octipus_agent::pipeline_walk::{Ask, PipelineEffects, Verdict};
+use octipus_agent::root_turn::TurnOutcome;
+use octipus_agent::service::{MessageResult, TurnCancelled};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use crate::AppState;
+use crate::gateway::{Gateway, GatewayConfig, PgBackend};
 use crate::pipeline::{Credential, Native, Principal, User, Workspace};
 use crate::routes::{chat, vault};
 
@@ -427,6 +433,121 @@ async fn an_agent_question_is_polled_then_answered_with_a_bare_1_issue52() {
         .await
         .unwrap();
     assert_eq!(left.body()["approvals"], json!([]));
+
+    server.abort();
+    db.close().await;
+    drop(pg);
+}
+
+/// The end of a chat turn as [`crate::reply_push::turn_ended`] is told it.
+fn turn_end(outcome: Option<TurnOutcome>, control: bool) -> Result<MessageResult, TurnCancelled> {
+    Ok(MessageResult {
+        response: "The secret answer".into(),
+        session_id: Some(SESSION.into()),
+        agent_id: None,
+        outcome,
+        classification: Classification::fixed("task", 1.0),
+        latency_ms: None,
+        limit: None,
+        not_started: false,
+        spoken: false,
+        media: vec![],
+        apps: vec![],
+        internal: false,
+        message_id: None,
+        control,
+    })
+}
+
+/// The heading, body and data of every push so far, once there are `n`.
+async fn pushes(seen: &Seen, n: usize) -> Vec<Value> {
+    for _ in 0..500 {
+        let all: Vec<Value> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(path, _)| path == "/messaging/messages/push")
+            .map(|(_, body)| json!([body["title"], body["body"], body["data"]]))
+            .collect();
+        if all.len() >= n {
+            return all;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("fewer than {n} pushes reached Appwrite");
+}
+
+#[tokio::test]
+async fn the_end_of_a_turn_is_pushed_unless_its_chat_is_on_a_screen() {
+    let (pg, _url, db) = common::start_pg().await;
+    let (endpoint, seen, server) = fake_appwrite().await;
+    let state = setup(&db, &endpoint).await;
+    let clock = Arc::new(AtomicI64::new(1_000_000));
+    let time = Arc::clone(&clock);
+    let gateway = Gateway::new(
+        Hub::new(10),
+        Arc::new(PgBackend::new(&state)),
+        GatewayConfig {
+            clock: Arc::new(move || time.load(Ordering::SeqCst)),
+            ..GatewayConfig::default()
+        },
+    );
+    assert!(state.gateway.set(Arc::clone(&gateway)).is_ok());
+    let (tx, _frames) = tokio::sync::mpsc::unbounded_channel();
+    let phone = gateway.open_federated(tx, OWNER, "phone", "phone").unwrap();
+    let ping = |viewing: Option<&str>| {
+        let mut frame = json!({"type": "ping"});
+        if let Some(session) = viewing {
+            frame["viewing"] = session.into();
+        }
+        let (gateway, phone) = (Arc::clone(&gateway), phone.clone());
+        async move { gateway.handle_message(&phone, &frame.to_string()).await }
+    };
+    let ended = |end| crate::reply_push::turn_ended(&state, OWNER, SESSION, &end);
+    let answered = || turn_end(Some(TurnOutcome::Success), false);
+
+    // None of these is told: a command, a stopped turn, one dropped from the
+    // queue, and an answer that is on the screen.
+    ended(turn_end(None, true));
+    ended(turn_end(Some(TurnOutcome::Cancelled), false));
+    ended(Err(TurnCancelled {
+        session_id: SESSION.into(),
+        reason: "stopped".into(),
+    }));
+    ping(Some(SESSION)).await;
+    ended(answered());
+
+    // Another chat is open; then the app was left, or vanished unsaid.
+    sqlx::query("UPDATE sessions SET title = 'Trip to Lisbon'")
+        .execute(&db)
+        .await
+        .unwrap();
+    ping(Some(WS)).await;
+    ended(answered());
+    let first = pushes(&seen, 1).await;
+    assert_eq!(
+        first,
+        [json!(["Octipus answered", "Trip to Lisbon",
+            {"kind": "reply", "type": "chat_reply", "sessionId": SESSION, "workspaceId": WS}])]
+    );
+    ping(Some(SESSION)).await;
+    ping(None).await;
+    ended(turn_end(Some(TurnOutcome::Failed), false));
+    let second = pushes(&seen, 2).await;
+    assert_eq!(second[1][0], "Octipus could not finish");
+
+    // The title of a chat that has read confidential content stays here.
+    sqlx::query("UPDATE sessions SET protection_level = 3")
+        .execute(&db)
+        .await
+        .unwrap();
+    ping(Some(SESSION)).await;
+    clock.fetch_add(80_000, Ordering::SeqCst);
+    ended(answered());
+    let third = pushes(&seen, 3).await;
+    assert_eq!(third.len(), 3);
+    assert_eq!(third[2][1], "Open the chat to read it.");
+    assert!(!json!(third).to_string().contains("secret answer"));
 
     server.abort();
     db.close().await;

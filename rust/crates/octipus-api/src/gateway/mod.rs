@@ -349,7 +349,7 @@ impl Gateway {
         *lock(&self.closed_handler) = Some(handler);
     }
 
-    fn now(&self) -> i64 {
+    pub(crate) fn now(&self) -> i64 {
         (self.config.clock)()
     }
 

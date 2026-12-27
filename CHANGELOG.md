@@ -569,6 +569,14 @@ labels reflect blast radius, not contract guarantees.
   `GET /api/sessions/search`; see
   [Chat continuity](docs/CHAT-CONTINUITY.md#search).
 
+- **The phone tells you when an answer is ready.** Send a message from the mobile
+  app, put the phone away, and it notifies you when the answer is there or the
+  turn failed. There is no notification while the phone shows that chat. It names
+  the chat but never contains the answer, and leaves the title out when the chat
+  has read content that is not public. Needs push set up as for approvals and an
+  updated mobile app, where you can switch it off. See
+  [CHAT-CONTINUITY.md](docs/CHAT-CONTINUITY.md#told-on-the-phone).
+
 ### Fixed
 
 - **Typing on in a new note no longer loses text.** At its first automatic save

@@ -20,7 +20,11 @@ impl Drop for Chat {
 
 impl Chat {
     pub(super) async fn open(pool: &PgPool) -> Self {
-        let app = app(pool, &["agents", "chat", "gateway", "sessions"]);
+        Self::open_with(pool, Env::default()).await
+    }
+
+    pub(super) async fn open_with(pool: &PgPool, env: Env) -> Self {
+        let app = app_with(pool, &["agents", "chat", "gateway", "sessions"], env);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let service = app

@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use octipus_agent::service::{ChatConnection, ChatSend};
+use octipus_agent::service::{ChatConnection, ChatSend, MessageResult, TurnCancelled};
 use octipus_agent::work_plan::{PlanUpdate, WorkPlanState, format_work_plan, revise_work_plan};
 use octipus_api::gateway::BoxFut;
 use octipus_api::gateway::handlers::ChatFrames;
@@ -1155,12 +1155,13 @@ impl ChatFrames for Recorder {
         conn: ChatConnection,
         send: ChatSend,
         reply: Box<dyn Fn(Value) + Send + Sync>,
-    ) -> BoxFut<'static, ()> {
+    ) -> BoxFut<'static, Option<Result<MessageResult, TurnCancelled>>> {
         Box::pin(async move {
             let v = json!({"send": send.session_id, "mode": send.mode, "turn": send.turn_id,
                            "files": send.has_files, "user": conn.user_id});
             self.0.lock().unwrap().push(v.clone());
             reply(json!({"type": "chat.delivery", "seen": v}));
+            None
         })
     }
 

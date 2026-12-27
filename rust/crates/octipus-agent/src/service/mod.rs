@@ -1921,13 +1921,15 @@ impl<F: RootAgentFactory> AgentService<F> {
     /// `handleChatSend` (and `handleChatSteer`, a text-only send): steer,
     /// queue or restart, run the turn, tell its end
     /// ([`Self::publish_turn_end`]). Frames for this connection only go to `reply`.
+    /// Answers how the message's own turn ended; `None` when it ran none (it was
+    /// refused, or steered a running turn) or was kept in the queue.
     #[allow(clippy::too_many_lines)] // one port of handleChatSend
     pub async fn chat_send(
         &self,
         conn: &ChatConnection,
         send: ChatSend,
         reply: &(dyn Fn(Value) + Sync),
-    ) {
+    ) -> Option<Result<MessageResult, TurnCancelled>> {
         let sid = send.session_id.as_str();
         let with_turn = |mut v: Value| {
             if let Some(t) = &send.turn_id {
@@ -1939,7 +1941,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             reply(with_turn(
                 json!({"type": "error", "code": "SESSION_NOT_FOUND", "message": refused, "sessionId": sid}),
             ));
-            return;
+            return None;
         }
         // A message in place of an earlier one runs at once: the answer it
         // would wait for is among what it replaces.
@@ -1971,7 +1973,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             };
             if let Err(why) = refused {
                 deliver("refused", None, Some(&why));
-                return;
+                return None;
             }
         }
 
@@ -2000,11 +2002,11 @@ impl<F: RootAgentFactory> AgentService<F> {
                     payload,
                 );
                 deliver("steered", None, steer.reason.as_deref());
-                return;
+                return None;
             }
             if mode == "steer" {
                 deliver("refused", None, steer.reason.as_deref());
-                return;
+                return None;
             }
             if steer.running {
                 queued_because = steer.reason;
@@ -2116,7 +2118,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             {
                 tracing::info!(connection_id = %conn.connection_id, session_id = sid, "Queued chat message dropped by stop");
             }
-            return;
+            return None;
         }
 
         let forced = match send.output_mode.as_deref() {
@@ -2145,6 +2147,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         }
         self.publish_turn_end(&conn.user_id, sid, send.turn_id.as_deref(), false, &ended)
             .await;
+        Some(ended)
     }
 
     /// What every connection of the user is told when a turn ends, whichever

@@ -33,7 +33,8 @@ use octipus_agent::agent_manager::{AgentManager, AgentStatus};
 use octipus_agent::hub::NewEvent;
 use octipus_agent::permissions::{PermissionManager, bridge_permissions};
 use octipus_agent::service::{
-    AgentService, ChatConnection, ChatSend, RootAgentFactory, SessionTurns,
+    AgentService, ChatConnection, ChatSend, MessageResult, RootAgentFactory, SessionTurns,
+    TurnCancelled,
 };
 use octipus_agent::session_workspace::name_workspaces;
 use serde_json::{Map, Value, json};
@@ -104,7 +105,7 @@ pub trait ChatFrames: Send + Sync {
         conn: ChatConnection,
         send: ChatSend,
         reply: Box<dyn Fn(Value) + Send + Sync>,
-    ) -> BoxFut<'static, ()>;
+    ) -> BoxFut<'static, Option<Result<MessageResult, TurnCancelled>>>;
 
     /// `/btw` (`chat.interject` with `aside`).
     fn chat_aside(
@@ -196,7 +197,7 @@ impl<F: RootAgentFactory + 'static> ChatFrames for AgentService<F> {
         conn: ChatConnection,
         send: ChatSend,
         reply: Box<dyn Fn(Value) + Send + Sync>,
-    ) -> BoxFut<'static, ()> {
+    ) -> BoxFut<'static, Option<Result<MessageResult, TurnCancelled>>> {
         Box::pin(async move { AgentService::chat_send(&self, &conn, send, &*reply).await })
     }
 
@@ -982,7 +983,12 @@ impl MessageHandler for Dispatcher {
                             send.file_refs.clear();
                             send.replaces = None;
                         }
-                        chat.chat_send(conn, send, reply).await;
+                        let notify = message["notify"] == true;
+                        let (user, session) = (conn.user_id.clone(), send.session_id.clone());
+                        let ended = chat.chat_send(conn, send, reply).await;
+                        if notify && let (Some(ended), Some(state)) = (ended, state.upgrade()) {
+                            crate::reply_push::turn_ended(&state, &user, &session, &ended);
+                        }
                     }
                     Ok(())
                 }));
