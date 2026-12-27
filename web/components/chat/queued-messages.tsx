@@ -1,7 +1,7 @@
 'use client';
 
 import { ArrowUpRight, GripVertical, Pencil, Square, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import type { QueuedChatMessage } from '../../../src/shared/gateway-protocol';
 import { cn } from '@/lib/utils';
 
@@ -25,8 +25,8 @@ export interface QueuedMessagesProps {
   onSteer: (id: string) => void;
   onStopAndSend: (id: string) => void;
   onReorder: (ids: string[]) => void;
-  /** The message left the queue while its text was being changed. */
-  onEditLost: (draft: string) => void;
+  /** The unsaved text of a message being edited; null once there is none. */
+  onDraft: (id: string, draft: string | null) => void;
 }
 
 const moved = (ids: string[], from: number, to: number): string[] => {
@@ -36,19 +36,19 @@ const moved = (ids: string[], from: number, to: number): string[] => {
   return next;
 };
 
-export function QueuedMessages({ sessionId, items, running, cannotSteer, onHold, onSave, onRelease, onDelete, onSteer, onStopAndSend, onReorder, onEditLost }: QueuedMessagesProps) {
-  const [editing, setEditing] = useState<{ sessionId: string; id: string; was: string; draft: string } | null>(null);
+export function QueuedMessages({ sessionId, items, running, cannotSteer, onHold, onSave, onRelease, onDelete, onSteer, onStopAndSend, onReorder, onDraft }: QueuedMessagesProps) {
+  const [editing, setEditing] = useState<{ sessionId: string; id: string; draft: string } | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
-  // Another session's edit waits until that session is open again.
-  const gone = editing?.sessionId === sessionId && !items.some(item => item.id === editing.id) ? editing : null;
-  const handedBack = useRef<typeof editing>(null);
-  useEffect(() => {
-    if (!gone || handedBack.current === gone) return;
-    handedBack.current = gone;
-    if (gone.draft.trim() && gone.draft !== gone.was) onEditLost(gone.draft);
-  }, [gone, onEditLost]);
+  // The message left the queue: the page has its text. Another session's edit
+  // waits until that session is open again.
+  if (editing?.sessionId === sessionId && !items.some(item => item.id === editing.id)) setEditing(null);
   if (!items.length) return null;
   const pending = items.filter((item) => item.status === 'pending').map((item) => item.id);
+  const cancelEdit = (id: string) => {
+    onDraft(id, null);
+    onRelease(id);
+    setEditing(null);
+  };
   const move = (id: string, by: number) => {
     const at = pending.indexOf(id);
     if (at < 0 || at + by < 0 || at + by >= pending.length) return;
@@ -101,19 +101,24 @@ export function QueuedMessages({ sessionId, items, running, cannotSteer, onHold,
                     event.preventDefault();
                     const content = editing.draft.trim();
                     if (!content) return;
+                    onDraft(item.id, null);
                     onSave(item.id, content);
                     setEditing(null);
                   }}>
                     <label className="sr-only" htmlFor={`queued-${item.id}`}>Edit queued message</label>
                     <textarea id={`queued-${item.id}`} autoFocus value={editing.draft} rows={2}
-                      onChange={(event) => setEditing({ ...editing, draft: event.target.value })}
+                      onChange={(event) => {
+                        const draft = event.target.value;
+                        setEditing({ ...editing, draft });
+                        onDraft(item.id, draft.trim() && draft !== item.content ? draft : null);
+                      }}
                       onKeyDown={(event) => {
-                        if (event.key === 'Escape') { event.preventDefault(); onRelease(item.id); setEditing(null); }
+                        if (event.key === 'Escape') { event.preventDefault(); cancelEdit(item.id); }
                         if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); }
                       }}
                       className="w-full resize-none rounded-lg border border-outline-variant/40 bg-surface px-2 py-1 text-sm text-on-surface" />
                     <div className="mt-1 flex justify-end gap-2 text-xs">
-                      <button type="button" onClick={() => { onRelease(item.id); setEditing(null); }} className="text-on-surface-variant hover:text-on-surface">Cancel</button>
+                      <button type="button" onClick={() => cancelEdit(item.id)} className="text-on-surface-variant hover:text-on-surface">Cancel</button>
                       <button type="submit" className="font-medium text-primary">Save</button>
                     </div>
                   </form>
@@ -140,7 +145,7 @@ export function QueuedMessages({ sessionId, items, running, cannotSteer, onHold,
                     </button>
                   ))}
                   {isPending && (
-                    <button type="button" aria-label="Edit queued message" onClick={() => { onHold(item.id); setEditing({ sessionId, id: item.id, was: item.content, draft: item.content }); }}
+                    <button type="button" aria-label="Edit queued message" onClick={() => { onHold(item.id); setEditing({ sessionId, id: item.id, draft: item.content }); }}
                       className="rounded-full p-1 text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface">
                       <Pencil className="h-3.5 w-3.5" aria-hidden />
                     </button>

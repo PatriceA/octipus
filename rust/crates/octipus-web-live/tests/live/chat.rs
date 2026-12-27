@@ -64,5 +64,14 @@ async fn an_edit_is_kept_when_its_message_stops_waiting() {
     tab.wait("p", "The edited text is back in the composer")
         .await;
     assert!(tab.value(COMPOSER).await.contains("in the harbour"));
+    tab.replace(COMPOSER, "Greet me after this").await;
+    tab.page.evaluate(QUEUE).await.unwrap();
+    tab.click("li button", "Edit queued message").await;
+    tab.replace("li textarea", "Greet me at sea").await;
+    tab.click("button", "Stop").await;
+    // Only the changed text comes back.
+    tab.wait("p", "back in the composer:").await;
+    tab.gone("li", "Edit queued message").await;
+    assert_eq!(tab.value(COMPOSER).await.trim(), "Greet me at sea");
     tab.assert_no_errors();
 }
