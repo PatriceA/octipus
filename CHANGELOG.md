@@ -563,6 +563,11 @@ labels reflect blast radius, not contract guarantees.
   and send it in its place, answer the last one again, or start a new chat from
   any message. A message replaced in another client leaves the terminal
   transcript as well.
+- Search inside conversations: the search field of Sessions in the web app also
+  lists the messages that contain your words, and opens the chat at the one you
+  choose. The terminal app has `/find <words>`. Clients use
+  `GET /api/sessions/search`; see
+  [Chat continuity](docs/CHAT-CONTINUITY.md#search).
 
 ### Fixed
 

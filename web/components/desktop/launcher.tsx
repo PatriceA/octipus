@@ -46,7 +46,7 @@ const SHORTCUTS_GROUP = 'shortcuts';
 const SETTINGS_GROUP = 'Settings';
 const ADMIN_GROUP = 'Administration';
 const newSessionHref = '/chat?new=1';
-const sessionHref = (id: string) => `/chat?session=${encodeURIComponent(id)}`;
+const sessionHref = (id: string, messageId?: string) => `/chat?session=${encodeURIComponent(id)}${messageId ? `&message=${encodeURIComponent(messageId)}` : ''}`;
 
 const commonWords = new Set(['a', 'an', 'the', 'to', 'do', 'i', 'me', 'my', 'where', 'what', 'how', 'can', 'from', 'for', 'in']);
 
@@ -235,11 +235,12 @@ export function WorkspaceDock() {
     (focus ?? search.current ?? backButton.current)?.focus({ preventScroll: true });
   }, [group, launcherOpen]);
 
-  function openSession(next: string) {
+  /** `entry`: what the recent list keeps of it. */
+  function openSession(next: string, entry = next) {
     close();
     const companionChat = companionSessionId && windowLocation(next)?.identity === sessionHref(companionSessionId);
     const onOpen = () => {
-      if (sessionEntry && next !== newSessionHref && !companionChat) remember({ ...sessionEntry, href: next });
+      if (sessionEntry && next !== newSessionHref && !companionChat) remember({ ...sessionEntry, href: entry });
     };
     if (adding && desktop?.canPlace(next)) desktop.place(next, onOpen);
     else if (desktop) desktop.openSession(next, onOpen);
@@ -484,7 +485,7 @@ export function WorkspaceDock() {
               : sessionQuery.isError ? <p role="alert" className="launcher-empty">Could not load sessions. <button type="button" className="underline" onClick={() => void sessionQuery.refetch()}>Try again</button></p>
               : <LauncherSessionBrowser key={workspaceId} workspaceId={workspaceId} personal={activeWorkspace?.kind === 'personal'}
                   sessions={sessions} retentionDays={sessionQuery.data?.retentionDays} canWrite={canCreate} activeSessionId={activeSessionId}
-                  onSelect={id => openSession(sessionHref(id))} onCreate={() => openSession(newSessionHref)}
+                  onSelect={(id, messageId) => openSession(sessionHref(id, messageId), sessionHref(id))} onCreate={() => openSession(newSessionHref)}
                   onDeleted={sessionDeleted} />
           ) : visible ? (
             visible.length || matchingActions.length || matchingSessions.length || matchingWorkspaces.length ? <>
