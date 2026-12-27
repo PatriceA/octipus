@@ -10,8 +10,9 @@ import {
   presenceLabel, presenceState, reducePresence,
 } from '../../src/shared/companion-presence';
 import { api } from './api';
+import { type Held, summary, useAwayHold } from './away';
 import { useAuth } from './auth-context';
-import { useBriefClock } from './daily-brief';
+import { openBrief, useBriefClock } from './daily-brief';
 import { getCompanionPrefs, useCompanionPrefs } from './companion-prefs';
 import { iconDataUrl, iconPngBytes } from './companion-icon';
 import { useGatewayMessages, useGatewayStatus } from './gateway-context';
@@ -26,7 +27,8 @@ import { sessionHref } from './workspace-links';
  * over the tab's gateway connection (`src/shared/companion-presence.ts`) and
  * shows it where the user is: a static tab icon and an unseen count in
  * the title, system notifications when a turn finishes, fails or needs an
- * answer, and — in the desktop app — the animated tray icon.
+ * answer, and — in the desktop app — the animated tray icon. The desktop app
+ * holds the notifications while the computer is left (`away.ts`).
  */
 
 type NotificationPermissionState = NotificationPermission | 'unsupported';
@@ -138,7 +140,27 @@ export function CompanionPresenceProvider({ children }: { children: ReactNode })
     };
   }, [appearance, router]);
 
-  const onMoment = useCallback((moment: PresenceMoment) => {
+  const notify = useCallback((moment: PresenceMoment) => {
+    void show(momentTitle(name, moment.kind), moment.detail, moment.sessionId, moment.kind, `${moment.kind}:${moment.sessionId ?? 'all'}`)
+      .catch(err => console.warn('companion notification failed', err));
+  }, [name, show]);
+
+  // Back at the computer: one notification as it would have been, or for
+  // several one summary, with the digest of the absence on the home page.
+  const hold = useAwayHold(useCallback((held: Held[], awaySince: number) => {
+    // A question answered meanwhile (from the phone, say) is not asked again.
+    const moments = held
+      .filter(item => !item.requestId || item.requestId in presenceRef.current.pending)
+      .map(item => item.moment);
+    if (!moments.length || !getCompanionPrefs().notify) return;
+    if (moments.length === 1) return notify(moments[0]);
+    openBrief(awaySince);
+    const { body, kind } = summary(moments);
+    void show(`${name}: while you were away`, body, undefined, kind, 'away')
+      .catch(err => console.warn('companion notification failed', err));
+  }, [name, notify, show]));
+
+  const onMoment = useCallback((moment: PresenceMoment, requestId?: string) => {
     const current = getCompanionPrefs();
     const away = !isOnScreen(moment.sessionId);
     // The title counts only what happened while the window itself was away: focus clears it.
@@ -146,9 +168,9 @@ export function CompanionPresenceProvider({ children }: { children: ReactNode })
     if (!current.notify) return;
     const wanted = moment.kind === 'done' ? current.notifyDone : moment.kind === 'needs_input' ? current.notifyInput : current.notifyFailed;
     if (!wanted || (current.onlyWhenAway && !away) || !claim(moment.turnId ?? moment.eventId)) return;
-    void show(momentTitle(name, moment.kind), moment.detail, moment.sessionId, moment.kind, `${moment.kind}:${moment.sessionId ?? 'all'}`)
-      .catch(err => console.warn('companion notification failed', err));
-  }, [name, show]);
+    if (current.holdWhileAway && hold({ moment, requestId })) return;
+    notify(moment);
+  }, [hold, notify]);
 
   useGatewayMessages((message) => {
     if (message.type === 'permission.pending') {
@@ -158,7 +180,10 @@ export function CompanionPresenceProvider({ children }: { children: ReactNode })
       const before = presenceLabel(name, presenceRef.current, at, connected);
       const { state: next, moment } = reducePresence(presenceRef.current, message.event, at);
       presenceRef.current = next;
-      if (moment) onMoment(moment);
+      if (moment) {
+        const { requestId } = (message.event.payload ?? {}) as { requestId?: unknown };
+        onMoment(moment, moment.kind === 'needs_input' && typeof requestId === 'string' ? requestId : undefined);
+      }
       // A streaming turn sends many events that change nothing visible: re-render only on a change.
       // The ref stays exact; `presence` catches up on the next visible change or timer.
       if (!moment && presenceLabel(name, next, at, connected) === before) return;

@@ -243,6 +243,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **The desktop app waits for you.** While the screen is locked or you have not
+  touched the computer for 5 minutes, it holds its notifications; when you are
+  back you get the one you missed, or one summary and the daily brief. Works on
+  Windows, macOS and Linux (X11 and Wayland). It is on by default: switch off
+  *Hold them while I’m away* on the Persona page to be notified at once.
+
 - **A daily brief on the desktop home.** At the first use of the day, or after three
   hours away, one card shows what needs you, today's to-dos, your next event and
   what finished or failed. Close it and it stays closed. Where agents triaged

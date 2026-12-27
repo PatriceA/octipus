@@ -169,6 +169,29 @@ server refuses, for a request already answered elsewhere, comes back as a
 notification. The list was tried on Linux under a virtual X display, not yet
 on a real desktop, Windows or macOS.
 
+**Away.** While the screen is locked, another user has it, or there has been no
+keyboard or mouse input for 5 minutes, the app holds its notifications. When you
+are back, a single one arrives as it was; several become one summary, and the
+[daily brief](WORKSPACE_DESK.md) on the home page covers the absence. A question
+answered meanwhile (from your phone, say) is not repeated. Switch this off with
+*Hold them while I’m away* under *Presence & notifications*, which also says
+what your computer can tell. Held notifications are lost if the app quits.
+
+| System | No input | Locked |
+|---|---|---|
+| Windows | the session's last input | the session's lock state |
+| macOS | the login session's last input | the login window (no permission needed) |
+| Linux, GNOME | GNOME's idle monitor | logind and the screen saver |
+| Linux, other Wayland (KDE, Sway, Hyprland) | the `ext-idle-notify` protocol; a playing video that inhibits idling counts as present | logind and the screen saver |
+| Linux, X11 | the X screen saver extension | logind and the screen saver |
+
+What a system cannot say counts as present, so nothing is held on a guess. A
+screen locker that reports to neither logind nor a screen saver (swaylock on its
+own) is not seen; the 5 minutes without input still are. The Linux rows were
+tried against a virtual X display, a headless Sway and stand-ins for the GNOME
+and logind services, not on a real desktop. The Windows and macOS code is built
+and asked once by CI, and was not tried with a person leaving the computer.
+
 **Clicks.** On Windows a left click opens the window and a right click the
 menu. On macOS a click opens the menu, and the Dock icon reopens a hidden
 window. Linux panels open the menu on click (app indicators report no clicks
@@ -192,7 +215,9 @@ How it fits together: the webview follows every conversation over the gateway
 (`src/shared/companion-presence.ts`), draws the icon frames from the saved
 appearance (`src/shared/companion-frames.ts`) and hands them to
 `companion_update`; a thread in `web/src-tauri/src/companion.rs` flips through
-them, so the icon keeps moving while the window is hidden.
+them, so the icon keeps moving while the window is hidden. Another thread in
+`web/src-tauri/src/away.rs` looks every five seconds whether you are away and
+tells the webview when that changes (`web/lib/away.ts`).
 
 ---
 
@@ -247,8 +272,9 @@ notifications, start at login), and the application bundle. All AI logic stays
 in the backend.
 
 The app commands — `get_backend_url` and `set_backend_url`, and the
-companion's `companion_update` (tray frames and status) and `companion_notify`
-(a native notification, honouring the tray's mute switch) — are declared in an
+companion's `companion_update` (tray frames and status), `companion_notify`
+(a native notification, honouring the tray's mute switch) and `companion_away`
+(whether you are away) — are declared in an
 app manifest (`web/src-tauri/build.rs`) and granted to the main window in
 `capabilities/default.json`; a command no capability grants is refused, and
 content from a remote origin cannot call them. The webview gets no permission
