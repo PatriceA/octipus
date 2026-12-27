@@ -344,8 +344,19 @@ impl octipus_agent::service::commands::CommandPort for RestCommands {
             }
             let args = js_trim(input.split_once(char::is_whitespace).map_or("", |(_, a)| a));
             match name.as_str() {
-                "capture" => return Some(capture_command(&db, user_id, args).await),
-                "todo" => return Some(todo_command(&state, user_id, args).await),
+                "capture" | "todo" => {
+                    let saved = match chat_workspace(&db, session_id, user_id).await {
+                        Err(e) => {
+                            tracing::error!(err = %e, session_id, "Reading the chat's workspace failed");
+                            format!("Error executing /{name}: the chat could not be read")
+                        }
+                        Ok(ws) if name == "capture" => {
+                            capture_command(&db, user_id, ws.as_deref(), args).await
+                        }
+                        Ok(ws) => todo_command(&state, user_id, ws.as_deref(), args).await,
+                    };
+                    return Some(saved);
+                }
                 "docs" => return Some(docs_command(args)),
                 "intake" => return Some(super::intake::start(&db, session_id, user_id).await),
                 "eval" => {
@@ -392,8 +403,27 @@ impl octipus_agent::service::commands::CommandPort for RestCommands {
     }
 }
 
-/// `/capture <text>`: a timestamped line in today's daily note.
-async fn capture_command(db: &PgPool, user: &str, text: &str) -> String {
+/// The personal workspace of the user's chat `session`: where its commands
+/// save and look. `None` for a chat without one and for a space's, whose
+/// members do not see what the user keeps for themselves.
+async fn chat_workspace(
+    db: &PgPool,
+    session: &str,
+    user: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT w.id::text FROM sessions s JOIN workspaces w ON w.id = s.workspace_id
+          WHERE s.id::text = $1 AND s.user_id::text = $2 AND w.kind = 'personal'",
+    )
+    .bind(session)
+    .bind(user)
+    .fetch_optional(db)
+    .await
+}
+
+/// `/capture <text>`: a timestamped line in today's daily note of the chat's
+/// workspace.
+async fn capture_command(db: &PgPool, user: &str, ws: Option<&str>, text: &str) -> String {
     use crate::routes::notes_write::{Captured, Scope, capture_line, normalize_day};
     if text.is_empty() {
         return "Usage: `/capture <text>` — appends a timestamped line to today's daily note."
@@ -402,7 +432,7 @@ async fn capture_command(db: &PgPool, user: &str, text: &str) -> String {
     let Some(day) = normalize_day(None) else {
         return "Error executing /capture: no date".into();
     };
-    match capture_line(db, Scope { user, ws: None }, &day, text, false).await {
+    match capture_line(db, Scope { user, ws }, &day, text, false).await {
         Ok(Captured::Note(note)) => {
             format!(
                 "Captured to **{}**.",
@@ -419,12 +449,18 @@ async fn capture_command(db: &PgPool, user: &str, text: &str) -> String {
     }
 }
 
-/// `/todo <text>`: a to-do in the user's own list, read by the quick-add parser.
-async fn todo_command(state: &Arc<crate::AppState>, user: &str, text: &str) -> String {
+/// `/todo <text>`: a to-do in the user's own list of the chat's workspace,
+/// read by the quick-add parser.
+async fn todo_command(
+    state: &Arc<crate::AppState>,
+    user: &str,
+    ws: Option<&str>,
+    text: &str,
+) -> String {
     if text.is_empty() {
         return "Usage: `/todo <text>` — adds a to-do. Dates (\"tomorrow 3pm\", \"fri\"), `!high`, `#list` and \"every week\" are understood.".into();
     }
-    crate::routes::tasks::quick_todo(state, user, None, text)
+    crate::routes::tasks::quick_todo(state, user, ws, text)
         .await
         .unwrap_or_else(|e| format!("Error executing /todo: {e}"))
 }
@@ -1537,22 +1573,37 @@ async fn clear(ctx: &Ctx<'_>) -> Result<Out, String> {
     }
 }
 
-/// `/sessions`: the caller's 15 most recent personal chats.
+/// `/sessions`: the caller's 15 most recent personal chats of the current
+/// chat's workspace, or of the connection's when the chat has none yet.
 async fn sessions(ctx: &Ctx<'_>) -> Result<Out, String> {
     type Row = (String, Option<String>, String, i32, String, Option<String>);
-    let rows: Vec<Row> = sqlx::query_as(
+    let of_chat: Option<Option<String>> = match ctx.session {
+        None => None,
+        Some(session) => sqlx::query_scalar(
+            "SELECT workspace_id::text FROM sessions WHERE id::text = $1 AND user_id = $2::uuid",
+        )
+        .bind(session)
+        .bind(ctx.user)
+        .fetch_optional(ctx.db)
+        .await
+        .map_err(|e| e.to_string())?,
+    };
+    let ws = of_chat
+        .flatten()
+        .or_else(|| ctx.workspace.map(str::to_owned));
+    let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT s.id::text, s.title, s.channel_type, s.message_count, to_char(s.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),
                 (SELECT m.content FROM messages m
                   WHERE m.session_id = s.id AND m.role = 'user'
                     AND coalesce(m.metadata->>'visibility', 'visible') <> 'internal'
                   ORDER BY m.created_at LIMIT 1)
            FROM sessions s
-          WHERE s.user_id = $1::uuid AND s.kind = 'chat'
-            AND (s.workspace_id IS NULL OR EXISTS
-                  (SELECT 1 FROM workspaces pw WHERE pw.id = s.workspace_id AND pw.kind = 'personal'))
+          WHERE s.user_id = $1::uuid AND s.kind = 'chat' AND {}
           ORDER BY s.updated_at DESC LIMIT 15",
-    )
+        octipus_rag::workspace_rule("s.workspace_id", "$2")
+    )))
     .bind(ctx.user)
+    .bind(ws)
     .fetch_all(ctx.db)
     .await
     .map_err(|e| e.to_string())?;
