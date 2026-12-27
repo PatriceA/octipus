@@ -372,12 +372,22 @@ async fn role_topic(db: &PgPool, role: &str) -> Option<String> {
 struct RoleTask {
     id: String,
     title: String,
+    /// It has sub-tasks. A ready task has no open one, so they are finished.
+    split: bool,
 }
+
+/// The role that triages: a to-do assigned to it is broken down, handed to the
+/// role that fits, or judged once its sub-tasks are finished.
+const TRIAGE_ROLE: &str = "pm";
+/// Triage tasks one heartbeat takes: each may become several.
+const TRIAGE_PER_RUN: usize = 3;
 
 /// `probeRoleWork`: the role's ready tasks (100 at most).
 async fn probe_role_work(db: &PgPool, user: &str, role: &str) -> Result<Vec<RoleTask>, String> {
-    let rows: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT tasks.id::text, tasks.title FROM tasks
+    let rows: Vec<(String, String, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT tasks.id::text, tasks.title,
+                EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id = tasks.id AND c.id <> tasks.id)
+           FROM tasks
           WHERE tasks.user_id = $1::uuid AND {} AND tasks.assignee_kind = 'role' AND tasks.assignee_ref = $2
             AND tasks.status IN ('open', 'in_progress') AND {LEASE_FREE} AND {OCCURRENCE_STARTED} AND {}
           ORDER BY tasks.priority DESC, tasks.created_at ASC, tasks.id ASC LIMIT 100",
@@ -391,8 +401,63 @@ async fn probe_role_work(db: &PgPool, user: &str, role: &str) -> Result<Vec<Role
     .map_err(|e| e.to_string())?;
     Ok(rows
         .into_iter()
-        .map(|(id, title)| RoleTask { id, title })
+        .map(|(id, title, split)| RoleTask { id, title, split })
         .collect())
+}
+
+/// What a heartbeat tells `role` about its `ready` tasks.
+async fn work_message(db: &PgPool, role: &str, ready: &[RoleTask]) -> Result<String, String> {
+    if role != TRIAGE_ROLE {
+        return Ok(role_message(role, ready));
+    }
+    let registry = crate::routes::roles::registry(db)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    let roles: Vec<String> = registry
+        .iter()
+        .filter(|e| e.loaded() && e.role != TRIAGE_ROLE)
+        .map(|e| match e.description() {
+            Some(d) => format!("- {}: {d}", e.role),
+            None => format!("- {}", e.role),
+        })
+        .collect();
+    Ok(triage_message(ready, &roles))
+}
+
+fn triage_message(ready: &[RoleTask], roles: &[String]) -> String {
+    let mut lines = vec![format!(
+        "Role heartbeat: you are the `{TRIAGE_ROLE}` agent. These tasks are assigned to you for triage (nothing blocks them, nobody holds them):"
+    )];
+    lines.extend(ready.iter().take(TRIAGE_PER_RUN).map(|t| {
+        let finished = if t.split {
+            " (its sub-tasks are finished)"
+        } else {
+            ""
+        };
+        format!("- {} — {}{finished}", t.id, t.title)
+    }));
+    if ready.len() > TRIAGE_PER_RUN {
+        lines.push(format!(
+            "({} more; they will come up on a later heartbeat.)",
+            ready.len() - TRIAGE_PER_RUN
+        ));
+    }
+    lines.extend(
+        [
+            "",
+            "For each task, in order, call `checkout_task` with its id FIRST. If it refuses, skip that task. Then:",
+            "- Its sub-tasks are finished: judge the result against what the task asks, from the sub-tasks and their comments. If it is met, call `complete_task` and say what was done. If not, add the missing sub-tasks as below.",
+            "- It takes more than one step: create each step with `create_task` (`parentId` = this task, `assigneeKind` \"role\", `assigneeRef` = the role that fits, `blockedBy` where one must wait for another). Record the plan with `add_task_comment`, then give the task back with `checkout_task` and `release: true`. Leave it open: it returns to you when its steps are finished.",
+            "- It is one step for another role: give it back with `release: true`, then hand it over with `update_task` (`assigneeKind` \"role\", `assigneeRef` = that role).",
+            "- It is planning or status work of your own: do it and call `complete_task`.",
+            "- It is not clear enough to plan: say what you need with `add_task_comment`, then `update_task` with `assigneeKind` \"\" so it waits for the user, unassigned.",
+            "",
+            "Never assign a step to yourself. The roles:",
+        ]
+        .map(str::to_owned),
+    );
+    lines.extend_from_slice(roles);
+    lines.join("\n")
 }
 
 /// `renderRoleHeartbeatMessage`.
@@ -1189,7 +1254,7 @@ impl Tick<'_> {
                 });
             }
             let standing = standing_note(self.db, &hook.user_id).await;
-            let message = [standing, role_message(role, &ready)]
+            let message = [standing, work_message(self.db, role, &ready).await?]
                 .into_iter()
                 .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
@@ -2573,11 +2638,13 @@ async fn run_task(
     if configured {
         return skipped("role_configured");
     }
-    match probe_role_work(db, user, role).await {
-        Ok(ready) if ready.iter().any(|t| t.id == task_id) => {}
-        Ok(_) => return skipped("task_changed"),
+    let split = match probe_role_work(db, user, role).await {
+        Ok(ready) => match ready.iter().find(|t| t.id == task_id) {
+            Some(task) => task.split,
+            None => return skipped("task_changed"),
+        },
         Err(e) => return refused(e),
-    }
+    };
     let row: Option<TaskRow> = sqlx::query_as(
         "SELECT workspace_id::text, title, notes, assignee_kind, assignee_ref FROM tasks
               WHERE id = $1::uuid AND user_id = $2::uuid",
@@ -2659,9 +2726,10 @@ async fn run_task(
                     refused(e)
                 } else {
                 let standing = standing_note(db, user).await;
+                let ready = [RoleTask { id: task_id.into(), title, split }];
                 let message = [
                     standing,
-                    role_message(role, &[RoleTask { id: task_id.into(), title }]),
+                    work_message(db, role, &ready).await.unwrap_or_else(|_| role_message(role, &ready)),
                     notes.unwrap_or_default(),
                 ]
                 .into_iter()
@@ -2696,9 +2764,12 @@ async fn run_task(
     };
     renew.abort();
     let _ = renew.await;
-    // Work left in progress goes back to the owner, not round again.
+    // Work left in progress goes back to the owner, not round again. A task
+    // split into steps that are still open is waiting, not left over.
     let current: Option<HeldRow> = sqlx::query_as(
-        "SELECT status::text, assignee_kind, assignee_ref, checked_out_by FROM tasks WHERE id = $1::uuid",
+        "SELECT status::text, assignee_kind, assignee_ref, checked_out_by FROM tasks
+          WHERE id = $1::uuid AND NOT EXISTS (SELECT 1 FROM tasks c
+              WHERE c.parent_id = tasks.id AND c.status IN ('open', 'in_progress'))",
     )
     .bind(task_id)
     .fetch_optional(db)

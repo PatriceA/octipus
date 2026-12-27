@@ -31,6 +31,8 @@ import { NOTIFY_METHODS, type NotifyMethod } from './attention';
 import { THEME_SETTINGS, type ThemeSetting } from './theme/defaults';
 
 export const MOUSE_MODES = ['app', 'native', 'off'] as const;
+export const FOLLOW_UPS = ['steer', 'queue'] as const;
+export type FollowUp = (typeof FOLLOW_UPS)[number];
 export type MouseMode = (typeof MOUSE_MODES)[number];
 export type ScreenMode = 'alt' | 'inline';
 
@@ -45,12 +47,14 @@ const fileSchema = z.object({
   notify: z.enum(NOTIFY_METHODS).optional(),
   /** `auto` follows the terminal's background (OSC 11); `/theme` sets it. */
   theme: z.enum(THEME_SETTINGS).optional(),
+  /** What Enter does while a turn runs (steering v2, S7b); `/followup` sets it. Alt+Enter does the other one. */
+  followUp: z.enum(FOLLOW_UPS).optional(),
 }).strict();
 
 /** Everything `~/.octipus/tui.json` may hold. */
 export type SettingsFile = z.infer<typeof fileSchema>;
 
-const CHOICES: Record<string, readonly string[]> = { mouse: MOUSE_MODES, notify: NOTIFY_METHODS, theme: THEME_SETTINGS };
+const CHOICES: Record<string, readonly string[]> = { mouse: MOUSE_MODES, notify: NOTIFY_METHODS, theme: THEME_SETTINGS, followUp: FOLLOW_UPS };
 
 export const DEFAULT_SETTINGS_PATH = join(homedir(), '.octipus', 'tui.json');
 
@@ -110,6 +114,11 @@ export function writeSetting<K extends keyof SettingsFile>(key: K, value: Settin
 }
 
 /** The notification method from the file; `auto` without one. */
+/** What Enter does while a turn runs; `steer` without a setting. */
+export function readFollowUpSetting(path: string = DEFAULT_SETTINGS_PATH): FollowUp {
+  return readSettingsFile(path).followUp ?? 'steer';
+}
+
 export function readNotifySetting(path: string = DEFAULT_SETTINGS_PATH): NotifyMethod {
   return readSettingsFile(path).notify ?? 'auto';
 }

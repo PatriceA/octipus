@@ -35,7 +35,8 @@ function mount() {
     addChild: (child: Container) => { root = child; }, setFocus: vi.fn(), requestRender: vi.fn(), hasOverlay: () => false,
     addInputListener: (fn: (data: string) => unknown) => { input = fn; }, terminal: { rows: 30, columns: 100 },
   } as unknown as TUI;
-  const app = new OctipusTuiApp(tui, {});
+  // These tests hold messages typed during a turn; steering has its own (app-steer.test.ts).
+  const app = new OctipusTuiApp(tui, { followUp: 'queue' });
   const composer = root.children.find((c) => c instanceof Composer) as Composer;
   gateway.listener({ kind: 'status', status: 'connected' });
   return {

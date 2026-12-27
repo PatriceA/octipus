@@ -3,7 +3,7 @@
 Date: 2026-11-25, updated 2026-12-25
 Status, 2026-12-26: S1, S5 and S6 are built, and S7 is built for the web
 client (which is also the PWA). S7b, the same conventions in the TUI, is
-next. S3 and S4 are partly built (see their sections), and S2 grows with each
+built except the kept queue, which is S7c (next). S3 and S4 are partly built (see their sections), and S2 grows with each
 adapter. When the work started on 2026-12-23 (`main` at
 `095edf6`, after the Rust backend landed in PR #634; `v0.8.0` is the last
 Node.js release), no item was started. The port carried the Node behaviour over
@@ -438,12 +438,35 @@ Effort: medium.
   `octipus-agent` `root_turn` and `agent_service` cover `chat.steering` and
   the restart promote.
 
-**S7b, TUI (next).** The TUI holds a message typed during a turn locally and
-never steers. It gets the same conventions: Enter with the default, Alt+Enter
-for the other one (most terminals cannot tell Ctrl+Enter from Enter), the
-kept queue from `chat.queue.*` in place of the local hold, the badges as
-transcript lines, and the unread text back in the draft after Esc. The
-default is kept in the TUI's config.
+**S7b, TUI. Built 2026-12-26, except the kept queue (S7c).**
+
+- Enter sends with the default, `steer` unless `followUp` in
+  `~/.octipus/tui.json` says `queue`. `Alt+Enter` (also `Ctrl+Enter` where
+  the terminal reports it) does the other one. `/followup steer|queue`
+  changes and saves the default, and alone opens a picker.
+- A steer is sent with `mode: steer`. A line above the composer says
+  `↳ Steer · waiting to be read` until a `chat.steering` read receipt matches
+  it, then `Sent mid-turn: the agent read it`. Receipts are matched by the
+  shared `src/shared/steer-receipts.ts`, which the web client now imports.
+- A `refused` delivery queues the message locally with the server's reason. A
+  `steered` delivery that carries a reason says `Delivery not confirmed`. A
+  message with images never steers.
+- `Alt+G` steers the first queued message without images.
+- `Esc` puts the unread steers back in the draft, ahead of the queued
+  messages, and quotes them in the transcript.
+- Tests: `src/tui-pi/app-steer.test.ts`, `src/shared/steer-receipts.test.ts`,
+  and the real-terminal steer case in `tests/tui/turn.e2e.test.ts`. The
+  suites that test the hold set `followUp: queue`.
+
+**S7c, the kept queue in the TUI (next).** The TUI still holds a queued
+message itself and sends it when the turn ends. It should send it at once
+with `mode: queue`, show the server's `chat.queue.updated` items as its
+`⧗ queued` rows, and edit, delete and steer them with `chat.queue.*`. Then a
+queued message outlives the TUI and shows in the browser. This changes how
+the TUI tracks a turn: the server starts the queued turn, and the TUI has to
+adopt its `turnId`. A message typed while disconnected still waits locally,
+because nothing reaches the server then. The invariant suite's model of the
+turn changes with it.
 
 ## S8. Unread steers at turn end
 

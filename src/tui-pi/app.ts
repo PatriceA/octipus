@@ -17,7 +17,8 @@ import { FuzzyList } from '@/tui-kit/fuzzy-list';
 import type { TranscriptSearch } from '@/tui-kit/transcript-search';
 import type { Attention } from './attention';
 import { getFuzzyListTheme, getPalette, paletteForBackground, type PaletteName, setPalette, THEME_SETTINGS, type ThemeSetting } from './theme/defaults';
-import { DEFAULT_SETTINGS_PATH, writeSetting } from './settings';
+import { DEFAULT_SETTINGS_PATH, FOLLOW_UPS, type FollowUp, readFollowUpSetting, writeSetting } from './settings';
+import { SteerReceipts } from '../shared/steer-receipts';
 import { configureLinks } from './links';
 import { hyperlinksEnabled } from '@/tui-kit/hyperlinks';
 import { isHistoryRow, OlderTurns, toChatMessage } from './older-turns';
@@ -87,6 +88,8 @@ export interface OctipusTuiAppOptions {
   theme?: ThemeSetting;
   /** Where `/theme` saves the choice (tests point it elsewhere). */
   settingsPath?: string;
+  /** What Enter does while a turn runs; read from the settings file when absent. */
+  followUp?: FollowUp;
 }
 
 const THEME_DESCRIPTIONS: Record<ThemeSetting, string> = {
@@ -211,6 +214,15 @@ export class OctipusTuiApp {
   private readonly search?: TranscriptSearch;
   private readonly attention?: Attention;
   private themeSetting: ThemeSetting;
+  /** What Enter does while a turn runs (`/followup`, tui.json); Alt+Enter does the other (S7b). */
+  private followUp: FollowUp = 'steer';
+  /** Set while Alt+Enter submits: the follow-up for that one message. */
+  private followUpOverride: FollowUp | null = null;
+  /** This client's steers of the running turn, by `turnId`: their text, and whether the server took them. */
+  private readonly steers = new Map<string, { text: string; delivered: boolean }>();
+  private steerReceipts = new SteerReceipts();
+  /** What the server refused last, as it stands at the top of the composer. */
+  private returned: { order: number; text: string } | null = null;
   private readonly settingsPath: string;
   private imageBusy = false;
   /** A message with images waits for their sensitivity. */
@@ -247,6 +259,8 @@ export class OctipusTuiApp {
     this.attention = options.attention;
     this.themeSetting = options.theme ?? 'auto';
     this.settingsPath = options.settingsPath ?? DEFAULT_SETTINGS_PATH;
+    if (options.followUp) this.followUp = options.followUp;
+    else try { this.followUp = readFollowUpSetting(this.settingsPath); } catch { /* an unreadable file keeps the default */ }
     if (this.themeSetting !== 'auto') setPalette(this.themeSetting);
     this.sessionUsed = options.sessionId !== undefined;
     const mentions = new MentionSource(path => this.adapter.getJson(path), () => this.sessionId, text => this.pushMessage('system', `Error: ${text}`),
@@ -327,6 +341,8 @@ export class OctipusTuiApp {
         this.tui.requestRender();
         return { consume: true };
       }
+      if (this.turn && kb.matches(data, 'app.followup.other') && !this.composer.isShowingAutocomplete()) { this.submitOtherFollowUp(); return { consume: true }; }
+      if (this.turn && kb.matches(data, 'app.queue.steer') && this.queue.size) { this.steerFirstQueued(); return { consume: true }; }
       if (matchesKey(data, 'escape') && !this.composer.isShowingAutocomplete()) return this.escape();
       if (this.transcript) return this.transcriptKey(this.transcript, data);
       if (this.messages.handleScrollInput(data)) {
@@ -439,18 +455,25 @@ export class OctipusTuiApp {
     }
     turn.stopping = true;
     this.pushMessage('system', 'Stopping the turn (Esc)…');
-    this.queueToComposer();
+    // Steers the agent has not read yet come back too, ahead of the queue.
+    const unread = [...this.steers.values()].map(steer => steer.text);
+    // They are back already: a late refusal does not bring them a second time.
+    for (const turnId of this.steers.keys()) this.folder.drop(turnId);
+    this.forgetSteers();
+    if (unread.length) this.pushMessage('system', `Not read before the stop, back in the composer:\n${unread.map(text => `> ${text.replace(/\n/g, '\n> ')}`).join('\n')}`);
+    this.queueToComposer(unread);
     this.tui.requestRender();
   }
 
   /** Nothing queued goes out by itself any more: it is the user's to send again. */
-  private queueToComposer(): void {
+  private queueToComposer(ahead: readonly string[] = []): void {
     const queued = this.queue.drain();
-    if (!queued.length) return;
+    const n = ahead.length + queued.length;
+    if (!n) return;
     const draft = this.composer.getText();
-    this.composer.setText([...queued.map(item => item.text), ...(draft ? [draft] : [])].join('\n'));
+    this.composer.setText([...ahead, ...queued.map(item => item.text), ...(draft ? [draft] : [])].join('\n'));
     for (const item of queued) this.pendingImages.push(...item.extra);
-    this.queue.setHint(`${queued.length} queued message${queued.length === 1 ? ' is' : 's are'} back in the composer`, 3000);
+    this.queue.setHint(`${n} message${n === 1 ? ' is' : 's are'} back in the composer`, 3000);
   }
 
   /** Take a queued message (the newest by default) back into the composer, ahead of what is typed there. */
@@ -465,9 +488,105 @@ export class OctipusTuiApp {
     this.tui.requestRender();
   }
 
+  /** Alt+Enter while a turn runs: send the draft with the other follow-up. */
+  private submitOtherFollowUp(): void {
+    const raw = this.composer.getExpandedText();
+    if (!raw.trim()) return;
+    this.composer.addToHistory(raw);
+    this.composer.setText('');
+    this.followUpOverride = this.followUp === 'steer' ? 'queue' : 'steer';
+    try { this.handleSubmit(raw); } finally { this.followUpOverride = null; }
+  }
+
+  /** Alt+G: the first queued message (without images) goes into the running turn now. */
+  private steerFirstQueued(): void {
+    const index = this.queue.all().findIndex(item => !item.extra.length);
+    if (index < 0) { this.queue.setHint('A message with images is never steered; it runs as its own turn', 3000); this.tui.requestRender(); return; }
+    const item = this.queue.take(index);
+    if (item) this.steer(item.text);
+  }
+
+  /**
+   * Send `text` into the running turn (`mode: steer`). The server refuses it
+   * when the turn takes no steer; it then waits in the queue like any other.
+   */
+  private steer(text: string): void {
+    const turnId = randomUUID();
+    if (!this.adapter.sendChat(this.sessionId, text, this.folder.forMessage(this.sessionId), undefined, 'steer', turnId)) {
+      this.queue.push({ text, extra: [] });
+      this.tui.requestRender();
+      return;
+    }
+    this.folder.track(this.sessionId, turnId, { text, images: [] });
+    this.pushMessage('user', text);
+    this.steers.set(turnId, { text, delivered: false });
+    this.showSteers();
+  }
+
+  /** What the server did with a steer of this client (`chat.delivery`). */
+  private steerAnswered(turnId: string, outcome: string, reason?: string): void {
+    const steer = this.steers.get(turnId);
+    if (!steer) return;
+    if (outcome === 'steered' && !reason) {
+      steer.delivered = true;
+      this.steersRead(this.steerReceipts.steered(turnId));
+    } else if (outcome === 'steered') {
+      this.steers.delete(turnId);
+      this.pushMessage('system', `Delivery not confirmed: ${reason}`);
+    } else {
+      // Refused (the turn takes no steer, or it just ended): it waits its turn.
+      this.steers.delete(turnId);
+      this.queue.unshift({ text: steer.text, extra: [] });
+      this.queue.setHint(`${reason ?? 'The running turn takes no steer'} It waits for the turn to end.`, 5000);
+    }
+    this.showSteers();
+  }
+
+  private steersRead(turnIds: string[]): void {
+    let read = 0;
+    for (const id of turnIds) if (this.steers.delete(id)) read++;
+    if (read) this.queue.setHint(read === 1 ? 'Sent mid-turn: the agent read it' : `Sent mid-turn: the agent read ${read}`, 3000);
+    this.showSteers();
+  }
+
+  private forgetSteers(): void {
+    this.steers.clear();
+    this.steerReceipts = new SteerReceipts();
+    this.showSteers();
+  }
+
+  /** The line under the queue while steers wait to be read. */
+  private showSteers(): void {
+    const waiting = this.steers.size;
+    this.queue.steerNote = waiting ? `↳ Steer · ${waiting === 1 ? 'waiting' : `${waiting} waiting`} to be read` : null;
+    this.tui.requestRender();
+  }
+
+  /** `/followup [steer|queue]`: what Enter does while a turn runs, saved in tui.json; alone, a picker. */
+  private setFollowUp(value: string): void {
+    const describe: Record<FollowUp, string> = { steer: 'The agent reads it during the running turn', queue: 'Runs as its own turn after this one' };
+    if (!value) {
+      this.openPicker<FollowUp>('While a turn runs, Enter', FOLLOW_UPS.map(mode => ({ value: mode, label: mode === this.followUp ? `${mode}  (current)` : mode, description: describe[mode] })), mode => this.setFollowUp(mode));
+      return;
+    }
+    if (!(FOLLOW_UPS as readonly string[]).includes(value)) {
+      this.pushMessage('system', `Error: unknown follow-up "${value}": one of ${FOLLOW_UPS.join(', ')}.`);
+      return;
+    }
+    this.followUp = value as FollowUp;
+    try {
+      writeSetting('followUp', this.followUp, this.settingsPath);
+      this.pushMessage('system', `While a turn runs, Enter: ${this.followUp} (${describe[this.followUp].toLowerCase()}). Alt+Enter: the other one.`);
+    } catch (error) {
+      this.pushMessage('system', `Enter: ${this.followUp} for now; not saved: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   /** The turn is over (reply, error, stop): say so if nobody is looking, then send the first queued message as the next one. */
   private endTurn(outcome: 'reply' | 'error' | 'stopped' = 'reply'): void {
     if (!this.turn) return;
+    // What the turn took as steers it handled, or the server runs next.
+    this.forgetSteers();
     this.forgetTurn();
     this.notReplaced(outcome === 'stopped' ? 'it was stopped' : 'the turn failed');
     this.showState();
@@ -597,7 +716,12 @@ export class OctipusTuiApp {
         // stopped turn are shown and nothing more.
         if (this.turn?.turnId && event.turnId === this.turn.turnId) return { endsTurn: true, end: this.turn.stopping ? 'stopped' : 'error' };
         return {};
+      case 'steering':
+        if (event.stage === 'submitted' && event.id) this.steerReceipts.submitted(event.id, event.count ?? 1);
+        if (event.stage === 'read') this.steersRead(this.steerReceipts.read({ id: event.id, count: event.count }));
+        return {};
       case 'delivery':
+        if (event.turnId && this.steers.has(event.turnId)) { this.steerAnswered(event.turnId, event.outcome, event.reason); return {}; }
         if (!this.turn?.turnId || event.turnId !== this.turn.turnId) return {};
         // Folded into a turn already running (another tab's): no answer of
         // its own comes; the running turn's answer ends this one.
@@ -677,7 +801,8 @@ export class OctipusTuiApp {
   private hotkeysText(): string {
     const kb = getKeybindings();
     const rows: Array<[string, string]> = CHAT_HOTKEYS.map((id) => [kb.getKeys(id).map(String).join(' / '), OCTIPUS_APP_KEYBINDINGS[id].description]);
-    rows.push(['Esc', 'Stop the running turn; with none running, twice clears the draft'], ['PageUp / PageDown', 'Scroll the transcript'], ['Up / Down', 'Composer input history'], ['\\ then Enter', 'Newline in the composer']);
+    rows.push(['Enter / Alt+Enter', `During a turn: ${this.followUp} / ${this.followUp === 'steer' ? 'queue' : 'steer'} (/followup); Alt+G steers the first queued`],
+      ['Esc', 'Stop the running turn; with none running, twice clears the draft'], ['PageUp / PageDown', 'Scroll the transcript'], ['Up / Down', 'Composer input history'], ['\\ then Enter', 'Newline in the composer']);
     if (this.transcript) rows.push(['Ctrl+F / Ctrl+Shift+F', 'Search the transcript: Enter / Shift+Enter next / previous, Esc returns to where you were'], ['Drag', 'Select and copy transcript text (Shift+drag: the terminal selects)']);
     const w = Math.max(...rows.map(([k]) => k.length));
     return `Hotkeys (override in ~/.octipus/keybindings.json):\n${rows.map(([k, d]) => `  ${k.padEnd(w)}  ${d}`).join('\n')}`;
@@ -766,7 +891,10 @@ export class OctipusTuiApp {
     const refusal = this.folder.handleEvent(event, this.sessionId);
     const turn = this.trackTurn(event);
     this.present(refusal && event.kind === 'error' ? { ...event, message: this.refusalText(refusal) } : event, turn);
-    if (refusal) this.notTaken(refusal);
+    if (refusal) {
+      if (event.kind === 'error' && event.turnId && this.steers.delete(event.turnId)) this.showSteers();
+      this.notTaken(refusal);
+    }
     // After the event is shown: the next queued message goes below the reply.
     if (turn.end) this.endTurn(turn.end);
   }
@@ -778,12 +906,22 @@ export class OctipusTuiApp {
   }
 
   /** The server did not take a message: it comes back with those queued behind it, so that none of them overtakes it. */
-  private notTaken({ sessionId, message }: Refusal<SentMessage>): void {
+  private notTaken({ sessionId, message, order }: Refusal<SentMessage>): void {
     // The composer and the queue belong to the chat that is open now.
     if (sessionId !== this.sessionId) { this.remember(message.text); return; }
     this.speakNextReply = false;
     this.queueToComposer();
-    this.backToComposer(message.text, message.images);
+    // A steer refused after the message it followed goes below that one.
+    const before = this.returned;
+    const draft = this.composer.getText();
+    if (before && before.order < order && draft.startsWith(before.text)) {
+      this.composer.setText(`${before.text}\n${message.text}${draft.slice(before.text.length)}`);
+      this.pendingImages.push(...message.images);
+      this.returned = { order, text: `${before.text}\n${message.text}` };
+    } else {
+      this.backToComposer(message.text, message.images);
+      this.returned = { order, text: message.text };
+    }
     this.sessionUsed = this.folder.hasStarted(sessionId);
     this.showFolder();
     if (this.folder.of(sessionId) === undefined) void this.learnFolder();
@@ -929,6 +1067,7 @@ export class OctipusTuiApp {
       case 'agent.stopped':
       case 'session.stopped':
       case 'delivery':
+      case 'steering':
         return;
     }
   }
@@ -971,8 +1110,13 @@ export class OctipusTuiApp {
 
   /** Send a chat message, or hold it until the running turn ends or the connection is back. */
   private deliver(text: string, images: PendingImage[]): void {
-    // A turn is running: hold the message, visibly, until it ends.
+    // A turn is running: steer it (the default), or hold the message,
+    // visibly, until it ends. A message with images is never a steer.
     if (this.turn) {
+      if ((this.followUpOverride ?? this.followUp) === 'steer' && !images.length && !this.turn.stopping && this.adapter.isConnected()) {
+        this.steer(text);
+        return;
+      }
       this.queue.push({ text, extra: images });
       this.tui.requestRender();
       return;
@@ -1559,6 +1703,9 @@ export class OctipusTuiApp {
         return;
       case 'theme':
         this.setTheme(value);
+        return;
+      case 'followup':
+        this.setFollowUp(value);
         return;
       case 'search':
         if (!this.search) { this.pushMessage('system', 'Transcript search needs the alternate screen; it is not available with --inline.'); return; }

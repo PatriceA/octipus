@@ -66,6 +66,9 @@ export class ConversationFolder<Message> {
     this.sent.set(turnId, { sessionId, path: this.forMessage(sessionId), message, order: ++this.count });
   }
 
+  /** The user has this message back already. */
+  drop(turnId: string): void { this.sent.delete(turnId); }
+
   /** Learn from a gateway event; a refusal when the server did not take a message. `open`: the conversation on screen. */
   handleEvent(event: AgentSessionEvent, open: string): Refusal<Message> | null {
     // What was on its way when the connection went gets no answer any more.

@@ -102,6 +102,7 @@ Handled by `octi tui` itself ([guide](guides/tui.md#chat-shortcuts-and-commands)
 | `/branch` | Pick a message; a new chat with the conversation up to it opens |
 | `/skills` (alone) | A skill picker, then how the skill is used (Automatic, Always, This session); with arguments it is the gateway command above |
 | `/theme [auto\|dark\|light\|high-contrast]` | Switch the theme and save it in `~/.octipus/tui.json`; alone, a picker |
+| `/followup [steer\|queue]` | What Enter does while a turn runs, saved in `~/.octipus/tui.json` (Alt+Enter does the other); alone, a picker |
 | `/search` | Search the transcript (also `Ctrl+F`) |
 | `/copy [last\|transcript\|code]`, `/export [path]`, `/scrollback` | Take the conversation out (`code`: the latest reply's last code block, also `Alt+C`) |
 

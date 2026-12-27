@@ -32,7 +32,7 @@ async function mount(kind: 'chat' | 'editor', options: { sessionId?: string } = 
   } as unknown as TUI;
   const gatewayUrl = 'ws://gateway.test/gateway';
   const made = kind === 'chat'
-    ? new OctipusTuiApp(tui, { gatewayUrl, projectPath: FOLDER, ...options })
+    ? new OctipusTuiApp(tui, { gatewayUrl, projectPath: FOLDER, followUp: 'queue', ...options })
     : new OctipusEditorApp(tui, { gatewayUrl, projectPath: FOLDER, exit: () => {} });
   app = made;
   const chat = (made instanceof OctipusEditorApp ? (made as unknown as { chat: Chat }).chat : made) as unknown as Chat;

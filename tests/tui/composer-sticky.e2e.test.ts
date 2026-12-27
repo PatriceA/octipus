@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from 'vitest';
 import { TuiHarness } from './harness';
+/** These hold messages typed during a turn: Enter queues (the default steers, see the steering test). */
+const QUEUE = { files: { '.octipus/tui.json': '{ "followUp": "queue" }' } };
 let tui: TuiHarness | undefined;
 afterEach(async () => { await tui?.stop(); tui = undefined; });
 
@@ -11,7 +13,7 @@ describe.skipIf(process.platform === 'win32')('composer stays on screen during a
     ['a carriage return', 'printf "a\rb"'],
     ['a tab and an escape sequence', 'echo\t\x1b[2Jdone'],
   ])('tool preview with %s does not push the composer off screen', async (_label, command) => {
-    tui = await TuiHarness.start('src/tui-pi/index.ts', 90, 24);
+    tui = await TuiHarness.start('src/tui-pi/index.ts', 90, 24, [], QUEUE);
     await tui.waitFor('connected');
     tui.event('chat.response', { response: Array.from({ length: 60 }, (_, n) => `History line ${n}`).join('\n') });
     await tui.waitFor('History line 59');
@@ -34,7 +36,7 @@ describe.skipIf(process.platform === 'win32')('composer stays on screen during a
 
 describe.skipIf(process.platform === 'win32')('decision prompts with multi-line text', () => {
   test('an agent question spanning lines keeps its box and the frame intact', async () => {
-    tui = await TuiHarness.start('src/tui-pi/index.ts', 90, 24);
+    tui = await TuiHarness.start('src/tui-pi/index.ts', 90, 24, [], QUEUE);
     await tui.waitFor('connected');
     tui.send('draft stays visible');
     await tui.waitFor('draft stays visible');
@@ -50,7 +52,7 @@ describe.skipIf(process.platform === 'win32')('decision prompts with multi-line 
   });
 
   test('a question taller than the screen scrolls in its box and leaves the status line and choices visible', async () => {
-    tui = await TuiHarness.start('src/tui-pi/index.ts', 90, 16);
+    tui = await TuiHarness.start('src/tui-pi/index.ts', 90, 16, [], QUEUE);
     await tui.waitFor('connected');
     const question = Array.from({ length: 40 }, (_, n) => `question line ${n}`).join('\n');
     tui.event('agent.approval_required', { requestId: 'tall', question, options: ['Keep', 'Revise'] });

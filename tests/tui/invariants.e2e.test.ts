@@ -47,6 +47,9 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { errorFrame, wire } from '../../src/tui-pi/testing/wire';
 import { TuiHarness } from './harness';
 
+/** The model holds every message typed during a turn: Enter queues, as `followUp: queue` makes it. */
+const QUEUE_SETTING = { '.octipus/tui.json': '{ "followUp": "queue" }' };
+
 const SEEDS = process.env.TUI_FUZZ_SEED
   ? [Number(process.env.TUI_FUZZ_SEED)]
   : Array.from({ length: Number(process.env.TUI_FUZZ_SEEDS ?? 8) }, (_, n) => n + 1);
@@ -343,7 +346,7 @@ describe.skipIf(process.platform === 'win32')('chat frame invariants under rando
     calls = 0;
     tags = 0;
     const model = new TurnModel();
-    tui = await TuiHarness.start('src/tui-pi/index.ts', cols, rows, inline ? ['--inline'] : [], links ? { env: { TERM_PROGRAM: 'vscode' } } : {});
+    tui = await TuiHarness.start('src/tui-pi/index.ts', cols, rows, inline ? ['--inline'] : [], { files: QUEUE_SETTING, ...(links ? { env: { TERM_PROGRAM: 'vscode' } } : {}) });
     await tui.waitFor('connected');
     tui.send(DRAFT); await tui.waitFor(DRAFT);
     const log = [`start ${cols}x${rows}${inline ? ' inline' : ''}${links ? ' links' : ''}`];
