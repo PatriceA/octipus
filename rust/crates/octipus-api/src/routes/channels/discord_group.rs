@@ -30,8 +30,7 @@ static HINTS: LazyLock<Hints> = LazyLock::new(|| {
     })
 });
 
-const NO_DIRECT: &str =
-    "I couldn't send you a direct message. Allow direct messages from this server, then ask again.";
+const NO_DIRECT: &str = "I couldn't send you a direct message. Allow direct messages from this server and message me there.";
 /// `TAKE_REACTION`.
 const TAKE_REACTION: &str = "🐙";
 /// Public, announcement and private threads.
