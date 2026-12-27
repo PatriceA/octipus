@@ -521,6 +521,16 @@ labels reflect blast radius, not contract guarantees.
   found" from the Rust backend. It now also counts the `workspaceId` that a client
   sends with it.
 
+- In the terminal chat and the editor, a message the server does not take comes back
+  to the composer with the reason; sending it again goes without a project folder
+  only if the folder itself was refused.
+
+- A chat no longer misses messages when the connection comes back, or a pipeline
+  stage ends, while it is still loading.
+
+- A file attached to the first message of a chat with a project folder is copied
+  into that folder, so the agent finds it.
+
 - A prompt too long for a vendor CLI's command line fails with what to shorten, not
   with "Argument list too long".
 

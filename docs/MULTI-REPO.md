@@ -70,8 +70,8 @@ the role and the persona, never shortened. They grant no permissions.
   someone else do not get them.
 - A conversation keeps the text it began with, also when its workspace is deleted,
   so an edit applies to new ones and after `/clear`. That matters for a
-  conversation that never ends, such as a Telegram chat. Companion always reads the
-  current text.
+  conversation that never ends, such as a Telegram chat or the chat of a routine.
+  Companion always reads the current text.
 - A branch continues its chat's history and keeps that chat's text.
 - Only the owner can change them, not an agent.
 - Claude Code takes less than 128 KB of system prompt. A turn with more fails and
@@ -103,7 +103,11 @@ working directory and the folder listing in the prompt. Chats without one keep w
   same reason.
 - With an [execution environment](EXECUTION_ENVIRONMENTS.md) selected, that
   environment's folders apply instead, also for a vendor CLI and attached files.
-  Links are resolved first here too.
+  Links are resolved first here too. The default environment counts from the first
+  message: a folder it does not approve is refused then, and no chat is made.
+- A conversation has begun once its first message runs or waits; its folder cannot
+  be chosen after that. Files uploaded to the chat before are copied into the
+  chosen folder (`.octipus/attachments/<chat>`), except over SSH.
 - A file attached to a goal can be read only while it lies in a folder its owner
   may use.
 - The chat's file view also shows, but does not change, the media kept in
