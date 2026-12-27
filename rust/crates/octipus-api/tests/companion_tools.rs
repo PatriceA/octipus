@@ -917,8 +917,8 @@ async fn companion_starts_work_in_the_repository_it_names() {
     let after: i64 = sqlx::query_scalar(sessions).fetch_one(&pool).await.unwrap();
     assert_eq!(after, before);
 
-    // Execution environments decide instead, also another one than the
-    // Companion itself works in.
+    // Execution environments decide instead, and a Companion that works in one
+    // starts nothing outside it.
     let (home, other) = (
         outside.path().canonicalize().unwrap().join("home"),
         outside.path().canonicalize().unwrap().join("other"),
@@ -941,7 +941,7 @@ async fn companion_starts_work_in_the_repository_it_names() {
             "test-only-master-key-0123456789abcdef".to_owned(),
         )]),
     )));
-    for (path, may) in [(&home, true), (&other, true), (&web, false)] {
+    for (path, may) in [(&home, true), (&other, false), (&web, false)] {
         n += 1;
         let args = json!({ "requestKey": key(n), "title": "Notes", "request": "Ship them",
                            "projectPath": path, "basis": basis });
@@ -957,11 +957,11 @@ async fn companion_starts_work_in_the_repository_it_names() {
             assert_eq!(worked(made).await, shown(path));
         } else {
             let answer = made.map_or_else(|e| e, |v| v.to_string());
-            assert!(answer.contains("approved folders"), "{answer}");
+            assert!(answer.contains("outside"), "{answer}");
         }
     }
     let last: i64 = sqlx::query_scalar(sessions).fetch_one(&pool).await.unwrap();
-    assert_eq!(last, after + 2);
+    assert_eq!(last, after + 1);
     pool.close().await;
     drop(pg);
 }

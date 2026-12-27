@@ -817,16 +817,18 @@ impl Companion {
         })
     }
 
-    /// The project folder `path` that an agent named, which the route judges as
-    /// that of any new conversation. A relative one starts where the agent
-    /// works, and an agent in a space names one inside the space.
+    /// The project folder `path` that an agent named. The route judges it as
+    /// that of any new conversation. An agent that is itself kept to a space, or
+    /// to an execution environment on this machine, names one inside that; an
+    /// SSH environment's folders are on another machine and say nothing here.
     fn agent_folder(&self, path: &str, ctx: &ToolContext) -> Result<String, ToolError> {
-        let here = !path.starts_with('/')
-            && ctx
+        let kept = ctx.in_space
+            || ctx.space.is_some()
+            || ctx
                 .environment
                 .as_ref()
                 .is_some_and(|e| e.backend != octipus_tools::environment::Backend::Ssh);
-        if !(ctx.in_space || ctx.space.is_some() || here) {
+        if !kept {
             return Ok(path.to_owned());
         }
         octipus_tools::WorkspaceFs::for_agent(&self.workspace, ctx)
