@@ -45,7 +45,8 @@ Live swarm events (`swarm.node_spawned`, `swarm.node_completed`, `swarm.budget_w
 
 A message sent while a turn runs waits for it and runs as its own turn. To
 send it into the running turn instead, start it with `/steer` in a direct
-chat on Telegram, Slack, Teams or WhatsApp (`/steer@yourbot …` works too):
+chat on Telegram, Slack, Teams, WhatsApp or Mattermost (`/steer@yourbot …`
+works too):
 
 - `/steer use the other file` goes to the turn at its next step, and the bot
   answers `Steered: …`. If the turn ended as it took the message, the answer
@@ -63,7 +64,10 @@ chat on Telegram, Slack, Teams or WhatsApp (`/steer@yourbot …` works too):
   only those apps.
 - **Slack** takes a message that starts with `/` as a slash command. Create
   a `/steer` slash command next to `/link` (Setup, step 7); in a DM it
-  works as described, elsewhere it answers with a hint.
+  works as described, elsewhere it answers with a hint. Without it, type a
+  space before `/steer`.
+- **Mattermost** also takes a leading `/` as its own command: type a space
+  before `/steer` (` /steer use the other file`).
 
 Email has no `/steer`: a mail's text is content. Group channels and rooms do
 not take `/steer` yet; there a message always waits for the turn.

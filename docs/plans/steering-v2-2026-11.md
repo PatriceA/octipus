@@ -695,7 +695,8 @@ Effort: low.
   source `steer:<source>`), so open web and TUI chats show it.
   `has_running_root` says whether a message would wait.
 - **Channels.** `/steer <text>` (also `/steer@bot`) in the shared direct-chat
-  route (`channels/inbound.rs`: Telegram, Slack, Teams, WhatsApp). Slack
+  route (`channels/inbound.rs`: Telegram, Slack, Teams, WhatsApp,
+  Mattermost). Slack
   delivers it as a slash command, which a DM routes as the message. Email
   has no commands, so no `/steer`.
   - Steered: the bot answers `Steered: …`, or says the turn ended as it took
