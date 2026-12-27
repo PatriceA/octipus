@@ -1,9 +1,12 @@
-//! `getNextCronDate` (src/core/cron-runner.ts): the next run of a schedule
-//! hook's cron expression, as Node's `Date` arithmetic computes it on the
-//! local wall clock. Used by the cron loop, `/api/recurring-tasks` and the
-//! `scheduling` tool group.
+//! The next run of a schedule hook's cron expression on the local wall
+//! clock. Used by the cron loop, `/api/recurring-tasks` and the `scheduling`
+//! tool group.
+//!
+//! A standard five-field expression is read as cron reads it ([`Cron`]).
+//! Anything else keeps what `getNextCronDate` (src/core/cron-runner.ts) did
+//! with it, so a schedule saved under Node still runs.
 
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Datelike as _, Local, NaiveDate, NaiveDateTime, Utc};
 use octipus_models::js;
 
 /// JavaScript `Date` arithmetic on a local wall clock, in ms (`NaN` = an
@@ -67,13 +70,129 @@ fn every(part: &str) -> Option<f64> {
     (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then(|| parse_int(n))
 }
 
-/// `getNextCronDate(expr)` on the local wall clock `now` (ms); `NaN` where
-/// Node's `Date` would be invalid.
+const MONTH_NAMES: [&str; 12] = [
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+];
+const DAY_NAMES: [&str; 7] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+
+/// One cron field as a bit set: `*`, `a`, `a-b`, each with an optional
+/// `/step`, in a comma list. `names[0]` stands for `min`. `None` where the
+/// text is none of that or a number is out of range.
+fn field(text: &str, min: u32, max: u32, names: &[&str]) -> Option<u64> {
+    let number = |v: &str| {
+        (!v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| v.parse::<u32>().ok())
+            .flatten()
+    };
+    let value = |v: &str| {
+        (min..)
+            .zip(names)
+            .find_map(|(n, name)| v.eq_ignore_ascii_case(name).then_some(n))
+            .or_else(|| number(v))
+            .filter(|n| (min..=max).contains(n))
+    };
+    let mut set = 0;
+    for part in text.split(',') {
+        let (range, step) = match part.split_once('/') {
+            Some((range, step)) => (range, Some(number(step).filter(|n| (1..=max).contains(n))?)),
+            None => (part, None),
+        };
+        let (from, to) = if range == "*" {
+            (min, max)
+        } else if let Some((from, to)) = range.split_once('-') {
+            (value(from)?, value(to)?)
+        } else {
+            let from = value(range)?;
+            // `5/10` runs from 5 to the end.
+            (from, if step.is_some() { max } else { from })
+        };
+        if from > to {
+            return None;
+        }
+        for n in (from..=to).step_by(step.unwrap_or(1) as usize) {
+            set |= 1 << n;
+        }
+    }
+    Some(set)
+}
+
+/// A standard five-field expression: the minutes, hours, days of the month,
+/// months and weekdays (0 is Sunday) it allows.
+struct Cron {
+    minutes: u64,
+    hours: u64,
+    days: u64,
+    months: u64,
+    weekdays: u64,
+    /// Both day fields restricted: a day that fits either one runs.
+    either_day: bool,
+}
+
+impl Cron {
+    fn parse(parts: [&str; 5]) -> Option<Self> {
+        let [minute, hour, day, month, weekday] = parts;
+        let mut weekdays = field(weekday, 0, 7, &DAY_NAMES)?;
+        // 7 is Sunday too.
+        weekdays |= weekdays >> 7;
+        Some(Self {
+            minutes: field(minute, 0, 59, &[])?,
+            hours: field(hour, 0, 23, &[])?,
+            days: field(day, 1, 31, &[])?,
+            months: field(month, 1, 12, &MONTH_NAMES)?,
+            weekdays,
+            either_day: !day.starts_with('*') && !weekday.starts_with('*'),
+        })
+    }
+
+    fn runs_on(&self, date: NaiveDate) -> bool {
+        let day = self.days & (1 << date.day()) != 0;
+        let weekday = self.weekdays & (1 << date.weekday().num_days_from_sunday()) != 0;
+        self.months & (1 << date.month()) != 0
+            && if self.either_day {
+                day || weekday
+            } else {
+                day && weekday
+            }
+    }
+
+    /// The first minute after `after` that it allows; `None` for a date that
+    /// never comes (30 February).
+    fn next_after(&self, after: NaiveDateTime) -> Option<NaiveDateTime> {
+        let mut date = after.date();
+        // The rarest date, 29 February, comes within eight years.
+        for _ in 0..=8 * 366 {
+            if self.runs_on(date) {
+                for hour in (0..24).filter(|h| self.hours & (1 << h) != 0) {
+                    for minute in (0..60).filter(|m| self.minutes & (1 << m) != 0) {
+                        let at = date.and_hms_opt(hour, minute, 0)?;
+                        if at > after {
+                            return Some(at);
+                        }
+                    }
+                }
+            }
+            date = date.succ_opt()?;
+        }
+        None
+    }
+}
+
+/// The next run after the local wall clock `now` (ms); `NaN` where there is
+/// none.
 fn next_cron_local(expr: &str, now: LocalMs) -> LocalMs {
     let parts: Vec<&str> = js::trim(expr)
         .split(js::js_space)
         .filter(|p| !p.is_empty())
         .collect();
+    if let Ok(five) = <[&str; 5]>::try_from(parts.as_slice())
+        && let Some(cron) = Cron::parse(five)
+    {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+        let next = DateTime::from_timestamp_millis(now.0 as i64)
+            .and_then(|at| cron.next_after(at.naive_utc()))
+            .map_or(f64::NAN, |at| at.and_utc().timestamp_millis() as f64);
+        return LocalMs::clip(next);
+    }
     let [min_part, hour_part, _, _, _, ..] = parts[..] else {
         // Fallback: an interval in minutes (`parseInt(digits) || 60`).
         let digits: String = expr.chars().filter(char::is_ascii_digit).collect();
@@ -176,7 +295,6 @@ mod tests {
             ("*/7 * * * *", "2026-11-25T10:21:00.000"),
             ("*/50 * * * *", "2026-11-25T10:50:00.000"),
             ("*/90 * * * *", "2026-11-25T11:30:00.000"),
-            ("30 */2 * * *", "2026-11-25T12:30:00.000"),
             ("x */5 * * *", "2026-11-25T15:00:00.000"),
             ("0 */30 * * *", "2026-11-26T06:00:00.000"),
             ("45 * * * *", "2026-11-25T10:45:00.000"),
@@ -214,6 +332,34 @@ mod tests {
                 .unwrap()
                 .timestamp_millis() as f64;
             assert_eq!(next_cron_local("*/15 * * * *", clock).0, expected, "{now}");
+        }
+    }
+
+    #[test]
+    fn day_month_and_weekday_fields_are_read() {
+        // NOW is Wednesday 25 November 2026, 10:20:30.
+        for (expr, want) in [
+            ("0 9 * * 1-5", "2026-11-26T09:00:00.000"),
+            ("0 9 * * 1", "2026-11-30T09:00:00.000"),
+            ("0 9 * * MON", "2026-11-30T09:00:00.000"),
+            ("0 9 * * 0", "2026-11-29T09:00:00.000"),
+            ("0 9 * * 7", "2026-11-29T09:00:00.000"),
+            ("0 11 * * sat,sun", "2026-11-28T11:00:00.000"),
+            ("0 9 1 * *", "2026-12-01T09:00:00.000"),
+            ("0 9 * 1 *", "2027-01-01T09:00:00.000"),
+            // Both day fields: either one.
+            ("0 9 1 * 1", "2026-11-30T09:00:00.000"),
+            // A `*` in one of them: both.
+            ("0 9 */2 * 1", "2026-12-07T09:00:00.000"),
+            ("0 9,17 * * *", "2026-11-25T17:00:00.000"),
+            ("*/15 9-17 * * *", "2026-11-25T10:30:00.000"),
+            ("5/20 * * * *", "2026-11-25T10:25:00.000"),
+            // This hour still counts; Node skipped to 12:30.
+            ("30 */2 * * *", "2026-11-25T10:30:00.000"),
+            ("0 0 29 2 *", "2028-02-29T00:00:00.000"),
+            ("0 0 30 2 *", "NaN"),
+        ] {
+            assert_eq!(at(expr), want, "{expr}");
         }
     }
 
