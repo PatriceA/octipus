@@ -217,6 +217,29 @@ async fn queued_messages_keep_their_order_edits_and_state_across_a_restart() {
     // Theirs is untouched.
     assert_eq!(store.list(S, OTHER).await.unwrap().len(), 1);
 
+    // Its workspace is deleted, before or after it was kept: the message
+    // still names it, so a command in it is not run anywhere else.
+    sqlx::query("DELETE FROM workspaces WHERE id = $1::uuid")
+        .bind(W)
+        .execute(&pool)
+        .await
+        .unwrap();
+    store.add(&new(U, "f")).await.unwrap();
+    let named: Vec<_> = store
+        .list(S, U)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.content, r.workspace_id))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("e".to_owned(), Some(W.to_owned())),
+            ("f".to_owned(), Some(W.to_owned())),
+        ]
+    );
+
     pool.close().await;
     drop(pg);
 }

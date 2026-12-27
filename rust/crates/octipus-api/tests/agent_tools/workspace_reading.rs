@@ -724,6 +724,7 @@ async fn a_wikilink_stays_in_its_workspace() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[allow(clippy::too_many_lines)] // one container, one ordered scenario
 async fn chat_commands_save_and_look_in_the_chats_workspace() {
     let (pg, _url, pool) = common::start_pg().await;
     let root = tempfile::tempdir().unwrap();
@@ -816,6 +817,39 @@ async fn chat_commands_save_and_look_in_the_chats_workspace() {
         let answer = live.until("command.result").await;
         assert_eq!(named(&answer.to_string()), seen, "{answer}");
     }
+    // The connection's workspace is deleted: a command sent from it is
+    // refused, and nothing is saved for everything instead.
+    exec(
+        &pool,
+        &format!("UPDATE workspaces SET is_default = false WHERE id = '{WS_A}'; UPDATE workspaces SET is_default = true WHERE id = '{WS_B}';"),
+    )
+    .await;
+    let path = format!("/api/me/workspaces/{WS_A}");
+    let (status, gone) = request_in(&live.app, WS_B, "DELETE", &path, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{gone}");
+    for name in ["capture", "todo"] {
+        live.send(json!({"type": "chat.send", "sessionId": CHAT_NONE, "content": format!("/{name} orphan")}))
+            .await;
+        let said = format!(
+            "SELECT content FROM messages WHERE role = 'assistant' AND content LIKE 'Error executing /{name}:%'"
+        );
+        let mut answer = None;
+        for _ in 0..100 {
+            answer = scalar(&pool, &said).await;
+            if answer.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert_eq!(
+            answer,
+            Some(format!(
+                "Error executing /{name}: the workspace this was sent from no longer exists; nothing was saved"
+            ))
+        );
+    }
+    let saved = "SELECT (SELECT count(*) FROM notes WHERE body LIKE '%orphan%')::text || (SELECT count(*) FROM tasks WHERE title LIKE '%orphan%')";
+    assert_eq!(scalar(&pool, saved).await.as_deref(), Some("00"));
     drop(live);
     drop(fake);
     pool.close().await;
@@ -891,6 +925,36 @@ async fn a_workspace_has_its_own_note_of_a_day() {
     drop(pg);
 }
 
+/// Captures at the same time make one note of the day and keep every line.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn captures_at_the_same_time_keep_every_line() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    seed(&pool, &fake, root.path()).await;
+    let app = router(whole(&pool));
+    let sent = (0..12).map(|n| {
+        let app = app.clone();
+        tokio::spawn(async move {
+            let line = json!({"text": format!("line-{n};"), "date": "2026-03-04"});
+            request_in(&app, WS_A, "POST", "/api/notes/capture", line).await
+        })
+    });
+    for one in sent.collect::<Vec<_>>() {
+        let (status, body) = one.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let bodies = "SELECT string_agg(body, '|') FROM notes WHERE slug = 'daily/2026-03-04'";
+    let body = scalar(&pool, bodies).await.unwrap();
+    assert!(!body.contains('|'), "one note: {body}");
+    for n in 0..12 {
+        assert_eq!(body.matches(&format!("line-{n};")).count(), 1, "{body}");
+    }
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
 /// A `claude` that asks for the notes through the bridge, in a script as the
 /// prompt tells it, and answers with what it was given.
 const CLAUDE: &str = r#"#!/usr/bin/env python3
@@ -949,33 +1013,3 @@ async fn a_vendor_cli_reaches_only_its_chats_workspace() {
     pool.close().await;
     drop(pg);
 }
-/// Captures at the same time make one note of the day and keep every line.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn captures_at_the_same_time_keep_every_line() {
-    let (pg, _url, pool) = common::start_pg().await;
-    let root = tempfile::tempdir().unwrap();
-    let fake = Fake::start(Vec::new()).await;
-    seed(&pool, &fake, root.path()).await;
-    let app = router(whole(&pool));
-    let sent = (0..12).map(|n| {
-        let app = app.clone();
-        tokio::spawn(async move {
-            let line = json!({"text": format!("line-{n};"), "date": "2026-03-04"});
-            request_in(&app, WS_A, "POST", "/api/notes/capture", line).await
-        })
-    });
-    for one in sent.collect::<Vec<_>>() {
-        let (status, body) = one.await.unwrap();
-        assert_eq!(status, StatusCode::OK, "{body}");
-    }
-    let bodies = "SELECT string_agg(body, '|') FROM notes WHERE slug = 'daily/2026-03-04'";
-    let body = scalar(&pool, bodies).await.unwrap();
-    assert!(!body.contains('|'), "one note: {body}");
-    for n in 0..12 {
-        assert_eq!(body.matches(&format!("line-{n};")).count(), 1, "{body}");
-    }
-    drop(fake);
-    pool.close().await;
-    drop(pg);
-}
-

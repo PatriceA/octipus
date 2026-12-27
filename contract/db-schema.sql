@@ -9362,14 +9362,6 @@ ALTER TABLE ONLY public.session_followups
 
 
 --
--- Name: session_followups session_followups_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.session_followups
-    ADD CONSTRAINT session_followups_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE SET NULL;
-
-
---
 -- Name: session_instructions session_instructions_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 

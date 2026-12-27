@@ -347,10 +347,7 @@ impl octipus_agent::service::commands::CommandPort for RestCommands {
             match name.as_str() {
                 "capture" | "todo" => {
                     let saved = match place(&db, user_id, Some(session_id), workspace).await {
-                        Err(e) => {
-                            tracing::error!(err = %e, session_id, "Reading the chat's workspace failed");
-                            format!("Error executing /{name}: the chat could not be read")
-                        }
+                        Err(e) => format!("Error executing /{name}: {e}; nothing was saved"),
                         Ok(at) if name == "capture" => {
                             capture_command(&db, user_id, at.personal(), args).await
                         }
@@ -422,12 +419,13 @@ impl Place {
 
 /// The one rule for every command: the workspace of the chat, else (no chat
 /// yet, or one without a workspace of the user's) that of the `connection`.
+/// One that is gone is an error: the command must not work anywhere else.
 async fn place(
     db: &PgPool,
     user: &str,
     session: Option<&str>,
     connection: Option<&str>,
-) -> Result<Place, sqlx::Error> {
+) -> Result<Place, String> {
     let found: Option<(String, bool)> = sqlx::query_as(
         "SELECT w.id::text, w.kind = 'shared' FROM workspaces w
           WHERE w.id::text IN ((SELECT s.workspace_id::text FROM sessions s WHERE s.id::text = $1), $2)
@@ -440,9 +438,24 @@ async fn place(
     .bind(connection)
     .bind(user)
     .fetch_optional(db)
-    .await?;
-    let (workspace, space) = found.map_or((None, false), |(id, space)| (Some(id), space));
-    Ok(Place { workspace, space })
+    .await
+    .map_err(|err| {
+        tracing::error!(%err, session, "Reading the chat's workspace failed");
+        "the chat could not be read".to_owned()
+    })?;
+    match found {
+        Some((id, space)) => Ok(Place {
+            workspace: Some(id),
+            space,
+        }),
+        None if connection.is_some() => {
+            Err("the workspace this was sent from no longer exists".into())
+        }
+        None => Ok(Place {
+            workspace: None,
+            space: false,
+        }),
+    }
 }
 
 /// `/capture <text>`: a timestamped line in today's daily note of the chat's
@@ -631,9 +644,7 @@ impl Dispatcher {
             if let Some((pkg, decl)) = crate::plugin_runtime::plugin_command(&name) {
                 let (state, _) = self.db()?;
                 let raw = parts[1..].join(" ");
-                let at = place(db, &conn.user_id, session, conn.workspace_id.as_deref())
-                    .await
-                    .map_err(|e| e.to_string())?;
+                let at = place(db, &conn.user_id, session, conn.workspace_id.as_deref()).await?;
                 let text = crate::plugin_runtime::run_plugin_command(
                     &state,
                     &pkg,
@@ -1604,9 +1615,7 @@ async fn clear(ctx: &Ctx<'_>) -> Result<Out, String> {
 /// [`place`]; none of them in a space, where the others would read them.
 async fn sessions(ctx: &Ctx<'_>) -> Result<Out, String> {
     type Row = (String, Option<String>, String, i32, String, Option<String>);
-    let at = place(ctx.db, ctx.user, ctx.session, ctx.workspace)
-        .await
-        .map_err(|e| e.to_string())?;
+    let at = place(ctx.db, ctx.user, ctx.session, ctx.workspace).await?;
     if at.space {
         return Ok(Out {
             text: "Your own chats are not listed in a space. Use /sessions in one of them.".into(),

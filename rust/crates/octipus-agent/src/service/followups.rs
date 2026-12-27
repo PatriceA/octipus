@@ -77,6 +77,7 @@ pub struct NewFollowup {
     /// The client it came from (`webchat`, `tui`, …): the turn's channel.
     pub source: String,
     /// The connection's workspace: a command in a chat without one works there.
+    /// The chat's own is kept in its place when it has one.
     pub workspace_id: Option<String>,
 }
 
@@ -312,7 +313,8 @@ impl FollowupStore for PgFollowups {
             let row = sqlx::query(sqlx::AssertSqlSafe(format!(
                 "INSERT INTO session_followups
                    (session_id, owner_id, content, has_files, mode, turn_id, spoken, output_mode, source, file_refs, workspace_id, position)
-                 VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::uuid,
+                 VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10::jsonb,
+                   coalesce((SELECT workspace_id FROM sessions WHERE id = $1::uuid), $11::uuid),
                    (SELECT coalesce(max(position), 0) + 1 FROM session_followups WHERE session_id = $1::uuid))
                  RETURNING {COLUMNS}"
             )))
