@@ -22,6 +22,7 @@ vi.mock('./gateway-adapter', () => ({ GatewayAdapter: class {
   queueList = gateway.queueList;
   queueCancel = gateway.queueCancel;
   queueHold = gateway.queueHold;
+  queueRelease = gateway.queueRelease;
   queuePromote = gateway.queuePromote;
   on(listener: (event: AgentSessionEvent) => void) { gateway.listener = listener; }
   sendCommand = gateway.sendCommand;
@@ -73,7 +74,7 @@ function mount(options: { sessionId?: string } = {}) {
   };
 }
 
-beforeEach(() => { gateway.sendCommand.mockClear(); gateway.sendChat.mockClear(); gateway.stopAgent.mockClear(); gateway.stopSession.mockClear(); gateway.queueList.mockClear(); gateway.queueCancel.mockClear(); gateway.queueHold.mockClear(); gateway.queuePromote.mockClear(); installOctipusKeybindings({}); });
+beforeEach(() => { gateway.sendCommand.mockClear(); gateway.sendChat.mockClear(); gateway.stopAgent.mockClear(); gateway.stopSession.mockClear(); gateway.queueList.mockClear(); gateway.queueCancel.mockClear(); gateway.queueHold.mockClear(); gateway.queueRelease.mockClear(); gateway.queuePromote.mockClear(); installOctipusKeybindings({}); });
 afterEach(() => { vi.useRealTimers(); });
 
 test('a message typed during a turn waits in the server\'s queue above the composer and runs when the turn ends', async () => {
@@ -554,11 +555,74 @@ test('Esc while an edit waits for its hold cancels the row and brings its text b
 test('a server without a kept queue: a send lost with the connection comes back after the reconnect', async () => {
   const t = mount({ sessionId: '88888888-8888-4888-8888-888888888888' });
   t.submit('first');
+  t.submit('kept in memory');
+  gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: t.turnOf('kept in memory') });
   t.submit('lost');
   gateway.listener({ kind: 'status', status: 'disconnected' });
   gateway.listener({ kind: 'status', status: 'connected' });
   gateway.listener({ kind: 'queue.result', op: 'chat.queue.list', result: 'missing', reason: 'Queued messages are not kept on this server.' });
   expect(t.composer.getText()).toBe('lost');
-  expect(t.screen()).not.toContain('⧗ queued');
+  // The one the server took stays: it runs after the turn.
+  expect(t.screen()).toContain('⧗ queued 1 · kept in memory');
+  await t.app.stop();
+});
+
+// ── Third review of S7c ──
+
+test('Esc while an edit waits for the row to be named puts its text back and cancels it once named', async () => {
+  const t = mount();
+  t.submit('first');
+  t.submit('second');
+  t.key('\x1be'); // no row id yet
+  t.key(ESC);
+  expect(t.composer.getText()).toBe('second');
+  gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: t.turnOf('second'), followupId: 'f-1' });
+  expect(gateway.queueHold).not.toHaveBeenCalled();
+  expect(gateway.queueCancel).toHaveBeenCalledWith(expect.any(String), 'f-1');
+  gateway.listener({ kind: 'chat.error', message: 'Dropped by /stop before it ran', cancelled: true, turnId: t.turnOf('second') });
+  expect(t.screen()).not.toContain('did not run');
+  expect(t.composer.getText()).toBe('second');
+  await t.app.stop();
+});
+
+test('a queue that could not be read leaves an unsure send queued: it may still run, and is tracked when it does', async () => {
+  const t = mount({ sessionId: '99999999-9999-4999-8999-999999999999' });
+  t.submit('first');
+  t.submit('kept');
+  gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: t.turnOf('kept'), followupId: 'f-1' });
+  t.submit('unsure');
+  gateway.listener({ kind: 'status', status: 'disconnected' });
+  gateway.listener({ kind: 'status', status: 'connected' });
+  gateway.listener({ kind: 'queue.result', op: 'chat.queue.list', result: 'missing', reason: 'The queue could not be read.' });
+  expect(t.composer.getText()).toBe('');
+  expect(t.screen()).toContain('The queue could not be read.');
+  gateway.listener({ kind: 'sent', messageId: 'msg-3', turnId: t.turnOf('unsure') });
+  expect(t.running()).toBe(true);
+  await t.app.stop();
+});
+
+test('the root of a deferred turn is not taken as the running turn\'s', async () => {
+  const t = mount();
+  t.submit('first');
+  gateway.listener({ kind: 'agent.start', role: 'general', model: 'm', nodeId: 'root-a', root: true });
+  t.submit('second');
+  gateway.listener({ kind: 'queue', items: [keptRow('f-1', 'second', t.turnOf('second'))] });
+  gateway.listener({ kind: 'sent', messageId: 'msg-2', turnId: t.turnOf('second') }); // deferred
+  gateway.listener({ kind: 'agent.start', role: 'general', model: 'm', nodeId: 'root-b', root: true });
+  t.key(ESC);
+  expect(gateway.stopAgent).toHaveBeenCalledWith('root-a');
+  await t.app.stop();
+});
+
+test('/resume releases a hold in flight in the previous session and counts it', async () => {
+  const t = mount();
+  t.submit('first');
+  t.submit('second');
+  gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: t.turnOf('second'), followupId: 'f-1' });
+  const before = (t.app as unknown as { sessionId: string }).sessionId;
+  t.key('\x1be');
+  (t.app as unknown as { resumeSession(id: string): void }).resumeSession('12121212-1212-4212-8212-121212121212');
+  expect(gateway.queueRelease).toHaveBeenCalledWith(before, 'f-1');
+  expect(t.screen()).toContain('1 queued message(s) stay queued in the previous session');
   await t.app.stop();
 });

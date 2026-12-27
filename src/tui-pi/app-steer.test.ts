@@ -24,6 +24,7 @@ vi.mock('./gateway-adapter', () => ({ GatewayAdapter: class {
   queueList = gateway.queueList;
   queueCancel = gateway.queueCancel;
   queueHold = gateway.queueCancel;
+  queueRelease = gateway.queueCancel;
   queuePromote = gateway.queuePromote;
   on(listener: (event: AgentSessionEvent) => void) { gateway.listener = listener; }
   sendCommand = gateway.sendCommand;

@@ -522,6 +522,20 @@ Effort: medium.
     fate is unknown.
 - The fixture claims the next row before the previous answer goes out, as
   `run_followup` does. `session.stop` always drops the rows.
+- A third review added these:
+  - Esc during an edit that waits for its row's name puts the text back
+    and cancels the row once it is named.
+  - A list the server could not read no longer counts as "no queue": that
+    is decided only by earlier deliveries, which do or do not carry a row
+    id. Unsure sends stay queued and are tracked when they run.
+  - The root agent of a deferred turn is kept for that turn, not taken as
+    the running turn's.
+  - `/resume` counts rows being taken back.
+- Known limit: `/resume` releases a hold in flight in the old session. The
+  gateway handles each `chat.queue.*` frame in its own task, so the release
+  can be handled before the hold. The old session's queue then waits out
+  `HOLD_FOR` (2 minutes) before the row runs. A fix needs ordered
+  `chat.queue.*` handling per session on the server: open, no owner yet.
 
 ## S8. Unread steers at turn end
 
