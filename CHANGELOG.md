@@ -577,6 +577,9 @@ labels reflect blast radius, not contract guarantees.
 - Mission control links the runs of a pipeline's steps to the pipeline run, and
   the page of a run that waits for approval updates once you answer.
 
+- A chat's "Turn into…" no longer offers a pipeline when all the chat's models are
+  too small to run one. It used to send the request, and nothing started.
+
 - The lists and text fields under Advanced configuration have their labels, for
   screen readers.
 

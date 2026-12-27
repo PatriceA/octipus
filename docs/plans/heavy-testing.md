@@ -96,6 +96,7 @@ It found the following, which its pull request fixes:
 
 - Mission control and the sidebar always said that no approval waits.
 - Mission control had no link to a pipeline's run.
+- "Turn into… → Pipeline" was offered with a small model, which cannot start one.
 - The page of a run that waits did not follow it once the approval was given.
 
 Flows 3 and 4 exist: [`files.rs`](../../rust/crates/octipus-web-live/tests/live/files.rs),

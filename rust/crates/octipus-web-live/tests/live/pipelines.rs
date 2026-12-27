@@ -32,8 +32,8 @@ async fn prompt_tier(tab: &Tab, tier: &str) {
     .await;
 }
 
-/// Turn a new chat into a run of the pipeline and wait until it asks.
-async fn start(tab: &Tab) {
+/// Ask something in a new chat, then open what the chat can become.
+async fn turn_into(tab: &Tab) {
     tab.open("/chat?new=1").await;
     tab.click("button", "Create Session").await;
     tab.fill(COMPOSER, "Arrivals on Monday, please").await;
@@ -41,6 +41,12 @@ async fn start(tab: &Tab) {
     tab.wait("p", "I can report on them.").await;
     tab.click("button[aria-label='Session tools']", "").await;
     tab.click("dialog button", "Turn into…").await;
+    tab.wait("dialog label", "Goal").await;
+}
+
+/// Turn a new chat into a run of the pipeline and wait until it asks.
+async fn start(tab: &Tab) {
+    turn_into(tab).await;
     tab.click("dialog label", "Pipeline").await;
     tab.pick("dialog select", "Harbour report").await;
     tab.click("dialog button", "Start in this chat").await;
@@ -98,6 +104,9 @@ async fn a_pipeline_waits_for_approval_before_its_last_step() {
     tab.reload().await;
     tab.wait("h3", "Harbour report").await;
 
+    // The model counts as small: its chats cannot become a pipeline.
+    turn_into(&tab).await;
+    tab.gone("dialog label", "Pipeline").await;
     prompt_tier(&tab, "full").await;
     let done = |text: &str| ("completed".to_owned(), text.to_owned());
     let waiting = "awaiting_approval";

@@ -7,6 +7,7 @@ import { useLocalWorkspaceId } from '@/lib/workspace-context';
 import { sessionHref } from '@/lib/workspace-links';
 import { firstLine } from '@/lib/utils';
 import type { ChatMessageData } from './message-timeline';
+import { useSessionModelControls } from './session-model-controls';
 
 const NOTES_LIMIT = 10_000;
 const REQUEST_LIMIT = 20_000;
@@ -56,7 +57,9 @@ export function HandOver({ sessionId, messages, hasOlder, workspaceKind, running
   const requestKey = useRef<{ intent: string; key: string } | null>(null);
   const answer = messages.findLast((m) => m.role === 'assistant')?.content ?? '';
   const personal = workspaceKind === 'personal';
-  const kinds = KINDS.filter(([id]) => id === 'todo' || personal);
+  // Small models get no pipelines (docs/SMALL-MODELS.md).
+  const small = useSessionModelControls(sessionId).data?.pipelines === false;
+  const kinds = KINDS.filter(([id]) => id === 'todo' || (personal && !(id === 'pipeline' && small)));
 
   const templates = useQuery({
     queryKey: ['pipeline-templates'],
