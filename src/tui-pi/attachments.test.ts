@@ -27,6 +27,8 @@ test('any other file is taken as it is', async () => {
 test.skipIf(process.platform === 'win32')('a path a terminal escaped when the file was dropped on it is found', async () => {
   await writeFile(join(root, "it's (1).pdf"), 'x');
   expect((await readAttachment("it\\'s\\ \\(1\\).pdf", root)).name).toBe("it's (1).pdf");
+  expect((await readAttachment("'it'\\''s (1).pdf'", root)).name).toBe("it's (1).pdf");
+  expect((await readAttachment('"it\'s (1).pdf"', root)).name).toBe("it's (1).pdf");
   await writeFile(join(root, 'back\\slash.txt'), 'y');
   expect((await readAttachment('back\\slash.txt', root)).name).toBe('back\\slash.txt');
   await expect(readAttachment('no\\ file.pdf', root)).rejects.toThrow('no\\ file.pdf');

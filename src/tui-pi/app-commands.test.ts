@@ -229,9 +229,9 @@ test('a file that is no image is named, uploaded and not drawn', async () => {
   image.read.mockResolvedValue({ name: 'report.pdf', mimeType: 'application/octet-stream', data: Buffer.alloc(2048).toString('base64') });
   gateway.uploadAttachments.mockResolvedValue({ sessionId: 's', uploaded: [{ path: 'a/report.pdf', name: 'report.pdf' }] });
   const t = mount();
-  t.submit('/attach "~/my docs/report.pdf"');
+  t.submit('/attach "~/my  docs/at 3\u202fPM/report.pdf"');
   await vi.waitFor(() => expect(t.text()).toContain('[file1] received: report.pdf (2 KB).'));
-  expect(image.read).toHaveBeenLastCalledWith('"~/my docs/report.pdf"', expect.any(String));
+  expect(image.read).toHaveBeenLastCalledWith('"~/my  docs/at 3\u202fPM/report.pdf"', expect.any(String));
   expect(t.text().match(/report\.pdf/g)).toHaveLength(2); // the command and the line above, no picture
   t.submit('Sum up [file1]');
   await vi.waitFor(() => expect(gateway.sendChat).toHaveBeenCalledWith('s', 'Sum up [file1]', undefined, [{ path: 'a/report.pdf' }], undefined, expect.any(String)));

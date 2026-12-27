@@ -2265,7 +2265,8 @@ export class OctipusTuiApp {
     // request split the old TUI-local counter never had.
     switch (name) {
       case 'attach':
-        void this.attachFile(value || undefined); return;
+        // The path as it was typed: a file name may hold several spaces, or unusual ones.
+        void this.attachFile(commandText.slice(name.length).trim() || undefined); return;
       case 'edit':
         this.openEditPicker(); return;
       case 'retry':

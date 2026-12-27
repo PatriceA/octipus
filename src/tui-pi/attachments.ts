@@ -14,18 +14,28 @@ export function attachmentFrom(bytes: Buffer, name: string, mimeType: string): C
   return { name, mimeType, data: bytes.toString('base64') };
 }
 
-/** A path as it was typed, or as a terminal types a file dropped on it: quoted, or with a backslash before each space. */
+/** What a shell makes of a word: a terminal quotes or escapes the path of a file dropped on it that way. */
+const shellWord = (word: string): string =>
+  word.replace(/'([^']*)'|"((?:\\.|[^"\\])*)"|\\(.)/g, (_all, single?: string, double?: string, escaped?: string) =>
+    single ?? double?.replace(/\\(["\\$`])/g, '$1') ?? escaped ?? '');
+
+/** The file at a path as it was typed, plain or in quotes, or as a terminal types a dropped one. */
 async function find(path: string, cwd: string): Promise<{ target: string; info: Stats }> {
-  const plain = path.trim().replace(/^(["'])(.*)\1$/, '$2').replace(/^~(?=[/\\])/, homedir());
-  const target = resolve(cwd, plain);
-  try {
-    return { target, info: await stat(target) };
-  } catch (error) {
-    const unescaped = resolve(cwd, plain.replace(/\\(.)/g, '$1'));
-    if (process.platform === 'win32' || unescaped === target) throw error;
-    // The path as typed is the one to name when neither is there.
-    return { target: unescaped, info: await stat(unescaped).catch(() => { throw error; }) };
+  const typed = path.trim();
+  const readings = [typed.replace(/^(["'])(.*)\1$/, '$2')];
+  // A backslash separates folders there.
+  if (process.platform !== 'win32') readings.push(shellWord(typed));
+  let missing: unknown;
+  for (const reading of readings) {
+    const target = resolve(cwd, reading.replace(/^~(?=[/\\])/, homedir()));
+    try {
+      return { target, info: await stat(target) };
+    } catch (error) {
+      // The path as typed is the one to name when neither is there.
+      missing ??= error;
+    }
   }
+  throw missing;
 }
 
 /** Any file of this machine. The server looks at its content; the type here only says what the terminal may draw. */
