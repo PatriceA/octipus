@@ -267,6 +267,8 @@ export class OctipusTuiApp {
   private deferredStop = false;
   /** Whether the server keeps queued messages: a queued delivery with a row id says yes, one without says no. */
   private serverKeepsQueue: boolean | null = null;
+  /** A `chat.queue.list` of this client is unanswered. */
+  private listing = false;
   private readonly settingsPath: string;
   private imageBusy = false;
   /** A message with images waits for their sensitivity. */
@@ -639,7 +641,7 @@ export class OctipusTuiApp {
 
   /** Ask for the server's kept messages; a session nothing was sent in yet does not exist there. */
   private listKept(): void {
-    if (this.sessionUsed) this.adapter.queueList(this.sessionId);
+    if (this.sessionUsed && this.adapter.queueList(this.sessionId)) this.listing = true;
   }
 
   /**
@@ -669,6 +671,7 @@ export class OctipusTuiApp {
 
   /** The server's list of kept messages changed, or answered a `chat.queue.list` (both are the whole list). */
   private queueUpdated(items: QueuedChatMessage[]): void {
+    this.listing = false;
     // The server keeps even a message that starts at once, for a moment: this client's own turn is not a row.
     const ownTurn = (turnId?: string) => !!turnId && (turnId === this.turn?.turnId || this.endedTurnIds.includes(turnId));
     items = items.filter(item => !ownTurn(item.turnId));
@@ -782,7 +785,8 @@ export class OctipusTuiApp {
   private editUnconfirmed(entry: KeptEntry): void {
     const turnId = [...this.kept].find(([, e]) => e === entry)?.[0];
     if (!turnId) return;
-    this.kept.delete(turnId);
+    // Kept, marked: if the server lists it after all, it is cancelled then.
+    entry.takeBack = 'stop';
     this.queuedTurns.delete(turnId);
     this.dropped.set(turnId, entry.text);
     const draft = this.composer.getText();
@@ -876,7 +880,9 @@ export class OctipusTuiApp {
     this.kept.delete(turnId);
     if (this.turn) this.forgetTurn();
     this.pushMessage('user', text, turnId);
-    if (taken !== undefined) this.pushMessage('system', 'That message had already started when it was taken back: it runs now, and its text is in the composer too.');
+    if (taken !== undefined) this.pushMessage('system', stop
+      ? 'That message had already started when it was taken back: it is being stopped. Its text is in the composer.'
+      : 'That message had already started when it was taken back: it runs now, and its text is in the composer too.');
     this.sessionUsed = true;
     // Esc came while it waited: it is stopped as soon as its root is known.
     this.turn = { rootAgentId: root, stopping: stop, turnId, ...(stop && !root ? { stopWhenRootStarts: true } : {}) };
@@ -888,22 +894,32 @@ export class OctipusTuiApp {
   private queueAnswered(op: string, id: string | undefined, result: string, reason?: string): void {
     // The server keeps no queue: what waited for the list's word is settled now.
     if (op === 'chat.queue.list') {
+      this.listing = false;
       if (result === 'done') return;
-      // No queue on this server: settled now. Otherwise the list could not be read: what is unsure stays, as it may still run.
-      // A queued delivery without a row id says there is no store; before any, the server's reason says so.
-      if (this.serverKeepsQueue === false || (this.serverKeepsQueue === null && reason === NO_KEPT_QUEUE)) { this.noKeptList(); return; }
-      for (const entry of this.kept.values()) {
-        if (!entry.unsure) continue;
-        entry.unconfirmed = true;
-        // An edit waiting for its name gets no name now: its text comes back at once.
-        if (entry.takeBack === 'edit') { entry.takeBack = undefined; this.editUnconfirmed(entry); }
-      }
-      this.queue.setHint(`${reason ?? 'The queue could not be read.'} Queued messages may still run.`, 4000);
-      this.showKept();
-      if (!this.turn && !this.serverHolds() && this.lastStatus === 'connected') this.sendNextQueued();
+      this.listUnread(reason);
       return;
     }
     if (!id) return;
+    this.queueOpAnswered(op, id, result, reason);
+  }
+
+  /** The list could not be given: no store on this server, or it could not be read. */
+  private listUnread(reason?: string): void {
+    // No queue on this server: settled now. A queued delivery without a row id says so; before any, the server's reason.
+    // Otherwise the list could not be read: what is unsure stays, as it may still run.
+    if (this.serverKeepsQueue === false || (this.serverKeepsQueue === null && reason === NO_KEPT_QUEUE)) { this.noKeptList(); return; }
+    for (const entry of this.kept.values()) {
+      if (!entry.unsure) continue;
+      entry.unconfirmed = true;
+      // An edit waiting for its name gets no name now: its text comes back at once.
+      if (entry.takeBack === 'edit') { entry.takeBack = undefined; this.editUnconfirmed(entry); }
+    }
+    this.queue.setHint(`${reason ?? 'The queue could not be read.'} Queued messages may still run.`, 4000);
+    this.showKept();
+    if (!this.turn && !this.serverHolds() && this.lastStatus === 'connected') this.sendNextQueued();
+  }
+
+  private queueOpAnswered(op: string, id: string, result: string, reason?: string): void {
     if (op === 'chat.queue.edit') { this.heldForTakeBack(id, result); return; }
     if (op === 'chat.queue.promote') {
       const asked = this.promoting.get(id);
@@ -1115,6 +1131,8 @@ export class OctipusTuiApp {
         // limit, an expired approval, dropped events or a late CHAT_ERROR of a
         // stopped turn are shown and nothing more.
         if (this.turn?.turnId && event.turnId === this.turn.turnId) return { endsTurn: true, end: this.turn.stopping ? 'stopped' : 'error' };
+        // A list answered with an error frame (the session could not be checked): as a list that could not be read.
+        if (this.listing && event.code === 'SESSION_NOT_FOUND' && !event.turnId) { this.listing = false; this.listUnread(event.message.replace(/^[A-Z_]+: /, '')); return {}; }
         // An error frame answering a send to the queue: it is not kept.
         if (event.turnId && this.kept.has(event.turnId)) { this.keptAnswered(event.turnId, 'refused', event.message.replace(/^[A-Z_]+: /, '')); return {}; }
         return {};

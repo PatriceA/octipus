@@ -540,6 +540,15 @@ Effort: medium.
     unsure sends. A test pins that text to the Rust source.
   - Esc while a queued turn is deferred stops that turn too.
   - A deferred turn's root is cleared with it.
+- A fifth review added these:
+  - An unconfirmed row taken back is cancelled if the server lists it
+    later.
+  - A list answered by an `error` frame counts as a list that could not be
+    read.
+  - A row that had started is being stopped, and its note says so.
+- Known limit: Esc during a deferral stops a root that starts in that
+  moment, taken as the deferred turn's. `agent.start` carries no turn id,
+  so another tab's turn starting in that moment would be stopped too.
 - Known limit: `/resume` releases a hold in flight in the old session. The
   gateway handles each `chat.queue.*` frame in its own task, so the release
   can be handled before the hold. The old session's queue then waits out

@@ -641,9 +641,13 @@ test('after a reconnect an unsure send holds local messages until the list answe
   t.submit('typed offline');
   gateway.listener({ kind: 'status', status: 'connected' });
   expect(t.chats().filter(content => content === 'typed offline')).toHaveLength(1);
+  // The server has it: what waits here goes after it, once it ran.
   gateway.listener({ kind: 'queue', items: [keptRow('f-1', 'unsure', t.turnOf('unsure'))] });
-  // Behind the one the server has: queued after it.
-  expect(t.modeOf('typed offline')).toBe('queue');
+  expect(t.chats().filter(content => content === 'typed offline')).toHaveLength(1);
+  gateway.listener({ kind: 'queue', items: [] });
+  gateway.listener({ kind: 'sent', messageId: 'msg-2', turnId: t.turnOf('unsure') });
+  gateway.listener({ kind: 'message', role: 'assistant', content: 'Unsure answer', turnId: t.turnOf('unsure') });
+  expect(t.chats().filter(content => content === 'typed offline')).toHaveLength(2);
   await t.app.stop();
 });
 
@@ -712,4 +716,36 @@ test('a deferred turn dropped before it was taken leaves no root for the next on
 test('the no-store reason the TUI looks for is the one the server sends', () => {
   const service = readFileSync(join(__dirname, '../../rust/crates/octipus-agent/src/service/mod.rs'), 'utf8');
   expect(service).toContain('"Queued messages are not kept on this server."');
+});
+
+// ── Fifth review of S7c ──
+
+test('an unconfirmed row taken back is cancelled if the server lists it after all', async () => {
+  const t = mount({ sessionId: '13131313-1313-4313-8313-131313131313' });
+  t.submit('first');
+  t.submit('unsure');
+  gateway.listener({ kind: 'status', status: 'disconnected' });
+  gateway.listener({ kind: 'status', status: 'connected' });
+  gateway.listener({ kind: 'queue.result', op: 'chat.queue.list', result: 'missing', reason: 'The queue could not be read.' });
+  t.key('\x1be');
+  expect(t.composer.getText()).toBe('unsure');
+  gateway.listener({ kind: 'queue', items: [keptRow('f-9', 'unsure', t.turnOf('unsure'))] });
+  expect(gateway.queueCancel).toHaveBeenCalledWith(expect.any(String), 'f-9');
+  expect(t.screen()).not.toContain('⧗ queued');
+  await t.app.stop();
+});
+
+test('a list answered by an error frame counts as a list that could not be read', async () => {
+  const t = mount({ sessionId: '14141414-1414-4414-8414-141414141414' });
+  t.submit('first');
+  t.submit('unsure');
+  gateway.listener({ kind: 'status', status: 'disconnected' });
+  gateway.sendChat.mockReturnValueOnce(false);
+  t.submit('typed offline');
+  gateway.listener({ kind: 'status', status: 'connected' });
+  expect(t.chats().filter(content => content === 'typed offline')).toHaveLength(1);
+  gateway.listener({ kind: 'error', message: 'SESSION_NOT_FOUND: Session not found', code: 'SESSION_NOT_FOUND' });
+  // Unconfirmed now: it holds nothing back.
+  expect(t.chats().filter(content => content === 'typed offline')).toHaveLength(2);
+  await t.app.stop();
 });
