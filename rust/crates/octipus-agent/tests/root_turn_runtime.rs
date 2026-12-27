@@ -844,7 +844,8 @@ fn a_stop_of_a_schedule_reaches_its_agents_and_theirs() {
     ];
     let others = [spawn(None, Some("h2"), false), spawn(None, None, false)];
     root.complete("started them");
-    assert_eq!(m.stop_hooks(&["h1".into()]), 2);
+    assert_eq!(m.stop_hooks(&["h1".into()]), 3);
+    assert_eq!(root.status(), AgentStatus::Completed);
     for h in &theirs {
         assert_eq!(h.status(), AgentStatus::Stopped);
     }
