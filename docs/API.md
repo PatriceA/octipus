@@ -82,7 +82,7 @@ runs; a crashed run frees its key after 15 minutes.
 |--------|----------|-------------|
 | GET | `/api/agents` | List all agents |
 | POST | `/api/agents` | Spawn new agent |
-| GET | `/api/agents/:id` | Get agent details |
+| GET | `/api/agents/:id` | Get agent details. Your own agent opens from any of your personal workspaces, and so do its `/events` |
 | DELETE | `/api/agents/:id` | Stop and remove agent |
 | POST | `/api/agents/:id/message` | Send message to agent |
 | GET | `/api/agents/:id/events` | Get agent events (cursor-based: `?after=<seq>`) |
@@ -1008,9 +1008,9 @@ in its body.
 | POST | `/api/notes/query` | Property query: `{ kind?, tag?, frontmatter?, sort?, order?, limit? }`. |
 | GET | `/api/notes/index` | Lightweight `{id,title,slug,noteKind}` list — the source for `[[` autocomplete. A note that was moved also carries `movedFrom` (the slugs it was moved away from), so a client resolves an old `[[link]]` as the server does. |
 | GET | `/api/notes/tags` | Tag → count across active notes. |
-| POST | `/api/notes/capture` | Append `{ text, date? }` to the day's daily note (the workspace's, else an existing user-level one). The web app sends its own calendar day as `date` (`YYYY-MM-DD`); without it the server's UTC day is used. A day whose note is archived answers `409 {code: "archived", id}` (the line is not hidden in it). |
-| GET | `/api/notes/daily?date=YYYY-MM-DD` | `{ note, template }`: the day's daily note if it exists (`note: null` otherwise; nothing is created) and the text a new one starts from. The Today page shows the day with it and creates the note on the first keystroke. |
-| POST | `/api/notes/daily` | `{ date: "YYYY-MM-DD", restore?, fresh? }` (the caller's calendar day) → `{ note }`: the day's daily note (`daily/<date>`, kind `daily`), created from the daily template only while the day has none (a note created meanwhile is returned, never replaced). A day whose note the user **archived** answers `409 {code: "archived", id}` and writes nothing: `restore: true` brings it back (answered with `restored: true`), `fresh: true` starts a new note for the day (the archived one moves aside to `daily/<date>-archived-…`, answered with `fresh: true`). `400` for a day that does not exist (`2026-02-31`). |
+| POST | `/api/notes/capture` | Append `{ text, date? }` to the day's daily note of the request's workspace, created if there is none. A user-level daily note is left as it is. The web app sends its own calendar day as `date` (`YYYY-MM-DD`); without it the server's UTC day is used. A day whose note is archived answers `409 {code: "archived", id}` (the line is not hidden in it). |
+| GET | `/api/notes/daily?date=YYYY-MM-DD` | `{ note, template }`: the workspace's own daily note of the day if it exists (`note: null` otherwise; nothing is created) and the text a new one starts from. The Today page shows the day with it and creates the note on the first keystroke. |
+| POST | `/api/notes/daily` | `{ date: "YYYY-MM-DD", restore?, fresh? }` (the caller's calendar day) → `{ note }`: the workspace's own daily note of the day (`daily/<date>`, kind `daily`), created from the daily template only while the day has none (a note created meanwhile is returned, never replaced). A day whose note the user **archived** answers `409 {code: "archived", id}` and writes nothing: `restore: true` brings it back (answered with `restored: true`), `fresh: true` starts a new note for the day (the archived one moves aside to `daily/<date>-archived-…`, answered with `fresh: true`). `400` for a day that does not exist (`2026-02-31`). |
 | POST | `/api/notes/:id/move` | `{ slug }` → `{ note }`: give the note another slug — another folder (`projects/plan`) or name. The id, text and title stay. The old slug is added to `frontmatter.movedFrom` (and taken out of any other note's: one note holds a moved slug), and a `[[link]]` to a slug resolves to the note at that slug, else to the active note that was moved away from it (the exact slug always wins): links to the old slug keep working, before and after the move. `movedFrom` is written by this route alone: `POST /api/notes` ignores it in `frontmatter` and keeps the note's own. `409 {code: "exists", id, slug}` when another note (an archived one included) has the slug, `400 {code: "invalid_slug"}` for a slug that is empty once normalized, `404` when the caller cannot reach the note; in a space, editors and owners only. Renaming a note (a new `title` on `POST /api/notes` with its `id`) never changes its slug. |
 | GET | `/api/notes/:id` | Read a note with its backlinks and `linkedTasks` (the to-dos linked to it that the caller can open; see [Note ↔ to-do links](#note--to-do-links)). |
 | POST | `/api/notes/:id/todos` | `{ lines?: number[] }` → `{ tasks, marked, reason? }`: make to-dos of the note's task lines that are not to-dos yet (every unticked one, or the 0-based `lines`), each marked and linked. `404` when the caller cannot reach the note. |
@@ -1395,7 +1395,7 @@ Available via `{ "type": "command", "name": "<cmd>" }`:
 |---------|-------------|
 | `/help` | List available commands |
 | `/status` | Session status and running agents |
-| `/abort` | Cancel all running agents |
+| `/abort` | Cancel all your running agents, in every workspace |
 | `/clear` | Clear conversation |
 | `/compact` | Compact session context |
 | `/think [level]` | Set thinking depth (off/low/medium/high) |

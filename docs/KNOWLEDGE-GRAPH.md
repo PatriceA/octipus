@@ -57,7 +57,10 @@ The edge is **polymorphic by design**: endpoints address `note`, `document`,
 `from_id`/`to_id`. Referential cleanup is app-side in
 `KnowledgeLinkRepository` (see [Lifecycle](#lifecycle-and-retention)).
 
-**Edge identity** is `(user_id, from_type, from_id, to_ref, link_type)` —
+**Edge identity** is `(user_id, workspace_id, from_type, from_id, to_ref,
+link_type)`, where a missing workspace counts as a value (migration
+`0223_link_key_workspace`). Two workspaces can link the same shared note to the
+same name, and each keeps its own edge. It is
 keyed on the *authored target*, not the resolved id, so dedup works before and
 after resolution. Consequence: `[[A#Intro]]` and `[[A#Risks]]` from the same
 note collapse to one `references` edge to `a`. The heading is parsed and kept
@@ -278,12 +281,15 @@ carries `indexed: false` — logged loudly, never swallowed.
 ### Daily notes and capture
 
 `getOrCreateDaily(userId, workspaceId, day)` lazily creates `daily/YYYY-MM-DD`
-from a minimal template — unless the workspace already has one, or a
-user-level daily note for that day exists, which is used instead. `capture()` appends a timestamped bullet to today's
+from a minimal template, unless the workspace already has one. Each workspace has
+its own note of a day. A user-level daily note does not stand in for it: it
+stays in the note list and is left as it is. Without a workspace the user-level
+note is used. `capture()` appends a timestamped bullet to today's
 daily note through the same `save()` pipeline, so links and tags in captured
 text are wired immediately. `/capture <text>` is the chat command; it works on
 every channel because commands go through the gateway. It saves in the
-workspace of the chat.
+workspace of the chat, or of the connection when the chat has none. In a space's
+chat it saves in your own user-level note, not in the space.
 
 > **Timezone caveat:** day normalisation is UTC. A capture made late in the
 > day in a UTC− timezone lands on the next day's note. Callers that need
@@ -367,7 +373,9 @@ An agent in a workspace reads, changes and links the entries of that workspace
 and those that apply to everything. An entry of another workspace answers as a
 missing one, and an edge that leads to one is left out of backlinks, traversal
 and graph. A `[[wikilink]]` binds by the same rule, from the workspace of its own
-note. The shared rule is `workspace_rule` and `link_rule` in
+note. A link that an earlier version bound to a note of another workspace shows
+as unresolved, and saving either note again binds it to the workspace's own note
+of that name. The shared rule is `workspace_rule` and `link_rule` in
 `rust/crates/octipus-rag/src/scope.rs`.
 
 ### Web UI

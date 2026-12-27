@@ -79,8 +79,8 @@ These commands are available in the TUI and gateway clients (not web/channel cli
 |---------|---------|-------------|
 | `/work-plan` | — | Show the visible plan, evidence, and feedback |
 | `/plan-feedback <change>` | — | Save feedback on the current plan |
-| `/abort` | `/stop`, `/cancel` | Stop running agents (gateway version; `/stop` is root agent version). Every running agent of yours, in every session |
-| `/status` | `/s` | Show session status and agents (gateway version) |
+| `/abort` | `/stop`, `/cancel` | Stop running agents (gateway version; `/stop` is root agent version). Every running agent of yours, in every session and workspace |
+| `/status` | `/s` | Show session status and your agents in every workspace (gateway version) |
 | `/cost` | — | Show cumulative token usage and cost |
 | `/compact` | — | Compact session context (summarize old messages); optional: `/compact <focus instructions>` |
 | `/clear` | `/cls`, `/reset` | Reset root agent context and clear TUI display |
@@ -200,4 +200,4 @@ https://<your-octipus>/chat?new=1&skill=weekly-review&prompt=For%20this%20week
 
 See [Visible work plans](WORK-PLANS.md) for progress and feedback in the web workspace and TUI.
 
-**Last updated 2026-12-26.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
+**Last updated 2026-12-27.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

@@ -119,7 +119,7 @@ Full requests and acceptance criteria remain available through bounded source pa
 ## Journal of closed goals
 
 When a goal is completed or cancelled, one line is added to today's daily note
-(UTC date and time): `Companion goal completed: <title>`. The server writes it,
+of its workspace (UTC date and time): `Companion goal completed: <title>`. The server writes it,
 not a model. For a light thread it says `Companion thread`. A goal marked private, secret or suspicious appears as
 `(protected goal)`. Nothing is written into an archived daily note.
 
@@ -155,4 +155,4 @@ cargo nextest run -p octipus-api --test r1_companion_native
 The [browser suite](../tests/web/companion-supervision.spec.ts) covers
 Companion workflows. See [Testing](TESTING.md#clients) for its setup.
 
-**Last updated 2026-12-26.** Checked against the Rust source. The Companion model rule's unit tests and `r1_companion_native` were run; the browser suite was not.
+**Last updated 2026-12-27.** Checked against the Rust source. The Companion model rule's unit tests and `r1_companion_native` were run; the browser suite was not.

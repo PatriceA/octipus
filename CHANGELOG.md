@@ -129,10 +129,15 @@ labels reflect blast radius, not contract guarantees.
   changes. You see what belongs to the current workspace and what applies to
   everything. To find the rest, switch the workspace. "Assigned to me", the memory
   page and the list of what needs you still cover all of them and name the
-  workspace. `/capture` and `/todo` save in the workspace of the chat, a
+  workspace; `/status` and `/abort` cover your agents in all of them too.
+  `/capture` and `/todo` save in the workspace of the chat, a
   `[[link]]` finds notes of its own workspace or of everything, and the pipeline
   of a role agent runs in the workspace of its task. Scripts and MCP clients that
   send no `X-Octipus-Workspace` header work in your default workspace.
+- **Each workspace has its own daily note.** Today, `/capture`, the agent's
+  capture tool and Companion's journal write to the daily note of the workspace
+  and create it if there is none. A daily note that applies to everything stays in
+  the note list and is no longer added to from a workspace.
 
 - **`projectPath` of a chat message counts.** `POST /api/chat` and the gateway's
   `chat.send` ignored it. A new conversation now works in that folder. A folder
@@ -547,6 +552,9 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- Linking a document to a case in a personal workspace failed.
+- The page of a finished agent opened only from the workspace of its chat. It now
+  opens from any of your personal workspaces.
 - The first message of a new conversation in the terminal app got "Session not
   found" from the Rust backend. It now also counts the `workspaceId` that a client
   sends with it.

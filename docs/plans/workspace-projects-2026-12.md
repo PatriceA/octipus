@@ -274,16 +274,18 @@ Comes right after 3a, before the model settings. Two pull requests.
 the `/sessions` command, the pipeline list and the note graph show what belongs to
 the current workspace and what applies to everything. The same holds for changing
 an entry: one of another workspace answers as if it did not exist. `/capture` and
-`/todo` save in the workspace of the chat, wikilinks bind only inside their
+`/todo` save in the workspace of the chat, each workspace has its own daily note,
+wikilinks bind only inside their
 workspace or to notes that apply to everything, and a role agent's pipeline runs
 in the workspace of its task. Places that are meant to cover all workspaces ("My
 work", the memory page, the switcher counts, what needs you) stay and name the
-workspace of each entry. An agent's page finds its pipeline from any workspace.
+workspace of each entry. `/status` and `/abort` count and stop your agents in all
+of them. An agent's page and its pipeline open from any workspace.
 
 - A session without a workspace, such as a role agent's own heartbeat, still
   reaches every personal workspace.
-- Wikilinks that were bound across workspaces before are not rewritten. They are
-  no longer shown.
+- A wikilink that was bound across workspaces before shows as unresolved. Saving
+  a note again binds it to the workspace's own note of that name.
 
 **Deleting.** Deleting a workspace deletes everything that belongs only to it,
 instead of turning it into entries of every workspace.
