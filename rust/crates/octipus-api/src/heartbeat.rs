@@ -2914,6 +2914,23 @@ fn task_pipeline_description(id: &str, title: &str, notes: Option<&str>) -> Stri
     parts.join("\n")
 }
 
+/// The session a role's pipeline for a task runs in. The role's own `session`
+/// works the lists of every workspace, so a task of one workspace gets a
+/// session there: the run belongs to it and its stages see nothing else.
+async fn run_session(
+    db: &PgPool,
+    user: &str,
+    session: &str,
+    workspace: Option<&str>,
+    title: &str,
+) -> Result<String, String> {
+    if workspace.is_none() {
+        return Ok(session.to_owned());
+    }
+    let title: String = title.chars().take(100).collect();
+    create_session(db, user, workspace, &title).await
+}
+
 /// `runRoleTaskPipeline`: one heartbeat turn of a pipeline role agent. The
 /// first ready task it can claim runs through the template as an unattended
 /// pipeline run; the run's outcome closes the task (done), or hands it back
@@ -2928,6 +2945,8 @@ async fn run_role_pipeline(
     session: &str,
     cancel: CancellationToken,
 ) -> ActionResult {
+    /// Title, notes and workspace.
+    type Task = (String, Option<String>, Option<String>);
     let user = hook.user_id.as_str();
     let template_id = match crate::routes::tasks::resolve_template(db, user, template_ref).await {
         Ok(Ok(id)) => id,
@@ -2976,13 +2995,14 @@ async fn run_role_pipeline(
             error: None,
         };
     };
-    let row: Option<(String, Option<String>)> =
-        sqlx::query_as("SELECT title, notes FROM tasks WHERE id = $1::uuid")
+    let row: Result<Option<Task>, _> =
+        sqlx::query_as("SELECT title, notes, workspace_id::text FROM tasks WHERE id = $1::uuid")
             .bind(&task_id)
             .fetch_optional(db)
-            .await
-            .unwrap_or(None);
-    let (title, notes) = row.unwrap_or_default();
+            .await;
+    // Unread, the run would not know its workspace: it does not start.
+    let unread = row.as_ref().err().map(ToString::to_string);
+    let (title, notes, workspace) = row.ok().flatten().unwrap_or_default();
     let comment = |body: String| {
         let (db, user, session, role, id) = (
             db.clone(),
@@ -3084,12 +3104,22 @@ async fn run_role_pipeline(
             tokio::spawn(comment_text(text));
         }
     };
-    let ran = match persist_task_provenance(db, user, session, &task_id).await {
+    let own = match unread {
+        Some(e) => Err(e),
+        None => run_session(db, user, session, workspace.as_deref(), &title).await,
+    };
+    let prepared = match own {
         Err(e) => Err(e),
-        Ok(()) => {
+        Ok(s) => persist_task_provenance(db, user, &s, &task_id)
+            .await
+            .map(|()| s),
+    };
+    let ran = match prepared {
+        Err(e) => Err(e),
+        Ok(run_session) => {
             crate::routes::pipelines::run_unattended(
                 state,
-                (user, session),
+                (user, &run_session),
                 (&template, &specs),
                 (&title, &description),
                 started,
