@@ -159,6 +159,15 @@ pub async fn reserve(
     pipeline_id: &str,
     requested: Option<i64>,
 ) -> Result<StageReservation, sqlx::Error> {
+    let (db, id) = (db.clone(), pipeline_id.to_owned());
+    crate::pipeline_walk::undisturbed(async move { reserve_tx(&db, &id, requested).await }).await
+}
+
+async fn reserve_tx(
+    db: &PgPool,
+    pipeline_id: &str,
+    requested: Option<i64>,
+) -> Result<StageReservation, sqlx::Error> {
     let mut tx = db.begin().await?;
     let Some(goal) = supervising_goal(&mut tx, pipeline_id, true).await? else {
         return Ok(StageReservation::None);

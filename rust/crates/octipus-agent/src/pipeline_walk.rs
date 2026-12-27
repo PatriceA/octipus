@@ -922,6 +922,24 @@ struct PipelineUpdate<'a> {
     completed: bool,
 }
 
+/// Run a transaction to its end in a task of its own. The walker runs its
+/// lanes in one task: while it handles one, the others stand still, and one
+/// that stood still in a transaction would keep its rows locked while the
+/// walker waits for them, for good. A cancelled walker does not leave a
+/// transaction open this way either.
+pub(crate) async fn undisturbed<T: Send + 'static>(
+    transaction: impl Future<Output = T> + Send + 'static,
+) -> T {
+    match tokio::spawn(transaction).await {
+        Ok(done) => done,
+        Err(e) => match e.try_into_panic() {
+            Ok(panic) => std::panic::resume_unwind(panic),
+            // The runtime is shutting down, and this task with it.
+            Err(_) => std::future::pending().await,
+        },
+    }
+}
+
 /// Like Node's repository, every update mirrors the plan into the session's
 /// work plan in the same transaction (`syncWorkPlan`).
 async fn update_pipeline(db: &PgPool, id: &str, u: PipelineUpdate<'_>) -> Result<()> {
@@ -4581,8 +4599,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
             )));
         }
         // #91: the stage finished without asking its question again.
-        control::drop_open_decisions(db, &run.id, |d| {
-            d["nodeKey"] == node.node_key.as_str() && d["blockedItemId"].as_str() == item_id
+        let (key, item) = (node.node_key.clone(), item_id.map(str::to_owned));
+        control::drop_open_decisions(db, &run.id, move |d| {
+            d["nodeKey"] == key.as_str() && d["blockedItemId"].as_str() == item.as_deref()
         })
         .await?;
         Ok(After::Complete)
@@ -7198,6 +7217,11 @@ async fn lane_limit(db: &PgPool, id: &str) -> Result<usize> {
 /// # Errors
 /// The database refuses the read or the one-time copy.
 pub async fn load_item_lanes(db: &PgPool, pipeline_id: &str) -> Result<HashMap<String, LaneSpec>> {
+    let (db, id) = (db.clone(), pipeline_id.to_owned());
+    undisturbed(async move { load_item_lanes_tx(&db, &id).await }).await
+}
+
+async fn load_item_lanes_tx(db: &PgPool, pipeline_id: &str) -> Result<HashMap<String, LaneSpec>> {
     let mut tx = db.begin().await?;
     let legacy = sqlx::query(
         "UPDATE plan_items p SET depends_on = COALESCE(l->'dependsOn', '[]'::jsonb),
