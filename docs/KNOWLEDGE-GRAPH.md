@@ -283,13 +283,16 @@ carries `indexed: false` — logged loudly, never swallowed.
 `getOrCreateDaily(userId, workspaceId, day)` lazily creates `daily/YYYY-MM-DD`
 from a minimal template, unless the workspace already has one. Each workspace has
 its own note of a day. A user-level daily note does not stand in for it: it
-stays in the note list and is left as it is. Without a workspace the user-level
+stays in the note list and is left as it is, also when a note is saved with the
+slug `daily/YYYY-MM-DD`. Without a workspace the user-level
 note is used. `capture()` appends a timestamped bullet to today's
 daily note through the same `save()` pipeline, so links and tags in captured
 text are wired immediately. `/capture <text>` is the chat command; it works on
 every channel because commands go through the gateway. It saves in the
 workspace of the chat, or of the connection when the chat has none. In a space's
-chat it saves in your own user-level note, not in the space.
+chat it saves in your own user-level note, not in the space. When the workspace
+it was sent from has been deleted meanwhile, it says so and saves nothing. The
+same goes for `/todo`. Captures made at the same time all keep their line.
 
 > **Timezone caveat:** day normalisation is UTC. A capture made late in the
 > day in a UTC− timezone lands on the next day's note. Callers that need
@@ -375,7 +378,8 @@ missing one, and an edge that leads to one is left out of backlinks, traversal
 and graph. A `[[wikilink]]` binds by the same rule, from the workspace of its own
 note. A link that an earlier version bound to a note of another workspace shows
 as unresolved, and saving either note again binds it to the workspace's own note
-of that name. The shared rule is `workspace_rule` and `link_rule` in
+of that name. A link bound to a note that applies to everything moves to the
+workspace's own note of that name once there is one. The shared rule is `workspace_rule` and `link_rule` in
 `rust/crates/octipus-rag/src/scope.rs`.
 
 ### Web UI

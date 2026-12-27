@@ -137,7 +137,8 @@ labels reflect blast radius, not contract guarantees.
 - **Each workspace has its own daily note.** Today, `/capture`, the agent's
   capture tool and Companion's journal write to the daily note of the workspace
   and create it if there is none. A daily note that applies to everything stays in
-  the note list and is no longer added to from a workspace.
+  the note list and is no longer added to from a workspace. A `[[link]]` opens the
+  workspace's own note when both have the name.
 
 - **`projectPath` of a chat message counts.** `POST /api/chat` and the gateway's
   `chat.send` ignored it. A new conversation now works in that folder. A folder
@@ -553,6 +554,11 @@ labels reflect blast radius, not contract guarantees.
 ### Fixed
 
 - Linking a document to a case in a personal workspace failed.
+- Lines captured into the daily note at the same time could replace each other, and
+  the first ones of a day could fail. Each line is kept now.
+- A role's pipeline that failed while it was being set up stayed listed as running.
+- `/capture` and `/todo` sent from a workspace that has been deleted since say so and
+  save nothing.
 - The page of a finished agent opened only from the workspace of its chat. It now
   opens from any of your personal workspaces.
 - The first message of a new conversation in the terminal app got "Session not
