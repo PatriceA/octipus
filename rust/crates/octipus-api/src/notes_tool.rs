@@ -875,11 +875,12 @@ impl Notes {
             Err(e) => return Err(failed(&e)),
         };
         let nid = text(&note, "id");
-        // `getBacklinks(userId, …)`: the edges in reach, in read order.
+        // `getBacklinks(userId, …)`: the edges in reach, the one changed last at the end.
         let backlinks: Vec<(String, String, String, Option<String>)> =
             sqlx::query_as(AssertSqlSafe(format!(
                 "SELECT k.from_type, k.from_id::text, k.link_type, k.label FROM knowledge_links k
-             WHERE {} AND k.to_type = 'note' AND k.to_id = $3::uuid",
+             WHERE {} AND k.to_type = 'note' AND k.to_id = $3::uuid
+             ORDER BY k.updated_at, k.created_at, k.id",
                 link_rule("k", "$1", "$2")
             )))
             .bind(user)
@@ -1323,8 +1324,7 @@ impl Notes {
                 "INSERT INTO knowledge_links (user_id, workspace_id, from_type, from_id, to_type, to_id, to_ref, link_type, label, origin)
                  SELECT n.user_id, n.workspace_id, 'note', n.id, $3, $4::uuid, $5, 'attended', $6, 'agent'
                    FROM notes n WHERE n.id = $2::uuid AND n.user_id = $1::uuid
-                 ON CONFLICT (user_id, from_type, from_id, to_ref, link_type) DO UPDATE SET
-                   workspace_id = EXCLUDED.workspace_id,
+                 ON CONFLICT (user_id, workspace_id, from_type, from_id, to_ref, link_type) DO UPDATE SET
                    label = EXCLUDED.label, origin = EXCLUDED.origin, confidence = NULL,
                    to_id = COALESCE(EXCLUDED.to_id, knowledge_links.to_id),
                    to_type = COALESCE(EXCLUDED.to_type, knowledge_links.to_type),

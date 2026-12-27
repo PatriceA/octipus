@@ -6545,7 +6545,7 @@ CREATE INDEX knowledge_links_to_idx ON public.knowledge_links USING btree (user_
 -- Name: knowledge_links_unique_edge_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX knowledge_links_unique_edge_idx ON public.knowledge_links USING btree (user_id, from_type, from_id, to_ref, link_type);
+CREATE UNIQUE INDEX knowledge_links_unique_edge_idx ON public.knowledge_links USING btree (user_id, workspace_id, from_type, from_id, to_ref, link_type) NULLS NOT DISTINCT;
 
 
 --

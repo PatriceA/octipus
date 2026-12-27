@@ -126,6 +126,14 @@ fn space_link_scope(folders_at: usize, guest: Option<&[String]>) -> (String, Opt
     )
 }
 
+/// The one kind of link end that has no row of its own.
+const ROWLESS_KIND: &str = "tag";
+
+/// Whether a link's end can be of type `kind`.
+fn link_kind(kind: &str) -> bool {
+    kind == "profile" || kind == ROWLESS_KIND || LINKED_ENTITIES.iter().any(|(k, _, _)| *k == kind)
+}
+
 /// One `knowledge_links` row as the graph reads it.
 const LINK_ROW: &str = "json_build_object('id', id, 'fromType', from_type, 'fromId', from_id,
     'toType', to_type, 'toId', to_id, 'linkType', link_type, 'label', label, 'origin', origin)::text";
@@ -1811,7 +1819,8 @@ impl Knowledge {
     }
 
     /// The edges a turn reaches matching `condition` (`$2`…: `binds`): the
-    /// user's of its workspace ([`link_rule`]), or the space's in a space.
+    /// user's of its workspace ([`link_rule`]), or the space's in a space. The
+    /// one changed last comes last.
     async fn links(
         &self,
         ctx: &ToolContext,
@@ -1827,8 +1836,9 @@ impl Knowledge {
             }
             Some(space) => space_link_scope(last, space.guest_folders.as_deref()),
         };
-        let sql =
-            format!("SELECT {LINK_ROW} FROM knowledge_links WHERE {scope_sql} AND {condition}");
+        let sql = format!(
+            "SELECT {LINK_ROW} FROM knowledge_links WHERE {scope_sql} AND {condition} ORDER BY updated_at, created_at, id"
+        );
         let owner = ctx.space.as_ref().map_or(&ctx.user_id, |s| &s.workspace_id);
         let mut q = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql)).bind(owner.clone());
         for b in binds {
@@ -1853,8 +1863,8 @@ impl Knowledge {
             .collect()
     }
 
-    /// Whether the turn reaches the entity `id` of type `kind` as an end of a
-    /// link. A type without rows of its own (a tag) has nothing to check.
+    /// Whether the turn reaches the entity `id` of type `kind` (one of
+    /// [`link_kind`]'s) as an end of a link. A tag has no row to check.
     async fn reaches(&self, ctx: &ToolContext, kind: &str, id: &str) -> Result<bool, ToolError> {
         let entity = LINKED_ENTITIES.iter().find(|(k, _, _)| *k == kind);
         let (table, rule, binds) = match (&ctx.space, entity) {
@@ -1863,7 +1873,7 @@ impl Knowledge {
                 "e.user_id = $2::uuid".to_owned(),
                 vec![Some(&ctx.user_id)],
             ),
-            (_, None) => return Ok(true),
+            (_, None) => return Ok(kind == ROWLESS_KIND),
             (Some(space), Some((_, table, _))) => (
                 // A space keeps its memory in a table of its own.
                 if kind == "memory" {
@@ -1877,7 +1887,8 @@ impl Knowledge {
             (None, Some((_, table, owner))) => (
                 *table,
                 format!(
-                    "e.{owner} = $2::uuid AND {}",
+                    // `documents.user_id` is text.
+                    "e.{owner}::text = $2::uuid::text AND {}",
                     workspace_rule("e.workspace_id", "$3")
                 ),
                 vec![Some(&ctx.user_id), ctx.workspace_id.as_ref()],
@@ -2005,6 +2016,22 @@ impl Knowledge {
         }
         let from_type = js_string(args.get("from_type").unwrap_or(&Value::Null));
         let to_type = truthy_text(args, "to_type");
+        // An end whose type is not known cannot be checked, so it is not saved.
+        for (name, kind) in [
+            ("from_type", Some(&from_type)),
+            ("to_type", to_type.as_ref()),
+        ] {
+            if let Some(kind) = kind.filter(|k| !link_kind(k)) {
+                return Err(ToolError::NotExecuted(format!(
+                    "{name} must be note, document, memory, artifact, profile or tag, got \"{kind}\"."
+                )));
+            }
+        }
+        if to_id.is_some() && to_type.is_none() {
+            return Err(ToolError::NotExecuted(
+                "to_id needs to_type: note, document, memory, artifact, profile or tag.".into(),
+            ));
+        }
         // An entity of another workspace answers as one that does not exist.
         for (name, kind, id) in [
             ("from_id", Some(&from_type), Some(&from_id)),
@@ -2018,23 +2045,17 @@ impl Knowledge {
                 )));
             }
         }
-        // The same edge may exist elsewhere: only one in reach is updated.
-        let known = if ctx.space.is_some() {
-            "knowledge_links.workspace_id = $2::uuid".to_owned()
-        } else {
-            workspace_rule("knowledge_links.workspace_id", "$2")
-        };
-        let row: Option<(String, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        let row: (String, bool) = sqlx::query_as(
             "INSERT INTO knowledge_links (user_id, workspace_id, from_type, from_id, to_type, to_id, to_ref, link_type, label, origin, created_by_agent_id)
              VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5, $6::uuid, $7, $8, $9, 'agent', $10)
-             ON CONFLICT (user_id, from_type, from_id, to_ref, link_type) DO UPDATE SET
+             ON CONFLICT (user_id, workspace_id, from_type, from_id, to_ref, link_type) DO UPDATE SET
                label = EXCLUDED.label, origin = EXCLUDED.origin, confidence = NULL,
                to_id = COALESCE(EXCLUDED.to_id, knowledge_links.to_id),
-               to_type = COALESCE(EXCLUDED.to_type, knowledge_links.to_type),
+               to_type = CASE WHEN EXCLUDED.to_id IS NULL AND knowledge_links.to_id IS NOT NULL
+                 THEN knowledge_links.to_type ELSE COALESCE(EXCLUDED.to_type, knowledge_links.to_type) END,
                updated_at = now()
-             WHERE {known}
-             RETURNING id::text, to_id IS NOT NULL"
-        )))
+             RETURNING id::text, to_id IS NOT NULL",
+        )
         .bind(user)
         .bind(&ctx.workspace_id)
         .bind(&from_type)
@@ -2045,14 +2066,9 @@ impl Knowledge {
         .bind(truthy_text(args, "link_type").unwrap_or_else(|| "references".into()))
         .bind(truthy_text(args, "label"))
         .bind(&ctx.agent_id)
-        .fetch_optional(&self.db)
+        .fetch_one(&self.db)
         .await
         .map_err(|e| db_failure(&e))?;
-        let Some(row) = row else {
-            return Err(ToolError::NotExecuted(
-                "This link cannot be saved here; nothing was changed.".into(),
-            ));
-        };
         Ok(json!({ "linked": true, "id": row.0, "resolved": row.1 }))
     }
 
