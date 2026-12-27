@@ -258,6 +258,22 @@ export class MessagesPane implements Component {
     const message = this.history.findLast((item): item is ChatMessage => isMessage(item) && item.turnId === turnId);
     if (message) message.id = id;
   }
+  /** Whether the stored message `id` is in memory. */
+  has(id: string): boolean { return this.history.some(item => isMessage(item) && item.id === id); }
+  /** The first row of the stored message `id` in `documentLines`, its part of the window brought in; null when it is not in memory. */
+  rowOf(id: string, width: number): number | null {
+    const at = this.history.findIndex(item => isMessage(item) && item.id === id);
+    if (at < 0) return null;
+    if (at < this.windowStart) { this.windowStart = at; this.changed(); }
+    this.lines(Math.max(1, width));
+    return this.itemRows.find(entry => entry.item === this.history[at])?.start ?? null;
+  }
+  /** Scroll the pane's own viewport to the stored message `id`, at its top. */
+  scrollToMessage(id: string): void {
+    this.scrollToBottom();
+    const row = this.rowOf(id, this.width);
+    if (row !== null) this.scrollUp(Math.max(0, this.lines(this.width).length - row - Math.max(1, this.height - 1)));
+  }
   /** Drop the stored message `id` and everything after it. False when it is not in memory. */
   rewind(id: string): boolean {
     const at = this.history.findIndex(item => isMessage(item) && item.id === id);

@@ -29,6 +29,7 @@
 
 pub(crate) mod answers;
 pub(crate) mod files;
+mod search;
 
 pub(crate) use files::changes_command;
 
@@ -38,6 +39,8 @@ pub(crate) use answers::{
 pub(crate) use files::{
     attachments, change_diff, changes, check_file_access, read_file, write_file,
 };
+
+pub(crate) use search::search;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock};

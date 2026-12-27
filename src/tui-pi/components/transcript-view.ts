@@ -35,6 +35,10 @@ export class TranscriptScroll extends ScrollView {
   /** The reader scrolled up since the last layout (wheel, keys, a drag): not the view moving itself. */
   private scrolledUp = false;
   private shifting = false;
+  /** The stored message the next layout scrolls to, at the top. */
+  target: string | null = null;
+  /** Its row, once rendered. */
+  targetRow: number | null = null;
 
   constructor(readonly document: TranscriptDocument) {
     super(document, { follow: 'end', primary: true, overscroll: 'chain', scrollbar: 'auto' });
@@ -43,7 +47,13 @@ export class TranscriptScroll extends ScrollView {
 
   override updateLayout(contentHeight: number, viewportHeight: number, requestRender: () => void): void {
     super.updateLayout(contentHeight, viewportHeight, requestRender);
-    if (this.pendingShift) {
+    if (this.targetRow !== null) {
+      this.shifting = true;
+      try { this.scrollTo(this.targetRow, { disableFollow: true }); } finally { this.shifting = false; }
+      this.target = null;
+      this.targetRow = null;
+      this.pendingShift = 0;
+    } else if (this.pendingShift) {
       const shift = this.pendingShift;
       this.pendingShift = 0;
       this.shifting = true;
@@ -99,6 +109,11 @@ export class TranscriptDocument implements Component {
   render(width: number): string[] {
     const scroll = this.scroll;
     const shift = this.pane.takeTopShift(width);
+    if (scroll?.target) {
+      scroll.targetRow = this.pane.rowOf(scroll.target, width);
+      if (scroll.targetRow === null) scroll.target = null;
+      return this.pane.documentLines(width);
+    }
     if (shift && scroll && !scroll.isFollowingEnd) scroll.pendingShift += shift;
     if (this.showAll()) {
       if (this.pane.canGrow()) {

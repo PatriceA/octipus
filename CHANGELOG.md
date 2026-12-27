@@ -566,8 +566,23 @@ labels reflect blast radius, not contract guarantees.
   and send it in its place, answer the last one again, or start a new chat from
   any message. A message replaced in another client leaves the terminal
   transcript as well.
+- Search inside conversations: the search field of Sessions in the web app also
+  lists the messages that contain your words, and opens the chat at the one you
+  choose. The terminal app has `/find <words>`. Clients use
+  `GET /api/sessions/search`; see
+  [Chat continuity](docs/CHAT-CONTINUITY.md#search).
 
 ### Fixed
+
+- **Typing on in a new note no longer loses text.** At its first automatic save
+  the editor closed for a moment and let go of the cursor. What was typed next was
+  read as shortcuts, and could start a second note. The same goes for the day's
+  note on the Today page.
+
+- A document the server does not take, such as one that is too large, is named in
+  the upload dialog with the reason. The dialog closed as if it had been uploaded.
+
+- A to-do deleted just before the page closes or reloads stays deleted.
 
 - **Schedules follow their days.** Only the minute and hour of a cron expression
   were read, so "Weekdays at 9 AM", "Every Monday" and the seeded Daily Briefing

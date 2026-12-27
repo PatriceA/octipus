@@ -78,7 +78,7 @@ test('desktop Sessions filters verified activity and remembers the chosen densit
   await search.fill('Packaging');
   await expect(runningRow).toBeVisible();
   await search.fill('something else');
-  await expect(page.getByText('No sessions match your search or filter.')).toBeVisible();
+  await expect(page.getByText('No session names match your search or filter.')).toBeVisible();
   await search.clear();
 
   await expect.poll(() => gateway.subscribed()).toBeGreaterThan(0);
