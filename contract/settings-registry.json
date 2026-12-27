@@ -332,6 +332,31 @@
       }
     },
     {
+      "key": "mattermost.url",
+      "category": "channels",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Mattermost server address (https://chat.example.com)",
+      "isSecret": false,
+      "envVar": "MATTERMOST_URL",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "mattermost.botToken",
+      "category": "channels",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Mattermost bot access token",
+      "isSecret": true,
+      "vaultName": "mattermost_bot_token",
+      "envVar": "MATTERMOST_BOT_TOKEN",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
       "key": "slack.botToken",
       "category": "channels",
       "valueType": "string",

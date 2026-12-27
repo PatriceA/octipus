@@ -233,7 +233,7 @@ async fn channel_state(db: &PgPool, user: &str) -> Value {
         }
     }
     let registered = channels::registry::rows();
-    let configured: Vec<&str> = ["telegram", "slack", "teams", "whatsapp"]
+    let configured: Vec<&str> = ["telegram", "slack", "mattermost", "teams", "whatsapp"]
         .into_iter()
         .filter(|kind| {
             registered.as_array().is_some_and(|rows| {

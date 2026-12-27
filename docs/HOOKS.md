@@ -78,7 +78,7 @@ Hooks, scheduled tasks, monitors, notifications and agent tools send on behalf o
 
 A target (`channelType`, `channelId`) is allowed when it is one of:
 
-- **Your own linked chat, always.** A chat verified to your account (see [Account Linking](CHANNELS.md#account-linking)), or your 1:1 conversation with the bot on that identity: a Teams personal chat or a Slack DM (`D…`) whose user is you.
+- **Your own linked chat, always.** A chat verified to your account (see [Account Linking](CHANNELS.md#account-linking)), or your 1:1 conversation with the bot on that identity: a Teams personal chat or a Slack DM (`D…`) whose user is you. In Mattermost the target is your user ID (`mattermost:<user id>`).
 - **An admin-approved shared destination.** Shared channels and groups (a Slack `#alerts` channel, a Telegram group, a Teams channel or group chat) are allowed only when an admin has listed them under **Admin → Notification destinations**, either for everyone or for an org you are a member of.
 
 Anything else is refused with: `<type>:<id> is not linked to you and not an approved shared destination; ask an admin to add it under Admin → Notification destinations`. Only `telegram`, `slack`, `teams` and `whatsapp` have outbound chat ids; any other channel type (apart from `webchat` / `api`, below) is never a target.

@@ -477,7 +477,7 @@ pub(crate) async fn get_one(
 }
 
 /// `EXTERNAL_CHANNELS`.
-const EXTERNAL_CHANNELS: [&str; 4] = ["telegram", "slack", "teams", "whatsapp"];
+const EXTERNAL_CHANNELS: [&str; 5] = ["telegram", "slack", "mattermost", "teams", "whatsapp"];
 
 /// `resolveTarget(loadNotifyScope(user), type, id)` for an external
 /// channel: the error text when the chat is not the caller's to notify.
@@ -996,7 +996,14 @@ pub(crate) async fn stats_active(
 
 // ── messages ─────────────────────────────────────────────────────────────
 
-const AGGREGATED: [&str; 5] = ["telegram", "slack", "whatsapp", "teams", "discord"];
+const AGGREGATED: [&str; 6] = [
+    "telegram",
+    "slack",
+    "mattermost",
+    "whatsapp",
+    "teams",
+    "discord",
+];
 
 /// `ScopedMessageRepo.sessionFilter` over `sessions s`, binding `$2` user,
 /// `$3` space, `$4` admin.

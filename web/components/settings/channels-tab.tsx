@@ -125,7 +125,7 @@ export function ChannelsTab() {
         <div className="space-y-2">
           {bindings.length === 0 ? (
             <p className="text-sm text-on-surface-variant p-4 bg-surface-container-low rounded-lg text-center">
-              No channels linked yet. Use /link in Telegram or Slack to get started.
+              No channels linked yet. Send /link in Telegram, or link in Slack or Mattermost, to get started.
             </p>
           ) : (
             bindings.map((binding, i) => (
@@ -137,7 +137,7 @@ export function ChannelsTab() {
                   <span className="text-lg">
                     {binding.channelType === 'telegram'
                       ? '\u{1F4F1}'
-                      : binding.channelType === 'slack'
+                      : binding.channelType === 'slack' || binding.channelType === 'mattermost'
                       ? '\u{1F4AC}'
                       : binding.channelType === 'teams'
                       ? '\u{1F3E2}'
@@ -203,6 +203,7 @@ function ChannelStatusList() {
   const knownChannels = [
     { type: 'telegram', label: 'Telegram' },
     { type: 'slack', label: 'Slack' },
+    { type: 'mattermost', label: 'Mattermost' },
     { type: 'teams', label: 'Microsoft Teams' },
     { type: 'whatsapp', label: 'WhatsApp' },
     { type: 'email', label: 'Email' },
@@ -257,6 +258,11 @@ const CHANNEL_GROUPS = [
     id: 'slack',
     label: 'Slack',
     prefix: 'slack.',
+  },
+  {
+    id: 'mattermost',
+    label: 'Mattermost',
+    prefix: 'mattermost.',
   },
   {
     id: 'teams',
