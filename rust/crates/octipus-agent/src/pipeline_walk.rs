@@ -37,7 +37,7 @@ use tracing::Instrument as _;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 use tokio_util::sync::CancellationToken;
 
 use crate::companion_stage::{self, StageReservation};
@@ -1245,7 +1245,7 @@ async fn update_item(
 
 /// `saveCheckpoint` with the per-pipeline history prune; returns the seq.
 async fn save_checkpoint(
-    db: &PgPool,
+    db: &mut PgConnection,
     pipeline_id: &str,
     node_key: &str,
     state: &Value,
@@ -1257,7 +1257,7 @@ async fn save_checkpoint(
     .bind(pipeline_id)
     .bind(node_key)
     .bind(state.to_string())
-    .fetch_one(db)
+    .fetch_one(&mut *db)
     .await?;
     sqlx::query(
         "DELETE FROM pipeline_checkpoints WHERE pipeline_id = $1::uuid AND seq < (
@@ -1630,6 +1630,8 @@ impl<E: PipelineEffects> PipelineManager<E> {
             },
             i32::from,
         );
+        // All of the run's rows or none: one that fails to start leaves nothing.
+        let mut tx = self.db.begin().await?;
         let id: String = sqlx::query_scalar(
             "INSERT INTO pipelines (root_agent_id, session_id, user_id, workspace_id, title, type,
                  description, status, current_node_key, metadata, max_parallel_items)
@@ -1646,7 +1648,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
         .bind(&graph.entry_key)
         .bind(metadata.to_string())
         .bind(max_parallel)
-        .fetch_one(&self.db)
+        .fetch_one(&mut *tx)
         .await?;
 
         // A `foreach` head carries its first body node's approval and role;
@@ -1694,7 +1696,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             .bind(i32::try_from(n.ordinal).unwrap_or(i32::MAX))
             .bind(&n.parent_key)
             .bind(if is_head { None } else { spec.and_then(|s| s.max_tokens) })
-            .execute(&self.db)
+            .execute(&mut *tx)
             .await?;
         }
         for e in &graph.edges {
@@ -1712,16 +1714,17 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     .map(|m| i32::try_from(m).unwrap_or(i32::MAX)),
             )
             .bind(i32::try_from(e.ordinal).unwrap_or(i32::MAX))
-            .execute(&self.db)
+            .execute(&mut *tx)
             .await?;
         }
         save_checkpoint(
-            &self.db,
+            &mut tx,
             &id,
             &graph.entry_key,
             &WalkState::fresh(&graph.entry_key).to_json(),
         )
         .await?;
+        tx.commit().await?;
         self.effects.pipeline_event(
             &cfg.user_id,
             &cfg.session_id,
@@ -2456,7 +2459,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     continue;
                 }
             }
-            save_checkpoint(db, id, &cur, &s.to_json()).await?;
+            save_checkpoint(&mut *db.acquire().await?, id, &cur, &s.to_json()).await?;
 
             let node_name = run.node(&cur).map_or_else(
                 || cur.clone(),
@@ -2770,7 +2773,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
                             checkpoint.steps = s.steps;
                             checkpoint.traversals.clone_from(&s.traversals);
                             checkpoint.pipeline_sources.clone_from(&s.pipeline_sources);
-                            save_checkpoint(db, id, &saved_cursor, &checkpoint.to_json()).await?;
+                            save_checkpoint(
+                                &mut *db.acquire().await?,
+                                id,
+                                &saved_cursor,
+                                &checkpoint.to_json(),
+                            )
+                            .await?;
                             update_pipeline(
                                 db,
                                 id,
@@ -2972,7 +2981,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         }),
                         ..WalkState::default()
                     };
-                    save_checkpoint(db, id, &last.node_key, &at_end.to_json()).await?;
+                    save_checkpoint(
+                        &mut *db.acquire().await?,
+                        id,
+                        &last.node_key,
+                        &at_end.to_json(),
+                    )
+                    .await?;
                     let attempt = uuid::Uuid::new_v4().to_string();
                     return Ok(
                         match Box::pin(self.pause_for(

@@ -602,7 +602,7 @@ async fn a_roles_pipeline_runs_in_the_workspace_of_its_task() {
     }
 }
 
-/// A run that cannot start leaves no empty session behind.
+/// A run whose last row cannot be written leaves no run and no session behind.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_roles_pipeline_that_does_not_start_leaves_no_session() {
     let (_pg, _url, pool) = common::start_pg().await;
@@ -618,7 +618,7 @@ async fn a_roles_pipeline_that_does_not_start_leaves_no_session() {
                ('{BOB}', 'reading', false, '[{{\"name\": \"Read\", \"topic\": \"research\", \"promptTemplate\": \"read it\"}}]');
              INSERT INTO tasks (user_id, workspace_id, title, assignee_kind, assignee_ref)
                VALUES ('{BOB}', '{mine}', 'Read the notes', 'role', 'coding');
-             ALTER TABLE pipelines ADD CONSTRAINT no_run_starts CHECK (false);"
+             ALTER TABLE pipeline_checkpoints ADD CONSTRAINT no_run_starts CHECK (false);"
         ),
     )
     .await;
@@ -638,4 +638,6 @@ async fn a_roles_pipeline_that_does_not_start_leaves_no_session() {
     )
     .await;
     assert_eq!(left, 0);
+    let runs: i64 = one(&pool, "SELECT count(*) FROM pipelines").await;
+    assert_eq!(runs, 0);
 }
