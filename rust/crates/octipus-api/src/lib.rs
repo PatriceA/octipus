@@ -1354,6 +1354,22 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             get(routes::workspace_overview::needs_you),
         ),
         (
+            route("GET", "/api/me/calendar-feed", calendar),
+            get(routes::calendar_feed::status),
+        ),
+        (
+            route("POST", "/api/me/calendar-feed", calendar),
+            post(routes::calendar_feed::create),
+        ),
+        (
+            route("DELETE", "/api/me/calendar-feed", calendar),
+            delete(routes::calendar_feed::remove),
+        ),
+        (
+            route("GET", "/api/feeds/calendar/{file}", calendar),
+            get(routes::calendar_feed::feed),
+        ),
+        (
             route("POST", "/api/me/workspaces", workspaces),
             post(routes::workspaces::create),
         ),

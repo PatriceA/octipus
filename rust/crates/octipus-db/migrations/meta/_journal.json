@@ -1562,6 +1562,13 @@
       "when": 1797293800000,
       "tag": "0222_workspace_projects",
       "breakpoints": true
+    },
+    {
+      "idx": 223,
+      "version": "7",
+      "when": 1797380200000,
+      "tag": "0223_calendar_feeds",
+      "breakpoints": true
     }
   ]
 }

@@ -703,6 +703,10 @@ subscribers as before.
 | GET | `/api/calendar/events/:id/details` | `provider`, `account?`, `calendarId?`: whole description, guests with answers, reminder, the series' recurrence |
 | POST | `/api/calendar/freebusy` | `{provider, account?, attendees ≤ 20, from, to ≤ 8 days}`: busy and failed per guest, and the caller's own busy time |
 | POST | `/api/calendar/events/:id/respond` | `{ provider, account?, calendarId?, response: accepted \| tentative \| declined }` |
+| GET | `/api/me/calendar-feed` | Whether the caller has a calendar feed link: `{active, createdAt, lastReadAt}` |
+| POST | `/api/me/calendar-feed` | Make a new link, ending the old one: `{path, url}` (`url` when a public address is configured). Login session only; the link cannot be read back |
+| DELETE | `/api/me/calendar-feed` | Remove the link. Login session only |
+| GET | `/api/feeds/calendar/{token}.ics` | The feed (`text/calendar`), no sign-in: the token is the key ([what is in it](CALENDAR.md#calendar-feed-your-octipus-work-in-another-calendar-app)) |
 | POST | `/api/email/triage` | Run email triage (`items`, `autoArchive`, `applyLabels` → Gmail label / Outlook category `Octipus/<category>`) |
 | GET | `/api/email/categories` | The user's triage categories and the presets |
 | PUT | `/api/email/categories` | Save the user's categories (`{categories: {name: description}}`, `null` resets) |

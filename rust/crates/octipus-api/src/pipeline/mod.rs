@@ -780,6 +780,7 @@ async fn rate_limit(
         )
         .await?;
         if !ok {
+            let path = octipus_core::telemetry::redact_path(path);
             tracing::warn!(path, retry, "Baseline per-IP API rate limit exceeded");
             return Ok(Some(limited(retry, extra)));
         }
