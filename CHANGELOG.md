@@ -571,6 +571,16 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **Typing on in a new note no longer loses text.** At its first automatic save
+  the editor closed for a moment and let go of the cursor. What was typed next was
+  read as shortcuts, and could start a second note. The same goes for the day's
+  note on the Today page.
+
+- A document the server does not take, such as one that is too large, is named in
+  the upload dialog with the reason. The dialog closed as if it had been uploaded.
+
+- A to-do deleted just before the page closes or reloads stays deleted.
+
 - **Schedules follow their days.** Only the minute and hour of a cron expression
   were read, so "Weekdays at 9 AM", "Every Monday" and the seeded Daily Briefing
   ran every day. Days of the month, months, weekdays, ranges and lists are now

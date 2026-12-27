@@ -577,6 +577,7 @@ function TodayNote({ day, isSpace, canWrite, todos, onOpenTask }: {
             live={note.live}
             liveLoading={isSpace && !!noteId && !note.liveSynced}
             autosave={note.autosave}
+            editorKey={note.editorKey}
             onTitleEditing={note.setTitleEditing}
             leading={head}
             trailing={trailing}

@@ -135,6 +135,12 @@ export function useNoteDraft({ noteId, isSpace, canWrite, onCreated, onSaved, cr
   const [savedKind, setSavedKind] = useState('note');
   const [saveState, setSaveState] = useState<SaveState>({ status: 'idle' });
   const [draftNotice, setDraftNotice] = useState<DraftNotice | null>(null);
+  // Counts the new notes started here, and names the one that got its id: its
+  // editor stays the same one, so the caret and the undo history do too.
+  const [started, setStarted] = useState(0);
+  const [created, setCreated] = useState<{ id: string; started: number } | null>(null);
+  const startedRef = useRef(0);
+  const markCreated = useCallback((id: string) => setCreated({ id, started: startedRef.current }), []);
   // The title is the first line's (a personal note's default), until a title is set by hand.
   const [titleAuto, setTitleAutoState] = useState(personal);
   const titleAutoRef = useRef(personal);
@@ -311,6 +317,7 @@ export function useNoteDraft({ noteId, isSpace, canWrite, onCreated, onSaved, cr
           savedRef.current = { title: made.title, body: made.body, tags: made.tags, kind: made.noteKind, sha256: made.bodySha256 };
           setSavedTitle(made.title); setSavedBody(made.body); setSavedTags(made.tags); setSavedKind(made.noteKind);
           loadedRef.current = made.id;
+          markCreated(made.id);
           if (merged.ok && merged.text !== snap.body) {
             setDraftBody(merged.text);
             draftRef.current = { ...draftRef.current, body: merged.text };
@@ -392,6 +399,7 @@ export function useNoteDraft({ noteId, isSpace, canWrite, onCreated, onSaved, cr
         setSaveState({ status: 'saved' });
         if (creating) {
           loadedRef.current = note.id;
+          markCreated(note.id);
           setDraftFolder('');
           // The new note gets its address. Not once the page was left: that
           // would pull the user back.
@@ -406,7 +414,7 @@ export function useNoteDraft({ noteId, isSpace, canWrite, onCreated, onSaved, cr
     const next = chainRef.current.then(() => run());
     chainRef.current = next.catch((err: unknown) => console.error('Note save chain failed', err));
     return next;
-  }, [qc, rebaseOnServer]);
+  }, [qc, rebaseOnServer, markCreated]);
 
   const snapshot = useCallback((): DraftSnapshot => ({ target: targetRef.current, ...draftRef.current, baseSha256: savedRef.current.sha256 }), []);
   // For the page-leave handlers, which outlive a render.
@@ -578,6 +586,8 @@ export function useNoteDraft({ noteId, isSpace, canWrite, onCreated, onSaved, cr
     // closed first) comes back, under its own key.
     const kept = personal && !folder && !seed ? latestNewNoteDraft(api.getWorkspaceId()) : null;
     targetRef.current = newTarget(null, kept?.local);
+    startedRef.current += 1;
+    setStarted(startedRef.current);
     loadedRef.current = null;
     // Match saved===draft for the initial kind so a brand-new note isn't
     // marked dirty before the user types anything.
@@ -734,6 +744,7 @@ export function useNoteDraft({ noteId, isSpace, canWrite, onCreated, onSaved, cr
     openArchived,
     dirty,
     autosave,
+    editorKey: noteId && created?.id !== noteId ? noteId : `new:${noteId ? created?.started : started}`,
     draft: { title: draftTitle, body: draftBody, tags: draftTags, kind: draftKind, folder: draftFolder },
     titleAuto,
     setTitle,

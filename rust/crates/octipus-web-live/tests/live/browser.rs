@@ -2,9 +2,13 @@
 //! text they show (or their `aria-label`); every step waits for its element,
 //! and clicks and keys go through the browser as a person's do.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use chromiumoxide::cdp::browser_protocol::browser::{
+    SetDownloadBehaviorBehavior, SetDownloadBehaviorParams,
+};
+use chromiumoxide::cdp::browser_protocol::dom::SetFileInputFilesParams;
 use chromiumoxide::cdp::browser_protocol::page::{
     EventJavascriptDialogOpening, HandleJavaScriptDialogParams,
 };
@@ -26,6 +30,7 @@ pub struct Tab {
     // Dropped last: the process is killed with it, its profile goes after.
     _browser: Browser,
     _profile: tempfile::TempDir,
+    downloads: tempfile::TempDir,
 }
 
 /// `OCTIPUS_TEST_CHROMIUM`, else the newest one in the Playwright cache.
@@ -62,6 +67,13 @@ impl Tab {
             .unwrap();
         let (browser, mut handler) = Browser::launch(config).await.unwrap();
         tokio::spawn(async move { while handler.next().await.is_some() {} });
+        let downloads = tempfile::tempdir().unwrap();
+        let allow = SetDownloadBehaviorParams::builder()
+            .behavior(SetDownloadBehaviorBehavior::Allow)
+            .download_path(downloads.path().to_string_lossy())
+            .build()
+            .unwrap();
+        browser.execute(allow).await.unwrap();
         let page = browser.new_page("about:blank").await.unwrap();
         let errors = Arc::<Mutex<Vec<String>>>::default();
         let asked = Arc::<Mutex<Vec<String>>>::default();
@@ -92,6 +104,7 @@ impl Tab {
             asked,
             _browser: browser,
             _profile: profile,
+            downloads,
         }
     }
 
@@ -222,6 +235,51 @@ impl Tab {
         .await;
     }
 
+    /// Type `text` wherever the cursor is; without one the page gets the keys.
+    pub async fn keys(&self, text: &str) {
+        let body = self.page.find_element("body").await.unwrap();
+        body.type_str(text).await.unwrap();
+    }
+
+    pub async fn press(&self, key: &str) {
+        let body = self.page.find_element("body").await.unwrap();
+        body.press_key(key).await.unwrap();
+    }
+
+    /// Put `value` in place of what the field holds.
+    pub async fn replace(&self, css: &str, value: &str) {
+        self.click(css, "").await;
+        self.page
+            .evaluate("document.activeElement.select()")
+            .await
+            .unwrap();
+        self.keys(value).await;
+    }
+
+    /// Choose files in a file input, which the page keeps hidden.
+    pub async fn choose(&self, css: &str, files: &[&Path]) {
+        println!("choose {files:?}");
+        let input = self.page.find_element(css).await.unwrap();
+        let mut choice = SetFileInputFilesParams::new(
+            files
+                .iter()
+                .map(|f| f.to_string_lossy().into_owned())
+                .collect::<Vec<_>>(),
+        );
+        choice.backend_node_id = Some(input.backend_node_id);
+        self.page.execute(choice).await.unwrap();
+    }
+
+    /// The downloaded file `name`, once it is whole; removed from the folder.
+    pub async fn downloaded(&self, name: &str) -> Vec<u8> {
+        let file = self.downloads.path().join(name);
+        self.until(&format!("the download {name}"), async || file.exists())
+            .await;
+        let bytes = std::fs::read(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        bytes
+    }
+
     /// Run `script` in every page opened from here on, before the page's own.
     pub async fn before_every_page(&self, script: &str) {
         self.page.evaluate_on_new_document(script).await.unwrap();
@@ -249,6 +307,32 @@ impl Tab {
         let clear =
             "document.querySelector('[data-field=labelled]')?.removeAttribute('data-field')";
         self.page.evaluate(clear).await.unwrap();
+    }
+
+    /// What the field holds, or the address of the page for `location`.
+    pub async fn value(&self, css: &str) -> String {
+        let script = format!(
+            "{0} === 'location' ? location.pathname : document.querySelector({0}).value",
+            json!(css)
+        );
+        let value = self.page.evaluate(script).await.unwrap();
+        value.into_value().unwrap()
+    }
+
+    /// Ask the server as this browser's user, in the workspace `space`: the
+    /// status and the text of the answer. An empty `space` names none.
+    /// Past the browser's cache, which may keep a file seen before for a minute.
+    pub async fn ask(&self, path: &str, space: &str) -> (u16, String) {
+        let script = format!(
+            "async () => {{
+                const [path, space] = {};
+                const r = await fetch(path, {{ cache: 'no-store', credentials: 'include', headers: space ? {{ 'X-Octipus-Workspace': space }} : {{}} }});
+                return [r.status, await r.text()];
+            }}",
+            json!([path, space])
+        );
+        let answer = self.page.evaluate_function(script).await.unwrap();
+        answer.into_value().unwrap()
     }
 
     /// The questions of the page since the last call.
