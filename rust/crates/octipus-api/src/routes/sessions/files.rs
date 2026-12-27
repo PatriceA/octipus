@@ -1172,6 +1172,8 @@ pub(crate) async fn attachments(
             }
             fs.ensure_root()
                 .map_err(|e| Failure::internal(e.to_string()))?;
+            crate::project_folder::ignore_attachments(&fs)
+                .map_err(|e| Failure::internal(e.to_string()))?;
             let mut uploaded = vec![];
             for (_, file, ctype, data) in files {
                 let raw = if file.is_empty() {

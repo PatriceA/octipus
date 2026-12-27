@@ -111,7 +111,7 @@ async fn start(
     .bind(st(&data, "requestKey"))
     .fetch_one(state.db().map_err(|e| internal(&e.to_string()))?)
     .await?;
-    let place = project_folder(state, &s, &data, !again).await?;
+    let place = project_folder(state, &s, &data, !again, again).await?;
     let mut tx = begin(state, &s).await?;
     if again {
         let thread = started(&mut tx, &s, &data, &place).await?;

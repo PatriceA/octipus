@@ -182,3 +182,63 @@ async fn unread_settings_are_no_missing_environments() {
         .to_string();
     assert!(why.contains("settings are unavailable"), "{why}");
 }
+
+/// A copy that fails halfway leaves nothing of its own behind, and what was
+/// there stays.
+#[test]
+fn a_failed_copy_of_uploads_removes_what_it_copied() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let real = |d: &tempfile::TempDir| std::fs::canonicalize(d.path()).unwrap();
+    let (from, to) = (real(&a), real(&b));
+    let uploads = uploads_of("s");
+    for upload in ["u1", "u2", "u3"] {
+        std::fs::create_dir_all(from.join(&uploads).join(upload)).unwrap();
+        std::fs::write(from.join(&uploads).join(upload).join("f"), upload).unwrap();
+    }
+    std::fs::create_dir_all(to.join(&uploads).join("u1")).unwrap();
+    std::fs::write(to.join(&uploads).join("u1/f"), "mine").unwrap();
+    // In the way of the folder of the second.
+    std::fs::write(to.join(&uploads).join("u2"), "").unwrap();
+    let at = |p: &std::path::Path| WorkspaceFs::at(&p.to_string_lossy(), &[]);
+    let mut copied = Vec::new();
+    assert!(copy_uploads(&at(&from), &at(&to), &uploads, &mut copied).is_err());
+    remove_copies(&copied);
+    let left = |dir: &str| -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(to.join(dir))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(left(&uploads), ["u1", "u2"]);
+    assert_eq!(left(&format!("{uploads}/u1")), ["f"]);
+    let kept = std::fs::read_to_string(to.join(&uploads).join("u1/f")).unwrap();
+    assert_eq!(kept, "mine");
+}
+
+/// The `.gitignore` is written once, and never through a link.
+#[test]
+fn attachments_are_ignored_without_touching_what_is_there() {
+    let (dir, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let fs = WorkspaceFs::at(&root.to_string_lossy(), &[]);
+    let ignore = root.join(ATTACHMENTS).join(".gitignore");
+    ignore_attachments(&fs).unwrap();
+    assert_eq!(std::fs::read_to_string(&ignore).unwrap(), "*\n");
+    std::fs::write(&ignore, "own").unwrap();
+    ignore_attachments(&fs).unwrap();
+    assert_eq!(std::fs::read_to_string(&ignore).unwrap(), "own");
+    // A link in its place, to a file that is not there.
+    std::fs::remove_file(&ignore).unwrap();
+    std::os::unix::fs::symlink(other.path().join("made"), &ignore).unwrap();
+    ignore_attachments(&fs).unwrap();
+    // A link in the place of the folder, inside the same files.
+    std::fs::remove_dir_all(root.join(".octipus")).unwrap();
+    std::fs::create_dir_all(root.join(".octipus")).unwrap();
+    std::fs::create_dir(root.join("src")).unwrap();
+    std::os::unix::fs::symlink(root.join("src"), root.join(ATTACHMENTS)).unwrap();
+    ignore_attachments(&fs).unwrap();
+    assert!(!root.join("src/.gitignore").exists());
+    assert!(!other.path().join("made").exists());
+}

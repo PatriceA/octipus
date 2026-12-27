@@ -63,8 +63,8 @@ pub(crate) async fn resolve(
     within(&allowed(state, &mut db, user, ws).await?, path)
 }
 
-/// [`resolve`] of every one of `paths`, in their order.
-pub(crate) async fn resolve_all(
+/// [`new_folder`] of every one of `paths`, in their order.
+pub(crate) async fn new_folders(
     state: &AppState,
     user: &str,
     ws: Option<&str>,
@@ -73,22 +73,18 @@ pub(crate) async fn resolve_all(
     if paths.is_empty() {
         return Vec::new();
     }
-    let files = match connection(state).await {
-        Ok(mut db) => allowed(state, &mut db, user, ws).await,
-        Err(e) => Err(e),
-    };
     let same = |why: &str| {
         paths
             .iter()
             .map(|_| Err(Error::Failed(why.to_owned())))
             .collect()
     };
-    let files = match files {
-        Ok(files) => files,
+    let rule = match Rule::read(state, user, ws).await {
+        Ok(rule) => rule,
         Err(e) => return same(&String::from(e)),
     };
     let asked = paths.clone();
-    tokio::task::spawn_blocking(move || asked.iter().map(|p| within(&files, p)).collect())
+    tokio::task::spawn_blocking(move || asked.iter().map(|p| rule.new_folder(p)).collect())
         .await
         .unwrap_or_else(|e| same(&e.to_string()))
 }
@@ -441,13 +437,16 @@ fn same_folder(a: &str, b: &str) -> bool {
 /// A folder asked for as the project of a session.
 struct Wanted {
     folder: String,
-    in_environment: bool,
+    /// Where it leads: the canonical path that was judged, on this machine.
+    real: String,
+    /// The id of the execution environment it lies in.
+    environment: Option<Value>,
     ssh: bool,
 }
 
 impl Wanted {
     fn is_project_of(&self, context: &Value) -> bool {
-        let now = if self.in_environment {
+        let now = if self.environment.is_some() {
             named_in_environment(context)
         } else {
             named(context)
@@ -457,9 +456,81 @@ impl Wanted {
     }
 }
 
-/// `path` as the project of a session with `context`, in its execution
-/// environment when it has one. Judged as the turns will find it stored: a
-/// link or a relative path can lead into another environment.
+/// What decides whether `user` may choose a project folder in the personal
+/// workspace `ws`, as set now.
+struct Rule {
+    user: String,
+    ws: Option<String>,
+    environments: Vec<Value>,
+    /// The folders without an execution environment.
+    files: WorkspaceFs,
+}
+
+impl Rule {
+    async fn read(state: &AppState, user: &str, ws: Option<&str>) -> Result<Self, Error> {
+        let environments = configured_environments(state)
+            .await
+            .map_err(|e| Error::Failed(e.to_string()))?;
+        let mut db = connection(state).await?;
+        Ok(Self {
+            user: user.to_owned(),
+            ws: ws.map(str::to_owned),
+            environments,
+            files: allowed(state, &mut db, user, ws).await?,
+        })
+    }
+
+    /// `path` as the project of a session with `context`, in its execution
+    /// environment when it has one. Judged as the turns will find it stored:
+    /// a link or a relative path can lead into another environment.
+    fn judge(&self, context: &Value, path: &str) -> Result<Wanted, Error> {
+        let mut asked = context.clone();
+        let mut path = path.to_owned();
+        loop {
+            asked["projectPath"] = json!(path);
+            let environment =
+                environment_for(&self.environments, &self.user, self.ws.as_deref(), &asked)
+                    .map_err(Error::Refused)?;
+            let (folder, real) = if let Some(env) = environment {
+                let folder = environment_cwd(env, Some(&path), env["authority"] == "account")
+                    .map_err(Error::Refused)?;
+                let real = if env["backend"] == "ssh" {
+                    folder.clone()
+                } else {
+                    in_environment(env, Some(&folder))?.root
+                };
+                (folder, real)
+            } else {
+                let folder = within(&self.files, &path)?;
+                (folder.clone(), folder)
+            };
+            if folder == path {
+                return Ok(Wanted {
+                    folder,
+                    real,
+                    environment: environment.map(|env| env["id"].clone()),
+                    ssh: environment.is_some_and(|env| env["backend"] == "ssh"),
+                });
+            }
+            path = folder;
+        }
+    }
+
+    /// `path` as the project of a new conversation, with its links resolved
+    /// unless that leads out of its environment, whose folder may be a link.
+    fn new_folder(&self, path: &str) -> Result<String, Error> {
+        let none = json!({});
+        let wanted = self.judge(&none, path)?;
+        if let Ok(same) = self.judge(&none, &wanted.real)
+            && same.environment == wanted.environment
+        {
+            return Ok(same.folder);
+        }
+        Ok(wanted.folder)
+    }
+}
+
+/// [`Rule::judge`] with the rule as set now.
 async fn wanted(
     state: &AppState,
     user: &str,
@@ -467,38 +538,26 @@ async fn wanted(
     context: &Value,
     path: &str,
 ) -> Result<Wanted, Error> {
-    let all = configured_environments(state)
-        .await
-        .map_err(|e| Error::Failed(e.to_string()))?;
-    let mut asked = context.clone();
-    let mut path = path.to_owned();
-    loop {
-        asked["projectPath"] = json!(path);
-        let environment = environment_for(&all, user, ws, &asked).map_err(Error::Refused)?;
-        let folder = match environment {
-            Some(env) => {
-                let folder = environment_cwd(env, Some(&path), env["authority"] == "account")
-                    .map_err(Error::Refused)?;
-                if env["backend"] != "ssh" {
-                    in_environment(env, Some(&folder))?;
-                }
-                folder
-            }
-            None => resolve(state, user, ws, &path).await?,
-        };
-        if folder == path {
-            return Ok(Wanted {
-                folder,
-                in_environment: environment.is_some(),
-                ssh: environment.is_some_and(|env| env["backend"] == "ssh"),
-            });
-        }
-        path = folder;
-    }
+    Rule::read(state, user, ws).await?.judge(context, path)
 }
 
-/// The context of a new conversation of `user` in the workspace `ws` that
-/// works in `path`: the rule of [`for_message`], before anything is stored.
+/// `path` as the project folder of a new conversation of `user` in the
+/// personal workspace `ws`, by the rule its turns follow: in the folders of
+/// the execution environment that applies, the default one included, else as
+/// [`resolve`]. Asked before anything is stored.
+///
+/// # Errors
+/// Why the folder is refused, naming `path`, or what failed.
+pub(crate) async fn new_folder(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    path: &str,
+) -> Result<String, Error> {
+    Rule::read(state, user, ws).await?.new_folder(path)
+}
+
+/// The context of a new conversation that works in `path` ([`new_folder`]).
 ///
 /// # Errors
 /// `Refused` when the folder is refused.
@@ -515,8 +574,7 @@ pub(crate) async fn for_new(
     {
         return Err(NotAssigned::Refused(NOT_IN_SPACES.into()));
     }
-    let wanted = wanted(state, user, ws, &json!({}), path).await?;
-    Ok(context(&wanted.folder))
+    Ok(context(&new_folder(state, user, ws, path).await?))
 }
 
 /// What the context of a new session says about its project `folder`.
@@ -656,9 +714,8 @@ async fn assign_to(
         return Err(NotAssigned::Refused(NOT_IN_SPACES.into()));
     }
     let context = context_of(db, session).await?;
-    let wanted = wanted(state, user, ws, &context, path).await?;
-    let there = |context: &Value| wanted.is_project_of(context);
-    if there(&context) {
+    let mut wanted = self::wanted(state, user, ws, &context, path).await?;
+    if wanted.is_project_of(&context) {
         return Ok(());
     }
     let busy = || {
@@ -697,10 +754,49 @@ async fn assign_to(
             rows.flush().await;
         }
     }
-    if unbegun.is_some() && !wanted.ssh {
-        carry_uploads(state, user, ws, session, &wanted.folder).await?;
+    let mut copied = Vec::new();
+    if let Some(before) = unbegun {
+        // It may have changed while the lane was taken.
+        let now = context_of(db, session).await?;
+        if now != context {
+            wanted = self::wanted(state, user, ws, &now, path).await?;
+            if wanted.is_project_of(&now) {
+                return Ok(());
+            }
+        }
+        if now.get("projectPath") != before.get("projectPath") {
+            return Err(busy());
+        }
+        if !wanted.ssh {
+            copied = carry_uploads(state, user, ws, session, &wanted.real).await?;
+        }
     }
-    let saved = sqlx::query(
+    let saved = save_folder(db, session, &wanted.folder, unbegun).await;
+    if matches!(saved, Ok(true)) {
+        return Ok(());
+    }
+    // The work found may be another run that chose this same folder, and an
+    // error may have come after the folder was stored.
+    let now = context_of(db, session).await?;
+    if wanted.is_project_of(&now) {
+        return Ok(());
+    }
+    tokio::task::spawn_blocking(move || remove_copies(&copied))
+        .await
+        .map_err(|e| e.to_string())?;
+    saved?;
+    Err(busy())
+}
+
+/// Stores `folder` as the project of `session`, unless work holds the one it
+/// has; with `unbegun` as [`assign_to`] says. Answers whether it did.
+async fn save_folder(
+    db: &sqlx::PgPool,
+    session: &str,
+    folder: &str,
+    unbegun: Option<&Value>,
+) -> Result<bool, String> {
+    sqlx::query(
         "UPDATE sessions SET context = coalesce(context, '{}'::jsonb) || $2::jsonb, updated_at = now()
           WHERE id::text = $1
             AND (NOT $3 OR context->>'projectPath' IS NOT DISTINCT FROM $4
@@ -716,64 +812,94 @@ async fn assign_to(
                                                    WHERE c.pipeline_id = p.id))))",
     )
     .bind(session)
-    .bind(self::context(&wanted.folder).to_string())
+    .bind(context(folder).to_string())
     .bind(unbegun.is_some())
     .bind(unbegun.and_then(|c| c.get("projectPath")?.as_str()))
     .execute(db)
     .await
-    .map_err(|e| e.to_string())?;
-    if saved.rows_affected() == 0 {
-        // The work found may be another run that chose this same folder.
-        let now = context_of(db, session).await?;
-        if !there(&now) {
-            return Err(busy());
-        }
-    }
-    Ok(())
+    .map(|saved| saved.rows_affected() > 0)
+    .map_err(|e| e.to_string())
 }
+
+/// Where chats keep the files attached to them, in the folder they work in.
+const ATTACHMENTS: &str = ".octipus/attachments";
 
 /// Where the uploads of `session` go in the folder its turns work in.
 pub(crate) fn uploads_of(session: &str) -> String {
-    format!(".octipus/attachments/{session}")
+    format!("{ATTACHMENTS}/{session}")
 }
 
-/// Copy what was uploaded to `session` before it had a project into `folder`,
-/// where the message names it by the same path. Nothing else of the workspace
-/// files becomes readable.
+/// `path` in `fs` itself, not where a link in it would lead.
+fn place(fs: &WorkspaceFs, path: &str) -> std::io::Result<PathBuf> {
+    let at = std::fs::canonicalize(&fs.root)?.join(path);
+    match fs.resolve(path) {
+        Ok(real) if std::path::Path::new(&real) == at => Ok(at),
+        _ => Err(std::io::Error::other(format!("{path} is a link"))),
+    }
+}
+
+/// Keeps the attachments in `fs` out of a git repository there, with a
+/// `.gitignore` beside them. One that exists stays as it is. Call it before
+/// a file is stored.
+///
+/// # Errors
+/// It cannot be written.
+pub(crate) fn ignore_attachments(fs: &WorkspaceFs) -> std::io::Result<()> {
+    std::fs::create_dir_all(&fs.root)?;
+    let dir = match place(fs, ATTACHMENTS) {
+        Ok(dir) => dir,
+        // `*` there would hide the files of another folder.
+        Err(why) => {
+            tracing::warn!(%why, "Attachments are stored without a .gitignore");
+            return Ok(());
+        }
+    };
+    octipus_models::media::keep_out_of_git(&dir)
+}
+
+/// Copy what was uploaded to `session` before it had a project into the
+/// canonical `folder`, where the message names it by the same path. Nothing
+/// else of the workspace files becomes readable. Answers the copies made;
+/// after an error none is left.
 async fn carry_uploads(
     state: &AppState,
     user: &str,
     ws: Option<&str>,
     session: &str,
     folder: &str,
-) -> Result<(), NotAssigned> {
+) -> Result<Vec<PathBuf>, NotAssigned> {
     let from = match environment_files(state, user, ws, session).await? {
         Some(files) => files,
         None => allowed(state, &mut *connection(state).await?, user, ws).await?,
     };
     let to = WorkspaceFs::at(folder, &[]);
     let uploads = uploads_of(session);
-    tokio::task::spawn_blocking(move || copy_uploads(&from, &to, &uploads))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| {
-            NotAssigned::Failed(format!(
-                "The attached files could not be copied to the project folder: {e}"
-            ))
-        })
+    tokio::task::spawn_blocking(move || {
+        let mut copied = Vec::new();
+        match copy_uploads(&from, &to, &uploads, &mut copied) {
+            Ok(()) => Ok(copied),
+            Err(e) => {
+                remove_copies(&copied);
+                Err(e)
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| {
+        NotAssigned::Failed(format!(
+            "The attached files could not be copied to the project folder: {e}"
+        ))
+    })
 }
 
-fn copy_uploads(from: &WorkspaceFs, to: &WorkspaceFs, uploads: &str) -> std::io::Result<()> {
-    use std::path::Path;
-    // The place itself: a link in it would lead to other files.
-    let place = |fs: &WorkspaceFs, path: &str| -> std::io::Result<PathBuf> {
-        let at = std::fs::canonicalize(&fs.root)?.join(path);
-        match fs.resolve(path) {
-            Ok(real) if Path::new(&real) == at => Ok(at),
-            _ => Err(std::io::Error::other(format!("{path} is a link"))),
-        }
-    };
-    if std::fs::symlink_metadata(Path::new(&from.root).join(uploads)).is_err() {
+fn copy_uploads(
+    from: &WorkspaceFs,
+    to: &WorkspaceFs,
+    uploads: &str,
+    copied: &mut Vec<PathBuf>,
+) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(std::path::Path::new(&from.root).join(uploads)).is_err() {
         return Ok(());
     }
     // `<uploads>/<upload>/<name>`, as stored.
@@ -790,13 +916,34 @@ fn copy_uploads(from: &WorkspaceFs, to: &WorkspaceFs, uploads: &str) -> std::io:
             if !file.file_type()?.is_file() || target.exists() {
                 continue;
             }
+            ignore_attachments(to)?;
             let new = target.with_file_name(format!(".{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(new.parent().unwrap_or(&new))?;
+            // Whichever of the two is there when something fails goes.
+            copied.push(new.clone());
             std::fs::copy(file.path(), &new)?;
             std::fs::rename(&new, &target)?;
+            copied.pop();
+            copied.push(target);
         }
     }
     Ok(())
+}
+
+/// Removes the copies `copied`, and the folders of their uploads that are
+/// empty then.
+fn remove_copies(copied: &[PathBuf]) {
+    for file in copied {
+        if let Err(why) = std::fs::remove_file(file)
+            && why.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(file = %file.display(), %why, "Could not remove the copy of an attachment");
+        }
+        // `<session>/<upload>`; one that still holds a file stays.
+        for dir in file.ancestors().skip(1).take(2) {
+            let _ = std::fs::remove_dir(dir);
+        }
+    }
 }
 
 /// Everything `user` may work in on this machine in the personal workspace

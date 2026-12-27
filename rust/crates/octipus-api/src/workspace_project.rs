@@ -95,7 +95,7 @@ async fn repos(db: impl sqlx::PgExecutor<'_>, ws: &str) -> Result<Vec<Repo>, sql
 /// checked now.
 async fn answer(state: &AppState, user: &str, ws: &str, p: Project) -> Reply {
     let paths = p.repos.iter().map(|r| r.root.clone()).collect();
-    let found = project_folder::resolve_all(state, user, Some(ws), paths).await;
+    let found = project_folder::new_folders(state, user, Some(ws), paths).await;
     let repos: Vec<Value> = p
         .repos
         .iter()
@@ -283,7 +283,7 @@ async fn checked(
         .filter(|i| !known.contains(repos[*i].root.as_str()))
         .collect();
     let paths = new.iter().map(|i| repos[*i].root.clone()).collect();
-    let found = project_folder::resolve_all(state, user, Some(ws), paths).await;
+    let found = project_folder::new_folders(state, user, Some(ws), paths).await;
     for (i, found) in new.into_iter().zip(found) {
         match found {
             // A line of a prompt names it.
@@ -572,7 +572,7 @@ pub(crate) async fn default_folder(
     let Some(root) = root else {
         return Ok(None);
     };
-    match project_folder::resolve(state, user, Some(ws), &root).await {
+    match project_folder::new_folder(state, user, Some(ws), &root).await {
         Ok(folder) => Ok(Some(folder)),
         Err(Error::Refused(why)) => Err(Error::Refused(format!(
             "The default repository of this workspace cannot be used. {why} Choose another default, name a folder, or start without a project folder."

@@ -2436,7 +2436,7 @@ pub(crate) async fn start_session_with(
         .fetch_one(state.db().map_err(|e| internal(&e.to_string()))?)
         .await?;
         // Maintenance works in the maintenance runtime's own folders.
-        let place = project_folder(&state, &s, &data, !again && maintenance.is_none()).await?;
+        let place = project_folder(&state, &s, &data, !again && maintenance.is_none(), again).await?;
         let mut tx = begin(&state, &s).await?;
         let repair_revision: Option<i32> = if maintenance.is_some() {
             let found: Option<(bool, String, i32)> = sqlx::query_as(
@@ -2606,13 +2606,25 @@ impl Place {
     }
 }
 
-/// The request's `projectPath`, resolved to a folder its owner may use: null
-/// for none, and without one, if `by_default`, the default repository.
-async fn project_folder(state: &AppState, s: &Scope, data: &Value, by_default: bool) -> R<Place> {
-    use crate::project_folder::{Error, resolve};
+/// The request's `projectPath`, resolved to a folder its owner may use for a
+/// new conversation: null for none, and without one, if `by_default`, the
+/// default repository. `again`: the request is answered with the session it
+/// started, also when that folder is no longer one for a new conversation.
+async fn project_folder(
+    state: &AppState,
+    s: &Scope,
+    data: &Value,
+    by_default: bool,
+    again: bool,
+) -> R<Place> {
+    use crate::project_folder::{Error, new_folder, resolve};
     let default = data.get("projectPath").is_none();
     let found = match data.get("projectPath").and_then(Value::as_str) {
-        Some(path) => resolve(state, &s.user, Some(&s.ws), path).await.map(Some),
+        Some(path) => match new_folder(state, &s.user, Some(&s.ws), path).await {
+            Err(Error::Refused(_)) if again => resolve(state, &s.user, Some(&s.ws), path).await,
+            found => found,
+        }
+        .map(Some),
         None if default && by_default => {
             crate::workspace_project::default_folder(state, &s.user, &s.ws).await
         }

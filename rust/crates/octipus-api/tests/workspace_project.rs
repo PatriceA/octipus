@@ -85,14 +85,7 @@ impl World {
                 .await
                 .unwrap();
         }
-        let state = AppState::new(None, None).unwrap().with_native(Native::new(
-            pool.clone(),
-            Env::from([(
-                "MASTER_KEY".to_owned(),
-                "test-only-master-key-0123456789abcdef".to_owned(),
-            )]),
-        ));
-        let app = router(Arc::new(state));
+        let app = app(&pool);
         Self {
             pg,
             pool,
@@ -191,6 +184,18 @@ impl World {
         self.pool.close().await;
         drop(self.pg);
     }
+}
+
+/// The server with the settings as stored now.
+fn app(pool: &PgPool) -> axum::Router {
+    let state = AppState::new(None, None).unwrap().with_native(Native::new(
+        pool.clone(),
+        Env::from([(
+            "MASTER_KEY".to_owned(),
+            "test-only-master-key-0123456789abcdef".to_owned(),
+        )]),
+    ));
+    router(Arc::new(state))
 }
 
 fn uri(ws: &str) -> String {
@@ -742,6 +747,122 @@ async fn a_token_needs_the_write_scope_to_save() {
             assert!(body["error"].as_str().unwrap().contains("api:write"));
         }
         assert_eq!(w.get(PROJECT).await["revision"], revision);
+    }
+    w.end().await;
+}
+
+/// With a default execution environment its folders decide for the list, a
+/// thread, a goal's session and the default repository alike, though the
+/// workspace paths say the opposite. A refusal stores nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[allow(clippy::too_many_lines)] // one world, every way to start work
+async fn new_work_follows_the_default_environment() {
+    let mut w = World::new().await;
+    let granted = w.outside.path().canonicalize().unwrap();
+    let inside = granted.join("inside");
+    std::fs::create_dir(&inside).unwrap();
+    std::os::unix::fs::symlink(&inside, granted.join("same")).unwrap();
+    let api = w.repo("api");
+    // Saved before the environment was: it stays, and says that it cannot run.
+    w.repos(PROJECT, json!([{"rootPath": api, "isDefault": true}]))
+        .await;
+    let old = w.thread(1, Some(json!(api))).await;
+    assert_eq!(w.folder(&old).await, Some(api.clone()));
+    let environments = json!([{
+        "id": "e", "name": "e", "userId": ALICE, "workspaceId": null, "backend": "host",
+        "hostIdentity": true, "roots": [granted], "enabled": true, "isDefault": true, "revision": 1,
+    }]);
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('security.executionEnvironments', $1, 'json', 'test')")
+        .bind(environments.to_string())
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    w.app = app(&w.pool);
+    let listed = w.get(PROJECT).await;
+    assert_eq!(listed["repos"][0]["available"], false, "{listed}");
+    let reason = listed["repos"][0]["reason"].as_str().unwrap().to_owned();
+    assert!(reason.contains("approved folders"), "{reason}");
+    exec(
+        &w.pool,
+        &format!("INSERT INTO companion_settings (user_id, workspace_id, enabled, autonomy) VALUES ('{ALICE}', '{PROJECT}', true, 'coordinate')"),
+    )
+    .await;
+    let (status, goal) = w
+        .send(
+            "POST",
+            "/api/companion/goals",
+            "alice",
+            PROJECT,
+            Some(json!({"requestKey": key(2), "title": "Tabs", "request": "Use tabs", "outcome": "Tabs",
+                        "acceptanceCriteria": ["No spaces"]})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{goal}");
+    let id = goal["id"].as_str().unwrap();
+    let session = async |n: u32, path: Option<Value>| {
+        let revision: i32 =
+            sqlx::query_scalar("SELECT revision FROM companion_goals WHERE id::text = $1")
+                .bind(id)
+                .fetch_one(&w.pool)
+                .await
+                .unwrap();
+        let mut body = json!({"requestKey": key(n), "expectedRevision": revision});
+        if let Some(path) = path {
+            body["projectPath"] = path;
+        }
+        let uri = format!("/api/companion/goals/{id}/sessions");
+        w.send("POST", &uri, "alice", PROJECT, Some(body)).await
+    };
+
+    let stored = async || (w.count("companion_goals").await, w.count("sessions").await);
+    let before = stored().await;
+    for path in [Some(json!(api)), None] {
+        for (status, body) in [
+            w.thread(3, path.clone()).await,
+            session(3, path.clone()).await,
+        ] {
+            assert_eq!(
+                (status, &body["code"]),
+                (StatusCode::FORBIDDEN, &json!("scope_unavailable")),
+                "{path:?} {body}"
+            );
+            let why = body["error"].as_str().unwrap();
+            assert!(why.contains(&reason), "{why}");
+            assert_eq!(why.contains("default repository"), path.is_none(), "{why}");
+        }
+    }
+    assert_eq!(stored().await, before);
+    // A request sent again is still answered with its thread.
+    assert_eq!(w.thread(1, Some(json!(api))).await, old);
+
+    let revision = listed["revision"].clone();
+    let (status, body) = w
+        .put(
+            PROJECT,
+            json!({"expectedRevision": revision, "repos": [{"rootPath": w.repo("web")}]}),
+        )
+        .await;
+    assert_eq!(
+        (status, &body["code"]),
+        (StatusCode::BAD_REQUEST, &json!("folder_unavailable")),
+        "{body}"
+    );
+    let saved = w
+        .repos(
+            PROJECT,
+            json!([{"rootPath": api}, {"rootPath": granted.join("same"), "isDefault": true}]),
+        )
+        .await;
+    assert_eq!(saved["repos"][1]["rootPath"], json!(inside));
+    assert_eq!(saved["repos"][1]["available"], true, "{saved}");
+    let mut n = 3;
+    for path in [Some(json!(inside)), Some(json!(granted.join("same"))), None] {
+        n += 1;
+        let made = w.thread(n, path.clone()).await;
+        assert_eq!(w.folder(&made).await, Some(inside.clone()), "{path:?}");
+        assert_eq!(w.thread(n, path.clone()).await, made);
+        let made = session(n, path.clone()).await;
+        assert_eq!(w.folder(&made).await, Some(inside.clone()), "{path:?}");
     }
     w.end().await;
 }

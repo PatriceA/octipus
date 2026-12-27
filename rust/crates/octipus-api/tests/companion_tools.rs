@@ -916,6 +916,52 @@ async fn companion_starts_work_in_the_repository_it_names() {
     }
     let after: i64 = sqlx::query_scalar(sessions).fetch_one(&pool).await.unwrap();
     assert_eq!(after, before);
+
+    // Execution environments decide instead, also another one than the
+    // Companion itself works in.
+    let (home, other) = (
+        outside.path().canonicalize().unwrap().join("home"),
+        outside.path().canonicalize().unwrap().join("other"),
+    );
+    std::fs::create_dir(&home).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    let environment = |id: &str, root: &std::path::Path, default: bool| {
+        json!({ "id": id, "name": id, "userId": ALICE, "workspaceId": null, "backend": "host", "hostIdentity": true,
+                "roots": [root], "enabled": true, "isDefault": default, "revision": 1 })
+    };
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('security.executionEnvironments', $1, 'json', 'test')")
+        .bind(json!([environment("home", &home, true), environment("other", &other, false)]).to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let state = Arc::new(AppState::new(None, None).unwrap().with_native(Native::new(
+        pool.clone(),
+        HashMap::from([(
+            "MASTER_KEY".to_owned(),
+            "test-only-master-key-0123456789abcdef".to_owned(),
+        )]),
+    )));
+    for (path, may) in [(&home, true), (&other, true), (&web, false)] {
+        n += 1;
+        let args = json!({ "requestKey": key(n), "title": "Notes", "request": "Ship them",
+                           "projectPath": path, "basis": basis });
+        let made = run(
+            &state,
+            &sup(n).await,
+            "user",
+            "companion__start_thread",
+            args,
+        )
+        .await;
+        if may {
+            assert_eq!(worked(made).await, shown(path));
+        } else {
+            let answer = made.map_or_else(|e| e, |v| v.to_string());
+            assert!(answer.contains("approved folders"), "{answer}");
+        }
+    }
+    let last: i64 = sqlx::query_scalar(sessions).fetch_one(&pool).await.unwrap();
+    assert_eq!(last, after + 2);
     pool.close().await;
     drop(pg);
 }
