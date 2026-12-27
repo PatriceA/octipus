@@ -130,6 +130,17 @@ async fn main() -> anyhow::Result<()> {
         let args = std::env::args_os().skip(2).collect();
         std::process::exit(octipus_tools::shell::bridge::run(args).await);
     }
+    // The slot a vendor CLI's build waits for and holds (known issue #92).
+    let mut args = std::env::args().skip(1);
+    if let (Some(mode), Some(shell)) = (args.next(), args.next())
+        && [
+            octipus_tools::heavy::WAIT_ARG,
+            octipus_tools::heavy::HOLD_ARG,
+        ]
+        .contains(&&*mode)
+    {
+        std::process::exit(octipus_tools::heavy::run(&mode, &shell));
+    }
     let cli = Cli::parse();
     if matches!(cli.command, Command::CliShellGuard) {
         return cli_shell_guard();
@@ -245,7 +256,10 @@ fn cli_shell_guard() -> anyhow::Result<()> {
     let mut raw = String::new();
     // Unreadable input fails open, as Node's hook script: a guard bug must not wedge every shell call.
     if std::io::stdin().read_to_string(&mut raw).is_ok() {
-        let out = octipus_tools::cli_agent::shell_guard::hook_output(&raw);
+        let mut out = octipus_tools::cli_agent::shell_guard::hook_output(&raw);
+        if out.is_empty() {
+            out = octipus_tools::heavy::hook_output(&raw);
+        }
         std::io::stdout().write_all(out.as_bytes())?;
     }
     Ok(())

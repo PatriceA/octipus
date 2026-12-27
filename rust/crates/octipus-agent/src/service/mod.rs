@@ -47,7 +47,7 @@ pub use followups::{FollowupStore, MemFollowups, PgFollowups};
 pub use replace::Replaced;
 pub use store::{
     ChatStore, MessageCursor, NewMessage, PgChatStore, SessionRow, SessionStats, StoreError,
-    UsageContext, generation_of, tool_sink, usage_metadata,
+    UsageContext, began_without_instructions, generation_of, tool_sink, usage_metadata,
 };
 pub use turns::{SessionTurns, TurnCancelled, TurnKind, TurnOptions, TurnReservation};
 

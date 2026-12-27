@@ -427,3 +427,84 @@ fn cli_shell_guard_hook_command_runs_from_a_path_with_spaces() {
     let response: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(response["hookSpecificOutput"]["permissionDecision"], "deny");
 }
+
+/// Known issue #92: with the limit at 2, three vendor agents that start a
+/// build at once run at most two at a time, each through its own hook, and a
+/// slot is free again once its build has ended.
+#[test]
+fn builds_of_three_vendor_agents_run_two_at_a_time_issue92() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let make = dir.path().join("make");
+    std::fs::write(
+        &make,
+        "#!/bin/sh\necho start >> \"$BUILD_LOG\"\nsleep 1\necho end >> \"$BUILD_LOG\"\nexit 3\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&make, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let log = dir.path().join("log");
+    let limits = octipus_tools::heavy::HeavyLimits {
+        max: 2,
+        dir: dir.path().join("slots"),
+        ..Default::default()
+    }
+    .to_env();
+    let path = format!(
+        "{}:{}",
+        dir.path().display(),
+        std::env::var("PATH").unwrap()
+    );
+    let run = |program: &str, args: &[&str], stdin: &str| {
+        let mut child = Command::new(program)
+            .args(args)
+            .env(octipus_tools::heavy::HEAVY_ENV, &limits)
+            .env("BUILD_LOG", &log)
+            .env("PATH", &path)
+            .current_dir(dir.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(stdin.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    std::thread::scope(|s| {
+        for _ in 0..3 {
+            s.spawn(|| {
+                let call = serde_json::json!({ "tool_name": "Bash",
+                    "permission_mode": "bypassPermissions", "cwd": dir.path(),
+                    "tool_input": { "command": "make" } });
+                let hook = run(
+                    env!("CARGO_BIN_EXE_octipus"),
+                    &["cli-shell-guard"],
+                    &call.to_string(),
+                );
+                let answer: serde_json::Value = serde_json::from_slice(&hook.stdout).unwrap();
+                let command = answer["hookSpecificOutput"]["updatedInput"]["command"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+                let built = run("sh", &["-c", &command], "");
+                assert_eq!(built.status.code(), Some(3), "the command's own exit code");
+                assert!(built.stderr.is_empty(), "{:?}", built.stderr);
+            });
+        }
+    });
+    let (mut now, mut peak, mut ended) = (0, 0, 0);
+    for line in std::fs::read_to_string(&log).unwrap().lines() {
+        if line == "start" {
+            now += 1;
+            peak = std::cmp::max(peak, now);
+        } else {
+            now -= 1;
+            ended += 1;
+        }
+    }
+    assert_eq!((peak, ended), (2, 3));
+}

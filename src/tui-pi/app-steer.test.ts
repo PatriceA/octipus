@@ -40,14 +40,14 @@ vi.mock('@/client/cli-session', () => ({ readCliSession: () => null, clearCliSes
 const strip = (lines: readonly string[]) => lines.join('\n').replace(/\x1b\[[0-9;]*m/g, '');
 const ESC = '\x1b';
 
-function mount(options: { followUp?: FollowUp; settingsPath?: string } = {}) {
+function mount(options: { followUp?: FollowUp; settingsPath?: string; projectPath?: string } = {}) {
   let root!: Container;
   let input: (data: string) => unknown = () => undefined;
   const tui = {
     addChild: (child: Container) => { root = child; }, setFocus: vi.fn(), requestRender: vi.fn(), hasOverlay: () => false,
     addInputListener: (fn: (data: string) => unknown) => { input = fn; }, terminal: { rows: 30, columns: 100 },
   } as unknown as TUI;
-  const app = new OctipusTuiApp(tui, { followUp: options.followUp ?? 'steer', ...(options.settingsPath ? { settingsPath: options.settingsPath } : {}) });
+  const app = new OctipusTuiApp(tui, { followUp: options.followUp ?? 'steer', ...(options.settingsPath ? { settingsPath: options.settingsPath } : {}), ...(options.projectPath ? { projectPath: options.projectPath } : {}) });
   const composer = root.children.find((c) => c instanceof Composer) as Composer;
   gateway.listener({ kind: 'status', status: 'connected' });
   return {
@@ -180,4 +180,39 @@ test('/followup saves the default in tui.json', async () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('a steer the server does not take comes back to the composer, and names no folder once the chat has begun', async () => {
+  const t = mount({ projectPath: '/srv/app' });
+  t.submit('first');
+  gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: t.turnId() });
+  t.submit('second');
+  expect(gateway.sendChat.mock.calls.map(call => call[2])).toEqual(['/srv/app', undefined]);
+  gateway.listener({ kind: 'error', code: 'RATE_LIMITED', message: 'Too many messages', turnId: t.turnId() });
+  expect(t.composer.getText()).toBe('second');
+  expect(t.screen()).not.toContain('waiting to be read');
+  await t.app.stop();
+});
+
+test('a refused first message and its refused steer come back in the order they were sent', async () => {
+  const t = mount({ projectPath: '/srv/app' });
+  t.submit('first');
+  const first = t.turnId();
+  t.submit('second');
+  const steer = t.turnId();
+  for (const turnId of [first, steer]) gateway.listener({ kind: 'error', code: 'SESSION_ERROR', message: 'Database is away', turnId });
+  expect(t.composer.getText()).toBe('first\nsecond');
+  await t.app.stop();
+});
+
+test('a steer that Esc brought back does not come back twice', async () => {
+  const t = mount();
+  t.submit('first');
+  gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: t.turnId() });
+  t.submit('second');
+  const steer = t.turnId();
+  t.key(ESC);
+  gateway.listener({ kind: 'error', code: 'RATE_LIMITED', message: 'Too many messages', turnId: steer });
+  expect(t.composer.getText()).toBe('second');
+  await t.app.stop();
 });

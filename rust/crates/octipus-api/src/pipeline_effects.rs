@@ -543,6 +543,10 @@ impl NativeEffects {
                 Err(e) => return failed(e),
             },
         };
+        let system = match crate::workspace_project::instructions(db, &o.session).await {
+            Ok(instructions) => role.system.clone() + &instructions,
+            Err(e) => return failed(e),
+        };
         let topic = role.topic.clone();
         let Ok(handle) = host
             .spawn(SpawnOptions {
@@ -659,7 +663,7 @@ impl NativeEffects {
                 .with_cli_turn(Some(executor.clone()), false)
                 .with_cli_scope(Some(id.clone()), topic, run.role.clone()),
             config,
-            role.system.clone(),
+            system,
             tools,
         )
         .with_handle(Arc::clone(&handle))
@@ -1767,7 +1771,15 @@ impl NativeEffects {
         let exec = self.command_tools(&req.pipeline_id, &req.role).await;
         let budget: Duration = apply
             .iter()
-            .map(|(h, _)| Duration::from_millis(h.timeout_ms) + HOOK_OVERHEAD)
+            .map(|(h, _)| {
+                // A build may first wait for others to finish (#92).
+                let wait = if octipus_tools::heavy::is_heavy(&h.command) {
+                    octipus_tools::heavy::WAIT
+                } else {
+                    Duration::ZERO
+                };
+                Duration::from_millis(h.timeout_ms) + HOOK_OVERHEAD + wait
+            })
             .sum();
         let deadline = tokio::time::Instant::now() + budget;
         for (hook, run_in) in apply {

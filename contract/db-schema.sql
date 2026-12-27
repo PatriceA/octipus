@@ -3305,6 +3305,18 @@ CREATE TABLE public.session_followups (
 
 
 --
+-- Name: session_instructions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.session_instructions (
+    session_id uuid NOT NULL,
+    generation text NOT NULL,
+    instructions text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: sessions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -3920,6 +3932,32 @@ CREATE TABLE public.workspace_members (
     CONSTRAINT workspace_members_remote_owner_chk CHECK (((role <> 'owner'::text) OR (NOT public.workspace_member_is_remote(user_id)))),
     CONSTRAINT workspace_members_role_check CHECK ((role = ANY (ARRAY['owner'::text, 'editor'::text, 'commenter'::text, 'viewer'::text, 'guest'::text]))),
     CONSTRAINT workspace_members_scope_chk CHECK (((role = 'guest'::text) = (scope IS NOT NULL)))
+);
+
+
+--
+-- Name: workspace_project_repos; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.workspace_project_repos (
+    workspace_id uuid NOT NULL,
+    root_path text NOT NULL,
+    base_branch text,
+    is_default boolean DEFAULT false NOT NULL,
+    "position" integer DEFAULT 0 NOT NULL
+);
+
+
+--
+-- Name: workspace_projects; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.workspace_projects (
+    workspace_id uuid NOT NULL,
+    instructions text DEFAULT ''::text NOT NULL,
+    revision integer DEFAULT 1 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT workspace_projects_instructions_chk CHECK ((char_length(instructions) <= 16000))
 );
 
 
@@ -5035,6 +5073,14 @@ ALTER TABLE ONLY public.session_followups
 
 
 --
+-- Name: session_instructions session_instructions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_instructions
+    ADD CONSTRAINT session_instructions_pkey PRIMARY KEY (session_id);
+
+
+--
 -- Name: sessions sessions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5312,6 +5358,22 @@ ALTER TABLE ONLY public.workspace_invites
 
 ALTER TABLE ONLY public.workspace_members
     ADD CONSTRAINT workspace_members_pkey PRIMARY KEY (workspace_id, user_id);
+
+
+--
+-- Name: workspace_project_repos workspace_project_repos_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workspace_project_repos
+    ADD CONSTRAINT workspace_project_repos_pkey PRIMARY KEY (workspace_id, root_path);
+
+
+--
+-- Name: workspace_projects workspace_projects_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workspace_projects
+    ADD CONSTRAINT workspace_projects_pkey PRIMARY KEY (workspace_id);
 
 
 --
@@ -7593,6 +7655,13 @@ CREATE INDEX workspace_members_user_idx ON public.workspace_members USING btree 
 
 
 --
+-- Name: workspace_project_repos_default_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX workspace_project_repos_default_uq ON public.workspace_project_repos USING btree (workspace_id) WHERE is_default;
+
+
+--
 -- Name: workspace_repos_package_name_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -9292,6 +9361,14 @@ ALTER TABLE ONLY public.session_followups
 
 
 --
+-- Name: session_instructions session_instructions_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_instructions
+    ADD CONSTRAINT session_instructions_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
+
+
+--
 -- Name: sessions sessions_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -9617,6 +9694,22 @@ ALTER TABLE ONLY public.workspace_members
 
 ALTER TABLE ONLY public.workspace_members
     ADD CONSTRAINT workspace_members_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: workspace_project_repos workspace_project_repos_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workspace_project_repos
+    ADD CONSTRAINT workspace_project_repos_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: workspace_projects workspace_projects_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workspace_projects
+    ADD CONSTRAINT workspace_projects_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
 
 
 --

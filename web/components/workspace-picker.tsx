@@ -1,6 +1,6 @@
 'use client';
 
-import { Archive, Briefcase, Check, ChevronDown, Globe, Link2, Pencil, Plus, Search, Send, Settings, Users, UsersRound, type LucideIcon } from 'lucide-react';
+import { Archive, Briefcase, Check, ChevronDown, Globe, Link2, Pencil, Plus, Search, Send, Settings, SlidersHorizontal, Users, UsersRound, type LucideIcon } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { useWorkspaceOverview } from '@/hooks/useWorkspaceOverview';
@@ -476,6 +476,10 @@ export function WorkspacePicker() {
               </div>
               <div className="border-t border-outline-variant/40 py-0.5">
                 {activeWorkspace?.kind === 'personal' && <>
+                  <button type="button" onClick={() => { router.push('/workspace-setup'); close(); }} className={listAction}>
+                    <SlidersHorizontal aria-hidden className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">set up {activeWorkspace.name}…</span>
+                  </button>
                   <button type="button" onClick={() => { setRenameName(activeWorkspace.name); setRenameError(null); }} className={listAction}>
                     <Pencil aria-hidden className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">rename {activeWorkspace.name}…</span>

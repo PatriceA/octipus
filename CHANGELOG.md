@@ -123,6 +123,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
+- **`projectPath` of a chat message counts.** `POST /api/chat` and the gateway's
+  `chat.send` ignored it. A new conversation now works in that folder. A folder
+  outside the allowed ones is refused, and so is another folder for an existing
+  conversation. The terminal app sends the folder it was started in: start it in a
+  folder of `workspace.additionalPaths` or the workspace files.
+
 - Build the backend with Rust 1.101.0 in development, CI, and Docker.
 - **Plugins that need Node.js are refused.** A package whose server starts with
   Node.js, Bun or Deno can no longer be installed. One you already have stays
@@ -243,11 +249,31 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Instructions and repositories for a workspace.** The owner of a personal
+  workspace can give it instructions that every new conversation there follows,
+  including child agents, pipeline stages, vendor CLIs and Companion, and a list of
+  repositories. New threads start in the default repository. An existing
+  conversation keeps the instructions it began with. See
+  [Multi-repo workflows](docs/MULTI-REPO.md#instructions-and-repositories-of-a-workspace).
+
+- **A daily brief on the desktop home.** At the first use of the day, or after three
+  hours away, one card shows what needs you, today's to-dos, your next event and
+  what finished or failed. Close it and it stays closed. Where agents triaged
+  mail, saved drafts or made documents, it and the visit summary also show a
+  rough time-saved figure, labelled as an estimate.
+
 - **Triage on the to-do board.** A to-do assigned to the `pm` role is now broken
   into steps for the fitting roles, handed to one, or unassigned with a comment
   when it is too vague; a parent comes back to `pm` to be judged once its steps
   are finished. An optional **Triage column** shows what still waits. If you have
   to-dos assigned to `pm` today, its heartbeat handles them this way.
+
+- **Builds of many agents no longer overload the machine.** At most two builds or
+  test runs of all agents run at once; the others wait. None starts with less than
+  2 GB of disk space or 512 MB of memory free, and the agent is told why. Change it
+  with `agent.heavyCommandLimit`, `agent.heavyCommandMinFreeDiskMb` and
+  `agent.heavyCommandMinFreeMemoryMb`; `0` turns each one off.
+  [What is covered](docs/CLI-AGENTS.md#builds-and-test-runs) (known issue #92).
 
 - **Managed policy file.** An operator can lock settings and turn off the chat
   bots or the browser tools, and cap the permission mode of vendor CLIs, with
@@ -509,6 +535,31 @@ labels reflect blast radius, not contract guarantees.
   transcript as well.
 
 ### Fixed
+
+- The first message of a new conversation in the terminal app got "Session not
+  found" from the Rust backend. It now also counts the `workspaceId` that a client
+  sends with it.
+
+- In the terminal chat and the editor, a message the server does not take comes back
+  to the composer with the reason; sending it again goes without a project folder
+  only if the folder itself was refused.
+
+- A chat no longer misses messages when the connection comes back, or a pipeline
+  stage ends, while it is still loading.
+
+- A file attached to the first message of a chat with a project folder is copied
+  into that folder, so the agent finds it.
+
+- Files attached to a chat with a project folder no longer show up in its git
+  repository. Octipus puts a `.gitignore` in `.octipus/attachments/` and
+  `.octipus/media/cache/`.
+
+- Light threads, Companion sessions and the default repository follow the default
+  execution environment, as new chats do. A folder it does not approve is refused
+  before anything starts, and the workspace's repository list says so.
+
+- A prompt too long for a vendor CLI's command line fails with what to shorten, not
+  with "Argument list too long".
 
 - **A pipeline question you settled another way goes away.** When you answered a
   paused pipeline by changing its plan and resuming it, the old question stayed

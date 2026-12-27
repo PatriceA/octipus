@@ -40,6 +40,7 @@ async function mount() {
     key: (data: string) => input(data),
     sent,
     chats: () => chats().map(frame => frame.content),
+    chatFrames: () => chats(),
     /** The session the chat sends under (the adapter drops events of any other). */
     sid: () => String(FakeSocket.all.flatMap(s => s.sent).find(frame => typeof frame.sessionId === 'string')?.sessionId),
     lastTurnId: () => chats().at(-1)?.turnId as string | undefined,
@@ -163,10 +164,16 @@ test('a refused chat.send (rate limited before the handler) ends that turn: the 
   t.submit('too fast');
   t.submit('next');
   t.socket.receive(errorFrame('RATE_LIMITED', 'Rate limited. Retry after 3s', { sessionId: t.sid(), turnId: t.turnOf('too fast') }));
-  // That turn is over: the message the server kept behind it runs now.
-  t.runNext();
-  expect(t.screen()).not.toContain('⧗ queued');
+  // The next message does not overtake the refused one: the one queued on the server is taken back, and both wait for the user.
   expect(t.chats()).toEqual(['too fast', 'next']);
+  expect(t.screen()).not.toContain('⧗ queued');
+  // Named by the server after that: cancelled.
+  const next = t.chatFrames().at(-1);
+  t.socket.receive({ type: 'chat.delivery', sessionId: t.sid(), turnId: next?.turnId, mode: 'queue', outcome: 'queued', ahead: 0, followupId: 'f-1' });
+  expect(t.sent('chat.queue.cancel')).toEqual([expect.objectContaining({ id: 'f-1' })]);
+  expect(t.composer.getText()).toBe('too fast\nnext');
+  t.submit('too fast');
+  expect(t.chats()).toEqual(['too fast', 'next', 'too fast']);
   await t.app.stop();
 });
 

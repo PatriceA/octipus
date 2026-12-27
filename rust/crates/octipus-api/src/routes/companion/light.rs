@@ -4,11 +4,11 @@
 
 use super::threads::{Observed, finished_at, instant};
 use super::{
-    AppState, Arc, Bytes, Extension, Failure, Field, HeaderMap, Issue, NewSession, Path, Principal,
-    R, Reply, S, Scope, Stamp, State, Tx, Value, begin, check_id, done, fail, goal, goal_row,
-    insert_session, internal, is_thread, journal_closed_goal, json, member, merged, no_templates,
-    node_body, now_iso, object_body, project_folder, release, row, scope, session, session_context,
-    st, start_message, terminal, uuid, z, zod,
+    AppState, Arc, Bytes, Extension, Failure, Field, HeaderMap, Issue, NewSession, Path, Place,
+    Principal, R, Reply, S, Scope, Stamp, State, Tx, Value, begin, check_id, done, fail, folder,
+    goal, goal_row, insert_session, internal, is_thread, journal_closed_goal, json, member, merged,
+    no_templates, node_body, now_iso, object_body, project_folder, release, row, scope, session,
+    session_context, st, start_message, terminal, uuid, z, zod,
 };
 
 use crate::companion_dispatch::DELEGATED_HEADER;
@@ -26,10 +26,7 @@ fn create_schema(v: Option<&Value>) -> Result<Value, Vec<Issue>> {
                 "request",
                 Field::Required(|v| z::string(v, &[S::Trim, S::Min(1), S::Max(20_000)])),
             ),
-            (
-                "projectPath",
-                Field::Optional(|v| z::string(v, &[S::Min(1), S::Max(2000)])),
-            ),
+            ("projectPath", Field::Optional(folder)),
         ],
         |_| vec![],
     )
@@ -103,8 +100,24 @@ async fn start(
     let s = scope(p, true)?;
     let data = create_schema(b).map_err(|i| zod(&i))?;
     no_templates(&data)?;
-    let project_path = project_folder(state, &s, &data).await?;
+    // A repeated request is answered with its thread, whatever the default
+    // repository has become since.
+    let again: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM companion_goals
+          WHERE user_id = $1::uuid AND workspace_id = $2::uuid AND request_key = $3::uuid)",
+    )
+    .bind(&s.user)
+    .bind(&s.ws)
+    .bind(st(&data, "requestKey"))
+    .fetch_one(state.db().map_err(|e| internal(&e.to_string()))?)
+    .await?;
+    let place = project_folder(state, &s, &data, !again, again).await?;
     let mut tx = begin(state, &s).await?;
+    if again {
+        let thread = started(&mut tx, &s, &data, &place).await?;
+        tx.commit().await?;
+        return Ok(thread);
+    }
     let (mut level, mut labels) = (1, json!({}));
     if let Some(source) = &source {
         let from = session(&mut tx, &s, &source.session).await?;
@@ -134,7 +147,7 @@ async fn start(
     .fetch_optional(&mut *tx)
     .await?;
     let Some(created) = created else {
-        let again = started(&mut tx, &s, &data, project_path.as_ref()).await?;
+        let again = started(&mut tx, &s, &data, &place).await?;
         tx.commit().await?;
         return Ok(again);
     };
@@ -145,7 +158,7 @@ async fn start(
         &g,
         &NewSession {
             key: st(&data, "requestKey"),
-            context: session_context(&g, project_path),
+            context: session_context(&g, &place),
             level,
             labels: labels.to_string(),
             message: start_message(&g),
@@ -160,12 +173,7 @@ async fn start(
 }
 
 /// The thread this request key already started, for the same request.
-async fn started(
-    tx: &mut Tx<'_>,
-    s: &Scope,
-    data: &Value,
-    project_path: Option<&Value>,
-) -> R<Value> {
+async fn started(tx: &mut Tx<'_>, s: &Scope, data: &Value, place: &Place) -> R<Value> {
     let (g, action, context): (String, Option<String>, Option<String>) = sqlx::query_as(
         "SELECT to_jsonb(g)::text, to_jsonb(a)::text, se.context::text FROM companion_goals g
            LEFT JOIN companion_actions a ON a.goal_id = g.id AND a.request_key = g.request_key AND a.kind = 'start_session'
@@ -192,8 +200,7 @@ async fn started(
     // A thread that became a goal since is still this request's thread.
     match action {
         Some(action)
-            if ["title", "request"].iter().all(|k| g[*k] == data[*k])
-                && context.get("projectPath") == project_path =>
+            if ["title", "request"].iter().all(|k| g[*k] == data[*k]) && place.is_of(&context) =>
         {
             Ok(receipt(&g, &row(&action)?))
         }

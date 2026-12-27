@@ -2,7 +2,9 @@
 //! dev-mode session): the one place that decides which folder it may be, for
 //! every turn, file view and schedule that works in it.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use octipus_models::js;
 use octipus_tools::WorkspaceFs;
@@ -59,6 +61,32 @@ pub(crate) async fn resolve(
 ) -> Result<String, Error> {
     let mut db = connection(state).await?;
     within(&allowed(state, &mut db, user, ws).await?, path)
+}
+
+/// [`new_folder`] of every one of `paths`, in their order.
+pub(crate) async fn new_folders(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    paths: Vec<String>,
+) -> Vec<Result<String, Error>> {
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let same = |why: &str| {
+        paths
+            .iter()
+            .map(|_| Err(Error::Failed(why.to_owned())))
+            .collect()
+    };
+    let rule = match Rule::read(state, user, ws).await {
+        Ok(rule) => rule,
+        Err(e) => return same(&String::from(e)),
+    };
+    let asked = paths.clone();
+    tokio::task::spawn_blocking(move || asked.iter().map(|p| rule.new_folder(p)).collect())
+        .await
+        .unwrap_or_else(|e| same(&e.to_string()))
 }
 
 async fn connection(state: &AppState) -> Result<PoolConnection<Postgres>, Error> {
@@ -371,21 +399,33 @@ pub(crate) async fn turn_root(
 pub(crate) enum NotAssigned {
     /// Work of the session holds its folder; it can be free later.
     Busy(String),
-    /// The folder is refused, or the check failed.
+    /// The folder is refused.
     Refused(String),
+    /// The check itself failed (database, settings, disk), which says nothing
+    /// about the folder.
+    Failed(String),
 }
 
 impl NotAssigned {
     pub(crate) fn message(&self) -> &str {
         match self {
-            Self::Busy(m) | Self::Refused(m) => m,
+            Self::Busy(m) | Self::Refused(m) | Self::Failed(m) => m,
         }
     }
 }
 
 impl From<String> for NotAssigned {
     fn from(why: String) -> Self {
-        Self::Refused(why)
+        Self::Failed(why)
+    }
+}
+
+impl From<Error> for NotAssigned {
+    fn from(e: Error) -> Self {
+        match e {
+            Error::Refused(m) => Self::Refused(m),
+            Error::Failed(m) => Self::Failed(m),
+        }
     }
 }
 
@@ -393,6 +433,245 @@ impl From<String> for NotAssigned {
 fn same_folder(a: &str, b: &str) -> bool {
     std::fs::canonicalize(a).is_ok_and(|a| std::fs::canonicalize(b).is_ok_and(|b| a == b))
 }
+
+/// A folder asked for as the project of a session.
+struct Wanted {
+    folder: String,
+    /// Where it leads: the canonical path that was judged, on this machine.
+    real: String,
+    /// The id of the execution environment it lies in.
+    environment: Option<Value>,
+    ssh: bool,
+}
+
+impl Wanted {
+    fn is_project_of(&self, context: &Value) -> bool {
+        let now = if self.environment.is_some() {
+            named_in_environment(context)
+        } else {
+            named(context)
+        };
+        // A path on another machine has no links to follow here.
+        now.is_some_and(|now| now == self.folder || !self.ssh && same_folder(now, &self.folder))
+    }
+}
+
+/// What decides whether `user` may choose a project folder in the personal
+/// workspace `ws`, as set now.
+struct Rule {
+    user: String,
+    ws: Option<String>,
+    environments: Vec<Value>,
+    /// The folders without an execution environment.
+    files: WorkspaceFs,
+}
+
+impl Rule {
+    async fn read(state: &AppState, user: &str, ws: Option<&str>) -> Result<Self, Error> {
+        let environments = configured_environments(state)
+            .await
+            .map_err(|e| Error::Failed(e.to_string()))?;
+        let mut db = connection(state).await?;
+        Ok(Self {
+            user: user.to_owned(),
+            ws: ws.map(str::to_owned),
+            environments,
+            files: allowed(state, &mut db, user, ws).await?,
+        })
+    }
+
+    /// `path` as the project of a session with `context`, in its execution
+    /// environment when it has one. Judged as the turns will find it stored:
+    /// a link or a relative path can lead into another environment.
+    fn judge(&self, context: &Value, path: &str) -> Result<Wanted, Error> {
+        let mut asked = context.clone();
+        let mut path = path.to_owned();
+        loop {
+            asked["projectPath"] = json!(path);
+            let environment =
+                environment_for(&self.environments, &self.user, self.ws.as_deref(), &asked)
+                    .map_err(Error::Refused)?;
+            let (folder, real) = if let Some(env) = environment {
+                let folder = environment_cwd(env, Some(&path), env["authority"] == "account")
+                    .map_err(Error::Refused)?;
+                let real = if env["backend"] == "ssh" {
+                    folder.clone()
+                } else {
+                    in_environment(env, Some(&folder))?.root
+                };
+                (folder, real)
+            } else {
+                let folder = within(&self.files, &path)?;
+                (folder.clone(), folder)
+            };
+            if folder == path {
+                return Ok(Wanted {
+                    folder,
+                    real,
+                    environment: environment.map(|env| env["id"].clone()),
+                    ssh: environment.is_some_and(|env| env["backend"] == "ssh"),
+                });
+            }
+            path = folder;
+        }
+    }
+
+    /// `path` as the project of a new conversation, with its links resolved
+    /// unless that leads out of its environment, whose folder may be a link.
+    fn new_folder(&self, path: &str) -> Result<String, Error> {
+        let none = json!({});
+        let wanted = self.judge(&none, path)?;
+        if let Ok(same) = self.judge(&none, &wanted.real)
+            && same.environment == wanted.environment
+        {
+            return Ok(same.folder);
+        }
+        Ok(wanted.folder)
+    }
+}
+
+/// [`Rule::judge`] with the rule as set now.
+async fn wanted(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    context: &Value,
+    path: &str,
+) -> Result<Wanted, Error> {
+    Rule::read(state, user, ws).await?.judge(context, path)
+}
+
+/// `path` as the project folder of a new conversation of `user` in the
+/// personal workspace `ws`, by the rule its turns follow: in the folders of
+/// the execution environment that applies, the default one included, else as
+/// [`resolve`]. Asked before anything is stored.
+///
+/// # Errors
+/// Why the folder is refused, naming `path`, or what failed.
+pub(crate) async fn new_folder(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    path: &str,
+) -> Result<String, Error> {
+    Rule::read(state, user, ws).await?.new_folder(path)
+}
+
+/// The context of a new conversation that works in `path` ([`new_folder`]).
+///
+/// # Errors
+/// `Refused` when the folder is refused.
+pub(crate) async fn for_new(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    path: &str,
+) -> Result<Value, NotAssigned> {
+    let db = state.db().map_err(|e| e.to_string())?;
+    if is_shared_workspace(db, ws)
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        return Err(NotAssigned::Refused(NOT_IN_SPACES.into()));
+    }
+    Ok(context(&new_folder(state, user, ws, path).await?))
+}
+
+/// What the context of a new session says about its project `folder`.
+pub(crate) fn context(folder: &str) -> Value {
+    json!({
+        "devMode": true,
+        "projectPath": folder,
+        "projectName": octipus_tools::paths::basename(folder),
+    })
+}
+
+/// A chat message to `session` names `path` as its project folder. A
+/// conversation that has not begun takes it; one that has must already work
+/// there.
+///
+/// # Errors
+/// `Busy` when the conversation has another folder, `Refused` when the folder
+/// is refused.
+pub(crate) async fn for_message(
+    state: &AppState,
+    user: &str,
+    session: &str,
+    path: &str,
+) -> Result<(), NotAssigned> {
+    let db = state.db().map_err(|e| e.to_string())?;
+    let found = sqlx::query_as::<_, (String, Option<String>, String, Option<String>, bool)>(
+        "SELECT s.user_id::text, s.workspace_id::text, s.kind, s.context::text,
+                EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id)
+           FROM sessions s WHERE s.id::text = $1",
+    )
+    .bind(session)
+    .fetch_optional(db)
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some((owner, ws, kind, context, begun)) = found else {
+        return Ok(());
+    };
+    // The turn refuses these itself.
+    if owner != user || kind == "room" {
+        return Ok(());
+    }
+    let ws = ws.as_deref();
+    let mut context: Value = match context {
+        Some(text) => serde_json::from_str(&text).map_err(|e| e.to_string())?,
+        None => json!({}),
+    };
+    // One message at a time, so a busy session is one with a turn.
+    let choosing = choosing(session);
+    let _one = choosing.lock().await;
+    let now = named_in_environment(&context).or_else(|| named(&context));
+    if !begun && now.is_none() {
+        let taken = assign_to(state, user, ws, session, path, Some(&context)).await;
+        let Err(NotAssigned::Busy(_)) = taken else {
+            return taken;
+        };
+        // It has begun, or another first message was faster, perhaps with the
+        // same folder.
+        context = context_of(db, session).await?;
+    }
+    if is_shared_workspace(db, ws)
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        return Err(NotAssigned::Refused(NOT_IN_SPACES.into()));
+    }
+    if wanted(state, user, ws, &context, path)
+        .await?
+        .is_project_of(&context)
+    {
+        return Ok(());
+    }
+    Err(elsewhere(&context, path))
+}
+
+/// Held while a first message chooses the folder of `session`.
+fn choosing(session: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
+        LazyLock::new(Mutex::default);
+    let mut locks = LOCKS.lock().unwrap_or_else(PoisonError::into_inner);
+    locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+    Arc::clone(locks.entry(session.to_owned()).or_default())
+}
+
+/// Why a conversation with `context` does not work in `path`.
+fn elsewhere(context: &Value, path: &str) -> NotAssigned {
+    let place = named_in_environment(context)
+        .or_else(|| named(context))
+        .map_or_else(
+            || "without a project folder".to_owned(),
+            |now| format!("in {now}"),
+        );
+    NotAssigned::Busy(format!(
+        "This conversation works {place}. Start a new conversation to work in {path}."
+    ))
+}
+
+pub(crate) const NOT_IN_SPACES: &str = "A shared space does not use a personal project folder.";
 
 /// Make `path` the project of `session`, for a schedule that names one. A
 /// path an execution environment takes stays inside that environment's
@@ -412,49 +691,54 @@ pub(crate) async fn assign(
     session: &str,
     path: &str,
 ) -> Result<(), NotAssigned> {
+    assign_to(state, user, ws, session, path, None).await
+}
+
+/// [`assign`]; with `unbegun`, the context of a conversation that has not
+/// begun, only while it has no message or turn and still that `projectPath`.
+/// Of several first messages one finds it so. What was uploaded for that
+/// message goes along.
+async fn assign_to(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    session: &str,
+    path: &str,
+    unbegun: Option<&Value>,
+) -> Result<(), NotAssigned> {
     let db = state.db().map_err(|e| e.to_string())?;
     if is_shared_workspace(db, ws)
         .await
         .map_err(|e| e.to_string())?
     {
-        return Err("A shared space does not use a personal project folder."
-            .to_owned()
-            .into());
+        return Err(NotAssigned::Refused(NOT_IN_SPACES.into()));
     }
     let context = context_of(db, session).await?;
-    let mut wanted = context.clone();
-    wanted["projectPath"] = json!(path);
-    let all = configured_environments(state)
-        .await
-        .map_err(|e| e.to_string())?;
-    let environment = environment_for(&all, user, ws, &wanted)?;
-    let folder = match environment {
-        Some(env) => {
-            let folder = environment_cwd(env, Some(path), env["authority"] == "account")?;
-            if env["backend"] != "ssh" {
-                in_environment(env, Some(&folder)).map_err(String::from)?;
-            }
-            folder
-        }
-        None => resolve(state, user, ws, path).await.map_err(String::from)?,
-    };
-    let ssh = environment.is_some_and(|env| env["backend"] == "ssh");
-    let there = |context: &Value| {
-        let now = if environment.is_some() {
-            named_in_environment(context)
-        } else {
-            named(context)
-        };
-        // A path on another machine has no links to follow here.
-        now.is_some_and(|now| now == folder || !ssh && same_folder(now, &folder))
-    };
-    if there(&context) {
+    let mut wanted = self::wanted(state, user, ws, &context, path).await?;
+    if wanted.is_project_of(&context) {
         return Ok(());
     }
     let busy = || {
         NotAssigned::Busy(format!(
             "The session is still working in another folder, or has a pipeline there that can be resumed; project folder {path} was not selected."
         ))
+    };
+    // A turn takes its folder before it stores its message. Held until the
+    // folder is stored, so the next turn finds it.
+    let _lane = match state.agents.get() {
+        Some(host) if unbegun.is_some() => Some(
+            host.service
+                .turns
+                .reserve_idle(
+                    session,
+                    octipus_agent::service::TurnOptions {
+                        private: true,
+                        ..octipus_agent::service::TurnOptions::default()
+                    },
+                )
+                .ok_or_else(busy)?,
+        ),
+        _ => None,
     };
     // An agent's row follows the agent: it is written shortly after the start
     // and still says `running` shortly after the end.
@@ -470,10 +754,55 @@ pub(crate) async fn assign(
             rows.flush().await;
         }
     }
-    let name = octipus_tools::paths::basename(&folder);
-    let saved = sqlx::query(
+    let mut copied = Vec::new();
+    if let Some(before) = unbegun {
+        // It may have changed while the lane was taken.
+        let now = context_of(db, session).await?;
+        if now != context {
+            wanted = self::wanted(state, user, ws, &now, path).await?;
+            if wanted.is_project_of(&now) {
+                return Ok(());
+            }
+        }
+        if now.get("projectPath") != before.get("projectPath") {
+            return Err(busy());
+        }
+        if !wanted.ssh {
+            copied = carry_uploads(state, user, ws, session, &wanted.real).await?;
+        }
+    }
+    let saved = save_folder(db, session, &wanted.folder, unbegun).await;
+    if matches!(saved, Ok(true)) {
+        return Ok(());
+    }
+    // The work found may be another run that chose this same folder, and an
+    // error may have come after the folder was stored.
+    let now = context_of(db, session).await?;
+    if wanted.is_project_of(&now) {
+        return Ok(());
+    }
+    tokio::task::spawn_blocking(move || remove_copies(&copied))
+        .await
+        .map_err(|e| e.to_string())?;
+    saved?;
+    Err(busy())
+}
+
+/// Stores `folder` as the project of `session`, unless work holds the one it
+/// has; with `unbegun` as [`assign_to`] says. Answers whether it did.
+async fn save_folder(
+    db: &sqlx::PgPool,
+    session: &str,
+    folder: &str,
+    unbegun: Option<&Value>,
+) -> Result<bool, String> {
+    sqlx::query(
         "UPDATE sessions SET context = coalesce(context, '{}'::jsonb) || $2::jsonb, updated_at = now()
           WHERE id::text = $1
+            AND (NOT $3 OR context->>'projectPath' IS NOT DISTINCT FROM $4
+                 AND NOT EXISTS (SELECT 1 FROM messages WHERE session_id::text = $1)
+                 AND NOT EXISTS (SELECT 1 FROM session_followups WHERE session_id::text = $1
+                                  AND status IN ('pending', 'dispatching', 'interrupted')))
             AND NOT EXISTS (SELECT 1 FROM agents WHERE session_id::text = $1 AND status = 'running')
             AND NOT EXISTS (SELECT 1 FROM pipelines p WHERE session_id::text = $1
                              AND (status IN ('planning', 'running', 'awaiting_approval', 'paused')
@@ -483,18 +812,138 @@ pub(crate) async fn assign(
                                                    WHERE c.pipeline_id = p.id))))",
     )
     .bind(session)
-    .bind(json!({ "devMode": true, "projectPath": folder, "projectName": name }).to_string())
+    .bind(context(folder).to_string())
+    .bind(unbegun.is_some())
+    .bind(unbegun.and_then(|c| c.get("projectPath")?.as_str()))
     .execute(db)
     .await
-    .map_err(|e| e.to_string())?;
-    if saved.rows_affected() == 0 {
-        // The work found may be another run that chose this same folder.
-        let now = context_of(db, session).await?;
-        if !there(&now) {
-            return Err(busy());
+    .map(|saved| saved.rows_affected() > 0)
+    .map_err(|e| e.to_string())
+}
+
+/// Where chats keep the files attached to them, in the folder they work in.
+const ATTACHMENTS: &str = ".octipus/attachments";
+
+/// Where the uploads of `session` go in the folder its turns work in.
+pub(crate) fn uploads_of(session: &str) -> String {
+    format!("{ATTACHMENTS}/{session}")
+}
+
+/// `path` in `fs` itself, not where a link in it would lead.
+fn place(fs: &WorkspaceFs, path: &str) -> std::io::Result<PathBuf> {
+    let at = std::fs::canonicalize(&fs.root)?.join(path);
+    match fs.resolve(path) {
+        Ok(real) if std::path::Path::new(&real) == at => Ok(at),
+        _ => Err(std::io::Error::other(format!("{path} is a link"))),
+    }
+}
+
+/// Keeps the attachments in `fs` out of a git repository there, with a
+/// `.gitignore` beside them. One that exists stays as it is. Call it before
+/// a file is stored.
+///
+/// # Errors
+/// It cannot be written.
+pub(crate) fn ignore_attachments(fs: &WorkspaceFs) -> std::io::Result<()> {
+    std::fs::create_dir_all(&fs.root)?;
+    let dir = match place(fs, ATTACHMENTS) {
+        Ok(dir) => dir,
+        // `*` there would hide the files of another folder.
+        Err(why) => {
+            tracing::warn!(%why, "Attachments are stored without a .gitignore");
+            return Ok(());
+        }
+    };
+    octipus_models::media::keep_out_of_git(&dir)
+}
+
+/// Copy what was uploaded to `session` before it had a project into the
+/// canonical `folder`, where the message names it by the same path. Nothing
+/// else of the workspace files becomes readable. Answers the copies made;
+/// after an error none is left.
+async fn carry_uploads(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    session: &str,
+    folder: &str,
+) -> Result<Vec<PathBuf>, NotAssigned> {
+    let from = match environment_files(state, user, ws, session).await? {
+        Some(files) => files,
+        None => allowed(state, &mut *connection(state).await?, user, ws).await?,
+    };
+    let to = WorkspaceFs::at(folder, &[]);
+    let uploads = uploads_of(session);
+    tokio::task::spawn_blocking(move || {
+        let mut copied = Vec::new();
+        match copy_uploads(&from, &to, &uploads, &mut copied) {
+            Ok(()) => Ok(copied),
+            Err(e) => {
+                remove_copies(&copied);
+                Err(e)
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| {
+        NotAssigned::Failed(format!(
+            "The attached files could not be copied to the project folder: {e}"
+        ))
+    })
+}
+
+fn copy_uploads(
+    from: &WorkspaceFs,
+    to: &WorkspaceFs,
+    uploads: &str,
+    copied: &mut Vec<PathBuf>,
+) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(std::path::Path::new(&from.root).join(uploads)).is_err() {
+        return Ok(());
+    }
+    // `<uploads>/<upload>/<name>`, as stored.
+    for upload in std::fs::read_dir(place(from, uploads)?)? {
+        let upload = upload?;
+        if !upload.file_type()?.is_dir() {
+            continue;
+        }
+        let dir = format!("{uploads}/{}", upload.file_name().to_string_lossy());
+        for file in std::fs::read_dir(upload.path())? {
+            let file = file?;
+            let path = format!("{dir}/{}", file.file_name().to_string_lossy());
+            let target = place(to, &path)?;
+            if !file.file_type()?.is_file() || target.exists() {
+                continue;
+            }
+            ignore_attachments(to)?;
+            let new = target.with_file_name(format!(".{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(new.parent().unwrap_or(&new))?;
+            // Whichever of the two is there when something fails goes.
+            copied.push(new.clone());
+            std::fs::copy(file.path(), &new)?;
+            std::fs::rename(&new, &target)?;
+            copied.pop();
+            copied.push(target);
         }
     }
     Ok(())
+}
+
+/// Removes the copies `copied`, and the folders of their uploads that are
+/// empty then.
+fn remove_copies(copied: &[PathBuf]) {
+    for file in copied {
+        if let Err(why) = std::fs::remove_file(file)
+            && why.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(file = %file.display(), %why, "Could not remove the copy of an attachment");
+        }
+        // `<session>/<upload>`; one that still holds a file stays.
+        for dir in file.ancestors().skip(1).take(2) {
+            let _ = std::fs::remove_dir(dir);
+        }
+    }
 }
 
 /// Everything `user` may work in on this machine in the personal workspace

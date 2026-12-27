@@ -34,6 +34,7 @@ const LIST_JSON: &str = r#"json_build_object(
     'validUntil', to_char(m.valid_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
     'sourceMessageId', m.source_message_id, 'sourceQuote', m.source_quote, 'kind', m.kind,
     'status', m.status, 'expiresAt', to_char(m.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'workspaceId', m.workspace_id,
     'archiveReason', m.archive_reason, 'accessCount', m.access_count,
     'lastAccessedAt', to_char(m.last_accessed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
     'createdAt', to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),

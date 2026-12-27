@@ -2,11 +2,11 @@ import { createContext, useCallback, useContext, useEffect, useState, useSyncExt
 import { keepChatDraft, savedChatDrafts } from '@/lib/chat-drafts';
 import { useWorkspaceId } from '@/lib/workspace-context';
 
-/** The composer's text: kept on this device too, so it survives a reload. */
-const DRAFT_FIELD = 'text';
+/** The composer's text and unsaved workspace setup: kept on this device too, so they survive a reload. */
+const DRAFT_FIELDS: readonly unknown[] = ['text', 'workspace-setup'];
 
 const valueKey = (workspaceId: string | null, sessionId: string | null, field: string) => JSON.stringify([workspaceId, sessionId, field]);
-const isDraft = (key: string) => (JSON.parse(key) as unknown[])[2] === DRAFT_FIELD;
+const isDraft = (key: string) => DRAFT_FIELDS.includes((JSON.parse(key) as unknown[])[2]);
 
 function createChatMemory(userId?: string) {
   const values = new Map<string, unknown>(userId ? savedChatDrafts(userId) : []);

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { SessionLink } from './session-link';
 import { openSessionsLauncher } from './launcher-navigation';
+import { DailyBrief } from '@/components/dashboard/daily-brief';
 import { useSessionValue } from '@/components/chat/use-session-value';
 import { OnboardingGuide } from '@/components/onboarding/onboarding-guide';
 import { browserTimezone, type Todo } from '@/components/todos/model';
@@ -58,6 +59,7 @@ export function DesktopHome() {
       </p>
       <h1>{greeting}{user?.username && `, ${user.username}`}</h1>
       <div className="grid gap-2">
+        <DailyBrief />
         {canChat && access.canWrite && <SessionLink className="workspace-home-action primary" href={pendingDraft ? `/chat?session=${encodeURIComponent(pendingDraft)}` : "/chat?new=1"}>
           <Plus size={19} aria-hidden />{pendingDraft ? 'Continue your draft' : 'Start a session'}<ArrowRight size={17} aria-hidden />
         </SessionLink>}

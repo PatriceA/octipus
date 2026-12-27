@@ -160,7 +160,8 @@ other configuration pages remain reachable from the map and retain their URLs.
 Usage accounting, spend budgets, and provider health move off Home into their
 Settings destinations. The old `/#budgets` address redirects to Settings → Usage
 & budgets. The detailed away digest is retained as an optional visit summary on
-Activity, loaded only after expansion.
+Activity, loaded only after expansion. Home shows only a short, closable daily
+brief, at the first use of the day or after three hours away.
 
 ## Validation
 

@@ -581,7 +581,13 @@ async fn agent_run(
         tmp_dir: std::env::temp_dir(),
         home,
         workspace_root: crate::agent_host::install_root(&s.root),
-        process_env: std::env::vars().collect(),
+        process_env: std::env::vars()
+            .filter(|(k, _)| k != octipus_tools::heavy::HEAVY_ENV)
+            .chain([(
+                octipus_tools::heavy::HEAVY_ENV.to_owned(),
+                crate::routes::tools::heavy_limits(&service).to_env(),
+            )])
+            .collect(),
     };
     let run_setup = RunSetup {
         user_id: user.clone(),
@@ -923,6 +929,19 @@ impl Host {
         }
     }
 
+    /// Is the number of builds at once limited (`agent.heavyCommandLimit`)?
+    async fn heavy_limited(&self) -> bool {
+        let state = self.state.upgrade();
+        match state.as_ref().and_then(|s| s.native.as_ref()) {
+            Some(native) => native
+                .settings()
+                .current()
+                .await
+                .is_some_and(|s| crate::routes::tools::heavy_limits(&s.service).max > 0),
+            None => false,
+        }
+    }
+
     async fn caller(&self) -> Caller {
         Caller {
             agent_id: self.agent_id.clone(),
@@ -1153,6 +1172,9 @@ impl Host {
                 ),
             )
             .await;
+        }
+        if allowed && name == "Bash" && self.heavy_limited().await {
+            octipus_tools::heavy::hold_slot(&mut input);
         }
         let why = routed
             .reason

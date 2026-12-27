@@ -754,3 +754,18 @@ test('a list answered by an error frame counts as a list that could not be read'
   expect(t.chats().filter(content => content === 'typed offline')).toHaveLength(2);
   await t.app.stop();
 });
+
+test('a refused message takes back what was queued on the server behind it', async () => {
+  const t = mount();
+  t.submit('first');
+  t.submit('second');
+  gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: t.turnOf('second'), followupId: 'f-1' });
+  gateway.listener({ kind: 'error', message: 'RATE_LIMITED: Rate limited. Retry after 3s', code: 'RATE_LIMITED', turnId: t.turnOf('first') });
+  expect(gateway.queueCancel).toHaveBeenCalledWith(expect.any(String), 'f-1');
+  expect(t.composer.getText()).toBe('first\nsecond');
+  expect(t.screen()).not.toContain('⧗ queued');
+  // Its cancellation says nothing.
+  gateway.listener({ kind: 'chat.error', message: 'Cancelled before it ran', cancelled: true, turnId: t.turnOf('second') });
+  expect(t.screen()).not.toContain('did not run');
+  await t.app.stop();
+});

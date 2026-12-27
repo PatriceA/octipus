@@ -621,6 +621,99 @@
       }
     },
     {
+      "key": "agent.heavyCommandLimit",
+      "category": "agent",
+      "valueType": "number",
+      "defaultValue": 2,
+      "description": "Builds and test runs all agents may have running at once on this machine. Further ones wait up to 8 minutes, then the agent is told to try later. 0 = no limit.",
+      "isSecret": false,
+      "constraints": {
+        "min": 0,
+        "max": 100,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 100,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "agent.heavyCommandMinFreeDiskMb",
+      "category": "agent",
+      "valueType": "number",
+      "defaultValue": 2048,
+      "description": "Free disk space, in MB, below which no build or test run starts; the agent is told why. 0 turns the check off.",
+      "isSecret": false,
+      "constraints": {
+        "min": 0,
+        "max": 1048576,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 1048576,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "agent.heavyCommandMinFreeMemoryMb",
+      "category": "agent",
+      "valueType": "number",
+      "defaultValue": 512,
+      "description": "Available memory, in MB, below which no build or test run starts; the agent is told why. Linux only. 0 turns the check off.",
+      "isSecret": false,
+      "constraints": {
+        "min": 0,
+        "max": 1048576,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 1048576,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
       "key": "agent.flowGuard",
       "category": "agent",
       "valueType": "string",

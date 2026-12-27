@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { json, selectChatSession } from './fixtures/api-stubs';
 import { expect, stubTab, test } from './fixtures/auth';
-import { stubGateway } from './fixtures/gateway';
+import { type GatewayStub, stubGateway } from './fixtures/gateway';
 
 const working = (page: Page) => page.getByRole('region', { name: 'Chat activity' }).getByRole('status').filter({ hasText: 'Working' });
 const answers = (page: Page) => page.locator('[data-role="assistant"]').filter({ hasText: 'The tests pass.' });
@@ -133,6 +133,36 @@ test('the same answer to a second question from another device is shown too, and
   gateway.send({ type: 'replay', sessionId: 'sess-1', gap: true, events: [] });
   await expect(page.getByText('And a later one.', { exact: true })).toHaveCount(1);
   await expect(done(page)).toHaveCount(2);
+});
+
+for (const [name, tell] of [
+  ['missed events', gateway => gateway.send({ type: 'replay', sessionId: 'sess-1', gap: true, events: [] })],
+  ['a finished stage', gateway => gateway.event('pipeline.event', { event: 'stage_completed', name: 'Testing' }, 'sess-1')],
+] satisfies Array<[string, (gateway: GatewayStub) => void]>) test(`${name} reload the chat again when a load is still under way`, async ({ authenticatedPage: page }) => {
+  const gateway = await stubGateway(page.context());
+  const rows: Array<Record<string, unknown>> = [];
+  await page.route('**/api/sessions/sess-1/messages?*', route => json(route, 200, { messages: rows }));
+  // The first load has read the messages and waits for the agents.
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let waiting = false;
+  await page.route('**/api/agents?sessionId=sess-1', async route => {
+    waiting = true;
+    await gate;
+    return json(route, 200, { agents: [] });
+  });
+  await page.goto('/chat');
+  await selectChatSession(page, 'sess-1');
+  await expect.poll(() => gateway.subscribed()).toBe(1);
+  await expect.poll(() => waiting).toBe(true);
+
+  rows.push({ id: 'row-1', role: 'assistant', content: 'Done.', createdAt: new Date().toISOString() });
+  tell(gateway);
+  // Events arrive in order: what came before this one has been applied.
+  gateway.event('rootAgent.status', { message: 'Still here' }, 'sess-1');
+  await expect(working(page)).toBeVisible();
+  release();
+  await expect(done(page)).toHaveCount(1);
 });
 
 test('a command during a turn answers without ending the turn in any tab', async ({ authenticatedPage: page }) => {

@@ -135,6 +135,34 @@ async fn create_then_clean_merge_deletes_branch_and_tree() {
     assert!(repo.join("node_modules").is_dir());
 }
 
+/// Known issue #92: the build output of a merged child goes with its worktree.
+#[tokio::test]
+async fn a_merged_childs_build_output_is_deleted_issue92() {
+    let (_t, repo, root) = setup();
+    std::fs::write(repo.join(".gitignore"), "target/\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "ignore"]);
+    let h = create_worktree(&repo, "c92", Some(&root), false, None)
+        .await
+        .unwrap();
+    std::fs::write(h.path.join("b.txt"), "two\n").unwrap();
+    std::fs::create_dir_all(h.path.join("target/debug")).unwrap();
+    std::fs::write(h.path.join("target/debug/app"), "binary").unwrap();
+    let mut result = ChildResult::new(
+        "n92".into(),
+        ChildKind::Agent,
+        ChildStatus::Ok,
+        Some("done".into()),
+        1,
+        None,
+    );
+    result.attempt_tree = Some(h.path.clone());
+    settle_worktree(&h, Some(&mut result)).await;
+    assert_eq!(result.worktree.unwrap().merge, MergeOutcome::Merged);
+    assert!(repo.join("b.txt").exists());
+    assert!(!h.path.exists());
+}
+
 #[tokio::test]
 async fn conflict_is_aborted_and_branch_kept() {
     let (_t, repo, root) = setup();

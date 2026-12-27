@@ -166,6 +166,7 @@ async fn plan_prose_may_quote_vault_syntax_but_shell_arguments_may_not() {
         sandbox_mode: octipus_tools::shell::sandbox::SandboxMode::Off,
         ssh_agent: false,
         cli_runtimes: Vec::new(),
+        heavy: octipus_tools::heavy::HeavyLimits::default(),
     }));
     let marker = dir.path().join("ran");
     for (args, field) in [

@@ -80,6 +80,7 @@ pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
     match *method {
         Method::POST => rest.is_empty() || rest == "/" || rest.ends_with("/transfer"),
         Method::PATCH => true,
+        Method::PUT => rest.ends_with("/project"),
         _ => false,
     }
 }
@@ -650,6 +651,7 @@ pub(crate) async fn transfer(
         .await?;
     }
     retire_companion(&mut tx, &id, actor).await?;
+    crate::workspace_project::forget(&mut tx, &id).await?;
 
     // `moveWorkspaceFiles`: the rename is the last step inside the
     // transaction; a failed commit renames the directory back.

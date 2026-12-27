@@ -1,7 +1,7 @@
 # Workspaces as projects (2026-12)
 
 Date: 2026-12-23
-Status: phases 0, 1, 1b and 2 and M1 built, the rest proposed. Checked by reading the code at `906f86c`; no
+Status: phases 0, 1, 1b, 2 and 3a and M1 built, the rest proposed. Checked by reading the code at `906f86c`; no
 tests or app runs were done for this plan.
 
 ## Goal
@@ -29,6 +29,9 @@ two taps at most.
 5. **The mobile app is part of the plan.** Flutter work happens in
    `PatriceA/mobile-octipus`; this repository supplies the API. The app gets the
    switcher first, then the project screens.
+6. **A process, such as how merge requests are made, is a skill.** Octipus gets
+   no merge request rules or settings. A skill applies to everything or to one
+   workspace, like a memory fact.
 
 ## Where it stands
 
@@ -39,7 +42,7 @@ folder.
 |---|---|---|
 | Home | Project home (`web/components/dashboard/project-home.tsx`), fed by `GET /api/companion/threads` | – |
 | Threads | Goals, session links, queued actions (`routes/companion.rs`, `companion_dispatch.rs`) | A goal needs an outcome and criteria, and completes only with passed verification evidence |
-| Setup | Repo registry, Companion standing instructions | Workspace instructions, a repo list per workspace |
+| Setup | Repo registry, Companion standing instructions, workspace instructions, a repo list per workspace | Model settings per workspace |
 | Parallel work | Worktrees for lanes and swarm children (`octipus-agent/src/swarm/worktree.rs`), checkout claims | A worktree per session |
 | Schedules | `hooks.workspace_id` column | The create route never fills it; scheduled sessions use the default workspace |
 | Switching | Web picker in the header (`web/components/workspace-picker.tsx`) | A count of what needs you elsewhere, a shortcut, and links that open the right workspace |
@@ -248,6 +251,70 @@ project B, and show on the memory page whether a fact is global.
 **Done when** a new chat, a thread and a worker all receive the instructions,
 another workspace does not, and one repository works in two projects.
 
+**Built (3a), with these differences.**
+
+- `model_overrides` is not there yet; it comes with 3b.
+- The text a conversation began with is kept in its own table
+  (`session_instructions`), because children and pipeline stages build their
+  prompts later than the root. Companion's conversation never ends, so it reads
+  the current text.
+- Conversations from before the update go on without instructions. A branch keeps
+  what its chat has.
+- A plain chat does not take the default repository; threads and Companion
+  sessions do.
+- Giving a workspace to another user deletes its instructions and repositories.
+- `projectPath` of the first message is honoured. An existing conversation
+  refuses another folder.
+
+## Phase 3d: keep workspaces apart
+
+Comes right after 3a, before the model settings. Two pull requests.
+
+**Reading.** An agent's note tools, the search page, the `/sessions` command, the
+pipeline list, the note graph and the agent's hook list show what belongs to the
+current workspace and what applies to everything. Places that are meant to cover
+all workspaces ("My work", the memory page, the switcher counts) stay and name the
+workspace of each entry.
+
+**Deleting.** Deleting a workspace deletes everything that belongs only to it,
+instead of turning it into entries of every workspace.
+
+- Before it, a page shows what will be deleted, with counts by kind (chats,
+  notes, documents, tasks, memory facts, files, secrets and so on), what stays
+  (entries that apply to everything, repositories outside the workspace folder)
+  and what is still running. The owner agrees by typing the workspace's name.
+- The server requires that agreement too, and asks again when the content has
+  changed since it was shown. Agents cannot delete a workspace.
+- Running work is stopped first. Rows, search index entries and files go
+  together; a delete that was interrupted is finished later, never left half done.
+- The default workspace cannot be deleted. Archiving stays the way to hide one
+  and keep its content.
+
+**Done when** an agent in workspace B cannot list or read a note of A, a deleted
+workspace leaves no row, file or index entry of its own, everything of other
+workspaces is still there, and a delete without the current agreement is refused.
+
+## Phase 3c: skills for one workspace
+
+Today a skill belongs to a user and is offered in every workspace. A team's merge
+request process should apply at work and not in private repositories.
+
+- A user's own skill gets an optional workspace, as memory facts have. Without one
+  it applies to everything. Existing skills stay that way.
+- Conversations of another workspace do not see it: not in the skill list of the
+  prompt, not by automatic choice, not by name and not as a command. Agents,
+  pipelines, schedules and vendor CLIs follow the workspace of their conversation.
+- "Always on" can be set for everything or for one workspace, so a shipped or
+  shared skill can be on in one workspace only.
+- A skill learned from work in a workspace is proposed for that workspace. The
+  owner can make it apply to everything.
+- The skills page shows where a skill applies and changes it, with the same words
+  as the memory page. Only personal workspaces can be chosen.
+
+**Done when** a skill of workspace A is used there by a chat, a thread and a
+pipeline, workspace B neither lists nor runs it, and skills without a workspace
+work as before.
+
 ## Phase 4: a worktree and branch per coding thread
 
 **Start.** Just before the first turn, the dispatcher creates a worktree named
@@ -418,8 +485,11 @@ stored per server and account so both can exist together.
 | M1 Mobile switcher | 1b server part | M |
 | 2 Light threads | 1 | M |
 | M2 Mobile home and threads | M1, 2 | M |
-| 3a Instructions and repositories | 0 | M |
+| 3a Instructions and repositories (built) | 0 | M |
+| 3d Keep workspaces apart: reading | 3a | S |
+| 3d Keep workspaces apart: deleting | 3a | M |
 | 3b Model settings | 3a | S |
+| 3c Skills for one workspace | 3a | M |
 | 4 Worktree per thread | 0, 2, 3a | L |
 | 5a Schedules | 0, 2 | S |
 | 5b Pull requests | 4 | L |

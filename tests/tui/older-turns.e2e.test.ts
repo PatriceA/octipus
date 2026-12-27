@@ -11,6 +11,9 @@ const turn = (n: number) => ({ id: `00000000-0000-4000-8000-${String(n).padStart
 /** The replay: turns 100–149, each with its id. */
 const REPLAY = Array.from({ length: 50 }, (_, i) => ({ ...turn(100 + i), at: at(100 + i) }));
 
+/** The requests for messages; the chat also asks once for its folder. */
+const pages = () => (tui?.requests ?? []).filter(request => request.path.includes('/messages'));
+
 describe.skipIf(process.platform === 'win32')('older turns in a real terminal', () => {
   test('PageUp to the top loads the turns before the replay, page by page, and stops when there are none', async () => {
     tui = await TuiHarness.start('src/tui-pi/index.ts', 90, 24, ['--session', SESSION], {
@@ -28,22 +31,22 @@ describe.skipIf(process.platform === 'win32')('older turns in a real terminal', 
       },
     });
     await tui.waitFor('Turn number 149');
-    expect(tui.requests).toEqual([]); // reading the latest: nothing asked yet
+    expect(pages()).toEqual([]); // reading the latest: nothing asked yet
     for (let n = 0; n < 40 && !(await tui.text()).includes('Turn number 100'); n++) tui.send(KEY.PageUp);
     await tui.waitFor('Turn number 99');
-    expect(tui.requests[0]?.path).toBe(`/api/sessions/${SESSION}/messages?page=true&limit=100&before=${turn(100).id}&roles=user%2Cassistant&aggregate=false`);
-    expect(tui.requests[0]?.authorization).toBe('Bearer test-session-token');
+    expect(pages()[0]?.path).toBe(`/api/sessions/${SESSION}/messages?page=true&limit=100&before=${turn(100).id}&roles=user%2Cassistant&aggregate=false`);
+    expect(pages()[0]?.authorization).toBe('Bearer test-session-token');
     // The reading position held: the page went in above it.
     expect(await tui.text()).toContain('Turn number 100');
     tui.send('\x1b[1;5H'); // Ctrl+Home: the top, which asks for the next page
     await tui.waitFor('Turn number 39');
-    expect(tui.requests).toHaveLength(2);
+    expect(pages()).toHaveLength(2);
     tui.send('\x1b[1;5H'); // the page went in above the reading position: the top again shows it
     await tui.waitFor('Turn number 0\n');
     expect(await tui.text()).not.toContain('Older messages are on the server');
     tui.send('\x1b[1;5H');
     await new Promise(resolve => setTimeout(resolve, 200));
-    expect(tui.requests).toHaveLength(2); // nothing more on the server: nothing more asked
+    expect(pages()).toHaveLength(2); // nothing more on the server: nothing more asked
     await tui.saveScreen('older-turns');
   });
 
