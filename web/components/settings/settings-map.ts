@@ -34,6 +34,7 @@ export const desktopSettingsGroups: Array<{
   { id: 'connections', name: 'Connections', description: 'Connected accounts, mailboxes, channels and tools', icon: 'connect', entries: [
     { title: 'Accounts & services', tab: 'integrations', scope: 'Account', keywords: 'oauth google github appwrite integrations' },
     { title: 'Mailboxes', tab: 'mailboxes', scope: ['Account', 'Space'], keywords: 'email imap smtp multiple inbox calendar', module: 'mail' },
+    { title: 'Calendar feed', tab: 'calendar-feed', scope: 'Account', keywords: 'ics ical icalendar subscribe link todos goals schedules google apple outlook' },
     { title: 'Channels', tab: 'channels', scope: ['Account', 'Installation'], keywords: 'telegram teams slack whatsapp', module: 'channels' },
     { title: 'MCP servers', href: '/mcp', scope: 'Installation', keywords: 'extensions plugins tools', admin: true },
   ] },

@@ -7,6 +7,13 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+### Added
+
+- **Calendar feed.** Settings → Calendar feed makes a secret link that a
+  calendar app subscribes to, with your dated to-dos, goals and scheduled runs.
+  Anyone who has the link can read their titles and times; it is shown once, and
+  you can replace or remove it. See [CALENDAR.md](docs/CALENDAR.md).
+
 ### Security
 
 - **Signing out of the web app ends the session.** It only forgot the session in

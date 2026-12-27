@@ -15,6 +15,7 @@ pub(crate) mod auth_login;
 pub(crate) mod auth_rest;
 pub(crate) mod backups;
 pub(crate) mod calendar;
+pub(crate) mod calendar_feed;
 pub(crate) mod capabilities;
 pub(crate) mod cases;
 pub(crate) mod channels;

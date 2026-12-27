@@ -133,17 +133,24 @@ fn next_cron_local(expr: &str, now: LocalMs) -> LocalMs {
 // a DST change lands an hour off where Node re-reads the offset per setter.
 #[must_use]
 pub fn next_cron(expr: &str) -> Option<String> {
-    let now = Utc::now();
-    let offset = f64::from(Local::now().offset().local_minus_utc()) * 1000.0;
+    let at = next_cron_after(expr, Utc::now())?;
+    Some(at.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
+}
+
+/// The run the scheduler sets after one claimed at `after`: [`next_cron`]
+/// from that moment, for callers that list runs ahead of time.
+#[must_use]
+pub fn next_cron_after(expr: &str, after: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    let offset = after.with_timezone(&Local).offset().local_minus_utc();
+    let offset = f64::from(offset) * 1000.0;
     #[allow(clippy::cast_precision_loss)]
-    let local = LocalMs(now.timestamp_millis() as f64 + offset);
+    let local = LocalMs(after.timestamp_millis() as f64 + offset);
     let next = next_cron_local(expr, local).0 - offset;
     if !next.is_finite() {
         return None;
     }
     #[allow(clippy::cast_possible_truncation)]
-    let at = DateTime::<Utc>::from_timestamp_millis(next as i64)?;
-    Some(at.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
+    DateTime::<Utc>::from_timestamp_millis(next as i64)
 }
 
 #[cfg(test)]
