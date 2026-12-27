@@ -1,0 +1,23 @@
+[package]
+name = "octipus-plugin-greeter-fixture"
+version = "0.1.0"
+description = "Test plugin of the web app tests (scripts/web-live.sh), built as two versions"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Version 2.0.0: another greeting, and a second tool.
+v2 = []
+
+[[bin]]
+name = "greeter"
+path = "src/main.rs"
+
+[dependencies]
+octipus-plugin-sdk = { path = "../../../octipus-plugin-sdk" }
+serde_json.workspace = true
+
+[lints]
+workspace = true

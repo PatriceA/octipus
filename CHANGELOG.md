@@ -523,6 +523,10 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **A new chat opens although the connection is slow.** When the list of chats
+  arrived while a new one was being created, the web app opened the latest old chat
+  instead, and the next message went there.
+
 - **A pipeline question you settled another way goes away.** When you answered a
   paused pipeline by changing its plan and resuming it, the old question stayed
   recorded. The status kept showing it, and the pipeline refused to push or open
