@@ -687,6 +687,32 @@ Status (2026-12-27): built.
 
 Effort: low.
 
+**Status (2026-12-27): built.**
+
+- **Service.** `AgentService::steer_from(session, user, text, source)` steers
+  for senders outside the chat socket. It stores the message like a composer
+  steer and publishes the `chat.message` echo (`injected`, `messageId`,
+  source `steer:<source>`), so open web and TUI chats show it.
+  `has_running_root` says whether a message would wait.
+- **Channels.** `/steer <text>` (also `/steer@bot`) in the shared direct-chat
+  route (`channels/inbound.rs`: Telegram, Slack, Teams, WhatsApp, email).
+  - Steered: the bot answers `Steered: …`, or says the turn ended as it took
+    the message.
+  - Not steered while a turn runs: the bot says why at once, and the message
+    runs as its own after the turn.
+  - No turn running: it simply runs. `/steer` alone explains the command.
+  - A message with attachments is never steered.
+  - Channel turns do not put unread steers back (S8 `Left`), so an unread
+    steer stays in the conversation.
+- **REST and MCP.** `POST /api/chat` takes `mode` (`queue`, `steer`,
+  `auto`); with it the answer has `delivery` (`steered`, `refused`,
+  `queued`, `ran`) and `reason` / `steerReason`. Without `mode` the answer
+  is as before. `octipus_chat` passes `mode` and shows `Delivery`.
+  `fileRefs` are never steered, and only the conversation's owner steers it.
+- **Not covered.** Group channels and rooms keep `queue`: their replies are
+  posted and recorded per thread, so `/steer` there needs its own answer
+  path. No acceptance criterion needs it.
+
 ## S10. ACP agents (generic ACP adapter, decided 2026-11-25)
 
 The adapter itself is planned in

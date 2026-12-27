@@ -17,7 +17,7 @@ The standalone Rust binary `octipus-mcp` that exposes Octipus capabilities as MC
 | `octipus_get_messages` | Get messages from a session |
 | `octipus_list_models` | List available AI models |
 | `octipus_model_health` | Get model health status |
-| `octipus_chat` | Send a message through the root agent |
+| `octipus_chat` | Send a message through the root agent. `mode` (`queue`, `steer`, `auto`) decides what happens while a turn of yours runs in the session; the answer's `Delivery` says what happened |
 | `octipus_list_tools` | List available tools |
 | `octipus_execute_tool` | Execute a registered tool subject to caller permissions |
 | `octipus_list_skills` | List domain knowledge skills |

@@ -40,6 +40,25 @@ Supported file types: images (PNG, JPG, WEBP), PDFs, Office documents (DOCX, XLS
 
 Live swarm events (`swarm.node_spawned`, `swarm.node_completed`, `swarm.budget_warning`) are mirrored as a separate `swarm.narration` event with the active persona's rendered text — e.g., "Octipus dispatches a research arm.", "qa arm failed. Predictable." Channels subscribe independently; default volume (`persona.narration: minimal`) keeps it from flooding chats. Per-user setting; the user controls it via `/persona narration off|minimal|chatty` or the web `/persona` page. See [PROMPTING.md](PROMPTING.md#root-agent-persona).
 
+### Steering a running turn
+
+A message sent while a turn runs waits for it and runs as its own turn. To
+send it into the running turn instead, start it with `/steer` in a direct
+chat on Telegram, Slack, Teams, WhatsApp or email (`/steer@yourbot …` works
+too):
+
+- `/steer use the other file` goes to the turn at its next step, and the bot
+  answers `Steered: …`. If the turn ended as it took the message, the answer
+  says so: send it again if no reply comes.
+- If the turn cannot take it (it belongs to someone else, it is a command,
+  the message has files, or the agent takes no input mid-turn), the bot
+  says `Not steered: …` and the message runs as its own after the turn.
+- With no turn running, the message simply runs.
+- `/steer` alone explains the command.
+
+Group channels and rooms do not take `/steer` yet; there a message always
+waits for the turn.
+
 ### Side-channel messages
 
 `chat.interject` is a gateway message type that routes a user message directly through the persona-aware `directResponse` without going through the root agent queue. The reply lands as a `chat.message` event with `sideChannel: true` and persona attribution ("Octipus — side question: …") so UIs can render it distinctly from the main thread. Useful when the user wants a quick aside while a swarm is running. The running root agent is neither cancelled nor blocked.

@@ -2555,3 +2555,61 @@ async fn a_steer_the_turn_ended_on_while_it_was_stored_is_queued_instead() {
     assert_eq!(shown, ["Start the work.", "Keep going."]);
     assert_eq!(model.seen.lock().unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn a_steer_from_a_channel_reaches_the_turn_and_the_open_chats() {
+    let gate = Arc::new(Notify::new());
+    let model = Scripted {
+        replies: Arc::new(Mutex::new(VecDeque::from([
+            "First.".to_owned(),
+            "Second.".to_owned(),
+        ]))),
+        gate: Some(Arc::clone(&gate)),
+        ..Scripted::default()
+    };
+    let rig = Rig::new(ScriptedFactory(model.clone()), 4);
+    assert!(!rig.service.has_running_root(SESSION));
+    let idle = rig
+        .service
+        .steer_from(SESSION, USER, "Too early.", "telegram")
+        .await;
+    assert!(!idle.steered && !idle.running);
+    let turn =
+        rig.send(json!({"type": "chat.send", "sessionId": SESSION, "content": "Start the work."}));
+    let steer = async {
+        until_running(&rig.service, &model).await;
+        assert!(rig.service.has_running_root(SESSION));
+        let attempt = rig
+            .service
+            .steer_from(SESSION, USER, "Use the other file.", "telegram")
+            .await;
+        assert!(attempt.steered, "{attempt:?}");
+        assert!(attempt.message_id.is_some());
+        gate.notify_one();
+    };
+    tokio::join!(turn, steer);
+    let injected: Vec<_> = rig
+        .published()
+        .into_iter()
+        .filter(|e| e["type"] == "chat.message")
+        .collect();
+    assert_eq!(injected.len(), 1);
+    assert_eq!(injected[0]["source"], "steer:telegram");
+    assert_eq!(injected[0]["payload"]["content"], "Use the other file.");
+    assert_eq!(injected[0]["payload"]["injected"], true);
+    let seen = model.seen.lock().unwrap();
+    assert!(
+        seen[1]
+            .messages
+            .iter()
+            .any(|m| m.role == Role::User && m.content == "Use the other file.")
+    );
+    let users: Vec<_> = rig
+        .store
+        .rows()
+        .into_iter()
+        .filter(|r| r.0 == "user")
+        .map(|r| r.1)
+        .collect();
+    assert_eq!(users, ["Start the work.", "Use the other file."]);
+}

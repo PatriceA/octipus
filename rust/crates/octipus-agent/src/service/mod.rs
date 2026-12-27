@@ -576,7 +576,9 @@ pub struct SteerAttempt {
 const STEER_UNCONFIRMED: &str = "The turn ended just as it took this message; it may not have been acted on. Send it again if you miss an answer.";
 
 impl SteerAttempt {
-    fn no(running: bool, reason: &str) -> Self {
+    /// Not steered, for `reason`.
+    #[must_use]
+    pub fn no(running: bool, reason: &str) -> Self {
         Self {
             steered: false,
             running,
@@ -1886,6 +1888,57 @@ impl<F: RootAgentFactory> AgentService<F> {
     ) -> SteerAttempt {
         self.steer_root_as(session_id, user_id, content, SteerFrom::default())
             .await
+    }
+
+    /// Whether a root turn runs in the session now (a message would wait).
+    #[must_use]
+    pub fn has_running_root(&self, session_id: &str) -> bool {
+        self.runner
+            .manager
+            .get_by_session(session_id)
+            .iter()
+            .any(|a| {
+                let c = a.context();
+                a.status() == AgentStatus::Running && c.root && !c.companion_briefing
+            })
+    }
+
+    /// A steer from a sender outside the chat socket (S9): a channel's
+    /// `/steer` or `POST /api/chat` with a `mode`. It goes to the person's
+    /// running root turn and is stored like a composer steer, and their
+    /// open chats see it (`chat.message`, `injected`).
+    pub async fn steer_from(
+        &self,
+        session_id: &str,
+        user_id: &str,
+        content: &str,
+        source: &str,
+    ) -> SteerAttempt {
+        let steer = self
+            .steer_root_as(
+                session_id,
+                user_id,
+                content,
+                SteerFrom {
+                    source,
+                    ..SteerFrom::default()
+                },
+            )
+            .await;
+        if steer.steered {
+            let mut payload = json!({"role": "user", "content": content, "injected": true});
+            if let Some(id) = &steer.message_id {
+                payload["messageId"] = json!(id);
+            }
+            self.publish(
+                "chat.message",
+                format!("steer:{source}"),
+                user_id,
+                session_id,
+                payload,
+            );
+        }
+        steer
     }
 
     /// [`Self::steer_running_root`], with the client's id for the message and

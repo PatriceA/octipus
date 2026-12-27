@@ -270,6 +270,15 @@
             "description": "The message to send to Octipus",
             "type": "string"
           },
+          "mode": {
+            "description": "What happens when a turn of yours is already running in the session. queue (the default): the message waits for it and runs as its own turn. steer: the message goes into the running turn, or is refused if none can take it. auto: steer when possible, otherwise queue. The answer says what happened (Delivery).",
+            "enum": [
+              "queue",
+              "steer",
+              "auto"
+            ],
+            "type": "string"
+          },
           "project_path": {
             "description": "Absolute path to a project/repo to create a dev-mode session pinned to that project. Only used when session_id is not provided.",
             "type": "string"
