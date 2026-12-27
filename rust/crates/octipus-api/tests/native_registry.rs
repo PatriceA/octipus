@@ -272,6 +272,7 @@ async fn undeclared_method_on_native_path_stays_in_rust() {
 }
 
 /// Every `.ts` and `.tsx` file of the web app.
+#[allow(clippy::unwrap_used)]
 fn web_sources(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
@@ -280,7 +281,7 @@ fn web_sources(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
             if name != "node_modules" && !name.starts_with("dist") && !name.starts_with('.') {
                 web_sources(&path, out);
             }
-        } else if name.ends_with(".ts") || name.ends_with(".tsx") {
+        } else if path.extension().is_some_and(|e| e == "ts" || e == "tsx") {
             let text = std::fs::read_to_string(&path).unwrap();
             out.push((path.display().to_string(), text));
         }

@@ -145,7 +145,7 @@ export function QueuedMessages({ sessionId, items, running, cannotSteer, onHold,
                     </button>
                   ))}
                   {isPending && (
-                    <button type="button" aria-label="Edit queued message" onClick={() => { onHold(item.id); setEditing({ sessionId, id: item.id, draft: item.content }); }}
+                    <button type="button" aria-label="Edit queued message" onClick={() => { if (editing) cancelEdit(editing.id); onHold(item.id); setEditing({ sessionId, id: item.id, draft: item.content }); }}
                       className="rounded-full p-1 text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface">
                       <Pencil className="h-3.5 w-3.5" aria-hidden />
                     </button>

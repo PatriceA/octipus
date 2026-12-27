@@ -86,7 +86,9 @@ agent asks for could not be saved, because the web app asked for `/api/api/...`.
 flow, and a test in
 [`native_registry.rs`](../../rust/crates/octipus-api/tests/native_registry.rs) checks
 that every address the web app names exists. The flow also showed that a message was
-listed as waiting while it was being answered; its pull request fixes that too.
+listed as waiting while it was being answered. Its pull request fixes that too, and
+what turned up around it: an unsaved change to a waiting message was lost when the
+message went, and one deleted in another tab looked like the end of the running answer.
 
 **On pull requests:** flows 1 to 7, without the long chat. **At night:** the
 [nightly workflow](../../.github/workflows/nightly.yml) runs all tests of the Rust set

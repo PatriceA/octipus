@@ -1679,10 +1679,11 @@ export default function ChatPage() {
             break;
           }
         }
+        const goesOn = keptOnly && !!sid && !!queues[sid]?.some(item => item.status === 'dispatching');
         // A resend that was still in the queue: what ran before it goes on.
         const settled = settleResend(payload.turnId, String(payload.error ?? 'The turn failed.'));
-        if (!settled && !keptOnly && concernsThisTab(eventSessionId)) turnOver();
-        if (!keptOnly) setStreaming((prev) => (prev && prev.sessionId !== sid ? prev : null));
+        if (!settled && !goesOn && concernsThisTab(eventSessionId)) turnOver();
+        if (!goesOn) setStreaming((prev) => (prev && prev.sessionId !== sid ? prev : null));
         // The voice hook unsticks itself from 'thinking' on isLoading's falling edge.
         if (sid) {
           updateSessionState(sid, (prev) => ({
