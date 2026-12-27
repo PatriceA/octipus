@@ -97,6 +97,10 @@ pub fn is_public_route(method: &Method, path: &str) -> bool {
         path.strip_prefix(prefix)
             .is_some_and(|r| !r.is_empty() && !r.contains('/'))
     };
+    // A calendar app holds only the secret link (`routes::calendar_feed`).
+    if matches!(*method, Method::GET | Method::HEAD) && one_segment("/api/feeds/calendar/") {
+        return true;
+    }
     match *method {
         Method::GET => {
             one_segment("/api/invites/")
@@ -407,6 +411,12 @@ mod tests {
         assert!(is_public_route(&Method::GET, "/api/plugin-ui/p/index.html"));
         assert!(!is_public_route(&Method::GET, "/api/plugin-ui/p"));
         assert!(!is_public_route(&Method::DELETE, "/api/forms/f"));
+        let feed = "/api/feeds/calendar/token.ics";
+        assert!(is_public_route(&Method::GET, feed));
+        assert!(is_public_route(&Method::HEAD, feed));
+        assert!(!is_public_route(&Method::POST, feed));
+        assert!(!is_public_route(&Method::GET, "/api/feeds/calendar/"));
+        assert!(!is_public_route(&Method::GET, "/api/me/calendar-feed"));
     }
 
     #[test]

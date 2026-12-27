@@ -59,7 +59,7 @@ The edge is **polymorphic by design**: endpoints address `note`, `document`,
 
 **Edge identity** is `(user_id, workspace_id, from_type, from_id, to_ref,
 link_type)`, where a missing workspace counts as a value (migration
-`0223_link_key_workspace`). Two workspaces can link the same shared note to the
+`0224_link_key_workspace`). Two workspaces can link the same shared note to the
 same name, and each keeps its own edge. It is
 keyed on the *authored target*, not the resolved id, so dedup works before and
 after resolution. Consequence: `[[A#Intro]]` and `[[A#Risks]]` from the same
