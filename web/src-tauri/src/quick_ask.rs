@@ -1,6 +1,6 @@
 //! The quick-ask panel: a small window at the bottom of the screen that a
 //! global shortcut opens over whatever you are doing. Hold the keys to talk,
-//! tap them to type. The window is the `/quick-ask` page of the web app
+//! tap them to type, drop files on it to ask about them. The window is the `/quick-ask` page of the web app
 //! (`web/app/quick-ask`); this side owns the shortcut and the window.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -97,6 +97,8 @@ fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .focusable(false)
         // On a Mac the first click on an inactive window is otherwise eaten.
         .accept_first_mouse(true)
+        // Tauri's own handler would keep dropped files from the page.
+        .disable_drag_drop_handler()
         // Holding the shortcut is the request to use the microphone here.
         .on_permission_request(|_, kind| match kind {
             PermissionKind::Microphone => PermissionResponse::Allow,

@@ -236,6 +236,10 @@ bottom of the display your pointer is on, over whatever you are doing.
   the server (**Settings → Voice**).
 - **Tap** them to type instead. The panel also asks for typing when the server
   cannot hear or the microphone cannot be opened.
+- **Drop files** on the panel, up to 10 of 10 MB each, and ask about them. They
+  go with the next message, typed or spoken. While
+  [protection levels](PROTECTION-LEVELS.md) are on, it asks first how sensitive
+  they are. The panel takes no files while it listens or waits for a reply.
 
 What you ask goes into your companion conversation, so it needs a companion in
 your personal workspace. The panel shows the reply as plain text and hides it

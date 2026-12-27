@@ -15,6 +15,7 @@ import './desktop/workspace.css';
 import { ImpersonationBanner } from './impersonation-banner';
 import { ModuleGate } from './module-gate';
 import { QuickAskOpener } from './quick-ask/opener';
+import { StrayDrops } from './stray-drops';
 import { SpendBudgetBanner } from './spend-budget-banner';
 import { WorkspaceGate } from './workspace-gate';
 import { WorkspaceBanner } from './workspace-banner';
@@ -111,6 +112,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <QuickAddTodo />
       <TimezoneSync />
       <QuickAskOpener />
+      <StrayDrops />
     </div>
   );
   return <ChatMemoryProvider key={user?.id} userId={user?.id}>

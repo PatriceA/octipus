@@ -2,20 +2,26 @@
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { attachmentOf, attachmentsText } from '../../../src/shared/user-attachments';
 import { CHAT_MESSAGE_MAX_CHARS } from '../../../src/shared/chat-gateway';
 import type { CompanionAppearance, CompanionState } from '../../../src/shared/companion';
+import { AttachmentSensitivity } from '@/components/chat/attachment-sensitivity';
 import { CompanionAvatar } from '@/components/companion/companion-avatar';
 import { useCompanionChat } from '@/hooks/useCompanionChat';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
+import { admitFiles, MAX_FILES } from '@/lib/attach-files';
 import { useAuth } from '@/lib/auth-context';
 import { useAnswerShownHere } from '@/lib/notified';
+import { useModules } from '@/lib/modules';
 import { usePermissions } from '@/lib/permission-context';
 import { type Waiting, waitingApproval, waitingPermission } from '@/lib/pending-requests';
 import { useWorkspace } from '@/lib/workspace-context';
 import { randomId } from '@/lib/random-id';
 import { focusQuickAsk, hideQuickAsk, onShortcut, openFromQuickAsk, quickAskHeld } from '@/lib/tauri-quick-ask';
+import { refuseStrayDrops } from '@/lib/stray-drops';
 import type { TranscribeAnswer, VoiceStatus } from '@/lib/types/voice';
 import { audioFormatOf, blobToBase64, type ClipRecorder, microphoneError, startClipRecorder } from '@/lib/voice-audio';
+import type { ProtectionLevel } from '../../../src/shared/protection';
 import { plainText } from './plain-text';
 
 /** A press shorter than this asks for the keyboard instead of the microphone. */
@@ -30,7 +36,7 @@ type Phase =
   | { name: 'reply' | 'failed'; text: string };
 
 const LABELS: Partial<Record<Phase['name'], string>> = {
-  idle: 'Hold the shortcut to talk, tap it to type.',
+  idle: 'Hold the shortcut to talk, tap it to type, or drop files here.',
   listening: 'Listening…',
   sending: 'Sending…',
   thinking: 'Thinking…',
@@ -81,7 +87,13 @@ export function QuickAskPanel() {
   );
 }
 
-function Frame({ state, children, onHover, onHide = hideQuickAsk }: { state: CompanionState; children: React.ReactNode; onHover?: (over: boolean) => void; onHide?: () => Promise<void> }) {
+function Frame({ state, children, onHover, onHide = hideQuickAsk, onFiles }: {
+  state: CompanionState; children: React.ReactNode; onHover?: (over: boolean) => void; onHide?: () => Promise<void>;
+  /** Takes files dropped anywhere on the panel; without it they are refused. */
+  onFiles?: (files: File[]) => void;
+}) {
+  const [over, setOver] = useState(false);
+  useEffect(refuseStrayDrops, []);
   const persona = useQuery({
     queryKey: ['persona', 'me'],
     queryFn: () => api.get<{ name?: string; appearance?: CompanionAppearance }>('/persona'),
@@ -93,10 +105,28 @@ function Frame({ state, children, onHover, onHide = hideQuickAsk }: { state: Com
     return () => window.removeEventListener('keydown', escape);
   }, [onHide]);
   return (
-    <main aria-label="Quick ask" className="flex h-screen items-center gap-3 overflow-hidden border border-outline-variant bg-surface-container p-4 text-sm text-on-surface"
-      onPointerEnter={() => onHover?.(true)} onPointerLeave={() => onHover?.(false)}>
+    <main aria-label="Quick ask" className={`flex h-screen items-center gap-3 overflow-hidden border bg-surface-container p-4 text-sm text-on-surface ${over ? 'border-primary' : 'border-outline-variant'}`}
+      onPointerEnter={() => onHover?.(true)} onPointerLeave={() => onHover?.(false)}
+      onDragOver={event => {
+        if (!onFiles || !event.dataTransfer.types.includes('Files')) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'copy';
+        setOver(true);
+        onHover?.(true);
+      }}
+      onDragLeave={event => {
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        setOver(false);
+        onHover?.(false);
+      }}
+      onDrop={event => {
+        if (!onFiles || !event.dataTransfer.types.includes('Files')) return;
+        event.preventDefault();
+        setOver(false);
+        onFiles([...event.dataTransfer.files]);
+      }}>
       <CompanionAvatar own appearance={persona.data?.appearance} state={state} animated size={44} />
-      <div className="flex min-w-0 flex-1 flex-col items-start gap-2" role="status">{children}</div>
+      <div className="flex max-h-full min-w-0 flex-1 flex-col items-start gap-2 overflow-y-auto" role="status">{children}</div>
       <button type="button" aria-label="Close quick ask" className="self-start text-on-surface-variant" onClick={() => void onHide()}>×</button>
     </main>
   );
@@ -135,6 +165,11 @@ function Request({ request, onApprove, onDeny, onOpen, onLater }: {
   );
 }
 
+/** The message did not reach a turn: its text and files stay in the panel. */
+class NotSent extends Error {
+  constructor(reason: unknown) { super(reason instanceof Error ? reason.message : String(reason)); }
+}
+
 function Ask({ session }: { session: string }) {
   const queries = useQueryClient();
   const { permissions, approvals, approvePermission, denyPermission, approveApproval, denyApproval, approvalNotice, dismissApprovalNotice } = usePermissions();
@@ -142,6 +177,14 @@ function Ask({ session }: { session: string }) {
   const [later, setLater] = useState<string[]>([]);
   const [phase, setPhase] = useState<Phase>({ name: 'idle' });
   const [text, setText] = useState('');
+  /** Dropped on the panel; they go with the next message, typed or spoken. */
+  const [files, setFiles] = useState<File[]>([]);
+  const [level, setLevel] = useState<ProtectionLevel | ''>('');
+  const modules = useModules();
+  const asksLevel = files.length > 0 && (modules.data?.enabled.includes('protection') ?? false);
+  /** The same for `send`, which must not change while a recording runs. */
+  const attached = useRef({ files, level, asksLevel });
+  useLayoutEffect(() => { attached.current = { files, level, asksLevel }; });
   const [slow, setSlow] = useState(false);
   const [hovered, setHovered] = useState(false);
   /** Bumped when the shortcut shows the panel again, to restart its timer. */
@@ -160,7 +203,7 @@ function Ask({ session }: { session: string }) {
   // While a turn runs only its own request interrupts; otherwise any one, the
   // oldest first, but never over something half typed.
   const request = phase.name === 'thinking' ? pending.find(entry => entry.sessionId === session)
-    : phase.name === 'idle' || (phase.name === 'typing' && !text) ? pending[0] : undefined;
+    : phase.name === 'idle' || (phase.name === 'typing' && !text && !files.length) ? pending[0] : undefined;
   const needsYou = !!request;
 
   const type = useCallback((note?: string) => {
@@ -169,6 +212,12 @@ function Ask({ session }: { session: string }) {
   }, []);
 
   const send = useCallback(async (message: string) => {
+    const { files, level, asksLevel } = attached.current;
+    const giveBack = (why: string) => {
+      setText(draft => [message, draft].filter(Boolean).join(' '));
+      type(why);
+    };
+    if (asksLevel && level === '') return giveBack('Choose how sensitive the files are, then send.');
     busy.current = true;
     setSlow(false);
     setPhase({ name: 'thinking' });
@@ -176,15 +225,31 @@ function Ask({ session }: { session: string }) {
     setTurnId(turnId);
     const timer = setTimeout(() => setSlow(true), STILL_WORKING_MS);
     try {
-      const answer = await api.post<{ response?: string }>('/chat', { sessionId: session, message, outputMode: 'inline', turnId });
+      const uploaded = files.length ? (await api.upload<{ uploaded: Array<{ path: string }> }>(`/sessions/${session}/attachments`, files)
+        .catch(reason => { throw new NotSent(reason); })).uploaded : [];
+      const answer = await api.post<{ response?: string }>('/chat', {
+        sessionId: session,
+        // The server takes no empty message: one made only of files names them.
+        message: message || attachmentsText(files.map(file => attachmentOf(file.name))),
+        outputMode: 'inline', turnId,
+        ...(uploaded.length ? { fileRefs: uploaded.map(({ path }) => ({ path, ...(level !== '' && { protectionLevel: level }) })) } : {}),
+      }).catch(reason => {
+        // Refused before it ran, unlike a turn that failed.
+        throw files.length && reason instanceof ApiError && reason.status >= 400 && reason.status < 500 ? new NotSent(reason) : reason;
+      });
+      setFiles([]);
+      setLevel('');
       setPhase({ name: 'reply', text: plainText(answer.response ?? '') || 'Done.' });
     } catch (reason) {
+      if (reason instanceof NotSent) return giveBack(`Not sent: ${reason.message}`);
+      setFiles([]);
+      setLevel('');
       setPhase({ name: 'failed', text: reason instanceof Error ? reason.message : String(reason) });
     } finally {
       clearTimeout(timer);
       busy.current = false;
     }
-  }, [session]);
+  }, [session, type]);
 
   const talk = useCallback(async () => {
     const pressedAt = Date.now();
@@ -253,8 +318,17 @@ function Ask({ session }: { session: string }) {
   }, [fading, hide, shown]);
 
   const open = () => openChat(session);
+  const drop = (dropped: File[]) => {
+    const { admitted, refused } = admitFiles(dropped, MAX_FILES - files.length);
+    if (admitted.length) {
+      setFiles([...files, ...admitted]);
+      setLevel('');
+    }
+    type(refused ?? undefined);
+  };
   return (
-    <Frame state={needsYou ? 'waiting' : AVATAR[phase.name]} onHover={setHovered} onHide={hide}>
+    <Frame state={needsYou ? 'waiting' : AVATAR[phase.name]} onHover={setHovered} onHide={hide}
+      onFiles={phase.name === 'listening' || phase.name === 'sending' || phase.name === 'thinking' ? undefined : drop}>
       {approvalNotice ? <button type="button" className="line-clamp-4 text-left text-error" title="Dismiss" onClick={dismissApprovalNotice}>{approvalNotice}</button>
         : request ? <Request key={request.id} request={request}
           onApprove={() => request.kind === 'permission' ? approvePermission(request.id) : approveApproval(request.id)}
@@ -268,13 +342,24 @@ function Ask({ session }: { session: string }) {
                 <form className="w-full" onSubmit={event => {
                   event.preventDefault();
                   const message = text.trim();
-                  if (!message || busy.current) return;
+                  if ((!message && !files.length) || busy.current) return;
                   setText('');
                   void send(message);
                 }}>
                   {phase.note && <p className="mb-1 text-xs text-on-surface-variant">{phase.note}</p>}
-                  <input autoFocus aria-label="Ask your companion" placeholder="Ask your companion…" value={text} maxLength={CHAT_MESSAGE_MAX_CHARS}
+                  <input autoFocus aria-label="Ask your companion" placeholder={files.length ? 'Ask about the files…' : 'Ask your companion…'} value={text} maxLength={CHAT_MESSAGE_MAX_CHARS}
                     className="w-full rounded-lg border border-outline-variant bg-surface px-3 py-2" onChange={event => setText(event.target.value)} />
+                  {files.length > 0 && (
+                    <ul aria-label="Attached files" className="mt-2 flex flex-wrap gap-1 text-xs">
+                      {files.map((file, i) => (
+                        <li key={i} className="flex max-w-full items-center gap-1 rounded bg-surface px-2 py-0.5">
+                          <span className="truncate" title={file.name}>{file.name}</span>
+                          <button type="button" aria-label={`Remove ${file.name}`} onClick={() => setFiles(files.filter(other => other !== file))}>×</button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {asksLevel && <div className="mt-2"><AttachmentSensitivity level={level} onChange={setLevel} status={modules.data?.protection} linkModels={false} /></div>}
                 </form>
               ) : <p>{LABELS[phase.name]}</p>}
     </Frame>
