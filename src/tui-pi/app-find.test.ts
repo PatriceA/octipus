@@ -80,7 +80,7 @@ test('a match in another chat opens that chat and loads older turns until the me
   const t = await mount();
   t.submit('/find "blue car" needle');
   await vi.waitFor(() => expect(t.picker()).toContain('a needle'));
-  expect(new URLSearchParams(asked[0]?.split('?')[1]).get('q')).toBe('"blue car" needle');
+  expect(new URLSearchParams(asked.find(path => path.includes('/sessions/search'))?.split('?')[1]).get('q')).toBe('"blue car" needle');
   expect(t.picker()).toContain('Other chat');
   expect(t.picker()).toContain('This chat (this session)');
   expect(t.picker()).toContain('7 messages here match');
