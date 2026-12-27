@@ -10,10 +10,12 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use async_trait::async_trait;
+use octipus_agent::service::SteerAttempt;
 use regex::Regex;
 use sqlx::PgPool;
 
 use super::MAIN_THREAD;
+use super::group_steer::{self, RunningTurn, Sorted};
 use super::group_store::{self, Access, GroupChannel, Join, Leave};
 use super::registry::{Channel, Outbound};
 use crate::AppState;
@@ -100,6 +102,10 @@ pub(crate) enum Outcome {
     Dispatched,
     Taken,
     Feedback,
+    /// Steered into the sender's running turn in the thread (S11).
+    Steered,
+    /// Given to the thread's running turns as context (S11).
+    Noted,
 }
 
 /// `readContext` input.
@@ -214,6 +220,37 @@ pub(crate) trait GroupDeps: Send + Sync {
     /// The chat was enrolled or left.
     fn forget(&self, _chat: &str) {}
     async fn dispatch(&self, d: Dispatch);
+
+    /// The agent runtime, for steering and notes (S11).
+    fn agents(&self) -> Option<&crate::agent_host::AgentHost> {
+        None
+    }
+    /// The members' turns running in a thread now (S11).
+    fn running_turns(&self, group: &str, thread: &str) -> Vec<RunningTurn> {
+        let Some(host) = self.agents() else {
+            return Vec::new();
+        };
+        group_steer::registered(group, thread)
+            .into_iter()
+            .filter(|t| host.service.has_running_root(&t.session))
+            .collect()
+    }
+    /// Context for the running turn of `session`. False: it is not taken.
+    fn note(&self, session: &str, text: String) -> bool {
+        self.agents()
+            .is_some_and(|h| h.service.note_root(session, text))
+    }
+    /// The member's message into their running turn of `session`.
+    async fn steer(&self, session: &str, member: &str, text: &str) -> SteerAttempt {
+        match self.agents() {
+            Some(h) => {
+                h.service
+                    .steer_from(session, member, text, self.kind())
+                    .await
+            }
+            None => SteerAttempt::no(false, "The agent runtime is not running."),
+        }
+    }
 
     fn pool(&self) -> R<&PgPool> {
         self.db()
@@ -377,7 +414,7 @@ fn hint_target(m: &GroupInbound) -> HintTarget {
 
 /// `handleGroupMessage`.
 pub(crate) async fn handle_message<D: GroupDeps + ?Sized>(
-    msg: GroupInbound,
+    mut msg: GroupInbound,
     deps: &D,
 ) -> R<Outcome> {
     static COMMAND: LazyLock<Regex> = LazyLock::new(|| {
@@ -413,6 +450,15 @@ pub(crate) async fn handle_message<D: GroupDeps + ?Sized>(
         return Ok(Outcome::Hint);
     };
     deps.seen(&msg, &group);
+    // While a turn runs in the thread (S11). `join`, `leave` and `take
+    // this` keep their meaning.
+    if command.is_none() && parse_take(&msg.text).is_none() {
+        match group_steer::sort(&msg, &group, &at, deps).await? {
+            Sorted::Done(outcome) => return Ok(outcome),
+            Sorted::AsBefore(Some(text)) => msg.text = text,
+            Sorted::AsBefore(None) => {}
+        }
+    }
 
     let addressed = msg.mentioned
         || msg.replied_to_bot
@@ -911,6 +957,15 @@ async fn public_reply(
     let session = group_store::resolve_session(db, &d.member.id, &d.group, &d.thread, None, false)
         .await
         .map_err(|error| error.to_string())?;
+    // The thread's messages find the turn while it runs (S11).
+    let _running = group_steer::Running::start(
+        &d.group.id,
+        &d.thread,
+        RunningTurn {
+            session: session.clone(),
+            member: d.member.id.clone(),
+        },
+    );
     let ctx = super::media::Ctx {
         state,
         channel,
@@ -1194,7 +1249,7 @@ pub(crate) fn flatten_line(text: &str) -> String {
         .to_owned()
 }
 
-fn utf16_prefix(s: &str, n: usize) -> String {
+pub(crate) fn utf16_prefix(s: &str, n: usize) -> String {
     String::from_utf16_lossy(&s.encode_utf16().take(n).collect::<Vec<_>>())
 }
 

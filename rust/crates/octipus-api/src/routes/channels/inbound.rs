@@ -400,7 +400,7 @@ pub(crate) async fn route(state: Arc<AppState>, channel: Arc<dyn Channel>, msg: 
 }
 
 /// The answer to a `/steer` with nothing after it.
-const STEER_USAGE: &str = "Usage: /steer <message> sends the message into the turn that is running now. Without /steer, a message waits for the turn and runs after it.";
+pub(crate) const STEER_USAGE: &str = "Usage: /steer <message> sends the message into the turn that is running now. Without /steer, a message waits for the turn and runs after it.";
 
 /// The text after `/steer` (also `/steer@bot`, as Telegram sends it in a
 /// menu), or `None` when the message is not a `/steer`.

@@ -38,8 +38,16 @@ pub(crate) struct GroupChannel {
     pub(crate) unprompted_day: Option<String>,
     pub(crate) unprompted_count: i32,
     pub(crate) workspace_id: Option<String>,
+    /// Messages posted in a thread while a turn runs there reach the turn
+    /// as context (steering S11).
+    #[serde(default = "listen_in_default")]
+    pub(crate) listen_in: bool,
     pub(crate) created_at: String,
     pub(crate) updated_at: String,
+}
+
+const fn listen_in_default() -> bool {
+    true
 }
 
 impl GroupChannel {

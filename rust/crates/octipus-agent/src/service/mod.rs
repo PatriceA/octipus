@@ -1927,6 +1927,25 @@ impl<F: RootAgentFactory> AgentService<F> {
                 })
     }
 
+    /// Context for the session's running root turn (S11): what others post
+    /// in its group thread or room meanwhile. Not stored, not guidance; it
+    /// reaches the model at its next call; a CLI root never reads it. False:
+    /// no root runs or it is finishing.
+    #[must_use = "false: nobody read the note"]
+    pub fn note_root(&self, session_id: &str, text: String) -> bool {
+        let steering = self
+            .runner
+            .manager
+            .get_by_session(session_id)
+            .into_iter()
+            .filter(|a| {
+                let c = a.context();
+                a.status() == AgentStatus::Running && c.root && !c.companion_briefing
+            })
+            .find_map(|a| self.runner.steering(&a.id()));
+        steering.is_some_and(|s| s.note(text))
+    }
+
     /// A steer from a sender outside the chat socket (S9): a channel's
     /// `/steer` or `POST /api/chat` with a `mode`. It goes to the person's
     /// running root turn and is stored like a composer steer, and their

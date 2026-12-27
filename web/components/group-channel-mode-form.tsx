@@ -20,12 +20,14 @@ interface Draft {
   timezone: string;
   perDay: string;
   minutes: string;
+  listenIn: boolean;
 }
 
 const hour = (v: string) => (v.trim() === '' ? null : Number(v));
 
 /**
- * A group channel's mode, quiet hours and rate limit for unprompted posts.
+ * A group channel's mode, quiet hours and rate limit for unprompted posts, and
+ * whether running turns listen in on their thread (steering S11).
  * `endpoint` is `/me/group-channels/:id` for the owner, `/admin/group-channels/:id`
  * for an admin. Unprompted posts also need the operator's global switch
  * (`groupChannels.unpromptedEnabled`). Callers key it on `group.updatedAt`, so
@@ -39,6 +41,7 @@ export function GroupChannelModeForm({ group, endpoint, onSaved }: { group: Grou
     timezone: group.timezone,
     perDay: String(group.maxUnpromptedPerDay),
     minutes: String(group.minMinutesBetween),
+    listenIn: group.listenIn,
   };
   const [draft, setDraft] = useState<Draft>(initial);
   const [error, setError] = useState<string | null>(null);
@@ -52,6 +55,7 @@ export function GroupChannelModeForm({ group, endpoint, onSaved }: { group: Grou
       timezone: d.timezone.trim(),
       maxUnpromptedPerDay: Number(d.perDay),
       minMinutesBetween: Number(d.minutes),
+      listenIn: d.listenIn,
     }),
     onSuccess: () => { setError(null); onSaved(); },
     onError: (err: Error) => setError(err.message),
@@ -91,6 +95,13 @@ export function GroupChannelModeForm({ group, endpoint, onSaved }: { group: Grou
           <span className="text-xs text-on-surface-variant">min apart</span>
         </>
       )}
+      <label
+        className="flex items-center gap-1 text-xs text-on-surface-variant"
+        title="While a turn runs in a thread, the other messages posted there reach it as context. Only the member who asked steers it, by mentioning the bot."
+      >
+        <input type="checkbox" checked={draft.listenIn} onChange={(e) => setDraft({ ...draft, listenIn: e.target.checked })} />
+        listen in on running turns
+      </label>
       {dirty && (
         <button type="submit" disabled={!!invalid || save.isPending} className="px-2 py-1 rounded-xs bg-primary text-on-primary text-xs cursor-pointer disabled:opacity-50">
           Save
