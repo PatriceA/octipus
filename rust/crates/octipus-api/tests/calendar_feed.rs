@@ -242,16 +242,15 @@ async fn only_the_user_in_person_makes_the_link_and_it_can_be_replaced_and_remov
     assert_eq!(status, StatusCode::NOT_FOUND, "a removed link");
 }
 
-#[tokio::test]
-async fn the_feed_holds_the_owners_dated_todos_goals_and_schedules_and_nothing_else() {
-    let (_pg, pool, app) = setup().await;
+/// To-dos, goals and schedules of both users: some for the feed, some not.
+async fn seed(pool: &PgPool) {
     let home = format!("'{HOME}'");
     let soon = "now() + interval '2 days'";
-    todo(&pool, "Timed", ALICE, &home, soon, "open").await;
-    todo(&pool, "No workspace", ALICE, "NULL", soon, "in_progress").await;
+    todo(pool, "Timed", ALICE, &home, soon, "open").await;
+    todo(pool, "No workspace", ALICE, "NULL", soon, "in_progress").await;
     // The end of a day in Berlin is 22:59:59.999 UTC in winter: that day.
     todo(
-        &pool,
+        pool,
         "Whole day",
         ALICE,
         &home,
@@ -259,11 +258,11 @@ async fn the_feed_holds_the_owners_dated_todos_goals_and_schedules_and_nothing_e
         "open",
     )
     .await;
-    todo(&pool, "Undated", ALICE, &home, "NULL", "open").await;
-    todo(&pool, "Picked", ALICE, &home, "NULL", "open").await;
-    todo(&pool, "Done", ALICE, &home, soon, "done").await;
+    todo(pool, "Undated", ALICE, &home, "NULL", "open").await;
+    todo(pool, "Picked", ALICE, &home, "NULL", "open").await;
+    todo(pool, "Done", ALICE, &home, soon, "done").await;
     todo(
-        &pool,
+        pool,
         "Long ago",
         ALICE,
         &home,
@@ -272,7 +271,7 @@ async fn the_feed_holds_the_owners_dated_todos_goals_and_schedules_and_nothing_e
     )
     .await;
     todo(
-        &pool,
+        pool,
         "In a space",
         ALICE,
         &format!("'{SPACE}'"),
@@ -280,30 +279,30 @@ async fn the_feed_holds_the_owners_dated_todos_goals_and_schedules_and_nothing_e
         "open",
     )
     .await;
-    todo(&pool, "Bobs", BOB, &format!("'{BOBS}'"), soon, "open").await;
+    todo(pool, "Bobs", BOB, &format!("'{BOBS}'"), soon, "open").await;
     exec(
-        &pool,
+        pool,
         &format!(
             "INSERT INTO task_user_state (task_id, user_id, my_day_on)
              SELECT id, '{ALICE}', (now() AT TIME ZONE 'Europe/Berlin')::date FROM tasks WHERE title = 'Picked'"
         ),
     )
     .await;
-    goal(&pool, "Dated goal", "active", 1, Some(soon)).await;
-    goal(&pool, "Asking goal", "needs_decision", 1, None).await;
-    goal(&pool, "Quiet goal", "active", 1, None).await;
-    goal(&pool, "Over goal", "completed", 1, None).await;
-    goal(&pool, "Secret goal", "needs_decision", 3, Some(soon)).await;
+    goal(pool, "Dated goal", "active", 1, Some(soon)).await;
+    goal(pool, "Asking goal", "needs_decision", 1, None).await;
+    goal(pool, "Quiet goal", "active", 1, None).await;
+    goal(pool, "Over goal", "completed", 1, None).await;
+    goal(pool, "Secret goal", "needs_decision", 3, Some(soon)).await;
     // Stored as level 1 and unlabelled: what their conversations say counts.
-    goal(&pool, "Secret by level", "needs_decision", 1, None).await;
-    goal(&pool, "Secret by label", "needs_decision", 1, None).await;
+    goal(pool, "Secret by level", "needs_decision", 1, None).await;
+    goal(pool, "Secret by label", "needs_decision", 1, None).await;
     for (n, title, level, label) in [
         (1, "Secret by level", 3, "{}"),
         (2, "Secret by label", 1, "{\"secret\": true}"),
     ] {
         let session = format!("cccccccc-0000-4000-8000-{n:012}");
         exec(
-            &pool,
+            pool,
             &format!(
                 "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, kind, title, protection_level, flow_label)
                  VALUES ('{session}', '{ALICE}', '{HOME}', 'webchat', 'c{n}', 'chat', 'Chat', {level}, '{label}');
@@ -312,16 +311,23 @@ async fn the_feed_holds_the_owners_dated_todos_goals_and_schedules_and_nothing_e
         )
         .await;
     }
-    schedule(&pool, "Daily", ALICE, "0 9 * * *", true).await;
-    schedule(&pool, "Used up", ALICE, "0 9 * * *", true).await;
+    schedule(pool, "Daily", ALICE, "0 9 * * *", true).await;
+    schedule(pool, "Used up", ALICE, "0 9 * * *", true).await;
     exec(
-        &pool,
+        pool,
         "UPDATE hooks SET max_executions = 3, execution_count = 3 WHERE name = 'Used up'",
     )
     .await;
-    schedule(&pool, "Busy", ALICE, "*/5 * * * *", true).await;
-    schedule(&pool, "Off", ALICE, "0 9 * * *", false).await;
-    schedule(&pool, "Bobs run", BOB, "0 9 * * *", true).await;
+    schedule(pool, "Busy", ALICE, "*/5 * * * *", true).await;
+    schedule(pool, "Off", ALICE, "0 9 * * *", false).await;
+    schedule(pool, "Bobs run", BOB, "0 9 * * *", true).await;
+
+}
+
+#[tokio::test]
+async fn the_feed_holds_the_owners_dated_todos_goals_and_schedules_and_nothing_else() {
+    let (_pg, pool, app) = setup().await;
+    seed(&pool).await;
 
     let ics = read(&app, &link(&app).await).await;
     let mut all = summaries(&ics);
