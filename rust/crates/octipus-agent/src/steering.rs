@@ -35,6 +35,8 @@ pub struct SteerLabel {
     pub output_mode: Option<String>,
     /// The workspace it was sent from: the queued copy keeps it.
     pub workspace_id: Option<String>,
+    /// Tell the user's phones when its own turn ended.
+    pub notify: bool,
 }
 
 /// A labelled steer the run did not read.
@@ -246,6 +248,7 @@ mod tests {
             spoken: false,
             output_mode: None,
             workspace_id: None,
+            notify: false,
         }
     }
 

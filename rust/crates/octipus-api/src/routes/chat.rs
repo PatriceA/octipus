@@ -76,6 +76,7 @@ pub(crate) async fn commands(Extension(p): Extension<Principal>) -> Result<Reply
 }
 
 /// `t.Object` of `POST /api/chat`: the fields this port reads, each typed.
+#[allow(clippy::struct_excessive_bools)] // one per flag of the request
 struct ChatBody {
     message: String,
     session_id: Option<String>,
@@ -94,6 +95,8 @@ struct ChatBody {
     /// The client's own id for this turn, echoed on `chat.sent` and on the
     /// events that end it.
     turn_id: Option<String>,
+    /// Tell the user's phones when the turn ended ([`crate::reply_push`]).
+    notify: bool,
     want: Diagnostics,
 }
 
@@ -184,6 +187,7 @@ fn parse_body(b: &Map<String, Value>) -> Result<ChatBody, Failure> {
         model: string("model")?,
         project_path: string("projectPath")?.filter(|p| !p.is_empty()),
         turn_id,
+        notify: boolean("notify")?,
         want: Diagnostics {
             tools_used: boolean("toolsUsed")?,
             routed_roles: boolean("routedRoles")?,
@@ -205,9 +209,11 @@ pub(crate) async fn chat(
         return Ok(Reply::ok(json!({ "error": "Not authenticated" })).into_response());
     };
     let db = state.db()?.clone();
-    // A client that retries under its key may well name the turn anew.
+    // A client that retries under its key may well name the turn anew, or no
+    // longer want to be told of its end.
     let mut asked = b;
     asked.remove("turnId");
+    asked.remove("notify");
     let fingerprint = Value::Object(asked);
     let parsed = Arc::new(parsed);
     // In a task of its own: a client that hangs up drops this handler, and
@@ -350,6 +356,9 @@ async fn chat_turn(
                 &result,
             )
             .await;
+        if body.notify && !body.program() {
+            crate::reply_push::turn_ended(state, &user.id, &session_id, &result);
+        }
     }
     // ponytail: a one-shot caller's hang-up does not stop its run (`chat`).
     match result {

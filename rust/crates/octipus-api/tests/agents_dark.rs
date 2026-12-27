@@ -29,6 +29,9 @@ mod branch;
 #[path = "agents_dark/search.rs"]
 mod search;
 
+#[path = "agents_dark/reply_push.rs"]
+mod reply_push;
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -55,10 +58,14 @@ const CHAT: &str = "cccccccc-0000-4000-8000-000000000001";
 const SPACE_CHAT: &str = "cccccccc-0000-4000-8000-000000000002";
 
 fn app(pool: &PgPool, groups: &[&str]) -> Router {
+    app_with(pool, groups, Env::default())
+}
+
+fn app_with(pool: &PgPool, groups: &[&str], env: Env) -> Router {
     let state = AppState::new(None, None)
         .unwrap()
         .with_dark_groups(groups.iter().map(|g| (*g).to_owned()).collect())
-        .with_native(Native::new(pool.clone(), Env::default()));
+        .with_native(Native::new(pool.clone(), env));
     router(Arc::new(state))
 }
 

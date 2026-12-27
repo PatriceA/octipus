@@ -3313,6 +3313,7 @@ CREATE TABLE public.session_followups (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     workspace_id uuid,
+    notify boolean DEFAULT false NOT NULL,
     CONSTRAINT session_followups_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'dispatching'::text, 'dispatched'::text, 'cancelled'::text, 'interrupted'::text])))
 );
 

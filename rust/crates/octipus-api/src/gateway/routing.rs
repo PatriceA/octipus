@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 use super::connections::error_frame;
 use super::protocol::CHAT_INBOX_RESOURCE;
 use super::{ConnState, ConnectionContext, Gateway, iso, lock};
+use crate::reply_push::VIEWING;
 
 /// `HYDRATED_EVENT_TYPES`: held while a connection's snapshot is read.
 const HYDRATED_EVENT_TYPES: [&str; 4] = [
@@ -89,10 +90,23 @@ impl Gateway {
                 .collect()
         };
         match kind.as_str() {
-            "ping" => self.send_to_connection(
-                id,
-                &json!({ "type": "pong", "serverTime": iso(self.now()) }),
-            ),
+            "ping" => {
+                // The chat this client shows now; without one, none.
+                let viewing = message.get(VIEWING).filter(|v| v.is_string());
+                self.with_context(id, |c| match viewing {
+                    Some(v) => {
+                        let v = v.as_str().unwrap_or_default().to_ascii_lowercase();
+                        c.metadata.insert(VIEWING.into(), v.into());
+                    }
+                    None => {
+                        c.metadata.remove(VIEWING);
+                    }
+                });
+                self.send_to_connection(
+                    id,
+                    &json!({ "type": "pong", "serverTime": iso(self.now()) }),
+                );
+            }
             "subscribe" => {
                 let patterns = strings("patterns");
                 let resources = strings("resources");

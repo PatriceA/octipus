@@ -618,6 +618,7 @@ struct SteerFrom<'a> {
     spoken: bool,
     output_mode: Option<&'a str>,
     workspace_id: Option<&'a str>,
+    notify: bool,
 }
 
 /// The connection a chat frame came on (`ConnectionContext`).
@@ -647,6 +648,8 @@ pub struct ChatSend {
     pub replaces: Option<String>,
     /// The connection's workspace, set by the server: a frame names none.
     pub workspace_id: Option<String>,
+    /// Tell the user's phones when its turn ended.
+    pub notify: bool,
 }
 
 impl ChatSend {
@@ -675,6 +678,7 @@ impl ChatSend {
                 .unwrap_or_default(),
             replaces: s("replaces"),
             workspace_id: None,
+            notify: frame.get("notify").and_then(Value::as_bool) == Some(true),
         }
     }
 }
@@ -706,6 +710,8 @@ pub struct AgentService<F> {
     traces: Option<TraceHost>,
     /// Told each finished turn's session and result (`closeContextTurn`).
     finished: Option<TurnFinished>,
+    /// Told the end of a turn whose message asked for it (`notify`).
+    notify: Option<TurnNotify>,
     /// Where queued messages are kept (S5); `None`: in memory only.
     followups: Option<Arc<dyn FollowupStore>>,
     /// Woken when a queued message's edit ends, so a held queue moves on.
@@ -749,6 +755,10 @@ struct QueueMarks {
 
 /// What [`AgentService::with_finished`] is told: the session and the result.
 pub type TurnFinished = Arc<dyn Fn(&str, &MessageResult) + Send + Sync>;
+
+/// What [`AgentService::with_notify`] is told: the user, the session and how
+/// the turn ended.
+pub type TurnNotify = Arc<dyn Fn(&str, &str, &Result<MessageResult, TurnCancelled>) + Send + Sync>;
 
 /// Read the installation's current cumulative chat limit before starting a turn.
 type SessionBudgetDefault = Arc<dyn Fn() -> BoxFuture<'static, u64> + Send + Sync>;
@@ -803,6 +813,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             trajectories: None,
             traces: None,
             finished: None,
+            notify: None,
             followups: None,
             queue_changed: Arc::new(tokio::sync::Notify::new()),
             queue_marks: Arc::default(),
@@ -815,6 +826,13 @@ impl<F: RootAgentFactory> AgentService<F> {
     #[must_use]
     pub fn with_followups(mut self, store: Arc<dyn FollowupStore>) -> Self {
         self.followups = Some(store);
+        self
+    }
+
+    /// Tell `notify` how the turn of a `chat.send` with `notify` ended.
+    #[must_use]
+    pub fn with_notify(mut self, notify: TurnNotify) -> Self {
+        self.notify = Some(notify);
         self
     }
 
@@ -2002,6 +2020,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 spoken: from.spoken,
                 output_mode: from.output_mode.map(str::to_owned),
                 workspace_id: from.workspace_id.map(str::to_owned),
+                notify: from.notify,
             },
         );
         // The turn ended while the row was stored, and never read it: the
@@ -2138,6 +2157,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                         spoken: send.spoken,
                         output_mode: send.output_mode.as_deref(),
                         workspace_id: send.workspace_id.as_deref(),
+                        notify: send.notify,
                     },
                 )
                 .await
@@ -2212,6 +2232,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                     output_mode: send.output_mode.clone(),
                     source: conn.client_type.clone(),
                     workspace_id: send.workspace_id.clone(),
+                    notify: send.notify,
                 };
                 match store.add(&new).await {
                     Ok(row) => Some((Arc::clone(store), row)),
@@ -2314,6 +2335,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         }
         self.publish_turn_end(&conn.user_id, sid, send.turn_id.as_deref(), false, &ended)
             .await;
+        self.notify_turn_end(send.notify, &conn.user_id, sid, &ended);
         if let Some(store) = self.followups.clone() {
             self.run_returned(&*store, sid, returned).await;
         }
@@ -2357,6 +2379,18 @@ impl<F: RootAgentFactory> AgentService<F> {
         self.publish(kind, "rootAgent", user_id, session_id, payload);
         if ended.is_ok() {
             self.publish_session_stats(user_id, session_id).await;
+        }
+    }
+
+    fn notify_turn_end(
+        &self,
+        asked: bool,
+        user_id: &str,
+        session_id: &str,
+        ended: &Result<MessageResult, TurnCancelled>,
+    ) {
+        if let Some(notify) = self.notify.as_ref().filter(|_| asked) {
+            notify(user_id, session_id, ended);
         }
     }
 
@@ -2427,6 +2461,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         self.publish_queue(sid, owner).await;
         self.publish_turn_end(owner, sid, row.turn_id.as_deref(), false, &ran)
             .await;
+        self.notify_turn_end(row.notify, owner, sid, &ran);
         self.run_returned(store, sid, returned).await;
         ran?;
         Ok(())
@@ -2492,6 +2527,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 spoken: label.spoken,
                 output_mode: label.output_mode.clone(),
                 workspace_id: label.workspace_id.clone(),
+                notify: label.notify,
                 source: if label.source.is_empty() {
                     "api".to_owned()
                 } else {
@@ -2700,6 +2736,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                         spoken: row.spoken,
                         output_mode: row.output_mode.as_deref(),
                         workspace_id: row.workspace_id.as_deref(),
+                        notify: row.notify,
                     },
                 )
                 .await;
