@@ -94,13 +94,24 @@ provider credentials.
 
 ### The web app on the real backend
 
-The tests in `tests/web-live` invent nothing: they drive the web app served by the
-shipped image, on an empty database, with a scripted model provider. CI runs them
-in the fresh-image job. They need Docker, the pinned Rust and `npm ci`:
+These tests invent nothing: they drive the web app served by the shipped image, on
+an empty database, with a scripted model provider. CI runs them in the fresh-image
+job. There are two sets:
+
+- `rust/crates/octipus-web-live`, in Rust. New tests go here.
+- `tests/web-live`, with Playwright. Nothing is added to it.
+
+Both need Docker and the pinned Rust with the `wasm32-wasip2` target; the Playwright
+set also needs `npm ci`:
 
 ```bash
 rust/scripts/web-live.sh
+OCTIPUS_LIVE_RUST_ONLY=1 rust/scripts/web-live.sh   # the Rust set, without Node
 ```
+
+The Rust set uses the Chromium named in `OCTIPUS_TEST_CHROMIUM`, else the newest in
+Playwright's cache. `cargo test` and nextest skip it, because it needs the server the
+script starts.
 
 The [script](../rust/scripts/web-live.sh) uses port 3005, because the web app has
 the port of its live connection built in, and removes everything it started. The

@@ -194,10 +194,12 @@ test('chat: after a conflict the folder of the server is shown', async () => {
 test('chat: messages queued behind a refused one wait for the user too', async () => {
   const t = await mount('chat');
   t.submit('one');
+  const first = t.last();
   t.submit('two');
   expect(t.status()).toContain('shop');
-  t.refuse('PROJECT_UNAVAILABLE', OUTSIDE);
-  expect(t.folders()).toHaveLength(1);
+  t.socket.receive(errorFrame('PROJECT_UNAVAILABLE', OUTSIDE, first));
+  // `two` went to the server's queue behind it: it is taken back too.
+  expect(t.folders()).toHaveLength(2);
   expect(t.composer.getText()).toBe('one\ntwo');
 });
 

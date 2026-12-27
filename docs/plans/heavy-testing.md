@@ -31,8 +31,8 @@ well. They say little about five questions:
 - **Find failures, not speed.** Load here looks for errors, hangs and leaks.
   Measuring and tuning performance is separate and not part of this plan.
 - **No Node in the backend.** The server under test is the shipped Docker image,
-  which has none. Playwright drives the browser from outside; it needs Node, as the
-  web app's own tools do.
+  which has none. New tests need no Node either: the browser tests are written in
+  Rust, and the existing Playwright tests are not extended.
 - **Pull requests stay fast.** Only a short part of step 1 runs on pull requests.
   Everything long runs at night on `main` or by hand.
 - **No real data and no paid models in CI.** The models are played by the scripted
@@ -66,21 +66,26 @@ These flows, each checked again after a page reload:
    during an answer, a long chat.
 3. Files: attach, open, download, and one that is too large.
 4. Notes, to-dos and calendar: create, change, delete.
-5. Plugins: install from a test store, enable, use a tool, upgrade, uninstall. This
-   includes an old Node plugin that is upgraded to its WebAssembly version, which
-   nobody has tested.
+5. Plugins: install, enable, use a tool, upgrade, uninstall.
 6. Two users: invite, share a space, remove the member, and see that access ends.
 7. A pipeline from start to finish with one approval.
 8. A schedule that fires, and settings that survive a restart.
 
-The test store is signed with a throwaway key. First find out whether a server can be
-pointed at one without weakening the check of the real store; if not, flow 5 installs
-from a folder and the store part stays with the Rust tests.
+Flow 5 installs from a folder. A server refuses to read a store at a private address,
+and a test is no reason to change that, so the store part stays with the Rust tests.
+
+New browser tests are written in Rust, in
+[`octipus-web-live`](../../rust/crates/octipus-web-live), and need no Node. Nothing is
+added to `tests/web-live`.
 
 Also compare the invented answers of the existing browser tests with the real
 backend again, and correct those that drifted.
 
 **On pull requests:** flows 1, 2 and 5. **At night:** all of them.
+
+Flow 5 exists: [`plugins.rs`](../../rust/crates/octipus-web-live/tests/live/plugins.rs).
+It found that a message could go to an old chat instead of the new one; its pull
+request fixes that.
 
 Flows 1 and 2 exist: [`tests/web-live`](../../tests/web-live), without the long chat, and light threads have a spec there too.
 They found that approvals did not appear in an open chat, fixed in #745 in the

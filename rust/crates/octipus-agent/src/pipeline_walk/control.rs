@@ -1167,6 +1167,15 @@ fn drop_decisions(meta: &mut Value, gone: impl Fn(&Value) -> bool) -> bool {
 pub(super) async fn drop_open_decisions(
     db: &PgPool,
     pipeline_id: &str,
+    gone: impl Fn(&Value) -> bool + Send + Sync + 'static,
+) -> Result<()> {
+    let (db, id) = (db.clone(), pipeline_id.to_owned());
+    super::undisturbed(async move { drop_open_decisions_tx(&db, &id, gone).await }).await
+}
+
+async fn drop_open_decisions_tx(
+    db: &PgPool,
+    pipeline_id: &str,
     gone: impl Fn(&Value) -> bool + Send,
 ) -> Result<()> {
     let mut tx = db.begin().await?;
@@ -1202,18 +1211,23 @@ pub(super) async fn drop_settled_decisions(
     items: &[super::PlanItem],
     live: &[&str],
 ) -> Result<()> {
-    let is = |id: &Value, statuses: &[&str]| {
+    let items: Vec<(String, String)> = items
+        .iter()
+        .map(|i| (i.id.clone(), i.status.clone()))
+        .collect();
+    let live: Vec<String> = live.iter().map(|l| (*l).to_owned()).collect();
+    let is = move |id: &Value, statuses: &[&str]| {
         items
             .iter()
-            .any(|i| id == i.id.as_str() && statuses.contains(&i.status.as_str()))
+            .any(|(item, status)| id == item.as_str() && statuses.contains(&status.as_str()))
     };
-    drop_open_decisions(db, pipeline_id, |d| {
+    drop_open_decisions(db, pipeline_id, move |d| {
         let asking = if d["blockedItemId"].is_string() {
             &d["blockedItemId"]
         } else {
             &d["itemId"]
         };
-        !live.iter().any(|l| asking == *l)
+        !live.iter().any(|l| asking == l.as_str())
             && (is(asking, &["done", "skipped"]) || is(&d["itemId"], &["skipped"]))
     })
     .await

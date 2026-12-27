@@ -21,6 +21,7 @@ records the cutover from Node. See [Testing](../docs/TESTING.md) for the checks.
 | `crates/octipus-collab` | Live collaboration |
 | `crates/octipus-plugins` | Plugin loading and runtime |
 | `crates/octipus-plugin-sdk` | Rust SDK for plugin authors |
+| `crates/octipus-web-live` | Browser tests of the web app on a running Octipus, started by `scripts/web-live.sh` |
 | `crates/octipus-artifacts` | Artifact rendering and hosting |
 | `crates/octipus-cli` | Setup, process management, diagnostics, backup and maintenance commands |
 | `bin/octipus` | The `octipus` binary, including `serve`, `migrate`, `seed`, `setup` and `import-pglite` |
