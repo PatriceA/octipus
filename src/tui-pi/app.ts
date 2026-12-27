@@ -914,7 +914,8 @@ export class OctipusTuiApp {
       // An edit waiting for its name gets no name now: its text comes back at once.
       if (entry.takeBack === 'edit') { entry.takeBack = undefined; this.editUnconfirmed(entry); }
     }
-    this.queue.setHint(`${reason ?? 'The queue could not be read.'} Queued messages may still run.`, 4000);
+    const said = (reason ?? 'The queue could not be read.').replace(/[.!]?$/, '.');
+    this.queue.setHint(`${said} Queued messages may still run.`, 4000);
     this.showKept();
     if (!this.turn && !this.serverHolds() && this.lastStatus === 'connected') this.sendNextQueued();
   }
@@ -1132,7 +1133,7 @@ export class OctipusTuiApp {
         // stopped turn are shown and nothing more.
         if (this.turn?.turnId && event.turnId === this.turn.turnId) return { endsTurn: true, end: this.turn.stopping ? 'stopped' : 'error' };
         // A list answered with an error frame (the session could not be checked): as a list that could not be read.
-        if (this.listing && event.code === 'SESSION_NOT_FOUND' && !event.turnId) { this.listing = false; this.listUnread(event.message.replace(/^[A-Z_]+: /, '')); return {}; }
+        if (this.listing && event.code === 'SESSION_NOT_FOUND' && !event.turnId && (!event.sessionId || event.sessionId === this.sessionId)) { this.listing = false; this.listUnread(event.message.replace(/^[A-Z_]+: /, '')); return {}; }
         // An error frame answering a send to the queue: it is not kept.
         if (event.turnId && this.kept.has(event.turnId)) { this.keptAnswered(event.turnId, 'refused', event.message.replace(/^[A-Z_]+: /, '')); return {}; }
         return {};
@@ -1169,6 +1170,7 @@ export class OctipusTuiApp {
           for (const entry of this.kept.values()) if (!entry.followupId && !entry.unmanaged) entry.unsure = true;
           // A turn that waited for the one just forgotten starts here when the list shows it running.
           this.clearDeferred();
+          this.listing = false;
           this.notReplaced('the connection was lost while sending. The server may have taken it: check with /history once connected');
           this.queue.waitingFor = 'connection';
         }
@@ -1957,7 +1959,7 @@ export class OctipusTuiApp {
     if (kept) this.pushMessage('system', `${kept} queued message(s) stay queued in the previous session and run there, also ones being taken back.`);
     // A take-back in flight: let the row start again there, not wait out its hold.
     for (const id of this.holding.keys()) this.adapter.queueRelease(this.sessionId, id);
-    this.kept.clear(); this.serverQueue = []; this.queuedTurns.clear(); this.promoting.clear(); this.holding.clear(); this.dropped.clear(); this.stopCancels.clear(); this.clearDeferred(); this.showKept();
+    this.kept.clear(); this.serverQueue = []; this.queuedTurns.clear(); this.promoting.clear(); this.holding.clear(); this.dropped.clear(); this.stopCancels.clear(); this.clearDeferred(); this.listing = false; this.showKept();
     this.sessionId = id;
     this.sessionUsed = true;
     this.listKept();

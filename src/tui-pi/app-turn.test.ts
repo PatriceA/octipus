@@ -644,8 +644,13 @@ test('after a reconnect an unsure send holds local messages until the list answe
   // The server has it: what waits here goes after it, once it ran.
   gateway.listener({ kind: 'queue', items: [keptRow('f-1', 'unsure', t.turnOf('unsure'))] });
   expect(t.chats().filter(content => content === 'typed offline')).toHaveLength(1);
-  gateway.listener({ kind: 'queue', items: [] });
+  // Claimed: its turn starts, and what waits here still waits.
+  gateway.listener({ kind: 'queue', items: [{ ...keptRow('f-1', 'unsure', t.turnOf('unsure')), status: 'dispatching' }] });
+  expect(t.running()).toBe(true);
+  expect(t.chats().filter(content => content === 'typed offline')).toHaveLength(1);
   gateway.listener({ kind: 'sent', messageId: 'msg-2', turnId: t.turnOf('unsure') });
+  gateway.listener({ kind: 'queue', items: [] });
+  expect(t.chats().filter(content => content === 'typed offline')).toHaveLength(1);
   gateway.listener({ kind: 'message', role: 'assistant', content: 'Unsure answer', turnId: t.turnOf('unsure') });
   expect(t.chats().filter(content => content === 'typed offline')).toHaveLength(2);
   await t.app.stop();

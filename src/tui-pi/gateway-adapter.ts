@@ -112,7 +112,7 @@ export type AgentSessionEvent =
    * error can end a turn — a dropped socket, a rate limit or a stale
    * permission answer are not the turn failing.
    */
-  | { kind: 'error';          message: string; code?: string; turnId?: string };
+  | { kind: 'error';          message: string; code?: string; turnId?: string; sessionId?: string };
 
 export interface GatewayAdapterOptions {
   url?: string;
@@ -154,7 +154,7 @@ export class GatewayAdapter {
       getWorkspace: () => this.workspaceSlug ?? this.externalGetWorkspace?.() ?? null,
       onStatusChange: (status) => this.emit({ kind: 'status', status }),
       onCommandResult: (name, result, error, data) => this.emit({ kind: 'command.result', name, result, error, data }),
-      onError: (message, frame) => this.emit({ kind: 'error', message, ...(frame ? { code: frame.code } : {}), ...(frame?.turnId ? { turnId: frame.turnId } : {}) }),
+      onError: (message, frame) => this.emit({ kind: 'error', message, ...(frame ? { code: frame.code } : {}), ...(frame?.turnId ? { turnId: frame.turnId } : {}), ...(frame?.sessionId ? { sessionId: frame.sessionId } : {}) }),
       onDelivery: (delivery) => {
         const mine = this.getSessionId?.();
         if (mine && delivery.sessionId !== mine) return;
