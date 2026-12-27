@@ -531,7 +531,7 @@ function watchFromText(text: string): { watch: WatchSource[] } | { error: string
 interface CreateHookModalProps {
   open: boolean;
   onClose: () => void;
-  onCreated: () => void;
+  onCreated: (trigger: string) => void;
 }
 
 function CreateHookModal({ open, onClose, onCreated }: CreateHookModalProps) {
@@ -637,7 +637,7 @@ function CreateHookModal({ open, onClose, onCreated }: CreateHookModalProps) {
         ...((runOnce || scheduledAt) ? { maxExecutions: 1 } : {}),
       });
 
-      onCreated();
+      onCreated(trigger);
       onClose();
       // Reset form
       setName('');
@@ -1792,6 +1792,7 @@ export default function HooksPage() {
                           <button
                             onClick={() => setActiveTab('executions', hook.id)}
                             className="p-1 text-on-surface-variant hover:text-primary hover:bg-primary/10 rounded cursor-pointer"
+                            aria-label={`Execution log of ${hook.name}`}
                             title="Execution log"
                           >
                             <History className="w-4 h-4" />
@@ -1799,6 +1800,7 @@ export default function HooksPage() {
                           <button
                             onClick={() => setEditingHook(hook)}
                             className="p-1 text-on-surface-variant hover:text-primary hover:bg-primary/10 rounded cursor-pointer"
+                            aria-label={`Edit ${hook.name}`}
                             title="Edit"
                           >
                             <Pencil className="w-4 h-4" />
@@ -1806,6 +1808,7 @@ export default function HooksPage() {
                           <button
                             onClick={() => handleToggle(hook.id, hook.isEnabled)}
                             className="p-1 text-on-surface-variant hover:text-on-surface rounded cursor-pointer"
+                            aria-label={`${hook.isEnabled ? 'Pause' : 'Resume'} ${hook.name}`}
                             title={hook.isEnabled ? 'Pause' : 'Resume'}
                           >
                             {hook.isEnabled ? <ToggleRight className="w-5 h-5 text-tertiary" /> : <ToggleLeft className="w-5 h-5" />}
@@ -1813,6 +1816,7 @@ export default function HooksPage() {
                           <button
                             onClick={() => handleDelete(hook.id)}
                             className="p-1 text-error hover:text-error hover:bg-error-dim/10 rounded cursor-pointer"
+                            aria-label={`Delete ${hook.name}`}
                             title="Delete"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -1909,6 +1913,7 @@ export default function HooksPage() {
                         <button
                           onClick={() => setEditingHook(hook)}
                           className="p-1 text-on-surface-variant hover:text-primary hover:bg-primary/10 rounded cursor-pointer"
+                          aria-label={`Edit ${hook.name}`}
                           title="Edit"
                         >
                           <Pencil className="w-4 h-4" />
@@ -1916,6 +1921,7 @@ export default function HooksPage() {
                         <button
                           onClick={() => handleDelete(hook.id)}
                           className="p-1 text-error hover:text-error hover:bg-error-dim/10 rounded cursor-pointer"
+                          aria-label={`Delete ${hook.name}`}
                           title="Delete"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -1935,7 +1941,11 @@ export default function HooksPage() {
       <CreateHookModal
         open={showCreate}
         onClose={() => setShowCreate(false)}
-        onCreated={() => queryClient.invalidateQueries({ queryKey: ['hooks'] })}
+        onCreated={(trigger) => {
+          void queryClient.invalidateQueries({ queryKey: ['hooks'] });
+          // Where the new one is listed.
+          setActiveTab(trigger === 'schedule' ? 'tasks' : 'hooks');
+        }}
       />
 
       {editingHook && (

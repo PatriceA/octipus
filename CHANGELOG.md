@@ -571,6 +571,10 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- After you create a scheduled task, the page shows the list it is in. It showed the
+  empty list of hooks. The form says that a bare `*` minute means on the hour, and
+  the buttons in the list name their task for screen readers.
+
 - Mission control and the sidebar show the approvals and permission requests that
   wait for you. They always said there were none.
 

@@ -108,7 +108,11 @@ set also needs `npm ci`:
 rust/scripts/web-live.sh
 OCTIPUS_LIVE_RUST_ONLY=1 rust/scripts/web-live.sh   # the Rust set, without Node
 OCTIPUS_LIVE_RUST_ONLY=1 rust/scripts/web-live.sh two_users   # one test of it
+OCTIPUS_LIVE_RUST_ONLY=1 OCTIPUS_LIVE_NIGHTLY=1 rust/scripts/web-live.sh   # with the long ones
 ```
+
+The tests named `nightly_*` take minutes, some restart the server, and pull requests
+skip them. The [nightly workflow](../.github/workflows/nightly.yml) runs them.
 
 The Rust set uses the Chromium named in `OCTIPUS_TEST_CHROMIUM`, else the newest in
 Playwright's cache. `cargo test` and nextest skip it, because it needs the server the

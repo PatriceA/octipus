@@ -191,7 +191,7 @@ export function describeCron(cron: string): string {
   }
 
   if (timeStr && dowP === '*') return `Every day at ${timeStr}`;
-  if (hourP === '*' && dowP === '*' && minP !== '*') return `Every hour at :${String(minute).padStart(2, '0')}`;
+  if (hourP === '*' && dowP === '*') return `Every hour at :${String(minute).padStart(2, '0')}`;
 
   return cron;
 }
@@ -427,7 +427,7 @@ export function SchedulePicker({ value, onChange, onScheduledAtChange, scheduled
             placeholder="* * * * *"
           />
           <p className="text-xs text-on-surface-variant mt-1">
-            Format: minute hour day-of-month month day-of-week
+            Format: minute hour day-of-month month day-of-week. A * for the minute means on the hour; */1 is every minute.
           </p>
         </div>
       )}

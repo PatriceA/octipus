@@ -181,6 +181,13 @@ impl Tab {
         first
     }
 
+    /// Scroll to the element, as a reader does.
+    pub async fn show(&self, css: &str, text: &str) {
+        self.wait(css, text).await;
+        let scroll = "document.querySelector('[data-found]')?.scrollIntoView()";
+        self.page.evaluate(scroll).await.unwrap();
+    }
+
     /// Click once the element is ready, holds still and nothing lies over it.
     pub async fn click(&self, css: &str, text: &str) {
         println!("click {css} {text}");
@@ -327,6 +334,22 @@ impl Tab {
         self.until(&format!("{option:?} in {css}"), async || {
             let picked = self.page.evaluate(script.as_str()).await;
             picked.is_ok_and(|p| p.value() == Some(&Value::Bool(true)))
+        })
+        .await;
+    }
+
+    /// The path and query of the page.
+    pub async fn address(&self) -> String {
+        let script = "location.pathname + location.search";
+        let address = self.page.evaluate(script).await.unwrap();
+        address.into_value().unwrap()
+    }
+
+    /// Wait until the chat shows `count` answers "Entry noted.".
+    pub async fn answers(&self, count: usize) {
+        let count = count as u64;
+        self.until(&format!("{count} answers"), async || {
+            self.found("[data-message-id] p", "Entry noted.").await == count
         })
         .await;
     }
