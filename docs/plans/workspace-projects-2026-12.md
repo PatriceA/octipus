@@ -1,7 +1,7 @@
 # Workspaces as projects (2026-12)
 
 Date: 2026-12-23
-Status: phases 0, 1, 1b, 2 and 3a, M1 and the reading part of 3d built, the rest proposed. Checked by reading the code at `906f86c`; no
+Status: phases 0, 1, 1b, 2 and 3a, M1, M2 and the reading part of 3d built, the rest proposed. Checked by reading the code at `906f86c`; no
 tests or app runs were done for this plan.
 
 ## Goal
@@ -454,6 +454,8 @@ and an offline edit made in A is sent to A after switching to B.
 
 ### M2: project home and threads
 
+Status: built.
+
 Needs phases 1 and 2.
 
 - The Projects tab becomes the selected project's home: thread groups with
@@ -494,7 +496,7 @@ stored per server and account so both can exist together.
 | 1b Quick switching: server and web | 1 for the counts | M |
 | M1 Mobile switcher | 1b server part | M |
 | 2 Light threads | 1 | M |
-| M2 Mobile home and threads | M1, 2 | M |
+| M2 Mobile home and threads (built) | M1, 2 | M |
 | 3a Instructions and repositories (built) | 0 | M |
 | 3d Keep workspaces apart: reading (built) | 3a | M |
 | 3d Keep workspaces apart: deleting | 3a | L |
