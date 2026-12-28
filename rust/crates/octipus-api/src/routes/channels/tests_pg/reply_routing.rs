@@ -286,3 +286,36 @@ async fn an_approval_of_companions_turn_is_asked_where_the_user_talks() {
     waiting.abort();
     world.stop();
 }
+
+/// No approval prompt is ever mailed: not of a background run, not of a mail
+/// conversation.
+#[tokio::test]
+async fn approvals_are_never_mailed() {
+    let world = World::start("coordinate").await;
+    let mail = link_mail(&world.db, "thread-2").await;
+
+    let background = world.ask(&world.routine, "Run the nightly deploy?");
+    assert!(
+        world
+            .telegram_got("Run the nightly deploy?")
+            .await
+            .is_some(),
+        "the owner's chats get a background approval"
+    );
+
+    let own = super::super::inbound::resolve_session(&world.db, USER, "email", "thread-2")
+        .await
+        .unwrap();
+    let attending = super::super::approvals::attend_chat(&own);
+    let by_mail = world.ask(&own, "Forward the report?");
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    assert!(
+        mail.sent.lock().unwrap().is_empty(),
+        "{:?}",
+        mail.sent.lock().unwrap()
+    );
+    drop(attending);
+    background.abort();
+    by_mail.abort();
+    world.stop();
+}

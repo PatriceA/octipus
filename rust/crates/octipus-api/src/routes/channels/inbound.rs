@@ -464,6 +464,27 @@ fn recheck_companion(
     })
 }
 
+/// Binds approvals to this chat while the turn holds the session queue.
+/// Never to mail: a mail turn is unattended and no prompt is mailed.
+fn attendance(
+    kind: &'static str,
+    session: &str,
+    chat: &str,
+    routed: bool,
+) -> Option<octipus_agent::service::BeginAttendance> {
+    if kind == "email" {
+        return None;
+    }
+    let (session, chat) = (session.to_owned(), chat.to_owned());
+    Some(Arc::new(move || {
+        Box::new(if routed {
+            super::approvals::attend_chat_from(&session, kind, &chat)
+        } else {
+            super::approvals::attend_chat(&session)
+        })
+    }))
+}
+
 /// Runs the message as a turn and returns what to send back.
 async fn answer(
     state: &Arc<AppState>,
@@ -507,18 +528,7 @@ async fn answer(
     let Some(prepared) = super::media::prepare(&ctx, text, msg.attachments.clone()).await else {
         return Ok(None);
     };
-    // Bind approvals to this chat while the turn holds the session queue.
-    let attendance: octipus_agent::service::BeginAttendance = {
-        let session = session.clone();
-        let chat = msg.chat.clone();
-        Arc::new(move || {
-            Box::new(if routed {
-                super::approvals::attend_chat_from(&session, kind, &chat)
-            } else {
-                super::approvals::attend_chat(&session)
-            })
-        })
-    };
+    let attendance = attendance(kind, &session, &msg.chat, routed);
     let origin = continued
         .session
         .as_deref()
@@ -538,7 +548,7 @@ async fn answer(
                 attached_files: prepared.files,
                 closing,
                 internal: octipus_agent::service::InternalTurn {
-                    attendance: Some(attendance),
+                    attendance,
                     prepare,
                     ..Default::default()
                 },
