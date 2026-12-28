@@ -49,7 +49,7 @@ The order for each agent:
 - A role's model comes first because it is the more exact choice. It replaces the
   primary only: backup and executor are always the topic's, from the workspace or
   the general setting. A child with a plan runs on the executor, also when its role
-  has a model.
+  has a model; without an executor it runs like the others.
 - It follows the workspace of the conversation: chats, side questions, child agents,
   pipeline stages (one after another or in parallel), background threads, routines
   and the pipeline a role agent runs for a task of the workspace. The reviewers of a
@@ -67,6 +67,18 @@ The order for each agent:
   posts to rooms and group channels. A job whose model cannot be used does not run;
   the log and the model panel name the model. As with the general setting, a
   command-line agent here writes no summaries of text and guesses no links.
+- Where no general `background` model is set, these jobs are off. A model of the
+  workspace turns them on there: from then on they read each turn, and that costs
+  tokens. Their usage is logged with the workspace, and as yours when the model is
+  your own.
+- **A local model here is not a privacy boundary.** It chooses who does the work of
+  this workspace, not who may read it. The learning check of any workspace is shown
+  the names of your skills and your proposed skills from all workspaces, and
+  proposed skills are merged by the general model. The general `embedding` model
+  reads all indexed text, facts and searches. The `decision` model, when one is set,
+  is asked first for a guessed note link and reads the text of the link and the
+  titles of notes. To keep content on local models, use
+  [protection levels](PROTECTION-LEVELS.md).
 - A routine or a role that works in the topic `background` is an agent: the model of
   its role comes first, as in every topic. A pipeline stage there has the general
   backup.

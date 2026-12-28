@@ -21,9 +21,10 @@ labels reflect blast radius, not contract guarantees.
   backup and executor model per topic, the model of its background jobs, and a model
   for a role. What you leave empty uses the general settings of the Topics and
   Models pages, which work as before, and `/model` in a chat still comes first. A
-  change applies to the next message. A chosen model that is turned off or removed
-  later fails with its name instead of being replaced. See
-  [MODEL-ROUTING.md](docs/MODEL-ROUTING.md#models-of-a-workspace).
+  change applies to the next message. Where no general background model is set, one
+  of the workspace turns those jobs on there, which costs tokens. A chosen model
+  that is turned off or removed later fails with its name instead of being replaced.
+  See [MODEL-ROUTING.md](docs/MODEL-ROUTING.md#models-of-a-workspace).
 - **Calendar feed.** Settings → Calendar feed makes a secret link that a
   calendar app subscribes to, with your dated to-dos, goals and scheduled runs.
   Anyone who has the link can read their titles and times; it is shown once, and
@@ -665,10 +666,10 @@ labels reflect blast radius, not contract guarantees.
   and one deleted in another tab no longer looks like the end of the running answer.
 - A side question and the brief of `/intake` use the model chosen with `/model` in
   that chat. They used the model of the topic.
-
 - When a topic's backup is the same model at another provider, a failed agent now
   goes on there. It ran on the provider that had failed once more.
-
+- Learning reviews and the reading of a chat for facts to remember appear in the
+  usage. They were not logged.
 - After you create a scheduled task, the page shows the list it is in. It showed the
   empty list of hooks. The form says that a bare `*` minute means on the hour, and
   the buttons in the list name their task for screen readers.
