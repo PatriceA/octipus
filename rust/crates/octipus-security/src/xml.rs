@@ -67,6 +67,11 @@ pub(crate) struct C14n<'a> {
 
 type Scope = Vec<(Option<String>, String)>;
 
+/// Anybody may send a SAML answer, and what follows goes one call deeper for
+/// each level. Real ones have less than twenty levels and namespaces.
+const NESTED_MAX: usize = 100;
+const NAMESPACES_MAX: usize = 100;
+
 impl Doc {
     /// Parse a document. Line endings are normalised first (XML 1.0 §2.11),
     /// attribute values get §3.3.3 white-space normalisation, character and
@@ -87,6 +92,9 @@ impl Doc {
                     }
                     let parent_scope = stack.last().map(|(_, s)| s.clone()).unwrap_or_default();
                     let (element, scope) = element_from(e, parent_scope)?;
+                    if stack.len() >= NESTED_MAX || scope.len() > NAMESPACES_MAX {
+                        return Err("too deeply nested or too many namespaces".into());
+                    }
                     let id = push(
                         &mut nodes,
                         stack.last().map(|(p, _)| *p),
@@ -698,6 +706,15 @@ mod tests {
             ),
             "<a><!--c--><b>1\n2</b><s></s></a>"
         );
+    }
+
+    #[test]
+    fn refuses_what_nobody_writes() {
+        let nested = |n: usize| "<a>".repeat(n) + &"</a>".repeat(n);
+        assert!(Doc::parse(&nested(NESTED_MAX)).is_ok());
+        assert!(Doc::parse(&nested(50_000)).is_err());
+        let names = (0..500).fold(String::new(), |all, i| format!("{all} xmlns:n{i}='u'"));
+        assert!(Doc::parse(&format!("<a{names}/>")).is_err());
     }
 
     #[test]

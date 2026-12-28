@@ -26,11 +26,15 @@ labels reflect blast radius, not contract guarantees.
   An unusual space character in a header that everybody can write filled the memory.
   Update installs that use the email channel.
 
+- **A sign-in answer with thousands of nested tags could end the server** when SAML
+  sign-in is set up. Anybody could send it. Update installs that use SAML.
+
 - **Small files and pages no longer use up the memory or a processor.** That goes for
-  a spreadsheet with one value in a far corner, for mail, feeds and web pages with
-  thousands of unclosed or nested tags, for such code and YAML in a repository or skill, and for a
-  model provider that never ends a message. Very deeply nested mail shows its text
-  only. A spreadsheet is refused if it unpacks to more than 256 MB or makes tables of
+  a spreadsheet with one value in a far corner, a document with thousands of `#` in a
+  row, an answer exported to Word, mail, feeds and web pages with thousands of unclosed or nested tags, such code
+  and YAML in a repository or skill, a note with thousands of equal lines that two people
+  change, and a model provider that never ends a message. Very deeply nested mail shows
+  its text only. A spreadsheet is refused if it unpacks to more than 256 MB or makes tables of
   more than 5 million cells or 128 MB of text, and so is a fetched page, feed or
   data source of more than 25 MB.
 
@@ -609,6 +613,8 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **An answer with a code block such as "```c#" or "```rust ignore" can be exported to
+  Word and Excel.** The export never ended and kept a processor busy until a restart.
 - **Octipus starts again after a crash or power cut with the built-in database.** It
   answered "could not start server" until a file was deleted by hand. That database now
   also waits for the disk when it saves, which it did not, and a second Octipus on the

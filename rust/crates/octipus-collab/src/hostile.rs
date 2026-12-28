@@ -19,6 +19,12 @@ fn updates_and_state_vectors() {
 #[test]
 fn merges() {
     let base = "a\nb\nc\n";
+    let many = |line: &str| "\n".repeat(20_000) + line + &"b\n\n".repeat(20_000);
+    let start = std::time::Instant::now();
+    let (one, two) = (many("one\n"), many("two\n"));
+    assert_eq!(text_merge::merge3(&many(""), &one, &two), None);
+    let _ = text_merge::text_edits(&"\n".repeat(40_000), &many("a\n"));
+    assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
     check(
         (text(&["a\n", "b\n"], &[base]), text(&["a\n", "c"], &[base])),
         |(one, two)| {

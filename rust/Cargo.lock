@@ -2818,6 +2818,7 @@ dependencies = [
  "base64 0.22.1",
  "icu_collator",
  "libm",
+ "octipus-core",
  "octipus-db",
  "octipus-hostile",
  "octipus-models",
@@ -3098,10 +3099,10 @@ name = "octipus-rag"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "octipus-core",
  "octipus-db",
  "octipus-hostile",
  "regex",
- "regress",
  "serde",
  "serde_json",
  "sha1",
@@ -3157,6 +3158,7 @@ dependencies = [
  "libc",
  "octipus-agent",
  "octipus-artifacts",
+ "octipus-core",
  "octipus-db",
  "octipus-hostile",
  "octipus-models",

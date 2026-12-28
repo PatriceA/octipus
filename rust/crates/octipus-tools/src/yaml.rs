@@ -61,7 +61,7 @@ mod tests {
         let mut grows = "a0: &a0 xxxxxxxxxx\n".to_owned();
         for i in 1..12 {
             let before = vec![format!("*a{}", i - 1); 10].join(", ");
-            grows.push_str(&format!("a{i}: &a{i} [{before}]\n"));
+            grows = format!("{grows}a{i}: &a{i} [{before}]\n");
         }
         assert!(!fits(&grows));
     }

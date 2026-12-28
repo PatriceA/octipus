@@ -11,7 +11,7 @@ use crate::routes::{
     calendar, documents_worker, email, mail, node_body, plugin_host, records, skill_exchange,
     skill_registry, spaces, tasks, voice,
 };
-use crate::{gateway, policy, schedule_fire};
+use crate::{document_export, gateway, policy, schedule_fire};
 
 const HTML: &[&str] = &[
     "<div>",
@@ -415,5 +415,18 @@ fn what_people_type() {
         let _ = spaces::parse_js_date(&t);
         let _ = records::hono_decode(&t);
         let _ = voice::reply::parse_phone_reply(&t);
+    });
+}
+
+#[test]
+fn exported_answers() {
+    let sample =
+        "# A\n\n| a | b |\n|---|---|\n| 1 | **2** |\n\n- [x](https://y)\n\n```rust\nlet a;\n```\n";
+    let pieces = [
+        "# ", "|", "|-", ":-", "- ", "1. ", "```", "~~~", "**", "__", "*", "_", "`", "[", "](",
+        ")", "> ", "\n", "---",
+    ];
+    check(text(&pieces, &[sample]), |t| {
+        document_export::hostile_input(&t);
     });
 }

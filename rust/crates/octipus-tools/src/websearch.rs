@@ -14,7 +14,7 @@
 //! `fetch_page` runs the SSRF guard first and judges where the page was
 //! served from, as `browser__open` does.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use chromiumoxide::Page;
@@ -727,11 +727,13 @@ pub(crate) fn api_document_url(html: &str, page_url: &str) -> Option<String> {
 
 /// The schema check of `fetchApiDocument`.
 pub(crate) fn is_openapi(text: &str) -> bool {
-    regex(
-        r#"(?:"(?:openapi|swagger)"\s*:|^\s*(?:openapi|swagger)\s*:)"#,
-        "m",
-    )
-    .is_some_and(|r| r.find(text).is_some())
+    static NAMED: LazyLock<regex::Regex> = LazyLock::new(|| {
+        octipus_core::js_regex::linear(
+            r#""(?:openapi|swagger)"\s*:|(?:^|[\n\r\u{2028}\u{2029}])\s*(?:openapi|swagger)\s*:"#,
+            false,
+        )
+    });
+    NAMED.is_match(text)
 }
 
 #[cfg(test)]

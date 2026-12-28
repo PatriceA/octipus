@@ -267,12 +267,19 @@ It found the following, which its pull request fixes:
 - **One mail could stop the server.** An unusual space, such as a vertical tab, in the
   header of the sender check filled the memory. Anyone who knew the address of the mail
   channel could send it.
+- **One sign-in answer could end the server** when SAML is set up: thousands of nested
+  tags overflowed the stack, before anybody was signed in.
+- A document with one line of thousands of `#`, or the export of such an answer to Word,
+  kept a processor busy for a quarter of an hour or more.
+- The export of an answer with a code block such as "```c#" never ended.
 - **A spreadsheet of a few kilobytes** with one value in a far corner, or one long text
   named by many cells, took gigabytes.
 - Unclosed or deeply nested tags in feeds, scraped pages, pages of artifacts and mail
   kept a processor busy for minutes to hours; so did deeply nested code in a repository.
 - A YAML file with thousands of `- ` in a row, in a repository or a shared skill, ended the
   server at once.
+- Merging two versions of a note with thousands of equal lines took most of a minute and
+  gigabytes.
 - A model provider that never ends a message filled the memory.
 
 **Done when** each reader refuses bad input with an error: no panic, no hang, no

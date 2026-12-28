@@ -51,6 +51,8 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+pub(crate) use octipus_core::js_regex::linear as linear_regex;
+
 /// A JavaScript `RegExp` without the `u` flag. With `ignore_case`, `/i` is
 /// spelled out as ASCII case classes: without `u`, JavaScript folds only
 /// within ASCII here (`/script/i` does not match `ſcript`, U+017F), while
@@ -59,78 +61,11 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[allow(clippy::expect_used)] // fixed patterns, compiled by every test
 pub(crate) fn js_regex(pattern: &str, ignore_case: bool) -> regress::Regex {
     let pattern = if ignore_case {
-        ascii_ci(pattern)
+        octipus_core::js_regex::ascii_ci(pattern)
     } else {
         pattern.to_owned()
     };
     regress::Regex::new(&pattern).expect("fixed pattern")
-}
-
-/// [`js_regex`] that never backtracks, for text from outside: a page of
-/// unclosed tags kept some of these patterns busy for minutes. Without
-/// backreferences and lookarounds.
-#[allow(clippy::expect_used)] // fixed patterns, compiled by every test
-pub(crate) fn linear_regex(pattern: &str, ignore_case: bool) -> regex::Regex {
-    let pattern = if ignore_case {
-        ascii_ci(pattern)
-    } else {
-        pattern.to_owned()
-    };
-    // JavaScript's `\s`, `\S`, `\b` and `\w`.
-    let pattern = pattern
-        .replace(r"[\s\S]", "(?s:.)")
-        .replace(r"\S", r"[^\s\x{feff}--\x{85}]")
-        .replace(r"\s", r"[\s\x{feff}--\x{85}]")
-        .replace(r"\b", r"(?-u:\b)")
-        .replace(r"\w", "[0-9A-Za-z_]");
-    regex::Regex::new(&pattern).expect("fixed pattern")
-}
-
-fn ascii_ci(pattern: &str) -> String {
-    let mut out = String::with_capacity(pattern.len() * 2);
-    let (mut escaped, mut in_class) = (false, false);
-    let mut chars = pattern.chars().peekable();
-    while let Some(c) = chars.next() {
-        if escaped {
-            out.push(c);
-            escaped = false;
-            continue;
-        }
-        match c {
-            '\\' => {
-                escaped = true;
-                out.push(c);
-            }
-            '[' if !in_class => {
-                in_class = true;
-                out.push(c);
-            }
-            ']' if in_class => {
-                in_class = false;
-                out.push(c);
-            }
-            c if c.is_ascii_alphabetic() && in_class => {
-                // `a-z` becomes `a-zA-Z`; a lone letter gets its other case.
-                if chars.peek() == Some(&'-') {
-                    let mut ahead = chars.clone();
-                    ahead.next();
-                    if let Some(end) = ahead.next().filter(char::is_ascii_alphabetic) {
-                        chars = ahead;
-                        let (lo, hi) = (c.to_ascii_lowercase(), end.to_ascii_lowercase());
-                        let (ulo, uhi) = (lo.to_ascii_uppercase(), hi.to_ascii_uppercase());
-                        out.extend([lo, '-', hi, ulo, '-', uhi]);
-                        continue;
-                    }
-                }
-                out.extend([c.to_ascii_lowercase(), c.to_ascii_uppercase()]);
-            }
-            c if c.is_ascii_alphabetic() => {
-                out.extend(['[', c.to_ascii_lowercase(), c.to_ascii_uppercase(), ']']);
-            }
-            c => out.push(c),
-        }
-    }
-    out
 }
 
 /// Milliseconds since the epoch (`Date.now()`).
@@ -145,7 +80,7 @@ mod tests {
     #[test]
     fn ascii_case_classes() {
         assert_eq!(
-            super::ascii_ci(r"<script\b[^a-z\s]on"),
+            octipus_core::js_regex::ascii_ci(r"<script\b[^a-z\s]on"),
             r"<[sS][cC][rR][iI][pP][tT]\b[^a-zA-Z\s][oO][nN]"
         );
         let re = super::js_regex(r"\bsrc\s*=", true);

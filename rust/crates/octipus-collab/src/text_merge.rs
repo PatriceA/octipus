@@ -18,6 +18,23 @@ struct Hunk {
     side: usize,
 }
 
+/// Equal lines are compared each with each, and every comparison is kept. This
+/// is enough for about two thousand empty lines between two changes.
+const LINKS_MAX: usize = 4_000_000;
+
+/// Everything between what both begin and end with, as one change.
+fn whole(a: &[&str], b: &[&str], prefix: usize, side: usize) -> Vec<Hunk> {
+    let ends = a[prefix..].iter().rev().zip(b[prefix..].iter().rev());
+    let suffix = ends.take_while(|(x, y)| x == y).count();
+    vec![Hunk {
+        old: prefix,
+        old_len: a.len() - prefix - suffix,
+        new: prefix,
+        new_len: b.len() - prefix - suffix,
+        side,
+    }]
+}
+
 fn set_candidate<'a>(
     r: usize,
     c: usize,
@@ -68,6 +85,9 @@ fn hunks(a: &[&str], b: &[&str], side: usize) -> Vec<Hunk> {
     }
     let mut candidates = vec![nodes.len() - 1];
     for (i, item) in a.iter().enumerate().skip(prefix) {
+        if nodes.len() > LINKS_MAX {
+            return whole(a, b, prefix, side);
+        }
         let mut r = 0;
         let mut c = candidates[0];
         let mut k = 0;
@@ -258,11 +278,14 @@ pub fn text_edits(current: &str, target: &str) -> Result<Vec<Edit>, std::num::Tr
     let suffix = (0..a.len().min(b.len()) - prefix)
         .take_while(|i| a[a.len() - 1 - i] == b[b.len() - 1 - i])
         .count();
-    let base_offset = a[..prefix].concat().encode_utf16().count();
+    let mut offset = a[..prefix].concat().encode_utf16().count();
     let a = &a[prefix..a.len() - suffix];
     let b = &b[prefix..b.len() - suffix];
     let mut result = Vec::new();
+    let mut at = 0;
     for h in hunks(a, b, 0) {
+        offset += a[at..h.old].concat().encode_utf16().count();
+        at = h.old;
         let removed = a[h.old..h.old + h.old_len].concat();
         let added = b[h.new..h.new + h.new_len].concat();
         let prefix: usize = removed
@@ -278,11 +301,8 @@ pub fn text_edits(current: &str, target: &str) -> Result<Vec<Edit>, std::num::Tr
             .take_while(|(x, y)| x == y)
             .map(|(ch, _)| ch.len_utf8())
             .sum();
-        let offset = base_offset
-            + a[..h.old].concat().encode_utf16().count()
-            + removed[..prefix].encode_utf16().count();
         result.push(Edit {
-            index: u32::try_from(offset)?,
+            index: u32::try_from(offset + removed[..prefix].encode_utf16().count())?,
             remove: u32::try_from(
                 removed[prefix..removed.len() - suffix]
                     .encode_utf16()

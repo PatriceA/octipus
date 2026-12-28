@@ -13,6 +13,7 @@ base64.workspace = true
 icu_collator = "2"
 # `Math.cos`/`Math.sin` as V8 computes them (fdlibm), for the pie chart.
 libm = "0.2"
+octipus-core.workspace = true
 octipus-models.workspace = true
 octipus-security.workspace = true
 # The JS bundler (esbuild's minified IIFE in Node): parse, minify, print.
