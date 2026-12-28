@@ -61,7 +61,15 @@ pub(crate) fn seen() -> u64 {
 
 /// `attended`: the sessions whose chat a user is talking in right now, with
 /// how many messages hold each.
-static ATTENDED: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(Mutex::default);
+static ATTENDED: LazyLock<Mutex<HashMap<String, Held>>> = LazyLock::new(Mutex::default);
+
+#[derive(Default)]
+struct Held {
+    messages: usize,
+    /// The channel and chat the session is carried on from, when it is not
+    /// the session's own ([`super::continues`]).
+    from: Option<(String, String)>,
+}
 
 /// Held by the dispatcher while it handles a message for a session
 /// (`attendChat`): an approval raised meanwhile is posted in that chat even
@@ -70,20 +78,38 @@ pub(crate) struct Attending(String);
 
 /// `attendChat(sessionId)`.
 pub(crate) fn attend_chat(session: &str) -> Attending {
-    *ATTENDED
+    hold(session, None)
+}
+
+/// [`attend_chat`] for a session that has no chat of its own, carried on
+/// from `chat`: the user is asked there.
+pub(crate) fn attend_chat_from(session: &str, kind: &str, chat: &str) -> Attending {
+    hold(session, Some((kind.to_owned(), chat.to_owned())))
+}
+
+fn hold(session: &str, from: Option<(String, String)>) -> Attending {
+    let mut held = ATTENDED.lock().unwrap_or_else(PoisonError::into_inner);
+    let entry = held.entry(session.to_owned()).or_default();
+    entry.messages += 1;
+    entry.from = from.or(entry.from.take());
+    Attending(session.to_owned())
+}
+
+/// The channel and chat `session` is being carried on from.
+pub(super) fn talking_from(session: &str) -> Option<(String, String)> {
+    ATTENDED
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .entry(session.to_owned())
-        .or_insert(0) += 1;
-    Attending(session.to_owned())
+        .get(session)
+        .and_then(|h| h.from.clone())
 }
 
 impl Drop for Attending {
     fn drop(&mut self) {
         let mut held = ATTENDED.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(n) = held.get_mut(&self.0) {
-            *n -= 1;
-            if *n == 0 {
+        if let Some(entry) = held.get_mut(&self.0) {
+            entry.messages -= 1;
+            if entry.messages == 0 {
                 held.remove(&self.0);
             }
         }
@@ -296,8 +322,15 @@ async fn announce_now(state: &AppState, user: &str, data: &Value) -> Result<(), 
     };
     let kind = kind.unwrap_or_default();
     let gate = data["kind"] != "question";
+    let mut kind = kind;
+    let mut chat = chat;
     if BACKGROUND.contains(&kind.as_str()) && !shared_space {
-        return forward_to_owner_chats(db, user, request, data, gate).await;
+        // Unless the user is carrying this run on from a chat right now.
+        let Some((from, to)) = talking_from(session) else {
+            return forward_to_owner_chats(db, user, request, data, gate).await;
+        };
+        kind = from;
+        chat = Some(to);
     }
     let Some(chat) = chat.filter(|c| !c.is_empty() && EXTERNAL.contains(&kind.as_str())) else {
         return Ok(());

@@ -9,6 +9,9 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Reply to a routine from your phone.** In Telegram, Slack, Discord,
+  Mattermost or WhatsApp, replying to a routine's message carries that
+  routine's chat on. See [CHANNELS.md](docs/CHANNELS.md#replying-to-a-routine).
 - **Import from OpenClaw.** The import dialog also reads an OpenClaw setup on
   the Octipus machine or a pasted `openclaw.json`: MCP servers (switched off,
   without credentials) and the instruction and memory files of its agents.

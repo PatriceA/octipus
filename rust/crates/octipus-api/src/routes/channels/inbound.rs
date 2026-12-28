@@ -292,6 +292,9 @@ pub(crate) struct Inbound {
     pub(crate) user: String,
     pub(crate) text: String,
     pub(crate) message_id: Option<String>,
+    /// The message this one is a direct reply to (in Slack and Mattermost,
+    /// the thread it is written in).
+    pub(crate) in_reply_to: Option<String>,
     /// The photo, document or voice note it carries.
     pub(crate) attachments: Vec<super::media::Attachment>,
 }
@@ -299,7 +302,6 @@ pub(crate) struct Inbound {
 /// The `umi.on('message')` turn of a direct chat.
 pub(crate) async fn route(state: Arc<AppState>, channel: Arc<dyn Channel>, msg: Inbound) {
     let kind = channel.kind();
-    let reply_to = msg.message_id.clone();
     let reply = super::approvals::Reply {
         user: &msg.user,
         kind,
@@ -313,90 +315,147 @@ pub(crate) async fn route(state: Arc<AppState>, channel: Arc<dyn Channel>, msg: 
         Ok(false) => {}
         Err(error) => tracing::warn!(%error, kind, "Could not read an approval reply"),
     }
-    let result: Result<Option<Outbound>, String> = async {
-        let Some(host) = state.agents.get() else {
-            return Err("the agent runtime is not running in this process".into());
-        };
-        let db = state.db().map_err(|e| e.to_string())?;
-        let session = resolve_session(db, &msg.user, kind, &msg.chat).await?;
-        // The user is in this chat now: approvals the turn raises are posted here.
-        let _attending = super::approvals::attend_chat(&session);
-        channel.typing(&msg.chat).await;
-        // A voice note gets a spoken reply.
-        let voice_in = msg.attachments.iter().any(super::media::is_audio);
-        let ctx = super::media::Ctx {
-            state: &state,
-            channel: &channel,
-            user: &msg.user,
-            chat: &msg.chat,
-            session: &session,
-            reply_to: reply_to.as_deref(),
-            thread: None,
-        };
-        // `/steer <text>` (S9): into the running turn, or it runs as its own.
-        let text = match steer_first(host, &channel, &msg, &session, reply_to.as_deref()).await {
-            Ok(text) => text,
-            Err(answer) => return Ok(answer),
-        };
-        let Some(prepared) = super::media::prepare(&ctx, text, msg.attachments.clone()).await
-        else {
-            return Ok(None);
-        };
-        let turn = host
-            .service
-            .handle_message(
-                &session,
-                &msg.user,
-                &prepared.text,
-                MessageOptions {
-                    channel: Some(kind.to_owned()),
-                    attached_files: prepared.files,
-                    ..MessageOptions::default()
-                },
-            )
-            .await;
-        Ok(match turn {
-            Ok(r) if r.response.is_empty() => None,
-            Ok(r) => {
-                let media = super::media::turn_media(&r.media).await;
-                Some(Outbound {
-                    content: for_channel(&r.response),
-                    thread_id: None,
-                    reply_to: reply_to.clone(),
-                    attachments: super::media::with_spoken_reply(
-                        &ctx,
-                        voice_in,
-                        media,
-                        &r.response,
-                    )
-                    .await,
-                })
-            }
-            Err(_) => Some(Outbound {
-                content:
-                    "Not run: /stop dropped this message while it waited for the previous one."
-                        .into(),
-                reply_to: reply_to.clone(),
-                ..Outbound::default()
-            }),
-        })
-    }
-    .await;
+    let mut continued = Continued::default();
+    let result = answer(&state, &channel, &msg, &mut continued).await;
     match result {
         Ok(Some(out)) => {
-            if let Err(err) = channel.send(&msg.chat, &out).await {
+            if let Err(err) =
+                send_answer(&state, &channel, &msg, &out, continued.session.as_deref()).await
+            {
                 tracing::error!(%err, kind, "Failed to process channel message");
             }
         }
         Ok(None) => {}
         Err(err) => {
             tracing::error!(%err, kind, "Failed to process channel message");
-            let sorry = Outbound::text(
-                "Sorry, I encountered an error processing your message. Please try again later.",
-            );
+            let sorry = Outbound {
+                thread_id: continued.thread,
+                ..Outbound::text(
+                    "Sorry, I encountered an error processing your message. Please try again later.",
+                )
+            };
             let _ = channel.send(&msg.chat, &sorry).await;
         }
     }
+}
+
+/// What a reply to a routine's message carries on.
+#[derive(Default)]
+struct Continued {
+    /// The routine's session, once the turn's answer belongs to it.
+    session: Option<String>,
+    /// The thread the answer goes into (Slack, Mattermost).
+    thread: Option<String>,
+}
+
+/// Runs the message as a turn and returns what to send back.
+async fn answer(
+    state: &Arc<AppState>,
+    channel: &Arc<dyn Channel>,
+    msg: &Inbound,
+    continued: &mut Continued,
+) -> Result<Option<Outbound>, String> {
+    let kind = channel.kind();
+    let reply_to = msg.message_id.clone();
+    let Some(host) = state.agents.get() else {
+        return Err("the agent runtime is not running in this process".into());
+    };
+    let db = state.db().map_err(|e| e.to_string())?;
+    // A reply to a routine's message carries that routine's session on.
+    let routine = match msg.in_reply_to.as_deref() {
+        Some(message) => super::continues::session(db, kind, &msg.user, message)
+            .await
+            .map_err(|e| e.to_string())?,
+        None => None,
+    };
+    // Where a reply is a thread, the answer goes into it.
+    if routine.is_some() && matches!(kind, "slack" | "mattermost") {
+        continued.thread.clone_from(&msg.in_reply_to);
+    }
+    let thread = continued.thread.clone();
+    let session = match &routine {
+        Some(session) => session.clone(),
+        None => resolve_session(db, &msg.user, kind, &msg.chat).await?,
+    };
+    // The user is in this chat now: approvals the turn raises are posted here.
+    let _attending = match &routine {
+        Some(_) => super::approvals::attend_chat_from(&session, kind, &msg.chat),
+        None => super::approvals::attend_chat(&session),
+    };
+    channel.typing(&msg.chat).await;
+    // A voice note gets a spoken reply.
+    let voice_in = msg.attachments.iter().any(super::media::is_audio);
+    let ctx = super::media::Ctx {
+        state,
+        channel,
+        user: &msg.user,
+        chat: &msg.chat,
+        session: &session,
+        reply_to: reply_to.as_deref(),
+        thread: thread.as_deref(),
+    };
+    // `/steer <text>` (S9): into the running turn, or it runs as its own.
+    let text = match steer_first(host, channel, msg, &session, thread.as_deref()).await {
+        Ok(text) => text,
+        Err(said) => return Ok(said),
+    };
+    continued.session = routine;
+    let Some(prepared) = super::media::prepare(&ctx, text, msg.attachments.clone()).await else {
+        return Ok(None);
+    };
+    let turn = host
+        .service
+        .handle_message(
+            &session,
+            &msg.user,
+            &prepared.text,
+            MessageOptions {
+                channel: Some(kind.to_owned()),
+                attached_files: prepared.files,
+                ..MessageOptions::default()
+            },
+        )
+        .await;
+    Ok(match turn {
+        Ok(r) if r.response.is_empty() => None,
+        Ok(r) => {
+            let media = super::media::turn_media(&r.media).await;
+            let attachments =
+                super::media::with_spoken_reply(&ctx, voice_in, media, &r.response).await;
+            Some(Outbound {
+                content: for_channel(&r.response),
+                thread_id: thread,
+                reply_to,
+                attachments,
+            })
+        }
+        Err(_) => Some(Outbound {
+            content: "Not run: /stop dropped this message while it waited for the previous one."
+                .into(),
+            thread_id: thread,
+            reply_to,
+            ..Outbound::default()
+        }),
+    })
+}
+
+/// Sends a turn's answer. One that carried a routine's session on can be
+/// replied to as well.
+async fn send_answer(
+    state: &AppState,
+    channel: &Arc<dyn Channel>,
+    msg: &Inbound,
+    out: &Outbound,
+    session: Option<&str>,
+) -> Result<(), String> {
+    let Some(session) = session else {
+        return channel.send(&msg.chat, out).await.map(drop);
+    };
+    let sent = super::continues::send_parts(channel.as_ref(), &msg.chat, out).await?;
+    let db = state.db().map_err(|e| e.to_string())?;
+    super::continues::remember(db, channel.kind(), &msg.user, &sent, session)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// The answer to a `/steer` with nothing after it.
@@ -425,11 +484,12 @@ async fn steer_first(
     channel: &Arc<dyn Channel>,
     msg: &Inbound,
     session: &str,
-    reply_to: Option<&str>,
+    thread: Option<&str>,
 ) -> Result<String, Option<Outbound>> {
     let answer = |content: String| Outbound {
         content,
-        reply_to: reply_to.map(str::to_owned),
+        reply_to: msg.message_id.clone(),
+        thread_id: thread.map(str::to_owned),
         ..Outbound::default()
     };
     let kind = channel.kind();

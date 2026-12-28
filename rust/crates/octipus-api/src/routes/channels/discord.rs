@@ -424,6 +424,9 @@ impl Discord {
                 user: linked,
                 text,
                 message_id: Some(str_of(&msg, "id").to_owned()),
+                in_reply_to: msg["message_reference"]["message_id"]
+                    .as_str()
+                    .map(str::to_owned),
                 attachments,
             },
         )
@@ -728,7 +731,9 @@ impl Channel for Discord {
             .filter(|a| a.url.is_none() && a.data.is_some())
         {
             match self.upload(&to, reference, a).await {
-                Ok(sent) => id = sent,
+                // A reply is to the text, so its id is the one to return.
+                Ok(sent) if text.is_empty() => id = sent,
+                Ok(_) => {}
                 Err(err) => {
                     tracing::warn!(%err, "Discord file upload failed");
                     let note = format!(

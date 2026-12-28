@@ -778,6 +778,8 @@ impl EmailChannel {
                         user: t.user_id,
                         text: t.content,
                         message_id: Some(t.record_id),
+                        // A mail reply carries its conversation on by its thread.
+                        in_reply_to: None,
                         attachments: Vec::new(),
                     };
                     tokio::spawn(inbound::route(Arc::clone(&state), channel, msg));
