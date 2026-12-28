@@ -15,10 +15,8 @@
 //! Needs Docker, `pg_dump`/`pg_restore` and `tar`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-#[path = "../../octipus-db/tests/common/mod.rs"]
-mod common;
-#[path = "../../octipus-tools/tests/common/saved.rs"]
-mod saved;
+use crate::common;
+use crate::saved;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;

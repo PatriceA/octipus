@@ -1,5 +1,6 @@
 [package]
 name = "octipus-db"
+autotests = false
 version = "0.1.0"
 description = "Postgres pool, Drizzle-compatible migration runner, shared kv/queue/pub-sub storage and seeds for the Octipus Rust backend"
 edition.workspace = true
@@ -26,3 +27,7 @@ sha1.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "it"
+path = "tests/main.rs"

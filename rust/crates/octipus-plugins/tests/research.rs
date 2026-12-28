@@ -2,7 +2,7 @@
 //! plugin (`rust/plugins/research`), against a fake host API.
 #![allow(clippy::unwrap_used)] // test helpers outside #[test] fns
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

@@ -2,8 +2,7 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../../crates/octipus-api/tests/common/mod.rs"]
-mod common;
+use crate::common;
 #[path = "permissions/expected.rs"]
 mod expected;
 #[path = "permissions/found.rs"]
@@ -12,8 +11,7 @@ mod found;
 mod requests;
 #[path = "permissions/seed.rs"]
 mod seed;
-#[path = "server/mod.rs"]
-mod server;
+use crate::server;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;

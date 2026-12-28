@@ -3,8 +3,7 @@
 //! parallel calls, text + call, HTTP errors}.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "common/fake_provider.rs"]
-mod fake_provider;
+use crate::fake as fake_provider;
 use fake_provider::FakeProvider;
 
 use octipus_models::{

@@ -6,8 +6,7 @@
 //! at 1375058221fc9d4b766ced6450cf7d1bac20226f, the server it replaces.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "common/fake_provider.rs"]
-mod fake_provider;
+use crate::fake as fake_provider;
 
 use std::time::{Duration, Instant};
 

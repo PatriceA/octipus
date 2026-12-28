@@ -11,8 +11,7 @@
     clippy::struct_excessive_bools
 )]
 
-#[path = "../../octipus-db/tests/common/mod.rs"]
-mod common;
+use crate::common;
 /// Known issue #57: production pipeline effects, serial and lane paths.
 #[path = "pipeline_lanes/issue57.rs"]
 mod issue57;

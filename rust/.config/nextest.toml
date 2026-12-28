@@ -24,7 +24,7 @@ priority = 50
 
 # One test of a few minutes.
 [[profile.default.overrides]]
-filter = 'binary_id(octipus::permissions)'
+filter = 'binary_id(octipus::it) & test(/^permissions::/)'
 priority = 50
 
 [[profile.default.overrides]]

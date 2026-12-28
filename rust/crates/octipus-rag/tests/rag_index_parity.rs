@@ -6,11 +6,9 @@
 //! old Node backend. Needs Docker.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../octipus-db/tests/common/mod.rs"]
-mod common;
+use crate::common;
 
-#[path = "../../octipus-tools/tests/common/saved.rs"]
-mod saved;
+use crate::saved;
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
