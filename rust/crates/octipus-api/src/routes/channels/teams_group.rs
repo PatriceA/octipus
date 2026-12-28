@@ -199,6 +199,9 @@ impl GroupDeps for Deps {
     fn db(&self) -> Option<&PgPool> {
         self.state.db().ok()
     }
+    fn agents(&self) -> Option<&crate::agent_host::AgentHost> {
+        self.state.agents.get().map(AsRef::as_ref)
+    }
     fn bot_user_id(&self) -> Option<&str> {
         Some(&self.bot_id)
     }
