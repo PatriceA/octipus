@@ -152,6 +152,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let cwd = std::env::current_dir().context("cannot determine the working directory")?;
     let env = load_env_file(process_env(), &cwd)?;
+    octipus_core::install::configure(&env);
     if let Command::Policy(PolicyCommand::Check { path }) = cli.command {
         std::process::exit(policy_check(path, &env));
     }

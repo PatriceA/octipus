@@ -137,6 +137,11 @@ it a second time. A turn that is writing its last answer takes no more messages:
 `auto` queues them. A steered message is also published as `chat.message`
 with `injected: true`.
 
+The messages a connection sends to one chat are taken in as they were sent: the
+next one waits until the one before has its `chat.delivery`, not until its turn
+ends (ten seconds at most). Commands such as `/stop` do not wait, and a stop also
+drops the messages sent before it that are still on their way.
+
 Your turn can be reserved while its agent has not started yet (its history
 loads, its message is stored). An `auto` message sent then is kept and
 answered `queued` with `parked: true`: it joins that turn as a steer once its

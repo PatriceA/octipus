@@ -25,17 +25,6 @@ pub struct EnginePaths {
     root: PathBuf,
 }
 
-/// `octipusRoot()`: the nearest ancestor of the working directory whose
-/// `package.json` is named `octipus`.
-fn octipus_root() -> Option<PathBuf> {
-    let start = std::env::current_dir().ok()?;
-    start.ancestors().find_map(|dir| {
-        let raw = std::fs::read_to_string(dir.join("package.json")).ok()?;
-        let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
-        (v.get("name")?.as_str()? == "octipus").then(|| dir.to_path_buf())
-    })
-}
-
 impl EnginePaths {
     #[must_use]
     pub fn new(models_root: impl Into<PathBuf>) -> Self {
@@ -44,20 +33,16 @@ impl EnginePaths {
         }
     }
 
-    /// `modelsRoot()`: `OCTIPUS_MODELS_DIR` (made absolute), else
-    /// `<install root>/models`.
-    ///
-    /// # Errors
-    /// Neither is available (Node throws from `octipusRoot`).
-    pub fn from_env() -> Result<Self, String> {
-        if let Some(dir) = std::env::var_os("OCTIPUS_MODELS_DIR").filter(|d| !d.is_empty()) {
-            return std::path::absolute(PathBuf::from(dir))
-                .map(Self::new)
-                .map_err(|e| e.to_string());
-        }
-        octipus_root()
-            .map(|r| Self::new(r.join("models")))
-            .ok_or_else(|| "Cannot locate the Octipus installation".to_owned())
+    /// The models directory of this installation.
+    #[must_use]
+    pub fn from_env() -> Self {
+        // The engine always followed the variable, but not the `.env` file.
+        let set = std::env::var_os("OCTIPUS_MODELS_DIR").is_some_and(|d| !d.is_empty());
+        Self::new(if set {
+            octipus_core::install::models_dir()
+        } else {
+            octipus_core::install::models_dir_with("engines/llama.cpp/active.json")
+        })
     }
 
     #[must_use]

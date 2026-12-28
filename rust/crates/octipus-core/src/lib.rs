@@ -4,6 +4,7 @@
 pub mod classification;
 pub mod config;
 pub mod error;
+pub mod install;
 pub mod js_regex;
 pub mod plugin_runtime;
 pub mod swarm;

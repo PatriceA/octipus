@@ -1093,7 +1093,7 @@ Three deferred items moved to **Now** above.
 - **Verification.** `bun test` — 1580 pass with **15 new tests**
   added across the batch (3 messages-pane scroll, 3 vim
   registers/IME, 2 billing, 7 tree-sitter grammars). Full
-  manual checklist in [`docs/QA.md` §8](docs/QA.md#8-multi-user--tui-follow-ups-2026-05b).
+  manual checklist in `docs/QA.md` §8 (until 2026-12-28, in the Git history).
 
 ### 2026-05 batch
 
@@ -1125,7 +1125,7 @@ Three deferred items moved to **Now** above.
   [`docs/architecture/MULTI-USER.md`](docs/architecture/MULTI-USER.md);
   release-style summary in [`CHANGELOG.md`](CHANGELOG.md);
   manual validation steps in
-  [`docs/QA.md` §7](docs/QA.md#7-multi-user--full-feature-exercise).
+  `docs/QA.md` §7 (until 2026-12-28, in the Git history).
   Net **~+130 isolation tests**.
 
 - **TUI rewrite onto pi-tui (2026-05).** Both terminal surfaces —

@@ -377,9 +377,7 @@ fn model_row(r: ModelConfigRow) -> ModelRow {
 
 impl EmbedHost for Host<'_> {
     fn local_engine(&self) -> Result<Arc<octipus_models::local_engine::LocalEngine>, String> {
-        super::local_engine::supervisor()
-            .map(Arc::clone)
-            .map_err(|error| error.to_string())
+        Ok(super::local_engine::supervisor())
     }
 
     async fn topic_row(&self, topic: &str) -> Option<ModelRow> {

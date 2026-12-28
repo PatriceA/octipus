@@ -18,6 +18,7 @@ mod server;
 mod crashes;
 mod cron_startup;
 mod embedded;
+mod long_run;
 mod ops_parity;
 mod permissions;
 mod plugin_build_check;

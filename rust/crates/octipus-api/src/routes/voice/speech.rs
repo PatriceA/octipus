@@ -486,21 +486,6 @@ pub(crate) fn formats(row: &ModelConfigRow) -> Vec<Value> {
     list.iter().map(|&s| Value::from(s)).collect()
 }
 
-/// The install root (`octipusRoot`): the nearest ancestor of the working
-/// directory whose `package.json` is named `octipus`.
-pub(crate) fn octipus_root() -> Option<PathBuf> {
-    let start = std::env::current_dir().ok()?;
-    start.ancestors().find_map(|dir| {
-        let raw = std::fs::read_to_string(dir.join("package.json")).ok()?;
-        let name = serde_json::from_str::<Value>(&raw)
-            .ok()?
-            .get("name")?
-            .as_str()?
-            == "octipus";
-        name.then(|| dir.to_path_buf())
-    })
-}
-
 fn home() -> PathBuf {
     std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -513,7 +498,7 @@ fn which(bin: &str) -> bool {
 
 /// `probeWhisper()`: the binary runs (`--help` exits 0) and the model is there.
 async fn probe_whisper() -> (Result<(), String>, bool) {
-    probe_whisper_at(super::local::whisper_root().as_deref()).await
+    probe_whisper_at(Some(&super::local::whisper_root())).await
 }
 
 /// [`probe_whisper`] for the whisper directory `root`.
