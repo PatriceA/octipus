@@ -315,13 +315,13 @@ workspaces is still there, and a delete without the current agreement is refused
 Status: built. See [Model routing](../MODEL-ROUTING.md#models-of-a-workspace).
 
 - A workspace can set its own primary, backup and executor model per topic, and a
-  model for a role. An empty field uses the general topic settings, which stay in
-  effect.
+  model for a role. The topic `background` has a primary only: its jobs are single
+  calls. An empty field uses the general topic settings, which stay in effect.
 - Order: chat, workspace, the user's own bindings, general topic settings. In a
   workspace the role's model comes before the topic's primary; backup and executor
   stay the topic's.
 - Roles, their tools and their topic do not change. Agents, children, pipeline
-  stages and schedules follow the workspace of their conversation.
+  stages, schedules and background jobs follow the workspace of their conversation.
 - A model the user may not use is refused when saving. One that was removed later
   fails with its name; it is not replaced silently.
 - Nothing is copied into a session, as an earlier version of this plan proposed: a

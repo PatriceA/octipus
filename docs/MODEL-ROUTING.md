@@ -31,15 +31,15 @@ its lanes keeps working.
 
 The owner of a personal workspace can set models for its work in the workspace's
 setup, next to the instructions: a primary, a backup and an executor for each of
-the topics `build`, `everyday`, `verify` and `research`, and a model for a role.
-Every empty field uses the general setting described above.
+the topics `build`, `everyday`, `verify` and `research`, a primary for `background`,
+and a model for a role. Every empty field uses the general setting described above.
 
 The order for each agent:
 
-1. The chat's own choice: `/model`, or a model named in the request, the routine or
-   the spawn. The CLI model and effort of a conversation
-   ([Session model controls](SESSION-MODEL-CONTROLS.md)) apply on top of whatever
-   CLI is chosen.
+1. The chat's own choice: a model named in the request or the routine, else `/model`.
+   `/model` is for the chat itself, not for child agents and pipeline stages. The CLI
+   model and effort of a conversation ([Session model
+   controls](SESSION-MODEL-CONTROLS.md)) apply on top of whatever CLI is chosen.
 2. The workspace's model for the role. The chat itself has the role `general`.
 3. The workspace's primary for the topic.
 4. Your own binding for the topic, then the general one, then, for a chat, the
@@ -51,17 +51,35 @@ The order for each agent:
   has a model.
 - It follows the workspace of the conversation: chats, side questions, child agents,
   pipeline stages (one after another or in parallel), background threads, routines
-  and the pipeline a role agent runs for a task of the workspace.
+  and the pipeline a role agent runs for a task of the workspace. The reviewers of a
+  Companion maintenance run are child agents too. They take no command-line agent:
+  when the workspace chose one, the refusal says so.
+- The backup steps in for child agents and pipeline stages. An answer of the chat
+  itself has none, with or without a workspace.
+- `background` is for the jobs beside the conversation: reading a turn for facts to
+  remember and judging them, the learning check, turning work into a skill, merging
+  lesson notes, summaries of indexed text and guessed links between notes. Each is a
+  single call that nothing repeats on another model, and no child agent or plan runs
+  there. So it has a primary only: a backup or an executor would have no effect. A
+  job uses the workspace of its conversation, note or document. One without a
+  workspace keeps the general setting: merging proposed skills, evaluations, and
+  posts to rooms and group channels. A job whose model cannot be used does not run;
+  the log and the model panel name the model. As with the general setting, a
+  command-line agent here writes no summaries of text and guesses no links.
+- A routine or a role that works in the topic `background` is an agent: the model of
+  its role comes first, as in every topic. A pipeline stage there has the general
+  backup.
 - These keep the general setting or their own: shared spaces and rooms, a role
-  agent's own heartbeat (it belongs to no workspace), sorting of mail, the background topic and media, phone calls, and Companion's supervisor,
-  maintenance and briefing, which have a model of their own.
+  agent's own heartbeat (it belongs to no workspace), sorting of mail, media, phone
+  calls, summaries of a long conversation (the default model), and Companion's
+  supervisor, maintenance and briefing, which have a model of their own.
 - Nothing is copied or cached. A change applies to the next turn on every server
   process; work that runs goes on.
 - You can choose only models that you can use. When one is turned off or removed
   later, the turn fails and names it, and the setup and the chat's model panel say
-  so. It is never replaced: a backup is for a model that fails or is unavailable
-  while it works, not for a setting that points nowhere. A backup that cannot be
-  used is named in the result of the failed agent.
+  so for every setting of the workspace. It is never replaced: a backup is for a
+  model that fails or is unavailable while it works, not for a setting that points
+  nowhere. A backup that cannot be used is named in the result of the failed agent.
 - Giving the workspace to somebody else deletes the settings, and so does deleting
   it.
 
@@ -100,7 +118,7 @@ Both spawn paths — direct workers and swarm children
 (`resolve_child_model`) — resolve in this order:
 
 ```
-1. explicit override (caller-pinned model, e.g. session override)
+1. explicit override (caller-pinned model; not the chat's `/model`)
 2. lane executorModel ONLY if the spawn carried a `plan` AND the lane
                                  has an executor configured — a plan is the
                                  parent saying "the thinking is done, run these
@@ -253,4 +271,4 @@ again on Models. Saving capabilities or CLI options alone does not enable it.
 A disabled legacy fallback does not satisfy the default-model requirement;
 enable it or choose an enabled fallback to restore callers that need one.
 
-**Last updated 2026-12-27.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
+**Last updated 2026-12-28.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

@@ -5,9 +5,9 @@ show their own underlying model and CLI adapter separately. When no run is activ
 the latest run is shown. An old record containing only `cli/codex` is an adapter
 identity, not a model: the panel says the CLI default was not reported instead of
 inventing a model. **Set in the workspace setup** says that the
-[workspace](MODEL-ROUTING.md#models-of-a-workspace) chose the model. If it sets one
-that cannot be used any more, the panel names it, because the next turn that needs
-it fails. New Codex runs can read model/effort from the linked session log;
+[workspace](MODEL-ROUTING.md#models-of-a-workspace) chose the model. The panel
+names every model the workspace sets that cannot be used any more, because the work
+that needs it fails. New Codex runs can read model/effort from the linked session log;
 Claude-compatible CLIs report their model in initialization and assistant events.
 
 Expand **Models for this session**:
