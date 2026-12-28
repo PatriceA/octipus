@@ -212,3 +212,54 @@ test('another tab drops its copy of a steer that went back to the queue (S8)', a
   // The note is for the tab that sent it.
   await expect(timeline.getByText('back in the queue', { exact: false })).toHaveCount(0);
 });
+
+test('a steer still unread after a minute offers Stop & send, never on its own (S4 step 4)', async ({ authenticatedPage: page }) => {
+  const { gateway, input } = await startTurn(page);
+  await page.clock.install();
+  await input.fill('Use the staging database');
+  await input.press('Enter');
+  await expect.poll(() => sends(gateway).length).toBe(2);
+  const steer = sends(gateway)[1];
+  gateway.send({ type: 'chat.delivery', sessionId: SESSION, mode: 'auto', outcome: 'steered', turnId: steer.turnId });
+  const timeline = page.getByTestId('chat-timeline');
+  await expect(timeline.getByTestId('steer-badge')).toHaveText('Steer · waiting to be read');
+  await expect(timeline.getByTestId('steer-stop-and-send')).toHaveCount(0);
+  await page.clock.fastForward(30_000);
+  await expect(timeline.getByTestId('steer-stop-and-send')).toHaveCount(0);
+  await page.clock.fastForward(31_000);
+  const button = timeline.getByTestId('steer-stop-and-send');
+  await expect(button).toHaveText('Stop & send');
+  // Offered, not done: nothing is sent until the person asks.
+  expect(gateway.sent.some(m => m.type === 'chat.steer.restart')).toBe(false);
+  await button.click();
+  await expect.poll(() => gateway.sent.find(m => m.type === 'chat.steer.restart')).toMatchObject({ sessionId: SESSION, turnId: steer.turnId });
+  await expect(button).toHaveText('Stopping…');
+  gateway.send({ type: 'chat.queue.result', op: 'chat.steer.restart', sessionId: SESSION, turnId: steer.turnId, result: 'done' });
+  // The turn stopped: the steer is the queue's first.
+  const id = '00000000-0000-4000-8000-00000000000d';
+  gateway.event('chat.steering', { agentId: 'root', stage: 'returned', messageId: 'm-2', turnId: steer.turnId, followupId: id, first: true }, SESSION);
+  await expect(timeline.getByText('Stopped the running turn: your message runs next.')).toBeVisible();
+  await expect(timeline.getByTestId('steer-stop-and-send')).toHaveCount(0);
+});
+
+test('a Stop & send that comes too late says nothing was stopped (S4 step 4)', async ({ authenticatedPage: page }) => {
+  const { gateway, input } = await startTurn(page);
+  await page.clock.install();
+  await input.fill('Use the staging database');
+  await input.press('Enter');
+  await expect.poll(() => sends(gateway).length).toBe(2);
+  const steer = sends(gateway)[1];
+  gateway.send({ type: 'chat.delivery', sessionId: SESSION, mode: 'auto', outcome: 'steered', turnId: steer.turnId });
+  const timeline = page.getByTestId('chat-timeline');
+  await expect(timeline.getByTestId('steer-badge')).toHaveText('Steer · waiting to be read');
+  await page.clock.fastForward(61_000);
+  await timeline.getByTestId('steer-stop-and-send').click();
+  await expect.poll(() => gateway.sent.some(m => m.type === 'chat.steer.restart')).toBe(true);
+  gateway.send({ type: 'chat.queue.result', op: 'chat.steer.restart', sessionId: SESSION, turnId: steer.turnId, result: 'missing',
+    reason: 'The agent has read this message already, or it is not in the running turn.' });
+  await expect(timeline.getByText('Nothing was stopped: The agent has read this message already', { exact: false })).toBeVisible();
+  // Its read receipt follows: the offer goes with the wait.
+  gateway.event('chat.steering', { agentId: 'root', stage: 'read', count: 1 }, SESSION);
+  await expect(timeline.getByTestId('steer-badge')).toHaveText('Sent mid-turn');
+  await expect(timeline.getByTestId('steer-stop-and-send')).toHaveCount(0);
+});

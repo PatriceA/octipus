@@ -421,6 +421,8 @@ export default function ChatPage() {
   const keptTurnsRef = useRef(new Set<string>());
   /** Kept messages this tab asked to steer now: id → turnId, for their badge. */
   const promotedRef = useRef(new Map<string, string>());
+  /** This tab's steers it asked to Stop & send (S4 step 4), by turnId. */
+  const restartingRef = useRef(new Set<string>());
   /** Edits this tab saved, until answered: a late one goes back to the composer. */
   const savedEditsRef = useRef(new Map<string, string>());
   /** Kept messages this tab deleted: their cancellation is not an error. */
@@ -1050,7 +1052,7 @@ export default function ChatPage() {
         // Joined the running turn: waiting to be read until the root says so.
         const turnId = message.turnId;
         updateSessionState(message.sessionId, prev => ({ ...prev, messages: prev.messages.map(m =>
-          m.role === 'user' && m.turnId === turnId ? { ...m, steer: 'waiting' as const, steerTurn: turnId } : m) }));
+          m.role === 'user' && m.turnId === turnId ? { ...m, steer: 'waiting' as const, steerTurn: turnId, steerSince: Date.now() } : m) }));
         setSteerState(message.sessionId, receiptsOf(message.sessionId).steered(turnId), 'read');
       }
       if (message.outcome === 'queued' && message.followupId) {
@@ -1097,6 +1099,14 @@ export default function ChatPage() {
       showQueue(sessionId, message.items);
       return;
     }
+    if (message.op === 'chat.steer.restart') {
+      // Done: the turn stops and the steer comes back as the queue's first.
+      const turnId = message.turnId;
+      if (message.result !== 'done' && turnId && restartingRef.current.delete(turnId)) {
+        noteInChat(sessionId, `Nothing was stopped: ${message.reason ?? 'the steer is not waiting any more.'}`);
+      }
+      return;
+    }
     const id = message.id;
     if (message.op === 'chat.queue.promote' && message.result === 'refused' && id) {
       const why = message.reason ?? 'The running turn takes no steer.';
@@ -1111,7 +1121,7 @@ export default function ChatPage() {
       updateSessionState(sessionId, prev => {
         const moved = prev.messages.find(m => m.role === 'user' && m.turnId === turnId);
         if (!moved) return prev;
-        return { ...prev, messages: [...prev.messages.filter(m => m !== moved), { ...moved, steer: 'waiting', steerTurn: turnId }] };
+        return { ...prev, messages: [...prev.messages.filter(m => m !== moved), { ...moved, steer: 'waiting', steerTurn: turnId, steerSince: Date.now() }] };
       });
       setSteerState(sessionId, receiptsOf(sessionId).steered(turnId), 'read');
       return;
@@ -1770,7 +1780,10 @@ export default function ChatPage() {
             if (own && m.turnId === turnId) return [{ ...m, steer: undefined, steerTurn: undefined }];
             return messageId && m.id === messageId ? [] : [m];
           }) }));
-          if (own) noteInChat(sid, 'The turn ended before reading your steer: it is back in the queue and runs on its own.');
+          const restarted = !!turnId && restartingRef.current.delete(turnId);
+          if (own) noteInChat(sid, restarted || payload.first === true
+            ? 'Stopped the running turn: your message runs next.'
+            : 'The turn ended before reading your steer: it is back in the queue and runs on its own.');
         }
         break;
       }
@@ -2304,6 +2317,21 @@ export default function ChatPage() {
   const branchRef = useRef(branchFrom);
   useEffect(() => { branchRef.current = branchFrom; });
   const onBranch = useCallback((message: ChatMessageData) => { void branchRef.current(message); }, []);
+
+  /** Stop & send for this tab's steer still unread (S4 step 4): only when asked. */
+  const stopAndSendSteer = (message: ChatMessageData) => {
+    const sessionId = activeSessionId;
+    const turnId = message.steerTurn;
+    if (!sessionId || !turnId) return;
+    restartingRef.current.add(turnId);
+    if (!gateway.send({ type: 'chat.steer.restart', sessionId, turnId })) {
+      restartingRef.current.delete(turnId);
+      noteInChat(sessionId, 'Not connected. Nothing was stopped.');
+    }
+  };
+  const stopAndSendRef = useRef(stopAndSendSteer);
+  useEffect(() => { stopAndSendRef.current = stopAndSendSteer; });
+  const onStopAndSend = useCallback((message: ChatMessageData) => stopAndSendRef.current(message), []);
 
   // The launcher opens the draft flow by route. Session windows have no
   // embedded navigation, and pane URL changes select only this conversation.
@@ -2924,6 +2952,7 @@ export default function ChatPage() {
             onResend={onResend}
             onRetry={onRetry}
             onBranch={isCompanionChat || remoteWorkspace ? undefined : onBranch}
+            onStopAndSend={onStopAndSend}
             sessionId={activeSessionId ?? undefined}
             transcriptPositions={positions === NO_TRANSCRIPT_POSITIONS ? undefined : positions}
             historyReady={!!activeSessionId && appliedMessageLoadsRef.current.has(activeSessionId)}

@@ -247,8 +247,31 @@ local stand-in for the model:
 - G3 for a waiting parent: the wake-up of `collect_children` was not connected in
   the Rust port, and `steer_child` did not reach a CLI child during its run. Both
   are now.
-- Open: step 4. Codex and the adapters without live input still finish a
-  running command first.
+- **Step 4 built (2026-12-28).** The web client offers "Stop & send" under
+  this tab's steer once it has waited 60 s unread
+  (`STOP_AND_SEND_AFTER_MS`). It never stops by itself. The button sends
+  `chat.steer.restart` `{ sessionId, turnId }`. The service marks the steer
+  in the running root's queue (`Steering::send_first`), then stops the turn
+  as a `restart` send does, without the `/stop` drop of the queue. At the
+  turn's end its unread steers go back to the queue as in S8, although the
+  turn was stopped (`send_stops`). The marked one goes to the front of the
+  owner's queue (`returned` with `first: true`), so it runs next. A Claude
+  Code run also gives back the steers it wrote to the CLI and never had
+  acknowledged when it closed (`unacknowledged_steers`,
+  `give_back_unconfirmed`). S8 keeps those with the CLI, but only a
+  send-stop takes them, and the CLI never read them. A steer the agent has
+  read is answered `missing`, and nothing stops: the built-in loop drops its
+  label when it reads it, and a CLI's host when the CLI confirms it
+  (`WorkerHost::steers_read`: Claude's replay acknowledgement, Codex's read
+  event, or the context a CLI without live input was given). What is left
+  is a click between the CLI reading a steer and confirming it: the turn
+  stops and the steer, read, does not run again.
+  - The button does not look at whether a tool is running: a steer unread
+    for a minute means the agent is in a tool or a long reply, and in both
+    cases it does not read new input. The plan's "while a tool runs" is
+    met by the wait.
+  - Codex and the adapters without live input still finish a running
+    command first; Stop & send is their way out too.
 - **Step 5 built (2026-12-28).** A `chat.send` (or a queued row promoted to
   a steer) with `fileRefs` steers a root that takes files mid-turn. The API's
   root setup gives the agent's steering queue a reader (`SteerFiles`,
@@ -293,7 +316,7 @@ Steps:
    `claude-structured-message-options.ts:176-206`, 5 s cap).
 4. If a person's steer is still unread after 60 s while a tool runs, show
    "Stop & send" in the UI. Do not stop automatically: OpenMausBot's automatic
-   stop can run a message twice (#7459).
+   stop can run a message twice (#7459). **Built 2026-12-28.**
 5. Allow images in a Claude steer (`steerAcceptsImages`).
 
 Effort: medium.

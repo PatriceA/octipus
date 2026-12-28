@@ -2594,6 +2594,83 @@ async fn a_stopped_turn_does_not_put_its_unread_steer_back() {
     assert_eq!(model.seen.lock().unwrap().len(), 1);
 }
 
+/// Stop & send (S4 step 4): the person stops the turn for a steer it has
+/// not read. The steer goes back to the queue as its first, ahead of a
+/// message kept before it was sent, and a stop's drop of the queue does
+/// not happen.
+#[tokio::test]
+async fn stop_and_send_runs_the_unread_steer_next() {
+    let gate = Arc::new(Notify::new());
+    let model = Scripted {
+        replies: Arc::new(Mutex::new(VecDeque::from([
+            "Never seen.".to_owned(),
+            "Using staging.".to_owned(),
+            "Later done.".to_owned(),
+        ]))),
+        gate: Some(Arc::clone(&gate)),
+        ..Scripted::default()
+    };
+    let rig = Kept::new(ScriptedFactory(model.clone()));
+    let first = rig.spawn_send(
+        json!({"type": "chat.send", "sessionId": SESSION, "content": "Start the work.", "turnId": "t1"}),
+    );
+    until_running(&rig.service, &model).await;
+    let later = rig.spawn_send(
+        json!({"type": "chat.send", "sessionId": SESSION, "content": "And later this.", "turnId": "t3", "mode": "queue"}),
+    );
+    rig.until("the kept row", |r| r.service.turns.queued(SESSION) == 1)
+        .await;
+    rig.spawn_send(json!({"type": "chat.send", "sessionId": SESSION, "content": "Use staging.", "turnId": "t2", "mode": "steer"}))
+        .await
+        .unwrap();
+    // Not this turn's, or not a steer: nothing stops.
+    let unknown = rig
+        .op(json!({"type": "chat.steer.restart", "sessionId": SESSION, "turnId": "t9"}))
+        .await;
+    assert_eq!(unknown["result"], "missing");
+    assert_eq!(unknown["turnId"], "t9");
+    let restarted = rig
+        .op(json!({"type": "chat.steer.restart", "sessionId": SESSION, "turnId": "t2"}))
+        .await;
+    assert_eq!(restarted["result"], "done", "{restarted}");
+    assert_eq!(restarted["turnId"], "t2");
+    gate.notify_one();
+    first.await.unwrap();
+    later.await.unwrap();
+
+    let returned: Vec<_> = rig
+        .published("chat.steering")
+        .into_iter()
+        .filter(|p| p["stage"] == "returned")
+        .collect();
+    assert_eq!(returned.len(), 1, "{returned:?}");
+    assert_eq!(returned[0]["turnId"], "t2");
+    assert_eq!(returned[0]["first"], true);
+    let started: Vec<_> = rig
+        .published("chat.sent")
+        .iter()
+        .map(|p| p["turnId"].clone())
+        .collect();
+    assert_eq!(started, [json!("t1"), json!("t2"), json!("t3")]);
+    // The stopped turn's model call never answered; the steer and the kept
+    // message each ran once.
+    let seen = model.seen.lock().unwrap().len();
+    assert_eq!(seen, 3);
+    assert!(
+        rig.queue
+            .rows()
+            .iter()
+            .all(|r| r.status == FollowupStatus::Dispatched),
+        "{:?}",
+        statuses(&rig.queue)
+    );
+    // Nothing more to stop for.
+    let idle = rig
+        .op(json!({"type": "chat.steer.restart", "sessionId": SESSION, "turnId": "t2"}))
+        .await;
+    assert_eq!(idle["result"], "missing");
+}
+
 #[tokio::test]
 async fn a_steer_the_turn_ended_on_while_it_was_stored_is_queued_instead() {
     let gate = Arc::new(Notify::new());

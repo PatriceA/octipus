@@ -326,6 +326,12 @@ pub trait RunHost: WorkerHost {
     fn give_back_steer(&self, _id: &str, _content: &str) -> bool {
         false
     }
+    /// The same for a steer the CLI took as input and never acknowledged,
+    /// when the person stopped the run to send it (S4 step 4). False
+    /// otherwise: S8 leaves what the CLI was shown with it.
+    fn give_back_unconfirmed_steer(&self, _id: &str, _content: &str) -> bool {
+        false
+    }
     // The detached-child manager.
     fn detached_count(&self) -> usize;
     fn detached_list(&self) -> Vec<PendingDetached>;
@@ -511,13 +517,24 @@ impl CliAgentRun {
     /// go back to their root, to run as their own messages (S8). What the
     /// host does not take stays queued, and noted as unhandled.
     fn give_back_unshown(&self) {
-        let returned: Vec<String> = self
+        let mut returned: Vec<String> = self
             .worker
             .unshown_steers()
             .into_iter()
             .filter(|(id, content)| self.host.give_back_steer(id, content))
             .map(|(id, _)| id)
             .collect();
+        // A stopped run: what its input never confirmed goes back too, if
+        // the root asked for it (Stop & send).
+        if self.aborted() {
+            returned.extend(
+                self.worker
+                    .unacknowledged_steers()
+                    .into_iter()
+                    .filter(|(id, content)| self.host.give_back_unconfirmed_steer(id, content))
+                    .map(|(id, _)| id),
+            );
+        }
         if !returned.is_empty() {
             self.worker.drop_steers(&returned);
             self.emit(

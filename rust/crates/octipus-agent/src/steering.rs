@@ -86,6 +86,8 @@ pub struct SteerLabel {
 pub struct UnreadSteer {
     pub label: SteerLabel,
     pub content: String,
+    /// The person stopped the run to send this one (S4 step 4): it runs next.
+    pub first: bool,
 }
 
 #[derive(Debug, Default)]
@@ -116,6 +118,8 @@ struct State {
     media: HashMap<u64, Vec<Media>>,
     /// Set by the run's builder: steers may carry files.
     files: Option<Reader>,
+    /// The steer the person stops the run to send ([`Self::send_first`]).
+    first: Option<u64>,
 }
 
 /// [`SteerFiles`], shown as a name only.
@@ -217,6 +221,50 @@ impl Steering {
         s.queue.len() < before
     }
 
+    /// Stop & send (S4 step 4): the person's steer `turn_id`, still unread,
+    /// is to run next once the run stops. Its ticket; `None` when it is not
+    /// this run's (any more): read, or never sent here.
+    #[must_use]
+    pub fn send_first(&self, owner: &str, turn_id: &str) -> Option<u64> {
+        let mut s = self.state();
+        if s.closed || !s.puts_back {
+            return None;
+        }
+        let ticket = s
+            .labels
+            .iter()
+            .find(|(_, l)| {
+                l.owner_id == owner && l.requeue && l.turn_id.as_deref() == Some(turn_id)
+            })
+            .map(|(t, _)| *t)?;
+        s.first = Some(ticket);
+        Some(ticket)
+    }
+
+    /// A reader's model has these steers for sure (a CLI confirmed them):
+    /// they are read, and a Stop & send no longer finds them.
+    pub fn read(&self, tickets: &[u64]) {
+        let mut s = self.state();
+        for t in tickets {
+            s.labels.remove(t);
+            s.media.remove(t);
+            if s.first == Some(*t) {
+                s.first = None;
+            }
+        }
+    }
+
+    /// A reader gives back a steer it handed on and never had confirmed as
+    /// read, which [`Self::give_back`] would leave with it. Only when the
+    /// run stops for a Stop & send: then nothing the person sent is dropped.
+    #[must_use = "false: the message was not taken back"]
+    pub fn give_back_unconfirmed(&self, ticket: u64, content: String) -> bool {
+        if self.state().first.is_none() {
+            return false;
+        }
+        self.give_back(ticket, content)
+    }
+
     /// The turn's caller puts the steers the run does not read back in the
     /// queue (S8); without this a CLI keeps them, noted as unhandled.
     pub fn puts_back(&self) {
@@ -290,12 +338,14 @@ impl Steering {
             .collect();
         left.sort_by_key(|(t, _)| *t);
         let labels = std::mem::take(&mut s.labels);
+        let first = s.first.take();
         let mut out = Vec::new();
         for (t, content) in left {
             match labels.get(&t) {
                 Some(label) => out.push(UnreadSteer {
                     label: label.clone(),
                     content,
+                    first: first == Some(t),
                 }),
                 None if keep_late => {
                     s.late.insert(t, content);
@@ -549,5 +599,64 @@ mod tests {
         let back = steering.drain();
         assert_eq!(back[0].media.len(), 1);
         assert_eq!(back[0].media[0].path.as_deref(), Some("shot.png"));
+    }
+
+    #[test]
+    fn stop_and_send_marks_one_unread_steer_to_run_first() {
+        let steering = Steering::default();
+        // Only a turn that puts steers back takes it.
+        let a = steering.steer(Message::user("one")).unwrap();
+        let mut one = label("m1");
+        one.turn_id = Some("t1".into());
+        assert!(steering.label(a, one).is_none());
+        assert_eq!(steering.send_first("u", "t1"), None);
+        steering.puts_back();
+        let b = steering.steer(Message::user("two")).unwrap();
+        let mut two = label("m2");
+        two.turn_id = Some("t2".into());
+        assert!(steering.label(b, two).is_none());
+        // Another member's turn id, or one never sent here: nothing.
+        assert_eq!(steering.send_first("u2", "t2"), None);
+        assert_eq!(steering.send_first("u", "t9"), None);
+        assert_eq!(steering.send_first("u", "t2"), Some(b));
+        let unread = steering.take_unread(false);
+        let first: Vec<_> = unread
+            .iter()
+            .map(|u| (u.content.as_str(), u.first))
+            .collect();
+        assert_eq!(first, [("one", false), ("two", true)]);
+        // Read or ended: too late.
+        assert_eq!(steering.send_first("u", "t2"), None);
+    }
+
+    #[test]
+    fn only_a_stop_and_send_takes_back_what_a_reader_handed_on() {
+        let steering = Steering::default();
+        steering.puts_back();
+        let ticket = steering.steer(Message::user("look")).unwrap();
+        let mut sent = label("m1");
+        sent.turn_id = Some("t1".into());
+        assert!(steering.label(ticket, sent).is_none());
+        assert_eq!(steering.drain_tickets().len(), 1);
+        assert!(!steering.give_back_unconfirmed(ticket, "look".into()));
+        assert_eq!(steering.send_first("u", "t1"), Some(ticket));
+        assert!(steering.give_back_unconfirmed(ticket, "look".into()));
+        let unread = steering.take_unread(false);
+        assert_eq!(unread.len(), 1);
+        assert!(unread[0].first);
+    }
+
+    #[test]
+    fn a_steer_its_reader_confirmed_cannot_be_stopped_for() {
+        let steering = Steering::default();
+        steering.puts_back();
+        let ticket = steering.steer(Message::user("look")).unwrap();
+        let mut sent = label("m1");
+        sent.turn_id = Some("t1".into());
+        assert!(steering.label(ticket, sent).is_none());
+        assert_eq!(steering.drain_tickets().len(), 1);
+        steering.read(&[ticket]);
+        assert_eq!(steering.send_first("u", "t1"), None);
+        assert!(!steering.give_back(ticket, "look".into()));
     }
 }

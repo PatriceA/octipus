@@ -70,7 +70,7 @@ const SCOPE_CHAT: &str = "api:chat";
 const SCOPE_ADMIN: &str = "api:admin";
 
 /// Frames that drive the agent or answer its prompts (`CHAT_FRAMES`).
-const CHAT_FRAMES: [&str; 12] = [
+const CHAT_FRAMES: [&str; 13] = [
     "chat.send",
     "chat.interject",
     "chat.steer",
@@ -79,6 +79,7 @@ const CHAT_FRAMES: [&str; 12] = [
     "chat.queue.cancel",
     "chat.queue.reorder",
     "chat.queue.promote",
+    "chat.steer.restart",
     "command",
     "permission.respond",
     "approval.respond",
@@ -988,7 +989,7 @@ impl MessageHandler for Dispatcher {
                 }));
             }
             "chat.queue.list" | "chat.queue.edit" | "chat.queue.cancel" | "chat.queue.reorder"
-            | "chat.queue.promote"
+            | "chat.queue.promote" | "chat.steer.restart"
                 if self.chat.get().is_some() =>
             {
                 let chat = Arc::clone(self.chat.get()?);
