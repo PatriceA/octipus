@@ -82,7 +82,7 @@ export type AgentSessionEvent =
    */
   | { kind: 'steering';       stage: 'submitted' | 'read' | 'returned'; id?: string; count?: number; messageId?: string; turnId?: string }
   /** What became of this client's `chat.send` (`chat.delivery`). */
-  | { kind: 'delivery';       outcome: SendOutcome; turnId?: string; reason?: string; followupId?: string }
+  | { kind: 'delivery';       outcome: SendOutcome; turnId?: string; reason?: string; followupId?: string; parked?: boolean }
   /** The server's kept messages of this user in this session, in order (`chat.queue.updated`, `chat.queue.list`). */
   | { kind: 'queue';          items: QueuedChatMessage[] }
   /** The answer to a `chat.queue.edit`, `chat.queue.cancel` or `chat.queue.promote` of this client. */
@@ -162,7 +162,7 @@ export class GatewayAdapter {
       onDelivery: (delivery) => {
         const mine = this.getSessionId?.();
         if (mine && delivery.sessionId !== mine) return;
-        this.emit({ kind: 'delivery', outcome: delivery.outcome, ...(delivery.turnId ? { turnId: delivery.turnId } : {}), ...(delivery.reason ? { reason: delivery.reason } : {}), ...(delivery.followupId ? { followupId: delivery.followupId } : {}) });
+        this.emit({ kind: 'delivery', outcome: delivery.outcome, ...(delivery.turnId ? { turnId: delivery.turnId } : {}), ...(delivery.reason ? { reason: delivery.reason } : {}), ...(delivery.followupId ? { followupId: delivery.followupId } : {}), ...(delivery.parked ? { parked: true } : {}) });
       },
       onQueueResult: (answer) => {
         const mine = this.getSessionId?.();
@@ -636,6 +636,11 @@ export function decodeGatewayEvent(event: { type: string; payload?: unknown }): 
     // client has not shown the text yet (S9).
     case 'chat.message': {
       if (payload.injected !== true) return out;
+      // A kept message joined the running turn (a promote, or one parked
+      // while the turn was starting, S5 point 5): for this client's own
+      // message, the answer that it steered.
+      const promoted = payload.promoted === true ? pickString(payload, 'turnId') : undefined;
+      if (promoted) out.push({ kind: 'delivery', outcome: 'steered', turnId: promoted });
       const from = pickString(payload, 'from');
       const content = pickString(payload, 'content');
       if (from && content) {

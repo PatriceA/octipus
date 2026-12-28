@@ -56,7 +56,7 @@ Gaps:
 | G6 | No per-message actions: edit, cancel, reorder, promote to steer. | — | All four (reorder: Orca, OpenBot; API-only at T3) |
 | G7 | Web composer always sends `auto`; no choice, no queued cards, no delivery badge. `steering_*` events are not shown; the activity strip says only "Queued · N ahead". | `web/app/chat/page.tsx:1736-1745`, `web/components/chat/activity-state.ts` | Enter = default, Mod+Enter = other, Mod+Shift+Enter = steer the first queued message; "Steer · waiting to be read" badge |
 | G8 | Messages with files are never steered. Fixed for the native loop and Claude Code (S4 step 5). | `service/mod.rs:1702-1706` | Claude accepts images in a steer (OpenMausBot); T3 restarts the turn |
-| G9 | No steer before the vendor turn exists; no steer to buffered CLIs (Vibe) or ACP agents; Antigravity has no live input. A steer sent before the CLI takes input waits in the root queue (the CLI watcher polls every 500 ms), untested. | `octipus-api/src/cli_host.rs:596-626`, `agent_run.rs:497,540`, `args.rs:1023` | T3 and OpenBot park the steer until the turn starts; ACP strategies per agent |
+| G9 | (Turn still starting: fixed by S5 point 5.) No steer before the vendor turn exists; no steer to buffered CLIs (Vibe) or ACP agents; Antigravity has no live input. A steer sent before the CLI takes input waits in the root queue (the CLI watcher polls every 500 ms), untested. | `octipus-api/src/cli_host.rs:596-626`, `agent_run.rs:497,540`, `args.rs:1023` | T3 and OpenBot park the steer until the turn starts; ACP strategies per agent |
 
 ## Principles
 
@@ -357,8 +357,56 @@ Change:
 
 Effort: medium.
 
-**Built on 2026-12-25** (points 1 to 4). Point 5 is not built: a steer that
-finds no vendor turn id is still refused or queued as in S1.
+**Built on 2026-12-25** (points 1 to 4). **Point 5 built on 2026-12-28.**
+
+- **Where the gap was.** Once a root agent runs, a steer already waits in its
+  `Steering` queue until the vendor can take it: the CLI watcher hands it to
+  the worker at once, Codex's app-server holds it until the turn has an id
+  (`codex_app.rs`), ACP until the session is open (`acp.rs`), and a Claude
+  without `init` yet takes it through an interrupt. The gap was earlier: the
+  session's turn was reserved, but its root agent was not `Running` yet. A
+  `steer` there was refused with "No turn is running", and an `auto` message
+  was queued as its own turn.
+- **Now.** `SessionTurns` records which reservation runs and whether its
+  root agent has ended (`joinable_turn`; a private companion briefing never
+  counts). An `auto` message whose sender owns that turn, sent before its
+  root runs, is kept on its row as before and answered `queued` with
+  `parked: true`. Next to its place, `chat_send` waits (50 ms steps, at most
+  2 min) until the owner's root of that same turn runs. It then claims the
+  row and steers it as `chat.queue.promote` does (`promote_when_started`),
+  checking again after the claim that the turn is the same and no `/stop`
+  came. The echo carries `promoted: true`, so the sender's tab moves the card
+  into the turn as a waiting steer.
+- **Order.** Parked messages join in the order they were sent (a token
+  taken when the send is answered). An `auto` message sent while some are
+  still parked parks behind them instead of steering ahead. A
+  `chat.queue.reorder` does not change that order.
+- **Edits.** A row under edit is not taken (`claim_unheld`): it and the rows
+  parked after it wait until the edit is saved or given up.
+- **It runs as its own turn instead** if the turn's root ends first, another
+  turn runs, or it takes longer. If the root refuses it once it runs (a CLI
+  that takes no guidance, the input guard), the sender gets a second
+  `queued` with `unparked: true` and the reason, and Stop & send is offered.
+- **Stop and delete.** A deleted row is not taken. A `/stop` since it was
+  parked cancels it, also when the stop came while it was being taken: a
+  claimed row is cancelled in one write (`cancel_claimed`); a claimed row
+  put back is put back under the lock a `/stop`'s cancel takes, so that
+  cancel finds it. A stop that came before the row's position was noted
+  (above its fence) is caught by the wait, which cancels the row itself. A
+  stopped turn takes no parked message (`joinable_turn`). A crash leaves the row pending (it runs, as in point 3) or, while it
+  was being taken, `interrupted` (listed, never replayed).
+- **`steer` mode** (the TUI's default) is parked the same way, on its row,
+  where rows are kept (otherwise it is refused, "still starting"). If it
+  does not join, it runs as its own turn, as a refused TUI steer did before.
+  The TUI keeps a `parked` steer as waiting and never sends again one the
+  server kept. A `promoted` echo is its "steered" answer.
+- **Web activity.** A `parked` or `unparked` delivery does not change the
+  session's activity strip: the message is not a turn of its own to wait for.
+- **Not covered.**
+  - Channel `/steer`, REST `steer_from` and `chat.queue.promote` in that
+    window are refused, now saying the turn is still starting.
+  - A `/stop` that lands between the last check and the hand-over gives the
+    steer to the stopping turn, as a direct steer at that moment would be.
 
 - Migration `0220_session_followups` adds the table. It also has `turn_id`,
   `spoken`, `output_mode`, `has_files` and `file_refs`, so a restored message

@@ -333,6 +333,12 @@ describe('decodeGatewayEvent — steering acknowledgement', () => {
       { kind: 'message', role: 'system', content: 'Steering the running turn with your message from telegram.' },
     ]);
   });
+  test('a promoted chat.message answers its own sender that it steered', () => {
+    const out = decodeGatewayEvent({ type: 'chat.message', payload: { role: 'user', content: 'use staging', injected: true, promoted: true, turnId: 't-3' } });
+    expect(out[0]).toEqual({ kind: 'delivery', outcome: 'steered', turnId: 't-3' });
+    expect(out.at(-1)).toEqual({ kind: 'message', role: 'system', content: 'Steering the running turn with your message.' });
+  });
+
   test('an ordinary chat.message echo is ignored (the TUI already shows the user line)', () => {
     expect(decodeGatewayEvent({ type: 'chat.message', payload: { role: 'user', content: 'hi' } })).toEqual([]);
   });
