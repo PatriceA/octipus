@@ -753,10 +753,9 @@ pub struct AgentService<F> {
     /// Held while rows are put back (S8) or a `/stop` cancels: positions
     /// move only between, never under a cancel.
     queue_edits: Arc<tokio::sync::Mutex<()>>,
-    /// Held from reading the kept messages until they are told, so an older
-    /// list never comes after a newer one.
-    // ponytail: one lock for all chats; per chat if the read ever gets slow.
-    queue_told: tokio::sync::Mutex<()>,
+    /// Per (session, owner), held from reading the kept messages until they
+    /// are told, so an older list never comes after a newer one.
+    queue_told: Mutex<ChatLocks>,
     /// Root agents stopped by a Stop & send (S4 step 4): their unread steers
     /// go back to the queue although the run was stopped.
     send_stops: Arc<Mutex<std::collections::HashSet<String>>>,
@@ -835,6 +834,9 @@ pub enum UnreadSteers {
     /// messages, which the caller runs after the turn (`run_returned`).
     Requeued,
 }
+
+/// A lock per (session, owner).
+type ChatLocks = HashMap<(String, String), Arc<tokio::sync::Mutex<()>>>;
 
 /// Where an owner's kept messages of a session stand in this process.
 #[derive(Debug, Default, Clone, Copy)]
@@ -919,7 +921,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             queue_changed: Arc::new(tokio::sync::Notify::new()),
             queue_marks: Arc::default(),
             queue_edits: Arc::default(),
-            queue_told: tokio::sync::Mutex::default(),
+            queue_told: Mutex::default(),
             send_stops: Arc::default(),
             parked: Arc::default(),
         }
@@ -2392,6 +2394,7 @@ impl<F: RootAgentFactory> AgentService<F> {
 
         let mut queued_because = None;
         let mut parked_for: Option<(ParkedWait, ParkedRow)> = None;
+        let mut kept = None;
         if mode == "auto" || mode == "steer" {
             // Uploads not yet stored as session files are never steered.
             let uploads = send.has_files && send.file_refs.is_empty();
@@ -2581,8 +2584,18 @@ impl<F: RootAgentFactory> AgentService<F> {
                 } else if let Some(r) = reason {
                     f["reason"] = json!(r);
                 }
-                reply(with_turn(f));
+                kept = Some(with_turn(f));
             } else {
+                // Its place first: after the answer the next message comes in.
+                if reservation.is_none() && !is_session_control_message(&send.content) {
+                    reservation = Some(self.turns.reserve(
+                        sid,
+                        TurnOptions {
+                            owner: Some(conn.user_id.clone()),
+                            ..TurnOptions::default()
+                        },
+                    ));
+                }
                 deliver("queued", Some(ahead), reason);
             }
         }
@@ -2598,6 +2611,10 @@ impl<F: RootAgentFactory> AgentService<F> {
                     ..TurnOptions::default()
                 },
             );
+            // Its place first: after the answer the next message comes in.
+            if let Some(kept) = kept {
+                reply(kept);
+            }
             self.publish_queue(sid, &conn.user_id).await;
             // Dropped by `/stop`: the stop answers for the kept rows it
             // cancels (`chat.error` with each row's turn), not this place,
@@ -2984,13 +3001,24 @@ impl<F: RootAgentFactory> AgentService<F> {
         out
     }
 
+    /// The lock of [`Self::queue_told`]; those nobody holds are forgotten.
+    fn told(&self, sid: &str, owner: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self
+            .queue_told
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        locks.retain(|_, l| Arc::strong_count(l) > 1);
+        Arc::clone(locks.entry((sid.into(), owner.into())).or_default())
+    }
+
     /// `chat.queue.updated`: the owner's kept messages of the session, in
     /// order. Best effort.
     async fn publish_queue(&self, sid: &str, owner: &str) {
         let Some(store) = &self.followups else {
             return;
         };
-        let _told = self.queue_told.lock().await;
+        let told = self.told(sid, owner);
+        let _told = told.lock().await;
         match store.list(sid, owner).await {
             Ok(rows) => {
                 let items: Vec<Value> = rows.iter().map(followups::Followup::to_json).collect();
@@ -3523,7 +3551,8 @@ impl<F: RootAgentFactory> AgentService<F> {
         };
         let out = match kind {
             "chat.queue.list" => {
-                let _told = self.queue_told.lock().await;
+                let told = self.told(sid, owner);
+                let _told = told.lock().await;
                 match store.list(sid, owner).await {
                     Ok(rows) => {
                         let mut f = answer("done", None);

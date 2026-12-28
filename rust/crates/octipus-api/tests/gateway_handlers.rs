@@ -1299,6 +1299,43 @@ async fn messages_of_a_chat_are_taken_in_as_they_were_sent() {
     assert_eq!(turns[2..], ["slow", "last"], "{turns:?}");
 }
 
+/// A stop also reaches the messages sent before it that are not taken in yet.
+#[tokio::test]
+async fn a_stop_drops_the_messages_still_on_their_way() {
+    let (_pg, pool) = world().await;
+    let f = front(&pool, &[]).await;
+    f.state.gateway_handler().unwrap().set_chat(Arc::new(Slow));
+    let mut got = vec![];
+    let mut ws = open(&f, "admin-token", &mut got).await;
+    let message = |turn: &str| json!({"type": "chat.send", "sessionId": SESSION, "content": "hi", "turnId": turn});
+    send(&mut ws, message("slow")).await;
+    send(&mut ws, message("waits")).await;
+    send(
+        &mut ws,
+        json!({"type": "session.stop", "sessionId": SESSION}),
+    )
+    .await;
+    until(&mut ws, &mut got, |v| {
+        v["event"]["type"] == "session.stopped"
+    })
+    .await;
+    send(&mut ws, message("after")).await;
+    until(&mut ws, &mut got, |v| {
+        v["type"] == "chat.delivery" && v["turnId"] == "after"
+    })
+    .await;
+    let answers: Vec<_> = got
+        .iter()
+        .filter(|v| v["turnId"] == "waits")
+        .map(|v| v["code"].clone())
+        .collect();
+    assert_eq!(answers, ["CHAT_CANCELLED"], "{got:?}");
+    let ended = |v: &&Value| {
+        v["event"]["type"] == "chat.error" && v["event"]["payload"]["turnId"] == "waits"
+    };
+    assert_eq!(got.iter().filter(ended).count(), 1, "{got:?}");
+}
+
 #[tokio::test]
 async fn scoped_connection_refusal_preserves_chat_correlation() {
     let (_pg, pool) = world().await;

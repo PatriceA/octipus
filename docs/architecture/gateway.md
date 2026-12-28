@@ -139,7 +139,8 @@ with `injected: true`.
 
 The messages a connection sends to one chat are taken in as they were sent: the
 next one waits until the one before has its `chat.delivery`, not until its turn
-ends. Commands such as `/stop` do not wait.
+ends (ten seconds at most). Commands such as `/stop` do not wait, and a stop also
+drops the messages sent before it that are still on their way.
 
 Your turn can be reserved while its agent has not started yet (its history
 loads, its message is stored). An `auto` message sent then is kept and
