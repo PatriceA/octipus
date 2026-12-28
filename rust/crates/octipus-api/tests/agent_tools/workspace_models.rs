@@ -429,7 +429,8 @@ async fn the_lane_list_and_a_refusal_name_the_model_of_a_role() {
         .find_map(|c| tool_results(c).remove("ll"))
         .expect("the list");
     for line in [
-        "a child with one of these roles runs on this model instead of its lane's primary",
+        "a child with one of these roles runs on this model instead of its lane's primary; one with a plan runs on the lane's executor, where there is one",
+        "executor (planned children): none (planned children run like the others)",
         "  coding: coder-model (set by this workspace)",
         "  review: This workspace uses the model 'off-model' for the role 'review', but it is turned off.",
     ] {

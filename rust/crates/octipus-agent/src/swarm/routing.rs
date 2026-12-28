@@ -680,10 +680,14 @@ pub async fn route_refusal(
         && requested != route.routed.name
     {
         // A planned child is checked against its executor; name the lane's
-        // primary beside it.
+        // primary beside it, not the model of the child's role.
         let (primary, role);
         let by = if route.via_executor {
-            primary = resolve_by_topic(registry, host, who, &route.lane, false)
+            let lane = Requester {
+                role: None,
+                ..who.clone()
+            };
+            primary = resolve_by_topic(registry, host, &lane, &route.lane, false)
                 .await
                 .ok()
                 .flatten()

@@ -1575,7 +1575,7 @@ async fn lanes(c: &Caller, state: &Arc<AppState>) -> Result<String, String> {
     }
     if !roles.is_empty() {
         out.push(format!(
-            "roles (a child with one of these roles runs on this model instead of its lane's primary; one with a plan still runs on the executor):\n{}",
+            "roles (a child with one of these roles runs on this model instead of its lane's primary; one with a plan runs on the lane's executor, where there is one):\n{}",
             roles.join("\n")
         ));
     }
@@ -1622,7 +1622,7 @@ async fn executor(
             .map_err(|e| e.to_string())?
             .flatten();
     let Some(name) = name else {
-        return Ok("none (primary runs planned children)".to_owned());
+        return Ok("none (planned children run like the others)".to_owned());
     };
     Ok(match registry.get_model(&name).await.ok().flatten() {
         Some(row) => show(state, Some(&row)).await,

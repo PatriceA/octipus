@@ -9,7 +9,8 @@ mod common;
 
 use futures_util::future::BoxFuture;
 use octipus_agent::swarm::{
-    BackupResolver, ChildRoute, PreSpawn, RegistryBackup, Requester, RouteHost, resolve_child_model,
+    BackupResolver, ChildRoute, PreSpawn, RegistryBackup, Requester, RouteHost,
+    resolve_child_model, route_refusal,
 };
 use octipus_models::BreakerStatus;
 use octipus_models::registry::ModelRegistry;
@@ -145,6 +146,16 @@ async fn a_child_runs_on_the_models_of_its_workspace() {
     assert_eq!(name(&route), ("big", true));
     let route = child(&pool, Some(WS), true).await.unwrap();
     assert_eq!(name(&route), ("house-exec", false));
+    // The refusal of another model for it names the lane's primary, not the
+    // model of the role.
+    let (registry, asks) = (ModelRegistry::new(pool.clone()), who(Some(WS)));
+    let refused = route_refusal(&registry, &Host, &asks, &route, Some("big")).await;
+    let refused = refused.unwrap();
+    assert!(
+        refused
+            .contains("run on its executor 'house-exec (gpt-exec)' (primary 'small (gpt-small)')"),
+        "{refused}"
+    );
     // Work of no workspace is not touched.
     let route = child(&pool, None, false).await.unwrap();
     assert_eq!(name(&route), ("house-build", false));
