@@ -111,7 +111,8 @@ jobs:
           # The same random input each time: a pull request fails for its own
           # change. The nightly run looks for new input.
           PROPTEST_RNG_SEED: '1'
-        run: scripts/without-node.sh cargo nextest run --workspace --no-fail-fast --partition slice:${{ matrix.shard }}/4
+        # The feature keeps the v0.1/v0.2 (Postgres 17) PGlite import tested.
+        run: scripts/without-node.sh cargo nextest run --workspace --features octipus/legacy-pglite-import --no-fail-fast --partition slice:${{ matrix.shard }}/4
         working-directory: rust
 
   # Builds rust/Dockerfile and starts it on empty volumes: migrate, seed,
