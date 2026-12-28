@@ -225,11 +225,11 @@ async fn inbound_queue_reply_drafts_and_isolation() {
 
     let draft = ch
         .send(
-            &t.thread_key,
+            "ann@example.test",
             &Outbound {
                 content: "Done.".into(),
                 thread_id: None,
-                reply_to: Some(t.record_id.clone()),
+                reply_to: None,
                 attachments: Vec::new(),
             },
         )
@@ -287,6 +287,7 @@ async fn inbound_queue_reply_drafts_and_isolation() {
     let turns = ch.check_once(now_ms()).await.unwrap();
     assert_eq!(turns.len(), 1);
     assert_eq!(turns[0].thread_key, t.thread_key);
+    assert_eq!(turns[0].in_reply_to.as_deref(), Some("<m1@example.test>"));
     assert_eq!(turns[0].content, "And Friday?");
     assert_eq!(record(&db, &follow).await.0, "accepted");
     assert_eq!(

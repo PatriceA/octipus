@@ -98,6 +98,17 @@ pub(crate) async fn remember_slack_dm(
     .map(drop)
 }
 
+/// Slack can send a DM to a user ID, while replies carry the conversation ID.
+pub(super) async fn slack_dm_identity(
+    db: &PgPool,
+    chat: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT value FROM kv_store WHERE key = $1")
+        .bind(format!("{SLACK_DM}{chat}"))
+        .fetch_optional(db)
+        .await
+}
+
 /// `chat` is the Slack direct message with a verified identity of `user`.
 pub(crate) async fn owns_slack_dm(
     db: &PgPool,
@@ -212,7 +223,7 @@ pub(crate) async fn owns_chat(
         return Ok(owned(chat.to_owned()).await? || owns_slack_dm(db, user, chat).await?);
     }
     if kind != "teams" {
-        return owned(chat.to_owned()).await;
+        return owned(super::continues::canonical_chat(db, kind, user, chat).await?).await;
     }
     teams::ensure_loaded(db).await;
     match teams::personal_conversation_user(chat) {
@@ -269,18 +280,20 @@ async fn send(
             }
             continue;
         };
-        let sent = super::continues::send_parts(channel.as_ref(), &id, msg)
+        let private = owns_chat(db, user, kind, &id)
+            .await
+            .map_err(|error| (Reason::SendFailed, error.to_string()))?;
+        let mut msg = msg.clone();
+        if private {
+            msg.content
+                .push_str("\n\nReply to this message to continue in the original session.");
+        }
+        let sent = super::continues::send_parts(channel.as_ref(), &id, &msg)
             .await
             .map_err(|e| (Reason::SendFailed, e))?;
-        // A group numbers its messages on its own (Telegram): keeping one
-        // could claim the same number in the user's chat with the bot.
-        let kept = async {
-            if owns_chat(db, user, kind, &id).await? {
-                super::continues::remember(db, kind, user, &sent, session).await?;
-            }
-            Ok::<_, sqlx::Error>(())
-        };
-        if let Err(err) = kept.await {
+        if private
+            && let Err(err) = super::continues::remember(db, kind, user, &id, &sent, session).await
+        {
             tracing::warn!(%err, kind, "A reply to this message will not continue its conversation");
         }
     }
