@@ -340,6 +340,10 @@ imported.
   uses a `${VARIABLE}`, is replaced by `FILL_IN`. Recognizing a secret is a
   guess: look over the arguments before you import. **Edit** can set
   `Authorization`; other headers need the API or the configuration file.
+- **Instruction files** are copied without the lines that look like they hold a
+  password or key, and the dialog says how many. This is a guess too: open a
+  file in the dialog before you import it. A link is followed only to another
+  Markdown file, and in OpenClaw's workspaces only inside that workspace.
 - **Instructions** become a pinned note of yours. Agents see its title in the
   notes index and look it up. A note with the same title is never overwritten.
 - **Skills** in `~/.claude/skills` and `~/.codex/skills` need no import; they

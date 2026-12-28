@@ -31,6 +31,8 @@ const FILL_IN: &str = "FILL_IN";
 /// `~/.claude.json` also holds project history and can grow large.
 const MAX_FILE: u64 = 32 * 1024 * 1024;
 const MAX_PASTE: usize = 1024 * 1024;
+/// How many of `OpenClaw`'s agents are looked at.
+const MAX_AGENTS: usize = 32;
 /// The limit of `PUT /api/onboarding/standing-instructions`.
 const MAX_INSTRUCTIONS: usize = 20_000;
 
@@ -249,6 +251,13 @@ fn openclaw_entry(entry: &Value) -> Value {
     let Some(mut e) = entry.as_object().cloned() else {
         return entry.clone();
     };
+    // With both, `OpenClaw` starts the command.
+    if e.get("command")
+        .and_then(Value::as_str)
+        .is_some_and(|c| !c.is_empty())
+    {
+        e.remove("url");
+    }
     if e.contains_key("url") {
         // OpenClaw's kind of connection for an address is SSE unless named.
         let kind = e.get("transport").or_else(|| e.get("type")).cloned();
@@ -262,8 +271,78 @@ fn openclaw_entry(entry: &Value) -> Value {
     Value::Object(e)
 }
 
-/// How many files one configuration may include in all.
-const MAX_INCLUDES: u8 = 64;
+/// How deep arrays and objects may nest. The JSON5 parser recurses without a
+/// limit, and a stack overflow ends the whole server.
+const MAX_NESTING: usize = 64;
+
+fn too_deep(text: &str) -> bool {
+    let mut chars = text.chars().peekable();
+    let mut depth = 0usize;
+    while let Some(c) = chars.next() {
+        match c {
+            '[' | '{' => depth += 1,
+            ']' | '}' => depth = depth.saturating_sub(1),
+            '"' | '\'' => {
+                while let Some(s) = chars.next() {
+                    if s == '\\' {
+                        chars.next();
+                    } else if s == c {
+                        break;
+                    }
+                }
+            }
+            '/' if chars.peek() == Some(&'/') => {
+                // Every line end of JSON5.
+                for s in chars.by_ref() {
+                    if matches!(s, '\n' | '\r' | '\u{2028}' | '\u{2029}') {
+                        break;
+                    }
+                }
+            }
+            '/' if chars.peek() == Some(&'*') => {
+                chars.next();
+                let mut star = false;
+                for s in chars.by_ref() {
+                    if star && s == '/' {
+                        break;
+                    }
+                    star = s == '*';
+                }
+            }
+            _ => {}
+        }
+        if depth > MAX_NESTING {
+            return true;
+        }
+    }
+    false
+}
+
+/// A JSON5 text that is safe to parse.
+fn parse5(text: &str) -> Option<Value> {
+    (!too_deep(text))
+        .then(|| json5::from_str(text).ok())
+        .flatten()
+}
+
+/// What one configuration may still include.
+struct Budget {
+    files: u8,
+    bytes: usize,
+}
+
+impl Budget {
+    fn new() -> Self {
+        Self {
+            files: 64,
+            bytes: 8 * 1024 * 1024,
+        }
+    }
+}
+
+/// `OpenClaw`'s own limits for one included file and for includes in includes.
+const MAX_INCLUDE: usize = 2 * 1024 * 1024;
+const MAX_INCLUDE_DEPTH: u8 = 10;
 
 fn merge(into: &mut Value, from: Value) {
     match (into, from) {
@@ -272,6 +351,7 @@ fn merge(into: &mut Value, from: Value) {
                 merge(into.entry(k).or_insert(Value::Null), v);
             }
         }
+        (Value::Array(into), Value::Array(from)) => into.extend(from),
         (into, from) => *into = from,
     }
 }
@@ -279,7 +359,13 @@ fn merge(into: &mut Value, from: Value) {
 /// `value` with its `$include`s read, as `OpenClaw` reads them: from the folder
 /// of the including file, never outside `root`, later files and then the
 /// keys beside `$include` winning. `None` when one cannot be read.
-fn included(value: Value, dir: &Path, root: &Path, left: &mut u8) -> Option<Value> {
+fn included(
+    value: Value,
+    dir: &Path,
+    root: &Path,
+    depth: u8,
+    budget: &mut Budget,
+) -> Option<Value> {
     Some(match value {
         Value::Object(map) => {
             let mut own = Map::new();
@@ -288,7 +374,7 @@ fn included(value: Value, dir: &Path, root: &Path, left: &mut u8) -> Option<Valu
                 if k == "$include" {
                     include = Some(v);
                 } else {
-                    own.insert(k, included(v, dir, root, left)?);
+                    own.insert(k, included(v, dir, root, depth, budget)?);
                 }
             }
             let files = match include {
@@ -296,15 +382,20 @@ fn included(value: Value, dir: &Path, root: &Path, left: &mut u8) -> Option<Valu
                 Some(Value::Array(files)) => files,
                 Some(file) => vec![file],
             };
+            if depth >= MAX_INCLUDE_DEPTH {
+                return None;
+            }
             let mut all = Value::Null;
             for file in files {
-                *left = left.checked_sub(1)?;
                 let path = std::fs::canonicalize(dir.join(file.as_str()?)).ok()?;
                 if !path.starts_with(root) {
                     return None;
                 }
-                let part = json5::from_str(&read(&path)?).ok()?;
-                merge(&mut all, included(part, path.parent()?, root, left)?);
+                let text = read(&path).filter(|t| t.len() <= MAX_INCLUDE)?;
+                budget.files = budget.files.checked_sub(1)?;
+                budget.bytes = budget.bytes.checked_sub(text.len())?;
+                let part = included(parse5(&text)?, path.parent()?, root, depth + 1, budget)?;
+                merge(&mut all, part);
             }
             if !own.is_empty() {
                 merge(&mut all, Value::Object(own));
@@ -314,7 +405,7 @@ fn included(value: Value, dir: &Path, root: &Path, left: &mut u8) -> Option<Valu
         Value::Array(items) => Value::Array(
             items
                 .into_iter()
-                .map(|v| included(v, dir, root, left))
+                .map(|v| included(v, dir, root, depth, budget))
                 .collect::<Option<_>>()?,
         ),
         other => other,
@@ -370,19 +461,22 @@ impl Found {
         self.add_servers(source, servers.map(Value::Object).as_ref());
     }
 
-    /// The file at `path` as instructions, when there is one with text.
-    fn add_instructions(&mut self, source: &str, path: &Path) {
+    /// The file at `path` as instructions, when there is one with text. With
+    /// `within`, a link must not lead out of that folder.
+    fn add_instructions(&mut self, source: &str, path: &Path, within: Option<&Path>) {
         // A link may point elsewhere, to a `.env` or `/proc`; only one that
         // ends at another Markdown file is followed.
         let Ok(target) = std::fs::canonicalize(path) else {
             return;
         };
-        if !target
+        let markdown = target
             .extension()
-            .is_some_and(|x| x.eq_ignore_ascii_case("md"))
-        {
+            .is_some_and(|x| x.eq_ignore_ascii_case("md"));
+        let inside = within
+            .is_none_or(|dir| std::fs::canonicalize(dir).is_ok_and(|dir| target.starts_with(dir)));
+        if !markdown || !inside {
             self.problems.push(format!(
-                "{} is a link to a file that is not Markdown and is left out.",
+                "{} is a link to another place and is left out.",
                 path.display()
             ));
             return;
@@ -416,8 +510,8 @@ impl Found {
     fn add_config(&mut self, source: &str, text: &str) -> bool {
         let config = match serde_json::from_str::<Value>(text) {
             Ok(v) => v,
-            Err(_) => match toml::from_str::<Value>(text).or_else(|_| json5::from_str(text)) {
-                Ok(v) if v.is_object() => v,
+            Err(_) => match toml::from_str::<Value>(text).ok().or_else(|| parse5(text)) {
+                Some(v) if v.is_object() => v,
                 _ => return false,
             },
         };
@@ -491,18 +585,16 @@ impl Places {
         let openclaw_home = var("OPENCLAW_HOME").map_or_else(|| home.clone(), |p| expand(p, &home));
         let openclaw_var = |k: &str| var(k).map(|p| expand(p, &openclaw_home));
         let openclaw_dir = openclaw_var("OPENCLAW_STATE_DIR").unwrap_or_else(|| {
-            match text("OPENCLAW_PROFILE").filter(|p| p != "default") {
-                Some(profile) => openclaw_home.join(format!(".openclaw-{profile}")),
-                // Its earlier name, used while there is no `.openclaw`.
-                None => {
-                    let dir = openclaw_home.join(".openclaw");
-                    let old = openclaw_home.join(".clawdbot");
-                    if !dir.exists() && old.is_dir() {
-                        old
-                    } else {
-                        dir
-                    }
-                }
+            if let Some(profile) = text("OPENCLAW_PROFILE").filter(|p| p != "default") {
+                return openclaw_home.join(format!(".openclaw-{profile}"));
+            }
+            // Its earlier name, used while there is no `.openclaw`.
+            let dir = openclaw_home.join(".openclaw");
+            let old = openclaw_home.join(".clawdbot");
+            if !dir.exists() && old.is_dir() {
+                old
+            } else {
+                dir
             }
         });
         Some(Self {
@@ -536,12 +628,11 @@ impl Places {
         };
         let agents = &config["agents"];
         let shared = path(&agents["defaults"]["workspace"]);
-        let main = self
-            .openclaw_workspace
+        // The default agent's folder, unless it names its own.
+        let main = shared
             .clone()
-            .or_else(|| shared.clone())
+            .or_else(|| self.openclaw_workspace.clone())
             .unwrap_or_else(|| self.openclaw_dir.join("workspace"));
-        let mut all = vec![("OpenClaw".to_owned(), main)];
         // `agents.entries` by id, and the older `agents.list`.
         let entries = agents["entries"]
             .as_object()
@@ -553,22 +644,46 @@ impl Places {
             .into_iter()
             .flatten()
             .filter_map(|a| Some((a["id"].as_str()?, a)));
-        for (id, agent) in entries.chain(list) {
-            // An id is a folder name in the two paths derived from it.
-            if id.contains(['/', '\\']) || id.starts_with('.') {
-                continue;
-            }
+        // An id is a folder name in the two paths derived from it.
+        let all: Vec<(&str, &Value)> = entries
+            .chain(list)
+            .filter(|(id, _)| !id.contains(['/', '\\']) && !id.starts_with('.'))
+            .take(MAX_AGENTS)
+            .collect();
+        let default = all
+            .iter()
+            .find(|(_, a)| a["default"] == true)
+            .or_else(|| all.first())
+            .map(|(id, _)| *id);
+        if default.is_none() {
+            return vec![("OpenClaw".to_owned(), main)];
+        }
+        let mut seen = HashSet::new();
+        let mut found = Vec::new();
+        for (id, agent) in all {
+            let is_default = Some(id) == default;
             let dir = path(&agent["workspace"]).unwrap_or_else(|| {
-                shared.as_ref().map_or_else(
-                    || self.openclaw_dir.join(format!("workspace-{id}")),
-                    |s| s.join(id),
-                )
+                if is_default {
+                    main.clone()
+                } else {
+                    shared.as_ref().map_or_else(
+                        || self.openclaw_dir.join(format!("workspace-{id}")),
+                        |s| s.join(id),
+                    )
+                }
             });
-            if !all.iter().any(|(_, known)| *known == dir) {
-                all.push((format!("OpenClaw agent {id}"), dir));
+            // One folder spelled two ways is one folder.
+            let real = std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+            if seen.insert(real) {
+                let label = if is_default {
+                    "OpenClaw".to_owned()
+                } else {
+                    format!("OpenClaw agent {id}")
+                };
+                found.push((label, dir));
             }
         }
-        all
+        found
     }
 
     fn find_openclaw(&self, found: &mut Found) {
@@ -580,11 +695,9 @@ impl Places {
                 .openclaw_json
                 .parent()
                 .and_then(|d| std::fs::canonicalize(d).ok());
-            let mut left = MAX_INCLUDES;
-            match json5::from_str(&text)
-                .ok()
+            match parse5(&text)
                 .zip(root)
-                .and_then(|(v, root)| included(v, &root, &root, &mut left))
+                .and_then(|(v, root)| included(v, &root, &root, 0, &mut Budget::new()))
             {
                 Some(v) => config = v,
                 None => found
@@ -605,7 +718,7 @@ impl Places {
                 "TOOLS.md",
                 "MEMORY.md",
             ] {
-                found.add_instructions(&format!("{label} {file}"), &dir.join(file));
+                found.add_instructions(&format!("{label} {file}"), &dir.join(file), Some(&dir));
             }
             let daily = std::fs::read_dir(dir.join("memory"))
                 .into_iter()
@@ -654,8 +767,8 @@ impl Places {
                 }
             }
         }
-        found.add_instructions("Claude Code", &self.claude_dir.join("CLAUDE.md"));
-        found.add_instructions("Codex", &self.codex_dir.join("AGENTS.md"));
+        found.add_instructions("Claude Code", &self.claude_dir.join("CLAUDE.md"), None);
+        found.add_instructions("Codex", &self.codex_dir.join("AGENTS.md"), None);
         self.find_openclaw(found);
     }
 }
@@ -710,7 +823,14 @@ pub(crate) async fn pasted(
         return Ok(Reply::status(status, body));
     }
     let mut found = configured();
-    if !found.add_config("Pasted", text) {
+    let pasted = text.to_owned();
+    let (read, mut found) = tokio::task::spawn_blocking(move || {
+        let read = found.add_config("Pasted", &pasted);
+        (read, found)
+    })
+    .await
+    .map_err(|e| Failure::Internal(e.to_string()))?;
+    if !read {
         return Ok(Reply::status(
             StatusCode::BAD_REQUEST,
             json!({ "error": "This is neither JSON nor TOML. Paste the whole file." }),
@@ -843,6 +963,7 @@ mod tests {
     /// What `OpenClaw` 2026.12 writes: JSON5 with `$include`, `mcp.servers`,
     /// per-agent workspaces and their files.
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn an_openclaw_setup_is_found() {
         let home = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
@@ -1016,12 +1137,97 @@ mod tests {
         std::os::unix::fs::symlink(dir.join("dotfiles.md"), dir.join("AGENTS.md")).unwrap();
         let mut found = Found::default();
         for name in ["CLAUDE.md", "AGENTS.md"] {
-            found.add_instructions(name, &dir.join(name));
+            found.add_instructions(name, &dir.join(name), None);
         }
         assert_eq!(
             found.instructions,
             [json!({"source": "AGENTS.md", "text": "Be brief."})]
         );
         assert_eq!(found.problems.len(), 1, "{:?}", found.problems);
+    }
+
+    #[test]
+    fn a_deeply_nested_file_is_refused_not_parsed() {
+        for text in [
+            "[".repeat(200_000),
+            format!("// a\u{2028}{}", "{a:".repeat(200_000)),
+            format!("/* [ */ 'a\\'[' {}", "[".repeat(65)),
+        ] {
+            assert!(too_deep(&text));
+            assert!(!Found::default().add_config("Pasted", &text));
+        }
+        assert!(!too_deep(&format!(
+            "{{a: '{}', // {0}\n}}",
+            "[".repeat(100)
+        )));
+    }
+
+    #[test]
+    fn openclaw_files_are_read_as_openclaw_reads_them() {
+        let home = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = home.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        // Arrays of two includes join; a command wins over an address.
+        write(
+            ".openclaw/openclaw.json",
+            "{ agents: { $include: ['a.json5', 'b.json5'] },
+               mcp: { servers: { both: { command: 'x', url: 'https://x.example' } } } }",
+        );
+        write(
+            ".openclaw/a.json5",
+            "{ list: [{ id: 'one', workspace: '~/one' }] }",
+        );
+        write(".openclaw/b.json5", "{ list: [{ id: 'two' }] }");
+        write("one/SOUL.md", "One.");
+        write(
+            ".openclaw/workspace/SOUL.md",
+            "Unused: the default agent has its own.",
+        );
+        write(".openclaw/workspace-two/SOUL.md", "Two.");
+        write("elsewhere/notes.md", "Out.");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            home.path().join("elsewhere/notes.md"),
+            home.path().join("one/USER.md"),
+        )
+        .unwrap();
+        let home_dir = home.path().display().to_string();
+        let places = Places::new(|k| (k == "HOME").then(|| home_dir.clone())).unwrap();
+        let mut found = Found::default();
+        places.find(&mut found);
+        assert_eq!(found.servers[0]["server"]["transport"], "stdio");
+        assert_eq!(
+            json!(found.instructions),
+            json!([
+                {"source": "OpenClaw SOUL.md", "text": "One."},
+                {"source": "OpenClaw agent two SOUL.md", "text": "Two."},
+            ])
+        );
+        #[cfg(unix)]
+        assert!(
+            found.problems.iter().any(|p| p.contains("another place")),
+            "{:?}",
+            found.problems
+        );
+
+        // Includes in includes stop at ten.
+        write(
+            ".openclaw/openclaw.json",
+            "{ a: { $include: 'loop.json5' } }",
+        );
+        write(".openclaw/loop.json5", "{ b: { $include: 'loop.json5' } }");
+        let mut found = Found::default();
+        places.find(&mut found);
+        assert!(
+            found
+                .problems
+                .iter()
+                .any(|p| p.contains("could not be read")),
+            "{:?}",
+            found.problems
+        );
     }
 }
