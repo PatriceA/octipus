@@ -300,6 +300,17 @@ fn retry_after_reads_like_node() {
     assert_eq!(parse_retry_after(""), None);
 }
 
+/// `OpenAI`'s own words, as they reach a caller that kept only the text.
+#[test]
+fn a_quota_named_after_the_verb_is_still_a_quota() {
+    let raw = RawError {
+        message: "429 You exceeded your current quota, please check your plan and billing details."
+            .into(),
+        ..RawError::default()
+    };
+    assert_eq!(classify(&raw, None).reason, F::QuotaExhausted);
+}
+
 #[test]
 fn table_matches_node() {
     let want = saved::saved("classification", "table");

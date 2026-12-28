@@ -305,7 +305,7 @@ a different one for each sign-in service; the dialog shows it. Without
 port of the API. A public server cannot send Octipus to addresses in your local
 network.
 
-### Import from Claude Code, Codex or Cursor
+### Import from Claude Code, Codex, Cursor or OpenClaw
 
 **Import** on the MCP servers page (also linked in the [setup guide](ONBOARDING.md))
 lists what an administrator can take over, and changes nothing until you press
@@ -316,9 +316,21 @@ the button at the end. It reads, for the account Octipus runs as:
 | Claude Code | `~/.claude.json` (yours and those of each project) | `~/.claude/CLAUDE.md` |
 | Codex | `~/.codex/config.toml` | `~/.codex/AGENTS.md` |
 | Cursor | `~/.cursor/mcp.json` | — |
+| OpenClaw | `mcp.servers` in `~/.openclaw/openclaw.json` | `AGENTS.md`, `SOUL.md`, `IDENTITY.md`, `USER.md`, `TOOLS.md` and `MEMORY.md` of each agent's workspace |
 
-`CLAUDE_CONFIG_DIR` and `CODEX_HOME` are respected. In Docker, or when the
-programs run on another machine, paste the configuration file instead.
+`CLAUDE_CONFIG_DIR` and `CODEX_HOME` are respected, and for OpenClaw
+`OPENCLAW_HOME`, `OPENCLAW_STATE_DIR`, `OPENCLAW_CONFIG_PATH`,
+`OPENCLAW_WORKSPACE_DIR`, `OPENCLAW_PROFILE`, `$include` in its file and the
+earlier `~/.clawdbot` folder. In Docker, or when the programs run on another
+machine, paste the configuration file instead.
+
+Skills in `~/.openclaw/skills` and `~/.openclaw/workspace/skills` are on the
+Skills page without an import, like those of Claude Code and Codex: they are
+offered to the agents of every user, so look through what you installed there
+and remove there, or with **Remove from Octipus**, what you do not want.
+The dialog names other OpenClaw skill folders it finds. OpenClaw's daily
+memory notes (`memory/*.md`), channels, schedules and sign-ins are not
+imported.
 
 - **Servers** are created switched off. Review the command, fill in what is
   missing with **Edit**, then switch the server on. A server whose name is
@@ -328,6 +340,10 @@ programs run on another machine, paste the configuration file instead.
   uses a `${VARIABLE}`, is replaced by `FILL_IN`. Recognizing a secret is a
   guess: look over the arguments before you import. **Edit** can set
   `Authorization`; other headers need the API or the configuration file.
+- **Instruction files** are copied without the lines that look like they hold a
+  password or key, and the dialog says how many. This is a guess too: open a
+  file in the dialog before you import it. A link is followed only to another
+  Markdown file, and in OpenClaw's workspaces only inside that workspace.
 - **Instructions** become a pinned note of yours. Agents see its title in the
   notes index and look it up. A note with the same title is never overwritten.
 - **Skills** in `~/.claude/skills` and `~/.codex/skills` need no import; they

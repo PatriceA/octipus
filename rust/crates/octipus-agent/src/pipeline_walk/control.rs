@@ -11,9 +11,9 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::{
-    Ask, PipelineEffects, PipelineManager, PlanItem, Result, RunConfig, StageSpec, WalkState,
-    compile, decision_declined, get_checkpoint, get_nodes, get_pipeline, get_plan_items, invalid,
-    lane_of, lane_walks, lock, save_lane,
+    Ask, PipelineEffects, PipelineManager, PipelineUpdate, PlanItem, Result, RunConfig, StageSpec,
+    WalkState, compile, decision_declined, get_checkpoint, get_nodes, get_pipeline, get_plan_items,
+    invalid, lane_of, lane_walks, lock, save_lane, update_pipeline,
 };
 
 /// How long [`PipelineManager::resume_lanes`] waits for a lane's next stage
@@ -140,6 +140,16 @@ impl<E: PipelineEffects + 'static> PipelineManager<E> {
             };
         };
         let node_key = self.body_node(pipeline_id, specs, stage).await?;
+        // A rewind runs stages again that were signed off for another try.
+        update_pipeline(
+            db,
+            pipeline_id,
+            PipelineUpdate {
+                drop: &["quotaApproved"],
+                ..PipelineUpdate::default()
+            },
+        )
+        .await?;
         if let Some(t) = target.filter(|t| walks.contains_key(&t.id)) {
             let mut walk = WalkState::hydrate(&walks[&t.id])
                 .ok_or_else(|| invalid(format!("Lane {} holds no readable checkpoint.", t.id)))?;

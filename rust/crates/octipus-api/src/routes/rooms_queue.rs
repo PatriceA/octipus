@@ -9,6 +9,11 @@
 //! fires the running turn's cancellation and stops its agents; no agent of a
 //! room outlives its turn. Every change is announced to the room as
 //! `room.turn`.
+//!
+//! While a turn runs (steering v2, S11b), an addressed post of its requester
+//! is steered into the running worker instead of waiting ([`steer`]), and
+//! the room's other posts reach it as context notes ([`note`]). A steer the
+//! turn ends without reading waits again as the requester's next request.
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
@@ -16,6 +21,8 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use octipus_agent::agent_manager::{AgentEventKind, AgentStatus};
+use octipus_agent::{SteerLabel, Steering, UnreadSteer};
+use octipus_models::Message;
 use octipus_models::js;
 use octipus_security::crypto::js_trim;
 use serde_json::{Value, json};
@@ -40,6 +47,9 @@ pub(super) struct Request {
     pub(super) requester_name: String,
     pub(super) message_id: String,
     pub(super) enqueued_at: DateTime<Utc>,
+    /// A steer the previous turn never read (S11b): it runs first, and it
+    /// reads the room up to now, the answer it followed included.
+    pub(super) again: bool,
 }
 
 struct Running {
@@ -48,6 +58,8 @@ struct Running {
     waiting: bool,
     model: Option<String>,
     abort: CancellationToken,
+    /// The running worker's steering queue, once it is built (S11b).
+    steering: Option<Steering>,
 }
 
 // ponytail: no `workspaceId` (`activeRoomsIn`): membership changes do not
@@ -177,11 +189,7 @@ async fn drain(state: Arc<AppState>, room: String) {
             if s.waiting.is_empty() {
                 break;
             }
-            // `takeNext`: the oldest request of another member, else the oldest.
-            let at = last
-                .as_ref()
-                .and_then(|l| s.waiting.iter().position(|q| &q.requester_id != l))
-                .unwrap_or(0);
+            let at = take_next(&s.waiting, last.as_deref());
             let req = s.waiting.remove(at);
             let abort = CancellationToken::new();
             s.running = Some(Running {
@@ -190,6 +198,7 @@ async fn drain(state: Arc<AppState>, room: String) {
                 waiting: false,
                 model: None,
                 abort: abort.clone(),
+                steering: None,
             });
             (req, abort)
         };
@@ -215,8 +224,16 @@ async fn drain(state: Arc<AppState>, room: String) {
         }
         drop(span);
         stop_room_agents(&state, &room, true);
-        if let Some(s) = rooms().get_mut(&room) {
-            s.running = None;
+        let steering = rooms()
+            .get_mut(&room)
+            .and_then(|s| s.running.take())
+            .and_then(|r| r.steering);
+        // Steers the turn never read wait again, first, unless it was stopped.
+        if let Some(steering) = steering {
+            let unread = steering.take_unread(true);
+            if !abort.is_cancelled() && !unread.is_empty() {
+                requeue(&state, &room, &unread, &req);
+            }
         }
         let mut extra = json!({ "outcome": outcome });
         if let Some(e) = error {
@@ -304,6 +321,91 @@ pub(super) fn cancel_queued(
     true
 }
 
+/// `takeNext`: a steer the last turn never read, else the oldest request of
+/// another member than the one just answered, else the oldest.
+fn take_next(waiting: &[Request], last: Option<&str>) -> usize {
+    waiting
+        .iter()
+        .position(|q| q.again)
+        .or_else(|| last.and_then(|l| waiting.iter().position(|q| q.requester_id != l)))
+        .unwrap_or(0)
+}
+
+/// The steers a turn ended without reading, back at the front of the
+/// queue as their requester's requests.
+fn requeue(state: &AppState, room: &str, unread: &[UnreadSteer], req: &Request) {
+    let back: Vec<Request> = unread
+        .iter()
+        .map(|u| Request {
+            requester_id: u.label.owner_id.clone(),
+            requester_name: req.requester_name.clone(),
+            message_id: u.label.message_id.clone(),
+            enqueued_at: Utc::now(),
+            again: true,
+        })
+        .collect();
+    if let Some(s) = rooms().get_mut(room) {
+        for (i, r) in back.iter().enumerate() {
+            s.waiting.insert(i, r.clone());
+        }
+    }
+    for (i, r) in back.iter().enumerate() {
+        announce(state, room, "queued", r, json!({ "position": i }));
+    }
+}
+
+/// The running turn's worker can take guidance now (S11b).
+fn set_steering(room: &str, message_id: &str, steering: Steering) {
+    if let Some(r) = rooms().get_mut(room).and_then(|s| s.running.as_mut())
+        && r.req.message_id == message_id
+    {
+        r.steering = Some(steering);
+    }
+}
+
+/// S11b: the requester's addressed post `message_id` into their running
+/// turn. False: no turn of theirs runs, or it cannot take it; the post is
+/// queued as before.
+pub(super) fn steer(room: &str, requester: &str, message_id: &str, content: &str) -> bool {
+    let map = rooms();
+    let Some(r) = map.get(room).and_then(|s| s.running.as_ref()) else {
+        return false;
+    };
+    if r.req.requester_id != requester {
+        return false;
+    }
+    let Some(steering) = &r.steering else {
+        return false;
+    };
+    let Some(ticket) = steering.steer(Message::user(content)) else {
+        return false;
+    };
+    let label = SteerLabel {
+        message_id: message_id.to_owned(),
+        owner_id: requester.to_owned(),
+        turn_id: None,
+        source: "room".into(),
+        sent_at: Utc::now(),
+        spoken: false,
+        output_mode: None,
+        workspace_id: None,
+        requeue: true,
+        notify: false,
+    };
+    // The run ended between the two calls without reading it: queue it.
+    steering.label(ticket, label).is_none()
+}
+
+/// S11b: context for the room's running turn. False: none runs, or it is
+/// finishing.
+pub(super) fn note(room: &str, text: String) -> bool {
+    rooms()
+        .get(room)
+        .and_then(|s| s.running.as_ref())
+        .and_then(|r| r.steering.as_ref())
+        .is_some_and(|s| s.note(text))
+}
+
 /// `setRoomTurnModel`.
 fn set_model(state: &AppState, room: &str, requester: &str, model: &str) {
     let req = {
@@ -355,6 +457,7 @@ pub(super) async fn handle_room_message(
         requester_name: name,
         message_id: message_id.to_owned(),
         enqueued_at: Utc::now(),
+        again: false,
     };
     Ok(enqueue(state, room, req))
 }
@@ -520,12 +623,15 @@ async fn answer(
         "SELECT {} FROM messages m
           WHERE m.session_id = $1::uuid AND m.role IN ('user','assistant')
             AND m.created_at < $2::timestamptz AND ($3::timestamptz IS NULL OR m.created_at > $3::timestamptz)
+            AND m.id <> $4::uuid
           ORDER BY m.created_at, m.id",
         message_cols()
     )))
     .bind(room)
-    .bind(&posted_at)
+    // A steer that comes back reads what happened after it was posted.
+    .bind(if req.again { iso(Utc::now()) } else { posted_at.clone() })
     .bind(since.as_deref())
+    .bind(&req.message_id)
     .fetch_all(&mut *c)
     .await?;
     let lines: Vec<Line> = views(&mut c, rows)
@@ -582,6 +688,9 @@ async fn answer(
         .await
         .map_err(Fault::Failed)?;
     let agent_id = handle.id();
+    if let Some(steering) = host.worker_steering(&agent_id) {
+        set_steering(room, &req.message_id, steering);
+    }
     set_model(state, room, &req.requester_id, &row.model_id);
     host.run_worker(Arc::clone(&handle), content).await;
     // ponytail: polls the worker (no completion signal on the handle); 100 ms
@@ -990,6 +1099,7 @@ mod tests {
             requester_name: who.into(),
             message_id: m.into(),
             enqueued_at: Utc::now(),
+            again: false,
         };
         {
             let mut map = rooms();
@@ -1004,5 +1114,67 @@ mod tests {
         assert_eq!(clear_queue(&state, &room), 2);
         assert!(rooms().get(&room).is_none());
         assert_eq!(snapshot(&room), json!({ "running": null, "queued": [] }));
+    }
+
+    #[test]
+    fn the_requesters_post_steers_the_running_turn_and_comes_back_unread() {
+        let room = uuid::Uuid::new_v4().to_string();
+        let req = Request {
+            requester_id: "anna".into(),
+            requester_name: "Anna".into(),
+            message_id: "m1".into(),
+            enqueued_at: Utc::now(),
+            again: false,
+        };
+        let steering = Steering::default();
+        {
+            let mut map = rooms();
+            let s = map.entry(room.clone()).or_default();
+            s.running = Some(Running {
+                req: req.clone(),
+                started_at: Utc::now(),
+                waiting: false,
+                model: None,
+                abort: CancellationToken::new(),
+                steering: None,
+            });
+        }
+        // Before the worker exists nothing is steered: the post queues.
+        assert!(!steer(&room, "anna", "m2", "Use the other file."));
+        set_steering(&room, "m1", steering.clone());
+        // Only the running turn's requester steers it.
+        assert!(!steer(&room, "ben", "m3", "Mine instead."));
+        assert!(steer(&room, "anna", "m2", "Use the other file."));
+        // The worker never ran: its notes are refused until a run opens it.
+        assert!(!note(&room, "Ben: hello".into()));
+        // The turn ends without reading it: it waits again, first.
+        let unread = steering.take_unread(true);
+        assert_eq!(unread.len(), 1);
+        assert_eq!(unread[0].label.message_id, "m2");
+        rooms().get_mut(&room).unwrap().running = None;
+        let state = AppState::new(None, None).unwrap();
+        requeue(&state, &room, &unread, &req);
+        let queued = snapshot(&room)["queued"].clone();
+        assert_eq!(queued[0]["messageId"], "m2");
+        assert_eq!(queued[0]["requesterId"], "anna");
+        assert_eq!(clear_queue(&state, &room), 1);
+    }
+
+    #[test]
+    fn a_steer_that_comes_back_runs_before_other_members() {
+        let r = |who: &str, again: bool| Request {
+            requester_id: who.into(),
+            requester_name: who.into(),
+            message_id: who.into(),
+            enqueued_at: Utc::now(),
+            again,
+        };
+        // Anna was just answered: Ben's request would come first...
+        let waiting = [r("anna", false), r("ben", false)];
+        assert_eq!(take_next(&waiting, Some("anna")), 1);
+        // ...but not before Anna's steer that the turn never read.
+        let waiting = [r("anna", true), r("ben", false)];
+        assert_eq!(take_next(&waiting, Some("anna")), 0);
+        assert_eq!(take_next(&[r("ben", false), r("anna", false)], None), 0);
     }
 }

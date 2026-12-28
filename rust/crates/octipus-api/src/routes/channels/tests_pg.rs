@@ -272,6 +272,7 @@ async fn public_group_turn_uses_only_public_context_and_requires_current_link() 
             mentioned: true,
             ..GroupInbound::default()
         },
+        may_steer: true,
         take: None,
     };
     run_turn(&state, &channel, dispatch.clone()).await;
@@ -389,6 +390,7 @@ async fn run_bound_channel_turn(revoke_membership: bool) {
             mentioned: true,
             ..GroupInbound::default()
         },
+        may_steer: true,
         take: None,
     };
     let turn = Box::pin(run_turn(&state, &channel, dispatch));

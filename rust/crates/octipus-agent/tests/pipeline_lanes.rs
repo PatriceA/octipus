@@ -172,6 +172,10 @@ struct Item {
     /// The first Address stage asks the run to pause and rewrites the
     /// item's detail while it stops (#50).
     pause_and_rescope: bool,
+    /// The first Implement (or `meta.limitStage`) hits a usage limit.
+    quota_once: bool,
+    /// The user asks the run to pause while that Implement runs.
+    pause_on_quota: bool,
 }
 
 #[derive(Default)]
@@ -194,6 +198,8 @@ struct Log {
     /// `Stage:title` for every stage that ran.
     runs: Vec<String>,
     step_asks: HashMap<String, usize>,
+    /// Items whose usage limit was hit.
+    limited: HashSet<String>,
     /// Complete approval-boundary payloads, including repeated lane questions.
     human_questions: Vec<Value>,
     /// Stage workers holding an agent slot now / at most.
@@ -548,6 +554,37 @@ impl Fx {
         }
         let title = run.item.as_ref().unwrap().1.clone();
         let item = self.item(&title).clone();
+        // A usage limit, the first time the stage `meta.limitStage` runs.
+        let limit_stage = self.meta["limitStage"].as_str().unwrap_or("Implement");
+        if item.quota_once
+            && run.name == limit_stage
+            && self.log.lock().unwrap().limited.insert(title.clone())
+        {
+            if item.pause_on_quota {
+                assert!(
+                    octipus_agent::pipeline_walk::request_pause(&self.pool, &run.pipeline_id)
+                        .await
+                        .unwrap()
+                );
+            }
+            // `meta.waited`: the waits the run has behind it already.
+            if let Some(waited) = self.meta["waited"].as_u64() {
+                sqlx::query(
+                    "UPDATE pipelines SET metadata = metadata || jsonb_build_object('quotaWaits', $2::bigint)
+                      WHERE id = $1::uuid",
+                )
+                .bind(&run.pipeline_id)
+                .bind(i64::try_from(waited).unwrap())
+                .execute(&self.pool)
+                .await
+                .unwrap();
+            }
+            return StageResult::Failed {
+                message: "You have reached your usage limit".into(),
+                tokens: 0,
+                kind: FailureKind::Quota,
+            };
+        }
         let cwd = run.cwd.clone().map(std::path::PathBuf::from);
         // The run itself spends the goal's budget in an item's stage.
         if let Some(tokens) = self.meta["spendIn"][format!("{}:{title}", run.name)].as_i64() {
@@ -1183,7 +1220,7 @@ impl PipelineEffects for Fx {
                 }
                 return Answer::default();
             }
-            Ask::Decision { .. } | Ask::Provider { .. } | Ask::Profile { .. } => {
+            Ask::Decision { .. } | Ask::Profile { .. } => {
                 return Answer::default();
             }
             // #57: the resume replay review is approved.
@@ -6951,4 +6988,204 @@ fn qa_overlap_table_benchmark() {
         pairs.len() * 5,
         start.elapsed()
     );
+}
+
+fn limited(title: &'static str) -> Item {
+    Item {
+        quota_once: true,
+        ..item(title, lane(&[title]))
+    }
+}
+
+/// Runs `items` through Implement and QA and returns where the run stopped.
+async fn limit_run(items: Vec<Item>, meta: Value) -> (Pg, tempfile::TempDir, PgPool, Outcome) {
+    let (pg, pool) = migrated().await;
+    let (dir, git) = repo();
+    let (_manager, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
+    let o = outcome(&pool, &id).await;
+    (pg, dir, pool, o)
+}
+
+/// Has the Review stage ask for sign-off (a looped stage other than the first
+/// takes none from its spec).
+async fn gate_review(pool: &PgPool) {
+    sqlx::raw_sql(
+        "CREATE FUNCTION gate_review() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN IF NEW.name = 'Review' THEN NEW.requires_approval := true; END IF; RETURN NEW; END $$;
+         CREATE TRIGGER gate_review BEFORE INSERT ON pipeline_nodes FOR EACH ROW EXECUTE FUNCTION gate_review();",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// A usage limit alone: the run is armed to wake by itself, and the resume
+/// finishes it without asking for the stage's sign-off a second time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_usage_limit_wakes_the_run_and_keeps_the_stage_sign_off() {
+    for parallel in [1, 3] {
+        let (_pg, pool) = migrated().await;
+        let (_dir, git) = repo();
+        let items = vec![limited("A"), item("B", lane(&["B"]))];
+        // The sign-off gate needs earlier output, so the limit hits Review.
+        let meta = json!({ "maxParallelItems": parallel, "limitStage": "Review" });
+        let fx = Fx::new(&pool, git, items, meta);
+        let manager = Arc::new(PipelineManager::new(pool.clone(), fx));
+        gate_review(&pool).await;
+        let stages = specs(&["Implement", "Review"]);
+        let (id, _) = manager
+            .create_and_run(&config(), &stages, |_| {})
+            .await
+            .unwrap();
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "paused", "parallel {parallel}: {}", o.summary);
+        assert!(
+            o.summary.contains("It resumes by itself at"),
+            "{}",
+            o.summary
+        );
+        assert!(o.meta["resumeAfter"].is_string(), "{}", o.meta);
+        assert_eq!(
+            (&o.meta["quotaWait"], &o.meta["quotaWaits"]),
+            (&json!(true), &json!(1))
+        );
+        let asked = manager.effects().log.lock().unwrap().step_asks.clone();
+        let before = asked.get("A").copied().unwrap_or(0);
+        assert_eq!(
+            before, 1,
+            "parallel {parallel}: signed off before the limit"
+        );
+
+        manager
+            .resume(&config(), &id, &stages, None, false)
+            .await
+            .unwrap();
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "parallel {parallel}: {}", o.summary);
+        let asked = manager.effects().log.lock().unwrap().step_asks.clone();
+        assert_eq!(
+            asked.get("A").copied().unwrap_or(0),
+            before,
+            "parallel {parallel}"
+        );
+        for key in ["resumeAfter", "quotaWait", "quotaWaits"] {
+            assert!(o.meta.get(key).is_none(), "{key}: {}", o.meta);
+        }
+        assert_eq!(
+            o.meta["quotaApproved"]
+                .as_object()
+                .map_or(0, serde_json::Map::len),
+            0
+        );
+    }
+}
+
+/// Another item waits for a person: the run must not wake and ask them again,
+/// whether its items run side by side or one at a time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_usage_limit_beside_an_item_that_needs_a_person_waits_for_them() {
+    for parallel in [1, 3] {
+        let undecided = Item {
+            undecided: true,
+            ..item("B", lane(&["B"]))
+        };
+        let (_pg, _dir, _pool, o) = limit_run(
+            vec![undecided, limited("A")],
+            json!({ "maxParallelItems": parallel }),
+        )
+        .await;
+        assert_eq!(o.status, "paused", "parallel {parallel}: {}", o.summary);
+        assert!(
+            o.meta.get("resumeAfter").is_none(),
+            "parallel {parallel}: {}",
+            o.meta
+        );
+        assert!(o.meta.get("quotaWait").is_none(), "{}", o.meta);
+    }
+}
+
+/// A rewind of the limited item asks for the stage's sign-off again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rewind_after_a_usage_limit_is_signed_off_anew() {
+    let (_pg, pool) = migrated().await;
+    let (_dir, git) = repo();
+    let meta = json!({ "maxParallelItems": 3, "limitStage": "Review" });
+    let fx = Fx::new(&pool, git, vec![limited("A")], meta);
+    let manager = Arc::new(PipelineManager::new(pool.clone(), fx));
+    gate_review(&pool).await;
+    let stages = specs(&["Implement", "Review"]);
+    let (id, _) = manager
+        .create_and_run(&config(), &stages, |_| {})
+        .await
+        .unwrap();
+    let asks = || {
+        let log = manager.effects().log.lock().unwrap();
+        log.step_asks.get("A").copied().unwrap_or(0)
+    };
+    let before = asks();
+    assert_eq!(before, 1, "the sign-off was given before the limit");
+    let o = outcome(&pool, &id).await;
+    manager
+        .resume_target(&config(), &id, &stages, Some(&o.ids["A"]), Some("Review"))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_mins(1), async {
+        while outcome(&pool, &id).await.status != "completed" {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the rewound run completes");
+    assert_eq!(asks(), before + 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pause_asked_during_the_limited_stage_outlasts_the_limit() {
+    for parallel in [1, 3] {
+        let held = Item {
+            pause_on_quota: true,
+            ..limited("A")
+        };
+        let (_pg, _dir, _pool, o) =
+            limit_run(vec![held], json!({ "maxParallelItems": parallel })).await;
+        assert_eq!(o.status, "paused", "parallel {parallel}: {}", o.summary);
+        assert!(
+            o.meta.get("resumeAfter").is_none(),
+            "parallel {parallel}: {}",
+            o.meta
+        );
+        assert!(o.meta.get("quotaWait").is_none(), "{}", o.meta);
+    }
+}
+
+/// A limit that never ends (an empty balance) stops being retried.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_usage_limit_is_not_retried_for_ever() {
+    for parallel in [1, 3] {
+        let (_pg, _dir, _pool, o) = limit_run(
+            vec![limited("A")],
+            json!({ "maxParallelItems": parallel, "waited": 200 }),
+        )
+        .await;
+        assert_eq!(o.status, "paused", "parallel {parallel}: {}", o.summary);
+        assert!(o.summary.contains("waited too often"), "{}", o.summary);
+        assert!(o.meta.get("resumeAfter").is_none(), "{}", o.meta);
+    }
+}
+
+/// A far deferral of one item does not postpone another item's limit.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deferred_item_does_not_postpone_the_limit() {
+    let deferred = Item {
+        defer_once: true,
+        ..item("B", lane(&["B"]))
+    };
+    let (_pg, _dir, _pool, o) = limit_run(
+        vec![limited("A"), deferred],
+        json!({ "maxParallelItems": 3 }),
+    )
+    .await;
+    assert_eq!(o.status, "paused", "{}", o.summary);
+    let due = o.meta["resumeAfter"].as_str().unwrap_or_default();
+    assert!(!due.is_empty() && !due.starts_with("2099"), "{}", o.meta);
 }

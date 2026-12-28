@@ -72,8 +72,8 @@ works too):
 
 Email has no `/steer`: a mail's text is content. In [group
 channels](#steering-and-listening-in-a-group-thread) you steer your running
-turn by mentioning the bot in its thread. Rooms of a space do not take
-steers yet; there a message always waits for the turn.
+turn by mentioning the bot in its thread; in a room of a space, by asking
+Octipus again ([SPACES.md → Rooms](SPACES.md#rooms)).
 
 ### Side-channel messages
 
@@ -370,7 +370,8 @@ Listening in is on for every enrolled channel. Its owner (Settings →
 Channels → Group channels) or an admin (Admin → Group channels) can switch
 off **listen in on running turns**: then every message is handled as if no
 turn ran, but the requester can still steer by mentioning the bot.
-Channels bound to a space do not take steers or notes yet.
+In a channel bound to a space the thread's room decides: see [SPACES.md →
+Group channels bound to a space](SPACES.md#group-channels-bound-to-a-space).
 
 #### Teams and Telegram groups
 

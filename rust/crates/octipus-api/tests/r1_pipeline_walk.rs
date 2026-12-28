@@ -12,6 +12,7 @@ mod common;
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -20,7 +21,7 @@ use axum::body::{Body, to_bytes};
 use axum::extract::{ConnectInfo, Request};
 use axum::http::StatusCode;
 use octipus_api::pipeline::Native;
-use octipus_api::{AppState, router};
+use octipus_api::{AppState, boot_workers, router};
 use octipus_security::tokens::session_cache_key;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -34,6 +35,8 @@ const WS: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
 struct Fake {
     root: String,
     chats: Arc<Mutex<Vec<Value>>>,
+    /// While set, every call is refused as over the usage limit.
+    limited: Arc<AtomicBool>,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
@@ -43,11 +46,19 @@ impl Fake {
         let chats: Arc<Mutex<Vec<Value>>> = Arc::default();
         let script = Arc::new(Mutex::new(VecDeque::from(script)));
         let rec = Arc::clone(&chats);
+        let limited = Arc::new(AtomicBool::new(false));
+        let over = Arc::clone(&limited);
         let app = Router::new().route(
             "/v1/chat/completions",
             axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
                 let (rec, script) = (Arc::clone(&rec), Arc::clone(&script));
+                let over = over.load(Ordering::SeqCst);
                 async move {
+                    if over {
+                        let error = json!({"error": {"type": "insufficient_quota", "code": "insufficient_quota",
+                            "message": "You exceeded your current quota, please check your plan and billing details."}});
+                        return (StatusCode::TOO_MANY_REQUESTS, axum::Json(error)).into_response();
+                    }
                     rec.lock().unwrap().push(body.clone());
                     let last = body["messages"]
                         .as_array()
@@ -124,6 +135,7 @@ impl Fake {
         Self {
             root,
             chats,
+            limited,
             stop: Some(stop),
         }
     }
@@ -1149,6 +1161,85 @@ async fn a_lane_gets_the_workspace_instructions() {
         );
         assert!(sent.contains("Answer in Dutch."), "{sent}");
     }
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A usage limit asks nobody: the run pauses until the limit should be over,
+/// and the deferred-wake worker then finishes it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_stopped_by_a_usage_limit_resumes_by_itself() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![
+        json!({"when": "build it", "content": "", "tool_calls": [
+            call("w1", "filesystem__write_file", &json!({"path": "built.txt", "content": "built"})),
+        ]}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    let state = state(&pool);
+    let app = router(Arc::clone(&state));
+    fake.limited.store(true, Ordering::SeqCst);
+
+    let (status, body) = request(
+        &app,
+        "POST",
+        "/api/pipelines",
+        Some(json!({"templateName": "walk-test", "description": "Make a file"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let id = body["pipelineId"].as_str().unwrap().to_owned();
+    assert_eq!(
+        wait_for(&pool, &id, &["completed", "failed", "paused", "stopped"]).await,
+        "paused"
+    );
+    let row = |pool: PgPool, id: String| async move {
+        sqlx::query_as::<_, (Option<String>, String)>(
+            "SELECT metadata->>'resumeAfter', summary FROM pipelines WHERE id = $1::uuid",
+        )
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let (due, summary) = row(pool.clone(), id.clone()).await;
+    assert!(summary.contains("It resumes by itself at"), "{summary}");
+    let due = chrono::DateTime::parse_from_rfc3339(&due.expect("a time to resume")).unwrap();
+    let wait = due.signed_duration_since(chrono::Utc::now()).num_minutes();
+    assert!((55..=62).contains(&wait), "{wait}");
+    // Not due yet.
+    assert!(
+        boot_workers::wake_deferred_pipelines(&state)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // The limit is over and the time has come.
+    fake.limited.store(false, Ordering::SeqCst);
+    exec(
+        &pool,
+        "UPDATE pipelines SET metadata = metadata || '{\"resumeAfter\": \"2020-01-01T00:00:00.000Z\"}'",
+    )
+    .await;
+    let woken = boot_workers::wake_deferred_pipelines(&state).await.unwrap();
+    assert_eq!(woken.len(), 1);
+    assert_eq!(
+        wait_for(&pool, &id, &["completed", "failed", "stopped"]).await,
+        "completed"
+    );
+    assert_eq!(row(pool.clone(), id.clone()).await.0, None);
+    let waiting: bool =
+        sqlx::query_scalar("SELECT metadata ? 'quotaWait' FROM pipelines WHERE id = $1::uuid")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(!waiting);
+
     drop(fake);
     pool.close().await;
     drop(pg);

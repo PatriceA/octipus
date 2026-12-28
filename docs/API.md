@@ -720,8 +720,8 @@ subscribers as before.
 | GET | `/api/onboarding` | What is already set up, for the setup guide (models, CLI tools, areas, mailbox, chats, heartbeat, permissions, role agents, templates, saved progress). Install-wide details for admins only |
 | PUT | `/api/onboarding/progress` | Save the guide's progress (`dismissed`, `useCases`, `answers` without secrets, `completed`) |
 | PUT | `/api/onboarding/standing-instructions` | Write (or append to) the pinned user-level `heartbeat` note (`{body}`) |
-| GET | `/api/onboarding/import` | Administrators: MCP servers and instructions of Claude Code, Codex and Cursor on this machine, without credentials. Creates nothing. See [MCP](MCP-INTEGRATION.md#import-from-claude-code-codex-or-cursor) |
-| POST | `/api/onboarding/import` | The same for a pasted configuration file (`{text}`, JSON or TOML, up to 1 MiB) |
+| GET | `/api/onboarding/import` | Administrators: MCP servers and instructions of Claude Code, Codex, Cursor and OpenClaw on this machine, without credentials. Creates nothing. See [MCP](MCP-INTEGRATION.md#import-from-claude-code-codex-cursor-or-openclaw) |
+| POST | `/api/onboarding/import` | The same for a pasted configuration file (`{text}`, JSON, JSON5 or TOML, up to 1 MiB) |
 
 ## Heartbeat
 
@@ -907,11 +907,11 @@ Shared workspaces ([SPACES.md](SPACES.md)). A caller who is not a member gets
 | GET | `/api/spaces/:id/rooms` | member | Rooms I can enter, with `unreadCount` and `muted` |
 | POST | `/api/spaces/:id/rooms` | editor, owner | `{title, visibility: "space" \| "private", memberIds?}` |
 | GET | `/api/spaces/:id/rooms/:roomId/messages` | room access | `?before=&after=&limit=` (message ids); posts and replies with `authorUserId`, `authorName` |
-| POST | `/api/spaces/:id/rooms/:roomId/messages` | commenter+ | `{content, addressed?, clientId?, inlineUi?: {action}}` (`action` answers a view of the room: `{blockId, name, componentId, context, data?}`, checked against it, 400 when it fails; the post is addressed): REST fallback of `room.post` → `{messageId, queuedPosition?, notQueued?}`; `/…` → `{commandResult}` |
+| POST | `/api/spaces/:id/rooms/:roomId/messages` | commenter+ | `{content, addressed?, clientId?, inlineUi?: {action}}` (`action` answers a view of the room: `{blockId, name, componentId, context, data?}`, checked against it, 400 when it fails; the post is addressed): REST fallback of `room.post` → `{messageId, queuedPosition?, notQueued?, delivery?}` (`delivery`: `steered` into the poster's running turn, or `context` for it, [SPACES.md → Rooms](SPACES.md#rooms)); `/…` → `{commandResult}` |
 | PATCH | `/api/spaces/:id/rooms/:roomId` | room creator, owner | `{title?, visibility?}` |
 | GET | `/api/spaces/:id/rooms/:roomId/members` | room access | A private room's members, or the space's for an open one |
-| GET | `/api/spaces/:id/rooms/:roomId/mode` | room access | `{mode, quietHoursStart, quietHoursEnd, timezone, maxUnpromptedPerDay, minMinutesBetween, feedback: {up, down}}` |
-| PUT | `/api/spaces/:id/rooms/:roomId/mode` | room creator, owner | `{mode?: "mention" \| "listen" \| "proactive", quietHoursStart?, quietHoursEnd?, timezone?, maxUnpromptedPerDay?, minMinutesBetween?}` |
+| GET | `/api/spaces/:id/rooms/:roomId/mode` | room access | `{mode, quietHoursStart, quietHoursEnd, timezone, maxUnpromptedPerDay, minMinutesBetween, listenIn, feedback: {up, down}}` |
+| PUT | `/api/spaces/:id/rooms/:roomId/mode` | room creator, owner | `{mode?: "mention" \| "listen" \| "proactive", quietHoursStart?, quietHoursEnd?, timezone?, maxUnpromptedPerDay?, minMinutesBetween?, listenIn?}` (`listenIn`: the room's other posts reach a running turn as context, default `true`) |
 | PUT | `/api/spaces/:id/rooms/:roomId/messages/:messageId/feedback` | room access | `{value: 1 \| -1 \| null}` on the agent's unprompted post |
 | POST/DELETE | `/api/spaces/:id/rooms/:roomId/members/:userId` | room creator, owner | Private rooms only; removal ends the member's subscriptions and turns there |
 | PATCH | `/api/spaces/:id/rooms/:roomId/me` | room access | `{muted?, lastReadMessageId?}` |

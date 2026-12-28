@@ -257,7 +257,7 @@ function ModePanel({ spaceId, room, canManage }: { spaceId: string; room: Room; 
     queryFn: () => api.get<RoomModeView>(`/spaces/${spaceId}/rooms/${room.id}/mode`),
   });
   const save = useMutation({
-    mutationFn: (body: Partial<Pick<RoomModeView, 'mode' | 'quietHoursStart' | 'quietHoursEnd' | 'maxUnpromptedPerDay' | 'minMinutesBetween' | 'timezone'>>) =>
+    mutationFn: (body: Partial<Pick<RoomModeView, 'mode' | 'quietHoursStart' | 'quietHoursEnd' | 'maxUnpromptedPerDay' | 'minMinutesBetween' | 'timezone' | 'listenIn'>>) =>
       api.put<RoomModeView>(`/spaces/${spaceId}/rooms/${room.id}/mode`, body),
     onSuccess: (view) => {
       setError(null);
@@ -290,6 +290,19 @@ function ModePanel({ spaceId, room, canManage }: { spaceId: string; room: Room; 
         )}
       </label>
       <p className="text-[11px] text-on-surface-variant">{MODE_HINTS[view.mode]}</p>
+      <label
+        className="flex items-center gap-1 text-on-surface-variant"
+        title="While a turn runs, the room's other posts reach it as context. Only the member who asked steers it, by asking Octipus again."
+      >
+        <input
+          type="checkbox"
+          aria-label="Listen in on running turns"
+          checked={view.listenIn}
+          disabled={!canManage || save.isPending}
+          onChange={(e) => save.mutate({ listenIn: e.target.checked })}
+        />
+        listen in on running turns
+      </label>
       {view.mode !== 'mention' && (
         <>
           {canManage && (

@@ -235,6 +235,7 @@ pub(crate) async fn listen_turn(
         requester_name: name,
         message_id: question.to_owned(),
         enqueued_at: chrono::Utc::now(),
+        again: false,
     };
     Ok(queue::enqueue(state, room_id, req).ok())
 }
@@ -794,13 +795,81 @@ async fn post_and_queue(
     if let Some(cid) = client_id {
         body["clientId"] = json!(cid);
     }
+    let room = &access.room.id;
+    // While a turn runs (steering S11b): the requester's addressed post goes
+    // into it; an answer to an interactive block is a request of its own.
+    // A bound channel's message with files, or a plain mention in a chat
+    // without threads (a new request there), is never steered.
+    let bridged_no_steer = BRIDGED
+        .try_with(|b| b["hasFiles"] == Value::Bool(true) || b["noSteer"] == Value::Bool(true))
+        .unwrap_or(false);
+    if addressed
+        && inline.is_none()
+        && !bridged_no_steer
+        && can(Some(&access.role), "run_agent")
+        && queue::steer(room, actor, &message_id, content)
+    {
+        // Its answer, if the turn ends without reading it and it runs again,
+        // is relayed to a bound thread like any other.
+        sqlx::query(
+            "UPDATE messages SET metadata = coalesce(metadata, '{}'::jsonb) || '{\"steered\": true}'::jsonb
+             WHERE id = $1::uuid",
+        )
+        .bind(&message_id)
+        .execute(sp.db)
+        .await?;
+        body["delivery"] = json!("steered");
+        return Ok(body);
+    }
     if addressed {
-        match queue::handle_room_message(state, sp, &access.room.id, actor, &message_id).await? {
+        match queue::handle_room_message(state, sp, room, actor, &message_id).await? {
             Ok(position) => body["queuedPosition"] = json!(position),
             Err(why) => body["notQueued"] = json!(why),
         }
+    } else if let Some(requester) = queue::running_requester(room)
+        && listens_in(sp.db, room).await?
+    {
+        let mut c = sp.db.acquire().await?;
+        let name = super::spaces::display_names(&mut c, &[actor.to_owned()])
+            .await?
+            .into_iter()
+            .next()
+            .map_or_else(|| "A member".to_owned(), |(_, n)| n);
+        drop(c);
+        let note = crate::routes::channels::group_steer::render_note(
+            crate::routes::channels::group_steer::Place::Room,
+            &name,
+            requester == actor,
+            content,
+            false,
+            &crate::routes::channels::group::fence_tag(),
+        );
+        if queue::note(room, note) {
+            body["delivery"] = json!("context");
+        }
     }
     Ok(body)
+}
+
+/// Whether the room's running turns hear its other posts (S11b; on unless
+/// the room's creator or a space owner switched it off).
+pub(crate) async fn listens_in(db: &sqlx::PgPool, room: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT COALESCE((SELECT listen_in FROM room_modes WHERE session_id = $1::uuid), true)",
+    )
+    .bind(room)
+    .fetch_one(db)
+    .await
+}
+
+/// The requester of the room's running turn (S11b, for bound channels).
+pub(crate) fn running_requester(room: &str) -> Option<String> {
+    queue::running_requester(room)
+}
+
+/// Context for the room's running turn (S11b, for bound channels).
+pub(crate) fn note_running(room: &str, text: String) -> bool {
+    queue::note(room, text)
 }
 
 tokio::task_local! {
@@ -1197,10 +1266,11 @@ async fn read_mode(sp: &Sp<'_>, room: &str) -> Out<Value> {
         i16,
         i16,
         Option<String>,
+        bool,
     );
     let row: Option<ModeRow> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT mode, quiet_hours_start, quiet_hours_end, timezone, max_unprompted_per_day,
-           min_minutes_between, {} FROM room_modes WHERE session_id = $1::uuid LIMIT 1",
+           min_minutes_between, {}, listen_in FROM room_modes WHERE session_id = $1::uuid LIMIT 1",
         iso("last_unprompted_at")
     )))
     .bind(room)
@@ -1213,12 +1283,22 @@ async fn read_mode(sp: &Sp<'_>, room: &str) -> Out<Value> {
     .bind(room)
     .fetch_one(sp.db)
     .await?;
-    let (mode, qs, qe, tz, max, min, last) =
-        row.unwrap_or_else(|| ("mention".into(), None, None, "UTC".into(), 8, 60, None));
+    let (mode, qs, qe, tz, max, min, last, listen_in) = row.unwrap_or_else(|| {
+        (
+            "mention".into(),
+            None,
+            None,
+            "UTC".into(),
+            8,
+            60,
+            None,
+            true,
+        )
+    });
     Ok(json!({
         "roomId": room, "mode": mode, "quietHoursStart": qs, "quietHoursEnd": qe, "timezone": tz,
         "maxUnpromptedPerDay": max, "minMinutesBetween": min, "lastUnpromptedAt": last,
-        "feedback": { "up": up, "down": down },
+        "listenIn": listen_in, "feedback": { "up": up, "down": down },
     }))
 }
 
@@ -1275,8 +1355,10 @@ pub(crate) async fn set_mode(
                 "timezone",
                 "maxUnpromptedPerDay",
                 "minMinutesBetween",
+                "listenIn",
             ];
             let b = object(&bytes, &keys)?;
+            let listen_in = boolean(&b, "listenIn")?;
             let mode = literal(&b, "mode", &["mention", "listen", "proactive"], false)?;
             let qs = integer(&b, "quietHoursStart", (0, 23), true)?;
             let qe = integer(&b, "quietHoursEnd", (0, 23), true)?;
@@ -1306,9 +1388,9 @@ pub(crate) async fn set_mode(
             let mut tx = sp.db.begin().await?;
             sqlx::query(
                 "INSERT INTO room_modes (session_id, mode, quiet_hours_start, quiet_hours_end, timezone,
-                   max_unprompted_per_day, min_minutes_between, updated_by, updated_at)
+                   max_unprompted_per_day, min_minutes_between, updated_by, updated_at, listen_in)
                  VALUES ($1::uuid, COALESCE($2, 'mention'), $3::smallint, $4::smallint, COALESCE($5, 'UTC'),
-                   COALESCE($6::smallint, 8), COALESCE($7::smallint, 60), $8::uuid, now())
+                   COALESCE($6::smallint, 8), COALESCE($7::smallint, 60), $8::uuid, now(), COALESCE($11, true))
                  ON CONFLICT (session_id) DO UPDATE SET
                    mode = COALESCE($2, room_modes.mode),
                    quiet_hours_start = CASE WHEN $9 THEN $3::smallint ELSE room_modes.quiet_hours_start END,
@@ -1316,6 +1398,7 @@ pub(crate) async fn set_mode(
                    timezone = COALESCE($5, room_modes.timezone),
                    max_unprompted_per_day = COALESCE($6::smallint, room_modes.max_unprompted_per_day),
                    min_minutes_between = COALESCE($7::smallint, room_modes.min_minutes_between),
+                   listen_in = COALESCE($11, room_modes.listen_in),
                    updated_by = $8::uuid, updated_at = now()",
             )
             .bind(&room_id)
@@ -1328,6 +1411,7 @@ pub(crate) async fn set_mode(
             .bind(&actor)
             .bind(qs.is_some())
             .bind(qe.is_some())
+            .bind(listen_in)
             .execute(&mut *tx)
             .await?;
             audit(
@@ -2414,7 +2498,7 @@ async fn room_post(
     .await?;
     let mut posted =
         json!({ "type": "room.posted", "roomId": room, "messageId": body["messageId"] });
-    for key in ["clientId", "queuedPosition", "notQueued"] {
+    for key in ["clientId", "queuedPosition", "notQueued", "delivery"] {
         if let Some(v) = body.get(key) {
             posted[key] = v.clone();
         }
