@@ -97,6 +97,9 @@ const ROOM_FRAMES: [&str; 7] = [
     "room.cancel_queued",
 ];
 
+/// Sends a frame to the connection a message came from.
+type Reply = Box<dyn Fn(Value) + Send + Sync>;
+
 /// The chat half of the handler: the process's [`AgentService`].
 pub trait ChatFrames: Send + Sync {
     /// `handleChatSend` (and `handleChatSteer`, a text-only send).
@@ -310,7 +313,13 @@ pub struct Dispatcher {
     /// Each connection's last `doc.*` frame: the next one waits for it
     /// (Node's per-note mutex queues them in arrival order).
     doc_tails: Mutex<HashMap<String, tokio::sync::oneshot::Receiver<()>>>,
+    /// Each connection's last message per chat: the next one waits until it
+    /// is taken in (queued, steered or refused), not until its turn ends.
+    chat_tails: Mutex<HashMap<String, ChatTails>>,
 }
+
+/// The last message of each chat of one connection.
+type ChatTails = HashMap<String, tokio::sync::oneshot::Receiver<()>>;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -350,6 +359,7 @@ impl Dispatcher {
             docs_enabled: state.is_dark("gateway") && state.is_dark("notes"),
             gateway: OnceLock::new(),
             doc_tails: Mutex::default(),
+            chat_tails: Mutex::default(),
         })
     }
 
@@ -772,7 +782,48 @@ impl Dispatcher {
         }
     }
 
-    fn reply_to(gw: &Arc<Gateway>, id: &str) -> Box<dyn Fn(Value) + Send + Sync> {
+    /// What a `chat.send` or `chat.steer` waits for, the connection's message
+    /// before it in the same chat, and its `reply`, which lets the next one go
+    /// on once the message is taken in, or when it is dropped. A command that
+    /// reaches the chat at once and a side question neither wait nor hold.
+    fn after_earlier_messages(
+        &self,
+        connection_id: &str,
+        message: &Value,
+        reply: Reply,
+    ) -> (Option<tokio::sync::oneshot::Receiver<()>>, Reply) {
+        let content = message["content"].as_str().unwrap_or_default();
+        if message["type"] == "chat.interject"
+            || octipus_agent::service::is_session_control_message(content)
+        {
+            return (None, reply);
+        }
+        let session = message["sessionId"].as_str().unwrap_or_default();
+        let (done, next) = tokio::sync::oneshot::channel::<()>();
+        let before = {
+            let mut tails = lock(&self.chat_tails);
+            let chats = tails.entry(connection_id.to_owned()).or_default();
+            // Only chats with a message still on its way are kept.
+            chats.retain(|_, tail| {
+                matches!(
+                    tail.try_recv(),
+                    Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+                )
+            });
+            chats.insert(session.to_owned(), next)
+        };
+        let done = Mutex::new(Some(done));
+        let reply: Reply = Box::new(move |v| {
+            let taken_in = v["type"] == "chat.delivery";
+            reply(v);
+            if taken_in && let Some(done) = lock(&done).take() {
+                let _ = done.send(());
+            }
+        });
+        (before, reply)
+    }
+
+    fn reply_to(gw: &Arc<Gateway>, id: &str) -> Reply {
         let gw = Arc::downgrade(gw);
         let id = id.to_owned();
         Box::new(move |v| {
@@ -952,7 +1003,13 @@ impl MessageHandler for Dispatcher {
                 let reply = Self::reply_to(gateway, connection_id);
                 let state = self.state.clone();
                 let workspace = context.workspace_id.clone();
+                // Taken now, in frame order: the message's place in its chat.
+                let (before, reply) = self.after_earlier_messages(connection_id, &message, reply);
                 return Some(Box::pin(async move {
+                    if let Some(before) = before {
+                        // Err: the earlier message ended without an answer; go on.
+                        let _ = before.await;
+                    }
                     if kind == "chat.send"
                         && let Some(state) = state.upgrade()
                         && let Err((code, why)) =
@@ -1194,6 +1251,7 @@ impl Dispatcher {
         // its queued `doc.*` frames: a join still in flight would otherwise
         // register the closed connection as a peer after the cleanup.
         let tail = lock(&self.doc_tails).remove(&ctx.connection_id);
+        lock(&self.chat_tails).remove(&ctx.connection_id);
         if self.docs_enabled {
             let me = self.me.clone();
             let conn = ctx.connection_id.clone();

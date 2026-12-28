@@ -1227,6 +1227,78 @@ async fn chat_frames_reach_the_installed_service() {
     assert_eq!(side["seen"], json!({"interject": SESSION, "content": "q?"}));
 }
 
+/// Takes the turn `slow` in late, never answers `silent`, and runs each turn
+/// it took in until the test ends.
+struct Slow;
+
+impl ChatFrames for Slow {
+    fn chat_send(
+        self: Arc<Self>,
+        _conn: ChatConnection,
+        send: ChatSend,
+        reply: Box<dyn Fn(Value) + Send + Sync>,
+    ) -> BoxFut<'static, ()> {
+        Box::pin(async move {
+            let turn = send.turn_id.unwrap_or_default();
+            if turn == "slow" {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            } else if turn == "silent" {
+                return;
+            }
+            reply(json!({"type": "chat.delivery", "turnId": turn}));
+            std::future::pending::<()>().await;
+        })
+    }
+
+    fn chat_aside(
+        self: Arc<Self>,
+        _conn: ChatConnection,
+        _session_id: String,
+        _question: String,
+        _reply: Box<dyn Fn(Value) + Send + Sync>,
+    ) -> BoxFut<'static, ()> {
+        Box::pin(async {})
+    }
+
+    fn chat_interject(
+        self: Arc<Self>,
+        _conn: ChatConnection,
+        _session_id: String,
+        _content: String,
+        _reply: Box<dyn Fn(Value) + Send + Sync>,
+    ) -> BoxFut<'static, ()> {
+        Box::pin(async {})
+    }
+}
+
+/// Two messages sent right after each other are taken in as they were sent,
+/// and none waits for another's turn. Another chat and `/stop` wait for none.
+#[tokio::test]
+async fn messages_of_a_chat_are_taken_in_as_they_were_sent() {
+    let (_pg, pool) = world().await;
+    let f = front(&pool, &[]).await;
+    f.state.gateway_handler().unwrap().set_chat(Arc::new(Slow));
+    let mut got = vec![];
+    let mut ws = open(&f, "admin-token", &mut got).await;
+    for (session, turn, content) in [
+        (SESSION, "slow", "first"),
+        (SESSION, "silent", "second"),
+        (SESSION, "last", "third"),
+        (SESSION, "stop", "/stop"),
+        (FRESH, "other", "elsewhere"),
+    ] {
+        send(
+            &mut ws,
+            json!({"type": "chat.send", "sessionId": session, "content": content, "turnId": turn}),
+        )
+        .await;
+    }
+    until(&mut ws, &mut got, |v| v["turnId"] == "last").await;
+    let turns: Vec<_> = got.iter().filter_map(|v| v["turnId"].as_str()).collect();
+    assert_eq!(turns.len(), 4, "{turns:?}");
+    assert_eq!(turns[2..], ["slow", "last"], "{turns:?}");
+}
+
 #[tokio::test]
 async fn scoped_connection_refusal_preserves_chat_correlation() {
     let (_pg, pool) = world().await;

@@ -668,6 +668,8 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **Two messages sent quickly after each other run in the order you sent them.** On a busy
+  server the second could overtake the first and was answered before it.
 - **The server no longer uses more memory with every run of an agent.** Finished runs
   stayed in memory until a restart, and the list of agents became slower and slower. They
   are forgotten after ten minutes, as intended; their history is in the database.
