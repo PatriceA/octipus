@@ -329,7 +329,7 @@ pub struct CredentialOwner {
 }
 
 impl CredentialOwner {
-    /// Disambiguates the separate managed ChatGPT home from the API-key home.
+    /// Identifies the managed subscription home for a saved thread.
     #[must_use]
     pub fn chatgpt_scope(&self) -> Option<String> {
         self.token
@@ -491,7 +491,7 @@ fn personal_cli_home(workspace_root: &Path, user: &str) -> Option<PathBuf> {
     Some(workspace_root.join("users").join(user).join("cli-home"))
 }
 
-/// The owner's isolated home for a managed ChatGPT login, separate from API-key rows.
+/// The owner's isolated home for a managed subscription login.
 #[must_use]
 pub fn personal_codex_home(workspace_root: &Path, user: &str) -> Option<PathBuf> {
     Some(personal_cli_home(workspace_root, user)?.join(PERSONAL_CODEX_DIR))

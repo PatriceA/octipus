@@ -821,7 +821,7 @@ mod tests {
         let sent = sent(&launched.write);
         assert_eq!(sent[0]["method"], "turn/start");
         assert_eq!(sent[1]["method"], "account/rateLimits/read");
-        let primary = json!({ "usedPercent": 100, "resetsAt": 2050000000 });
+        let primary = json!({ "usedPercent": 100, "resetsAt": 2_050_000_000 });
         let result = app.step(&json!({ "id": RATE_LIMITS, "result": {
             "rateLimits": { "limitId": "codex", "primary": primary },
             "rateLimitsByLimitId": { "codex": { "limitId": "codex", "primary": primary } }
