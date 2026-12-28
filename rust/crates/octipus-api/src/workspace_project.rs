@@ -340,6 +340,32 @@ async fn checked(
     Ok(Ok(repos))
 }
 
+/// Replaces the repositories of `ws`, in the owner's order.
+async fn write_repos(
+    tx: &mut sqlx::PgConnection,
+    ws: &str,
+    repos: &[Repo],
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM workspace_project_repos WHERE workspace_id = $1::uuid")
+        .bind(ws)
+        .execute(&mut *tx)
+        .await?;
+    for (position, repo) in (0_i32..).zip(repos) {
+        sqlx::query(
+            "INSERT INTO workspace_project_repos (workspace_id, root_path, base_branch, is_default, position)
+             VALUES ($1::uuid, $2, $3, $4, $5)",
+        )
+        .bind(ws)
+        .bind(&repo.root)
+        .bind(&repo.base)
+        .bind(repo.default)
+        .bind(position)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
+}
+
 /// `PUT /api/me/workspaces/{id}/project`.
 pub(crate) async fn put(
     State(state): State<Arc<AppState>>,
@@ -423,24 +449,8 @@ pub(crate) async fn put(
             None => not_found(),
         });
     }
-    if let Some(repos) = change.repos {
-        sqlx::query("DELETE FROM workspace_project_repos WHERE workspace_id = $1::uuid")
-            .bind(&ws)
-            .execute(&mut *tx)
-            .await?;
-        for (position, repo) in (0_i32..).zip(&repos) {
-            sqlx::query(
-                "INSERT INTO workspace_project_repos (workspace_id, root_path, base_branch, is_default, position)
-                 VALUES ($1::uuid, $2, $3, $4, $5)",
-            )
-            .bind(&ws)
-            .bind(&repo.root)
-            .bind(&repo.base)
-            .bind(repo.default)
-            .bind(position)
-            .execute(&mut *tx)
-            .await?;
-        }
+    if let Some(repos) = &change.repos {
+        write_repos(&mut tx, &ws, repos).await?;
     }
     if let Some(models) = &change.models {
         workspace_models::write(&mut tx, &ws, models).await?;

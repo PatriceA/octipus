@@ -206,6 +206,15 @@ pub fn prefer_earlier_attempt(current: &ChildResult, retried: &ChildResult) -> b
         .is_some_and(|r| r.side_effects.files_changed == 0 && r.side_effects.commands_run == 0)
 }
 
+/// The notes of a failed child whose backup the workspace sets but nobody can
+/// use.
+fn without_backup(notes: Option<String>, why: &str) -> String {
+    let line = format!("No backup attempt: {why}");
+    notes
+        .filter(|n| !n.is_empty())
+        .map_or_else(|| line.clone(), |n| format!("{n}\n{line}"))
+}
+
 /// `runChildAttempts`: the attempt ladder over `runner`.
 ///
 /// Stricter than Node: a cancelled parent gets no crash-retry or backup
@@ -273,10 +282,7 @@ pub async fn run_attempts<R: AttemptRunner>(
             Ok(_) => {}
             Err(ResolveError::Workspace(why)) => {
                 tracing::warn!(parent_node_id = %parent.id, topic = %plan.lane, %why, "The workspace's backup model cannot be used — surfacing original child result");
-                last.notes = Some(match last.notes.take() {
-                    Some(n) if !n.is_empty() => format!("{n}\nNo backup attempt: {why}"),
-                    _ => format!("No backup attempt: {why}"),
-                });
+                last.notes = Some(without_backup(last.notes.take(), &why));
             }
             Err(err) => {
                 tracing::warn!(%err, parent_node_id = %parent.id, topic = %plan.lane, "Topic backup-model retry failed — surfacing original child result");

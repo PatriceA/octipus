@@ -2,7 +2,7 @@
 //! role's or the lane's, the executor for planned work and the backup when
 //! the model is away. Against a real database.
 //! Needs Docker; the container is removed on drop.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::too_many_lines)]
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
 mod common;

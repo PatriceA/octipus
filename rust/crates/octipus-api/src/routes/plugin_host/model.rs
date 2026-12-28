@@ -355,7 +355,7 @@ async fn complete(
         in_space: space_role.is_some(),
         space_role: space_role.flatten(),
         sponsor: None,
-        workspace: workspace,
+        workspace,
         role: None,
     };
     let registry = ModelRegistry::new(auth.db.clone());
