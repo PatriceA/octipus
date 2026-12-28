@@ -68,7 +68,8 @@ pub trait MessagingHost: Send + Sync + 'static {
         target: &str,
     ) -> impl Future<Output = Result<Result<(), String>, String>> + Send;
     /// `sendResolved`/`deliver` of an allowed target: the failure message.
-    /// `session` is the sending run's, when it writes to its own user.
+    /// `session` is the sending run's: a reply to a routine's message in the
+    /// user's own chat carries it on.
     fn send(
         &self,
         user: &str,

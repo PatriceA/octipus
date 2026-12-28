@@ -272,7 +272,15 @@ async fn send(
         let sent = super::continues::send_parts(channel.as_ref(), &id, msg)
             .await
             .map_err(|e| (Reason::SendFailed, e))?;
-        if let Err(err) = super::continues::remember(db, kind, user, &sent, session).await {
+        // A group numbers its messages on its own (Telegram): keeping one
+        // could claim the same number in the user's chat with the bot.
+        let kept = async {
+            if owns_chat(db, user, kind, &id).await? {
+                super::continues::remember(db, kind, user, &sent, session).await?;
+            }
+            Ok::<_, sqlx::Error>(())
+        };
+        if let Err(err) = kept.await {
             tracing::warn!(%err, kind, "A reply to this message will not continue its conversation");
         }
     }

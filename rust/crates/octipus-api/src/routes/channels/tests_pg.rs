@@ -2382,6 +2382,29 @@ async fn routine_messages_the_user_itself(db: &PgPool, rig: &Rig, routine: &str)
             .unwrap();
         assert_eq!(known.as_deref(), continues);
     }
+    // A group an admin approved numbers its messages on its own: one of them
+    // must not claim that number in the user's chat with the bot.
+    sqlx::query(
+        "INSERT INTO notification_destinations (channel_type, channel_id, label)
+         VALUES ('telegram', '-100', 'Team')",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+    host.send(
+        USER,
+        "telegram",
+        "-100",
+        "Disk is nearly full",
+        Some(routine),
+    )
+    .await
+    .unwrap();
+    let id = (1000 + rig.sent.lock().unwrap().len()).to_string();
+    let known = super::continues::session(db, "telegram", USER, &id)
+        .await
+        .unwrap();
+    assert_eq!(known, None);
 }
 
 /// A stand-in Slack: the Web API calls the adapter makes, recorded, and its
@@ -2564,6 +2587,139 @@ async fn a_slack_direct_message_gets_its_permission_requests() {
     assert!(!delivery::owns_chat(&db, USER, "slack", "D2").await.unwrap());
 
     super::permission_prompts::forget_all();
+    slack.stop();
+    running.abort();
+    slack_server.abort();
+    rig.serving.abort();
+    rig.bot.abort();
+    drop(pg);
+}
+
+/// The same over Slack, where a reply is a thread: the answer goes into it,
+/// and what the run asks is asked in that direct message.
+#[tokio::test]
+async fn a_slack_thread_on_a_routines_message_carries_it_on() {
+    use super::registry::Channel as _;
+    use crate::approvals::Ask;
+    use tokio_util::sync::CancellationToken;
+
+    let (pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('modules.enabled', '[\"channels\"]', 'json', 'test')")
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO channel_identities (user_id, channel_type, external_id, verified_at)
+         VALUES ($1::uuid, 'slack', 'U1', now())",
+    )
+    .bind(USER)
+    .execute(&db)
+    .await
+    .unwrap();
+    let rig = rig(&db).await;
+    let (base, sent, events, slack_server) = fake_slack().await;
+    let slack = super::slack::Slack::new(
+        "xoxb".into(),
+        "xapp".into(),
+        Some(base),
+        Arc::downgrade(&rig.state),
+    );
+    registry::register(slack.clone());
+    let running = tokio::spawn(Arc::clone(&slack).run());
+    let routine = "55555555-5555-4555-8555-555555555555";
+    sqlx::query(
+        "INSERT INTO sessions (id, user_id, channel_type, channel_id, title)
+         VALUES ($1::uuid, $2::uuid, 'hook', $1, 'Routine: Morning brief')",
+    )
+    .bind(routine)
+    .bind(USER)
+    .execute(&db)
+    .await
+    .unwrap();
+    // The stand-in numbers every message "9.0".
+    delivery::deliver_from(
+        &db,
+        USER,
+        "slack",
+        "U1",
+        &super::registry::Outbound::text("Disk is nearly full"),
+        routine,
+    )
+    .await
+    .unwrap();
+
+    events
+        .send(
+            json!({ "envelope_id": "reply", "type": "events_api", "payload": { "event": {
+            "type": "message", "channel_type": "im", "channel": "D1", "user": "U1",
+            "text": "Which disk?", "ts": "10.0", "thread_ts": "9.0" } } }),
+        )
+        .unwrap();
+    let posted = |needle: &'static str| {
+        let sent = Arc::clone(&sent);
+        async move {
+            for _ in 0..200 {
+                let hit = sent.lock().unwrap().iter().find_map(|(method, body)| {
+                    (method == "chat.postMessage"
+                        && body["channel"] == "D1"
+                        && body.to_string().contains(needle))
+                    .then(|| body.clone())
+                });
+                if let Some(body) = hit {
+                    return body;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            panic!("{needle:?} was not posted: {:?}", sent.lock().unwrap());
+        }
+    };
+    let answer = posted("Public answer").await;
+    assert_eq!(answer["thread_ts"], "9.0", "{answer}");
+    let asked: Vec<String> = sqlx::query_scalar(
+        "SELECT content FROM messages WHERE session_id = $1::uuid AND role = 'user'",
+    )
+    .bind(routine)
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert_eq!(asked, ["Which disk?"]);
+
+    let attending = super::approvals::attend_chat_from(routine, "slack", "D1");
+    let state = Arc::clone(&rig.state);
+    let question = tokio::spawn(async move {
+        let input = Ask {
+            user: USER,
+            session: routine,
+            agent: "agent-routine",
+            summary: "Clean up",
+            question: "Delete the old logs?",
+            options: None,
+            kind: "gate",
+        };
+        state
+            .approvals
+            .ask(
+                &state,
+                input,
+                std::time::Duration::from_secs(20),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap()
+    });
+    posted("Delete the old logs?").await;
+    events
+        .send(
+            json!({ "envelope_id": "yes", "type": "events_api", "payload": { "event": {
+            "type": "message", "channel_type": "im", "channel": "D1", "user": "U1",
+            "text": "yes", "ts": "11.0" } } }),
+        )
+        .unwrap();
+    let decided = question.await.unwrap();
+    assert_eq!(decided["approved"], true, "{decided}");
+    drop(attending);
+
     slack.stop();
     running.abort();
     slack_server.abort();

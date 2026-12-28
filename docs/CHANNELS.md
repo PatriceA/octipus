@@ -105,8 +105,11 @@ the bot, as before.
   you with `send_to_user` or `send_message`, in your own direct chat with the
   bot, for 30 days. It does not cover `notify` actions (their text is fixed, no
   run stands behind them), Teams or email.
-- While your reply is being worked on, permission requests of that routine's
-  chat are posted where you wrote.
+- While your reply is being worked on, permission requests, questions and
+  approvals of that routine's chat are posted where you wrote.
+- Reply to the text of a message, not to a picture or voice message sent with
+  it. To stop the work or steer it, send `/stop` or `/steer` as a reply too:
+  without one they go to your ordinary chat.
 
 #### When a send fails
 
