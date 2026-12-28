@@ -154,8 +154,11 @@ fn view(text: Option<String>) -> Result<Option<Value>, Failure> {
     })
 }
 
-/// Node's write queries wrap constraint errors before the route sees them.
 fn refused(err: &sqlx::Error) -> Refusal {
+    let database = err.as_database_error();
+    if database.is_some_and(sqlx::error::DatabaseError::is_unique_violation) {
+        return status(StatusCode::CONFLICT, "This folder is already set up");
+    }
     tracing::error!(%err, "scan-folders: request failed");
     status(
         StatusCode::INTERNAL_SERVER_ERROR,

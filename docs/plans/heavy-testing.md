@@ -1,6 +1,6 @@
 # Heavy testing before the full version
 
-Status: **step 0 done, step 1 nearly done, 2026-12-27**. The figures in "What exists
+Status: **step 0 done, step 1 built (its 20 clean runs in a row come from the nightly runs), step 2 started, 2026-12-27**. The figures in "What exists
 today" come from reading the repository and from earlier recorded runs.
 
 ## What we want to know
@@ -78,8 +78,17 @@ New browser tests are written in Rust, in
 [`octipus-web-live`](../../rust/crates/octipus-web-live), and need no Node. Nothing is
 added to `tests/web-live`.
 
-Also compare the invented answers of the existing browser tests with the real
-backend again, and correct those that drifted.
+The invented answers of the existing browser tests were compared with a filled real
+server on 2026-12-27 (405 operations recorded, 211 GET routes compared by fields and types).
+A few shared answers had drifted and are corrected. One hid a real fault: a secret that an
+agent asks for could not be saved, because the web app asked for `/api/api/...`.
+[`secrets.rs`](../../rust/crates/octipus-web-live/tests/live/secrets.rs) covers that
+flow, and a test in
+[`native_registry.rs`](../../rust/crates/octipus-api/tests/native_registry.rs) checks
+that every address the web app names exists. The flow also showed that a message was
+listed as waiting while it was being answered. Its pull request fixes that too, and
+what turned up around it: an unsaved change to a waiting message was lost when the
+message went, and one deleted in another tab looked like the end of the running answer.
 
 **On pull requests:** flows 1 to 7, without the long chat. **At night:** the
 [nightly workflow](../../.github/workflows/nightly.yml) runs all tests of the Rust set
@@ -89,6 +98,8 @@ runs on pull requests and on `main`.
 Flow 5 exists: [`plugins.rs`](../../rust/crates/octipus-web-live/tests/live/plugins.rs).
 It found that a message could go to an old chat instead of the new one; its pull
 request fixes that.
+With a plugin that has a required setting it found later that no such plugin could be
+installed in the web app: the setup did not know the package that was being looked at.
 
 Flow 6 exists: [`two_users.rs`](../../rust/crates/octipus-web-live/tests/live/two_users.rs).
 It found nothing: a removed member loses the page that is open and gets 404 for
@@ -146,6 +157,31 @@ Each operation gets an expected answer in a table: refused, or allowed and why.
 A new operation without an entry fails the test, so the table stays complete.
 
 This is a Rust test and runs with the others.
+
+It exists: [`permissions.rs`](../../rust/bin/octipus/tests/permissions.rs) starts the
+shipped server with one row in every table that is Alice's or her shared space's.
+Then a stranger, a viewer of the space, a guest, an admin and somebody signed out
+send every operation and every `/gateway` message with her ids. The test looks for
+her data in each answer, compares her rows before and after, and listens on the
+others' sockets for her events. What is meant to be so is in
+[`expected.rs`](../../rust/bin/octipus/tests/permissions/expected.rs), each with its
+reason; so are the operations that need more than a row, such as a mail server, and
+therefore prove nothing here.
+
+**Nobody saw, changed or heard anything of hers.** It found the following, which its
+pull request fixes:
+
+- A name or id that is taken was answered with 500. It is 409 now.
+- Two saves of the first permission rule of a tool at the same moment failed with 500.
+
+Answers of 500 that harm nobody and are still open:
+
+- `GET /api/sessions/{id}/model-controls/catalog` for a model that is not available.
+- `PUT /api/onboarding/standing-instructions` when two saves meet.
+- `PATCH` and `DELETE /api/skills/topics/{id}` with an id that is not a UUID.
+- `GET /api/agents/{id}/run` for an agent of a shared space. The agent page asks for it.
+
+Still to do: the MCP and agent tools as another user.
 
 **Done when** the table covers all operations, and every wrong answer is fixed.
 

@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils';
  * steer (`cannotSteer`, the reason the server gave).
  */
 export interface QueuedMessagesProps {
+  sessionId: string;
   items: QueuedChatMessage[];
   /** A turn is running: "Steer now" and "Stop & send" apply. */
   running: boolean;
@@ -24,6 +25,8 @@ export interface QueuedMessagesProps {
   onSteer: (id: string) => void;
   onStopAndSend: (id: string) => void;
   onReorder: (ids: string[]) => void;
+  /** The unsaved text of a message being edited; null once there is none. */
+  onDraft: (id: string, draft: string | null) => void;
 }
 
 const moved = (ids: string[], from: number, to: number): string[] => {
@@ -33,11 +36,19 @@ const moved = (ids: string[], from: number, to: number): string[] => {
   return next;
 };
 
-export function QueuedMessages({ items, running, cannotSteer, onHold, onSave, onRelease, onDelete, onSteer, onStopAndSend, onReorder }: QueuedMessagesProps) {
-  const [editing, setEditing] = useState<{ id: string; draft: string } | null>(null);
+export function QueuedMessages({ sessionId, items, running, cannotSteer, onHold, onSave, onRelease, onDelete, onSteer, onStopAndSend, onReorder, onDraft }: QueuedMessagesProps) {
+  const [editing, setEditing] = useState<{ sessionId: string; id: string; draft: string } | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
+  // The message left the queue: the page has its text. Another session's edit
+  // waits until that session is open again.
+  if (editing?.sessionId === sessionId && !items.some(item => item.id === editing.id)) setEditing(null);
   if (!items.length) return null;
   const pending = items.filter((item) => item.status === 'pending').map((item) => item.id);
+  const cancelEdit = (id: string) => {
+    onDraft(id, null);
+    onRelease(id);
+    setEditing(null);
+  };
   const move = (id: string, by: number) => {
     const at = pending.indexOf(id);
     if (at < 0 || at + by < 0 || at + by >= pending.length) return;
@@ -90,19 +101,24 @@ export function QueuedMessages({ items, running, cannotSteer, onHold, onSave, on
                     event.preventDefault();
                     const content = editing.draft.trim();
                     if (!content) return;
+                    onDraft(item.id, null);
                     onSave(item.id, content);
                     setEditing(null);
                   }}>
                     <label className="sr-only" htmlFor={`queued-${item.id}`}>Edit queued message</label>
                     <textarea id={`queued-${item.id}`} autoFocus value={editing.draft} rows={2}
-                      onChange={(event) => setEditing({ id: item.id, draft: event.target.value })}
+                      onChange={(event) => {
+                        const draft = event.target.value;
+                        setEditing({ ...editing, draft });
+                        onDraft(item.id, draft.trim() && draft !== item.content ? draft : null);
+                      }}
                       onKeyDown={(event) => {
-                        if (event.key === 'Escape') { event.preventDefault(); onRelease(item.id); setEditing(null); }
+                        if (event.key === 'Escape') { event.preventDefault(); cancelEdit(item.id); }
                         if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); }
                       }}
                       className="w-full resize-none rounded-lg border border-outline-variant/40 bg-surface px-2 py-1 text-sm text-on-surface" />
                     <div className="mt-1 flex justify-end gap-2 text-xs">
-                      <button type="button" onClick={() => { onRelease(item.id); setEditing(null); }} className="text-on-surface-variant hover:text-on-surface">Cancel</button>
+                      <button type="button" onClick={() => cancelEdit(item.id)} className="text-on-surface-variant hover:text-on-surface">Cancel</button>
                       <button type="submit" className="font-medium text-primary">Save</button>
                     </div>
                   </form>
@@ -110,7 +126,6 @@ export function QueuedMessages({ items, running, cannotSteer, onHold, onSave, on
                   <>
                     <p className="whitespace-pre-wrap break-words text-on-surface">{item.content}</p>
                     {item.status === 'interrupted' && <p className="mt-0.5 text-xs text-on-surface-variant">It was starting when the server restarted. It is not run again; send it again if you still need it.</p>}
-                    {item.status === 'dispatching' && <p className="mt-0.5 text-xs text-on-surface-variant">Starting…</p>}
                     {isPending && item.heldUntil && <p className="mt-0.5 text-xs text-on-surface-variant">Being edited; it waits until the edit is saved.</p>}
                     {isPending && steerRefusal && running && <p className="mt-0.5 text-xs text-on-surface-variant">{steerRefusal}</p>}
                   </>
@@ -130,17 +145,15 @@ export function QueuedMessages({ items, running, cannotSteer, onHold, onSave, on
                     </button>
                   ))}
                   {isPending && (
-                    <button type="button" aria-label="Edit queued message" onClick={() => { onHold(item.id); setEditing({ id: item.id, draft: item.content }); }}
+                    <button type="button" aria-label="Edit queued message" onClick={() => { if (editing) cancelEdit(editing.id); onHold(item.id); setEditing({ sessionId, id: item.id, draft: item.content }); }}
                       className="rounded-full p-1 text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface">
                       <Pencil className="h-3.5 w-3.5" aria-hidden />
                     </button>
                   )}
-                  {item.status !== 'dispatching' && (
-                    <button type="button" aria-label="Delete queued message" onClick={() => onDelete(item.id)}
-                      className="rounded-full p-1 text-on-surface-variant hover:bg-surface-container-high hover:text-error">
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden />
-                    </button>
-                  )}
+                  <button type="button" aria-label="Delete queued message" onClick={() => onDelete(item.id)}
+                    className="rounded-full p-1 text-on-surface-variant hover:bg-surface-container-high hover:text-error">
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                  </button>
                 </div>
               )}
             </li>

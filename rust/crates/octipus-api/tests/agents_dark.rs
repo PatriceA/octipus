@@ -1726,6 +1726,19 @@ async fn dark_tools_read_and_write_like_node() {
     );
     assert!(p["expiresAt"].as_str().unwrap().ends_with('Z'));
     assert_eq!(body["permissions"].as_array().unwrap().len(), 1);
+    // Two tabs save the first rule of a tool at once: one row, and no error.
+    let both = json!({ "toolId": "filesystem", "action": "list", "level": "ALLOW" });
+    for (s, body) in futures_util::future::join_all((0..8).map(|_| put(both.clone()))).await {
+        assert_eq!(s, StatusCode::OK, "{body}");
+    }
+    let (s, _) = call(
+        &app,
+        "DELETE",
+        "/api/tools/permissions/filesystem/list",
+        Some("alice"),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
     // An update without a reason keeps the stored one, as drizzle skips `undefined`.
     let (s, _) = put(json!({ "toolId": "filesystem", "action": "read", "level": "ALLOW" })).await;
     assert_eq!(s, StatusCode::OK);

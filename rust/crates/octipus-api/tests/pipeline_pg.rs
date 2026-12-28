@@ -7068,6 +7068,20 @@ async fn skill_create_and_edit_stamp_owner_edits_only_in_person() {
     let (status, body, _) = call(
         "POST",
         "/api/skills".into(),
+        web.clone(),
+        json!({"id": "c-web", "name": "Twice", "description": "D"}),
+    )
+    .await;
+    assert_eq!(
+        (status, body),
+        (
+            StatusCode::CONFLICT,
+            json!({"error": "That already exists", "code": "already_exists"})
+        )
+    );
+    let (status, body, _) = call(
+        "POST",
+        "/api/skills".into(),
         String::new(),
         json!({"name": "A", "description": "B"}),
     )

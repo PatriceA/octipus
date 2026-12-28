@@ -869,7 +869,7 @@ async fn known_repos(native: &Native, p: &Principal, user: &str) -> Result<Vec<S
     };
     match graph {
         Ok(g) => Ok(g.repos.into_iter().map(|r| r.id).collect()),
-        Err(Failure::Internal(m) | Failure::Validation(m)) => Err(m),
+        Err(Failure::Internal(m) | Failure::Taken(m) | Failure::Validation(m)) => Err(m),
     }
 }
 

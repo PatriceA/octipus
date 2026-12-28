@@ -479,6 +479,12 @@ pub(crate) struct Held {
     staged: StagedPreview,
 }
 
+impl Held {
+    fn live(&self, actor: &str, now: i64) -> bool {
+        self.actor == actor && self.expires_at > now
+    }
+}
+
 /// The install previews of this front (`previews`).
 #[derive(Default)]
 pub(crate) struct Previews {
@@ -557,6 +563,13 @@ impl Previews {
         }
     }
 
+    /// The manifest and content hash of the caller's live preview (`setupPreview`).
+    pub(crate) fn manifest(&self, id: &str, actor: &str) -> Option<(Value, String)> {
+        let held = trust::lock(&self.held);
+        let p = held.get(id).filter(|p| p.live(actor, now_ms()))?;
+        Some((p.staged.manifest.clone(), p.staged.content_hash.clone()))
+    }
+
     /// The caller's live preview once `check` passes; spent from then on.
     /// A refused check leaves it held.
     fn take(
@@ -568,7 +581,7 @@ impl Previews {
     ) -> Result<Held, PluginPackageError> {
         let mut held = trust::lock(&self.held);
         match held.get(id) {
-            Some(p) if p.actor == actor && p.expires_at > now => check(p)?,
+            Some(p) if p.live(actor, now) => check(p)?,
             _ => {
                 // Behind a load balancer without sticky sessions the install can reach another instance: it fails closed.
                 return Err(PluginPackageError::new(
@@ -899,6 +912,14 @@ mod tests {
         assert!(not_found(p.take("a", "u2", 0, ok)), "another user's");
         assert!(not_found(p.take("a", "u1", 1_000, ok)), "expired");
         assert!(not_found(p.take("b", "u1", 0, ok)), "unknown");
+        p.insert("c".into(), held("u1", i64::MAX, tmp.path().join("c")));
+        assert_eq!(
+            p.manifest("c", "u1"),
+            Some((json!({}), "sha256:x".to_owned())),
+            "setup reads it without using it up"
+        );
+        assert_eq!(p.manifest("c", "u2"), None, "another user's");
+        assert_eq!(p.manifest("a", "u1"), None, "expired");
         let refusal = p.take("a", "u1", 0, |_| {
             Err(PluginPackageError::new("conflict", "hash"))
         });

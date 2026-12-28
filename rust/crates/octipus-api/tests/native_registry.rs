@@ -270,3 +270,68 @@ async fn undeclared_method_on_native_path_stays_in_rust() {
         }
     }
 }
+
+/// Every `.ts` and `.tsx` file of the web app.
+#[allow(clippy::unwrap_used)]
+fn web_sources(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if path.is_dir() {
+            if name != "node_modules" && !name.starts_with("dist") && !name.starts_with('.') {
+                web_sources(&path, out);
+            }
+        } else if path.extension().is_some_and(|e| e == "ts" || e == "tsx") {
+            let text = std::fs::read_to_string(&path).unwrap();
+            out.push((path.display().to_string(), text));
+        }
+    }
+}
+
+/// The browser tests invent the server's answers, so they also pass with an
+/// address that no route serves.
+#[test]
+fn the_web_app_asks_only_for_routes_that_exist() {
+    let routes: Vec<(&str, Vec<&str>)> = native_route_table()
+        .into_iter()
+        .map(|r| (r.method, r.path.trim_end_matches('/').split('/').collect()))
+        .collect();
+    let call = regex::Regex::new(
+        r#"\bapi\.(get|post|put|patch|delete)\s*(?:<[^()]*>)?\(\s*[`'"](/[^`'"]*)[`'"]"#,
+    )
+    .unwrap();
+    let mut files = Vec::new();
+    let web = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../web");
+    web_sources(std::path::Path::new(web), &mut files);
+    let (mut seen, mut unknown) = (0, Vec::new());
+    for (file, text) in &files {
+        for found in call.captures_iter(text) {
+            seen += 1;
+            let method = found[1].to_uppercase();
+            // `${...}` stands for any text, also for a query or further segments.
+            let path = found[2].split('?').next().unwrap();
+            let (path, open) = match path.rfind("${") {
+                Some(at) if !path[..at].ends_with('/') => (&path[..at], true),
+                _ => (path, false),
+            };
+            let path = format!("/api{}", path.trim_end_matches('/'));
+            let parts: Vec<&str> = path.split('/').collect();
+            let served = routes.iter().any(|(m, route)| {
+                *m == method
+                    && (route.len() == parts.len() || open && route.len() > parts.len())
+                    && route
+                        .iter()
+                        .zip(&parts)
+                        .all(|(r, p)| r == p || r.starts_with('{') || p.contains("${"))
+            });
+            if !served {
+                unknown.push(format!("{method} {path} in {file}"));
+            }
+        }
+    }
+    assert!(
+        seen > 500,
+        "only {seen} calls found: did their form change?"
+    );
+    assert!(unknown.is_empty(), "no such route: {unknown:#?}");
+}

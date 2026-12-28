@@ -37,9 +37,13 @@ tracing-subscriber.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
+futures-util.workspace = true
+chrono.workspace = true
 octipus-security.workspace = true
+reqwest.workspace = true
 regex = "1"
 sha1.workspace = true
+tokio-tungstenite.workspace = true
 
 [lints]
 workspace = true

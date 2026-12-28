@@ -14,13 +14,12 @@ async fn install(tab: &Tab, version: u8) {
     let form = "form[aria-label='Install a plugin package']";
     tab.fill(&format!("{form} input"), &folder).await;
     tab.click(&format!("{form} button"), "Install").await;
-    tab.wait(&format!("{DIALOG} [data-testid=consent-item]"), "")
-        .await;
-    if version == 2 {
-        tab.wait(&format!("{DIALOG} [data-testid=consent-diff]"), "")
-            .await;
+    tab.wait(&format!("{DIALOG} #field-tone"), "").await;
+    // The setting is asked for once; an upgrade keeps it.
+    if version == 1 {
+        tab.fill(&format!("{DIALOG} #field-tone"), "friendly").await;
     }
-    agree(tab).await;
+    agree(tab, version == 2).await;
     tab.wait(
         &format!("{form} [role=status]"),
         &format!("Installed greeter {version}.0.0 (enabled)"),
@@ -28,7 +27,19 @@ async fn install(tab: &Tab, version: u8) {
     .await;
 }
 
-async fn agree(tab: &Tab) {
+async fn agree(tab: &Tab, upgrade: bool) {
+    // What is typed is kept while the plugin is not installed yet.
+    tab.wait(
+        &format!("{DIALOG} [data-testid=consent-progress]"),
+        "Configuration saved",
+    )
+    .await;
+    tab.click(&format!("{DIALOG} button"), "Continue to review")
+        .await;
+    if upgrade {
+        tab.wait(&format!("{DIALOG} [data-testid=consent-diff]"), "")
+            .await;
+    }
     tab.click(
         &format!("{DIALOG} label"),
         "Approve all required access described below",
@@ -90,7 +101,7 @@ async fn a_plugin_is_installed_used_upgraded_and_removed() {
 
     row(&tab, "greeter").await;
     tab.click("button[aria-label='Enable greeter']", "").await;
-    agree(&tab).await;
+    agree(&tab, false).await;
     running(&tab).await;
     chat(&tab, "The plugin answered as version two.").await;
 

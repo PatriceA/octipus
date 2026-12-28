@@ -661,13 +661,16 @@ pub(crate) async fn set_permission(
         expires_at = Some(at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
     }
     let conditions = Value::Array(conditions).to_string();
-    // `setPermission`: update the row of (user, tool, action), else insert.
-    // An omitted reason keeps the stored one (drizzle skips `undefined`).
-    let updated: Option<(String, String, String)> = sqlx::query_as(
-        "UPDATE skill_permissions SET level = $4::permission_level, conditions = $5::jsonb,
-           granted_by = $1::uuid, reason = COALESCE($6, reason), expires_at = $7::timestamptz, updated_at = now()
-         WHERE id = (SELECT id FROM skill_permissions
-                     WHERE user_id = $1::uuid AND skill_id = $2 AND action = $3 LIMIT 1)
+    // `setPermission`: one row per (user, tool, action). An omitted reason
+    // keeps the stored one.
+    let (tool, action, level): (String, String, String) = sqlx::query_as(
+        "INSERT INTO skill_permissions (user_id, skill_id, action, level, conditions,
+           granted_by, reason, expires_at)
+         VALUES ($1::uuid, $2, $3, $4::permission_level, $5::jsonb, $1::uuid, $6, $7::timestamptz)
+         ON CONFLICT (user_id, skill_id, action) DO UPDATE SET level = excluded.level,
+           conditions = excluded.conditions, granted_by = excluded.granted_by,
+           reason = COALESCE(excluded.reason, skill_permissions.reason),
+           expires_at = excluded.expires_at, updated_at = now()
          RETURNING skill_id, action, level::text",
     )
     .bind(&user.id)
@@ -677,28 +680,8 @@ pub(crate) async fn set_permission(
     .bind(&conditions)
     .bind(&reason)
     .bind(&expires_at)
-    .fetch_optional(db)
+    .fetch_one(db)
     .await?;
-    let (tool, action, level) = match updated {
-        Some(row) => row,
-        None => {
-            sqlx::query_as(
-                "INSERT INTO skill_permissions (user_id, skill_id, action, level, conditions,
-                   granted_by, reason, expires_at)
-                 VALUES ($1::uuid, $2, $3, $4::permission_level, $5::jsonb, $1::uuid, $6, $7::timestamptz)
-                 RETURNING skill_id, action, level::text",
-            )
-            .bind(&user.id)
-            .bind(&tool)
-            .bind(&action)
-            .bind(&level)
-            .bind(&conditions)
-            .bind(&reason)
-            .bind(&expires_at)
-            .fetch_one(db)
-            .await?
-        }
-    };
     Ok(Reply::ok(json!({
         "permission": { "toolId": tool, "action": action, "level": level }
     })))
