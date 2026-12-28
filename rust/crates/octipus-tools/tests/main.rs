@@ -9,6 +9,7 @@
 mod common;
 #[path = "../../octipus-models/tests/common/fake_provider.rs"]
 mod fake_provider;
+#[allow(clippy::unwrap_used)]
 #[path = "common/saved.rs"]
 mod saved;
 

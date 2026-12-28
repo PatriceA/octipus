@@ -7,7 +7,7 @@
 //! own expected answers: where Rust changes on purpose, edit the entry and say
 //! why in its test. "The peer" in these tests is the program that ran Node's
 //! side of a case.
-#![allow(dead_code, clippy::unwrap_used)]
+#![allow(dead_code)]
 
 use std::fmt::Write as _;
 use std::path::Path;
