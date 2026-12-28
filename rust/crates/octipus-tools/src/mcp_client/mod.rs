@@ -176,6 +176,15 @@ impl Connection {
         Ok(())
     }
 
+    /// Read the server's tool list again, for a caller that must know what the
+    /// server offers now. Not every server announces a changed list.
+    ///
+    /// # Errors
+    /// The server's error, the timeout or the connection's end.
+    pub async fn reload_tools(&self) -> Result<(), String> {
+        self.load_tools().await
+    }
+
     fn app_only(&self, tool: &str) -> bool {
         lock(&self.catalog)
             .app_only
@@ -1021,13 +1030,9 @@ impl Bridge {
         };
         // ponytail: Node also sends `shutdown` to a dead connection and waits out its 30 s timeout; skipped here.
         if conn.status() == Status::Connected {
+            // A server that never answers must not keep its process alive.
             let shutdown = conn.request("shutdown", None);
-            let result = if self.shutdown.is_cancelled() {
-                tokio::time::timeout(EXIT_GRACE, shutdown).await.ok()
-            } else {
-                Some(shutdown.await)
-            };
-            if let Some(Err(err)) = result {
+            if let Ok(Err(err)) = tokio::time::timeout(EXIT_GRACE, shutdown).await {
                 tracing::error!(err, "background task failed in bridge");
             }
         }
