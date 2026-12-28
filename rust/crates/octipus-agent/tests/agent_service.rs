@@ -2676,7 +2676,7 @@ async fn stop_and_send_runs_the_unread_steer_next() {
 
 /// S5 point 5: a message sent while its sender's turn is reserved but its
 /// agent has not started is kept, and joins that turn once it runs. A
-/// `steer` is refused meanwhile, saying why.
+/// `steer` waits for it too, kept nowhere, and joins first: it came first.
 #[tokio::test]
 async fn a_message_for_a_turn_still_starting_joins_it_once_it_runs() {
     let gate = Arc::new(Notify::new());
@@ -2705,15 +2705,7 @@ async fn a_message_for_a_turn_still_starting_joins_it_once_it_runs() {
             .find(|v| v["type"] == "chat.delivery" && v["turnId"] == turn)
             .cloned()
     };
-    rig.spawn_send(json!({"type": "chat.send", "sessionId": SESSION, "content": "Only steer.", "turnId": "t2", "mode": "steer"}))
-        .await
-        .unwrap();
-    let refused = delivery(&rig, "t2").expect("an answer");
-    assert_eq!(refused["outcome"], "refused");
-    assert_eq!(
-        refused["reason"],
-        "The running turn is still starting and cannot take messages yet."
-    );
+    let steer = rig.spawn_send(json!({"type": "chat.send", "sessionId": SESSION, "content": "Only steer.", "turnId": "t2", "mode": "steer"}));
     let parked = rig.spawn_send(
         json!({"type": "chat.send", "sessionId": SESSION, "content": "Use staging.", "turnId": "t3"}),
     );
@@ -2723,6 +2715,10 @@ async fn a_message_for_a_turn_still_starting_joins_it_once_it_runs() {
     assert_eq!(kept["outcome"], "queued", "{kept}");
     assert_eq!(kept["parked"], true);
     assert!(kept["followupId"].is_string());
+    assert!(
+        delivery(&rig, "t2").is_none(),
+        "the steer waits for its turn"
+    );
     // The turn starts; its first model call waits while the kept message
     // joins it.
     *rig.store.stall_writes.lock().unwrap() = None;
@@ -2733,13 +2729,22 @@ async fn a_message_for_a_turn_still_starting_joins_it_once_it_runs() {
             .any(|p| p["promoted"] == true && p["turnId"] == "t3")
     })
     .await;
+    rig.until("the steer delivered", |r| delivery(r, "t2").is_some())
+        .await;
+    assert_eq!(delivery(&rig, "t2").unwrap()["outcome"], "steered");
     gate.notify_one();
     first.await.unwrap();
     parked.await.unwrap();
-    // One turn read both; the kept message ran once, in it.
+    steer.await.unwrap();
+    // One turn read both, the steer first; the kept message ran once, in it.
     let seen = model.seen.lock().unwrap().clone();
     assert_eq!(seen.len(), 2, "{seen:?}");
-    assert!(format!("{:?}", seen[1]).contains("Use staging."));
+    let read = format!("{:?}", seen[1]);
+    let (steered, joined) = (
+        read.find("Only steer.").expect("the steer"),
+        read.find("Use staging.").expect("the kept message"),
+    );
+    assert!(steered < joined, "{read}");
     let started: Vec<_> = rig
         .published("chat.sent")
         .iter()
@@ -2754,7 +2759,9 @@ async fn a_message_for_a_turn_still_starting_joins_it_once_it_runs() {
         "{:?}",
         statuses(&rig.queue)
     );
-    assert_eq!(rig.user_rows(), ["Start the work.", "Use staging."]);
+    let mut rows = rig.user_rows();
+    rows.sort();
+    assert_eq!(rows, ["Only steer.", "Start the work.", "Use staging."]);
 }
 
 /// A turn whose first user row is being stored: reserved, its root not
@@ -2866,7 +2873,23 @@ async fn a_stop_cancels_a_parked_message() {
     rig.until("the parked delivery", |r| parked_id(r, "t2").is_some())
         .await;
     let id = parked_id(&rig, "t2").unwrap();
+    let steer = rig.spawn_send(json!({"type": "chat.send", "sessionId": SESSION, "content": "Only steer.", "turnId": "t3", "mode": "steer"}));
+    tokio::time::sleep(Duration::from_millis(100)).await;
     rig.service.stop_queued(SESSION, USER);
+    steer.await.unwrap();
+    let refused = rig
+        .replies
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|v| v["type"] == "chat.delivery" && v["turnId"] == "t3")
+        .cloned()
+        .expect("the steer's answer");
+    assert_eq!(refused["outcome"], "refused");
+    assert_eq!(
+        refused["reason"],
+        "Dropped by /stop before the turn could take it."
+    );
     rig.until("the row cancelled", |r| {
         r.queue
             .rows()

@@ -144,9 +144,10 @@ agent runs, published as `chat.message` with `injected` and `promoted: true`
 (a `chat.queue.promote` sends the same echo). Parked messages join in the
 order sent; one under edit waits for the edit, and a `/stop` cancels them. If
 the turn's agent ends first or another turn runs, it runs as its own turn. If
-the agent refuses it, the sender gets a second `chat.delivery` (`queued`,
-`unparked: true`, `reason`) and it runs as its own turn. A `steer` sent then is
-refused: "The running turn is still starting and cannot take messages yet."
+the running agent refuses it, the sender gets a second `chat.delivery`
+(`queued`, `unparked: true`, `reason`) and it runs as its own turn. A `steer`
+sent then waits in the same order, kept nowhere, and is answered once that
+turn took it, or refused (after a `/stop`, or when the turn ended first).
 
 A buffered CLI root (`bufferOutput`: Mistral Vibe) reads guidance
 only with a later Octipus tool response and otherwise reports it unhandled at

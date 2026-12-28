@@ -213,6 +213,12 @@ pub trait FollowupStore: Send + Sync {
         id: &'a str,
         owner_id: &'a str,
     ) -> BoxFuture<'a, Result<Result<Followup, Answer>, StoreError>>;
+    /// Cancel a claimed row in one write (a parked message a `/stop` reached
+    /// while it was being taken); the row is returned when it was.
+    fn cancel_claimed<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Followup>, StoreError>>;
     /// Put a claimed row back where it was (a promotion that did not steer).
     fn unclaim<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), StoreError>>;
     /// A claimed row went out.
@@ -520,6 +526,26 @@ impl FollowupStore for PgFollowups {
                     other => Answer::of(other),
                 })),
             }
+        })
+    }
+
+    fn cancel_claimed<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Followup>, StoreError>> {
+        Box::pin(async move {
+            if !uuid_ok(&[id]) {
+                return Ok(None);
+            }
+            let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE session_followups SET status = 'cancelled', held_until = NULL, updated_at = now()
+                  WHERE id = $1::uuid AND status = 'dispatching' RETURNING {COLUMNS}"
+            )))
+            .bind(id)
+            .fetch_optional(&self.0)
+            .await
+            .map_err(|e| err(&e))?;
+            Ok(row.as_ref().map(read))
         })
     }
 
@@ -999,6 +1025,23 @@ impl FollowupStore for MemFollowups {
             }
             Some(r) if r.status == FollowupStatus::Pending => Err(Answer::Done),
             _ => Err(s.answer(id, owner_id)),
+        });
+        ready(Ok(out))
+    }
+
+    fn cancel_claimed<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Followup>, StoreError>> {
+        let out = self.with(|s| {
+            s.rows
+                .iter_mut()
+                .find(|r| r.id == id && r.status == FollowupStatus::Dispatching)
+                .map(|r| {
+                    r.status = FollowupStatus::Cancelled;
+                    r.held_until = None;
+                    r.clone()
+                })
         });
         ready(Ok(out))
     }

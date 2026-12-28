@@ -377,9 +377,10 @@ Effort: medium.
   checking again after the claim that the turn is the same and no `/stop`
   came. The echo carries `promoted: true`, so the sender's tab moves the card
   into the turn as a waiting steer.
-- **Order.** Parked messages join in the order they were sent. An `auto`
-  message sent while some are still parked parks behind them instead of
-  steering ahead.
+- **Order.** Parked messages join in the order they were sent (a token
+  taken when the send is answered). An `auto` message sent while some are
+  still parked parks behind them instead of steering ahead. A
+  `chat.queue.reorder` does not change that order.
 - **Edits.** A row under edit is not taken (`claim_unheld`): it and the rows
   parked after it wait until the edit is saved or given up.
 - **It runs as its own turn instead** if the turn's root ends first, another
@@ -387,13 +388,24 @@ Effort: medium.
   that takes no guidance, the input guard), the sender gets a second
   `queued` with `unparked: true` and the reason, and Stop & send is offered.
 - **Stop and delete.** A deleted row is not taken. A `/stop` since it was
-  parked cancels it, also when the stop came while it was being taken. A
-  crash leaves a pending row, restored as in point 3.
-- **`steer` mode** is still refused there, now with "The running turn is
-  still starting and cannot take messages yet."
-- **Not covered.** Channel `/steer` and REST `steer_from` keep their answer
-  (refused, still starting). The TUI shows the promoted message as another
-  client's promote.
+  parked cancels it, also when the stop came while it was being taken: a
+  claimed row is cancelled in one write (`cancel_claimed`), so it is never
+  pending again. A crash leaves the row pending (it runs, as in point 3)
+  or, while it was being taken, `interrupted` (listed, never replayed).
+- **`steer` mode** (the TUI's default) waits there too, in the same order,
+  but is kept nowhere. It is answered `steered` once the turn took it,
+  `refused` with "Dropped by /stop before the turn could take it." after a
+  `/stop`, and otherwise refused as before.
+- **Web activity.** A `parked` or `unparked` delivery does not change the
+  session's activity strip: the message is not a turn of its own to wait for.
+- **Not covered.**
+  - Channel `/steer`, REST `steer_from` and `chat.queue.promote` in that
+    window are refused, now saying the turn is still starting.
+  - A TUI sending `auto` while another tab's turn of the same person starts
+    gets its message promoted. Its own turn then ends through the grace
+    period after the root ends.
+  - A `/stop` that lands between the last check and the hand-over gives the
+    steer to the stopping turn, as a direct steer at that moment would be.
 
 - Migration `0220_session_followups` adds the table. It also has `turn_id`,
   `spoken`, `output_mode`, `has_files` and `file_refs`, so a restored message

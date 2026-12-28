@@ -157,6 +157,8 @@ test('a message kept for the starting turn joins it once it runs (S5 point 5)', 
   await expect(card).toHaveCount(1);
   // It is going to join this turn: nothing to stop for.
   await expect(card.getByRole('button', { name: 'Stop & send' })).toHaveCount(0);
+  // Not a turn of its own: the session still shows the running one.
+  await expect(page.getByRole('region', { name: 'Chat activity' }).getByRole('status')).toHaveText('Working');
   // The turn runs and the server steers it in.
   gateway.event('chat.queue.updated', { sessionId: SESSION, items: [] }, SESSION);
   gateway.event('chat.message', { role: 'user', content: frame.content, injected: true, promoted: true, messageId: 'm-5', turnId: frame.turnId }, SESSION, { source: 'steer:conn-1' });
