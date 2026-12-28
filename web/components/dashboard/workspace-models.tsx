@@ -31,7 +31,7 @@ function ModelSelect({ label, name, setting, general, models, onChoose }: {
         {models.map(model => <option key={model.name} value={model.name}>{model.name}</option>)}
       </select>
     </label>
-    {broken && <p id={reason} className="project-error">{setting.reason ?? 'This model cannot be used now.'} Agents that need it fail until you choose another one.</p>}
+    {broken && <p id={reason} className="project-error">{setting.reason ?? 'This model cannot be used now.'} {setting.name === 'background' && setting.scope === 'topic' ? 'These jobs do not run until you choose another one.' : 'Agents that need it fail until you choose another one.'}</p>}
   </div>;
 }
 
@@ -111,7 +111,7 @@ export function WorkspaceModels({ workspaceId, models, onChange }: {
     {options && <>
       <ul aria-label="Models by topic" className="setup-models">{options.topics.map(topic => <li key={topic.topic}>
         <h3>{topic.label}</h3>
-        {topic.topic === 'background' && <p className="project-hint">Small jobs beside the chat, such as remembering facts. Each is one call, so there is no backup and no executor.</p>}
+        {topic.topic === 'background' && <p className="project-hint">Small jobs beside the chat, such as remembering facts. Each is one call, so there is no backup and no executor.{!topic.primary && ' No general model is set, so they are off: a model here turns them on in this workspace, and they use tokens.'}</p>}
         <div className="setup-model-fields">{topic.slots.map(slot => {
           const use = { scope: 'topic', name: topic.topic, slot } as const;
           return <ModelSelect key={slot} label={SLOT_LABELS[slot]} name={`${topic.label}: ${SLOT_LABELS[slot]}`} setting={models.find(model => same(model, use))}

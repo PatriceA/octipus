@@ -252,6 +252,7 @@ test('background jobs have a primary only', async ({ authenticatedPage: page }) 
   const { puts } = await openSetup(page);
   const row = page.getByRole('list', { name: 'Models by topic' }).getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Background' }) });
   await expect(row).toContainText('no backup and no executor');
+  await expect(row).toContainText('a model here turns them on in this workspace, and they use tokens');
   await expect(row.getByRole('combobox')).toHaveCount(1);
   await expect(page.getByText('The backup steps in for agents and pipeline steps when their model fails, not for the chat\'s own answer.')).toBeVisible();
   await field(page, 'Background: Primary').selectOption('small-model');
@@ -295,6 +296,11 @@ test('a model that cannot be used any more is named with the reason', async ({ a
   await expect(primary).toHaveAttribute('aria-invalid', 'true');
   await primary.selectOption('big-model');
   await expect(page.getByText('is turned off')).toHaveCount(0);
+});
+
+test('an unusable background model says that its jobs do not run', async ({ authenticatedPage: page }) => {
+  await openSetup(page, { models: [setModel({ name: 'background', modelName: 'old-model', available: false, reason: "The model 'old-model' is turned off." })] });
+  await expect(field(page, 'Background: Primary')).toHaveAccessibleDescription(/is turned off\. These jobs do not run until you choose another one\.$/);
 });
 
 test('models changed elsewhere are shown before they are replaced', async ({ authenticatedPage: page }) => {
