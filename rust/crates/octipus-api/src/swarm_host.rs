@@ -1267,7 +1267,7 @@ async fn run_child(
         allowed,
         resume_key,
         requested_model: route.routed.model_id.clone(),
-        start_model: start_row.model_id.clone(),
+        start_model: (start_row.model_id.clone(), start_row.name.clone()),
         fork: fork_run,
         allow_backup,
         inherited_tree: parent.tree.clone(),
@@ -1536,8 +1536,8 @@ struct ChildRun<'a> {
     resume_key: Option<String>,
     /// `appliedRoutePolicy.primaryModel`: the lane's routed model.
     requested_model: String,
-    /// The model the child's first attempt runs on.
-    start_model: String,
+    /// The model the child's first attempt runs on, and its row's name.
+    start_model: (String, String),
     allow_backup: bool,
     /// A worktree child's ancestor tree, which this child works in too.
     inherited_tree: Option<std::path::PathBuf>,
@@ -1776,9 +1776,12 @@ impl ChildRun<'_> {
             result: Err(ChildError::Other(e)),
             counters: None,
         };
-        // The attempt's model: the start model, or the lane backup.
+        // The attempt's model: the start model, or the lane backup, which may
+        // be another row with the same model id.
         let moved;
-        let row = if attempt.model.model_id == self.start_model {
+        let (id, name) = &self.start_model;
+        let to = &attempt.model;
+        let row = if to.model_id == *id && (to.name.is_empty() || to.name == *name) {
             self.row
         } else {
             let found = row_for(
