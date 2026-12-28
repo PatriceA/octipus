@@ -196,6 +196,18 @@ pub struct AcpClient {
     finished: bool,
 }
 
+/// `1.6.3-beta.2` as `[1, 6, 3]`: the numbers before any suffix, with
+/// missing ones as 0, so `1.5` equals `1.5.0`.
+fn version_parts(version: &str) -> [u64; 4] {
+    let core = version.trim().trim_start_matches('v');
+    let core = core.split(['-', '+', ' ']).next().unwrap_or_default();
+    let mut parts = core.split('.').map(|p| {
+        let digits: String = p.chars().take_while(char::is_ascii_digit).collect();
+        digits.parse().unwrap_or(0)
+    });
+    [(); 4].map(|()| parts.next().unwrap_or(0))
+}
+
 fn line(v: &Value) -> String {
     stringify(v) + "\n"
 }
@@ -398,6 +410,10 @@ impl AcpClient {
             return step;
         }
         match id {
+            INITIALIZE if let Some(old) = self.too_old(result) => {
+                step.events.push(self.failed(&old));
+                return step;
+            }
             INITIALIZE => step.write.push(match self.launch.auth_method {
                 Some(method) => {
                     request(AUTHENTICATE, "authenticate", &json!({ "methodId": method }))
@@ -425,6 +441,19 @@ impl AcpClient {
             step.write.extend(self.send_unread());
         }
         step
+    }
+
+    /// Why the agent cannot run, when it says (`agentInfo.version`) it is
+    /// older than [`Flavor::since`]. An agent that does not say is tried.
+    fn too_old(&self, initialized: &Value) -> Option<String> {
+        let flavor = self.launch.flavor;
+        let version = initialized["agentInfo"]["version"].as_str()?;
+        (version_parts(version) < version_parts(flavor.since)).then(|| {
+            format!(
+                "{} {version} is too old: Octipus needs {} or later. Update it on this machine.",
+                flavor.name, flavor.since
+            )
+        })
     }
 
     fn open_session(&mut self) -> String {
@@ -1024,6 +1053,39 @@ mod tests {
         assert_eq!(sent(&step.write)[0]["params"]["prompt"][0]["text"], "more");
         let step = app.step(&ended(5, "end_turn"));
         assert_eq!(step.events[0]["type"], STEER_READ);
+    }
+
+    #[test]
+    fn versions_compare_by_number() {
+        assert!(version_parts("1.10") > version_parts("1.9.9"));
+        assert_eq!(version_parts("1.5"), version_parts("1.5.0"));
+        assert_eq!(version_parts("v1.6.3-beta.2"), version_parts("1.6.3"));
+        assert!(version_parts("1.0.129") >= version_parts(COPILOT.since));
+        assert!(version_parts("1.0.99") < version_parts(COPILOT.since));
+    }
+
+    /// An agent older than its flavor needs ends the run at start, saying so;
+    /// one that names no version, or a new enough one, is tried.
+    #[test]
+    fn an_agent_too_old_ends_the_run_at_start() {
+        let mut app = AcpClient::new(launch("go"));
+        let step = app.step(&json!({ "id": 1, "result": {
+            "agentInfo": { "name": "Antigravity ACP Server", "version": "1.4.9" } } }));
+        assert!(step.write.is_empty(), "no session is opened");
+        assert_eq!(
+            outcome(&step.events),
+            (
+                "ERROR",
+                "Antigravity 1.4.9 is too old: Octipus needs 1.5 or later. Update it on this machine."
+            )
+        );
+        assert!(app.finished() && app.opened());
+        for info in [json!({}), json!({ "agentInfo": { "version": "1.6.3" } })] {
+            let mut app = AcpClient::new(launch("go"));
+            let step = app.step(&json!({ "id": 1, "result": info }));
+            assert_eq!(sent(&step.write)[0]["method"], "session/new");
+            assert!(step.events.is_empty());
+        }
     }
 
     #[test]

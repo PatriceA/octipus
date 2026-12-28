@@ -67,6 +67,8 @@ leave Copilot's default or enter the name of a model your plan offers. Octipus r
 [Agent Client Protocol](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server)
 server of GitHub Copilot CLI, which GitHub calls a public preview. Tested with
 1.0.129 against a local model provider, not yet with a Copilot subscription.
+Octipus needs 1.0.129 or later: an older Copilot that reports its version ends
+the run at start and says so.
 
 **Sign-in.** Run `copilot login` on the machine as the user Octipus runs as.
 `COPILOT_GITHUB_TOKEN` of the server is passed only for a model with
@@ -1068,7 +1070,8 @@ is not used here.
 
 By default a message to a running Antigravity agent waits for its next Octipus
 tool result. Set the environment variable `OCTIPUS_ANTIGRAVITY_TRANSPORT=acp` and
-restart to run `agy acp` instead (Antigravity 1.5 or newer, tested with 1.6.3).
+restart to run `agy acp` instead (Antigravity 1.5 or newer, tested with 1.6.3;
+an older one that reports its version ends the run at start and says so).
 A message then joins the running turn, and the model reads it with its next
 request. Conversations continue across both settings.
 

@@ -892,8 +892,10 @@ flavors in `octipus-tools/src/cli_agent/acp.rs`):
 
 What is still open belongs to F3 and F4, not here:
 
-- The minimum version (`Flavor::since`) is only named in the error shown when
-  no session opens. Nothing checks it at start.
+- The minimum version (`Flavor::since`) is checked at start (2026-12-28):
+  an agent whose `initialize` answer names an older `agentInfo.version`
+  ends the run with "<name> <version> is too old" before a session opens.
+  One that names no version is tried, and the old hint stays on its error.
 - Cursor and OpenCode are not added yet.
 - Antigravity on ACP is off by default because of its 3-minute limit on a
   tool call. A lead, to try in a local session with a Google account
