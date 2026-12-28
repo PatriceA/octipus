@@ -146,8 +146,9 @@ order sent; one under edit waits for the edit, and a `/stop` cancels them. If
 the turn's agent ends first or another turn runs, it runs as its own turn. If
 the running agent refuses it, the sender gets a second `chat.delivery`
 (`queued`, `unparked: true`, `reason`) and it runs as its own turn. A `steer`
-sent then waits in the same order, kept nowhere, and is answered once that
-turn took it, or refused (after a `/stop`, or when the turn ended first).
+sent then is kept and answered the same way (where messages are kept;
+otherwise it is refused: "The running turn is still starting and cannot take
+messages yet.").
 
 A buffered CLI root (`bufferOutput`: Mistral Vibe) reads guidance
 only with a later Octipus tool response and otherwise reports it unhandled at

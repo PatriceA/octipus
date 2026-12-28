@@ -2676,7 +2676,7 @@ async fn stop_and_send_runs_the_unread_steer_next() {
 
 /// S5 point 5: a message sent while its sender's turn is reserved but its
 /// agent has not started is kept, and joins that turn once it runs. A
-/// `steer` waits for it too, kept nowhere, and joins first: it came first.
+/// `steer` is kept the same way and joins first: it came first.
 #[tokio::test]
 async fn a_message_for_a_turn_still_starting_joins_it_once_it_runs() {
     let gate = Arc::new(Notify::new());
@@ -2715,9 +2715,11 @@ async fn a_message_for_a_turn_still_starting_joins_it_once_it_runs() {
     assert_eq!(kept["outcome"], "queued", "{kept}");
     assert_eq!(kept["parked"], true);
     assert!(kept["followupId"].is_string());
-    assert!(
-        delivery(&rig, "t2").is_none(),
-        "the steer waits for its turn"
+    let held = delivery(&rig, "t2").expect("the steer's answer");
+    assert_eq!(
+        (&held["outcome"], &held["parked"]),
+        (&json!("queued"), &json!(true)),
+        "{held}"
     );
     // The turn starts; its first model call waits while the kept message
     // joins it.
@@ -2729,9 +2731,9 @@ async fn a_message_for_a_turn_still_starting_joins_it_once_it_runs() {
             .any(|p| p["promoted"] == true && p["turnId"] == "t3")
     })
     .await;
-    rig.until("the steer delivered", |r| delivery(r, "t2").is_some())
+    rig.until("the steer promoted", |r| promoted(r).len() == 2)
         .await;
-    assert_eq!(delivery(&rig, "t2").unwrap()["outcome"], "steered");
+    assert_eq!(promoted(&rig), [json!("t2"), json!("t3")]);
     gate.notify_one();
     first.await.unwrap();
     parked.await.unwrap();
@@ -2874,21 +2876,23 @@ async fn a_stop_cancels_a_parked_message() {
         .await;
     let id = parked_id(&rig, "t2").unwrap();
     let steer = rig.spawn_send(json!({"type": "chat.send", "sessionId": SESSION, "content": "Only steer.", "turnId": "t3", "mode": "steer"}));
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    rig.until("the steer parked", |r| parked_id(r, "t3").is_some())
+        .await;
+    let steer_id = parked_id(&rig, "t3").unwrap();
     rig.service.stop_queued(SESSION, USER);
     steer.await.unwrap();
-    let refused = rig
-        .replies
-        .lock()
-        .unwrap()
-        .iter()
-        .find(|v| v["type"] == "chat.delivery" && v["turnId"] == "t3")
-        .cloned()
-        .expect("the steer's answer");
-    assert_eq!(refused["outcome"], "refused");
-    assert_eq!(
-        refused["reason"],
-        "Dropped by /stop before the turn could take it."
+    rig.until("the steer's row cancelled", |r| {
+        r.queue
+            .rows()
+            .iter()
+            .any(|row| row.id == steer_id && row.status == FollowupStatus::Cancelled)
+    })
+    .await;
+    assert!(
+        rig.published("chat.error")
+            .iter()
+            .any(|p| p["turnId"] == "t3" && p["cancelled"] == true),
+        "the stop answers for it"
     );
     rig.until("the row cancelled", |r| {
         r.queue

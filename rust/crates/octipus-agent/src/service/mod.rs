@@ -596,7 +596,6 @@ struct ParkedWait {
 const PARK_LONGEST: Duration = Duration::from_mins(2);
 const PARKED_BEHIND: &str =
     "Your earlier messages join the running turn first; this one joins after them.";
-const STOPPED_PARKED: &str = "Dropped by /stop before the turn could take it.";
 
 const STEER_UNCONFIRMED: &str = "The turn ended just as it took this message; it may not have been acted on. Send it again if you miss an answer.";
 
@@ -2102,8 +2101,6 @@ impl<F: RootAgentFactory> AgentService<F> {
         steer
     }
 
-    /// [`Self::steer_running_root`], with the client's id for the message and
-    /// the client it came from: an unread steer is queued again with them (S8).
     /// Why nothing running takes the user's message: their own turn may be
     /// reserved with its agent not running yet.
     fn no_turn_reason(&self, session_id: &str, user_id: &str) -> &'static str {
@@ -2118,6 +2115,8 @@ impl<F: RootAgentFactory> AgentService<F> {
         }
     }
 
+    /// [`Self::steer_running_root`], with the client's id for the message and
+    /// the client it came from: an unread steer is queued again with them (S8).
     async fn steer_root_as(
         &self,
         session_id: &str,
@@ -2392,106 +2391,92 @@ impl<F: RootAgentFactory> AgentService<F> {
             // Uploads not yet stored as session files are never steered.
             let uploads = send.has_files && send.file_refs.is_empty();
             let owner = conn.user_id.as_str();
-            // A `steer` that waited for its turn keeps its place meanwhile.
-            let mut waited: Option<ParkedRow> = None;
-            loop {
-                let steer = if uploads {
-                    SteerAttempt::no(
-                        self.turns.is_running(sid),
-                        "A message with uploads is never steered; it runs as its own turn.",
-                    )
-                } else if waited.is_none() && self.parked_ahead(sid, owner) {
-                    // Behind messages parked for this turn: it joins after them.
-                    SteerAttempt::no(false, PARKED)
-                } else {
-                    self.steer_root_as(
-                        sid,
-                        owner,
-                        &send.content,
-                        SteerFrom {
-                            turn_id: send.turn_id.as_deref(),
-                            source: &conn.client_type,
-                            sent_at: None,
-                            spoken: send.spoken,
-                            output_mode: send.output_mode.as_deref(),
-                            workspace_id: send.workspace_id.as_deref(),
-                            requeue: true,
-                            notify: send.notify,
-                            files: &send.file_refs,
-                        },
-                    )
-                    .await
+            // The owner's own turn, reserved, its root not ended (S5 point 5).
+            let joinable = || {
+                self.turns
+                    .joinable_turn(sid)
+                    .filter(|(_, o)| o.as_deref() == Some(owner))
+                    .map(|(turn, _)| turn)
+            };
+            let steer = if uploads {
+                SteerAttempt::no(
+                    self.turns.is_running(sid),
+                    "A message with uploads is never steered; it runs as its own turn.",
+                )
+            } else if self.parked_ahead(sid, owner) && joinable().is_some() {
+                // Behind messages parked for this turn: it joins after them.
+                SteerAttempt::no(false, PARKED)
+            } else {
+                self.steer_root_as(
+                    sid,
+                    owner,
+                    &send.content,
+                    SteerFrom {
+                        turn_id: send.turn_id.as_deref(),
+                        source: &conn.client_type,
+                        sent_at: None,
+                        spoken: send.spoken,
+                        output_mode: send.output_mode.as_deref(),
+                        workspace_id: send.workspace_id.as_deref(),
+                        requeue: true,
+                        notify: send.notify,
+                        files: &send.file_refs,
+                    },
+                )
+                .await
+            };
+            if steer.steered {
+                let mut payload =
+                    json!({"role": "user", "content": send.content, "injected": true});
+                if send.spoken {
+                    payload["spoken"] = json!(true);
+                }
+                // Its row and turn: what a client drops if it goes back to the queue.
+                if let Some(id) = &steer.message_id {
+                    payload["messageId"] = json!(id);
+                }
+                if let Some(t) = &send.turn_id {
+                    payload["turnId"] = json!(t);
+                }
+                self.publish(
+                    "chat.message",
+                    format!("steer:{}", conn.connection_id),
+                    owner,
+                    sid,
+                    payload,
+                );
+                deliver("steered", None, steer.reason.as_deref());
+                return;
+            }
+            // Its agent has not started: the message is kept on its row and
+            // joins the turn once it runs, `auto` and `steer` alike (a
+            // `steer` only where rows are kept).
+            if !steer.running
+                && !uploads
+                && !send.content.trim_start().starts_with('/')
+                && !is_session_control_message(&send.content)
+                && (mode == "auto" || self.followups.is_some())
+                && let Some(turn) = joinable()
+            {
+                let entry = self.park(sid, owner);
+                let wait = ParkedWait {
+                    turn,
+                    stops: self.stops(sid, owner),
+                    token: entry.token,
                 };
-                if steer.steered {
-                    let mut payload =
-                        json!({"role": "user", "content": send.content, "injected": true});
-                    if send.spoken {
-                        payload["spoken"] = json!(true);
-                    }
-                    // Its row and turn: what a client drops if it goes back to the queue.
-                    if let Some(id) = &steer.message_id {
-                        payload["messageId"] = json!(id);
-                    }
-                    if let Some(t) = &send.turn_id {
-                        payload["turnId"] = json!(t);
-                    }
-                    self.publish(
-                        "chat.message",
-                        format!("steer:{}", conn.connection_id),
-                        owner,
-                        sid,
-                        payload,
-                    );
-                    deliver("steered", None, steer.reason.as_deref());
-                    return;
-                }
-                // The owner's turn is reserved but its agent has not started
-                // (S5 point 5): `auto` is kept on its row and joins the turn
-                // once it runs; `steer` waits for it here, kept nowhere.
-                let joinable = (!steer.running
-                    && !uploads
-                    && !send.content.trim_start().starts_with('/')
-                    && !is_session_control_message(&send.content))
-                .then(|| self.turns.joinable_turn(sid))
-                .flatten()
-                .filter(|(_, o)| o.as_deref() == Some(owner))
-                .map(|(turn, _)| turn);
-                if let Some(turn) = joinable
-                    && waited.is_none()
-                {
-                    let entry = self.park(sid, owner);
-                    let wait = ParkedWait {
-                        turn,
-                        stops: self.stops(sid, owner),
-                        token: entry.token,
-                    };
-                    if mode == "auto" {
-                        parked_for = Some((wait, entry));
-                    } else {
-                        let deadline = tokio::time::Instant::now() + PARK_LONGEST;
-                        if self.wait_turn_runs(sid, owner, wait, deadline).await == Waited::Stopped
-                        {
-                            deliver("refused", None, Some(STOPPED_PARKED));
-                            return;
-                        }
-                        // Once more, still first in line.
-                        waited = Some(entry);
-                        continue;
-                    }
-                }
-                if mode == "steer" {
-                    let reason = if joinable.is_some() {
-                        Some(STILL_STARTING)
-                    } else {
-                        steer.reason.as_deref()
-                    };
-                    deliver("refused", None, reason);
-                    return;
-                }
-                if steer.running {
-                    queued_because = steer.reason;
-                }
-                break;
+                parked_for = Some((wait, entry));
+            }
+            if mode == "steer" && parked_for.is_none() {
+                let reason = if !steer.running && joinable().is_some() {
+                    Some(STILL_STARTING)
+                } else {
+                    steer.reason.as_deref()
+                };
+                deliver("refused", None, reason);
+                return;
+            }
+            if steer.running {
+                queued_because = steer.reason;
             }
         }
 
@@ -2545,9 +2530,10 @@ impl<F: RootAgentFactory> AgentService<F> {
             }
             _ => None,
         };
-        if durable.is_none() {
-            // Not kept: nothing to join the turn with later.
-            parked_for = None;
+        if durable.is_none() && parked_for.take().is_some() && mode == "steer" {
+            // Not kept: a `steer` never runs as its own turn.
+            deliver("refused", None, Some(STILL_STARTING));
+            return;
         }
         if interrupted == Some("stopped") {
             deliver("restarted", None, None);
@@ -3109,7 +3095,13 @@ impl<F: RootAgentFactory> AgentService<F> {
                 .reason
                 .unwrap_or_else(|| "No turn is running to steer.".into())
         };
-        // Stopped since it was parked: cancelled where it is, never pending again.
+        // A parked row: held against a `/stop`'s cancel (it takes this lock),
+        // so one stopped since is cancelled where it is, never pending again,
+        // and one put back before a stop is cancelled by it.
+        let _edits = match stops {
+            Some(_) => Some(self.queue_edits.lock().await),
+            None => None,
+        };
         if stops.is_some_and(|s| s != self.stops(sid, owner)) {
             self.cancel_stopped(store, owner, &row.id).await;
         } else if let Err(err) = store.unclaim(&row.id).await {
@@ -3274,14 +3266,12 @@ impl<F: RootAgentFactory> AgentService<F> {
                             Ok(Some(unconfirmed)) => Some(json!({"type": "chat.delivery",
                                 "sessionId": sid, "mode": row.mode, "outcome": "steered",
                                 "reason": unconfirmed})),
-                            Err(_) if stopped() => {
-                                self.cancel_stopped(store, owner, &row.id).await;
-                                None
-                            }
                             // The running root refused it: Stop & send is offered.
-                            Err(why) if same_turn() => Some(json!({"type": "chat.delivery",
+                            Err(why) if same_turn() && self.owner_root_runs(sid, owner) => {
+                                Some(json!({"type": "chat.delivery",
                                 "sessionId": sid, "mode": row.mode, "outcome": "queued",
-                                "unparked": true, "reason": why, "followupId": row.id})),
+                                "unparked": true, "reason": why, "followupId": row.id}))
+                            }
                             // Joined; or the turn just ended: it runs next, as its own.
                             Ok(None) | Err(_) => None,
                         };

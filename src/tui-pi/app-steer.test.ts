@@ -117,6 +117,32 @@ test('a turn that takes no steer queues it; an unconfirmed steer says so', async
   await t.app.stop();
 });
 
+test('a steer kept while the turn is starting joins it, and is never sent twice (S5 point 5)', async () => {
+  const t = mount();
+  t.submit('first');
+  t.submit('use the staging database');
+  const steer = t.turnId();
+  const reason = 'The turn is still starting: your message joins it once it runs.';
+  gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: steer, followupId: 'f-1', reason, parked: true });
+  // Kept by the server: not sent again, still waiting.
+  expect(t.chats()).toEqual(['first', 'use the staging database']);
+  expect(t.screen()).toContain(reason);
+  expect(t.screen()).toContain('Steer · waiting to be read');
+  // The turn runs; the server steers it in (the promoted echo).
+  gateway.listener({ kind: 'delivery', outcome: 'steered', turnId: steer });
+  gateway.listener({ kind: 'steering', stage: 'submitted', id: 'batch-1', count: 1 });
+  gateway.listener({ kind: 'steering', stage: 'read', id: 'batch-1' });
+  expect(t.screen()).toContain('Sent mid-turn: the agent read it');
+  // One the running agent refused after all runs as its own turn: still not sent again.
+  t.submit('and keep the logs');
+  const second = t.turnId();
+  gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: second, followupId: 'f-2', reason, parked: true });
+  gateway.listener({ kind: 'delivery', outcome: 'queued', turnId: second, followupId: 'f-2', reason: 'The running agent cannot take guidance.' });
+  expect(t.chats()).toEqual(['first', 'use the staging database', 'and keep the logs']);
+  expect(t.screen()).toContain('The running agent cannot take guidance. It waits for the turn to end.');
+  await t.app.stop();
+});
+
 test('Esc puts the steers the agent had not read back in the composer, ahead of the queue', async () => {
   const t = mount();
   t.submit('first');

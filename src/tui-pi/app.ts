@@ -607,10 +607,17 @@ export class OctipusTuiApp {
   }
 
   /** What the server did with a steer of this client (`chat.delivery`). */
-  private steerAnswered(turnId: string, outcome: string, reason?: string): void {
+  private steerAnswered(turnId: string, outcome: string, reason?: string, followupId?: string, parked?: boolean): void {
     const steer = this.steers.get(turnId);
     if (!steer) return;
-    if (outcome === 'steered' && !reason) {
+    if (outcome === 'queued' && parked) {
+      // The turn is still starting: the server keeps it and steers it in once it runs (S5 point 5).
+      this.queue.setHint(reason ?? 'The turn is still starting: your message joins it once it runs.', 5000);
+    } else if (outcome === 'queued' && followupId) {
+      // Kept by the server, which runs it as its own turn: not sent again.
+      this.steers.delete(turnId);
+      this.queue.setHint(`${reason ?? 'The running turn takes no steer.'} It waits for the turn to end.`, 5000);
+    } else if (outcome === 'steered' && !reason) {
       steer.delivered = true;
       this.steersRead(this.steerReceipts.steered(turnId));
     } else if (outcome === 'steered') {
@@ -1211,7 +1218,7 @@ export class OctipusTuiApp {
         if (this.queuedTurns.has(event.turnId) || this.dropped.has(event.turnId)) this.queuedStarted(event.turnId);
         return {};
       case 'delivery':
-        if (event.turnId && this.steers.has(event.turnId)) { this.steerAnswered(event.turnId, event.outcome, event.reason); return {}; }
+        if (event.turnId && this.steers.has(event.turnId)) { this.steerAnswered(event.turnId, event.outcome, event.reason, event.followupId, event.parked); return {}; }
         if (event.turnId && this.kept.has(event.turnId)) { this.keptAnswered(event.turnId, event.outcome, event.reason, event.followupId); return {}; }
         if (!this.turn?.turnId || event.turnId !== this.turn.turnId) return {};
         // Folded into a turn already running (another tab's): no answer of

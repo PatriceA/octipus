@@ -389,21 +389,20 @@ Effort: medium.
   `queued` with `unparked: true` and the reason, and Stop & send is offered.
 - **Stop and delete.** A deleted row is not taken. A `/stop` since it was
   parked cancels it, also when the stop came while it was being taken: a
-  claimed row is cancelled in one write (`cancel_claimed`), so it is never
-  pending again. A crash leaves the row pending (it runs, as in point 3)
-  or, while it was being taken, `interrupted` (listed, never replayed).
-- **`steer` mode** (the TUI's default) waits there too, in the same order,
-  but is kept nowhere. It is answered `steered` once the turn took it,
-  `refused` with "Dropped by /stop before the turn could take it." after a
-  `/stop`, and otherwise refused as before.
+  claimed row is cancelled in one write (`cancel_claimed`). A row put back
+  is put back under the lock a `/stop`'s cancel takes, so that cancel finds
+  it. A crash leaves the row pending (it runs, as in point 3) or, while it
+  was being taken, `interrupted` (listed, never replayed).
+- **`steer` mode** (the TUI's default) is parked the same way, on its row,
+  where rows are kept (otherwise it is refused, "still starting"). If it
+  does not join, it runs as its own turn, as a refused TUI steer did before.
+  The TUI keeps a `parked` steer as waiting and never sends again one the
+  server kept. A `promoted` echo is its "steered" answer.
 - **Web activity.** A `parked` or `unparked` delivery does not change the
   session's activity strip: the message is not a turn of its own to wait for.
 - **Not covered.**
   - Channel `/steer`, REST `steer_from` and `chat.queue.promote` in that
     window are refused, now saying the turn is still starting.
-  - A TUI sending `auto` while another tab's turn of the same person starts
-    gets its message promoted. Its own turn then ends through the grace
-    period after the root ends.
   - A `/stop` that lands between the last check and the hand-over gives the
     steer to the stopping turn, as a direct steer at that moment would be.
 
