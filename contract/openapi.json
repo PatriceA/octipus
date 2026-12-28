@@ -1089,6 +1089,9 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "listenIn": {
+                    "type": "boolean"
+                  },
                   "maxUnpromptedPerDay": {
                     "maximum": 48,
                     "minimum": 1,
@@ -28995,6 +28998,9 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "listenIn": {
+                    "type": "boolean"
+                  },
                   "maxUnpromptedPerDay": {
                     "maximum": 48,
                     "minimum": 1,

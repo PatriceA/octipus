@@ -240,3 +240,178 @@ test('without speech recognition it asks for typing, and Escape hides it', async
   await page.keyboard.press('Escape');
   await expect.poll(() => asked(page, 'quick_ask_hide')).toHaveLength(1);
 });
+
+/** Drags files over the panel and drops them, as the webview reports it. Returns whether the page kept them from the webview, which opens a file nobody took in place of the app. */
+const dropFiles = (page: Page, ...files: Array<{ name: string; size: number }>) => page.getByRole('main', { name: 'Quick ask' }).evaluate((panel, files) => {
+  const dataTransfer = new DataTransfer();
+  for (const { name, size } of files) dataTransfer.items.add(new File([new Uint8Array(size)], name));
+  const fire = (type: string) => panel.dispatchEvent(new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true }));
+  fire('dragover');
+  return !fire('drop');
+}, files);
+
+async function uploads(page: Page, status = 200) {
+  const bodies: string[] = [];
+  await page.route('**/api/modules', route => json(route, 200, { modules: [], enabled: [], capabilities: [] }));
+  await page.route('**/api/sessions/sess-1/attachments', route => {
+    bodies.push(route.request().postDataBuffer()?.toString('latin1') ?? '');
+    const uploaded = [...bodies.at(-1)!.matchAll(/filename="([^"]+)"/g)].map(([, name]) => ({ path: `up/${name}`, name }));
+    return status === 200 ? json(route, 200, { uploaded }) : json(route, status, { error: 'The disk is full.' });
+  });
+  return bodies;
+}
+
+test('files dropped on the panel go with the next message, and only with that one', async ({ authenticatedPage: page }) => {
+  await desktop(page, false);
+  const sent = await server(page, true);
+  const bodies = await uploads(page);
+  await page.goto('/quick-ask');
+  const input = page.getByRole('textbox', { name: 'Ask your companion' });
+  await expect(input).toBeVisible();
+  expect(await dropFiles(page, { name: 'report.pdf', size: 9 }, { name: 'wrong.txt', size: 3 }, { name: 'empty.txt', size: 0 })).toBe(true);
+  const list = page.getByRole('list', { name: 'Attached files' });
+  await expect(list.getByRole('listitem')).toHaveCount(2);
+  await expect(page.getByText('empty.txt is empty.')).toBeVisible();
+  await page.getByRole('button', { name: 'Remove wrong.txt' }).click();
+  await input.fill('sum this up');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: /release notes/ })).toBeVisible();
+  expect(bodies).toHaveLength(1);
+  expect(sent).toEqual([{ sessionId: 'sess-1', message: 'sum this up', outputMode: 'inline', turnId: expect.any(String), fileRefs: [{ path: 'up/report.pdf' }] }]);
+
+  // Over the reply, and without a word typed.
+  await dropFiles(page, { name: 'photo.png', size: 5 });
+  await expect(list.getByRole('listitem')).toHaveCount(1);
+  await input.press('Enter');
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1]).toMatchObject({ message: 'Attached: photo.png', fileRefs: [{ path: 'up/photo.png' }] });
+});
+
+test('a spoken question takes the dropped files along', async ({ authenticatedPage: page }) => {
+  await desktop(page, false);
+  const sent = await server(page, true);
+  await uploads(page);
+  await page.route('**/api/voice/transcribe', route => json(route, 200, { text: 'what does it say' }));
+  await page.goto('/quick-ask');
+  await expect(page.getByRole('textbox', { name: 'Ask your companion' })).toBeVisible();
+  await dropFiles(page, { name: 'report.pdf', size: 9 });
+  await shortcut(page, 'press');
+  await expect(page.getByText('Listening…')).toBeVisible();
+  await page.waitForTimeout(600);
+  await shortcut(page, 'release');
+  await expect.poll(() => sent).toMatchObject([{ message: 'what does it say', fileRefs: [{ path: 'up/report.pdf' }] }]);
+});
+
+test('a question that could not be sent stays in the panel with its files', async ({ authenticatedPage: page }) => {
+  await desktop(page, false);
+  const sent = await server(page, true);
+  await uploads(page, 500);
+  await page.goto('/quick-ask');
+  const input = page.getByRole('textbox', { name: 'Ask your companion' });
+  await expect(input).toBeVisible();
+  await dropFiles(page, { name: 'report.pdf', size: 9 });
+  await input.fill('sum this up');
+  await input.press('Enter');
+  await expect(page.getByText('Not sent: The disk is full.')).toBeVisible();
+  await expect(input).toHaveValue('sum this up');
+  await expect(page.getByRole('button', { name: 'Remove report.pdf' })).toBeVisible();
+  expect(sent).toEqual([]);
+});
+
+test('with protection levels on, dropped files need a sensitivity first', async ({ authenticatedPage: page }) => {
+  await desktop(page, false);
+  const sent = await server(page, true);
+  await uploads(page);
+  await page.route('**/api/modules', route => json(route, 200, { modules: [], enabled: ['protection'], capabilities: [], protection: { localModel: null, localModels: [], preferred: null, externalConfidential: false, missing: 'No local model is set up.' } }));
+  await page.goto('/quick-ask');
+  const input = page.getByRole('textbox', { name: 'Ask your companion' });
+  await expect(input).toBeVisible();
+  await dropFiles(page, { name: 'report.pdf', size: 9 });
+  const level = page.getByLabel('Attachment sensitivity');
+  await expect(level).toBeInViewport({ ratio: 1 });
+  await input.fill('sum this up');
+  await input.press('Enter');
+  await expect(page.getByText('Not sent: Choose how sensitive the files are, then send.')).toBeVisible();
+  await expect(input).toHaveValue('sum this up');
+  expect(sent).toEqual([]);
+  // The panel has no room for the Models page.
+  await expect(page.getByRole('link', { name: 'Open Models' })).toHaveCount(0);
+  await level.selectOption('2');
+  await input.press('Enter');
+  await expect.poll(() => sent).toMatchObject([{ message: 'sum this up', fileRefs: [{ path: 'up/report.pdf', protectionLevel: 2 }] }]);
+});
+
+test('protection switched on in the main window meanwhile is noticed', async ({ authenticatedPage: page }) => {
+  await desktop(page, false);
+  const sent = await server(page, true);
+  await uploads(page);
+  await page.goto('/quick-ask');
+  const input = page.getByRole('textbox', { name: 'Ask your companion' });
+  await expect(input).toBeVisible();
+  await dropFiles(page, { name: 'report.pdf', size: 9 });
+  await expect(page.getByRole('button', { name: 'Remove report.pdf' })).toBeVisible();
+  await expect(page.getByLabel('Attachment sensitivity')).toHaveCount(0);
+  await page.route('**/api/modules', route => json(route, 200, { modules: [], enabled: ['protection'], capabilities: [] }));
+  await input.press('Enter');
+  await expect(page.getByLabel('Attachment sensitivity')).toBeVisible();
+  expect(sent).toEqual([]);
+});
+
+test('files go when the panel is dismissed; an upload that fails while it is hidden brings it back', async ({ authenticatedPage: page }) => {
+  await desktop(page, false);
+  await server(page, true);
+  await uploads(page);
+  let fail!: () => void;
+  const gate = new Promise<void>(resolve => { fail = resolve; });
+  await page.route('**/api/sessions/sess-1/attachments', async route => { await gate; return json(route, 500, { error: 'The disk is full.' }); });
+  await page.goto('/quick-ask');
+  const input = page.getByRole('textbox', { name: 'Ask your companion' });
+  await expect(input).toBeVisible();
+  const remove = page.getByRole('button', { name: 'Remove report.pdf' });
+  await dropFiles(page, { name: 'report.pdf', size: 9 });
+  await expect(remove).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(remove).toHaveCount(0);
+
+  await dropFiles(page, { name: 'report.pdf', size: 9 });
+  await input.fill('sum this up');
+  await input.press('Enter');
+  await expect(page.getByText('Thinking…')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => (await asked(page, 'quick_ask_hide')).length).toBe(2);
+  fail();
+  await expect.poll(async () => (await asked(page, 'quick_ask_show')).length).toBe(1);
+  await expect(page.getByText('Not sent: The disk is full.')).toBeVisible();
+  await expect(remove).toBeVisible();
+});
+
+test('files are not taken while the panel is busy', async ({ authenticatedPage: page }) => {
+  await desktop(page, false);
+  await server(page, true);
+  await page.route('**/api/chat', () => {});
+  await page.goto('/quick-ask');
+  await page.getByRole('textbox', { name: 'Ask your companion' }).fill('write the notes');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Thinking…')).toBeVisible();
+  expect(await dropFiles(page, { name: 'report.pdf', size: 9 })).toBe(true);
+  await expect(page.getByText('Thinking…')).toBeVisible();
+});
+
+test('a file or link dropped where nothing takes it does not replace the desktop app, signed in or not', async ({ page }) => {
+  await desktop(page, false);
+  await stubGateway(page);
+  await page.goto('/login');
+  const field = page.locator('input').first();
+  await expect(field).toBeVisible();
+  const refused = (what: 'file' | 'link' | 'text', where: 'body' | 'input') => page.evaluate(([what, where]) => {
+    const dataTransfer = new DataTransfer();
+    if (what === 'file') dataTransfer.items.add(new File(['x'], 'report.pdf'));
+    else dataTransfer.setData(what === 'link' ? 'text/uri-list' : 'text/plain', 'https://example.invalid/');
+    return !document.querySelector(where)!.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }));
+  }, [what, where] as const);
+  await expect.poll(() => refused('file', 'body')).toBe(true);
+  expect(await refused('file', 'input')).toBe(true);
+  expect(await refused('link', 'body')).toBe(true);
+  expect(await refused('link', 'input')).toBe(false);
+  expect(await refused('text', 'body')).toBe(false);
+});

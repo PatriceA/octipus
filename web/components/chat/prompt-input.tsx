@@ -16,6 +16,7 @@ import { type Ref, useCallback, useEffect, useId, useImperativeHandle, useRef, u
 import type { RealtimeState } from '@/hooks/useVoiceRealtime';
 import { randomId } from '@/lib/random-id';
 import { api } from '@/lib/api';
+import { admitFiles, MAX_FILES } from '@/lib/attach-files';
 import { useModules } from '@/lib/modules';
 import type { TranscribeAnswer } from '@/lib/types/voice';
 import { cn } from '@/lib/utils';
@@ -150,24 +151,8 @@ function truncateFilename(name: string, maxLen = 20): string {
 const ACCEPTED_TYPES =
   'image/*,audio/*,text/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.md,.log,.js,.jsx,.ts,.tsx,.py,.rs,.go,.java,.c,.cpp,.h,.sh,.sql,.json,.yaml,.yml,.toml,.xml,.csv,.tsv,.html,.css';
 
-/** What the server takes per message (`POST /sessions/:id/attachments`). */
-const MAX_FILES = 10;
-const MAX_FILE_BYTES = 10 * 1024 * 1024;
 /** From this size on, pasted text is attached as a file instead of typed in. */
 const LARGE_PASTE_BYTES = 32 * 1024;
-
-/** The files the server would take of `files`, with room for `room` more, and why the others were left out. */
-function admitFiles(files: File[], room: number): { admitted: File[]; refused: string | null } {
-  const reasons: string[] = [];
-  const sound = files.filter((file) => {
-    if (file.size === 0) reasons.push(`${file.name} is empty.`);
-    else if (file.size > MAX_FILE_BYTES) reasons.push(`${file.name} is larger than 10 MB.`);
-    else return true;
-    return false;
-  });
-  if (sound.length > room) reasons.push(`A message takes at most ${MAX_FILES} files.`);
-  return { admitted: sound.slice(0, Math.max(0, room)), refused: reasons.length ? reasons.join(' ') : null };
-}
 
 const MAX_HISTORY = 50;
 /** The web client's own command; the server's list is the terminal's too. */

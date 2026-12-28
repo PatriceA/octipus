@@ -12,6 +12,8 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 /** Whether the shortcut is still down: the panel may load after the press. */
 export const quickAskHeld = () => call<boolean>('quick_ask_held');
 export const hideQuickAsk = () => call<void>('quick_ask_hide');
+/** Show the hidden panel again, without taking the keyboard. */
+export const showQuickAsk = () => call<void>('quick_ask_show');
 /** Give the panel the keyboard; it opens without it. */
 export const focusQuickAsk = () => call<void>('quick_ask_focus');
 /** Show the main window on `session`; on the companion page without one. */

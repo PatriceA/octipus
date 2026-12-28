@@ -811,7 +811,7 @@ fn group_json() -> String {
            'timezone', g.timezone, 'maxUnpromptedPerDay', g.max_unprompted_per_day,
            'minMinutesBetween', g.min_minutes_between, 'lastUnpromptedAt', {},
            'unpromptedDay', g.unprompted_day, 'unpromptedCount', g.unprompted_count,
-           'workspaceId', g.workspace_id, 'createdAt', {}, 'updatedAt', {})",
+           'workspaceId', g.workspace_id, 'listenIn', g.listen_in, 'createdAt', {}, 'updatedAt', {})",
         iso("g.last_unprompted_at"),
         iso("g.created_at"),
         iso("g.updated_at"),
@@ -884,6 +884,7 @@ fn group_patch(b: &Map<String, Value>) -> Result<Map<String, Value>, Failure> {
             "timezone" => v.as_str().is_some_and(|t| (1..=64).contains(&utf16_len(t))),
             "maxUnpromptedPerDay" => int_in(v, 1.0, 48.0),
             "minMinutesBetween" => int_in(v, 10.0, 1440.0),
+            "listenIn" => v.is_boolean(),
             _ => false,
         };
         if !ok {
@@ -971,6 +972,7 @@ pub(crate) async fn set_group_channel(
         ("timezone", "timezone", "text"),
         ("maxUnpromptedPerDay", "max_unprompted_per_day", "smallint"),
         ("minMinutesBetween", "min_minutes_between", "smallint"),
+        ("listenIn", "listen_in", "boolean"),
     ];
     // `SETTINGS_KEYS` order: the audit's `settings` object.
     let mut settings = Map::new();

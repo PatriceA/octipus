@@ -776,7 +776,7 @@ subscribers as before.
 | GET | `/api/admin/approvals` | Pending root-agent approvals of every user (admin); a space's only for its members |
 | POST | `/api/admin/approvals/:id/resolve` | Answer someone else's approval: `{approved, reason, response?}` (reason required, audited) |
 | GET | `/api/admin/group-channels` | Every group-channel enrolment (admin) |
-| PATCH | `/api/admin/group-channels/:id` | Change an enrolment's mode, quiet hours or rate limit (admin, audited) |
+| PATCH | `/api/admin/group-channels/:id` | Change an enrolment's mode, quiet hours, rate limit or `listenIn` (admin, audited) |
 | DELETE | `/api/admin/group-channels/:id` | Remove an enrolment (admin, audited) |
 
 Requests and approvals are answered by their requester on every other path
@@ -1198,7 +1198,7 @@ override); another user's enrolment answers 404.
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/me/group-channels` | My enrolled group channels |
-| PATCH | `/api/me/group-channels/:id` | Set mode (`mention`/`listen`/`proactive`), quiet hours, timezone and rate limits |
+| PATCH | `/api/me/group-channels/:id` | Set mode (`mention`/`listen`/`proactive`), quiet hours, timezone, rate limits and `listenIn` (messages posted in a thread while a turn runs there reach it as context; default `true`, see [CHANNELS.md](CHANNELS.md#steering-and-listening-in-a-group-thread)) |
 | DELETE | `/api/me/group-channels/:id` | Remove the enrolment |
 | POST | `/api/me/group-channels/:id/bind` | Bind the channel to a space I own: `{workspaceId, acknowledged: true, roomId?}`. `roomId` becomes the main thread; other threads get a room on first use. Audited ([SPACES.md → Group channels bound to a space](SPACES.md#group-channels-bound-to-a-space)) |
 | DELETE | `/api/me/group-channels/:id/bind` | Unbind it (the channel's owner, or an owner of the space) |

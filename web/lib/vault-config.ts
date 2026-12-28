@@ -7,9 +7,9 @@ export interface VaultKeyEntry {
   /**
    * When set, the key is saved through the settings endpoint
    * (`PUT /api/settings/<settingsKey>`) instead of a raw vault write.
-   * Required for secrets whose value is cached in the runtime config at boot
-   * (e.g. `litellm.apiKey`) — the settings path stores them system-scoped AND
-   * triggers hot-reload, so a raw vault write would stay stale until restart.
+   * Required for secrets the backend reads system-scoped: the settings path
+   * stores them that way. For `litellm.apiKey` it also reloads the running
+   * config; the chat bots read theirs at server start.
    */
   settingsKey?: string;
 }
@@ -104,21 +104,22 @@ export const OAUTH_KEY_GROUPS: VaultKeyGroup[] = [
  * Channel bot secrets. Each is read **system-scoped** by the backend
  * (`getSystemSecret`) — one bot per instance, with end-users linking their own
  * chat via `/link`. They use `settingsKey` so a save goes through
- * `PUT /api/settings/<key>`, which stores them system-scoped AND hot-reloads
- * the channel (a raw user-scoped vault write is invisible to the channel — the
- * exact foot-gun that left Telegram unable to connect). Admin-only.
+ * `PUT /api/settings/<key>`, which stores them system-scoped (a raw user-scoped
+ * vault write is invisible to the channel — the exact foot-gun that left
+ * Telegram unable to connect). The bot reads them when the server starts.
+ * Admin-only.
  */
 export const CHANNEL_KEY_GROUPS: VaultKeyGroup[] = [
   {
     title: 'Telegram Bot',
-    description: 'Bot token from @BotFather. Stored system-wide; users link their own chat with /link.',
+    description: 'Bot token from @BotFather. Stored system-wide; restart the backend after saving. Users link their own chat with /link.',
     keys: [
       { label: 'Bot Token', vaultName: 'telegram_bot_token', settingsKey: 'telegram.botToken', placeholder: '123456:ABC-DEF...' },
     ],
   },
   {
     title: 'Slack App',
-    description: 'Credentials from your Slack app (Socket Mode). Stored system-wide; users link their Slack account with /link.',
+    description: 'Credentials from your Slack app (Socket Mode). Stored system-wide; restart the backend after saving. Users link their Slack account with /link.',
     keys: [
       { label: 'Bot Token', vaultName: 'slack_bot_token', settingsKey: 'slack.botToken', placeholder: 'xoxb-...' },
       { label: 'App Token', vaultName: 'slack_app_token', settingsKey: 'slack.appToken', placeholder: 'xapp-...' },
@@ -141,14 +142,14 @@ export const CHANNEL_KEY_GROUPS: VaultKeyGroup[] = [
   },
   {
     title: 'Microsoft Teams',
-    description: 'Bot app password (client secret). App ID and Tenant ID are set under Settings → Channels. Stored system-wide.',
+    description: 'Bot app password (client secret). App ID and Tenant ID are set under Settings → Channels. Stored system-wide; restart the backend after saving.',
     keys: [
       { label: 'App Password', vaultName: 'teams_app_password', settingsKey: 'teams.appPassword' },
     ],
   },
   {
     title: 'WhatsApp Business',
-    description: 'Cloud API credentials. Phone number ID and verify token are set under Settings → Channels. Stored system-wide.',
+    description: 'Cloud API credentials. Phone number ID and verify token are set under Settings → Channels. Stored system-wide; restart the backend after saving.',
     keys: [
       { label: 'Access Token', vaultName: 'whatsapp_access_token', settingsKey: 'whatsapp.accessToken' },
       { label: 'App Secret', vaultName: 'whatsapp_app_secret', settingsKey: 'whatsapp.appSecret' },
