@@ -395,23 +395,37 @@ fn describe(row: Option<&ModelChoice>) -> String {
     )
 }
 
-/// `routeMismatchMessage`. `executor_of`: set when `resolved` is the lane's
-/// executor, carrying the lane's primary if any.
+/// What decided the model a child runs on.
+#[derive(Debug, Clone, Copy)]
+pub enum RoutedBy<'a> {
+    /// The lane's primary.
+    Lane,
+    /// The lane's executor, for a child with a plan; with the primary, if any.
+    Executor(Option<&'a ModelChoice>),
+    /// The workspace's model for this role.
+    Role(&'a str),
+}
+
+/// `routeMismatchMessage`.
 #[must_use]
 pub fn route_mismatch_message(
     requested: &str,
     lane: &str,
     resolved: &ModelChoice,
-    executor_of: Option<Option<&ModelChoice>>,
+    by: RoutedBy<'_>,
 ) -> String {
-    let bound = match executor_of {
-        Some(primary) => format!(
+    let bound = match by {
+        RoutedBy::Executor(primary) => format!(
             "Planned children of the '{lane}' lane run on its executor '{}' (primary '{}')",
             describe(Some(resolved)),
             describe(primary)
         ),
-        None => format!(
+        RoutedBy::Lane => format!(
             "The '{lane}' lane is bound to '{}'",
+            describe(Some(resolved))
+        ),
+        RoutedBy::Role(role) => format!(
+            "This workspace runs the role '{role}' on '{}', whatever the lane",
             describe(Some(resolved))
         ),
     };
@@ -667,20 +681,27 @@ pub async fn route_refusal(
     {
         // A planned child is checked against its executor; name the lane's
         // primary beside it.
-        let primary = if route.via_executor {
-            resolve_by_topic(registry, host, who, &route.lane, false)
+        let (primary, role);
+        let by = if route.via_executor {
+            primary = resolve_by_topic(registry, host, who, &route.lane, false)
                 .await
                 .ok()
                 .flatten()
-                .map(|r| choice(&r))
+                .map(|r| choice(&r));
+            RoutedBy::Executor(primary.as_ref())
         } else {
-            None
+            role = setting(registry, who, &route.lane, Slot::Primary)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|set| set.role);
+            role.as_deref().map_or(RoutedBy::Lane, RoutedBy::Role)
         };
         return Some(route_mismatch_message(
             requested,
             &route.lane,
             &route.routed,
-            route.via_executor.then_some(primary.as_ref()),
+            by,
         ));
     }
     route

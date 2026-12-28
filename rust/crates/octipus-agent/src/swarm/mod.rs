@@ -77,7 +77,7 @@ pub use reaper::{
 pub use receipt::{RECEIPT_NOT_CERTIFIED, SideEffectCounters, SwarmReceipt};
 pub use routing::{
     ChildRoute, MAX_REASON_CHARS, PreSpawn, PreSpawnRoute, RegistryBackup, Requester, RouteHost,
-    Target, as_lane, canonical_topic, check_model_availability, describe_model,
+    RoutedBy, Target, as_lane, canonical_topic, check_model_availability, describe_model,
     is_personal_bindable_topic, personal_row_allowed, resolve_by_name, resolve_by_topic,
     resolve_child_model, route_around_unavailable, route_mismatch_message, route_refusal,
 };

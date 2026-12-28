@@ -16,7 +16,7 @@ use axum::http::{HeaderMap, HeaderValue};
 use octipus_agent::handoff::strip_pipeline_control_blocks as strip;
 use octipus_models::registry::{ModelConfigRow, ModelRegistry};
 use octipus_models::resolve::{Requester, resolve_by_topic};
-use octipus_models::workspace::{ResolveError, Slot, workspace_setting};
+use octipus_models::workspace::{ResolveError, Slot, workspace_setting, workspace_settings};
 use serde_json::{Map, Value, json};
 
 use crate::AppState;
@@ -1561,6 +1561,22 @@ async fn lanes(c: &Caller, state: &Arc<AppState>) -> Result<String, String> {
             shown(state, primary).await,
             shown(state, backup).await,
             executor(c, state, &registry, lane).await?,
+        ));
+    }
+    let mut roles = Vec::new();
+    for set in workspace_settings(&registry, c.workspace_id.as_deref(), Some(&c.user_id))
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        if let Some(role) = &set.role {
+            let model = set.model(&registry).await.map(Some);
+            roles.push(format!("  {role}: {}", shown(state, model).await));
+        }
+    }
+    if !roles.is_empty() {
+        out.push(format!(
+            "roles (a child with one of these roles runs on this model instead of its lane's primary; one with a plan still runs on the executor):\n{}",
+            roles.join("\n")
         ));
     }
     Ok(out.join("\n"))

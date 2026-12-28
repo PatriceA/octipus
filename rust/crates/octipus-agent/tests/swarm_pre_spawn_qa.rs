@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use futures_util::future::BoxFuture;
 use octipus_agent::swarm::{
-    MAX_REASON_CHARS, ModelChoice, PreSpawnRoute, RouteHost, Target, as_lane,
+    MAX_REASON_CHARS, ModelChoice, PreSpawnRoute, RouteHost, RoutedBy, Target, as_lane,
     route_around_unavailable, route_mismatch_message,
 };
 use octipus_models::BreakerStatus;
@@ -153,12 +153,17 @@ fn refusal_reasons_keep_exact_limit_and_truncate_only_above_it() {
         name: "row".to_owned(),
         from_workspace: false,
     };
-    let base = route_mismatch_message("", "build", &resolved, None);
+    let base = route_mismatch_message("", "build", &resolved, RoutedBy::Lane);
     let remaining = MAX_REASON_CHARS - base.len();
-    let exact = route_mismatch_message(&"x".repeat(remaining), "build", &resolved, None);
+    let exact = route_mismatch_message(&"x".repeat(remaining), "build", &resolved, RoutedBy::Lane);
     assert_eq!(exact.len(), MAX_REASON_CHARS);
     assert!(!exact.ends_with('…'));
-    let over = route_mismatch_message(&"x".repeat(remaining + 1), "build", &resolved, None);
+    let over = route_mismatch_message(
+        &"x".repeat(remaining + 1),
+        "build",
+        &resolved,
+        RoutedBy::Lane,
+    );
     assert_eq!(over.encode_utf16().count(), MAX_REASON_CHARS);
     assert!(over.ends_with('…'));
 }

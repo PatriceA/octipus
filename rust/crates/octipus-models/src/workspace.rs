@@ -52,12 +52,29 @@ pub enum ResolveError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Setting {
     pub model_name: String,
+    /// The role it is for; `None`: it is for a topic.
+    pub role: Option<String>,
     /// `the role 'coding'` or `the backup of the topic 'build'`, for messages.
     what: String,
     user: String,
 }
 
 impl Setting {
+    /// From `(scope, name, slot, model_name)`.
+    fn of((scope, name, slot, model_name): (String, String, String, String), user: &str) -> Self {
+        let role = (scope == "role").then(|| name.clone());
+        Self {
+            model_name,
+            what: match (&role, slot.as_str()) {
+                (Some(_), _) => format!("the role '{name}'"),
+                (None, "primary") => format!("the topic '{name}'"),
+                (None, slot) => format!("the {slot} of the topic '{name}'"),
+            },
+            role,
+            user: user.to_owned(),
+        }
+    }
+
     /// The model's row.
     ///
     /// # Errors
@@ -122,8 +139,8 @@ pub async fn workspace_setting(
     if topic_kind(topic) != "text" {
         return Ok(None);
     }
-    let found: Option<(String, String, String)> = sqlx::query_as(
-        "SELECT m.scope, m.name, m.model_name
+    let found: Option<(String, String, String, String)> = sqlx::query_as(
+        "SELECT m.scope, m.name, m.slot, m.model_name
            FROM workspace_models m JOIN workspaces w ON w.id = m.workspace_id
           WHERE m.workspace_id = $1::uuid AND w.kind = 'personal' AND w.user_id = $2::uuid
             AND m.slot = $5
@@ -137,13 +154,34 @@ pub async fn workspace_setting(
     .bind(slot.as_str())
     .fetch_optional(registry.db())
     .await?;
-    Ok(found.map(|(scope, name, model_name)| Setting {
-        model_name,
-        what: match (scope.as_str(), slot) {
-            ("role", _) => format!("the role '{name}'"),
-            (_, Slot::Primary) => format!("the topic '{name}'"),
-            (_, slot) => format!("the {} of the topic '{name}'", slot.as_str()),
-        },
-        user: user.to_owned(),
-    }))
+    Ok(found.map(|row| Setting::of(row, user)))
+}
+
+/// Everything `workspace` sets for the work of `user`, topics after roles.
+/// None for a shared space and another user's workspace.
+///
+/// # Errors
+/// Database failure.
+pub async fn workspace_settings(
+    registry: &ModelRegistry,
+    workspace: Option<&str>,
+    user: Option<&str>,
+) -> Result<Vec<Setting>, sqlx::Error> {
+    let (Some(workspace), Some(user)) = (
+        workspace.filter(|w| is_uuid(w)),
+        user.filter(|u| is_uuid(u)),
+    ) else {
+        return Ok(Vec::new());
+    };
+    let rows: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT m.scope, m.name, m.slot, m.model_name
+           FROM workspace_models m JOIN workspaces w ON w.id = m.workspace_id
+          WHERE m.workspace_id = $1::uuid AND w.kind = 'personal' AND w.user_id = $2::uuid
+          ORDER BY m.scope, m.name, m.slot",
+    )
+    .bind(workspace)
+    .bind(user)
+    .fetch_all(registry.db())
+    .await?;
+    Ok(rows.into_iter().map(|row| Setting::of(row, user)).collect())
 }

@@ -331,6 +331,7 @@ async fn the_lane_list_and_a_side_question_know_the_models() {
     ])
     .await;
     let _folders = Folders::new(&pool, &fake).await;
+    setting(&pool, "agent.promptTier", "full", "string").await;
     add(&pool, &["ws-model", "exec-model", "off-model"]).await;
     let state = whole(&pool);
     let app = router(Arc::clone(&state));
@@ -351,6 +352,7 @@ async fn the_lane_list_and_a_side_question_know_the_models() {
         .iter()
         .find_map(|c| tool_results(c).remove("ll"))
         .expect("the list");
+    assert!(!told.contains("roles ("), "{told}");
     for line in [
         "primary: ws-model (set by this workspace)",
         "backup: This workspace uses the model 'off-model' for the backup of the topic 'build', but it is turned off.",
@@ -364,6 +366,93 @@ async fn the_lane_list_and_a_side_question_know_the_models() {
         .await;
     assert_eq!(asked(&fake, "SIDE-RUN").await, "ws-model");
     drop(live);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// Whether `text` was sent to a model, waiting for it.
+async fn sent(fake: &Fake, text: &str) -> bool {
+    for _ in 0..200 {
+        let found = fake
+            .chats
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c["messages"].to_string().contains(text));
+        if found {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    false
+}
+
+/// An agent that follows the list of topics is not refused: it names the
+/// models of roles, and so does the refusal of another model.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_lane_list_and_a_refusal_name_the_model_of_a_role() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let spawn = |when: &str, model: &str| {
+        json!({"when": when, "content": "", "tool_calls": [call("sp", "spawn_child", &json!({
+            "role": "coding", "taskBrief": format!("CHILD-OF-{when} look"), "routePolicy": {"primaryModel": model},
+        }))]})
+    };
+    let fake = Fake::start(vec![
+        json!({"when": "CHILD-OF-", "content": "CHILD-DONE"}),
+        json!({"when": "LANES-RUN", "content": "", "tool_calls": [call("ll", "list_lanes", &json!({}))]}),
+        spawn("WITH-THE-LANES", "lane-model"),
+        spawn("WITH-THE-ROLES", "coder-model"),
+    ])
+    .await;
+    let _folders = Folders::new(&pool, &fake).await;
+    setting(&pool, "agent.promptTier", "full", "string").await;
+    add(&pool, &["lane-model", "coder-model", "off-model"]).await;
+    role_tools(&pool, "coding", &json!(["filesystem"])).await;
+    let app = router(whole(&pool));
+    let mut set = everywhere("lane-model");
+    set.push(role("coding", "coder-model"));
+    set.push(role("review", "off-model"));
+    save(&app, WS_A, set).await;
+    exec(
+        &pool,
+        "UPDATE model_config SET is_enabled = false WHERE name = 'off-model'",
+    )
+    .await;
+
+    chat(&app, "LANES-RUN").await;
+    let told = fake
+        .chats
+        .lock()
+        .unwrap()
+        .iter()
+        .find_map(|c| tool_results(c).remove("ll"))
+        .expect("the list");
+    for line in [
+        "a child with one of these roles runs on this model instead of its lane's primary",
+        "  coding: coder-model (set by this workspace)",
+        "  review: This workspace uses the model 'off-model' for the role 'review', but it is turned off.",
+    ] {
+        assert!(told.contains(line), "{line}: {told}");
+    }
+
+    chat(&app, "WITH-THE-LANES").await;
+    assert!(
+        sent(
+            &fake,
+            "This workspace runs the role 'coding' on 'coder-model', whatever the lane"
+        )
+        .await,
+        "{:?}",
+        fake.chats.lock().unwrap()
+    );
+    chat(&app, "WITH-THE-ROLES").await;
+    assert_eq!(asked(&fake, "CHILD-OF-WITH-THE-ROLES").await, "coder-model");
+    assert!(!fake.chats.lock().unwrap().iter().any(|c| {
+        c["messages"][1]["content"]
+            .to_string()
+            .contains("CHILD-OF-WITH-THE-LANES")
+    }));
     drop(fake);
     pool.close().await;
     drop(pg);
