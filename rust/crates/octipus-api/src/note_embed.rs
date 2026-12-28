@@ -58,7 +58,9 @@ pub(crate) fn bound_state() -> Option<Arc<AppState>> {
 
 /// `generateAbstracts`' model call: the `background` row of `ws` (never a CLI
 /// agent) summarizing one chunk as install work billed to `user` in `ws`.
-/// `None`: nothing (usable) bound, abstracts stay off as in Node.
+/// `None`: nothing bound, abstracts stay off as in Node. A model the
+/// workspace sets but nobody can use is an error of the first chunk that
+/// needs it, logged once: many turns index nothing.
 pub(crate) async fn summarizer(
     state: &Arc<AppState>,
     user: &str,
@@ -69,12 +71,19 @@ pub(crate) async fn summarizer(
     use octipus_models::{Message, Request, UsageOptions};
     let db = state.db().ok()?.clone();
     let registry = Arc::new(ModelRegistry::new(db.clone()));
-    let row = octipus_memory::background::background_model(&db, user, ws)
-        .await
-        .inspect_err(|err| tracing::warn!(%err, "Chunks get no summaries"))
-        .ok()
-        .flatten()
-        .filter(|r| r.provider != "cli" && !r.model_id.is_empty())?;
+    let found = octipus_memory::background::background_model(&db, user, ws).await;
+    let row = match found {
+        Ok(row) => row,
+        Err(err) => {
+            let (why, logged) = (err.to_string(), std::sync::Once::new());
+            return Some(Arc::new(move |_| {
+                logged.call_once(|| tracing::warn!(%why, "Chunks get no summaries"));
+                let why = why.clone();
+                Box::pin(async move { Err(why) })
+            }));
+        }
+    };
+    let row = row.filter(|r| r.provider != "cli" && !r.model_id.is_empty())?;
     let model = crate::agent_host::KeyedProvider::new(state, row.clone());
     let (user, ws) = (user.to_owned(), ws.map(str::to_owned));
     Some(Arc::new(move |text: String| {
