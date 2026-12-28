@@ -65,7 +65,8 @@ export function QueuedMessages({ sessionId, items, running, cannotSteer, onHold,
           const isPending = item.status === 'pending';
           const isEditing = editing?.id === item.id;
           const steerRefusal = cannotSteer[item.id];
-          const steerable = !item.hasFiles && !item.content.trimStart().startsWith('/');
+          // One with files steers an agent that takes them mid-turn; the server says when not.
+          const steerable = !item.content.trimStart().startsWith('/');
           return (
             <li key={item.id}
               aria-label={`Queued: ${item.content}`}

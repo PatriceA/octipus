@@ -1102,6 +1102,7 @@ impl CliAgentRun {
                 id: None,
                 role: "system".into(),
                 content,
+                images: Vec::new(),
             });
         });
     }
@@ -1112,6 +1113,7 @@ impl CliAgentRun {
                 id: None,
                 role: role.into(),
                 content,
+                images: Vec::new(),
             });
         });
     }
@@ -1895,6 +1897,7 @@ mod tests {
             role: "user".into(),
             content: content.into(),
             id: id.map(str::to_owned),
+            images: Vec::new(),
         }
     }
 

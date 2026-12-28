@@ -410,7 +410,12 @@ The server answers every send with `chat.delivery` naming what it did:
 running root takes input mid-turn, else queue), `queue`, `steer` (refused when
 nothing running takes it) or `restart` (stop the running turn, run this message
 next, ahead of the queued turns). A buffered CLI root (Vibe, Antigravity)
-cannot take input mid-turn, so `auto` queues for it. `/stop` and `agent.stop` on
+cannot take input mid-turn, so `auto` queues for it. A message with files
+(`fileRefs`) steers only a root that takes files mid-turn: the native loop,
+which reads them as a turn does, and Claude Code, which gets its images in the
+same input frame as the text. The root's builder gives its steering queue a
+reader for them (`SteerFiles`, steering v2 S4 step 5); without one the message
+queues. `/stop` and `agent.stop` on
 the running root drop the caller's messages queued behind the running turn.
 Queued messages are kept in the database, so they survive a restart, and
 `chat.queue.*` lists, edits, cancels, reorders or steers them. See

@@ -724,7 +724,19 @@ impl WorkerHost for Host {
             && let Some(w) = self.worker.lock().unwrap().upgrade()
         {
             if let Some(m) = t["steer"].as_str() {
-                let _ = w.steer(Message::user(m));
+                let mut message = Message::user(m);
+                // A steer's images (S4 step 5): `{ mimeType, data }`.
+                if let Some(images) = t["images"].as_array() {
+                    message.images = images
+                        .iter()
+                        .map(|i| octipus_tools::cli_agent::args::CliImage {
+                            path: "shot.png".into(),
+                            mime_type: i["mimeType"].as_str().unwrap().into(),
+                            data: i["data"].as_str().unwrap().into(),
+                        })
+                        .collect();
+                }
+                let _ = w.steer(message);
             }
             if t["stop"] == json!(true) {
                 w.stop();
@@ -830,6 +842,7 @@ async fn rust_trace(root: &Path, s: &Value) -> Value {
                         id: None,
                         role: "assistant".into(),
                         content: result.clone(),
+                        images: Vec::new(),
                     });
                 });
                 turns.push(json!({ "result": result }));
@@ -1513,6 +1526,37 @@ async fn a_persons_message_does_not_wait_for_a_long_command() {
         assert_eq!(frame["origin"], json!({ "kind": "human" }));
     }
     assert_eq!(trace["state"]["steeringQueue"], json!([]));
+}
+
+/// A person's steer with an image goes in as the text and the image (S4 step 5).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_persons_steer_carries_its_images() {
+    let (trace, sent) = live_claude(
+        "claude-live-image",
+        &json!({ "triggers": [
+            { "when": "steer-marker", "steer": "Like this one.", "images": [{ "mimeType": "image/png", "data": "iVBORw0K" }] }] }),
+        vec![
+            "@read".into(),
+            READ.into(),
+            assistant("s2", "Done like the picture."),
+            ok_result("Done like the picture."),
+            "@exit 0".into(),
+        ],
+    )
+    .await;
+    assert_eq!(
+        trace["turns"][0]["result"], "Done like the picture.",
+        "{trace:#}"
+    );
+    assert_eq!(
+        sent[0]["message"]["content"],
+        json!([
+            { "type": "text", "text": "Like this one." },
+            { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "iVBORw0K" } }
+        ]),
+        "{sent:?}"
+    );
+    assert_eq!(sent[0]["priority"], "now");
 }
 
 /// An urgent message would withdraw an open permission request, so it waits for

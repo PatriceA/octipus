@@ -592,8 +592,8 @@ impl SteerAttempt {
 /// Give `content` to a run that was running a moment ago. When it has `ended`
 /// since: unread, the message is a normal turn's; read, it is never sent a
 /// second time, as it may have had effects.
-fn hand_over(steering: &Steering, content: &str, ended: impl FnOnce() -> bool) -> SteerAttempt {
-    let Some(ticket) = steering.steer(Message::user(content)) else {
+fn hand_over(steering: &Steering, message: Message, ended: impl FnOnce() -> bool) -> SteerAttempt {
+    let Some(ticket) = steering.steer(message) else {
         return SteerAttempt::no(true, "The running turn is already finishing.");
     };
     let ended = ended();
@@ -624,6 +624,9 @@ struct SteerFrom<'a> {
     /// the chat socket, who get the answer of the queued copy.
     requeue: bool,
     notify: bool,
+    /// The send's `fileRefs` (S4 step 5): steered only into an agent that
+    /// takes them mid-turn ([`Steering::files`]).
+    files: &'a [Value],
 }
 
 /// The connection a chat frame came on (`ConnectionContext`).
@@ -2043,7 +2046,33 @@ impl<F: RootAgentFactory> AgentService<F> {
             );
             return SteerAttempt::no(true, "The input guard blocked this message.");
         }
-        let attempt = hand_over(&steering, content, || {
+        // Files are read as the running turn takes them, or the message
+        // runs as its own turn.
+        let (message, meta) = if from.files.is_empty() {
+            (Message::user(content), json!({}))
+        } else {
+            let Some(reader) = steering.files() else {
+                return SteerAttempt::no(
+                    true,
+                    "The running agent takes no files mid-turn; the message runs as its own turn.",
+                );
+            };
+            match reader.attach(from.files, content).await {
+                Ok((block, files)) => {
+                    let mut message = Message::user(format!("{content}{block}"));
+                    message.media = files.media;
+                    (message, json!({ "attachments": files.stored }))
+                }
+                Err(err) => {
+                    tracing::warn!(%err, session_id, "A steer's files could not be read; it runs as its own turn");
+                    return SteerAttempt::no(
+                        true,
+                        "The files could not be read for the running turn; the message runs as its own turn.",
+                    );
+                }
+            }
+        };
+        let attempt = hand_over(&steering, message, || {
             agent.status() != AgentStatus::Running
         });
         if !attempt.steered {
@@ -2051,7 +2080,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         }
         let stored = self
             .store
-            .create_message(row(session_id, "user", content, None, json!({})), None)
+            .create_message(row(session_id, "user", content, None, meta), None)
             .await;
         let cursor = match &stored {
             Ok(Some(cursor)) => Some(cursor.clone()),
@@ -2069,8 +2098,15 @@ impl<F: RootAgentFactory> AgentService<F> {
             return attempt;
         };
         attempt.message_id = Some(cursor.id.clone());
-        self.label_steer(session_id, user_id, &steering, &cursor, from, attempt)
-            .await
+        self.label_steer(
+            session_id,
+            user_id,
+            &steering,
+            (&cursor, content),
+            from,
+            attempt,
+        )
+        .await
     }
 
     /// Label a stored steer for S8. An unconfirmed one is never put back:
@@ -2081,7 +2117,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         session_id: &str,
         user_id: &str,
         steering: &Steering,
-        cursor: &MessageCursor,
+        (cursor, content): (&MessageCursor, &str),
         from: SteerFrom<'_>,
         attempt: SteerAttempt,
     ) -> SteerAttempt {
@@ -2111,6 +2147,10 @@ impl<F: RootAgentFactory> AgentService<F> {
                 workspace_id: from.workspace_id.map(str::to_owned),
                 requeue: from.requeue,
                 notify: from.notify,
+                files: (!from.files.is_empty()).then(|| crate::steering::SentFiles {
+                    file_refs: from.files.to_vec(),
+                    content: content.to_owned(),
+                }),
             },
         );
         // The turn ended while the row was stored, and never read it: the
@@ -2230,10 +2270,12 @@ impl<F: RootAgentFactory> AgentService<F> {
 
         let mut queued_because = None;
         if mode == "auto" || mode == "steer" {
-            let steer = if send.has_files {
+            // Uploads not yet stored as session files are never steered.
+            let uploads = send.has_files && send.file_refs.is_empty();
+            let steer = if uploads {
                 SteerAttempt::no(
                     self.turns.is_running(sid),
-                    "A message with files is never steered; it runs as its own turn.",
+                    "A message with uploads is never steered; it runs as its own turn.",
                 )
             } else {
                 self.steer_root_as(
@@ -2249,6 +2291,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                         workspace_id: send.workspace_id.as_deref(),
                         requeue: true,
                         notify: send.notify,
+                        files: &send.file_refs,
                     },
                 )
                 .await
@@ -2612,7 +2655,16 @@ impl<F: RootAgentFactory> AgentService<F> {
             let new = followups::NewFollowup {
                 session_id: sid.to_owned(),
                 owner_id: label.owner_id.clone(),
-                content: steer.content.clone(),
+                content: label
+                    .files
+                    .as_ref()
+                    .map_or_else(|| steer.content.clone(), |f| f.content.clone()),
+                has_files: label.files.is_some(),
+                file_refs: label
+                    .files
+                    .as_ref()
+                    .map(|f| f.file_refs.clone())
+                    .unwrap_or_default(),
                 mode: "auto".to_owned(),
                 turn_id: label.turn_id.clone(),
                 spoken: label.spoken,
@@ -2624,7 +2676,6 @@ impl<F: RootAgentFactory> AgentService<F> {
                 } else {
                     label.source.clone()
                 },
-                ..followups::NewFollowup::default()
             };
             // The row is queued first and the stored message hidden after:
             // a failure in between leaves it in the conversation, not lost.
@@ -2810,8 +2861,8 @@ impl<F: RootAgentFactory> AgentService<F> {
         row: &followups::Followup,
     ) -> Option<String> {
         let owner = conn.user_id.as_str();
-        let why = if row.has_files {
-            Some("A message with files is never steered; it runs as its own turn.".to_owned())
+        let why = if row.has_files && row.file_refs.is_empty() {
+            Some("A message with uploads is never steered; it runs as its own turn.".to_owned())
         } else if row.content.trim_start().starts_with('/') {
             Some("A command is never a steer.".to_owned())
         } else {
@@ -2829,6 +2880,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                         workspace_id: row.workspace_id.as_deref(),
                         requeue: true,
                         notify: row.notify,
+                        files: &row.file_refs,
                     },
                 )
                 .await;
@@ -3299,17 +3351,17 @@ mod tests {
     fn a_message_for_an_ending_turn_runs_once() {
         // Nobody read it: it comes back out and runs as its own turn.
         let steering = Steering::default();
-        let unread = hand_over(&steering, "go", || true);
+        let unread = hand_over(&steering, Message::user("go"), || true);
         assert_eq!((unread.steered, unread.running), (false, false));
         assert!(steering.drain().is_empty());
         // The turn read it and then ended: said, and not sent again.
-        let read = hand_over(&steering, "go", || {
+        let read = hand_over(&steering, Message::user("go"), || {
             assert_eq!(steering.drain().len(), 1);
             true
         });
         assert_eq!((read.steered, read.running), (true, false));
         assert_eq!(read.reason.as_deref(), Some(STEER_UNCONFIRMED));
-        let live = hand_over(&steering, "go", || false);
+        let live = hand_over(&steering, Message::user("go"), || false);
         assert!(live.steered && live.running && live.reason.is_none());
     }
 

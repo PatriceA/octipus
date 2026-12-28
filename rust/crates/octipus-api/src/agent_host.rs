@@ -1039,6 +1039,37 @@ async fn supervisor_settings(
     })
 }
 
+/// Reads the files of a steer into a running root turn (S4 step 5), with
+/// the turn's model and folder.
+struct SteerFilesReader {
+    state: std::sync::Weak<AppState>,
+    scope: crate::chat_media::Scope,
+    row: ModelConfigRow,
+}
+
+impl octipus_agent::SteerFiles for SteerFilesReader {
+    fn attach<'a>(
+        &'a self,
+        files: &'a [Value],
+        message: &'a str,
+    ) -> futures_util::future::BoxFuture<
+        'a,
+        Result<(String, octipus_agent::service::Attached), String>,
+    > {
+        Box::pin(async move {
+            let state = self.state.upgrade().ok_or("The server is shutting down.")?;
+            Box::pin(crate::chat_media::attach(
+                &state,
+                &self.scope,
+                &self.row,
+                files,
+                message,
+            ))
+            .await
+        })
+    }
+}
+
 /// The factory's setup of one root turn.
 #[allow(clippy::too_many_lines)]
 #[allow(clippy::too_many_arguments)] // the turn's plan, as the factory reads it
@@ -1294,6 +1325,24 @@ async fn root_setup(
             memory + &hooks.text + &context
         }
     };
+    // A steer's files are read as this turn read its own (S4 step 5): only
+    // for an agent that takes images mid-turn (the native loop, Claude
+    // Code), and only where the turn itself reads attachments.
+    let takes_files = row.provider != "cli"
+        || octipus_tools::cli_agent::worker::cli_tool_for(&row.model_id)
+            .is_some_and(|t| t.adapter == "Claude Code");
+    let steer_files = (takes_files
+        && !email
+        && !group
+        && remote.is_none()
+        && !(supervisor.is_some() && companion.trigger != "user"))
+        .then(|| {
+            Arc::new(SteerFilesReader {
+                state: Arc::downgrade(&state),
+                scope: scope.clone(),
+                row: row.clone(),
+            }) as Arc<dyn octipus_agent::SteerFiles>
+        });
     let client = KeyedProvider::new(&state, row.clone())
         .in_session(session_id.clone())
         .with_media(scope);
@@ -1430,6 +1479,7 @@ async fn root_setup(
         },
         companion_autonomy: supervisor.map(|s| s.autonomy),
         executor,
+        steer_files,
     })
 }
 

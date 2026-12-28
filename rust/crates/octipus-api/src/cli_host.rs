@@ -310,11 +310,13 @@ fn split(req: &Request) -> (String, Vec<CliMessage>) {
                 id: None,
                 role: "user".into(),
                 content: format!("[tool result] {}", m.content),
+                images: Vec::new(),
             }),
             ref r => rest.push(CliMessage {
                 id: None,
                 role: r.as_str().into(),
                 content: m.content.clone(),
+                images: Vec::new(),
             }),
         }
     }
@@ -661,6 +663,7 @@ async fn agent_run(
                 id: None,
                 role: "system".into(),
                 content: system,
+                images: Vec::new(),
             });
         });
     }
@@ -687,6 +690,8 @@ async fn agent_run(
         agent_id: &agent_id,
         watcher: None,
     };
+    let scope = media.cloned();
+    let files_state = Arc::downgrade(state);
     live.watcher = crate::swarm_host::steering_of(state, &agent_id).map(|queue| {
         let run = Arc::downgrade(&run);
         tokio::spawn(async move {
@@ -704,10 +709,31 @@ async fn agent_run(
                 // be given back at the end (`give_back_steer`, S8).
                 let mut left = queue.drain_tickets().into_iter();
                 while let Some((ticket, m)) = left.next() {
+                    // A steer's images (S4 step 5), read as it goes in.
+                    let (images, unsupplied) = match (&scope, files_state.upgrade()) {
+                        (Some(scope), Some(state)) if !m.media.is_empty() => {
+                            crate::chat_media::cli_steer_images(&state, scope, &m.media)
+                                .await
+                                .unwrap_or_else(|err| {
+                                    (
+                                        Vec::new(),
+                                        vec![format!(
+                                            "[The attached images could not be supplied: {err}]"
+                                        )],
+                                    )
+                                })
+                        }
+                        _ => (Vec::new(), Vec::new()),
+                    };
+                    let content = std::iter::once(m.content.clone())
+                        .chain(unsupplied)
+                        .collect::<Vec<_>>()
+                        .join("\n");
                     let sent = run.steer(CliMessage {
                         role: "user".into(),
-                        content: m.content.clone(),
+                        content,
                         id: Some(ticket.to_string()),
+                        images,
                     });
                     if !sent {
                         queue.steer_again(ticket, m);

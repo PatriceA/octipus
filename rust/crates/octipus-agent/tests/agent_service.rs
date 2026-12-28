@@ -918,7 +918,8 @@ async fn a_steer_reaches_the_running_root_and_is_stored() {
             tokio::task::yield_now().await;
         }
         rig.send(json!({"type": "chat.steer", "sessionId": SESSION, "content": "Keep going.", "mode": "steer"})).await;
-        // A command is never steered, nor is a send with files.
+        // A command is never steered, nor are files into an agent that
+        // takes none mid-turn.
         let attempt = rig
             .service
             .steer_running_root(SESSION, USER, "/status")
@@ -937,7 +938,7 @@ async fn a_steer_reaches_the_running_root_and_is_stored() {
         [
             json!({"type": "chat.delivery", "sessionId": SESSION, "mode": "auto", "outcome": "queued", "ahead": 0}),
             json!({"type": "chat.delivery", "sessionId": SESSION, "mode": "steer", "outcome": "steered"}),
-            json!({"type": "chat.delivery", "sessionId": SESSION, "mode": "steer", "outcome": "refused", "reason": "A message with files is never steered; it runs as its own turn."}),
+            json!({"type": "chat.delivery", "sessionId": SESSION, "mode": "steer", "outcome": "refused", "reason": "The running agent takes no files mid-turn; the message runs as its own turn."}),
         ]
     );
     let injected: Vec<_> = rig
@@ -969,6 +970,97 @@ async fn a_steer_reaches_the_running_root_and_is_stored() {
             ("user", "Keep going."),
             ("assistant", "Second.")
         ]
+    );
+}
+
+/// Reads a steer's files the way the API's reader does: a text block and
+/// the images shown.
+struct Files;
+
+impl octipus_agent::SteerFiles for Files {
+    fn attach<'a>(
+        &'a self,
+        files: &'a [Value],
+        _message: &'a str,
+    ) -> BoxFuture<'a, Result<(String, octipus_agent::service::Attached), String>> {
+        Box::pin(async move {
+            let path = files[0]["path"].as_str().unwrap_or_default().to_owned();
+            Ok((
+                format!("\n\n--- Image attachment: {path} ---"),
+                octipus_agent::service::Attached {
+                    media: vec![octipus_models::Media {
+                        kind: octipus_models::MediaKind::Image,
+                        mime_type: "image/png".into(),
+                        path: Some(path.clone()),
+                        data: None,
+                        pages: None,
+                    }],
+                    stored: vec![json!({ "type": "image", "path": path })],
+                },
+            ))
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_steer_with_files_reaches_a_root_that_takes_them() {
+    let gate = Arc::new(Notify::new());
+    let model = Scripted {
+        replies: Arc::new(Mutex::new(VecDeque::from([
+            "First.".to_owned(),
+            "Second.".to_owned(),
+        ]))),
+        gate: Some(Arc::clone(&gate)),
+        ..Scripted::default()
+    };
+    let rig = Rig::new(ScriptedFactory(model.clone()), 4);
+    let turn =
+        rig.send(json!({"type": "chat.send", "sessionId": SESSION, "content": "Start the work."}));
+    let steer = async {
+        let root = loop {
+            let running = rig.service.runner.manager.get_by_session(SESSION);
+            if let Some(a) = running.iter().find(|a| a.status() == AgentStatus::Running)
+                && !model.seen.lock().unwrap().is_empty()
+            {
+                break a.id();
+            }
+            tokio::task::yield_now().await;
+        };
+        rig.service
+            .runner
+            .steering(&root)
+            .unwrap()
+            .take_files(Arc::new(Files));
+        rig.send(json!({"type": "chat.send", "sessionId": SESSION, "content": "Use this one.", "fileRefs": [{"path": "shot.png"}], "mode": "steer"})).await;
+        gate.notify_one();
+    };
+    tokio::join!(turn, steer);
+    let replies = rig.replies.lock().unwrap().clone();
+    assert_eq!(
+        replies[1],
+        json!({"type": "chat.delivery", "sessionId": SESSION, "mode": "steer", "outcome": "steered"})
+    );
+    // The model's next call reads the text with its files, and is shown the image.
+    let seen = model.seen.lock().unwrap();
+    let steered = seen[1]
+        .messages
+        .iter()
+        .find(|m| m.role == Role::User && m.content.starts_with("Use this one."))
+        .expect("the steer reached the model");
+    assert!(
+        steered
+            .content
+            .contains("--- Image attachment: shot.png ---")
+    );
+    assert_eq!(steered.media.len(), 1);
+    assert_eq!(steered.media[0].path.as_deref(), Some("shot.png"));
+    // Stored as sent, with its files.
+    let rows = rig.store.rows();
+    assert_eq!(rows[1].0, "user");
+    assert_eq!(rows[1].1, "Use this one.");
+    assert_eq!(
+        rows[1].2["attachments"],
+        json!([{ "type": "image", "path": "shot.png" }])
     );
 }
 
@@ -1920,6 +2012,7 @@ async fn a_toolbox_turn_gets_no_additional_mcp_or_plugin_tools() {
             companion_autonomy: None,
             companion_tools: Some(["companion__allowed".to_owned()].into()),
             executor: None,
+            steer_files: None,
         };
         Box::pin(std::future::ready(Ok(setup)))
     })
