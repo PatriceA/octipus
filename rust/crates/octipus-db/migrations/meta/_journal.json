@@ -1632,6 +1632,13 @@
       "when": 1797898601000,
       "tag": "0232_skill_example_prompt",
       "breakpoints": true
+    },
+    {
+      "idx": 233,
+      "version": "7",
+      "when": 1797898661000,
+      "tag": "0233_drop_cocoindex_server",
+      "breakpoints": true
     }
   ]
 }

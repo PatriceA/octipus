@@ -2057,7 +2057,6 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     .chain(routes::media::mount())
     .chain(routes::mail::mount())
     .chain(routes::email::mount())
-    .chain(routes::code_index::mount())
     .chain(routes::evaluations::reports::mount())
     .chain(routes::evaluations::jobs::mount())
     .chain(routes::openai_compat::mount())
