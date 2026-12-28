@@ -419,6 +419,11 @@ async fn companion_for_chat(
     kind: &str,
     source: Option<&str>,
 ) -> Result<Option<String>, String> {
+    // A mail turn is restricted (no session tools), and its text is content,
+    // not the owner typing: Companion never takes it.
+    if kind == "email" {
+        return Ok(None);
+    }
     if !super::delivery::owns_chat(db, &msg.user, kind, &msg.chat)
         .await
         .map_err(|e| e.to_string())?

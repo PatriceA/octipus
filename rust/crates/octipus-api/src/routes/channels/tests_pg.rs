@@ -23,6 +23,8 @@ use super::telegram::Telegram;
 use crate::AppState;
 use crate::pipeline::Native;
 
+mod reply_routing;
+
 const USER: &str = "22222222-2222-4222-8222-222222222222";
 
 type Calls = Arc<Mutex<Vec<(String, Value)>>>;
