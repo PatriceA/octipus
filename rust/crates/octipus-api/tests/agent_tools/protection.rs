@@ -1,6 +1,7 @@
 //! The model and embedding calls beside a protected chat's own answer: each
 //! follows the chat's level, whoever starts it.
 use super::project_folder::Folders;
+use super::steering::{Live, rows_with};
 use super::workspace_models::{add, asked, brief};
 use super::workspace_project::whole;
 use super::*;
@@ -331,6 +332,88 @@ async fn remember_this_says_why_a_fact_was_not_stored() {
     let third = answer("TEA-THREE").await;
     let why = third["reason"].as_str().unwrap_or_default();
     assert!(!why.contains("already handled"), "{third}");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A `claude` that calls three tools of Octipus, waits a moment for live
+/// input, and answers with all it was given.
+const READING_CLAUDE: &str = r#"#!/usr/bin/env python3
+import json, os, select, sys, urllib.request
+def out(**e): print(json.dumps(e), flush=True)
+def call(name, args):
+    r = urllib.request.Request(os.environ["OCTIPUS_AGENT_URL"].rstrip("/") + "/call",
+        json.dumps({"name": name, "arguments": args}).encode(),
+        {"Authorization": "Bearer " + os.environ["OCTIPUS_AGENT_KEY"], "Content-Type": "application/json"})
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r) as a:
+        return json.dumps(json.load(a))
+sys.stdin.readline()
+out(type="system", subtype="init", session_id="v", model="claude-x", claude_code_version="2.1.358")
+given = []
+for name in ["tasks__list_tasks", "documents__list_documents", "tasks__list_tasks", "get_cli_run_context"]:
+    if "__" in name:
+        given.append(call("codemode", {"code": "return JSON.stringify(await tools." + name + "({}));"}))
+    else:
+        given.append(call(name, {}))
+open(sys.argv[0] + ".read", "w").close()
+while select.select([sys.stdin], [], [], 5)[0]:
+    line = sys.stdin.readline()
+    if not line: break
+    given.append(line)
+with open(sys.argv[0] + ".given", "w") as f: f.write(json.dumps(given))
+out(type="result", subtype="success", result="CLI-DONE", session_id="v", num_turns=1, usage={"input_tokens": 1, "output_tokens": 1})
+"#;
+
+/// A CLI agent that was running when the conversation rose is given nothing
+/// more of it: not the result that raised it, no later one, and no message a
+/// person sends into the turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_running_cli_agent_gets_nothing_once_the_chat_is_protected() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let bin = tempfile::tempdir().unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    let _folders = install(&pool, &fake, 1).await;
+    let claude = rows_with(&pool, bin.path(), "root-model", READING_CLAUDE).await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO tasks (user_id, workspace_id, title) VALUES ('{ALICE}', '{WS_A}', 'TASK-OPEN');
+             INSERT INTO documents (user_id, workspace_id, filename, original_name, mime_type, size, storage_path, status, protection_level)
+               VALUES ('{ALICE}', '{WS_A}', 'd.pdf', 'DOC-SHUT.pdf', 'application/pdf', 1, '/x', 'completed', 3)"
+        ),
+    )
+    .await;
+    let mut live = Live::start(&pool).await;
+    let turn = live.turn("read them");
+    let read = claude.with_extension("read");
+    for _ in 0..600 {
+        if read.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    live.send(
+        json!({"type": "chat.steer", "sessionId": CHAT, "content": "STEER-SHUT", "mode": "steer"}),
+    )
+    .await;
+    let (status, body) = turn.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let text = std::fs::read_to_string(claude.with_extension("given")).unwrap();
+    let given: Vec<String> = serde_json::from_str(&text).unwrap();
+    assert_eq!(given.len(), 4, "{given:?}");
+    assert!(given[0].contains("TASK-OPEN"), "{}", given[0]);
+    assert!(!text.contains("DOC-SHUT"), "{text}");
+    assert!(!text.contains("STEER-SHUT"), "{text}");
+    for later in &given[1..] {
+        assert!(later.contains("protection level 3"), "{later}");
+        assert!(!later.contains("TASK-OPEN"), "{later}");
+    }
+    // The person is told why their message was not passed on.
+    let answer = body["response"].as_str().unwrap();
+    assert!(answer.contains("protection level 3"), "{answer}");
+    assert_eq!(readers(&fake, "STEER-SHUT"), Vec::<String>::new());
+    drop(live);
     drop(fake);
     pool.close().await;
     drop(pg);

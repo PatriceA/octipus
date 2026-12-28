@@ -139,7 +139,10 @@ as 4 if protection is enabled later.
 - **No local model.** The turn stops and says so, rather than sending the
   data out, and names where to set one up and which one would be used.
 - **CLI agents** are not started for such a session. One already running when
-  the level rises gets its further tool results withheld.
+  the level rises is given nothing more of the conversation: the result of the
+  call that raised it and of every later one is withheld with the reason, and a
+  message sent into the running turn is not passed on: the turn ends and says
+  why. The next turn runs on the local model.
 - **The turn's helpers** follow the session too. Session compaction, side
   questions, the `/intake` brief, distilling a skill and the replies on a
   phone call run on a local model instead. Memory extraction, the learning

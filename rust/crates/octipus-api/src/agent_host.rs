@@ -710,7 +710,7 @@ fn lock_pseudonyms(
 ///
 /// # Errors
 /// The protection refusal.
-async fn egress(
+pub(crate) async fn egress(
     state: &AppState,
     row: &ModelConfigRow,
     content: &Content,

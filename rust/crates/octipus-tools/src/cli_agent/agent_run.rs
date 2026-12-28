@@ -297,6 +297,12 @@ pub trait RunHost: WorkerHost {
         args: Map<String, Value>,
         abort: CancellationToken,
     ) -> BoxFuture<'_, Result<ToolOutcome, ToolFault>>;
+    /// Why this CLI may be given nothing more of its conversation; `None`: it
+    /// may. Asked before each hand-over: the conversation's protection level
+    /// can rise while the CLI runs.
+    fn withheld(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(std::future::ready(None))
+    }
     /// `toolExecutor.getSideEffectCounters()`.
     fn native_counters(&self) -> Value {
         super::worker::empty_counters()
@@ -953,11 +959,41 @@ impl CliAgentRun {
             0
         };
         let id = uuid::Uuid::new_v4().to_string();
-        let outcome = self
-            .host
-            .execute_tool(id, name.clone(), args, self.abort.clone())
-            .await;
+        // What these two hand over counts as delivered: not taken in vain.
+        let takes = matches!(name.as_str(), "get_cli_run_context" | "collect_children");
+        let before = if takes {
+            self.host.withheld().await
+        } else {
+            None
+        };
+        let outcome = match &before {
+            Some(_) => Ok(ToolOutcome {
+                messages: Vec::new(),
+                is_error: true,
+            }),
+            None => {
+                self.host
+                    .execute_tool(id, name.clone(), args, self.abort.clone())
+                    .await
+            }
+        };
+        // The call itself can have raised the level.
+        let withheld = match before {
+            Some(why) => Some(format!("\"{name}\" was not run: {why}")),
+            None => self
+                .host
+                .withheld()
+                .await
+                .map(|why| format!("\"{name}\" ran, but its result is withheld: {why}")),
+        };
         let result = match outcome {
+            Ok(_) if withheld.is_some() => {
+                let why = withheld.unwrap_or_default();
+                tracing::info!(agent = %self.agent_id, tool = name, %why, "Nothing more is handed to the CLI agent");
+                Ok(
+                    json!({ "content": [text(format!("{why} The same holds for every further result: finish with what you have and tell the user."))], "isError": true }),
+                )
+            }
             Err(fault) => {
                 let mut out = Err(fault.message.clone());
                 if !self.aborted() {
@@ -1185,7 +1221,8 @@ impl CliAgentRun {
                 }
             }
             let snap = self.worker.snapshot();
-            if !snap.steering_queue.is_empty() && !snap.aborted {
+            let withheld = self.host.withheld().await.is_some();
+            if !snap.steering_queue.is_empty() && !snap.aborted && !withheld {
                 self.push("assistant", result);
                 let context = self.control_context().await.map_err(CliError::plain)?;
                 self.push("user", format!("Collection interrupted by new guidance. Children remain running; decide whether to steer_child or handle the change after collecting.\n{}\n{context}", format_collected_results(&collected)));
@@ -1206,6 +1243,7 @@ impl CliAgentRun {
                 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
                 let floor = 60_000_f64.max(timeout_ms as f64 * 0.2) as i128;
                 let can_merge = !snap.aborted
+                    && !withheld
                     && !buffered
                     && snap.iteration + 1 < snap.max_iterations
                     && remaining > floor;
@@ -1502,6 +1540,7 @@ Use list_tools and describe_tool to discover authorized Octipus tools, then call
                 || buffered
                 || followups >= 2
                 || snap.iteration >= snap.max_iterations
+                || self.host.withheld().await.is_some()
             {
                 break;
             }

@@ -86,6 +86,13 @@ labels reflect blast radius, not contract guarantees.
   Notes, lessons and proposed skills remember which chats they came from, and a
   deleted chat keeps its level for them. Update installs that use protection levels.
 
+- **A running CLI agent gets nothing more once its chat is protected.** With
+  protection levels on, a tool result that raised the chat to level 3 or 4 was still
+  handed to the vendor's CLI that had asked for it, and so were later results and
+  messages sent into the turn. They are now withheld with the reason, and the next
+  turn runs on the local model. Update installs that use protection levels with CLI
+  agents.
+
 - **`remember_this` says why a fact was not stored.** When protection levels kept a
   fact from the model that checks it, the agent was told it had been handled, and
   telling it again did nothing for 30 minutes. It now gets the reason and can try
