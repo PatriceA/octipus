@@ -3,7 +3,7 @@
 Octipus hears and speaks:
 
 - **Hear** — speech to text: the microphone in the chat, a live conversation,
-  voice notes on Telegram / WhatsApp / Slack / Teams, audio files, phone calls.
+  voice notes on Telegram, WhatsApp and Slack, audio files, phone calls.
 - **Speak** — text to speech: spoken replies in a conversation, voice-note
   answers, the `speak` tool, phone calls.
 
@@ -294,8 +294,8 @@ Unchanged, and on top of the pipeline. With the web's voice mode on
 approach out loud — or asks one clarifying question — and waits for "yes". Long turns are narrated
 (`rust/crates/octipus-agent/src/narration.rs`): an agent the root agent starts is announced, and
 its finish too, unless the answer is already being spoken. The root agent's
-own start is not announced. Interactive planning turns run on the model mapped
-to the **`voice` topic**.
+own start is not announced. The model registry resolves the legacy
+`voice` topic name to **Everyday**.
 
 ## Other surfaces
 
@@ -304,9 +304,10 @@ to the **`voice` topic**.
   browser's own recognition, and says so (that audio goes to the browser
   vendor).
 - **Voice notes on channels.** A voice note is transcribed and answered in
-  text and in voice (Telegram and WhatsApp as a voice note, Slack as a file;
-  Teams gets text and a link). The spoken part is the reply as it would be
-  said, cut at a sentence within 2000 characters.
+  text and audio on Telegram, WhatsApp and Slack. Telegram sends Ogg as a
+  voice note and other audio as a file. WhatsApp uploads the synthesized
+  format, and Slack sends a file. Teams voice notes and spoken replies are
+  unsupported. The spoken reply is cut at a sentence within 2000 characters.
 - **Tools.** `transcribe_audio` (long recordings are cut into parts and
   stitched; `timestamps` returns segments) and `speak` (`voice`, `style`,
   `speed`) are on the general role, gated on the lanes.
@@ -365,11 +366,10 @@ removed — nothing on the server listened for one.
 
 ## Phone Calls
 
-Make and receive phone calls through Twilio, Telnyx or Plivo. A call is a
-conversation with the model mapped to the **`voice` topic**, called directly
-(no root agent, no tools) with the phone prompt, and spoken in the install's
-Speech engine and active voice profile when one is available. Only calls from
-your own, verified number can reach the full assistant — see
+Make and receive phone calls through Twilio, Telnyx or Plivo. The restricted
+phone assistant calls the **Everyday** model directly with the phone prompt.
+The installation's Speech engine and active voice profile speak the reply
+when available. Calls from your own, verified number can reach the full assistant. See
 [The full assistant on your own number](#the-full-assistant-on-your-own-number).
 
 Two ways a call runs:
@@ -458,12 +458,12 @@ curl -X PUT http://localhost:3005/api/settings/voice.publicUrl \
   -d '{"value": "https://abc123.ngrok.io"}'
 ```
 
-#### 3. Assign a model to the "voice" topic
+#### 3. Check the Everyday model
 
-On the **Topics** page, assign a fast model to the `voice` topic. Local models (Ollama) give the lowest latency since there's no network round-trip.
-
-That's it. The direct call path uses the configured voice prompt and the model
-bound to the `voice` topic.
+On the **Topics** page, check the **Everyday** assignment. The Rust model
+registry maps the former `voice` topic to `everyday`. The restricted phone
+assistant uses this model with the configured voice prompt and falls back to
+the installation's default model when Everyday has no assignment.
 
 ### Twilio Setup Guide (Detailed)
 
@@ -562,7 +562,7 @@ https://your-public-url/api/voice/webhook/twilio
 ### The full assistant on your own number
 
 By default every caller — including you — talks to the restricted phone
-assistant: the `voice` topic's model, no tools. Anyone can dial a number, and
+assistant: the Everyday model, with no tools. Anyone can dial a number, and
 a caller ID is easy to fake, so that is the safe default.
 
 `voice.callAssistant` (Settings → Voice → Calls, "Your full assistant on the
