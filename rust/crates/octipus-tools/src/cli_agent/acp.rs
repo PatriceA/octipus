@@ -196,16 +196,23 @@ pub struct AcpClient {
     finished: bool,
 }
 
-/// `1.6.3-beta.2` as `[1, 6, 3]`: the numbers before any suffix, with
-/// missing ones as 0, so `1.5` equals `1.5.0`.
-fn version_parts(version: &str) -> [u64; 4] {
-    let core = version.trim().trim_start_matches('v');
+/// `1.6.3-beta.2` as `[1, 6, 3, 0]`: the numbers before any suffix, with
+/// missing ones as 0, so `1.5` equals `1.5.0`. `None` for what does not read
+/// as a version (`""`, `dev`, `1.x`, `copilot/1.0`).
+fn version_parts(version: &str) -> Option<[u64; 4]> {
+    let core = version.trim().trim_start_matches(['v', 'V']);
     let core = core.split(['-', '+', ' ']).next().unwrap_or_default();
-    let mut parts = core.split('.').map(|p| {
-        let digits: String = p.chars().take_while(char::is_ascii_digit).collect();
-        digits.parse().unwrap_or(0)
-    });
-    [(); 4].map(|()| parts.next().unwrap_or(0))
+    let mut out = [0; 4];
+    for (i, part) in core.split('.').enumerate() {
+        let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
+        if digits.is_empty() || digits.len() != part.len() {
+            return None;
+        }
+        if let Some(slot) = out.get_mut(i) {
+            *slot = digits.parse().ok()?;
+        }
+    }
+    Some(out)
 }
 
 fn line(v: &Value) -> String {
@@ -444,11 +451,12 @@ impl AcpClient {
     }
 
     /// Why the agent cannot run, when it says (`agentInfo.version`) it is
-    /// older than [`Flavor::since`]. An agent that does not say is tried.
+    /// older than [`Flavor::since`]. An agent that does not say, or says it
+    /// in a form that is not a version, is tried.
     fn too_old(&self, initialized: &Value) -> Option<String> {
         let flavor = self.launch.flavor;
         let version = initialized["agentInfo"]["version"].as_str()?;
-        (version_parts(version) < version_parts(flavor.since)).then(|| {
+        (version_parts(version)? < version_parts(flavor.since)?).then(|| {
             format!(
                 "{} {version} is too old: Octipus needs {} or later. Update it on this machine.",
                 flavor.name, flavor.since
@@ -1060,8 +1068,22 @@ mod tests {
         assert!(version_parts("1.10") > version_parts("1.9.9"));
         assert_eq!(version_parts("1.5"), version_parts("1.5.0"));
         assert_eq!(version_parts("v1.6.3-beta.2"), version_parts("1.6.3"));
+        assert_eq!(version_parts("V1.6.3"), Some([1, 6, 3, 0]));
         assert!(version_parts("1.0.129") >= version_parts(COPILOT.since));
         assert!(version_parts("1.0.99") < version_parts(COPILOT.since));
+        for unreadable in [
+            "",
+            "dev",
+            "1.x",
+            "copilot/1.0.130",
+            "Copilot CLI 1.0",
+            "1.0.99999999999999999999",
+        ] {
+            assert_eq!(version_parts(unreadable), None, "{unreadable:?}");
+        }
+        for flavor in [&ANTIGRAVITY, &COPILOT] {
+            assert!(version_parts(flavor.since).is_some(), "{}", flavor.name);
+        }
     }
 
     /// An agent older than its flavor needs ends the run at start, saying so;
@@ -1080,7 +1102,11 @@ mod tests {
             )
         );
         assert!(app.finished() && app.opened());
-        for info in [json!({}), json!({ "agentInfo": { "version": "1.6.3" } })] {
+        for info in [
+            json!({}),
+            json!({ "agentInfo": { "version": "1.6.3" } }),
+            json!({ "agentInfo": { "version": "dev" } }),
+        ] {
             let mut app = AcpClient::new(launch("go"));
             let step = app.step(&json!({ "id": 1, "result": info }));
             assert_eq!(sent(&step.write)[0]["method"], "session/new");
