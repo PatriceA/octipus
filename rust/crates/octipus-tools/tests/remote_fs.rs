@@ -127,7 +127,7 @@ fn on_host(kind: &str) {
     let mut path = vec![world.join("bin")];
     path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
     let out = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "child", "--ignored", "--nocapture"])
+        .args(["--exact", "remote_fs::child", "--ignored", "--nocapture"])
         .env("PATH", std::env::join_paths(path).unwrap())
         .env(CHILD, &world)
         .env("OCTIPUS_REMOTE_FS_KIND", kind)

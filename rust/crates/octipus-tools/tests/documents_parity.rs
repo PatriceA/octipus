@@ -15,8 +15,7 @@
     clippy::needless_pass_by_value
 )]
 
-#[path = "common/saved.rs"]
-mod saved;
+use crate::saved;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
