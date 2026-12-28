@@ -247,8 +247,49 @@ local stand-in for the model:
 - G3 for a waiting parent: the wake-up of `collect_children` was not connected in
   the Rust port, and `steer_child` did not reach a CLI child during its run. Both
   are now.
-- Open: step 4. Codex and the adapters without live input still finish a
-  running command first.
+- **Step 4 built (2026-12-28).** The web client offers "Stop & send" under
+  this tab's steer once it has waited 60 s unread
+  (`STOP_AND_SEND_AFTER_MS`). It never stops by itself. The button sends
+  `chat.steer.restart` `{ sessionId, turnId }`.
+  - The service registers the send-stop for the running root, then marks
+    the steer in its queue (`Steering::send_first`). From then on no reader
+    takes the marked steer (`drain`, `drain_tickets` and `pending` leave it).
+    The service then stops that root and its children. It never stops "the
+    running turn": a turn that ended in the meantime, or the next one, is
+    left alone.
+  - At the turn's end, unread steers go back to the queue as in S8, although
+    the turn was stopped (`send_stops`). The marked one goes to the front of
+    the owner's queue (`returned` with `first: true`), so it runs next. A
+    steer still being labelled when the stop came is kept, as at a normal
+    end. The kept queue is not dropped as by `/stop`.
+  - A steer a CLI already has is never taken back: written to its input
+    (Claude Code's live input, Codex's app-server) or shown in its context.
+    Before either, the worker asks the root queue (`WorkerHost::hand_steers`
+    → `Steering::hand`), under one lock with the mark. Either the steer is
+    handed first, and a click is answered `missing`, "The agent has this
+    message already", and nothing stops. Or it is marked first: it goes
+    back to the root queue, where no reader takes it, and the worker drops
+    it, so nothing waits there that the CLI may not have. The web client does not offer the button for a
+    steer in a `submitted` batch.
+  - The root queue remembers each steer a CLI's watcher took
+    (`drain_tickets`) until the CLI has it or gives it back. At the end such
+    a steer is unread wherever it was: still with the worker, or with a
+    watcher reading its images. A stop drops the CLI run before it can
+    give steers back, so this is what brings them back to the queue.
+  - So in practice Stop & send is for the built-in loop and for CLIs that
+    hold steers until a tool ends. Claude Code with live input takes a steer
+    within the running turn (steps 2 and 3).
+  - A second click, for another steer while the turn is stopping, is
+    refused and does not move the mark: that steer goes back to the queue
+    after the first. A refused click does not undo the first one.
+  - If the turn ends and the steer does not come back (the store failed, or
+    a `/stop` came too), the web client says so and stops offering the
+    button. `first` is sent only when the steer was moved to the front.
+  - The button does not look at whether a tool is running: a steer unread
+    for a minute means the agent is in a tool or a long reply, and in both
+    cases it does not read new input. The plan's "while a tool runs" is met
+    by the wait. A steer loaded from history has no wait time and offers
+    no button.
 - **Step 5 built (2026-12-28).** A `chat.send` (or a queued row promoted to
   a steer) with `fileRefs` steers a root that takes files mid-turn. The API's
   root setup gives the agent's steering queue a reader (`SteerFiles`,
@@ -293,7 +334,7 @@ Steps:
    `claude-structured-message-options.ts:176-206`, 5 s cap).
 4. If a person's steer is still unread after 60 s while a tool runs, show
    "Stop & send" in the UI. Do not stop automatically: OpenMausBot's automatic
-   stop can run a message twice (#7459).
+   stop can run a message twice (#7459). **Built 2026-12-28.**
 5. Allow images in a Claude steer (`steerAcceptsImages`).
 
 Effort: medium.

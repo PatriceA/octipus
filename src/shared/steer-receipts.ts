@@ -43,11 +43,18 @@ export class SteerReceipts {
     return [];
   }
 
-  /** `submitted`: the next `count` steers are batch `id`. */
-  submitted(id: string, count: number): void {
+  /** `submitted`: the next `count` steers are batch `id`. Returns the known ones (their `turnId`s). */
+  submitted(id: string, count: number): string[] {
     const taken = this.unassigned.splice(0, count);
     this.batches.set(id, taken);
     if (taken.length < count) this.early.push({ id, missing: count - taken.length, read: false });
+    return [...taken];
+  }
+
+  /** A CLI took the steer of `turnId` (its batch was submitted) and has not said it read it. */
+  isHanded(turnId: string): boolean {
+    for (const batch of this.batches.values()) if (batch.includes(turnId)) return true;
+    return false;
   }
 
   /** `read`: the messages now read (their `turnId`s). */

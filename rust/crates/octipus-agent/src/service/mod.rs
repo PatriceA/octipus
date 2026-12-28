@@ -732,6 +732,9 @@ pub struct AgentService<F> {
     /// Held while rows are put back (S8) or a `/stop` cancels: positions
     /// move only between, never under a cancel.
     queue_edits: Arc<tokio::sync::Mutex<()>>,
+    /// Root agents stopped by a Stop & send (S4 step 4): their unread steers
+    /// go back to the queue although the run was stopped.
+    send_stops: Arc<Mutex<std::collections::HashSet<String>>>,
 }
 
 /// What becomes of the steers a turn did not read (steering v2, S8).
@@ -829,6 +832,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             queue_changed: Arc::new(tokio::sync::Notify::new()),
             queue_marks: Arc::default(),
             queue_edits: Arc::default(),
+            send_stops: Arc::default(),
         }
     }
 
@@ -1667,7 +1671,13 @@ impl<F: RootAgentFactory> AgentService<F> {
             .await;
         // Still in the turn's place: an unread steer goes back before the
         // next kept message is claimed. A stop drops them, as it drops the queue.
-        if requeues && ran.outcome != TurnOutcome::Cancelled {
+        // A Stop & send keeps them: the person stopped the run to send one.
+        let send_stop = self
+            .send_stops
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&ran.agent_id);
+        if requeues && (ran.outcome != TurnOutcome::Cancelled || send_stop) {
             self.requeue_unread(sid, (user_id, stops), &ran.agent_id, &ran.unread)
                 .await;
         }
@@ -2683,6 +2693,8 @@ impl<F: RootAgentFactory> AgentService<F> {
                     label.source.clone()
                 },
             };
+            // Said to run next only once it is first.
+            let mut first = steer.first;
             // The row is queued first and the stored message hidden after:
             // a failure in between leaves it in the conversation, not lost.
             let row = {
@@ -2693,6 +2705,15 @@ impl<F: RootAgentFactory> AgentService<F> {
                 match store.add_at(&new, label.sent_at).await {
                     Ok(row) => {
                         self.shifted(sid, owner, row.position);
+                        // Stop & send: it runs before the owner's other messages.
+                        if first
+                            && let Err(err) = store
+                                .reorder(sid, owner, std::slice::from_ref(&row.id))
+                                .await
+                        {
+                            first = false;
+                            tracing::warn!(%err, session_id = sid, "A Stop & send steer stays in its place");
+                        }
                         row
                     }
                     Err(err) => {
@@ -2723,6 +2744,9 @@ impl<F: RootAgentFactory> AgentService<F> {
             }
             let mut payload = json!({"agentId": agent_id, "stage": "returned",
                 "messageId": label.message_id, "followupId": row.id});
+            if first {
+                payload["first"] = json!(true);
+            }
             if let Some(t) = &label.turn_id {
                 payload["turnId"] = json!(t);
             }
@@ -2977,10 +3001,83 @@ impl<F: RootAgentFactory> AgentService<F> {
             .then_some("The running turn is another member's; this message waits its turn."))
     }
 
+    /// Stop & send for a steer the running turn has not read (S4 step 4):
+    /// the turn stops, its unread steers go back to the queue as at its end
+    /// (S8), and this one runs first. Never automatic: the person asks.
+    /// `Err`: why nothing was stopped.
+    fn restart_steer(
+        &self,
+        sid: &str,
+        owner: &str,
+        turn_id: &str,
+    ) -> Result<(), (&'static str, &'static str)> {
+        let running: Vec<_> = self
+            .runner
+            .manager
+            .get_by_session(sid)
+            .into_iter()
+            .filter(|a| {
+                let c = a.context();
+                a.status() == AgentStatus::Running && c.root && !c.companion_briefing
+            })
+            .collect();
+        if running.is_empty() {
+            return Err(("missing", "No turn is running in this session."));
+        }
+        let Some((agent, steering)) = running
+            .iter()
+            .filter(|a| a.context().user_id == owner)
+            .find_map(|a| self.runner.steering(&a.id()).map(|s| (a, s)))
+        else {
+            return Err((
+                "refused",
+                "The running turn is another member's; this message waits its turn.",
+            ));
+        };
+        let id = agent.id();
+        let stops = || {
+            self.send_stops
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
+        // Known before the mark: a turn that ends in between still puts
+        // its unread steers back, the marked one first.
+        let inserted = stops().insert(id.clone());
+        let refused = match steering.send_first(owner, turn_id) {
+            Ok(_) => None,
+            Err(crate::steering::SendFirst::Stopping) => Some((
+                "refused",
+                "The turn is already stopping for another of your messages; this one goes back to the queue after it.",
+            )),
+            Err(crate::steering::SendFirst::Handed) => Some((
+                "missing",
+                "The agent has this message already; it reads it when its current step ends.",
+            )),
+            Err(crate::steering::SendFirst::NotHere) => Some((
+                "missing",
+                "The agent has read this message already, or it is not in the running turn.",
+            )),
+        };
+        if let Some(why) = refused {
+            // Only its own: an earlier Stop & send still stops this turn.
+            if inserted {
+                stops().remove(&id);
+            }
+            return Err(why);
+        }
+        // This turn only: one that ended meanwhile is not stopped, nor the
+        // next one.
+        if agent.status() == AgentStatus::Running {
+            self.runner.manager.stop(&id, true, Some(owner));
+        }
+        Ok(())
+    }
+
     /// `chat.queue.list` / `edit` / `cancel` / `reorder` / `promote` (S6):
     /// the caller's own kept messages of a session they may use. Answers
     /// `chat.queue.result` with `result` `done | dispatched | missing`, or
     /// `refused` with a reason for a promotion that did not steer.
+    #[allow(clippy::too_many_lines)] // one arm per queue operation
     pub async fn chat_queue(
         &self,
         conn: &ChatConnection,
@@ -2994,6 +3091,9 @@ impl<F: RootAgentFactory> AgentService<F> {
             let mut f = json!({"type": "chat.queue.result", "op": kind, "sessionId": sid, "result": result});
             if !id.is_empty() {
                 f["id"] = json!(id);
+            }
+            if let Some(t) = frame.get("turnId").filter(|_| kind == "chat.steer.restart") {
+                f["turnId"] = t.clone();
             }
             if let Some(r) = reason {
                 f["reason"] = json!(r);
@@ -3076,6 +3176,10 @@ impl<F: RootAgentFactory> AgentService<F> {
                 self.queue_changed.notify_waiters();
                 out
             }
+            "chat.steer.restart" => match self.restart_steer(sid, owner, field("turnId")) {
+                Ok(()) => answer("done", None),
+                Err((result, why)) => answer(result, Some(why)),
+            },
             _ => answer("missing", Some("Unknown queue operation.")),
         };
         reply(out);

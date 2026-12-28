@@ -186,7 +186,7 @@
           "type": "array"
         },
         "op": {
-          "description": "The `chat.queue.*` type answered.",
+          "description": "The `chat.queue.*` (or `chat.steer.restart`) type answered.",
           "type": "string"
         },
         "reason": {
@@ -197,7 +197,7 @@
           "type": "string"
         },
         "result": {
-          "description": "`done`; `dispatched`: it already went out, nothing changed; `missing`: not the caller's, or gone; `refused`: a promote that could not steer (see `reason`).",
+          "description": "`done`; `dispatched`: it already went out, nothing changed; `missing`: not the caller's, or gone (for `chat.steer.restart`: no turn runs, the agent read the steer already, or a CLI has it); `refused`: a promote that could not steer, or a restart of another member's turn or of one already stopping for another steer (see `reason`).",
           "enum": [
             "dispatched",
             "done",
@@ -207,6 +207,10 @@
           "type": "string"
         },
         "sessionId": {
+          "type": "string"
+        },
+        "turnId": {
+          "description": "`chat.steer.restart`: the steer named.",
           "type": "string"
         },
         "type": {
@@ -1096,6 +1100,9 @@
           "$ref": "#/x-messages/clientToServer/chat.steer"
         },
         {
+          "$ref": "#/x-messages/clientToServer/chat.steer.restart"
+        },
+        {
           "$ref": "#/x-messages/clientToServer/command"
         },
         {
@@ -1835,6 +1842,36 @@
           "type",
           "sessionId",
           "content"
+        ],
+        "type": "object"
+      },
+      "chat.steer.restart": {
+        "properties": {
+          "requestId": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sessionId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "turnId": {
+            "description": "The `turnId` of the steer's `chat.send`.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": {
+            "const": "chat.steer.restart",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "sessionId",
+          "turnId"
         ],
         "type": "object"
       },
