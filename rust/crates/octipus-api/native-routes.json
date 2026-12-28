@@ -902,6 +902,11 @@
     },
     {
       "method": "GET",
+      "path": "/api/me/workspaces/{id}/model-options",
+      "group": "workspaces"
+    },
+    {
+      "method": "GET",
       "path": "/api/companion/threads",
       "group": "companion"
     },

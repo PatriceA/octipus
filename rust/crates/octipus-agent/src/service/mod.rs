@@ -180,6 +180,8 @@ pub struct RootAgent<M> {
     pub model: String,
     /// `model_config.name` of the row.
     pub model_name: Option<String>,
+    /// The conversation's workspace chose the row.
+    pub model_from_workspace: bool,
     /// The row's provider (`cost_log.metadata.provider`; prices the call).
     pub provider: String,
     /// The lite root prompt: the classifier topic is a routing hint there,
@@ -1526,6 +1528,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         };
         let extras = TurnExtras {
             model_name: built.model_name.clone(),
+            model_from_workspace: built.model_from_workspace,
             run_id: Some(format!("run_{}", uuid::Uuid::new_v4())),
             origin: Some(resolve_agent_origin(
                 None,

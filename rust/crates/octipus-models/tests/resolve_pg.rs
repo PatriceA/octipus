@@ -22,6 +22,7 @@ use octipus_models::registry::{ModelConfigRow, ModelRegistry, Sponsor};
 use octipus_models::resolve::{
     Requester, SpaceRole, is_registered_model, resolve_by_name, resolve_by_topic,
 };
+use octipus_models::workspace::ResolveError;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -493,8 +494,10 @@ async fn rust(registry: &ModelRegistry, c: &Value) -> Value {
         in_space: c["inSpace"].as_bool().unwrap_or(false),
         space_role: s("spaceRole").map(|r| SpaceRole::parse(r).unwrap()),
         sponsor: sponsor.as_ref(),
+        workspace: None,
+        role: None,
     };
-    let name = |r: Result<Option<ModelConfigRow>, sqlx::Error>| match r {
+    let name = |r: Result<Option<ModelConfigRow>, _>| match r {
         Ok(row) => json!(row.map(|r| r.name)),
         Err(_) => json!("error"),
     };
@@ -512,7 +515,11 @@ async fn rust(registry: &ModelRegistry, c: &Value) -> Value {
                 c["backup"].as_bool().unwrap(),
                 c["fallbackToDefault"].as_bool().unwrap(),
             )
-            .await,
+            .await
+            .map_err(|e| match e {
+                ResolveError::Db(e) => e,
+                e @ ResolveError::Workspace(_) => panic!("{e}"),
+            }),
         ),
         "name" => name(resolve_by_name(registry, &cli_space_mode, who, user, arg).await),
         "visible" => name(registry.get_model_visible_to(arg, user).await),

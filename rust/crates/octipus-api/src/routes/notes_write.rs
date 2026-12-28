@@ -622,10 +622,11 @@ async fn resolve_ghost_refs(
     let Some(state) = crate::note_embed::bound_state() else {
         return Ok(());
     };
-    let registry = octipus_models::registry::ModelRegistry::new(db.clone());
-    let Some(row) = registry
-        .get_model_for_topic("background")
+    let Some(row) = octipus_memory::background::background_model(db, s.user, s.ws)
         .await
+        .inspect_err(
+            |err| tracing::warn!(%err, component = "link-resolver", "Ghost links left unresolved"),
+        )
         .ok()
         .flatten()
         .filter(|r| r.provider != "cli" && !r.model_id.is_empty())
@@ -781,7 +782,7 @@ async fn llm_resolve(
     candidates: &[(String, String, f64)],
 ) -> Result<Option<usize>, String> {
     use octipus_agent::ChatModel;
-    use octipus_models::{Funding, Message, Request, UsageOptions};
+    use octipus_models::{Message, Request, UsageOptions};
     let list: Vec<String> = candidates
         .iter()
         .enumerate()
@@ -824,7 +825,7 @@ async fn llm_resolve(
             cache_creation_tokens: Some(u.cache_creation_tokens),
             usage_available: Some(u.available),
             workspace_id: s.ws.map(str::to_owned),
-            funding: Some(Funding::Install),
+            funding: Some(row.job_funding()),
             ..Default::default()
         },
     )

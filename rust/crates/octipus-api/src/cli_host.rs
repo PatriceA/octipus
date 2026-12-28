@@ -1634,6 +1634,7 @@ impl WorkerHost for Host {
             root: self.root,
             spoken: false,
             model_name: Some(self.row.name.clone()),
+            model_from_workspace: self.row.from_workspace,
             run_id: None,
             content_storage_off: false,
             companion_briefing: false,

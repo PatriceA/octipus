@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use axum::Extension;
 use axum::extract::{RawQuery, State};
+use octipus_memory::background::background_model;
 use octipus_models::registry::ModelRegistry;
+use octipus_models::workspace::ResolveError;
 use octipus_rag::KnowledgeScope;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -300,7 +302,8 @@ async fn calibration(
     Ok(warnings)
 }
 
-async fn memory(state: &AppState, db: &PgPool, user: &str) -> Value {
+/// What is stored, and what keeps new facts from it in `workspace`.
+async fn memory(state: &AppState, db: &PgPool, user: &str, workspace: Option<&str>) -> Value {
     let facts: i64 =
         match sqlx::query_scalar("SELECT count(*) FROM memories_active WHERE user_id = $1::uuid")
             .bind(user)
@@ -315,11 +318,12 @@ async fn memory(state: &AppState, db: &PgPool, user: &str) -> Value {
         };
     let registry = ModelRegistry::new(db.clone());
     let (background, embedding) = tokio::join!(
-        registry.get_model_for_topic("background"),
+        background_model(db, user, workspace),
         registry.get_model_for_topic("embedding"),
     );
     let mut missing = Vec::new();
-    if background.ok().flatten().is_none() {
+    // One the workspace sets but nobody can use is shown in its setup.
+    if matches!(background, Ok(None) | Err(ResolveError::Db(_))) {
         missing.push("background_model");
     }
     if embedding.ok().flatten().is_none() {
@@ -429,6 +433,6 @@ pub(crate) async fn get(
         "cited": overall["cited"], "used": overall["used"], "byModel": by_model, "byEvent": by_event,
         "calibration": calibration(db, user, &hooks).await?,
         "recent": turns.iter().take(25).map(Turn::recent).collect::<Vec<_>>(),
-        "memory": memory(&state, db, user).await,
+        "memory": memory(&state, db, user, principal.workspace_id()).await,
     })))
 }

@@ -82,8 +82,11 @@ when its request names no folder. If it cannot be used, starting fails with the
 reason. A plain chat does not take it. Companion sees the whole list and passes
 the repository that the work belongs to.
 
-A workspace that is given to another user loses its instructions and
-repositories. Deleting a workspace never deletes a repository, also not one in the
+**Models** for its topics and roles are set in the same place: see
+[Model routing](MODEL-ROUTING.md#models-of-a-workspace).
+
+A workspace that is given to another user loses its instructions, repositories and
+models. Deleting a workspace never deletes a repository, also not one in the
 workspace's own folder. What Octipus kept in its `.octipus` for the deleted chats
 goes, unless another chat still uses it: attachments, long tool results and
 generated media. So do the clean worktrees Octipus made for the workspace. Their

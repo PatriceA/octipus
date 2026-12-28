@@ -7,6 +7,8 @@
 //! yet, so the caller passes a closure or a [`crate::judge::JudgeModels`].
 
 use octipus_models::registry::{ModelConfigRow, ModelRegistry};
+use octipus_models::resolve::{Requester, resolve_by_topic};
+use octipus_models::workspace::ResolveError;
 use octipus_models::{Message, Request};
 use serde_json::json;
 use sqlx::PgPool;
@@ -52,7 +54,27 @@ impl BackgroundCall {
     }
 }
 
-/// `getModelRegistry().getModelForTopic(topic)` for `background` or `embedding`.
+/// The model of a background job of `user`: the one `workspace` sets for the
+/// `background` topic, else the general one. A job that belongs to no
+/// workspace passes `None`.
+///
+/// # Errors
+/// A failed read, or the workspace sets a model that cannot be used.
+pub async fn background_model(
+    db: &PgPool,
+    user: &str,
+    workspace: Option<&str>,
+) -> Result<Option<ModelConfigRow>, ResolveError> {
+    let who = Requester {
+        user_id: Some(user),
+        workspace,
+        ..Requester::default()
+    };
+    let registry = ModelRegistry::new(db.clone());
+    resolve_by_topic(&registry, &|_| false, who, "background", false, false).await
+}
+
+/// `getModelRegistry().getModelForTopic(topic)`, the general setting.
 ///
 /// # Errors
 /// A failed registry read.

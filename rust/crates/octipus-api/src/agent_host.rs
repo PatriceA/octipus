@@ -384,6 +384,7 @@ pub(crate) fn raw_row(provider: &str, model: &str) -> ModelConfigRow {
         is_enabled: true,
         is_default: false,
         metadata: Value::Null,
+        from_workspace: false,
     }
 }
 
@@ -868,7 +869,8 @@ fn finish_root_turn(
 
 /// The root's row (`selectForRootAgent`): the model the request names
 /// (`asked`), else the session's `/model`, else the session's bound Companion
-/// model, else the message's lane for the requester, else the install default.
+/// model, else what the workspace sets for the chat's role or the message's
+/// lane, else that lane for the requester, else the install default.
 /// The first two are resolved again here with the requester's visibility: a
 /// named model that is gone by now fails the turn, a `/model` choice that is
 /// gone stops applying (Node).
@@ -890,18 +892,8 @@ async fn root_row(
             .await?
             .ok_or_else(|| format!("Model `{name}` is not available"));
     }
-    if let Some(name) = state
-        .gateway_handler()
-        .and_then(|d| d.session_model(session_id, user))
-    {
-        if let Some(row) = named_row(registry, who, user, &name).await? {
-            return Ok(row);
-        }
-        tracing::warn!(
-            session_id,
-            name,
-            "Session model override is no longer available; using the configured routing"
-        );
+    if let Some(row) = chosen_row(state, registry, who, user, session_id).await? {
+        return Ok(row);
     }
     if let Some(name) = bound.filter(|n| !n.is_empty()) {
         return named_row(registry, who, user, name)
@@ -914,6 +906,32 @@ async fn root_row(
         .ok_or_else(|| NO_DEFAULT_MODEL.to_owned())
 }
 
+/// The model `user` chose for the conversation with `/model`. `None`: no
+/// choice, or one that is gone, which stops applying (Node).
+pub(crate) async fn chosen_row(
+    state: &AppState,
+    registry: &ModelRegistry,
+    who: Requester<'_>,
+    user: &str,
+    session_id: &str,
+) -> Result<Option<ModelConfigRow>, String> {
+    let Some(name) = state
+        .gateway_handler()
+        .and_then(|d| d.session_model(session_id, user))
+    else {
+        return Ok(None);
+    };
+    let row = named_row(registry, who, user, &name).await?;
+    if row.is_none() {
+        tracing::warn!(
+            session_id,
+            name,
+            "Session model override is no longer available; using the configured routing"
+        );
+    }
+    Ok(row)
+}
+
 /// Whether a chat can start a pipeline: some model its messages may run on gets
 /// the full tool set ([`is_lite`] models get no pipelines). The lane depends on
 /// the message, so each one counts.
@@ -921,6 +939,7 @@ pub(crate) async fn offers_pipelines(
     state: &AppState,
     user: &str,
     session_id: &str,
+    workspace: Option<&str>,
 ) -> Result<bool, String> {
     let settings = AgentSettings::read(state).await;
     let sp = Speech::new(state).map_err(|e| e.to_string())?;
@@ -929,6 +948,8 @@ pub(crate) async fn offers_pipelines(
         in_space: false,
         space_role: None,
         sponsor: None,
+        workspace,
+        role: Some("general"),
     };
     for lane in ["everyday", "build", "verify", "research"] {
         let row = root_row(state, &sp.registry, who, user, session_id, lane, None, None).await?;
@@ -1200,6 +1221,8 @@ async fn root_setup(
         in_space: false,
         space_role: None,
         sponsor: None,
+        workspace: workspace.as_deref(),
+        role: Some("general"),
     };
     let supervisor = if companion.supervisor {
         Some(supervisor_settings(&db, &user, workspace.as_deref()).await?)
@@ -1495,6 +1518,7 @@ async fn root_setup(
             },
             model: row.model_id.clone(),
             model_name: Some(row.name.clone()),
+            model_from_workspace: row.from_workspace,
             provider: row.provider.clone(),
             lite,
             local: on_own_hardware(&row),
@@ -1842,12 +1866,14 @@ pub(crate) fn classify_topic(message: &str) -> (&'static str, f64) {
 }
 
 /// `Router.route` for a user: `Ok(decision json)`, `Err(message)` for a
-/// personal model name the user may not see.
+/// personal model name the user may not see, or a model the workspace sets
+/// that cannot be used. `source` is `workspace` for one that can.
 pub(crate) async fn route(
     db: &PgPool,
     user: &str,
     message: &str,
     preferred: Option<&str>,
+    workspace: Option<&str>,
 ) -> Result<Value, String> {
     let registry = ModelRegistry::new(db.clone());
     let who = Requester {
@@ -1855,6 +1881,8 @@ pub(crate) async fn route(
         in_space: false,
         space_role: None,
         sponsor: None,
+        workspace,
+        role: Some("general"),
     };
     let err = |e: sqlx::Error| e.to_string();
     if let Some(name) = preferred {
@@ -1878,8 +1906,14 @@ pub(crate) async fn route(
     let (topic, confidence) = classify_topic(message);
     if let Some(row) = resolve_by_topic(&registry, &|_| false, who, topic, false, false)
         .await
-        .map_err(err)?
+        .map_err(|e| e.to_string())?
     {
+        if row.from_workspace {
+            return Ok(serde_json::json!({
+                "model": row.model_id, "modelName": row.name, "topic": topic, "source": "workspace",
+                "confidence": confidence, "reason": "Set in the workspace's setup",
+            }));
+        }
         return Ok(serde_json::json!({
             "model": row.model_id, "modelName": row.name, "topic": topic,
             "confidence": confidence, "reason": format!("Best model for topic: {topic}"),
@@ -2248,6 +2282,7 @@ impl AgentHost {
                 model: spec.row.model_id.clone(),
                 role: "general".into(),
                 model_name: Some(spec.row.name.clone()),
+                model_from_workspace: spec.row.from_workspace,
                 origin: Some(octipus_agent::persistence::resolve_agent_origin(
                     None,
                     "user",
@@ -2458,6 +2493,7 @@ mod tests {
             is_enabled: true,
             is_default: true,
             metadata,
+            from_workspace: false,
         }
     }
 

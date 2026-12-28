@@ -12,6 +12,7 @@
 use chrono::{DateTime, SecondsFormat};
 use futures_util::future::BoxFuture;
 use octipus_models::registry::{ModelConfigRow, ModelRegistry, Sponsor};
+use octipus_models::workspace::{ResolveError, Slot, workspace_setting};
 use octipus_models::{BreakerStatus, CircuitState};
 
 use super::attempts::{BackupResolver, ModelChoice, Route};
@@ -77,6 +78,10 @@ pub struct Requester {
     pub space_role: Option<SpaceRole>,
     /// A sponsored turn: the sponsor's models replace the requester's.
     pub sponsor: Option<Sponsor>,
+    /// The conversation's workspace, whose model settings come first.
+    pub workspace_id: Option<String>,
+    /// The role that runs: the workspace may set a model for it.
+    pub role: Option<String>,
 }
 
 impl Requester {
@@ -123,20 +128,42 @@ fn is_real_user(u: Option<&str>) -> bool {
     u.is_some_and(|u| !u.is_empty() && u != "system")
 }
 
-/// `resolveModel({ userId, topic, backup })`: the payer's personal binding
+async fn setting(
+    registry: &ModelRegistry,
+    who: &Requester,
+    topic: &str,
+    slot: Slot,
+) -> Result<Option<octipus_models::workspace::Setting>, sqlx::Error> {
+    workspace_setting(
+        registry,
+        who.workspace_id.as_deref(),
+        who.user(),
+        topic,
+        who.role.as_deref(),
+        slot,
+    )
+    .await
+}
+
+/// `resolveModel({ userId, topic, backup })`: the model the conversation's
+/// workspace sets for the role or the lane, else the payer's personal binding
 /// (text lanes, not for a backup), their own first enabled row when the
 /// install's models are not for them, else the install binding.
 ///
 /// # Errors
-/// Database failure.
+/// Database failure, or a workspace setting whose model cannot be used.
 pub async fn resolve_by_topic(
     registry: &ModelRegistry,
     host: &dyn RouteHost,
     who: &Requester,
     topic: &str,
     backup: bool,
-) -> Result<Option<ModelConfigRow>, sqlx::Error> {
+) -> Result<Option<ModelConfigRow>, ResolveError> {
     let user = who.user();
+    let slot = if backup { Slot::Backup } else { Slot::Primary };
+    if let Some(set) = setting(registry, who, topic, slot).await? {
+        return set.model(registry).await.map(Some);
+    }
     let usable = |r: &ModelConfigRow| !who.in_space || usable_in_space(host, r, who.space_role);
     let payer = who
         .sponsor
@@ -244,12 +271,11 @@ impl BackupResolver for RegistryBackup<'_> {
     fn backup_for<'a>(
         &'a self,
         lane: &'a str,
-    ) -> BoxFuture<'a, Result<Option<ModelChoice>, String>> {
+    ) -> BoxFuture<'a, Result<Option<ModelChoice>, ResolveError>> {
         Box::pin(async move {
             resolve_by_topic(self.registry, self.host, self.who, lane, true)
                 .await
                 .map(|r| r.map(|r| choice(&r)))
-                .map_err(|e| e.to_string())
         })
     }
 }
@@ -258,6 +284,7 @@ fn choice(r: &ModelConfigRow) -> ModelChoice {
     ModelChoice {
         model_id: r.model_id.clone(),
         name: r.name.clone(),
+        from_workspace: r.from_workspace,
     }
 }
 
@@ -281,6 +308,8 @@ pub struct Target {
     pub name: String,
     /// `None`: unknown, only the CLI-pattern check runs.
     pub provider: Option<String>,
+    /// [`ModelConfigRow::from_workspace`].
+    pub from_workspace: bool,
 }
 
 impl From<&ModelConfigRow> for Target {
@@ -289,6 +318,7 @@ impl From<&ModelConfigRow> for Target {
             model_id: r.model_id.clone(),
             name: r.name.clone(),
             provider: Some(r.provider.clone()),
+            from_workspace: r.from_workspace,
         }
     }
 }
@@ -365,23 +395,37 @@ fn describe(row: Option<&ModelChoice>) -> String {
     )
 }
 
-/// `routeMismatchMessage`. `executor_of`: set when `resolved` is the lane's
-/// executor, carrying the lane's primary if any.
+/// What decided the model a child runs on.
+#[derive(Debug, Clone, Copy)]
+pub enum RoutedBy<'a> {
+    /// The lane's primary.
+    Lane,
+    /// The lane's executor, for a child with a plan; with the primary, if any.
+    Executor(Option<&'a ModelChoice>),
+    /// The workspace's model for this role.
+    Role(&'a str),
+}
+
+/// `routeMismatchMessage`.
 #[must_use]
 pub fn route_mismatch_message(
     requested: &str,
     lane: &str,
     resolved: &ModelChoice,
-    executor_of: Option<Option<&ModelChoice>>,
+    by: RoutedBy<'_>,
 ) -> String {
-    let bound = match executor_of {
-        Some(primary) => format!(
+    let bound = match by {
+        RoutedBy::Executor(primary) => format!(
             "Planned children of the '{lane}' lane run on its executor '{}' (primary '{}')",
             describe(Some(resolved)),
             describe(primary)
         ),
-        None => format!(
+        RoutedBy::Lane => format!(
             "The '{lane}' lane is bound to '{}'",
+            describe(Some(resolved))
+        ),
+        RoutedBy::Role(role) => format!(
+            "This workspace runs the role '{role}' on '{}', whatever the lane",
             describe(Some(resolved))
         ),
     };
@@ -400,7 +444,8 @@ pub enum PreSpawnRoute {
 }
 
 /// `routeAroundUnavailable`: only the lane's own backup binding is ever
-/// offered, and only when the caller allows one.
+/// offered, and only when the caller allows one. A backup the workspace sets
+/// but nobody can use is named in the denial.
 pub async fn route_around_unavailable<F>(
     host: &dyn RouteHost,
     lane: &str,
@@ -409,7 +454,7 @@ pub async fn route_around_unavailable<F>(
     resolve_backup: F,
 ) -> PreSpawnRoute
 where
-    F: Future<Output = Result<Option<Target>, String>>,
+    F: Future<Output = Result<Option<Target>, ResolveError>>,
 {
     let Err(reason) = check_model_availability(host, primary).await else {
         return PreSpawnRoute::Primary;
@@ -421,9 +466,14 @@ where
     if !allow_backup {
         return PreSpawnRoute::Deny(cap(format!("{label}; backup disabled by routePolicy")));
     }
-    let backup = resolve_backup.await.ok().flatten().filter(|b| {
-        b.model_id != primary.model_id || (!b.name.is_empty() && b.name != primary.name)
-    });
+    let backup = match resolve_backup.await {
+        Err(ResolveError::Workspace(why)) => {
+            return PreSpawnRoute::Deny(cap(format!("{label}; {why}")));
+        }
+        found => found.ok().flatten().filter(|b| {
+            b.model_id != primary.model_id || (!b.name.is_empty() && b.name != primary.name)
+        }),
+    };
     let Some(backup) = backup else {
         return PreSpawnRoute::Deny(cap(format!("{label}; no backup bound")));
     };
@@ -452,6 +502,8 @@ pub struct ChildRoute {
     pub routed: ModelChoice,
     /// `routed` is the lane's `executorModel` (a planned child).
     pub via_executor: bool,
+    /// The lane has an executor, whether or not this child runs on it.
+    pub has_executor: bool,
     /// The routed model was unavailable; the child moved to the lane backup.
     pub fallback_reason: Option<String>,
     /// The routed model is unavailable and no backup may be used.
@@ -499,8 +551,9 @@ async fn executor_row(
     }
 }
 
-/// `resolveChildModel`'s routing:the lane's `executorModel` for a planned
-/// child, else the requester's then the install's binding for the lane;
+/// `resolveChildModel`'s routing: the lane's executor for a planned child (the
+/// workspace's, else `executorModel`), else the workspace's, the requester's
+/// then the install's binding for the lane;
 /// no binding fails loud (never the parent's model). Then the pre-spawn
 /// availability check.
 ///
@@ -526,18 +579,30 @@ pub async fn resolve_child_model(
         );
     }
     let lane = lane_requested.unwrap_or(child_role).to_owned();
-    let executor = host
-        .executor_model(canonical_topic(&lane))
-        .filter(|e| !e.is_empty());
+    let own = setting(registry, who, &lane, Slot::Executor)
+        .await
+        .map_err(db)?;
+    let executor = match &own {
+        Some(set) => Some(set.model_name.clone()),
+        None => host
+            .executor_model(canonical_topic(&lane))
+            .filter(|e| !e.is_empty()),
+    };
     let mut candidate: Option<ModelConfigRow> = None;
     let mut via_executor = false;
     if let Some(name) = executor.as_deref() {
         if has_plan {
-            let Some(row) = executor_row(registry, host, who, name).await.map_err(db)? else {
-                return Err(format!(
-                    "Topic '{lane}' has executorModel '{name}' but no such model is registered. \
-                     Fix it on the Topics page or clear the executor binding."
-                ));
+            let row = match &own {
+                Some(set) => set.model(registry).await.map_err(|e| e.to_string())?,
+                None => executor_row(registry, host, who, name)
+                    .await
+                    .map_err(db)?
+                    .ok_or_else(|| {
+                        format!(
+                            "Topic '{lane}' has executorModel '{name}' but no such model is registered. \
+                             Fix it on the Topics page or clear the executor binding."
+                        )
+                    })?,
             };
             tracing::info!(%lane, child_role, executor_model = %row.model_id, "Planned child routed to the lane executorModel (cheap executor path)");
             candidate = Some(row);
@@ -549,7 +614,7 @@ pub async fn resolve_child_model(
     if candidate.is_none() {
         candidate = resolve_by_topic(registry, host, who, &lane, false)
             .await
-            .map_err(db)?;
+            .map_err(|e| e.to_string())?;
     }
     let Some(row) = candidate.filter(|r| !r.model_id.is_empty()) else {
         return Err(format!(
@@ -566,7 +631,6 @@ pub async fn resolve_child_model(
             resolve_by_topic(registry, host, who, &lane, true)
                 .await
                 .map(|r| r.as_ref().map(Target::from))
-                .map_err(db)
         };
         match route_around_unavailable(
             host,
@@ -584,6 +648,7 @@ pub async fn resolve_child_model(
                 model = ModelChoice {
                     model_id: target.model_id,
                     name: target.name,
+                    from_workspace: target.from_workspace,
                 };
                 fallback_reason = Some(reason);
             }
@@ -594,6 +659,7 @@ pub async fn resolve_child_model(
         lane,
         routed,
         via_executor,
+        has_executor: executor.is_some(),
         fallback_reason,
         unavailable,
     })
@@ -614,21 +680,32 @@ pub async fn route_refusal(
         && requested != route.routed.name
     {
         // A planned child is checked against its executor; name the lane's
-        // primary beside it.
-        let primary = if route.via_executor {
-            resolve_by_topic(registry, host, who, &route.lane, false)
+        // primary beside it, not the model of the child's role.
+        let (primary, role);
+        let by = if route.via_executor {
+            let lane = Requester {
+                role: None,
+                ..who.clone()
+            };
+            primary = resolve_by_topic(registry, host, &lane, &route.lane, false)
                 .await
                 .ok()
                 .flatten()
-                .map(|r| choice(&r))
+                .map(|r| choice(&r));
+            RoutedBy::Executor(primary.as_ref())
         } else {
-            None
+            role = setting(registry, who, &route.lane, Slot::Primary)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|set| set.role);
+            role.as_deref().map_or(RoutedBy::Lane, RoutedBy::Role)
         };
         return Some(route_mismatch_message(
             requested,
             &route.lane,
             &route.routed,
-            route.via_executor.then_some(primary.as_ref()),
+            by,
         ));
     }
     route

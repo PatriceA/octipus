@@ -982,3 +982,83 @@ async fn a_running_pipeline_keeps_the_sessions_folder() {
     let (status, error, _) = execution(&pool, &id).await;
     assert_eq!((status.as_str(), error), ("success", None));
 }
+
+/// A routine works in its owner's default workspace, on the models set there,
+/// as a turn and as a direct worker. A model named in the routine wins, and
+/// one the workspace sets but nobody can use fails the run with its name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_routine_runs_on_the_models_of_its_workspace() {
+    const HOME: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
+    let (_pg, _url, pool) = common::start_pg().await;
+    users(&pool).await;
+    let chats = chat_model(&pool).await;
+    let root = tempfile::tempdir().unwrap();
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO settings (key, value, value_type, category) VALUES ('workspace.rootPath', '{}', 'string', 'test');
+             INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, supports_tools)
+               SELECT 'ws-model', provider, 'ws-model', endpoint, metadata, true, true FROM model_config WHERE name = 'chat-model';
+             INSERT INTO workspaces (id, user_id, slug, name, files_dir, is_default, kind) VALUES ('{HOME}', '{ALICE}', 'default', 'Default', 'default', true, 'personal');
+             INSERT INTO workspace_models (workspace_id, scope, name, slot, model_name) VALUES ('{HOME}', 'role', 'general', 'primary', 'ws-model');",
+            root.path().display()
+        ),
+    )
+    .await;
+    let _state = bound_state(&pool);
+    let run = async |name: &str, more: Value| {
+        let mut config = json!({"agentPrompt": format!("ROUTINE-{name}")});
+        config
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let id = hook(&pool, ALICE, name, "spawn_agent", &config).await;
+        fire(&pool).await;
+        idle(&pool).await;
+        execution(&pool, &id).await
+    };
+    for (name, more, model) in [
+        ("TURN", json!({"orchestrated": true}), "ws-model"),
+        ("DIRECT", json!({}), "ws-model"),
+        (
+            "BACKGROUND",
+            json!({"agentTopic": "background"}),
+            "ws-model",
+        ),
+        ("NAMED", json!({"agentModel": "chat-model"}), "chat-model"),
+    ] {
+        let (status, error, _) = run(name, more).await;
+        assert_eq!((status.as_str(), error), ("success", None), "{name}");
+        let asked = async || {
+            let seen = chats.lock().unwrap();
+            let found = seen.iter().find(|c| {
+                c["messages"]
+                    .to_string()
+                    .contains(&format!("ROUTINE-{name}"))
+            });
+            found.map(|c| c["model"].clone())
+        };
+        until(async || asked().await.is_some()).await;
+        assert_eq!(asked().await, Some(json!(model)), "{name}");
+    }
+    exec(
+        &pool,
+        "UPDATE model_config SET is_enabled = false WHERE name = 'ws-model'",
+    )
+    .await;
+    for (name, orchestrated) in [("OFF-TURN", true), ("OFF-DIRECT", false)] {
+        let (status, error, result) = run(name, json!({"orchestrated": orchestrated})).await;
+        assert_eq!(status, "error", "{name}: {result}");
+        assert!(
+            error.as_deref().is_some_and(|e| e.contains(
+                "uses the model 'ws-model' for the role 'general', but it is turned off"
+            )),
+            "{name}: {error:?}"
+        );
+    }
+    assert!(
+        !json!(*chats.lock().unwrap())
+            .to_string()
+            .contains("ROUTINE-OFF")
+    );
+}

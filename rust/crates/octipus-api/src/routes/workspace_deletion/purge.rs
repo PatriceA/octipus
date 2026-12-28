@@ -171,6 +171,7 @@ pub(super) const TABLES: &[(&str, Rule)] = &[
     ("task_note_links", Cascade),
     ("workspace_invites", Cascade),
     ("workspace_members", Cascade),
+    ("workspace_models", Cascade),
     ("workspace_project_repos", Cascade),
     ("workspace_projects", Cascade),
     // What stays.

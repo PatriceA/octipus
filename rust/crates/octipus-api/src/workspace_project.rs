@@ -1,6 +1,7 @@
 //! What the owner of a personal workspace sets for its work
 //! (`GET` and `PUT /api/me/workspaces/{id}/project`): instructions for its
-//! conversations, and the folders the work is about.
+//! conversations, the folders the work is about, and its models
+//! ([`crate::workspace_models`]).
 //!
 //! A conversation keeps the instructions it began with
 //! (`session_instructions`), so an edit applies to new ones and the frozen
@@ -23,6 +24,7 @@ use crate::pipeline::{Failure, Principal, Reply};
 use crate::project_folder::{self, Error};
 use crate::routes::sessions::has_scope;
 use crate::routes::workspaces::{body, coded};
+use crate::workspace_models::{self, Setting};
 
 /// The longest instructions, as a browser counts characters.
 const MAX_INSTRUCTIONS: usize = 16_000;
@@ -41,6 +43,22 @@ struct Project {
     revision: i32,
     updated_at: Option<String>,
     repos: Vec<Repo>,
+    models: Vec<Setting>,
+}
+
+/// Whether `ws` is `user`'s own personal workspace.
+pub(crate) async fn owned(db: &PgPool, user: &str, ws: &str) -> Result<bool, Failure> {
+    if !crate::pipeline::workspace::is_uuid(ws) {
+        return Ok(false);
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM workspaces
+          WHERE id = $1::uuid AND user_id = $2::uuid AND kind = 'personal')",
+    )
+    .bind(ws)
+    .bind(user)
+    .fetch_one(db)
+    .await?)
 }
 
 /// The project of `user`'s own personal workspace `ws`; `None` for any other.
@@ -64,12 +82,14 @@ async fn read(db: &PgPool, user: &str, ws: &str) -> Result<Option<Project>, Fail
         return Ok(None);
     };
     let repos = repos(&mut *tx, ws).await?;
+    let models = workspace_models::read(&mut *tx, ws).await?;
     tx.commit().await?;
     Ok(Some(Project {
         instructions: instructions.unwrap_or_default(),
         revision: revision.unwrap_or(0),
         updated_at,
         repos,
+        models,
     }))
 }
 
@@ -91,9 +111,9 @@ async fn repos(db: impl sqlx::PgExecutor<'_>, ws: &str) -> Result<Vec<Repo>, sql
         .collect())
 }
 
-/// The project as the API answers it. Whether a folder can be used is
-/// checked now.
-async fn answer(state: &AppState, user: &str, ws: &str, p: Project) -> Reply {
+/// The project as the API answers it. Whether a folder or a model can be used
+/// is checked now.
+async fn answer(state: &AppState, user: &str, ws: &str, p: Project) -> Result<Reply, Failure> {
     let paths = p.repos.iter().map(|r| r.root.clone()).collect();
     let found = project_folder::new_folders(state, user, Some(ws), paths).await;
     let repos: Vec<Value> = p
@@ -111,23 +131,24 @@ async fn answer(state: &AppState, user: &str, ws: &str, p: Project) -> Reply {
             })
         })
         .collect();
-    Reply::ok(json!({
+    Ok(Reply::ok(json!({
         "workspaceId": ws,
         "instructions": p.instructions,
         "revision": p.revision,
         "updatedAt": p.updated_at,
         "repos": repos,
-    }))
+        "models": workspace_models::answer(state.db()?, user, &p.models).await?,
+    })))
 }
 
-fn unauthenticated() -> Reply {
+pub(crate) fn unauthenticated() -> Reply {
     Reply::status(
         StatusCode::UNAUTHORIZED,
         json!({ "error": "Authentication required" }),
     )
 }
 
-fn not_found() -> Reply {
+pub(crate) fn not_found() -> Reply {
     Reply::status(
         StatusCode::NOT_FOUND,
         json!({ "error": "Workspace not found" }),
@@ -156,7 +177,7 @@ pub(crate) async fn get(
         return Ok(unauthenticated());
     };
     Ok(match read(state.db()?, &user.id, &id).await? {
-        Some(project) => answer(&state, &user.id, &id.to_lowercase(), project).await,
+        Some(project) => answer(&state, &user.id, &id.to_lowercase(), project).await?,
         None => not_found(),
     })
 }
@@ -165,6 +186,7 @@ struct Change {
     expected: i64,
     instructions: Option<String>,
     repos: Option<Vec<Repo>>,
+    models: Option<Vec<Setting>>,
 }
 
 impl Change {
@@ -175,6 +197,10 @@ impl Change {
             .as_ref()
             .is_none_or(|text| *text == p.instructions)
             && self.repos.as_ref().is_none_or(|repos| *repos == p.repos)
+            && self
+                .models
+                .as_ref()
+                .is_none_or(|models| *models == p.models)
     }
 }
 
@@ -208,11 +234,16 @@ fn parse(bytes: &Bytes) -> Result<Result<Change, Reply>, Failure> {
             return Err(invalid());
         }
     }
+    let models = match b.get("models") {
+        None => None,
+        Some(list) => Some(workspace_models::parse(list).ok_or_else(invalid)?),
+    };
     let Some(list) = b.get("repos") else {
         return Ok(Ok(Change {
             expected,
             instructions,
             repos: None,
+            models,
         }));
     };
     let list = list.as_array().ok_or_else(invalid)?;
@@ -266,6 +297,7 @@ fn parse(bytes: &Bytes) -> Result<Result<Change, Reply>, Failure> {
         expected,
         instructions,
         repos: Some(repos),
+        models,
     }))
 }
 
@@ -308,6 +340,32 @@ async fn checked(
     Ok(Ok(repos))
 }
 
+/// Replaces the repositories of `ws`, in the owner's order.
+async fn write_repos(
+    tx: &mut sqlx::PgConnection,
+    ws: &str,
+    repos: &[Repo],
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM workspace_project_repos WHERE workspace_id = $1::uuid")
+        .bind(ws)
+        .execute(&mut *tx)
+        .await?;
+    for (position, repo) in (0_i32..).zip(repos) {
+        sqlx::query(
+            "INSERT INTO workspace_project_repos (workspace_id, root_path, base_branch, is_default, position)
+             VALUES ($1::uuid, $2, $3, $4, $5)",
+        )
+        .bind(ws)
+        .bind(&repo.root)
+        .bind(&repo.base)
+        .bind(repo.default)
+        .bind(position)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
+}
+
 /// `PUT /api/me/workspaces/{id}/project`.
 pub(crate) async fn put(
     State(state): State<Arc<AppState>>,
@@ -345,10 +403,16 @@ pub(crate) async fn put(
     }
     if outdated {
         return Ok(if change.is_stored(&stored) {
-            answer(&state, user, &ws, stored).await
+            answer(&state, user, &ws, stored).await?
         } else {
             conflict()
         });
+    }
+    if let Some(models) = &change.models
+        && let Some((why, code)) =
+            workspace_models::refusal(db, user, &stored.models, models).await?
+    {
+        return Ok(refused(&why, code));
     }
     let mut tx = db.begin().await?;
     // The workspace may have been deleted, moved or saved since.
@@ -380,49 +444,50 @@ pub(crate) async fn put(
         drop(tx);
         // Saved since it was read, perhaps by the same request.
         return Ok(match read(db, user, &ws).await? {
-            Some(now) if change.is_stored(&now) => answer(&state, user, &ws, now).await,
+            Some(now) if change.is_stored(&now) => answer(&state, user, &ws, now).await?,
             Some(_) => conflict(),
             None => not_found(),
         });
     }
-    if let Some(repos) = change.repos {
-        sqlx::query("DELETE FROM workspace_project_repos WHERE workspace_id = $1::uuid")
-            .bind(&ws)
-            .execute(&mut *tx)
-            .await?;
-        for (position, repo) in (0_i32..).zip(&repos) {
-            sqlx::query(
-                "INSERT INTO workspace_project_repos (workspace_id, root_path, base_branch, is_default, position)
-                 VALUES ($1::uuid, $2, $3, $4, $5)",
-            )
-            .bind(&ws)
-            .bind(&repo.root)
-            .bind(&repo.base)
-            .bind(repo.default)
-            .bind(position)
-            .execute(&mut *tx)
-            .await?;
-        }
+    if let Some(repos) = &change.repos {
+        write_repos(&mut tx, &ws, repos).await?;
+    }
+    if let Some(models) = &change.models {
+        workspace_models::write(&mut tx, &ws, models).await?;
     }
     tx.commit().await?;
     Ok(match read(db, user, &ws).await? {
-        Some(project) => answer(&state, user, &ws, project).await,
+        Some(project) => answer(&state, user, &ws, project).await?,
         None => not_found(),
     })
 }
 
 /// A workspace that gets another owner starts without the old owner's
-/// instructions and folders: they would steer the new owner's agents and
-/// name folders that are not theirs.
+/// instructions, folders and models: they would steer the new owner's agents
+/// and name folders and models that are not theirs.
 pub(crate) async fn forget(tx: &mut sqlx::PgConnection, ws: &str) -> Result<(), sqlx::Error> {
     for sql in [
         "DELETE FROM workspace_projects WHERE workspace_id = $1::uuid",
         "DELETE FROM workspace_project_repos WHERE workspace_id = $1::uuid",
+        "DELETE FROM workspace_models WHERE workspace_id = $1::uuid",
         "DELETE FROM session_instructions WHERE session_id IN (SELECT id FROM sessions WHERE workspace_id = $1::uuid)",
     ] {
         sqlx::query(sql).bind(ws).execute(&mut *tx).await?;
     }
     Ok(())
+}
+
+/// The workspace of a session, for work that is only given the session.
+///
+/// # Errors
+/// Database failure.
+pub(crate) async fn of_session(db: &PgPool, session: &str) -> Result<Option<String>, sqlx::Error> {
+    let found: Option<Option<String>> =
+        sqlx::query_scalar("SELECT workspace_id::text FROM sessions WHERE id::text = $1")
+            .bind(session)
+            .fetch_optional(db)
+            .await?;
+    Ok(found.flatten())
 }
 
 /// The prompt block with the instructions of `session`'s workspace, for every

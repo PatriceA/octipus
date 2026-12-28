@@ -699,10 +699,12 @@ fn requester(w: &Value) -> Requester {
                 .map(|m| m.as_str().unwrap().to_owned())
                 .collect(),
         }),
+        workspace_id: w["workspace"].as_str().map(str::to_owned),
+        role: w["runs"].as_str().map(str::to_owned),
     }
 }
 
-fn row(r: Result<Option<ModelConfigRow>, sqlx::Error>) -> Value {
+fn row(r: Result<Option<ModelConfigRow>, impl std::fmt::Display>) -> Value {
     match r {
         Ok(r) => json!(r.map(|r| format!("{} ({})", r.name, r.model_id))),
         Err(e) => json!({"error": e.to_string()}),
@@ -714,6 +716,7 @@ fn target(t: &Value) -> Target {
         model_id: t["modelId"].as_str().unwrap().to_owned(),
         name: t["name"].as_str().unwrap().to_owned(),
         provider: t["provider"].as_str().map(str::to_owned),
+        from_workspace: false,
     }
 }
 
@@ -742,7 +745,9 @@ async fn rust(reg: &ModelRegistry, facts: &Value, op: &Value) -> Value {
             let resolve = async move {
                 match backup {
                     Value::Null => Ok(None),
-                    Value::String(_) => Err("registry down".to_owned()),
+                    Value::String(_) => {
+                        Err(sqlx::Error::Protocol("registry down".to_owned()).into())
+                    }
                     b => Ok(Some(target(&b))),
                 }
             };
@@ -849,6 +854,7 @@ async fn lane_routing_matches_node_on_a_seeded_registry() {
         is_enabled: true,
         is_default: false,
         metadata: json!({}),
+        from_workspace: false,
     });
 
     let ops = ops();

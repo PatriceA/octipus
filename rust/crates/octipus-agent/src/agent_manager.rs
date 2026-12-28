@@ -116,6 +116,8 @@ pub struct SpawnOptions {
     pub spoken: bool,
     /// `model_config.name` of the row the agent runs on (`metadata.modelName`).
     pub model_name: Option<String>,
+    /// The workspace's model settings chose that row (`metadata.modelSource`).
+    pub model_from_workspace: bool,
     /// The orchestrated turn's `run_<uuid>`, stamped on every event row.
     pub run_id: Option<String>,
     /// `resolveAgentOrigin` (see [`crate::persistence::resolve_agent_origin`]);
@@ -155,6 +157,8 @@ pub struct AgentContext {
     pub root: bool,
     pub spoken: bool,
     pub model_name: Option<String>,
+    /// [`SpawnOptions::model_from_workspace`].
+    pub model_from_workspace: bool,
     pub run_id: Option<String>,
     pub content_storage_off: bool,
     pub companion_briefing: bool,
@@ -724,6 +728,7 @@ impl AgentManager {
                     model_name: opts.model_name.clone(),
                     run_id: opts.run_id.clone(),
                     content_storage_off: opts.content_storage_off,
+                    model_from_workspace: opts.model_from_workspace,
                     companion_briefing: opts.companion_briefing,
                     execution_environment_id: opts.execution_environment_id.clone(),
                     pipeline_owned: opts.pipeline_owned,

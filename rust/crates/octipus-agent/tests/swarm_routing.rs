@@ -23,6 +23,7 @@ fn model(id: &str) -> ModelChoice {
     ModelChoice {
         model_id: id.to_owned(),
         name: format!("{id}-row"),
+        from_workspace: false,
     }
 }
 
@@ -33,7 +34,7 @@ impl BackupResolver for Backup {
     fn backup_for<'a>(
         &'a self,
         _lane: &'a str,
-    ) -> BoxFuture<'a, Result<Option<ModelChoice>, String>> {
+    ) -> BoxFuture<'a, Result<Option<ModelChoice>, octipus_models::workspace::ResolveError>> {
         self.1.fetch_add(1, Ordering::SeqCst);
         let b = self.0.clone();
         async move { Ok(b) }.boxed()
@@ -226,6 +227,51 @@ async fn disabled_backup_never_resolves_or_runs_after_provider_quota() {
     assert_eq!(log.lock().unwrap().runs.len(), 1);
     assert_eq!(backup.1.load(Ordering::SeqCst), 0);
     assert_eq!(charged(&root), (19, 0));
+}
+
+/// A workspace's backup that nobody can use.
+struct Unusable;
+
+impl BackupResolver for Unusable {
+    fn backup_for<'a>(
+        &'a self,
+        _lane: &'a str,
+    ) -> BoxFuture<'a, Result<Option<ModelChoice>, octipus_models::workspace::ResolveError>> {
+        async {
+            Err(octipus_models::workspace::ResolveError::Workspace(
+                "the backup 'gone' was removed".to_owned(),
+            ))
+        }
+        .boxed()
+    }
+}
+
+/// The parent reads why the failed child was not tried on the backup.
+#[tokio::test]
+async fn an_unusable_workspace_backup_is_named_in_the_result() {
+    let root = SwarmNode::root("root", "general", &LevelDefaults::default());
+    let none = Backup(None, AtomicUsize::new(0));
+    let log = Arc::new(Mutex::new(Log::default()));
+    let mut plan = routing(&none, &[], 0);
+    plan.backup = Some(&Unusable);
+    let r = spawn_child_routed(
+        &root,
+        req(),
+        &SpawnBrief::default(),
+        &LevelDefaults::default(),
+        SpawnPolicy::default(),
+        plan,
+        fake(vec![Turn::Fail(provider_quota, 1)], Arc::clone(&log), None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.status, ChildStatus::ProviderError);
+    assert_eq!(log.lock().unwrap().runs.len(), 1);
+    let notes = r.notes.unwrap();
+    assert!(
+        notes.ends_with("No backup attempt: the backup 'gone' was removed"),
+        "{notes}"
+    );
 }
 
 #[tokio::test]

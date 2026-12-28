@@ -2394,6 +2394,8 @@ async fn run_worker(
         in_space: false,
         space_role: None,
         sponsor: None,
+        workspace: workspace.as_deref(),
+        role: Some(role),
     };
     let row = match resolve_by_topic(&registry, &|_| false, who, &topic, false, true).await {
         Ok(Some(r)) => r,
@@ -2468,6 +2470,7 @@ async fn run_worker(
             model: row.model_id.clone(),
             role: role.into(),
             model_name: Some(row.name.clone()),
+            model_from_workspace: row.from_workspace,
             origin: Some(octipus_agent::persistence::resolve_agent_origin(
                 None,
                 "heartbeat",
