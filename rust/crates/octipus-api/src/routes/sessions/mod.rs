@@ -491,9 +491,8 @@ const EXTERNAL_CHANNELS: [&str; 6] = [
 
 /// `resolveTarget(loadNotifyScope(user), type, id)` for an external
 /// channel: the error text when the chat is not the caller's to notify.
-// ponytail: the Teams conversation map and the Slack DM lookup are Node's
-// in-process channel state; here an unowned Teams chat is `unresolved` and a
-// Slack DM is decided by ownership/allowlist only, and legacy
+// ponytail: the Teams conversation map is Node's in-process channel state;
+// here an unowned Teams chat is `unresolved`, and legacy
 // `users.channel_bindings` are not read (deviation, owner c9764a53).
 async fn external_target_error(
     db: &PgPool,
@@ -516,6 +515,9 @@ async fn external_target_error(
     .bind(channel_id)
     .fetch_one(db)
     .await?;
+    let allowed = allowed
+        || (channel_type == "slack"
+            && crate::routes::channels::delivery::owns_slack_dm(db, user, channel_id).await?);
     Ok(if allowed {
         None
     } else if channel_type == "teams" {

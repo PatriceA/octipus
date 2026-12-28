@@ -209,10 +209,10 @@ Notifications, hook `notify` actions, hook results (`notifyOwner`) and approval 
 | `slack.userToken` | `SLACK_USER_TOKEN` | Vault | Optional user token (`xoxp-...`). **Only needed for `channel_search`** — Slack does not expose `search.messages` to bot tokens at all. Add the `search:read` User Token Scope under *OAuth & Permissions*, reinstall, and copy the **User** OAuth Token. Without it, `channel_search` scans one named channel's history instead and says so in its result. |
 
 Optional scopes: `reactions:write` lets the bot mark progress on messages
-with emoji (👀, ✅); without it those calls fail silently. `im:read` lets the
-bot confirm that a DM belongs to you after a restart, before you have written
-to it again; without it, approvals and monitor replies from background runs
-reach your Slack DM only once you have sent it a message since the restart.
+with emoji (👀, ✅); without it those calls fail silently.
+The bot notes which direct message is yours when you write to it, so that
+approvals, notifications and replies from background runs can reach it. After
+an upgrade from a version without this, send it one message.
 `channels:read` and `groups:read` let the bot read a channel's
 name when it is enrolled as a [group channel](#group-channels) (otherwise the
 settings pages show the channel id). `reactions:read`, with the

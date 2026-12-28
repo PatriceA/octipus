@@ -2383,3 +2383,191 @@ async fn routine_messages_the_user_itself(db: &PgPool, rig: &Rig, routine: &str)
         assert_eq!(known.as_deref(), continues);
     }
 }
+
+/// A stand-in Slack: the Web API calls the adapter makes, recorded, and its
+/// Socket Mode socket, fed from the returned sender.
+async fn fake_slack() -> (
+    String,
+    Calls,
+    tokio::sync::mpsc::UnboundedSender<Value>,
+    tokio::task::JoinHandle<()>,
+) {
+    use axum::extract::ws::{Message, WebSocketUpgrade};
+
+    let sent: Calls = Arc::default();
+    let (events, queued) = tokio::sync::mpsc::unbounded_channel::<Value>();
+    let queued = Arc::new(tokio::sync::Mutex::new(queued));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let recorded = Arc::clone(&sent);
+    let app = axum::Router::new()
+        .route(
+            "/socket",
+            axum::routing::get(move |up: WebSocketUpgrade| {
+                let queued = Arc::clone(&queued);
+                async move {
+                    up.on_upgrade(move |mut socket| async move {
+                        let mut queued = queued.lock().await;
+                        loop {
+                            tokio::select! {
+                                Some(event) = queued.recv() => {
+                                    let text = Message::text(event.to_string());
+                                    if socket.send(text).await.is_err() {
+                                        break;
+                                    }
+                                }
+                                ack = socket.recv() => if ack.is_none() { break },
+                            }
+                        }
+                    })
+                }
+            }),
+        )
+        .route(
+            "/{method}",
+            post(move |Path(method): Path<String>, body: axum::body::Bytes| {
+                let recorded = Arc::clone(&recorded);
+                async move {
+                    let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                    recorded.lock().unwrap().push((method, body));
+                    Json(json!({ "ok": true, "ts": "9.0", "user_id": "UBOT",
+                            "url": format!("ws://{address}/socket") }))
+                }
+            }),
+        );
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (format!("http://{address}"), sent, events, task)
+}
+
+/// A conversation in a Slack direct message, end to end: the message comes in
+/// over the socket, the permission request of that session is posted in the
+/// same direct message with its details, and the typed "yes" approves it.
+#[tokio::test]
+async fn a_slack_direct_message_gets_its_permission_requests() {
+    use super::registry::Channel as _;
+    use octipus_agent::permissions::{ApprovalRequest, PermissionManager};
+
+    let (pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('modules.enabled', '[\"channels\"]', 'json', 'test')")
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO channel_identities (user_id, channel_type, external_id, verified_at)
+         VALUES ($1::uuid, 'slack', 'U1', now())",
+    )
+    .bind(USER)
+    .execute(&db)
+    .await
+    .unwrap();
+    let rig = rig(&db).await;
+    let (base, sent, events, slack_server) = fake_slack().await;
+    let slack = super::slack::Slack::new(
+        "xoxb".into(),
+        "xapp".into(),
+        Some(base),
+        Arc::downgrade(&rig.state),
+    );
+    registry::register(slack.clone());
+    let running = tokio::spawn(Arc::clone(&slack).run());
+    super::permission_prompts::forget_all();
+    let pm = rig.state.gateway_handler().map_or_else(
+        || {
+            let pm = PermissionManager::new(db.clone());
+            super::permission_prompts::listen(&rig.state, &pm);
+            pm
+        },
+        |d| Arc::clone(d.permissions()),
+    );
+    let posted = |chat: &'static str, needle: &'static str| {
+        let sent = Arc::clone(&sent);
+        async move {
+            for _ in 0..200 {
+                let hit = sent.lock().unwrap().iter().any(|(method, body)| {
+                    method == "chat.postMessage"
+                        && body["channel"] == chat
+                        && body.to_string().contains(needle)
+                });
+                if hit {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            panic!(
+                "{needle:?} was not posted in {chat}: {:?}",
+                sent.lock().unwrap()
+            );
+        }
+    };
+    let say = |chat: &str, user: &str, text: &str| {
+        events
+            .send(
+                json!({ "envelope_id": text, "type": "events_api", "payload": { "event": {
+                "type": "message", "channel_type": "im", "channel": chat,
+                "user": user, "text": text, "ts": "1.0" } } }),
+            )
+            .unwrap();
+    };
+
+    say("D1", "U1", "hello");
+    posted("D1", "Public answer").await;
+    // The direct message is the user's own now, and nobody else's.
+    assert!(delivery::owns_chat(&db, USER, "slack", "D1").await.unwrap());
+    let other = "33333333-3333-4333-8333-333333333333";
+    assert!(
+        !delivery::owns_chat(&db, other, "slack", "D1")
+            .await
+            .unwrap()
+    );
+    assert!(
+        delivery::allowed(&db, USER, "slack", "D1")
+            .await
+            .unwrap()
+            .is_ok()
+    );
+
+    let session = super::inbound::resolve_session(&db, USER, "slack", "D1")
+        .await
+        .unwrap();
+    let id = pm
+        .request_approval(ApprovalRequest {
+            user_id: USER.into(),
+            agent_id: "agent-slack".into(),
+            tool_id: "shell".into(),
+            action: "execute".into(),
+            tool_name: Some("shell".into()),
+            args: json!({ "command": "ls -la" }),
+            session_id: Some(session),
+            ..ApprovalRequest::default()
+        })
+        .await
+        .unwrap();
+    posted("D1", "Command: ls -la").await;
+    say("D1", "U1", "yes");
+    let (approved, _) = pm
+        .wait_for_approval(&id, None, None, Some(std::time::Duration::from_secs(5)))
+        .await;
+    assert!(approved, "the typed yes did not approve the request");
+    posted("D1", "Permission granted for").await;
+
+    // `/steer` makes up a message event, and can be typed between two people:
+    // it does not say whose direct message a chat is.
+    events
+        .send(
+            json!({ "envelope_id": "steer", "type": "slash_commands", "payload": {
+            "command": "/steer", "channel_name": "directmessage", "channel_id": "D2",
+            "user_id": "U1", "text": "faster" } }),
+        )
+        .unwrap();
+    posted("D2", "").await;
+    assert!(!delivery::owns_chat(&db, USER, "slack", "D2").await.unwrap());
+
+    super::permission_prompts::forget_all();
+    slack.stop();
+    running.abort();
+    slack_server.abort();
+    rig.serving.abort();
+    rig.bot.abort();
+    drop(pg);
+}

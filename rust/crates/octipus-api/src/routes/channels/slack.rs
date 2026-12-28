@@ -315,6 +315,22 @@ impl Slack {
         }
     }
 
+    /// Notes whose direct message `channel` is, from a message Slack sent:
+    /// only `im` events with a `ts`, so not the ones `/steer` makes up, which
+    /// can come from a chat between two people.
+    async fn note_dm(&self, ev: &Value, user: &str, channel: &str) {
+        let real = ev.get("ts").is_some()
+            && ev.get("channel_type").and_then(Value::as_str) == Some("im")
+            && channel.starts_with('D');
+        if let Some(state) = self.state.upgrade()
+            && let Ok(db) = state.db()
+            && real
+            && let Err(err) = super::delivery::remember_slack_dm(db, channel, user).await
+        {
+            tracing::warn!(%err, "Slack: the direct message was not noted");
+        }
+    }
+
     /// One `message` event (`app.message` + `handleMessage`): channels,
     /// private channels and group DMs follow the group-channel rules; only
     /// 1:1 DMs take the direct path.
@@ -332,6 +348,7 @@ impl Slack {
         let (Some(user), Some(channel)) = (s("user"), s("channel")) else {
             return;
         };
+        self.note_dm(&ev, &user, &channel).await;
         let thread = s("thread_ts");
         let text = strip_mentions(&s("text").unwrap_or_default());
         if text.eq_ignore_ascii_case("link") {

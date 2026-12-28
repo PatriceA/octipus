@@ -10,8 +10,8 @@
 //! once it is sent (`registerDeliveryKind`'s `stillWanted` / `onSent`): the
 //! only kind with hooks is `approval` (`super::approvals`).
 //!
-//! Not ported (row f3d28736): the Slack `D…` DM owner lookup; such targets
-//! resolve as Node resolves them without the adapter's knowledge.
+//! A Slack direct message has an id of its own, so the adapter notes whose
+//! it is ([`remember_slack_dm`]) for these checks.
 
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -77,6 +77,44 @@ fn blocked(target: &str, reason: Reason) -> (Reason, String) {
     (reason, message)
 }
 
+/// A Slack direct message has an id of its own (`D…`), not that of the
+/// person in it, so the adapter notes whose it is.
+const SLACK_DM: &str = "slack:dm:";
+
+/// Keeps that the direct message `chat` is the one with `slack_user`.
+pub(crate) async fn remember_slack_dm(
+    db: &PgPool,
+    chat: &str,
+    slack_user: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO kv_store (key, value) VALUES ($1, $2)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+    )
+    .bind(format!("{SLACK_DM}{chat}"))
+    .bind(slack_user)
+    .execute(db)
+    .await
+    .map(drop)
+}
+
+/// `chat` is the Slack direct message with a verified identity of `user`.
+pub(crate) async fn owns_slack_dm(
+    db: &PgPool,
+    user: &str,
+    chat: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM kv_store k JOIN channel_identities i
+               ON i.channel_type = 'slack' AND i.external_id = k.value
+             WHERE k.key = $2 AND i.user_id = $1::uuid AND i.verified_at IS NOT NULL)",
+    )
+    .bind(user)
+    .bind(format!("{SLACK_DM}{chat}"))
+    .fetch_one(db)
+    .await
+}
+
 /// `resolveTarget` for an outside chat: a verified identity of the user, or
 /// an approved shared destination of their organisations. `Ok(ids)` names
 /// what to send to: the chat itself, or for a Teams identity (aadObjectId)
@@ -112,7 +150,10 @@ pub(crate) async fn allowed(
     .await?;
     let direct = || Ok(Ok(vec![id.to_owned()]));
     if kind != "teams" {
-        return if listed || owned(id.to_owned()).await? {
+        return if listed
+            || owned(id.to_owned()).await?
+            || (kind == "slack" && owns_slack_dm(db, user, id).await?)
+        {
             direct()
         } else {
             Ok(Err(blocked(&target, Reason::NotAllowed)))
@@ -146,8 +187,8 @@ pub(crate) async fn allowed(
 }
 
 /// The chat is one of `user`'s own verified private chats now: the chat
-/// itself is a verified identity, or for Teams a stored 1:1 conversation
-/// with one. An approved shared destination does not count.
+/// itself is a verified identity, or a Slack direct message or a stored
+/// Teams 1:1 conversation with one. An approved shared destination does not count.
 pub(crate) async fn owns_chat(
     db: &PgPool,
     user: &str,
@@ -166,6 +207,9 @@ pub(crate) async fn owns_chat(
     };
     if kind.is_empty() || chat.is_empty() {
         return Ok(false);
+    }
+    if kind == "slack" {
+        return Ok(owned(chat.to_owned()).await? || owns_slack_dm(db, user, chat).await?);
     }
     if kind != "teams" {
         return owned(chat.to_owned()).await;
