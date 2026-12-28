@@ -23,8 +23,8 @@ use crate::agent_host::{AgentSettings, install_root};
 use crate::pipeline::{Principal, Reply};
 
 const DEVICE_URL: &str = "https://auth.openai.com/codex/device";
-const LOGIN_LIMIT: Duration = Duration::from_secs(15 * 60);
-const RESULT_TTL: Duration = Duration::from_secs(10 * 60);
+const LOGIN_LIMIT: Duration = Duration::from_mins(15);
+const RESULT_TTL: Duration = Duration::from_mins(10);
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
@@ -96,12 +96,15 @@ impl Logins {
             return Ok(false);
         }
         let error = "Could not store your personal Codex sign-in";
-        let mut directory = std::fs::DirBuilder::new();
+        #[cfg(not(unix))]
+        let directory = std::fs::DirBuilder::new();
         #[cfg(unix)]
-        {
+        let directory = {
             use std::os::unix::fs::DirBuilderExt as _;
+            let mut directory = std::fs::DirBuilder::new();
             directory.mode(0o700);
-        }
+            directory
+        };
         match directory.create(destination) {
             Ok(()) => {}
             Err(err)

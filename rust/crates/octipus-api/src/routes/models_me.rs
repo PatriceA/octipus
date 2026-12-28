@@ -655,6 +655,33 @@ fn int(v: Option<&Value>) -> Option<i64> {
     })
 }
 
+async fn check_codex_sign_in(
+    state: &AppState,
+    user: &str,
+    provider: &str,
+    model_id: &str,
+    has_key: bool,
+) -> Result<(), Stop> {
+    if provider != "cli"
+        || cli_tool_for(model_id).is_none_or(|t| t.adapter != "Codex CLI")
+        || has_key
+    {
+        return Err(Refusal(
+            StatusCode::BAD_REQUEST,
+            "ChatGPT sign-in is only available for Codex without an API key".into(),
+        )
+        .into());
+    }
+    if !super::codex_login::ready(state, user).await {
+        return Err(Refusal(
+            StatusCode::CONFLICT,
+            "Complete your personal Codex sign-in before adding the model".into(),
+        )
+        .into());
+    }
+    Ok(())
+}
+
 async fn create(state: &AppState, user: &str, input: &Map<String, Value>) -> Result<Value, Stop> {
     let s = |k: &str| input.get(k).and_then(Value::as_str);
     let provider = s("provider").unwrap_or_default();
@@ -693,23 +720,7 @@ async fn create(state: &AppState, user: &str, input: &Map<String, Value>) -> Res
         );
     }
     let key_ref = if input.get("codexChatGpt").and_then(Value::as_bool) == Some(true) {
-        if provider != "cli"
-            || !cli_tool_for(model_id).is_some_and(|t| t.adapter == "Codex CLI")
-            || input.contains_key("key")
-        {
-            return Err(Refusal(
-                StatusCode::BAD_REQUEST,
-                "ChatGPT sign-in is only available for Codex without an API key".into(),
-            )
-            .into());
-        }
-        if !super::codex_login::ready(state, user).await {
-            return Err(Refusal(
-                StatusCode::CONFLICT,
-                "Complete your personal Codex sign-in before adding the model".into(),
-            )
-            .into());
-        }
+        check_codex_sign_in(state, user, provider, model_id, input.contains_key("key")).await?;
         metadata.insert("codexChatGpt".into(), true.into());
         None
     } else {
