@@ -578,6 +578,10 @@ labels reflect blast radius, not contract guarantees.
   `GET /api/sessions/search`; see
   [Chat continuity](docs/CHAT-CONTINUITY.md#search).
 
+- **Drop files on the desktop app's quick-ask panel.** They go with the next
+  thing you ask, typed or spoken; while protection levels are on, the panel asks
+  first how sensitive they are. See [DESKTOP.md](docs/DESKTOP.md#quick-ask).
+
 - **The phone tells you when an answer is ready.** Send a message from the mobile
   app, put the phone away, and it notifies you when the answer is there or the
   turn failed. There is no notification while the phone shows that chat. It names
@@ -982,6 +986,9 @@ labels reflect blast radius, not contract guarantees.
 - Starting a thread from the project home: the cursor no longer jumps back to
   the request when you go straight to the title, which put the title into the
   request.
+
+- **Files can be dropped on the chat in the desktop app.** The app's window kept
+  every dropped file to itself, so the composer never saw it.
 
 ### Rust port
 

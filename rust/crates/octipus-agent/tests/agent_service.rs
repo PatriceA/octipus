@@ -2620,6 +2620,83 @@ async fn a_steer_from_a_channel_reaches_the_turn_and_the_open_chats() {
 }
 
 #[tokio::test]
+async fn a_note_rides_along_with_the_next_call_and_is_never_stored() {
+    // A note alone neither wakes the run nor keeps it alive.
+    let gate = Arc::new(Notify::new());
+    let model = Scripted {
+        replies: Arc::new(Mutex::new(VecDeque::from(["Done.".to_owned()]))),
+        gate: Some(Arc::clone(&gate)),
+        ..Scripted::default()
+    };
+    let rig = Rig::new(ScriptedFactory(model.clone()), 4);
+    assert!(!rig.service.note_root(SESSION, "Nobody runs.".into()));
+    let turn =
+        rig.send(json!({"type": "chat.send", "sessionId": SESSION, "content": "Start the work."}));
+    let note = async {
+        until_running(&rig.service, &model).await;
+        assert!(
+            rig.service
+                .note_root(SESSION, "Dana: the logs moved.".into())
+        );
+        gate.notify_one();
+    };
+    tokio::join!(turn, note);
+    assert_eq!(
+        model.seen.lock().unwrap().len(),
+        1,
+        "one call: the note kept nothing alive"
+    );
+
+    // With a steer after it, the next call reads the note first.
+    let gate = Arc::new(Notify::new());
+    let model = Scripted {
+        replies: Arc::new(Mutex::new(VecDeque::from([
+            "First.".to_owned(),
+            "Second.".to_owned(),
+        ]))),
+        gate: Some(Arc::clone(&gate)),
+        ..Scripted::default()
+    };
+    let rig = Rig::new(ScriptedFactory(model.clone()), 4);
+    let turn =
+        rig.send(json!({"type": "chat.send", "sessionId": SESSION, "content": "Start the work."}));
+    let both = async {
+        until_running(&rig.service, &model).await;
+        assert!(
+            rig.service
+                .note_root(SESSION, "Dana: the logs moved.".into())
+        );
+        let attempt = rig
+            .service
+            .steer_from(SESSION, USER, "Use the other file.", "slack")
+            .await;
+        assert!(attempt.steered, "{attempt:?}");
+        gate.notify_one();
+    };
+    tokio::join!(turn, both);
+    let seen = model.seen.lock().unwrap();
+    let users: Vec<_> = seen[1]
+        .messages
+        .iter()
+        .filter(|m| m.role == Role::User)
+        .map(|m| m.content.as_str())
+        .collect();
+    assert_eq!(
+        users[users.len() - 2..],
+        ["Dana: the logs moved.", "Use the other file."]
+    );
+    drop(seen);
+    let stored: Vec<_> = rig
+        .store
+        .rows()
+        .into_iter()
+        .filter(|r| r.0 == "user")
+        .map(|r| r.1)
+        .collect();
+    assert_eq!(stored, ["Start the work.", "Use the other file."]);
+}
+
+#[tokio::test]
 async fn a_channel_steer_the_turn_never_read_stays_in_the_conversation() {
     let gate = Arc::new(Notify::new());
     let model = Scripted {

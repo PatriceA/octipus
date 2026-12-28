@@ -474,7 +474,7 @@ impl Slack {
             return;
         }
         if let Some(url) = payload.get("response_url").and_then(Value::as_str) {
-            let text = "/steer works in a direct message with the bot. In a channel, a message waits for the running turn.";
+            let text = "/steer works in a direct message with the bot. In a channel, mention the bot in the thread of your running turn to steer it.";
             let _ = self
                 .http
                 .post(url)

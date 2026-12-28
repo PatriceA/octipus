@@ -10,6 +10,7 @@ pub(crate) mod delivery;
 pub(crate) mod discord;
 pub(crate) mod email;
 pub(crate) mod group;
+pub(crate) mod group_steer;
 pub(crate) mod group_store;
 pub(crate) mod inbound;
 pub(crate) mod mattermost;
@@ -360,7 +361,7 @@ fn group_json() -> String {
            'timezone', g.timezone, 'maxUnpromptedPerDay', g.max_unprompted_per_day,
            'minMinutesBetween', g.min_minutes_between, 'lastUnpromptedAt', {},
            'unpromptedDay', g.unprompted_day, 'unpromptedCount', g.unprompted_count,
-           'workspaceId', g.workspace_id, 'createdAt', {}, 'updatedAt', {})::text",
+           'workspaceId', g.workspace_id, 'listenIn', g.listen_in, 'createdAt', {}, 'updatedAt', {})::text",
         iso("g.last_unprompted_at"),
         iso("g.created_at"),
         iso("g.updated_at"),
@@ -454,6 +455,7 @@ fn settings_patch(b: &Map<String, Value>) -> Result<(), Failure> {
             "timezone" => v.as_str().is_some_and(|t| (1..=64).contains(&utf16_len(t))),
             "maxUnpromptedPerDay" => int_in(v, 1.0, 48.0),
             "minMinutesBetween" => int_in(v, 10.0, 1440.0),
+            "listenIn" => v.is_boolean(),
             _ => false,
         };
         if !ok {
@@ -512,6 +514,7 @@ pub(crate) async fn update(
         ("timezone", "timezone", "text"),
         ("maxUnpromptedPerDay", "max_unprompted_per_day", "smallint"),
         ("minMinutesBetween", "min_minutes_between", "smallint"),
+        ("listenIn", "listen_in", "boolean"),
     ];
     let mut settings = Map::new();
     let mut sets = vec![];

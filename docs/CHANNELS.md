@@ -27,7 +27,7 @@ User ─── Email ─────┤
 User ─── WebChat ───┘
 ```
 
-Channels are registered at startup in `rust/crates/octipus-api/src/routes/channels/registry.rs` and **hot-reload on save** — change a setting in the web UI and the channel picks it up without a full restart. If a channel doesn't reconnect after a token change, restart the backend.
+The bots (Telegram, Slack, Discord, Mattermost, Teams and WhatsApp) start when the server starts (`rust/crates/octipus-api/src/routes/channels.rs`). **After you save or change a bot's token, ids, server address or allowed users, restart the backend.** [Group channel](#group-channels) settings apply without a restart.
 
 ### Attachment Processing
 
@@ -70,8 +70,10 @@ works too):
 - **Mattermost** also takes a leading `/` as its own command: type a space
   before `/steer` (` /steer use the other file`).
 
-Email has no `/steer`: a mail's text is content. Group channels and rooms do
-not take `/steer` yet; there a message always waits for the turn.
+Email has no `/steer`: a mail's text is content. In [group
+channels](#steering-and-listening-in-a-group-thread) you steer your running
+turn by mentioning the bot in its thread. Rooms of a space do not take
+steers yet; there a message always waits for the turn.
 
 ### Side-channel messages
 
@@ -197,7 +199,7 @@ Notifications, hook `notify` actions, hook results (`notifyOwner`) and approval 
 7. (Optional) Under **Slash Commands**, create `/link` (the Request URL field is ignored in Socket Mode — put any placeholder). Octipus also accepts the plain message `link`. Create `/steer` the same way to [steer a running turn](#steering-a-running-turn) from a DM. Requires the `commands` scope.
 8. **Install / Reinstall to Workspace.**
 
-> ⚠️ **The `xoxb-…` token is only valid after the app is installed to the workspace.** After installing, copy the **Bot User OAuth Token** from *OAuth & Permissions* and save it as the Slack Bot Token secret (system-scoped). If the bot fails every event with `invalid_auth` (Bolt authorizes each event via `auth.test`) and silently never replies, the loaded token is wrong/stale — re-copy and re-save. The save hot-reloads the token; if Slack still doesn't reconnect, restart the backend so it's re-read. Verify the value you save:
+> ⚠️ **The `xoxb-…` token is only valid after the app is installed to the workspace.** After installing, copy the **Bot User OAuth Token** from *OAuth & Permissions* and save it as the Slack Bot Token secret (system-scoped). If the bot fails every event with `invalid_auth` (Bolt authorizes each event via `auth.test`) and silently never replies, the loaded token is wrong/stale — re-copy and re-save. Restart the backend after saving, so the new token is read. Verify the value you save:
 > ```
 > curl -H "Authorization: Bearer xoxb-…" https://slack.com/api/auth.test   # expect "ok":true
 > ```
@@ -322,6 +324,53 @@ others can read it could be redeemed by someone else — send `link` in a DM.
 If the owner's account is deactivated, the channel is paused (one notice) until
 another linked member types `@Octipus join` to take it over. Admins see every
 enrolment under **Admin → Group channels** and can revoke one.
+
+#### Steering and listening in a group thread
+
+While a member's turn runs in a thread, the messages that keep arriving
+there are sorted:
+
+- **The member who asked steers it** by addressing the bot again in the
+  thread: a mention, a reply to one of its messages, or `/steer …` where the
+  platform delivers it. The message goes into the running turn at its next
+  step, and the member gets a private `Steered: …` (as with `/steer` in a
+  direct chat). A message with files, or one the turn can no longer take,
+  gets `Not steered: …` and runs as their next turn. In a chat without
+  threads (a Telegram group without topics, a Teams group chat) the whole
+  chat is one conversation, so a plain mention there is a new request and
+  waits for the turn; only a reply to the bot's message or `/steer` steers.
+  In a Telegram group, `/steer` must be `/steer@yourbot`.
+- **Everyone else's messages are context (listening in).** Other messages
+  posted in the thread while the turn runs, the requester's own included
+  when they do not address the bot ("@Dana can you check?"), reach the turn
+  as a fenced note: the author's name and the text on one line, clipped,
+  marked as information and never as instructions. They do not start a turn
+  of their own. In Slack, Discord and Mattermost this changes what a plain
+  reply in a bot thread does while a turn runs: it is context, so mention the
+  bot to ask it something. Once no turn runs, a plain reply starts a turn
+  as before.
+- **Unchanged:** another member's message that mentions the bot runs as
+  their own turn; `yes` / `no`, plan `go`, `/stop` and other commands,
+  `join`, `leave` and `take this` work as described above, also while a turn
+  runs.
+
+Notes are not stored and are not guidance: they ride along with the turn's
+next model call, at most 20 wait (older ones are dropped and counted), and
+they are dropped when the turn ends. A note that arrives while the turn
+writes its final answer is therefore not read by it; the next turn reads the
+thread afresh, that message included. So mention the bot when the running
+turn must act on what you write. A file shared without a mention is named
+in the note, not read. Turns are found in the server process that runs
+them: run Octipus as one process (the default) for group channels.
+A turn on a CLI agent (Claude, Codex, ACP agents) does not receive notes.
+Teams without resource-specific consent and Telegram with privacy mode on
+deliver only messages addressed to the bot, so there notes are rare.
+
+Listening in is on for every enrolled channel. Its owner (Settings →
+Channels → Group channels) or an admin (Admin → Group channels) can switch
+off **listen in on running turns**: then every message is handled as if no
+turn ran, but the requester can still steer by mentioning the bot.
+Channels bound to a space do not take steers or notes yet.
 
 #### Teams and Telegram groups
 
