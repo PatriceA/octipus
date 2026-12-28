@@ -525,6 +525,56 @@ async fn background_jobs_run_on_the_background_model_of_the_workspace() {
     drop(pg);
 }
 
+/// Answers every question of `/intake` with `marker`, to its brief.
+async fn brief(app: &Router, marker: &str) {
+    chat(app, "/intake").await;
+    chat(app, "1").await;
+    for _ in 0..20 {
+        let (_, body) = chat(app, marker).await;
+        if body.to_string().contains("to finalize") {
+            chat(app, "no").await;
+            return;
+        }
+    }
+    panic!("the questions do not end");
+}
+
+/// The brief of `/intake` is written by the workspace's model, and says so
+/// when that one cannot.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_project_brief_is_written_by_the_model_of_the_workspace() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let _folders = Folders::new(&pool, &fake).await;
+    add(&pool, &["ws-model"]).await;
+    let app = router(whole(&pool));
+    save(&app, WS_A, everywhere("ws-model")).await;
+    brief(&app, "BRIEF-ONE").await;
+    assert_eq!(asked(&fake, "BRIEF-ONE").await, "ws-model");
+    exec(
+        &pool,
+        "UPDATE model_config SET is_enabled = false WHERE name = 'ws-model'",
+    )
+    .await;
+    brief(&app, "BRIEF-TWO").await;
+    let kept: String = sqlx::query_scalar(
+        "SELECT string_agg(content, ' ') || (SELECT context::text FROM sessions WHERE id::text = $1) FROM messages",
+    )
+    .bind(CHAT)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(
+        kept.contains("uses the model 'ws-model' for the topic 'everyday', but it is turned off"),
+        "{kept}"
+    );
+    let sent = json!(*fake.chats.lock().unwrap()).to_string();
+    assert!(!sent.contains("BRIEF-TWO"), "no other model was asked");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
 /// Everything the workspace sets is checked before work comes to it: the
 /// panel names a role, a backup, an executor and a background model that
 /// went away, although the chat itself runs.
@@ -600,6 +650,56 @@ async fn a_fork_shows_that_its_model_is_the_workspaces() {
         .find(|r| r["role"] == "coding")
         .unwrap();
     assert_eq!(fork["fromWorkspace"], true, "{runs}");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// Protected content stays on a local model, whatever the workspace sets, and
+/// such a run is not shown as the workspace's choice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn protected_content_moves_a_workspace_model_to_a_local_one() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(vec![
+        json!({"when": "MARK-CHILD", "content": "CHILD-DONE"}),
+        json!({"when": "PROTECT-RUN", "content": "", "tool_calls": [
+            call("sp", "spawn_child", &json!({"role": "coding", "taskBrief": "MARK-CHILD look"})),
+        ]}),
+    ])
+    .await;
+    let _folders = Folders::new(&pool, &fake).await;
+    add(&pool, &["ws-model", "local-model"]).await;
+    exec(
+        &pool,
+        &format!(
+            "UPDATE model_config SET metadata = metadata || '{{\"dataPolicy\": {{\"hosting\": \"local\"}}}}' WHERE name = 'local-model';
+             UPDATE sessions SET protection_level = 3 WHERE id = '{CHAT}'"
+        ),
+    )
+    .await;
+    role_tools(&pool, "coding", &json!(["filesystem"])).await;
+    let modules = json!(["protection"]).to_string();
+    setting(&pool, "modules.enabled", &modules, "json").await;
+    let app = router(whole(&pool));
+    let mut set = everywhere("ws-model");
+    set.push(role("coding", "ws-model"));
+    save(&app, WS_A, set).await;
+    let (status, body) = chat(&app, "PROTECT-RUN").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    settled_child(&pool, "coding").await;
+    assert_eq!(asked(&fake, "PROTECT-RUN").await, "local-model");
+    assert_eq!(asked(&fake, "MARK-CHILD").await, "local-model");
+    assert!(
+        fake.chats
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|c| c["model"] == "local-model")
+    );
+    let runs = controls(&app).await["runs"].clone();
+    for run in runs.as_array().unwrap() {
+        assert_eq!(run.get("fromWorkspace"), None, "{runs}");
+    }
     drop(fake);
     pool.close().await;
     drop(pg);

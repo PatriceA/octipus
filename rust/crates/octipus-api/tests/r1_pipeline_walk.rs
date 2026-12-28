@@ -31,7 +31,8 @@ const ALICE: &str = "11111111-1111-4111-8111-111111111111";
 const WS: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
 
 /// Chat calls answer the first scripted entry whose `when` is in the last
-/// message (then "done"); `delay_ms` holds that reply.
+/// message (then "done"); `delay_ms` holds that reply. An entry with
+/// `refused_by` answers only that model, each time, with a content refusal.
 struct Fake {
     root: String,
     chats: Arc<Mutex<Vec<Value>>>,
@@ -65,11 +66,23 @@ impl Fake {
                         .and_then(|m| m.last())
                         .map(Value::to_string)
                         .unwrap_or_default();
+                    let refused = script.lock().unwrap().iter().any(|e| {
+                        e["refused_by"].is_string()
+                            && e["refused_by"] == body["model"]
+                            && last.contains(e["when"].as_str().unwrap())
+                    });
+                    if refused {
+                        let error = json!({"error": {"message": "Your request was flagged for possible cybersecurity risk."}});
+                        return (StatusCode::BAD_REQUEST, axum::Json(error)).into_response();
+                    }
                     let msg = {
                         let mut script = script.lock().unwrap();
                         script
                             .iter()
-                            .position(|e| e["when"].as_str().is_some_and(|w| last.contains(w)))
+                            .position(|e| {
+                                e["refused_by"].is_null()
+                                    && e["when"].as_str().is_some_and(|w| last.contains(w))
+                            })
                             .and_then(|i| script.remove(i))
                     }
                     .unwrap_or_else(|| json!({"content": "done"}));
@@ -1011,31 +1024,46 @@ async fn a_stage_works_only_in_a_repository_of_the_owners_folders() {
     drop(pg);
 }
 
-/// A second model on the fake provider.
-async fn ws_model(pool: &PgPool) {
+/// Two more models on the fake provider: the workspace's own and its backup.
+async fn ws_models(pool: &PgPool) {
     exec(
         pool,
         "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, supports_tools)
-         SELECT 'ws-model', provider, 'ws-model', endpoint, metadata, true, true FROM model_config WHERE name = 'chat-model'",
+         SELECT v, provider, v, endpoint, metadata, true, true
+           FROM model_config, (VALUES ('ws-model'), ('ws-spare')) n (v) WHERE name = 'chat-model'",
     )
     .await;
 }
 
+/// The models asked with `text`, in order.
+fn asked(chats: &[Value], text: &str) -> Vec<String> {
+    chats
+        .iter()
+        .filter(|c| c["messages"].to_string().contains(text))
+        .map(|c| c["model"].as_str().unwrap().to_owned())
+        .collect()
+}
+
 /// Every stage gets the instructions and the model of the workspace the run
-/// belongs to.
+/// belongs to. One whose provider refuses the content goes on with the
+/// workspace's backup.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stage_gets_the_workspace_instructions() {
     let (pg, _url, pool) = common::start_pg().await;
     let root = tempfile::tempdir().unwrap();
     let files = format!("users/{ALICE}/workspaces/default/files");
     std::fs::create_dir_all(root.path().join(files)).unwrap();
-    let fake = Fake::start(Vec::new()).await;
+    let fake = Fake::start(vec![
+        json!({"when": "second stage", "refused_by": "ws-model"}),
+    ])
+    .await;
     seed(&pool, &fake, root.path()).await;
-    ws_model(&pool).await;
+    ws_models(&pool).await;
     exec(
         &pool,
         "INSERT INTO workspace_projects (workspace_id, instructions) SELECT id, 'Answer in Dutch.' FROM workspaces;
          INSERT INTO workspace_models (workspace_id, scope, name, slot, model_name) SELECT id, 'topic', 'build', 'primary', 'ws-model' FROM workspaces;
+         INSERT INTO workspace_models (workspace_id, scope, name, slot, model_name) SELECT id, 'topic', 'build', 'backup', 'ws-spare' FROM workspaces;
          INSERT INTO pipeline_templates (name, description, is_preset, steps) VALUES
            ('told', 'Told', false, '[
              {\"name\": \"One\", \"topic\": \"walk-auditor\", \"promptTemplate\": \"first stage\"},
@@ -1073,18 +1101,18 @@ async fn a_stage_gets_the_workspace_instructions() {
         );
         assert!(sent.contains("Answer in Dutch."), "{sent}");
     }
-    for asked in chats
-        .iter()
-        .filter(|c| c["messages"].to_string().contains("stage"))
-    {
-        assert_eq!(asked["model"], "ws-model");
-    }
+    assert_eq!(asked(&chats, "first stage")[0], "ws-model");
+    let second: Vec<String> = asked(&chats, "second stage");
+    assert_eq!(second.first().unwrap(), "ws-model", "{second:?}");
+    assert_eq!(second.last().unwrap(), "ws-spare", "{second:?}");
+    assert!(!asked(&chats, "stage").contains(&"chat-model".to_owned()));
     drop(fake);
     pool.close().await;
     drop(pg);
 }
 
-/// So does every stage of a parallel lane, which works in its own worktree.
+/// So does every stage of a parallel lane, which works in its own worktree,
+/// and a lane that is refused goes on with the backup while the other stays.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_lane_gets_the_workspace_instructions() {
     let (pg, _url, pool) = common::start_pg().await;
@@ -1115,15 +1143,17 @@ async fn a_lane_gets_the_workspace_instructions() {
         assert!(done.success());
     }
     let slow = |lane: &str| json!({"when": lane, "content": "done", "delay_ms": 500});
-    let fake = Fake::start(vec![slow("Lane A"), slow("Lane B")]).await;
+    let refused = json!({"when": "Lane A", "refused_by": "ws-model"});
+    let fake = Fake::start(vec![refused, slow("Lane A"), slow("Lane B")]).await;
     seed(&pool, &fake, root.path()).await;
-    ws_model(&pool).await;
+    ws_models(&pool).await;
     // The run comes with its repository and a plan of two independent items.
     exec(
         &pool,
         &format!(
             "INSERT INTO workspace_projects (workspace_id, instructions) SELECT id, 'Answer in Dutch.' FROM workspaces;
              INSERT INTO workspace_models (workspace_id, scope, name, slot, model_name) SELECT id, 'role', 'walk-auditor', 'primary', 'ws-model' FROM workspaces;
+             INSERT INTO workspace_models (workspace_id, scope, name, slot, model_name) SELECT id, 'topic', 'build', 'backup', 'ws-spare' FROM workspaces;
              INSERT INTO pipeline_templates (name, description, is_preset, steps) VALUES
                ('lanes', 'Lanes', false, '[
                  {{\"name\": \"Plan\", \"topic\": \"walk-auditor\", \"promptTemplate\": \"plan it\"}},
@@ -1182,12 +1212,14 @@ async fn a_lane_gets_the_workspace_instructions() {
         );
         assert!(sent.contains("Answer in Dutch."), "{sent}");
     }
-    for asked in chats
-        .iter()
+    let items: Vec<Value> = chats
+        .into_iter()
         .filter(|c| c["messages"].to_string().contains("item stage"))
-    {
-        assert_eq!(asked["model"], "ws-model");
-    }
+        .collect();
+    let (a, b) = (asked(&items, "Lane A"), asked(&items, "Lane B"));
+    assert_eq!(a.first().unwrap(), "ws-model", "{a:?}");
+    assert_eq!(a.last().unwrap(), "ws-spare", "{a:?}");
+    assert!(b.iter().all(|m| m == "ws-model"), "{b:?}");
     drop(fake);
     pool.close().await;
     drop(pg);
