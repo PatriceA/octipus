@@ -576,7 +576,7 @@ mod tests {
         logins.0.lock().unwrap().insert(
             owner.into(),
             Attempt {
-                created: Instant::now() - RESULT_TTL,
+                created: Instant::now().checked_sub(RESULT_TTL).unwrap(),
                 status: Status::Ready,
                 cancel,
             },
