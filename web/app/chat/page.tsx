@@ -277,6 +277,7 @@ export default function ChatPage() {
   const requestedTool = search.get('tool');
   const linkPrompt = search.get('prompt');
   const linkSkill = search.get('skill');
+  const linkRole = search.get('role');
   const linkMessage = search.get('message');
   const companionChat = useCompanionChat();
   const [toolSelection, setToolSelection] = useState<{ sessionId: string; tool: SessionTool } | null>(null);
@@ -2835,19 +2836,20 @@ export default function ChatPage() {
   // and leaves the address so that a reload does not add it again.
   const insertedLink = useRef<string | null>(null);
   useEffect(() => {
-    if (linkPrompt === null && linkSkill === null) { insertedLink.current = null; return; }
+    if (linkPrompt === null && linkSkill === null && linkRole === null) { insertedLink.current = null; return; }
     if (!destinationReady || !activeSessionId || activeSessionId !== sessionParam || showNewSessionDialog || !composerRef.current) return;
-    const key = JSON.stringify([activeSessionId, linkPrompt, linkSkill]);
+    const key = JSON.stringify([activeSessionId, linkPrompt, linkSkill, linkRole]);
     if (insertedLink.current === key) return;
     insertedLink.current = key;
-    const draft = linkDraft(linkPrompt, linkSkill);
+    const draft = linkDraft(linkPrompt, linkSkill, linkRole);
     if (draft) composerRef.current.insertLink(draft);
     const next = new URLSearchParams(search);
     next.delete('prompt');
     next.delete('skill');
+    next.delete('role');
     router.replace(`/chat?${next}`);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeSessionId, destinationReady, linkPrompt, linkSkill, sessionParam, showNewSessionDialog]);
+  }, [activeSessionId, destinationReady, linkPrompt, linkRole, linkSkill, sessionParam, showNewSessionDialog]);
 
   // A link to a message (a search result) opens the transcript there: like a
   // kept reading position, it loads older pages until the message is shown.
@@ -2933,7 +2935,15 @@ export default function ChatPage() {
       <NewSessionDialog
         key={workspaceId}
         open={showNewSessionDialog && paneVisible && !switchingWorkspace && !remoteWorkspace}
-        onClose={() => setShowNewSessionDialog(false)}
+        onClose={() => {
+          setShowNewSessionDialog(false);
+          // A link whose chat was not made must not land in the next one opened.
+          if (linkPrompt !== null || linkSkill !== null || linkRole !== null) {
+            const next = new URLSearchParams(search);
+            for (const key of ['new', 'prompt', 'skill', 'role']) next.delete(key);
+            router.replace(next.size ? `/chat?${next}` : '/chat');
+          }
+        }}
         onCreate={handleCreateSession}
       />
 

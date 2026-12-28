@@ -9,6 +9,10 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **`octipus://` links.** `octipus://new?prompt=…` opens the desktop app on a
+  new chat with that text, not sent. Links, on the web too, can name a `role`
+  and a `workspace`, and a `SKILL.md` can declare an `example-prompt` for
+  **Try skill**. See [links](docs/CHAT-COMMANDS.md).
 - **Reply to a routine from your phone.** In Telegram, Slack, Discord,
   Mattermost or WhatsApp, replying to a routine's message carries that
   routine's chat on. See [CHANNELS.md](docs/CHANNELS.md#replying-to-a-routine).

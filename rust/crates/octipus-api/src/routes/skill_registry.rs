@@ -75,6 +75,8 @@ pub(crate) struct ExternalSkill {
     pub best_practices: Vec<String>,
     pub anti_patterns: Vec<String>,
     pub frameworks: Vec<String>,
+    /// `example-prompt` of the frontmatter.
+    pub example_prompt: Option<String>,
     pub sources: Vec<Source>,
 }
 
@@ -127,7 +129,7 @@ impl Snapshot {
             .iter()
             .map(|src| json!({ "id": src.id, "location": src.location, "path": src.path }))
             .collect();
-        json!({
+        let mut out = json!({
             "id": s.id, "name": s.name, "category": s.category, "description": s.description,
             "content": s.content, "principles": s.principles, "bestPractices": s.best_practices,
             "antiPatterns": s.anti_patterns, "frameworks": s.frameworks, "isSystem": true,
@@ -135,7 +137,11 @@ impl Snapshot {
             "descriptionHash": null, "alwaysInject": false, "lastUsedAt": null, "usageCount": 0,
             "archivedAt": null, "curationNotes": null, "ownerEditedAt": null,
             "createdAt": self.loaded_at, "updatedAt": self.loaded_at, "sources": sources,
-        })
+        });
+        if let Some(example) = &s.example_prompt {
+            out["examplePrompt"] = json!(example);
+        }
+        out
     }
 }
 
@@ -506,6 +512,7 @@ fn to_skill(loc: &Location, found: &Found) -> Option<ExternalSkill> {
         best_practices: p.best_practices.unwrap_or_default(),
         anti_patterns: p.anti_patterns.unwrap_or_default(),
         frameworks: p.frameworks.unwrap_or_default(),
+        example_prompt: p.example_prompt,
         sources: vec![],
     })
 }
@@ -672,6 +679,8 @@ pub(crate) struct Parsed {
     pub best_practices: Option<Vec<String>>,
     pub anti_patterns: Option<Vec<String>>,
     pub frameworks: Option<Vec<String>>,
+    /// The frontmatter's `example-prompt`, what a "Try skill" button writes.
+    pub example_prompt: Option<String>,
 }
 
 /// `parseSkillMd`: `None` without a non-blank `name` and `description`.
@@ -688,6 +697,11 @@ pub(crate) fn parse_skill_md_keys(md: &str) -> Option<(Parsed, Vec<String>)> {
         return None;
     }
     Some((build_skill(&meta, body), keys))
+}
+
+/// One top-level value of the frontmatter, as an import reads it.
+pub(crate) fn frontmatter_value(md: &str, key: &str) -> Option<String> {
+    frontmatter(md).0.remove(key)
 }
 
 /// `parseFrontmatter`: the top-level scalars of the YAML block and the body.
@@ -1065,6 +1079,10 @@ fn build_skill(meta: &HashMap<String, String>, body: &str) -> Parsed {
             .cloned()
             .unwrap_or_else(|| "general".into()),
         description: meta.get("description").cloned().unwrap_or_default(),
+        example_prompt: meta
+            .get("example-prompt")
+            .map(|v| js_trim(v).to_owned())
+            .filter(|v| !v.is_empty()),
         ..Parsed::default()
     };
     if body.is_empty() {
@@ -1423,6 +1441,7 @@ mod tests {
             best_practices: vec![],
             anti_patterns: vec![],
             frameworks: vec![],
+            example_prompt: None,
             sources: vec![src("external:a:x:SKILL"), src("external:b:x:SKILL")],
         };
         let s = Snapshot::new(vec![skill]);

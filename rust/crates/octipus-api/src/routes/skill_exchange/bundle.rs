@@ -13,11 +13,12 @@ use super::{
 use crate::AppState;
 use crate::pipeline::Failure;
 
-const FIELDS: [&str; 8] = [
+const FIELDS: [&str; 9] = [
     "name",
     "category",
     "description",
     "content",
+    "examplePrompt",
     "principles",
     "bestPractices",
     "antiPatterns",
