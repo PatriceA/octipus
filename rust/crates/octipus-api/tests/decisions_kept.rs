@@ -21,6 +21,7 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 
 const ALICE: &str = "11111111-1111-4111-8111-111111111111";
+const LOST: &str = "bbbbbbbb-0000-4000-8000-0000000000b1";
 const WS: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
 const KEPT: &str = "eeeeeeee-0000-4000-8000-000000000001";
 const ABSORBED: &str = "eeeeeeee-0000-4000-8000-000000000002";
@@ -241,6 +242,58 @@ async fn consolidation_keeps_what_was_decided() {
         "{body}"
     );
 
+    server.abort();
+    drop(pg);
+}
+
+/// A workspace whose background model is gone spends none of the run's calls:
+/// the notes of the others are still merged.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_workspace_without_its_model_does_not_hold_up_the_others() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let merged = json!({"verdict": "merged", "title": "Deploys", "content": "Merged."});
+    let (endpoint, seen, server) = model(&merged.to_string()).await;
+    let app = app(&pool, &endpoint).await;
+    // 21 pairs of the workspace with the lost model, all more similar than the
+    // one pair of the default workspace: one more than a run may ask.
+    sql(
+        &pool,
+        &format!(
+            "INSERT INTO workspaces (id, user_id, slug, name, files_dir, is_default, kind)
+               VALUES ('{LOST}', '{ALICE}', 'lost', 'Lost', 'lost', false, 'personal');
+             INSERT INTO workspace_models (workspace_id, scope, name, slot, model_name)
+               VALUES ('{LOST}', 'topic', 'background', 'primary', 'gone-model');
+             INSERT INTO notes (user_id, workspace_id, slug, title, body, body_sha256, frontmatter, note_kind)
+               SELECT '{ALICE}', w.id, w.part || '-' || n || '-' || side, w.part, w.part || n || side, w.part || n || side,
+                      jsonb_build_object('lessonKind', 'fact', 'sightings', w.sightings), 'lesson'
+                 FROM (VALUES ('{LOST}'::uuid, 'lost', 21, 9), ('{WS}'::uuid, 'kept', 1, 1)) AS w(id, part, pairs, sightings),
+                      generate_series(1, w.pairs) AS n, (VALUES ('a'), ('b')) AS s(side);
+             INSERT INTO embeddings (source_id, content, model, embedding, purpose, content_sha256, embedding_version, user_id)
+               SELECT 'note:' || id, body, 'm',
+                      (SELECT '[' || string_agg(CASE WHEN i = split_part(slug, '-', 2)::int THEN '1' ELSE '0' END, ',' ORDER BY i) || ']'
+                         FROM generate_series(1, 21) AS i)::vector,
+                      'lesson', id::text, 'test', user_id
+                 FROM notes"
+        ),
+    )
+    .await;
+    let (status, report) =
+        request(&app, "POST", "/api/skills/proposals/consolidate", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{report}");
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    let gone: Vec<String> =
+        sqlx::query_scalar("SELECT title FROM notes WHERE archived_at IS NOT NULL")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(gone.len(), 1, "{gone:?}");
+    let left: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM notes WHERE title = 'lost' AND archived_at IS NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left, 42);
     server.abort();
     drop(pg);
 }
