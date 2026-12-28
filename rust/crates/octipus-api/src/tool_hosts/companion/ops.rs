@@ -925,7 +925,8 @@ impl Companion {
 
     /// Match an explicit start instruction against the entire verified owner
     /// turn. A quote alone might be an excerpt from a refusal or a question.
-    /// The plan must be the one saved when the owner wrote.
+    /// The plan must be the one saved when the owner wrote, and a reply to a
+    /// session's notification speaks of that session's plan.
     async fn confirm_plan_start(
         &self,
         ctx: &ToolContext,
@@ -934,8 +935,8 @@ impl Companion {
         revision: i64,
     ) -> Result<(), ToolError> {
         let session = Self::uuid(input, "sessionId")?;
-        let current: Option<(String, Option<bool>)> = sqlx::query_as(
-            "SELECT m.content,
+        let current: Option<(String, Option<String>, Option<bool>)> = sqlx::query_as(
+            "SELECT m.content, m.metadata#>>'{replyTo,session}',
                     (s.metadata#>>'{workPlan,current,updatedAt}')::timestamptz
                       <= coalesce((m.metadata->>'sentAt')::timestamptz, m.created_at)
                FROM sessions s JOIN messages m ON m.session_id = $5::uuid AND m.id = $6::uuid
@@ -953,7 +954,7 @@ impl Companion {
         .fetch_optional(self.pool()?)
         .await
         .map_err(|error| failed(error.to_string()))?;
-        let Some((words, saved_before)) = current else {
+        let Some((words, replied, saved_before)) = current else {
             return Err(ToolError::NotExecuted(
                 "The saved plan has changed or is no longer available. Read the current plan."
                     .into(),
@@ -962,6 +963,11 @@ impl Companion {
         if !owner_asks_to_start(&words, &session) {
             return Err(ToolError::NotExecuted(
                 "Starting a saved plan requires an explicit instruction such as \"Start the plan\" in the current owner message.".into(),
+            ));
+        }
+        if replied.is_some_and(|r| r != session) {
+            return Err(ToolError::NotExecuted(
+                "The owner replied to a notification from another session; this message can only start that session's plan.".into(),
             ));
         }
         if saved_before != Some(true) {

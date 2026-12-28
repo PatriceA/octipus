@@ -508,6 +508,18 @@ pub struct MessageOptions {
     pub sent_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
+/// The chat reply behind a message handed to Companion: the session whose
+/// notification it answers, and where it was written.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ReplyOrigin {
+    pub session: String,
+    pub channel: String,
+    pub chat: String,
+    /// The thread the answer goes into (Slack, Mattermost).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
+}
+
 /// Runs after the turn's admission and before it starts; an `Err` ends the
 /// turn unstarted (`handleMessage`'s `beforeStart`).
 pub type BeforeStart = Arc<dyn Fn() -> BoxFuture<'static, Result<(), String>> + Send + Sync>;
@@ -546,6 +558,8 @@ pub struct InternalTurn {
     pub attendance: Option<BeginAttendance>,
     /// The schedule the turn runs for; its agent keeps it in `origin`.
     pub hook_id: Option<String>,
+    /// Set on the owner's chat reply that Companion takes for another session.
+    pub reply_to: Option<ReplyOrigin>,
 }
 
 impl std::fmt::Debug for InternalTurn {
@@ -559,6 +573,7 @@ impl std::fmt::Debug for InternalTurn {
             .field("prepare", &self.prepare.is_some())
             .field("attendance", &self.attendance.is_some())
             .field("hook_id", &self.hook_id)
+            .field("reply_to", &self.reply_to)
             .finish()
     }
 }
@@ -1682,6 +1697,9 @@ impl<F: RootAgentFactory> AgentService<F> {
             .is_some_and(Value::is_object)
         {
             record_sent_at(&mut user_meta, opts.sent_at);
+            if let Some(reply) = &opts.internal.reply_to {
+                user_meta["replyTo"] = json!(reply);
+            }
         }
         let user_at = chrono::Utc::now();
         if let Some(c) = &built.composed {

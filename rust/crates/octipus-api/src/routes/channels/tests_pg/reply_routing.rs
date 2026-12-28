@@ -347,6 +347,48 @@ async fn an_observing_companion_takes_no_replies() {
     world.stop();
 }
 
+/// The owner's row in Companion's conversation says when it was sent and,
+/// for a reply, which session it answers and from where.
+#[tokio::test]
+async fn companions_row_records_what_the_owner_answered() {
+    let world = World::start("coordinate").await;
+    super::super::continues::remember(
+        &world.db,
+        "telegram",
+        USER,
+        "42",
+        &["900".into()],
+        &world.routine,
+    )
+    .await
+    .unwrap();
+    let before = chrono::Utc::now() - chrono::Duration::milliseconds(2);
+    world
+        .say(
+            world.rig.channel.clone(),
+            "42",
+            "Start the plan",
+            Some("900"),
+        )
+        .await;
+    let meta: String = sqlx::query_scalar(
+        "SELECT metadata::text FROM messages WHERE session_id = $1::uuid AND role = 'user'",
+    )
+    .bind(&world.supervisor)
+    .fetch_one(&world.db)
+    .await
+    .unwrap();
+    let meta: Value = serde_json::from_str(&meta).unwrap();
+    assert_eq!(
+        meta["replyTo"],
+        json!({ "session": world.routine, "channel": "telegram", "chat": "42" }),
+        "{meta}"
+    );
+    let sent = chrono::DateTime::parse_from_rfc3339(meta["sentAt"].as_str().unwrap()).unwrap();
+    assert!(sent >= before && sent <= chrono::Utc::now(), "{meta}");
+    world.stop();
+}
+
 /// A reply is looked up before anything answers it; a prompt posted during
 /// that lookup was not on screen when the user wrote, and stays open.
 #[tokio::test]

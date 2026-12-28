@@ -368,7 +368,8 @@ async fn owner_turn_writes_record_the_quoted_basis() {
     drop(pg);
 }
 
-/// A start covers the plan as it was when the owner asked.
+/// A start covers the plan as it was when the owner asked, and a reply to a
+/// session's notification starts that session's plan only.
 async fn plan_start_is_bound_to_the_owners_message(
     state: &Arc<AppState>,
     pool: &PgPool,
@@ -410,6 +411,12 @@ async fn plan_start_is_bound_to_the_owners_message(
     let queued = start("babbbbbb-bbbb-4bbb-8bbb-000000000002").await;
     let queued = queued.expect_err("sent before the plan was saved");
     assert!(queued.contains("changed after"), "{queued}");
+
+    // A reply to another session's notification.
+    say(json!({ "replyTo": { "session": OTHER, "channel": "telegram", "chat": "42" } })).await;
+    let elsewhere = start("babbbbbb-bbbb-4bbb-8bbb-000000000003").await;
+    let elsewhere = elsewhere.expect_err("the reply is about another session");
+    assert!(elsewhere.contains("another session"), "{elsewhere}");
 
     // Asked again with the plan on screen, it starts.
     say(json!({})).await;

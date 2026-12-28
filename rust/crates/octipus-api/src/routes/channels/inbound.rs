@@ -555,6 +555,12 @@ async fn answer(
         format!("This owner message is a direct reply to a notification from session {origin}. Use that session as the subject of their reply. Read it for context. If the owner asks for action, follow the normal approvals and act through that existing session.")
     });
     let prepare = origin.map(|origin| recheck_companion(state, origin, &session, &msg.user));
+    let reply_origin = origin.map(|origin| octipus_agent::service::ReplyOrigin {
+        session: origin.to_owned(),
+        channel: kind.to_owned(),
+        chat: msg.chat.clone(),
+        thread: thread.clone(),
+    });
     let turn = host
         .service
         .handle_message(
@@ -569,6 +575,7 @@ async fn answer(
                 internal: octipus_agent::service::InternalTurn {
                     attendance,
                     prepare,
+                    reply_to: reply_origin,
                     ..Default::default()
                 },
                 ..MessageOptions::default()
