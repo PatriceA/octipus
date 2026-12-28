@@ -1166,6 +1166,9 @@ fn inspect_kubeconfig(path: &str) -> Result<Value, ()> {
         return Err(());
     }
     let text = std::fs::read_to_string(&resolved).map_err(|_| ())?;
+    if !octipus_tools::yaml::fits(&text) {
+        return Err(());
+    }
     let docs = yaml_rust2::YamlLoader::load_from_str(&text).map_err(|_| ())?;
     let [data] = docs.as_slice() else {
         return Err(());

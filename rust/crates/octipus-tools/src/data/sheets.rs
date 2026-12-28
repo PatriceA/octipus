@@ -13,6 +13,9 @@ const UNPACKED_MAX: u64 = 256 << 20;
 const CELLS_MAX: usize = 5_000_000;
 /// The most bytes of text in these cells.
 const TEXT_MAX: usize = 128 << 20;
+/// The most bytes to read when each sheet is as large as the whole file: any
+/// number of sheets may name the same part.
+const READ_MAX: u64 = 16 << 30;
 
 /// The cells that hold something, by row and column.
 pub type Rows = BTreeMap<u32, BTreeMap<u32, Data>>;
@@ -56,24 +59,27 @@ pub struct Book {
 impl Book {
     /// # Errors
     /// It is no xlsx, xlsm, xlsb or xls file, or too large.
-    pub fn open(bytes: Vec<u8>) -> Result<Self, SheetError> {
+    pub fn open(mut bytes: Vec<u8>) -> Result<Self, SheetError> {
         let mut left = Left {
             cells: CELLS_MAX,
             text: TEXT_MAX,
         };
+        let mut unpacked = 0;
         if let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(&bytes)) {
             if zip.index_for_name("[Content_Types].xml").is_none() {
                 return Err(unreadable("Only Excel spreadsheets can be read"));
             }
-            check_unpacked(&mut zip, UNPACKED_MAX)?;
+            unpacked = check_unpacked(&mut zip, UNPACKED_MAX)?;
         } else {
             // calamine builds the whole tables of these when it opens them.
-            check_xls(&bytes, &mut left)?;
+            bytes = measured_xls(&bytes, &mut left)?;
         }
-        Ok(Self {
-            sheets: calamine::open_workbook_auto_from_rs(Cursor::new(bytes)).map_err(unreadable)?,
-            left,
-        })
+        let sheets =
+            calamine::open_workbook_auto_from_rs(Cursor::new(bytes)).map_err(unreadable)?;
+        if sheets.sheet_names().len() as u64 * unpacked > READ_MAX {
+            return Err(SheetError::TooLarge);
+        }
+        Ok(Self { sheets, left })
     }
 
     #[must_use]
@@ -130,7 +136,8 @@ impl Book {
         }
         if let Some((first, last)) = columns(&rows) {
             let columns = (last - first) as usize + 1;
-            left.cells(rows.len().saturating_mul(columns))?;
+            let used: usize = rows.values().map(BTreeMap::len).sum();
+            left.cells(rows.len().saturating_mul(columns) - used)?;
         }
         Ok(rows)
     }
@@ -149,7 +156,7 @@ pub fn columns(rows: &Rows) -> Option<(u32, u32)> {
 fn check_unpacked(
     zip: &mut zip::ZipArchive<Cursor<&Vec<u8>>>,
     limit: u64,
-) -> Result<(), SheetError> {
+) -> Result<u64, SheetError> {
     struct Count(u64);
     impl Write for Count {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -168,7 +175,7 @@ fn check_unpacked(
             return Err(SheetError::TooLarge);
         }
     }
-    Ok(())
+    Ok(count.0)
 }
 
 // ─── The old binary format ──────────────────────────────────────────────────
@@ -200,20 +207,19 @@ fn records(mut stream: &[u8]) -> impl Iterator<Item = (u16, &[u8])> {
     })
 }
 
-/// Whether the tables of an .xls stay within the limits, without making them.
-/// What is no such file is left to calamine to refuse.
-fn check_xls(bytes: &[u8], left: &mut Left) -> Result<(), SheetError> {
-    let Ok(mut file) = cfb::CompoundFile::open(Cursor::new(bytes)) else {
-        return Ok(());
-    };
+/// Refuse an .xls whose tables are too large, without making them. Returns a
+/// file with nothing but the measured stream: calamine finds streams in its own
+/// way, and could take another one.
+fn measured_xls(bytes: &[u8], left: &mut Left) -> Result<Vec<u8>, SheetError> {
+    let mut file = cfb::CompoundFile::open(Cursor::new(bytes)).map_err(unreadable)?;
+    let name = ["Workbook", "Book"].into_iter().find(|n| file.is_stream(n));
+    let name = name.ok_or_else(|| unreadable("The file holds no spreadsheet"))?;
     let mut stream = Vec::new();
-    for name in ["Workbook", "Book"] {
-        if let Ok(mut part) = file.open_stream(name) {
-            // A stream is a part of the file, so no larger.
-            part.read_to_end(&mut stream).map_err(unreadable)?;
-            break;
-        }
-    }
+    let part = file.open_stream(name).map_err(unreadable)?;
+    // A stream is a part of the file, so no larger.
+    part.take(bytes.len() as u64)
+        .read_to_end(&mut stream)
+        .map_err(unreadable)?;
     let mut lengths = Vec::new();
     let mut texts: Option<Vec<&[u8]>> = None;
     let mut sheets = Vec::new();
@@ -243,7 +249,12 @@ fn check_xls(bytes: &[u8], left: &mut Left) -> Result<(), SheetError> {
             left,
         )?;
     }
-    Ok(())
+    let mut out = cfb::CompoundFile::create(Cursor::new(Vec::new())).map_err(unreadable)?;
+    out.create_stream(name)
+        .and_then(|mut part| part.write_all(&stream))
+        .map_err(unreadable)?;
+    out.flush().map_err(unreadable)?;
+    Ok(out.into_inner().into_inner())
 }
 
 fn check_xls_sheet(stream: &[u8], lengths: &[usize], left: &mut Left) -> Result<(), SheetError> {
@@ -251,6 +262,8 @@ fn check_xls_sheet(stream: &[u8], lengths: &[usize], left: &mut Left) -> Result<
     let (mut formulas, mut shared) = (0_usize, 0_usize);
     let mut inside = 0_u32;
     for (kind, data) in records(stream) {
+        // For the texts in it, and for the time to read it once more.
+        left.text(4 + data.len())?;
         match kind {
             BOF => inside += 1,
             EOF if inside <= 1 => break,
@@ -438,7 +451,7 @@ mod tests {
         let at = bytes.windows(9).position(|w| w == [b'x'; 9]).unwrap();
         bytes[at] = b'y';
         let mut zip = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
-        assert_eq!(check_unpacked(&mut zip, 1_000), Ok(()));
+        assert_eq!(check_unpacked(&mut zip, 1_000), Ok(1_000));
         assert_eq!(check_unpacked(&mut zip, 999), Err(SheetError::TooLarge));
     }
 
@@ -495,5 +508,6 @@ mod tests {
         let long = [record(TEXTS, &long)];
         assert_eq!(read(xls(&long, &often)), Err(SheetError::TooLarge));
         assert_eq!(read(xls(&long, &often[..99])).unwrap().len(), 99);
+        assert!(Book::open(b"no spreadsheet".to_vec()).is_err());
     }
 }

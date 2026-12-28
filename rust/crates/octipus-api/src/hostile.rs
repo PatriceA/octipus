@@ -353,6 +353,7 @@ fn shared_skills_and_policies() {
         let _ = skill_registry::parse_skill_md(&t);
         let _ = skill_exchange::hostile_input(&t);
     });
+    let _ = skill_registry::parse_skill_md(&format!("---\n{}a\n---\n", "- ".repeat(50_000)));
     let bundle = json!({"format": "octipus-skill-bundle", "version": 1, "skills": [
         {"name": "a", "description": "b", "content": "c", "principles": ["d"]}]});
     check(

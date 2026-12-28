@@ -271,6 +271,8 @@ It found the following, which its pull request fixes:
   named by many cells, took gigabytes.
 - Unclosed or deeply nested tags in feeds, scraped pages, pages of artifacts and mail
   kept a processor busy for minutes to hours; so did deeply nested code in a repository.
+- A YAML file with thousands of `- ` in a row, in a repository or a shared skill, ended the
+  server at once.
 - A model provider that never ends a message filled the memory.
 
 **Done when** each reader refuses bad input with an error: no panic, no hang, no

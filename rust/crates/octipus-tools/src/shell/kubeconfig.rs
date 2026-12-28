@@ -43,6 +43,9 @@ fn inspect(path: &str) -> Option<(String, String)> {
         return None;
     }
     let text = std::fs::read_to_string(&resolved).ok()?;
+    if !crate::yaml::fits(&text) {
+        return None;
+    }
     let doc = YamlLoader::load_from_str(&text).ok()?.into_iter().next()?;
     let context = doc["current-context"].as_str()?.to_owned();
     let named = |list: &str, name: &Yaml, field: &str| -> Option<Yaml> {

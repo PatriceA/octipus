@@ -28,7 +28,7 @@ labels reflect blast radius, not contract guarantees.
 
 - **Small files and pages no longer use up the memory or a processor.** That goes for
   a spreadsheet with one value in a far corner, for mail, feeds and web pages with
-  thousands of unclosed or nested tags, for such code in a repository, and for a
+  thousands of unclosed or nested tags, for such code and YAML in a repository or skill, and for a
   model provider that never ends a message. Very deeply nested mail shows its text
   only. A spreadsheet is refused if it unpacks to more than 256 MB or makes tables of
   more than 5 million cells or 128 MB of text, and so is a fetched page, feed or

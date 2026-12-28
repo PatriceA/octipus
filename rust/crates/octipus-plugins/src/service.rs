@@ -823,7 +823,8 @@ impl Begun {
         // Under its own name only once it is locked and whole.
         let draft = root.join(format!("{name}.installing-{suffix}.note"));
         let mut lock = std::fs::File::create_new(&draft)?;
-        lock.lock()?;
+        // On a file system without locks the note stays, and nothing is repaired.
+        let _ = lock.lock();
         std::io::Write::write_all(&mut lock, what.to_string().as_bytes())?;
         let path = root.join(format!("{name}{BEGUN}{suffix}"));
         std::fs::rename(&draft, &path)?;

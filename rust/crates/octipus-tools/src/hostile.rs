@@ -96,6 +96,8 @@ fn project_files() {
         "<project><artifactId>a</artifactId><dependencies><dependency><artifactId>b</artifactId></dependency></dependencies></project>",
         "dependencies {\n  implementation 'a:b:1'\n}\n",
     ];
+    let deep = "- ".repeat(50_000) + "a";
+    assert!(manifests::parse_manifest("pubspec.yaml", &deep, None).is_none());
     check(text(&pieces, &samples), |t| {
         for name in [
             "package.json",

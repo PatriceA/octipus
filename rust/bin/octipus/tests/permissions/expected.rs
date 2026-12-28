@@ -92,6 +92,7 @@ pub const UNPROVEN: &[(&str, &str)] = &[
         "needs a connected mailbox, the caller's own",
     ),
     ("knowledge/read_knowledge", "needs an embedding model"),
+    ("knowledge/traverse_knowledge", "the note has no links"),
     ("mail/list_mail", "none is in the folder asked for"),
     ("monitor/", "needs the chat that set it"),
     ("notes/suggest_links", "needs an embedding model"),

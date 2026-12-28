@@ -72,6 +72,7 @@ pub mod voice;
 pub mod websearch;
 pub mod workspace_fs;
 pub mod workspace_snapshot;
+pub mod yaml;
 
 use serde_json::{Map, Value};
 
