@@ -690,6 +690,11 @@ pub(crate) fn parse_skill_md_keys(md: &str) -> Option<(Parsed, Vec<String>)> {
     Some((build_skill(&meta, body), keys))
 }
 
+/// One top-level value of the frontmatter, as an import reads it.
+pub(crate) fn frontmatter_value(md: &str, key: &str) -> Option<String> {
+    frontmatter(md).0.remove(key)
+}
+
 /// `parseFrontmatter`: the top-level scalars of the YAML block and the body.
 #[cfg(test)]
 fn parse_frontmatter(md: &str) -> (HashMap<String, String>, &str) {

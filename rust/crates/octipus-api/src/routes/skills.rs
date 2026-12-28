@@ -236,12 +236,33 @@ fn markdown_download(name: &str, content: String) -> Response {
         .into_response()
 }
 
+/// `value` as a frontmatter value the import reads back: as it is when that
+/// works, else quoted (a JSON string is a YAML one). A `---` would end the
+/// frontmatter, so it is never written as such.
+fn yaml_scalar(value: &str) -> std::borrow::Cow<'_, str> {
+    let plain = format!("---\nk: {value}\n---\n");
+    if !value.contains("---")
+        && !value.contains('\n')
+        && super::skill_registry::frontmatter_value(&plain, "k").as_deref() == Some(value)
+    {
+        return value.into();
+    }
+    Value::from(value)
+        .to_string()
+        .replace("--", "-\\x2d")
+        .into()
+}
+
 fn skill_markdown(skill: &Value) -> String {
     let name = skill["name"].as_str().unwrap_or_default();
     let category = skill["category"].as_str().unwrap_or("general");
     let description = skill["description"].as_str().unwrap_or_default();
-    let mut document =
-        format!("---\nname: {name}\ncategory: {category}\ndescription: {description}\n---\n");
+    let mut document = format!(
+        "---\nname: {}\ncategory: {}\ndescription: {}\n---\n",
+        yaml_scalar(name),
+        yaml_scalar(category),
+        yaml_scalar(description)
+    );
     if let Some(content) = skill["content"]
         .as_str()
         .map(js_trim)
@@ -1372,6 +1393,28 @@ pub(crate) async fn assign_topic(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_markdown_export_reads_back_what_needs_quoting() {
+        for value in [
+            "Plain text",
+            "Plan: the week",
+            "# not a comment",
+            "a --- b ---- c",
+            "\"quoted\" and\nsecond line",
+            "123",
+            "[list]",
+        ] {
+            let document = super::skill_markdown(&serde_json::json!({
+                "name": value, "category": "general", "description": value, "content": "body",
+            }));
+            let read = crate::routes::skill_registry::parse_skill_md_keys(&document)
+                .unwrap_or_else(|| panic!("{value:?} does not read back from {document}"))
+                .0;
+            assert_eq!(read.description, value.trim(), "{document}");
+            assert_eq!(read.name, value.trim(), "{document}");
+        }
+    }
 
     #[test]
     fn portable_skill_drops_unset_members() {
