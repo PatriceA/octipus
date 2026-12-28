@@ -871,7 +871,16 @@ For a message in a thread or room with a running turn, in this order:
   channels. Kept as designed and documented: a note that arrives during the
   final model call is not read by that turn, only by the next one through
   the transcript.
-- **S11b next.**
+- **S11b built.** The room queue keeps the running worker's steering
+  (`AgentHost::worker_steering`, taken before the worker runs);
+  `rooms_queue::steer` labels the requester's addressed post, and the
+  steers the turn ends without reading go back to the front of the queue
+  unless the turn was stopped. `post_and_queue` steers or notes; the answer
+  carries `delivery`. Migration 0229 adds `room_modes.listen_in`, on the
+  room mode routes and panel. Bound channels: an addressed message goes to
+  the room as before (so the room steers it, and the thread gets
+  `Steered: …`); a linked member's other messages are notes for the room's
+  running turn (`GroupDeps::bridged_note`), governed by the room's switch.
 
 ### Limits
 

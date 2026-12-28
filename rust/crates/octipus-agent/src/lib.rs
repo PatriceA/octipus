@@ -71,4 +71,4 @@ pub use runner::{
     Agent, AgentError, LoopConfig, ModelCall, RunEnd, RunOutcome, Tool, ToolExecutor, ToolSink,
     UsageSink,
 };
-pub use steering::Steering;
+pub use steering::{SteerLabel, Steering, UnreadSteer};

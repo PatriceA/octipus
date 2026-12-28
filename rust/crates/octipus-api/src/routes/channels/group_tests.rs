@@ -73,6 +73,8 @@ struct Fake {
     turns: Vec<RunningTurn>,
     steered: bool,
     notes_taken: bool,
+    /// A turn runs in the bound thread's room and it listens in (S11b).
+    room_runs: bool,
     calls: Mutex<Calls>,
 }
 
@@ -93,6 +95,7 @@ impl Fake {
             turns: Vec::new(),
             steered: true,
             notes_taken: true,
+            room_runs: false,
             calls: Mutex::default(),
         }
     }
@@ -190,6 +193,10 @@ impl GroupDeps for Fake {
     }
     async fn dispatch(&self, d: Dispatch) {
         self.calls().dispatched.push(d);
+    }
+    async fn bridged_note(&self, _: &GroupChannel, m: &GroupInbound) -> R<bool> {
+        self.calls().notes.push(("room".into(), m.text.clone()));
+        Ok(self.room_runs)
     }
     fn running_turns(&self, _: &str, _: &str) -> Vec<RunningTurn> {
         self.turns.clone()
@@ -869,16 +876,48 @@ async fn without_a_running_turn_everything_is_as_before() {
 }
 
 #[tokio::test]
-async fn a_bound_channel_is_left_to_the_room() {
+async fn a_bound_channel_posts_addressed_messages_to_the_room() {
+    // The room steers the requester's post; here it is only dispatched.
     let f = Fake {
         group: Some(group(Some("ws"))),
         ..annas_turn()
     };
+    let m = GroupInbound {
+        text: "/steer use the staging numbers".into(),
+        ..in_thread()
+    };
+    assert_eq!(handle_message(m, &f).await, Ok(Outcome::Dispatched));
+    let c = f.calls();
+    assert!(c.steers.is_empty() && c.notes.is_empty());
+    assert_eq!(c.dispatched[0].text, "use the staging numbers");
+}
+
+#[tokio::test]
+async fn a_bound_channels_other_talk_is_context_for_the_room_turn() {
+    let f = Fake {
+        group: Some(group(Some("ws"))),
+        room_runs: true,
+        ..Fake::new()
+    };
+    let chatter = GroupInbound {
+        user: "8".into(),
+        mentioned: false,
+        ..in_thread()
+    };
     assert_eq!(
-        handle_message(in_thread(), &f).await,
+        handle_message(chatter.clone(), &f).await,
+        Ok(Outcome::Noted)
+    );
+    assert!(f.calls().dispatched.is_empty());
+    // No room turn runs: as before.
+    let idle = Fake {
+        group: Some(group(Some("ws"))),
+        ..Fake::new()
+    };
+    assert_eq!(
+        handle_message(chatter, &idle).await,
         Ok(Outcome::Dispatched)
     );
-    assert!(f.calls().steers.is_empty());
 }
 
 #[test]
@@ -903,9 +942,9 @@ fn running_turns_are_found_until_their_hold_ends() {
 #[test]
 fn a_long_note_is_clipped_and_a_file_named() {
     let long = "x".repeat(1_500);
-    let note = group_steer::render_note("Ben", false, &long, true, "t");
+    let note = group_steer::render_note(group_steer::Place::Thread, "Ben", false, &long, true, "t");
     assert!(note.contains("[…] (shared a file)"), "{note}");
-    let only = group_steer::render_note("Ben", true, "", true, "t");
+    let only = group_steer::render_note(group_steer::Place::Thread, "Ben", true, "", true, "t");
     assert!(
         only.contains("the member you work for, \"Ben\": (shared a file)"),
         "{only}"

@@ -240,6 +240,45 @@ pub(crate) trait GroupDeps: Send + Sync {
         self.agents()
             .is_some_and(|h| h.service.note_root(session, text))
     }
+    /// Context for the running turn of a bound thread's room (S11b), from a
+    /// linked member who may use the space. False: none runs, the room does
+    /// not listen in, or the author may not reach the room.
+    async fn bridged_note(&self, g: &GroupChannel, msg: &GroupInbound) -> R<bool> {
+        let db = self.pool()?;
+        let Some(member) = self.find_member(&msg.user).await?.filter(|m| m.is_active) else {
+            return Ok(false);
+        };
+        if self.bridge_access(g, &member.id).await? != Access::Ok {
+            return Ok(false);
+        }
+        let mut c = db.acquire().await.map_err(|x| x.to_string())?;
+        let room = group_store::bridged_room_of(&mut c, &g.id, &msg.reply_thread)
+            .await
+            .map_err(|x| x.to_string())?;
+        drop(c);
+        let Some(room) = room else {
+            return Ok(false);
+        };
+        let Some(requester) = crate::routes::rooms::running_requester(&room) else {
+            return Ok(false);
+        };
+        if !crate::routes::rooms::listens_in(db, &room)
+            .await
+            .map_err(|x| x.to_string())?
+        {
+            return Ok(false);
+        }
+        let name = self.display_name(&msg.user).await;
+        let note = group_steer::render_note(
+            group_steer::Place::Room,
+            &name,
+            requester == member.id,
+            msg.text.trim(),
+            msg.has_files,
+            &fence_tag(),
+        );
+        Ok(crate::routes::rooms::note_running(&room, note))
+    }
     /// The member's message into their running turn of `session`.
     async fn steer(&self, session: &str, member: &str, text: &str) -> SteerAttempt {
         match self.agents() {
@@ -1050,8 +1089,8 @@ async fn bridged_reply(state: &Arc<AppState>, d: &Dispatch) -> Result<Option<Str
         d.text.as_str()
     };
     let body = serde_json::json!({ "content": content, "addressed": true }).to_string();
-    let bridged =
-        serde_json::json!({ "channelType": d.group.channel_type, "messageId": d.message.message });
+    let bridged = serde_json::json!({ "channelType": d.group.channel_type,
+        "messageId": d.message.message, "hasFiles": d.message.has_files });
     let posted = crate::routes::rooms::BRIDGED
         .scope(
             bridged,
@@ -1075,6 +1114,13 @@ async fn bridged_reply(state: &Arc<AppState>, d: &Dispatch) -> Result<Option<Str
     if let Some(why) = posted.get("notQueued") {
         tracing::info!(%why, group_id = %d.group.id, "Bridged turn not queued");
         return Ok(None);
+    }
+    // Steered into the member's running room turn (S11b): its answer is
+    // the turn's, relayed for the post that started it.
+    if posted.get("delivery").and_then(serde_json::Value::as_str) == Some("steered") {
+        return Ok(Some(
+            "Steered: the running turn reads it at its next step.".into(),
+        ));
     }
     // ponytail: the answer to this post is polled for (1 s, up to 15 min)
     // and sent as a reply here, after the member's access is read again;
