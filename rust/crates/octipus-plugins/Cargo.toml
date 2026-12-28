@@ -51,6 +51,7 @@ toml = "1"
 unicode-normalization = "0.1.26"
 
 [dev-dependencies]
+octipus-hostile.workspace = true
 futures-util.workspace = true
 hyper.workspace = true
 # tests/service_parity.rs: the migration runner for its throwaway Postgres.

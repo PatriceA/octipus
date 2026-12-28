@@ -19,6 +19,7 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+octipus-hostile.workspace = true
 # Node's scores arrive as JSON text: parse them exactly (the default parser can be 1 ulp off).
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 tokio = { workspace = true, features = ["process"] }

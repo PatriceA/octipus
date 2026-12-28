@@ -1,6 +1,6 @@
 # Heavy testing before the full version
 
-Status: **step 0 done, step 1 built (its 20 clean runs in a row come from the nightly runs), step 2 started, 2026-12-27**. The figures in "What exists
+Status: **step 0 done, step 1 built (its 20 clean runs in a row come from the nightly runs), steps 2, 3 and 5 done, 2026-12-28**. The figures in "What exists
 today" come from reading the repository and from earlier recorded runs.
 
 ## What we want to know
@@ -20,10 +20,10 @@ well. They say little about five questions:
 |---|---|---|
 | Web app | 850 browser tests, every `/api` answer invented in the browser | No test uses the real backend. An older run did (83 tests), but it was part of the Node comparison and went with it in #717 |
 | Invented answers | Last compared with the real backend in November: 14 of 59 had drifted | No check since |
-| Permissions | Single tests per feature | No sweep over all 797 operations, 430 of which take an id |
-| Crashes | Clean stop on SIGTERM; restore of a backup; recovery inside pipelines | No test killed a running server in the middle of work (step 3) |
+| Permissions | Single tests per feature | All operations and agent tools are swept since step 2 |
+| Crashes | Clean stop on SIGTERM; restore of a backup; recovery inside pipelines | Tested since step 3 |
 | Long runs | One 30-minute run on a copy of the owner's database, 18 December | 0.74% of requests failed with a 5xx or transport error, on Node and Rust alike. The record does not say which |
-| Hostile input | Single cases, such as broken plugin archives | No generated input anywhere |
+| Hostile input | Single cases, such as broken plugin archives | Generated input since step 5 |
 | Known issues | 95 entries in [the list](octipus-known-issues.md) | 6 are open or put off, which only shows after reading all 95 rows |
 
 ## Rules
@@ -174,14 +174,20 @@ pull request fixes:
 - A name or id that is taken was answered with 500. It is 409 now.
 - Two saves of the first permission rule of a tool at the same moment failed with 500.
 
-Answers of 500 that harm nobody and are still open:
+It also found answers of 500 that harm nobody. Fixed since:
 
 - `GET /api/sessions/{id}/model-controls/catalog` for a model that is not available.
 - `PUT /api/onboarding/standing-instructions` when two saves meet.
 - `PATCH` and `DELETE /api/skills/topics/{id}` with an id that is not a UUID.
-- `GET /api/agents/{id}/run` for an agent of a shared space. The agent page asks for it.
 
-Still to do: the MCP and agent tools as another user.
+`GET /api/agents/{id}/run` for an agent of a shared space stays refused on purpose,
+with a message that says so.
+
+The tools an agent can call are swept in the same way, through
+`POST /api/tools/{group}/tools/{name}/execute`. The MCP server needs no sweep of its
+own: it only calls the web API with the token of the person who uses it.
+No tool showed or changed another user's things. But after one tool call through this
+API that was cut off, every later call of the same person failed for good.
 
 **Done when** the table covers all operations, and every wrong answer is fixed.
 
@@ -247,6 +253,25 @@ documents, model streams, web pages and backup archives.
 It uses `proptest`, which runs with the pinned Rust as normal tests, with a small
 number of cases on pull requests and many at night. `cargo-fuzz` needs a nightly
 compiler and comes later, only for parsers where `proptest` finds something.
+
+It exists: [`octipus-hostile`](../../rust/crates/octipus-hostile/src/lib.rs) makes the
+input, and `hostile.rs` in eight crates feeds it to every reader: plugin archives,
+manifests, signatures and the store's index, plugin answers, `/gateway` messages and
+form fields, mail, web pages, feeds, office documents, sound, model answers and streams,
+pictures, SAML, passkeys, collaborative notes, shared skills, repositories and the code
+in them, and the agents' code mode. Octipus reads no calendar files, and Postgres' own
+program reads the backups. How to run it is in [Testing](../TESTING.md).
+
+It found the following, which its pull request fixes:
+
+- **One mail could stop the server.** An unusual space, such as a vertical tab, in the
+  header of the sender check filled the memory. Anyone who knew the address of the mail
+  channel could send it.
+- **A spreadsheet of a few kilobytes** with one value in a far corner, or one long text
+  named by many cells, took gigabytes.
+- Unclosed or deeply nested tags in feeds, scraped pages, pages of artifacts and mail
+  kept a processor busy for minutes to hours; so did deeply nested code in a repository.
+- A model provider that never ends a message filled the memory.
 
 **Done when** each reader refuses bad input with an error: no panic, no hang, no
 unbounded memory.

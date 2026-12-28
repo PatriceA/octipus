@@ -6,6 +6,8 @@
 //! gateway owner drives maintenance and shutdown. No public route flips here.
 
 pub mod awareness;
+#[cfg(test)]
+mod hostile;
 pub mod hub;
 pub mod text_merge;
 pub mod wire;

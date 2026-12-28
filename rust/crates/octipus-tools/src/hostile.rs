@@ -1,0 +1,159 @@
+//! Web pages, repositories, model code and command output.
+
+use octipus_hostile::{bytes, check, text};
+
+use crate::repos::{java, manifests, symbols};
+use crate::{cli_agent, codemode, credential_redaction, filesystem, git, websearch};
+
+#[test]
+fn code() {
+    use symbols::Lang::{Go, Java, JavaScript, Jsx, Python, Rust, Tsx, TypeScript};
+
+    let pieces = [
+        "(",
+        ")",
+        "{",
+        "}",
+        "[",
+        "]",
+        "=>",
+        "function f(",
+        "class A ",
+        "class A {",
+        "namespace A {",
+        "interface A {",
+        "mod a {",
+        "impl A {",
+        "type A struct {",
+        "import ",
+        "export ",
+        "`${",
+        "`",
+        "'",
+        "\"",
+        "/*",
+        "*/",
+        "//",
+        "def f():\n",
+        "fn a() ",
+        "a.b",
+        "?",
+        ":",
+        "<T",
+        ">",
+        "await ",
+        "return ",
+        ";",
+    ];
+    check(
+        text(
+            &pieces,
+            &["export async function run(a) { return `x${a}`; }"],
+        ),
+        |t| {
+            let _ = codemode::source::parse(&t);
+        },
+    );
+    for lang in [TypeScript, Tsx, JavaScript, Jsx, Python, Rust, Go, Java] {
+        check(text(&pieces, &["class A { b() { return 1 } }"]), |t| {
+            let _ = symbols::extract_symbols(&t, lang);
+        });
+    }
+}
+
+#[test]
+fn project_files() {
+    let pieces = [
+        "{",
+        "}",
+        "[",
+        "]",
+        "\"",
+        "=",
+        ":",
+        "\n  ",
+        "<project>",
+        "<dependency>",
+        "</dependency>",
+        "<!--",
+        "&amp;",
+        "dependencies",
+        "implementation(",
+        "'a:b:1'",
+        "require (",
+        "[package]\n",
+        "name",
+        "${a}",
+        "- ",
+        "&a",
+        "*a",
+    ];
+    let samples = [
+        "{\"name\": \"a\", \"dependencies\": {\"b\": \"1\"}}",
+        "[package]\nname = \"a\"\n[dependencies]\nb = { version = \"1\" }\n",
+        "module a\nrequire (\n b v1.0.0\n)\n",
+        "name: a\ndependencies:\n  b: ^1.0.0\n",
+        "<project><artifactId>a</artifactId><dependencies><dependency><artifactId>b</artifactId></dependency></dependencies></project>",
+        "dependencies {\n  implementation 'a:b:1'\n}\n",
+    ];
+    check(text(&pieces, &samples), |t| {
+        for name in [
+            "package.json",
+            "Cargo.toml",
+            "go.mod",
+            "pyproject.toml",
+            "pubspec.yaml",
+            "pom.xml",
+        ] {
+            let _ = manifests::parse_manifest(name, &t, None);
+        }
+        let _ = java::parse_maven_pom(&t);
+        let _ = cli_agent::toml_js::parse(&t);
+        let _ = git::parse_status(&t);
+    });
+}
+
+#[test]
+fn pages_and_files() {
+    let pieces = [
+        "SwaggerUIBundle",
+        "<redoc ",
+        "url: \"",
+        "spec-url=\"",
+        ".json\"",
+        "\"",
+        "%",
+        "%E0%A4",
+        "%zz",
+        "://",
+        "@",
+        "password=",
+        "Bearer ",
+    ];
+    check(
+        text(
+            &pieces,
+            &[
+                "SwaggerUIBundle({url: \"/a.json\"})",
+                "https://a:b@c/?token=d",
+            ],
+        ),
+        |t| {
+            let _ = websearch::api_document_url(&t, "https://x.example/");
+            let _ = websearch::bot_wall(&t);
+            let _ = websearch::is_openapi(&t);
+            let _ = credential_redaction::decode_uri_component(&t);
+        },
+    );
+    check(
+        bytes(vec![
+            "h\u{e9}llo".as_bytes().to_vec(),
+            vec![0xff, 0xfe, 0x61, 0],
+        ]),
+        |b| {
+            for encoding in ["utf8", "utf16le", "latin1", "base64", "hex", "x"] {
+                let _ = filesystem::decode(&b, encoding);
+            }
+        },
+    );
+}

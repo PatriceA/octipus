@@ -15,6 +15,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  hostile:
+    name: Broken and hostile input
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          targets: wasm32-wasip2
+
+      # Pull requests try a few inputs per reader, this run many others.
+      - name: Generated input for every reader
+        run: >
+          cargo test --locked --no-fail-fast --lib
+          -p octipus-api -p octipus-artifacts -p octipus-collab -p octipus-models
+          -p octipus-plugins -p octipus-rag -p octipus-security -p octipus-tools
+          -- hostile::
+        env:
+          PROPTEST_CASES: 3000
+          HOSTILE_LAST: ${{ runner.temp }}/last-input.txt
+
+      # Its message is lost when the reader took all memory or the whole stack.
+      - name: The last input
+        if: failure()
+        run: head -c 5000 "$RUNNER_TEMP/last-input.txt" || true
+
   web-live:
     name: Web app on the real backend
     runs-on: ubuntu-latest

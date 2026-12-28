@@ -32,6 +32,9 @@ mod document_export;
 mod federation;
 pub mod gateway;
 mod host_schema;
+#[cfg(test)]
+mod hostile;
+mod html_tree;
 mod install_host;
 pub(crate) mod learning;
 mod limit_wait;

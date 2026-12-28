@@ -280,18 +280,20 @@ fn mermaid(p: &Params) -> Result<WidgetOut, String> {
 
 // ── markdown ─────────────────────────────────────────────────────────
 
-static HEADING: LazyLock<regress::Regex> =
-    LazyLock::new(|| crate::js_regex(r"^(#{1,6})\s+(.*)$", false));
-static BULLET: LazyLock<regress::Regex> =
-    LazyLock::new(|| crate::js_regex(r"^\s*[-*]\s+(.*)$", false));
-static LINK: LazyLock<regress::Regex> =
-    LazyLock::new(|| crate::js_regex(r"\[([^\]]+)\]\(([^)\s]+)\)", false));
+// JavaScript's `.` ends at four kinds of line break.
+static HEADING: LazyLock<regex::Regex> =
+    LazyLock::new(|| crate::linear_regex(r"^(#{1,6})\s+([^\n\r\u{2028}\u{2029}]*)$", false));
+static BULLET: LazyLock<regex::Regex> =
+    LazyLock::new(|| crate::linear_regex(r"^\s*[-*]\s+([^\n\r\u{2028}\u{2029}]*)$", false));
+static LINK: LazyLock<regex::Regex> =
+    LazyLock::new(|| crate::linear_regex(r"\[([^\]]+)\]\(([^)\s]+)\)", false));
 static SAFE_URL: LazyLock<regress::Regex> =
     LazyLock::new(|| crate::js_regex(r"^(https?:|mailto:)", true));
-static CODE: LazyLock<regress::Regex> = LazyLock::new(|| crate::js_regex(r"`([^`]+)`", false));
-static BOLD: LazyLock<regress::Regex> =
-    LazyLock::new(|| crate::js_regex(r"\*\*([^*]+)\*\*", false));
-static ITALIC: LazyLock<regress::Regex> = LazyLock::new(|| crate::js_regex(r"\*([^*]+)\*", false));
+static CODE: LazyLock<regex::Regex> = LazyLock::new(|| crate::linear_regex(r"`([^`]+)`", false));
+static BOLD: LazyLock<regex::Regex> =
+    LazyLock::new(|| crate::linear_regex(r"\*\*([^*]+)\*\*", false));
+static ITALIC: LazyLock<regex::Regex> =
+    LazyLock::new(|| crate::linear_regex(r"\*([^*]+)\*", false));
 
 #[allow(clippy::unnecessary_wraps)] // the dispatcher's shape
 fn markdown(p: &Params) -> Result<WidgetOut, String> {
@@ -300,10 +302,6 @@ fn markdown(p: &Params) -> Result<WidgetOut, String> {
         format!("<div class=\"aw-md\">{}</div>", render_markdown(&text)),
         MD_CSS,
     )
-}
-
-fn group<'a>(m: &regress::Match, s: &'a str, i: usize) -> &'a str {
-    m.group(i).map_or("", |r| &s[r])
 }
 
 fn render_markdown(src: &str) -> String {
@@ -332,17 +330,14 @@ fn render_markdown(src: &str) -> String {
             code.push(raw);
             continue;
         }
-        if let Some(m) = HEADING.find(raw) {
+        if let Some(m) = HEADING.captures(raw) {
             flush(&mut list, &mut out);
-            let level = group(&m, raw, 1).len();
-            out.push(format!(
-                "<h{level}>{}</h{level}>",
-                inline(group(&m, raw, 2))
-            ));
+            let level = m[1].len();
+            out.push(format!("<h{level}>{}</h{level}>", inline(&m[2])));
             continue;
         }
-        if let Some(m) = BULLET.find(raw) {
-            list.push(format!("<li>{}</li>", inline(group(&m, raw, 1))));
+        if let Some(m) = BULLET.captures(raw) {
+            list.push(format!("<li>{}</li>", inline(&m[1])));
             continue;
         }
         flush(&mut list, &mut out);
@@ -610,6 +605,12 @@ fn heatmap(p: &Params) -> Result<WidgetOut, String> {
         ),
         HM_CSS,
     )
+}
+
+/// For `crate::hostile`.
+#[cfg(test)]
+pub(super) fn hostile_input(text: &str) {
+    let _ = render_markdown(text);
 }
 
 #[cfg(test)]

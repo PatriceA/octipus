@@ -13,10 +13,10 @@
 //! text, and the V8 date parser behind `new Date(s + " UTC")` is covered for
 //! the numeric forms `SheetJS` lets through (digits with `-/, :`).
 
-use std::io::Cursor;
-
 use chrono::{Local, NaiveDateTime, TimeDelta, TimeZone as _};
 use octipus_models::js;
+
+use super::sheets::{Book, Rows, columns};
 
 /// Row and column ceilings (`MAX_TABLE_ROWS`, `MAX_TABLE_COLUMNS`).
 pub const MAX_TABLE_ROWS: usize = 100_000;
@@ -645,32 +645,19 @@ fn sheet_cell(v: &calamine::Data) -> Option<Cell> {
     })
 }
 
-type Workbook = calamine::Sheets<Cursor<Vec<u8>>>;
-
-fn sheet_rows(wb: &mut Workbook, name: &str) -> Result<Vec<Vec<Cell>>, String> {
-    use calamine::Reader as _;
-    let range = wb.worksheet_range(name).map_err(|e| e.to_string())?;
-    let Some((r0, c0)) = range.start() else {
-        return Ok(Vec::new());
+/// The rows that hold something, from the first to the last used column.
+fn sheet_rows(rows: &Rows) -> Vec<Vec<Cell>> {
+    let Some((first, last)) = columns(rows) else {
+        return Vec::new();
     };
-    let (r1, c1) = range.end().unwrap_or((r0, c0));
-    let mut out = Vec::new();
-    for r in r0..=r1 {
-        let mut used = false;
-        let row: Vec<Cell> = (c0..=c1)
-            .map(|c| match range.get_value((r, c)).and_then(sheet_cell) {
-                Some(cell) => {
-                    used |= cell != Cell::Null;
-                    cell
-                }
-                None => Cell::Null,
-            })
-            .collect();
-        if used {
-            out.push(row);
-        }
-    }
-    Ok(out)
+    rows.values()
+        .map(|row| {
+            (first..=last)
+                .map(|col| row.get(&col).and_then(sheet_cell).unwrap_or(Cell::Null))
+                .collect::<Vec<_>>()
+        })
+        .filter(|row| row.iter().any(|cell| *cell != Cell::Null))
+        .collect()
 }
 
 // ─── The table ──────────────────────────────────────────────────────────────
@@ -806,13 +793,13 @@ pub fn load_tabular_file(
     })?;
 
     let (sheets, grid) = if is_spreadsheet(&bytes) {
-        use calamine::Reader as _;
-        let mut wb =
-            calamine::open_workbook_auto_from_rs(Cursor::new(bytes)).map_err(|e| e.to_string())?;
-        let sheets = wb.sheet_names();
+        let mut book = Book::open(bytes).map_err(|e| e.to_string())?;
+        let sheets = book.names();
         let name = sheet.map_or_else(|| sheets.first().cloned(), |s| Some(s.to_owned()));
         let grid = match name {
-            Some(n) if sheets.contains(&n) => sheet_rows(&mut wb, &n)?,
+            Some(n) if sheets.contains(&n) => {
+                sheet_rows(&book.rows(&n).map_err(|e| e.to_string())?)
+            }
             _ => Vec::new(),
         };
         (sheets, grid)

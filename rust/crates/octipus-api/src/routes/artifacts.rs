@@ -1253,8 +1253,7 @@ async fn decode_http_source(res: reqwest::Response, cfg: &Value) -> Result<Value
         .get(CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|ct| ct.contains("application/json"));
-    let bytes = res.bytes().await.map_err(|e| e.to_string())?;
-    let text = octipus_models::ssrf::body_text(&bytes);
+    let text = octipus_models::ssrf::read_text(res).await?;
     let data = if json_type {
         serde_json::from_str::<Value>(&text)
             .map_err(|e| crate::schedule_fire::json_parse_error(&text, &e))?
@@ -1298,8 +1297,7 @@ async fn fetch_rss(cfg: &Value, check: &HopCheck<'_>) -> Result<Value, String> {
     if !res.status().is_success() {
         return Err(format!("rss {}", res.status().as_u16()));
     }
-    let bytes = res.bytes().await.map_err(|e| e.to_string())?;
-    let body = ssrf::body_text(&bytes);
+    let body = ssrf::read_text(res).await?;
     Ok(json!({ "items": octipus_artifacts::source::parse_rss(&body) }))
 }
 

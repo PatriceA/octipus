@@ -6,13 +6,16 @@ use std::collections::BTreeSet;
 use std::io::Read as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Component, Path};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
-use tree_sitter::{Language, Node, Parser};
+use tree_sitter::{Language, Node, ParseOptions, ParseState, Parser};
 
 use super::scanner::run;
 
+/// The time one repository gets: files that cannot be parsed do not count for
+/// [`MAX_FILES`], and there may be many.
+const INDEX_TIME: Duration = Duration::from_mins(5);
 const MAX_FILES: usize = 2500;
 const MAX_FILE_BYTES: u64 = 400_000;
 const MAX_SYMBOLS: usize = 20_000;
@@ -594,12 +597,49 @@ fn extract_java(ex: &mut Ex<'_>, root: Node<'_>) {
     }
 }
 
-/// `extractSymbols`: `None` when the source does not parse to a tree.
+/// Code nested thousands deep, which nobody writes, takes the parser minutes.
+const PARSE_TIME: Duration = Duration::from_secs(1);
+
+/// The deepest syntax tree read: the visitors below call themselves per level,
+/// and a Java name holds those of all classes around it.
+const MAX_DEPTH: u32 = 2_000;
+
+fn shallow(root: Node<'_>) -> bool {
+    let mut cursor = root.walk();
+    loop {
+        if cursor.depth() > MAX_DEPTH {
+            return false;
+        }
+        if cursor.goto_first_child() || cursor.goto_next_sibling() {
+            continue;
+        }
+        loop {
+            if !cursor.goto_parent() {
+                return true;
+            }
+            if cursor.goto_next_sibling() {
+                break;
+            }
+        }
+    }
+}
+
+/// `extractSymbols`: `None` when the source does not parse to a tree in time.
 #[must_use]
 pub fn extract_symbols(source: &str, lang: Lang) -> Option<Vec<CodeSymbol>> {
     let mut parser = Parser::new();
     parser.set_language(&lang.grammar()).ok()?;
-    let tree = parser.parse(source, None)?;
+    let end = Instant::now() + PARSE_TIME;
+    let mut late = |_: &ParseState| Instant::now() > end;
+    let bytes = source.as_bytes();
+    let tree = parser.parse_with_options(
+        &mut |at, _| bytes.get(at..).unwrap_or_default(),
+        None,
+        Some(ParseOptions::new().progress_callback(&mut late)),
+    )?;
+    if !shallow(tree.root_node()) {
+        return None;
+    }
     let mut ex = Ex {
         src: source.as_bytes(),
         out: Vec::new(),
@@ -749,8 +789,9 @@ pub fn index_repo_symbols(repo_root: &str) -> Value {
     };
     let (mut file_count, mut symbol_count, mut skipped_files) = (0usize, 0usize, 0usize);
     let mut truncated = false;
+    let start = Instant::now();
     for (inspected, path) in candidates.iter().enumerate() {
-        if inspected >= MAX_ENTRIES {
+        if inspected >= MAX_ENTRIES || start.elapsed() > INDEX_TIME {
             truncated = true;
             break;
         }

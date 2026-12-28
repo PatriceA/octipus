@@ -123,6 +123,21 @@ the port of its live connection built in, and removes everything it started. The
 model's answers are in `tests/web-live/model-script.json`; a request without an
 answer there fails and ends up in `test-results/live-model.log`.
 
+### Generated hostile input
+
+`hostile.rs` in a crate gives everything there that reads data from outside cut,
+mixed, repeated and changed samples. A reader may refuse them, but not panic, hang or
+use up the memory. New readers belong in it.
+
+```bash
+cd rust
+cargo test -p octipus-api --lib -- hostile::                        # as on pull requests
+PROPTEST_CASES=3000 cargo test -p octipus-api --lib -- hostile::    # as at night
+```
+
+A stack overflow or a full memory ends the test without a message. With
+`HOSTILE_LAST=<file>`, its input is the last one in that file.
+
 ## Model evaluations
 
 Use `octipus eval --help` for the native harness options. For example,

@@ -12,6 +12,8 @@
 
 pub mod bundler;
 pub mod csp;
+#[cfg(test)]
+mod hostile;
 pub mod page;
 pub mod pipeline;
 pub mod render;
@@ -62,6 +64,26 @@ pub(crate) fn js_regex(pattern: &str, ignore_case: bool) -> regress::Regex {
         pattern.to_owned()
     };
     regress::Regex::new(&pattern).expect("fixed pattern")
+}
+
+/// [`js_regex`] that never backtracks, for text from outside: a page of
+/// unclosed tags kept some of these patterns busy for minutes. Without
+/// backreferences and lookarounds.
+#[allow(clippy::expect_used)] // fixed patterns, compiled by every test
+pub(crate) fn linear_regex(pattern: &str, ignore_case: bool) -> regex::Regex {
+    let pattern = if ignore_case {
+        ascii_ci(pattern)
+    } else {
+        pattern.to_owned()
+    };
+    // JavaScript's `\s`, `\S`, `\b` and `\w`.
+    let pattern = pattern
+        .replace(r"[\s\S]", "(?s:.)")
+        .replace(r"\S", r"[^\s\x{feff}--\x{85}]")
+        .replace(r"\s", r"[\s\x{feff}--\x{85}]")
+        .replace(r"\b", r"(?-u:\b)")
+        .replace(r"\w", "[0-9A-Za-z_]");
+    regex::Regex::new(&pattern).expect("fixed pattern")
 }
 
 fn ascii_ci(pattern: &str) -> String {

@@ -17,6 +17,8 @@
 
 pub mod artifact_token;
 pub mod crypto;
+#[cfg(test)]
+mod hostile;
 pub mod passkey;
 pub mod password;
 pub mod saml;

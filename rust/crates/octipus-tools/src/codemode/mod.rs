@@ -10,7 +10,7 @@
 //! pipeline ([`CodemodeHost::call`]).
 
 mod declarations;
-mod source;
+pub(crate) mod source;
 mod vm;
 
 use std::collections::{HashMap, HashSet};

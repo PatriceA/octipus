@@ -1,0 +1,15 @@
+[package]
+name = "octipus-hostile"
+version = "0.1.0"
+description = "Generated hostile input for the tests of everything that reads data from outside"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+proptest = { version = "1.12", default-features = false, features = ["std"] }
+serde_json.workspace = true
+
+[lints]
+workspace = true

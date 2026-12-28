@@ -33,6 +33,8 @@ pub mod git;
 pub mod github;
 pub mod google_workspace;
 pub mod heavy;
+#[cfg(test)]
+mod hostile;
 pub mod imagegen;
 mod js_regex;
 pub mod knowledge;

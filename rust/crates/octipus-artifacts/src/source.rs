@@ -2,34 +2,63 @@
 //! extractor and the dotted `jsonpath` of an `http` source. The fetching
 //! itself is the API's (it owns the SSRF guard and the database).
 
+use std::collections::VecDeque;
 use std::sync::LazyLock;
 
 use serde_json::{Value, json};
 
-use crate::js_regex;
+/// `regex`, which never backtracks: a feed is anybody's, and one of unclosed
+/// tags kept the JavaScript patterns busy for minutes.
+fn re(pattern: &str) -> regex::Regex {
+    regex::Regex::new(pattern).unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+}
 
-static ITEM_RE: LazyLock<regress::Regex> =
-    LazyLock::new(|| js_regex(r"<(item|entry)\b[^>]*>([\s\S]*?)<\/\1>", true));
-static LINK_HREF_RE: LazyLock<regress::Regex> =
-    LazyLock::new(|| js_regex(r#"<link[^>]*href="([^"]+)""#, true));
-static CDATA_RE: LazyLock<regress::Regex> =
-    LazyLock::new(|| js_regex(r"<!\[CDATA\[([\s\S]*?)\]\]>", false));
+fn element(tag: &str) -> String {
+    format!(r"<(?-u:{tag}\b)[^>]*>(.*?)</(?-u:{tag})>")
+}
+
+static OPEN_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| re(r"(?i)<(?:(?-u:item\b)|(?-u:(entry)\b))[^>]*>"));
+static CLOSE_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| re(r"(?i)</(?:(?-u:item)|(?-u:(entry)))>"));
+static LINK_HREF_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| re(r#"(?i)<(?-u:link)[^>]*href="([^"]+)""#));
+static CDATA_RE: LazyLock<regex::Regex> = LazyLock::new(|| re(r"(?s)<!\[CDATA\[(.*?)\]\]>"));
+
+/// What each `<item …>` or `<entry …>` holds up to the next `</item>` or
+/// `</entry>`. In one pass: any number of tags may stay open.
+fn items(xml: &str) -> Vec<&str> {
+    let mut ends = [VecDeque::new(), VecDeque::new()];
+    for tag in CLOSE_RE.captures_iter(xml) {
+        ends[usize::from(tag.get(1).is_some())].push_back(tag.get_match().range());
+    }
+    let mut out = Vec::new();
+    let mut done = 0;
+    for tag in OPEN_RE.captures_iter(xml) {
+        let open = tag.get_match();
+        if open.start() < done {
+            continue;
+        }
+        let ends = &mut ends[usize::from(tag.get(1).is_some())];
+        while ends.pop_front_if(|end| end.start < open.end()).is_some() {}
+        if let Some(end) = ends.pop_front() {
+            out.push(&xml[open.end()..end.start]);
+            done = end.end;
+        }
+    }
+    out
+}
 
 /// `parseRss`: `{ title, link, pubDate, summary }` per `<item>`/`<entry>`.
 #[must_use]
 pub fn parse_rss(xml: &str) -> Vec<Value> {
-    ITEM_RE
-        .find_iter(xml)
-        .filter_map(|m| m.group(2).map(|g| &xml[g]))
+    items(xml)
+        .into_iter()
         .map(|block| {
             let field = |tag: &str| strip_cdata(pick(block, tag));
             let title = field("title").unwrap_or_default();
             let link = field("link")
-                .or_else(|| {
-                    LINK_HREF_RE
-                        .find(block)
-                        .and_then(|m| m.group(1).map(|g| block[g].to_owned()))
-                })
+                .or_else(|| LINK_HREF_RE.captures(block).map(|c| c[1].to_owned()))
                 .unwrap_or_default();
             let pub_date = field("pubDate").or_else(|| field("updated"));
             let summary = field("description")
@@ -48,25 +77,15 @@ pub fn parse_rss(xml: &str) -> Vec<Value> {
 /// `pick`: the inner text of the first `<tag …>…</tag>` (case-insensitive).
 fn pick(block: &str, tag: &str) -> Option<String> {
     // Tags are fixed identifiers, never input.
-    let re = js_regex(&format!(r"<{tag}\b[^>]*>([\s\S]*?)<\/{tag}>"), true);
-    re.find(block)
-        .and_then(|m| m.group(1).map(|g| block[g].to_owned()))
+    re(&format!("(?is){}", element(tag)))
+        .captures(block)
+        .map(|c| c[1].to_owned())
 }
 
 /// `stripCdata`: every `<![CDATA[…]]>` replaced by its content.
 fn strip_cdata(s: Option<String>) -> Option<String> {
     let s = s?;
-    let mut out = String::with_capacity(s.len());
-    let mut last = 0;
-    for m in CDATA_RE.find_iter(&s) {
-        out.push_str(&s[last..m.start()]);
-        if let Some(g) = m.group(1) {
-            out.push_str(&s[g]);
-        }
-        last = m.end();
-    }
-    out.push_str(&s[last..]);
-    Some(out)
+    Some(CDATA_RE.replace_all(&s, "$1").into_owned())
 }
 
 /// `applyJsonPath`: `a.b.0.c` on parsed data; `None` where JavaScript reads
@@ -108,6 +127,17 @@ mod tests {
                 { "title": "A", "link": "https://e.x/a", "pubDate": "2026", "summary": "s" },
             ])
         );
+    }
+
+    #[test]
+    fn items_left_open_take_no_time() {
+        let xml = format!("{}<item>a</item>", "<item><entry>b</entry>".repeat(50_000));
+        let found = items(&xml);
+        // The first <item> goes to the only </item>.
+        assert_eq!(found.len(), 1);
+        assert!(found[0].ends_with("<item>a"));
+        let xml = "<item><entry>b</entry>".repeat(50_000);
+        assert_eq!(items(&xml), vec!["b"; 50_000]);
     }
 
     #[test]

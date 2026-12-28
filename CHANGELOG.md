@@ -22,6 +22,21 @@ labels reflect blast radius, not contract guarantees.
 
 ### Security
 
+- **One mail to the email channel could stop the server,** again after each start.
+  An unusual space character in a header that everybody can write filled the memory.
+  Update installs that use the email channel.
+
+- **Small files and pages no longer use up the memory or a processor.** That goes for
+  a spreadsheet with one value in a far corner, for mail, feeds and web pages with
+  thousands of unclosed or nested tags, for such code in a repository, and for a
+  model provider that never ends a message. Very deeply nested mail shows its text
+  only. A spreadsheet is refused if it unpacks to more than 256 MB or makes tables of
+  more than 5 million cells or 128 MB of text, and so is a fetched page, feed or
+  data source of more than 25 MB.
+
+- **A tool called through the API works again after a call that was cut off.** Every
+  later call of the same person that way failed until an admin cleaned the database.
+
 - **Signing out of the web app ends the session.** It only forgot the session in
   the page. The cookie stayed valid, so whoever opened the web app next in the
   same browser was signed in again. If the server cannot be reached, the page now
