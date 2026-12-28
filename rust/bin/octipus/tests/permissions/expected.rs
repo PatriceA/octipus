@@ -33,6 +33,15 @@ pub const PUBLIC: &[(&str, &str)] = &[
         "the sign-in page asks whether accounts are open",
     ),
     (
+        "POST /api/auth/passkey/auth/options",
+        "whoever wants to sign in asks for a challenge",
+    ),
+    (
+        "POST /api/auth/passkey/register/options",
+        "the answer says that nobody is signed in",
+    ),
+    ("POST /api/auth/passkey/register/verify", "the same"),
+    (
         "GET /api/settings/setup-status",
         "the first page asks whether to set up",
     ),
@@ -55,6 +64,38 @@ pub const PUBLIC: &[(&str, &str)] = &[
 /// Where the owner is refused like everybody else, so that a refusal proves
 /// nothing here: the start of the operation or of its path, and why.
 pub const UNPROVEN: &[(&str, &str)] = &[
+    (
+        "artifacts/remove_artifact_",
+        "names a part of an artifact, which this one lacks",
+    ),
+    (
+        "artifacts_toolbox/",
+        "names a widget, the same for everybody",
+    ),
+    (
+        "cases/create_contact",
+        "the owner has no such organization either",
+    ),
+    ("cases/find_contacts", "none has the name asked for"),
+    (
+        "cases/unlink_from_case",
+        "names the thing at the other end of a link",
+    ),
+    (
+        "cases/update_contact",
+        "the owner has no such organization either",
+    ),
+    ("companion/advance_incident", "needs one of two arguments"),
+    ("companion/report", "only the Companion's own turn reports"),
+    (
+        "email-processor/",
+        "needs a connected mailbox, the caller's own",
+    ),
+    ("knowledge/read_knowledge", "needs an embedding model"),
+    ("mail/list_mail", "none is in the folder asked for"),
+    ("monitor/", "needs the chat that set it"),
+    ("notes/suggest_links", "needs an embedding model"),
+    ("task_state/", "needs the chat of the task"),
     ("/api/plugin-packages/", "no plugin is installed here"),
     ("/api/plugins/", "no plugin is installed here"),
     ("/api/plugin-ui/", "no plugin is installed here"),

@@ -271,26 +271,57 @@ async fn clear_leftover(pg: &PostgreSQL, pgdata: &Path) -> anyhow::Result<()> {
     if !pid_file.exists() || !Path::new("/proc/self/cwd").exists() {
         return Ok(());
     }
-    if runs(pgdata) {
+    let postmaster = fs::read_to_string(&pid_file)
+        .ok()
+        .and_then(|text| text.lines().next()?.trim().parse::<u32>().ok());
+    if postmaster.is_some_and(|pid| processes(pgdata).contains(&pid)) {
         tracing::warn!("Octipus was killed and left its Postgres running; stopping that first");
         return pg
             .stop()
             .await
             .context("cannot stop the embedded Postgres a killed Octipus left running");
     }
+    // Another user's Postgres hides where it works: it may be this one.
+    if let Some(pid) = postmaster {
+        let proc = Path::new("/proc").join(pid.to_string());
+        let postgres = fs::read_to_string(proc.join("comm")).is_ok_and(|c| c.trim() == "postgres");
+        let hidden = fs::read_link(proc.join("cwd"))
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+        anyhow::ensure!(
+            !(postgres && hidden),
+            "a Postgres of another user (process {pid}) may be using {}; stop it first, or delete {} if it is not",
+            pgdata.display(),
+            pid_file.display()
+        );
+    }
+    // Without the postmaster, its other processes end by themselves.
+    let end = std::time::Instant::now() + LOCK_WAIT;
+    while !processes(pgdata).is_empty() {
+        anyhow::ensure!(
+            std::time::Instant::now() < end,
+            "processes of a killed Postgres still use {}",
+            pgdata.display()
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     fs::remove_file(&pid_file).with_context(|| format!("cannot remove {}", pid_file.display()))
 }
 
-/// Whether a process works in `pgdata`, as every Postgres process of it does.
-fn runs(pgdata: &Path) -> bool {
+/// The Postgres processes that work in `pgdata`, as all of its cluster do.
+fn processes(pgdata: &Path) -> Vec<u32> {
     let Ok(pgdata) = pgdata.canonicalize() else {
-        return false;
+        return Vec::new();
     };
     fs::read_dir("/proc")
         .into_iter()
         .flatten()
-        .filter_map(Result::ok)
-        .any(|p| fs::read_link(p.path().join("cwd")).is_ok_and(|cwd| cwd == pgdata))
+        .filter_map(|p| {
+            let p = p.ok()?;
+            let pid = p.file_name().to_str()?.parse().ok()?;
+            let postgres = fs::read_to_string(p.path().join("comm")).ok()?.trim() == "postgres";
+            (postgres && fs::read_link(p.path().join("cwd")).ok()? == pgdata).then_some(pid)
+        })
+        .collect()
 }
 
 /// `initdb` with a fixed locale, whatever the host's (`postgresql_embedded`

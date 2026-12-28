@@ -214,9 +214,13 @@ pub async fn one_of_everything(db: &PgPool, owner: &Owner<'_>) -> Ids {
                         .map(|(_, v)| v.replace("{set}", owner.set))
                 };
                 let to = refers.get(&(table.clone(), c.name.clone()));
-                let value = if let Some(v) = set(&format!("{}:{table}.{}", owner.set, c.name))
-                    .or_else(|| set(&format!("{table}.{}", c.name)))
-                    .or_else(|| set(&format!("*.{}", c.name)))
+                let value = if let Some(v) = set(&format!(
+                    "{}:{table}.{}",
+                    owner.set.trim_end_matches("tools"),
+                    c.name
+                ))
+                .or_else(|| set(&format!("{table}.{}", c.name)))
+                .or_else(|| set(&format!("*.{}", c.name)))
                 {
                     v
                 } else if let Some(to) = to {
@@ -282,8 +286,11 @@ pub async fn one_of_everything(db: &PgPool, owner: &Owner<'_>) -> Ids {
                 Ok(id) => {
                     ids.insert(table, id);
                 }
-                // One per user, and the first set has it.
-                Err(sqlx::Error::Database(e)) if e.is_unique_violation() && owner.set != "own" => {
+                // One per user or space, and the first set has it, with all below it.
+                Err(sqlx::Error::Database(e))
+                    if e.is_unique_violation() && owner.set != "own"
+                        || e.is_foreign_key_violation() && owner.set.ends_with("tools") =>
+                {
                     ids.insert(table, "00000000-0000-4000-8000-00000000dead".into());
                 }
                 Err(e) => {

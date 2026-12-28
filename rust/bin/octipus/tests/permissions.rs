@@ -84,8 +84,39 @@ async fn people(db: &PgPool) {
     exec(db, sql).await;
 }
 
-/// Everybody is signed in, whatever the call before did to their session.
+/// What the agents' tools ask about, by tool, is agreed to by everybody, so
+/// that a refusal comes from the owner's name on the thing.
+const AGREED: &[(&str, &str)] = &[
+    ("artifacts", "write"),
+    ("cases", "write"),
+    ("companion", "execute"),
+    ("companion", "write"),
+    ("filesystem", "delete"),
+    ("mail", "send"),
+    ("messaging", "send_message"),
+    ("messaging", "send_to_user"),
+    ("notes", "import_calendar_meetings"),
+    ("notes", "write_meeting_note"),
+    ("records", "write"),
+    ("scheduling", "write"),
+    ("tasks", "write"),
+];
+
+async fn agree(db: &PgPool) {
+    for (tool, action) in AGREED {
+        let sql = format!(
+            "INSERT INTO skill_permissions (user_id, skill_id, action, level)
+             SELECT id, '{tool}', '{action}', 'ALLOW' FROM users"
+        );
+        exec(db, sql).await;
+    }
+}
+
+/// Everybody is signed in, whatever the call before did to their session, and
+/// nobody has called too often.
 async fn sign_in(db: &PgPool) {
+    let limits = "DELETE FROM kv_store WHERE key LIKE 'ratecount:%'";
+    exec(db, limits.to_owned()).await;
     for (name, id, admin) in PEOPLE.iter().filter(|p| !p.1.is_empty()) {
         server::sign_in(db, name, id, *admin).await;
     }
@@ -206,6 +237,30 @@ struct World {
 type Route = (String, &'static str, &'static str);
 
 impl World {
+    /// The agents' own tools, as routes: what `POST /api/tools/…/execute` runs
+    /// for the person who asks. Their arguments go into the contract.
+    async fn tools(&mut self) -> Vec<Route> {
+        sign_in(&self.db).await;
+        let list = ("GET".into(), "/api/tools/all".into(), None);
+        let (_, text) = call(&self.http, &self.base, "bob", None, &list).await;
+        let listed: Value = serde_json::from_str(&text).unwrap();
+        let mut routes = Vec::new();
+        for tool in listed["tools"].as_array().unwrap() {
+            let (group, name) = (tool["toolId"].as_str().unwrap(), &tool["name"]);
+            let name = name.as_str().unwrap();
+            let name = name.strip_prefix(&format!("{group}__")).unwrap_or(name);
+            let path = format!("/api/tools/{group}/tools/{name}/execute");
+            let (args, names) = requests::arguments(group, name, tool);
+            let body =
+                json!({"type": "object", "required": ["args"], "properties": {"args": args}});
+            self.contract["paths"][&path]["post"]["requestBody"]["content"] =
+                json!({"application/json": {"schema": body}});
+            let shown = if names { "{id}" } else { "" };
+            routes.push((format!("TOOL {group}/{name}{shown}"), "POST", &*path.leak()));
+        }
+        routes
+    }
+
     /// The owner calls these. The others listen.
     async fn alice(&mut self, routes: &[&Route]) {
         let said = ["own", "team"].map(|set| format!("{MARK} {set} said"));
@@ -328,8 +383,12 @@ fn read_json(path: &str) -> Value {
 }
 
 /// Takes its things away, so the owner does it last.
-fn removes((_, method, path): &Route) -> bool {
+fn removes((operation, method, path): &Route) -> bool {
     *method == "DELETE"
+        || operation.starts_with("TOOL ")
+            && ["/delete_", "/archive_", "/remove_", "/cancel", "/unlink_"]
+                .iter()
+                .any(|name| operation.contains(name))
         || ["/archive", "/leave", "/logout", "/stop"]
             .iter()
             .any(|e| path.ends_with(e))
@@ -340,7 +399,13 @@ async fn nobody_reaches_what_belongs_to_somebody_else() {
     let (_pg, url, db) = common::start_pg().await;
     people(&db).await;
     let mut sets = Vec::new();
-    for (workspace, set) in [(HOME, "own"), (TEAM, "team")] {
+    // The agents' tools have their own things, as they delete them too.
+    for (workspace, set) in [
+        (HOME, "own"),
+        (TEAM, "team"),
+        (HOME, "owntools"),
+        (TEAM, "teamtools"),
+    ] {
         let owner = Owner {
             user: ALICE,
             workspace,
@@ -349,6 +414,7 @@ async fn nobody_reaches_what_belongs_to_somebody_else() {
         };
         sets.push(one_of_everything(&db, &owner).await);
     }
+    agree(&db).await;
     let work = tempfile::tempdir().unwrap();
     let server = Server::start(
         &url,
@@ -368,8 +434,10 @@ async fn nobody_reaches_what_belongs_to_somebody_else() {
         .build()
         .unwrap();
     let messages = read_json("contract/ws-messages.schema.json");
+    let rows = snapshot_sql(&db, &sets).await;
+    let mut tool_sets = sets.split_off(2);
     let mut world = World {
-        rows: snapshot_sql(&db, &sets).await,
+        rows,
         db,
         http,
         base: server.base.clone(),
@@ -387,12 +455,20 @@ async fn nobody_reaches_what_belongs_to_somebody_else() {
         .iter()
         .map(|r| (format!("{} {}", r.method, r.path), r.method, r.path))
         .collect();
+    let tools = world.tools().await;
     let some =
         |keep: &dyn Fn(&Route) -> bool| routes.iter().filter(|r| keep(r)).collect::<Vec<_>>();
 
     world.alice(&some(&|r| r.1 == "GET")).await;
     let strangers = ["bob", "carol", "guest", "nobody"];
     world.others(&strangers, &some(&|_| true)).await;
+    std::mem::swap(&mut world.sets, &mut tool_sets);
+    let (last, first): (Vec<_>, Vec<_>) = tools.iter().partition(|r| removes(r));
+    world.others(&strangers[..3], &first).await;
+    world.others(&strangers[..3], &last).await;
+    world.alice(&first).await;
+    world.alice(&last).await;
+    std::mem::swap(&mut world.sets, &mut tool_sets);
     world.others_on_the_gateway(&strangers).await;
     world.subscribe().await;
     world.alice(&some(&|r| r.1 != "GET" && !removes(r))).await;
