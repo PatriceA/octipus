@@ -4,9 +4,8 @@
 //! answers). Needs Docker.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
-#[path = "../../octipus-tools/tests/common/saved.rs"]
-mod saved;
+use crate::common;
+use crate::saved;
 
 use common::{Pg, repo_root};
 use octipus_db::kv;

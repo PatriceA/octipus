@@ -1,5 +1,6 @@
 [package]
 name = "octipus"
+autotests = false
 version = "0.1.0"
 description = "Octipus server binary (Rust port, strangler front)"
 edition.workspace = true
@@ -48,3 +49,7 @@ tokio-tungstenite.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "it"
+path = "tests/main.rs"

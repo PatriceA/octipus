@@ -4,8 +4,7 @@
 //! token budget.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../octipus-models/tests/common/fake_provider.rs"]
-mod fake_provider;
+use crate::fake_provider;
 use fake_provider::FakeProvider;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

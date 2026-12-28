@@ -1,5 +1,6 @@
 [package]
 name = "octipus-artifacts"
+autotests = false
 version = "0.1.0"
 description = "Live artifacts: template rendering and script extraction, embed CSP, slugs, versions, share links and viewer-token access"
 edition.workspace = true
@@ -51,3 +52,7 @@ sha1.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "it"
+path = "tests/main.rs"

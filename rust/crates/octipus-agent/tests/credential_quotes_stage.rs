@@ -5,8 +5,7 @@
 //! "Policy enforcement requires repair". Stage workers are scripted.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../octipus-db/tests/common/mod.rs"]
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 

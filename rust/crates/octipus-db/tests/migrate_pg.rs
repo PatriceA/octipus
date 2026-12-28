@@ -18,9 +18,8 @@ use std::time::{Duration, Instant};
 use octipus_db::{MigrateError, Migration, migrate, migrate_waiting, read_migrations};
 use sqlx::{Connection, PgConnection, Row};
 
-mod common;
-#[path = "../../octipus-tools/tests/common/saved.rs"]
-mod saved;
+use crate::common;
+use crate::saved;
 use common::{DB, Pg, docker, repo_root};
 
 fn migrations_dir() -> PathBuf {
