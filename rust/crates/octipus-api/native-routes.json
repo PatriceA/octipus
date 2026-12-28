@@ -2325,6 +2325,21 @@
       "group": "models"
     },
     {
+      "method": "POST",
+      "path": "/api/me/models/codex/login",
+      "group": "models"
+    },
+    {
+      "method": "GET",
+      "path": "/api/me/models/codex/login",
+      "group": "models"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/me/models/codex/login",
+      "group": "models"
+    },
+    {
       "method": "PATCH",
       "path": "/api/me/models/{slug}",
       "group": "models"

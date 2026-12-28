@@ -29076,6 +29076,185 @@
         "x-auth": "session"
       }
     },
+    "/api/me/models/codex/login": {
+      "get": {
+        "operationId": "readPersonalCodexLogin",
+        "summary": "Read your personal Codex sign-in status",
+        "responses": {
+          "200": {
+            "description": "Personal sign-in status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "idle",
+                        "starting",
+                        "pending",
+                        "cancelling",
+                        "ready",
+                        "failed"
+                      ]
+                    },
+                    "verificationUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "userCode": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "tags": [
+          "models"
+        ],
+        "x-auth": "session"
+      },
+      "post": {
+        "operationId": "startPersonalCodexLogin",
+        "summary": "Start a personal Codex ChatGPT device sign-in",
+        "responses": {
+          "202": {
+            "description": "Starting sign-in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "idle",
+                        "starting",
+                        "pending",
+                        "cancelling",
+                        "ready",
+                        "failed"
+                      ]
+                    },
+                    "verificationUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "userCode": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "409": {
+            "description": "Sign-in already in progress"
+          },
+          "503": {
+            "description": "Too many sign-ins in progress"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "tags": [
+          "models"
+        ],
+        "x-auth": "session"
+      },
+      "delete": {
+        "operationId": "cancelPersonalCodexLogin",
+        "summary": "Cancel your pending Codex sign-in",
+        "responses": {
+          "200": {
+            "description": "Personal sign-in status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "idle",
+                        "starting",
+                        "pending",
+                        "cancelling",
+                        "ready",
+                        "failed"
+                      ]
+                    },
+                    "verificationUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "userCode": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "tags": [
+          "models"
+        ],
+        "x-auth": "session"
+      }
+    },
     "/api/me/models/{slug}": {
       "delete": {
         "operationId": "delete /api/me/models/:slug",

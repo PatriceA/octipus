@@ -699,7 +699,9 @@ Codex runs over its [app-server](https://learn.chatgpt.com/docs/app-server) and
 takes a message into the running turn (`turn/steer`). The model reads it with its
 next request; a running command finishes first. `steering_delivered` means that
 Codex reported the message as read. A message that arrives as the turn ends starts
-a second turn in the same process. Set the environment variable
+a second turn in the same process. **Stop** asks Codex to interrupt its active
+turn and waits briefly for the final receipt before cleaning up the process.
+Resume uses the same vendor thread ID. Set the environment variable
 `OCTIPUS_CODEX_TRANSPORT=exec` and restart to go back to `codex exec`, where
 messages wait as described next. This switch goes away once the app-server has
 proven itself.
@@ -752,14 +754,15 @@ Octipus's bridge are not members of Octipus's managed child tree.
 | Adapter | Octipus tools | Vendor planning mode | Activity | Vendor approval relay |
 | --- | --- | --- | --- | --- |
 | Claude Code / GLM / Kimi | Scoped MCP | `plan` | Structured stream | Claude permission control requests enter Octipus approvals |
-| Codex CLI | Scoped MCP | `read-only` sandbox | Structured stream | Vendor's noninteractive sandbox policy; no interactive relay |
+| Codex CLI | Scoped MCP | `read-only` sandbox | Structured stream | One-time command and file approvals in attended install-admin workspace-write turns |
 | Mistral Vibe | Scoped MCP | `plan` agent | Buffered | Vendor agent mode; no interactive relay |
 | Muse Code | Scoped MCP, its only tools | Octipus withholds write tools | Structured stream | None needed: no native tools; every call is an Octipus tool call |
 | Antigravity | Scoped MCP only | Octipus plan/tool policy | Structured stream | Octipus tool approvals; no native tools or agents |
 | Copilot | Scoped MCP, its only tools | Octipus plan/tool policy | Structured stream | Octipus tool approvals; no native tools or agents |
 
 All **Octipus tool** calls use Octipus permissions. Attended sessions can approve
-through their existing UI/TUI/channel; unattended ASK is blocked. Claude's own
+through their existing UI/TUI/channel; unattended ASK is blocked. Eligible Codex
+native approvals use the same path. Session-wide vendor grants are declined. Claude's own
 tool approvals are relayed as toolId `cli-native:<Tool>` (for example
 `cli-native:Bash`). The default rule set allows the read-only tools (Read, Glob,
 Grep, LS, NotebookRead, WebFetch, WebSearch, TodoWrite); everything else uses the
@@ -874,10 +877,11 @@ My models**. It can be one of two CLIs:
 | CLI | What the field takes |
 |---|---|
 | Claude Code | The token that `claude setup-token` prints, or an Anthropic API key |
-| Codex | An OpenAI API key. A ChatGPT subscription cannot be added this way |
+| Codex | An OpenAI API key or the owner’s ChatGPT account |
 
-Octipus stores that credential encrypted on the server and gives it only to its
-owner's runs. A personal model on a pasted Claude token has not been tested
+For ChatGPT, choose **ChatGPT account** and **Sign in with ChatGPT**. Use the displayed code on the OpenAI verification page, then add the model. The Codex app-server manages the login in the user's private Codex home. Signing in again applies to that user's ChatGPT-backed Codex models and leaves API-key models on their keys.
+
+Octipus stores pasted keys and tokens encrypted on the server and gives them only to the owner’s runs. A personal model on a pasted Claude token has not been tested
 with a second Claude account.
 
 ### What the providers say
@@ -1563,17 +1567,14 @@ to a different quota service. See the vendors' own implementations:
 [z.ai plan usage](https://github.com/zai-org/zai-coding-plugins/blob/main/plugins/glm-plan-usage/skills/usage-query-skill/scripts/query-usage.mjs)
 and [Kimi managed usage](https://github.com/MoonshotAI/kimi-code/blob/main/packages/oauth/src/managed-usage.ts).
 
-Claude Code and Codex have no such request. They report their plan windows
-while a run goes: Claude Code in `rate_limit_event` (including the
-`unifiedWindows` field it marks as internal, which may change between
-versions), Codex over its app-server in `account/rateLimits/updated`. Octipus
-keeps the latest report of each window when the run ends and shows it on the
-status panel, the fullest window first, with a warning colour from 80 % and the
-time of the report. So the numbers are as old as the last run here, miss use
-elsewhere since then, and are absent until a run reports one. API-key sessions
-report none, and neither does `codex exec`
-(`OCTIPUS_CODEX_TRANSPORT=exec`). Only the installation's login is shown, not
-a user's personal CLI login.
+Claude Code reports its plan windows while a run goes. Codex requests its
+ChatGPT limits from the app-server when opening a run and receives updates
+during the turn. Octipus keeps the latest reported windows and their reset
+times. The install's login is shown in the status panel. A personal ChatGPT
+account has its own quota record, separate from the user's API-key model.
+A recorded subscription reset can delay a run on that account. The numbers
+reflect the last report and can miss usage elsewhere. API-key sessions
+and the legacy `codex exec` path may provide no subscription windows.
 
 Separately, quota badges indicate blocks recorded by Octipus, not a remaining
 subscription balance. Grok, z.ai and Kimi use their actual quota-provider IDs,
