@@ -27,10 +27,10 @@ const BUTTON = 'rounded-lg border border-outline-variant px-4 py-2 text-on-surfa
 
 const noteTitle = (source: string) => `Instructions from ${source}`;
 
-/** Takes over MCP servers and instructions from Claude Code, Codex or Cursor. */
+/** Takes over MCP servers and instructions from Claude Code, Codex, Cursor or OpenClaw. */
 export function ImportSetup({ open, onClose }: { open: boolean; onClose: () => void }) {
   return (
-    <Modal open={open} onClose={onClose} title="Import from Claude Code, Codex or Cursor" maxWidth="lg">
+    <Modal open={open} onClose={onClose} title="Import from Claude Code, Codex, Cursor or OpenClaw" maxWidth="lg">
       <ImportForm onClose={onClose} />
     </Modal>
   );
@@ -174,11 +174,11 @@ function ImportForm({ onClose }: { onClose: () => void }) {
         </section>
       )}
       {plan?.problems.map((p) => <p key={p} className="text-xs text-on-surface-variant">{p}</p>)}
-      <p className="text-xs text-on-surface-variant">Skills in the skill folders of Claude Code and Codex on the Octipus machine need no import: they are already on the Skills page.</p>
+      <p className="text-xs text-on-surface-variant">Skills in the skill folders of Claude Code, Codex and OpenClaw on the Octipus machine need no import: they are already on the Skills page.</p>
       <details>
         <summary>The configuration is on another machine</summary>
         <label className="mt-2 block">
-          Paste <code>.mcp.json</code>, <code>.claude.json</code>, <code>config.toml</code> or <code>mcp.json</code>
+          Paste <code>.mcp.json</code>, <code>.claude.json</code>, <code>config.toml</code>, <code>mcp.json</code> or <code>openclaw.json</code>
           <textarea
             value={text}
             onChange={(e) => setText(e.target.value)}
