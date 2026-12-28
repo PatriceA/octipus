@@ -37,9 +37,10 @@ and a model for a role. Every empty field uses the general setting described abo
 The order for each agent:
 
 1. The chat's own choice: a model named in the request or the routine, else `/model`.
-   `/model` is for the chat itself, not for child agents and pipeline stages. The CLI
-   model and effort of a conversation ([Session model
-   controls](SESSION-MODEL-CONTROLS.md)) apply on top of whatever CLI is chosen.
+   `/model` is for the chat itself, its side questions and the brief of `/intake`, not
+   for child agents and pipeline stages. The CLI model and effort of a conversation
+   ([Session model controls](SESSION-MODEL-CONTROLS.md)) apply on top of whatever
+   CLI is chosen.
 2. The workspace's model for the role. The chat itself has the role `general`.
 3. The workspace's primary for the topic.
 4. Your own binding for the topic, then the general one, then, for a chat, the

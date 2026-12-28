@@ -744,3 +744,41 @@ async fn a_refused_maintenance_review_names_the_workspaces_choice() {
     pool.close().await;
     drop(pg);
 }
+
+/// `/model` comes before the workspace also for a question beside the turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_side_question_follows_the_chats_own_model() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let _folders = Folders::new(&pool, &fake).await;
+    add(&pool, &["ws-model", "picked-model"]).await;
+    let state = whole(&pool);
+    let app = router(Arc::clone(&state));
+    save(&app, WS_A, everywhere("ws-model")).await;
+    chat(&app, "/model picked-model").await;
+    let mut live = Live::serve(&state).await;
+    live.send(json!({"type": "chat.interject", "sessionId": CHAT, "content": "SIDE-PICKED?"}))
+        .await;
+    assert_eq!(asked(&fake, "SIDE-PICKED").await, "picked-model");
+    drop(live);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// The brief of `/intake` is written by the model chosen with `/model`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_project_brief_follows_the_chats_own_model() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let _folders = Folders::new(&pool, &fake).await;
+    add(&pool, &["ws-model", "picked-model"]).await;
+    let app = router(whole(&pool));
+    save(&app, WS_A, everywhere("ws-model")).await;
+    chat(&app, "/model picked-model").await;
+    brief(&app, "BRIEF-PICKED").await;
+    assert_eq!(asked(&fake, "BRIEF-PICKED").await, "picked-model");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}

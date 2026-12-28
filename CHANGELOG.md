@@ -656,6 +656,9 @@ labels reflect blast radius, not contract guarantees.
 - A chat message is no longer listed as waiting while it is being answered. When a
   waiting message goes while you change its text, the text comes back to the composer,
   and one deleted in another tab no longer looks like the end of the running answer.
+- A side question and the brief of `/intake` use the model chosen with `/model` in
+  that chat. They used the model of the topic.
+
 - When a topic's backup is the same model at another provider, a failed agent now
   goes on there. It ran on the provider that had failed once more.
 

@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use crate::AppState;
+use crate::agent_host::chosen_row;
 use crate::pipeline::js_trim;
 
 #[derive(Deserialize)]
@@ -202,7 +203,8 @@ Rules:
 - Use professional but accessible language
 - Keep it concise — each section should be 2-5 bullet points or 1-3 sentences";
 
-/// `compileBrief`: the `everyday` lane's model, else the fixed brief.
+/// `compileBrief`: the chat's `/model`, else the `everyday` lane's model, else
+/// the fixed brief.
 async fn compile_brief(
     app: &Arc<AppState>,
     db: &PgPool,
@@ -223,7 +225,15 @@ async fn compile_brief(
     let registry = ModelRegistry::new(db.clone());
     // A CLI row answers through KeyedProvider's tool-less one-shot; a vendor
     // with no tool-less mode errors and falls back below.
-    let row = match resolve_by_topic(&registry, &|_| false, who, "everyday", false, true).await {
+    let routed = match chosen_row(app, &registry, who, user, session).await {
+        Ok(Some(row)) => Ok(Some(row)),
+        Err(err) => {
+            tracing::warn!(%err, "Failed to compile brief with LLM, using fallback");
+            return s.fallback_brief();
+        }
+        Ok(None) => resolve_by_topic(&registry, &|_| false, who, "everyday", false, true).await,
+    };
+    let row = match routed {
         Ok(Some(r)) => r,
         Ok(_) => return s.fallback_brief(),
         // The owner chose a model: say that it did not write this.

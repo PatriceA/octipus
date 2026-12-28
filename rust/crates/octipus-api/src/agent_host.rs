@@ -892,18 +892,8 @@ async fn root_row(
             .await?
             .ok_or_else(|| format!("Model `{name}` is not available"));
     }
-    if let Some(name) = state
-        .gateway_handler()
-        .and_then(|d| d.session_model(session_id, user))
-    {
-        if let Some(row) = named_row(registry, who, user, &name).await? {
-            return Ok(row);
-        }
-        tracing::warn!(
-            session_id,
-            name,
-            "Session model override is no longer available; using the configured routing"
-        );
+    if let Some(row) = chosen_row(state, registry, who, user, session_id).await? {
+        return Ok(row);
     }
     if let Some(name) = bound.filter(|n| !n.is_empty()) {
         return named_row(registry, who, user, name)
@@ -914,6 +904,32 @@ async fn root_row(
         .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| NO_DEFAULT_MODEL.to_owned())
+}
+
+/// The model `user` chose for the conversation with `/model`. `None`: no
+/// choice, or one that is gone, which stops applying (Node).
+pub(crate) async fn chosen_row(
+    state: &AppState,
+    registry: &ModelRegistry,
+    who: Requester<'_>,
+    user: &str,
+    session_id: &str,
+) -> Result<Option<ModelConfigRow>, String> {
+    let Some(name) = state
+        .gateway_handler()
+        .and_then(|d| d.session_model(session_id, user))
+    else {
+        return Ok(None);
+    };
+    let row = named_row(registry, who, user, &name).await?;
+    if row.is_none() {
+        tracing::warn!(
+            session_id,
+            name,
+            "Session model override is no longer available; using the configured routing"
+        );
+    }
+    Ok(row)
 }
 
 /// Whether a chat can start a pipeline: some model its messages may run on gets
