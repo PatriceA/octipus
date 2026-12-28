@@ -2911,6 +2911,39 @@ async fn a_stop_cancels_a_parked_message() {
     assert_eq!(rig.user_rows(), ["Start the work."]);
 }
 
+/// Where no messages are kept, a `steer` sent while the turn is starting is
+/// refused, saying why: it never runs as its own turn (S5 point 5).
+#[tokio::test]
+async fn without_a_queue_a_steer_for_a_starting_turn_is_refused() {
+    let rig = Rig::new(ScriptedFactory(answers(1)), 1);
+    let turn = rig.service.turns.reserve(
+        SESSION,
+        TurnOptions {
+            owner: Some(USER.to_owned()),
+            ..TurnOptions::default()
+        },
+    );
+    let out: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let sink = Arc::clone(&out);
+    let frame = json!({"type": "chat.send", "sessionId": SESSION, "content": "Only steer.", "turnId": "t2", "mode": "steer"});
+    rig.service
+        .chat_send(
+            &Rig::<ScriptedFactory>::conn(),
+            ChatSend::from_frame(&frame),
+            &move |v| {
+                sink.lock().unwrap().push(v);
+            },
+        )
+        .await;
+    let answer = out.lock().unwrap().pop().expect("an answer");
+    assert_eq!(answer["outcome"], "refused", "{answer}");
+    assert_eq!(
+        answer["reason"],
+        "The running turn is still starting and cannot take messages yet."
+    );
+    drop(turn);
+}
+
 /// A message kept for a starting turn that ends before its agent runs runs
 /// as its own turn, once (S5 point 5).
 #[tokio::test]

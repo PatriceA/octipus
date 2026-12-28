@@ -389,9 +389,11 @@ Effort: medium.
   `queued` with `unparked: true` and the reason, and Stop & send is offered.
 - **Stop and delete.** A deleted row is not taken. A `/stop` since it was
   parked cancels it, also when the stop came while it was being taken: a
-  claimed row is cancelled in one write (`cancel_claimed`). A row put back
-  is put back under the lock a `/stop`'s cancel takes, so that cancel finds
-  it. A crash leaves the row pending (it runs, as in point 3) or, while it
+  claimed row is cancelled in one write (`cancel_claimed`); a claimed row
+  put back is put back under the lock a `/stop`'s cancel takes, so that
+  cancel finds it. A stop that came before the row's position was noted
+  (above its fence) is caught by the wait, which cancels the row itself. A
+  stopped turn takes no parked message (`joinable_turn`). A crash leaves the row pending (it runs, as in point 3) or, while it
   was being taken, `interrupted` (listed, never replayed).
 - **`steer` mode** (the TUI's default) is parked the same way, on its row,
   where rows are kept (otherwise it is refused, "still starting"). If it

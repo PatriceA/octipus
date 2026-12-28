@@ -618,6 +618,8 @@ export class OctipusTuiApp {
       this.steers.delete(turnId);
       this.queue.setHint(`${reason ?? 'The running turn takes no steer.'} It waits for the turn to end.`, 5000);
     } else if (outcome === 'steered' && !reason) {
+      // Answered once already (a promote's result and its echo): counted once.
+      if (steer.delivered) return;
       steer.delivered = true;
       this.steersRead(this.steerReceipts.steered(turnId));
     } else if (outcome === 'steered') {
@@ -720,7 +722,8 @@ export class OctipusTuiApp {
     this.listing = false;
     // The server keeps even a message that starts at once, for a moment: this client's own turn is not a row.
     const ownTurn = (turnId?: string) => !!turnId && (turnId === this.turn?.turnId || this.endedTurnIds.includes(turnId));
-    items = items.filter(item => !ownTurn(item.turnId));
+    // A steer the server keeps while the turn starts (S5 point 5) is shown as the steer it is.
+    items = items.filter(item => !ownTurn(item.turnId) && !(item.turnId && this.steers.has(item.turnId)));
     this.serverQueue = items;
     const starting: string[] = [];
     for (const item of items) {
@@ -1178,6 +1181,8 @@ export class OctipusTuiApp {
         return { stale: whose === 'stale', ...(whose === 'current' ? { end: 'reply' as const } : {}) };
       }
       case 'chat.error': {
+        // A kept steer the server cancelled (a `/stop`) waits no more.
+        if (event.cancelled && event.turnId && this.steers.delete(event.turnId)) this.showSteers();
         const whose = this.answerOf(event.turnId);
         if (whose !== 'current' || !this.turn) return { stale: whose === 'stale' };
         // This client's own send reported it with an `error` frame already;

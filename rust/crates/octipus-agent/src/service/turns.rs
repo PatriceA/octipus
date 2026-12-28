@@ -266,13 +266,15 @@ impl SessionTurns {
 
     /// The running turn a message of its owner can still join (S5 point 5):
     /// its reservation and owner, unless it is private (a companion
-    /// briefing) or its root agent already ended.
+    /// briefing), stopped, or its root agent already ended.
     #[must_use]
     pub fn joinable_turn(&self, session_id: &str) -> Option<(u64, Option<String>)> {
         self.state()
             .lanes
             .get(session_id)
-            .filter(|l| l.running && !l.running_private && l.ended_root != l.running_id)
+            .filter(|l| {
+                l.running && !l.running_private && !l.stopped && l.ended_root != l.running_id
+            })
             .map(|l| (l.running_id, l.running_owner.clone()))
     }
 

@@ -375,6 +375,8 @@ export const InlineUiSendSchema = z.object({
  *   and the message is plain text; otherwise queue it as the next turn.
  * - `queue`: always its own turn, after the running one and those queued.
  * - `steer`: only into the running turn; refused when nothing running takes it.
+ *   Sent while your own turn is still starting, it is kept and joins that turn
+ *   once it runs, as `auto` does (`parked`), or runs as its own turn if it cannot.
  * - `restart`: stop the running turn and run this message next, ahead of the
  *   turns already queued.
  */
@@ -538,7 +540,8 @@ export const ChatInterjectSchema = z.object({
  * the running turn): a steer enters the live root agent's context at the next
  * iteration boundary via its steering queue. With `mode` omitted (`auto`), a
  * session with no running root that takes guidance mid-turn gets the message
- * as a normal `chat.send` (queued); `mode: 'steer'` refuses instead. It is a
+ * as a normal `chat.send` (queued); `mode: 'steer'` refuses instead, unless
+ * your own turn is still starting (then it is kept and joins it). It is a
  * text-only `chat.send` with the same `mode`; the answer is `chat.delivery`.
  */
 export const ChatSteerSchema = z.object({
@@ -1008,7 +1011,7 @@ export interface ChatDeliveryMessage {
   /** Set for `queued` when the server keeps it: its id for `chat.queue.*`. */
   followupId?: string;
   /**
-   * Set for `queued` (`auto`) while the sender's own turn is still starting:
+   * Set for `queued` (`auto` or `steer`) while the sender's own turn is still starting:
    * the kept message joins that turn as a steer once it runs (an `injected`
    * `chat.message` with `promoted: true`), or runs as its own turn if it ends first.
    */

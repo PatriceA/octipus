@@ -128,6 +128,9 @@ test('a steer kept while the turn is starting joins it, and is never sent twice 
   expect(t.chats()).toEqual(['first', 'use the staging database']);
   expect(t.screen()).toContain(reason);
   expect(t.screen()).toContain('Steer · waiting to be read');
+  // Listed by the server as kept, it is still shown once, as the steer.
+  gateway.listener({ kind: 'queue', items: [{ id: 'f-1', content: 'use the staging database', status: 'pending', position: 0, mode: 'steer', hasFiles: false, createdAt: new Date().toISOString(), turnId: steer }] });
+  expect(t.screen()).not.toContain('⧗ queued');
   // The turn runs; the server steers it in (the promoted echo).
   gateway.listener({ kind: 'delivery', outcome: 'steered', turnId: steer });
   gateway.listener({ kind: 'steering', stage: 'submitted', id: 'batch-1', count: 1 });

@@ -2467,7 +2467,9 @@ impl<F: RootAgentFactory> AgentService<F> {
                 parked_for = Some((wait, entry));
             }
             if mode == "steer" && parked_for.is_none() {
-                let reason = if !steer.running && joinable().is_some() {
+                let command = send.content.trim_start().starts_with('/')
+                    || is_session_control_message(&send.content);
+                let reason = if !steer.running && !command && joinable().is_some() {
                     Some(STILL_STARTING)
                 } else {
                     steer.reason.as_deref()
@@ -2524,6 +2526,8 @@ impl<F: RootAgentFactory> AgentService<F> {
                     Ok(row) => Some((Arc::clone(store), row)),
                     Err(err) => {
                         tracing::warn!(%err, session_id = sid, "Queued message not kept; it waits in memory only");
+                        // Not held through the turn: its end puts steers back under it.
+                        edits = None;
                         None
                     }
                 }
@@ -3095,17 +3099,16 @@ impl<F: RootAgentFactory> AgentService<F> {
                 .reason
                 .unwrap_or_else(|| "No turn is running to steer.".into())
         };
-        // A parked row: held against a `/stop`'s cancel (it takes this lock),
-        // so one stopped since is cancelled where it is, never pending again,
-        // and one put back before a stop is cancelled by it.
-        let _edits = match stops {
-            Some(_) => Some(self.queue_edits.lock().await),
-            None => None,
-        };
-        if stops.is_some_and(|s| s != self.stops(sid, owner)) {
-            self.cancel_stopped(store, owner, &row.id).await;
-        } else if let Err(err) = store.unclaim(&row.id).await {
-            tracing::warn!(%err, session_id = sid, "Promoted message not put back");
+        match stops {
+            Some(stops) => {
+                self.put_back_parked(store, sid, owner, &row.id, stops)
+                    .await;
+            }
+            None => {
+                if let Err(err) = store.unclaim(&row.id).await {
+                    tracing::warn!(%err, session_id = sid, "Promoted message not put back");
+                }
+            }
         }
         Err(why)
     }
@@ -3199,6 +3202,28 @@ impl<F: RootAgentFactory> AgentService<F> {
         }
     }
 
+    /// Put a claimed parked row back, held against a `/stop`'s cancel (it
+    /// takes this lock): one stopped since it was parked is cancelled where
+    /// it is, never pending again, and one put back before a stop is found
+    /// pending by that stop's cancel.
+    async fn put_back_parked(
+        &self,
+        store: &dyn FollowupStore,
+        sid: &str,
+        owner: &str,
+        row_id: &str,
+        stops: u64,
+    ) {
+        let _edits = self.queue_edits.lock().await;
+        if self.stops(sid, owner) == stops {
+            if let Err(err) = store.unclaim(row_id).await {
+                tracing::warn!(%err, session_id = sid, "A parked message was not put back");
+            }
+        } else {
+            self.cancel_stopped(store, owner, row_id).await;
+        }
+    }
+
     /// A parked row a `/stop` reached while it was being taken: cancelled
     /// in one write, claimed or put back, as the stop's own cancel does.
     async fn cancel_stopped(&self, store: &dyn FollowupStore, owner: &str, row_id: &str) {
@@ -3244,8 +3269,27 @@ impl<F: RootAgentFactory> AgentService<F> {
         let same_turn = || self.turns.joinable_turn(sid).map(|(t, _)| t) == Some(wait.turn);
         let stopped = || self.stops(sid, owner) != wait.stops;
         loop {
-            if self.wait_turn_runs(sid, owner, wait, deadline).await != Waited::Runs {
-                return;
+            match self.wait_turn_runs(sid, owner, wait, deadline).await {
+                Waited::Runs => {}
+                // A stop since it was parked, perhaps before its position was
+                // noted (above that stop's fence): cancelled here all the same.
+                Waited::Stopped => {
+                    let edits = self.queue_edits.lock().await;
+                    match store.cancel(row_id, owner).await {
+                        Ok((_, Some(row))) => {
+                            self.answer_cancelled(&row, "Dropped by /stop before it ran");
+                        }
+                        Ok(_) => {}
+                        Err(err) => {
+                            tracing::warn!(%err, session_id = sid, "A stopped parked message was not cancelled");
+                        }
+                    }
+                    drop(edits);
+                    self.queue_changed.notify_waiters();
+                    self.publish_queue(sid, owner).await;
+                    return;
+                }
+                Waited::Gone => return,
             }
             let mut mark = self.promoting_mark(sid, owner);
             match store.claim_unheld(row_id, owner).await {
@@ -3254,9 +3298,8 @@ impl<F: RootAgentFactory> AgentService<F> {
                     if stopped() {
                         self.cancel_stopped(store, owner, &row.id).await;
                     } else if !same_turn() {
-                        if let Err(err) = store.unclaim(&row.id).await {
-                            tracing::warn!(%err, session_id = sid, "A parked message was not put back");
-                        }
+                        self.put_back_parked(store, sid, owner, &row.id, wait.stops)
+                            .await;
                     } else {
                         let answer = match self
                             .promote_queued(store, conn, sid, &row, Some(wait.stops))
@@ -3267,7 +3310,11 @@ impl<F: RootAgentFactory> AgentService<F> {
                                 "sessionId": sid, "mode": row.mode, "outcome": "steered",
                                 "reason": unconfirmed})),
                             // The running root refused it: Stop & send is offered.
-                            Err(why) if same_turn() && self.owner_root_runs(sid, owner) => {
+                            Err(why)
+                                if !stopped()
+                                    && same_turn()
+                                    && self.owner_root_runs(sid, owner) =>
+                            {
                                 Some(json!({"type": "chat.delivery",
                                 "sessionId": sid, "mode": row.mode, "outcome": "queued",
                                 "unparked": true, "reason": why, "followupId": row.id}))
