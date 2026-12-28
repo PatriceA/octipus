@@ -692,6 +692,7 @@ mod tests {
             is_enabled: true,
             is_default: false,
             metadata: json!({"capabilities": {"embeddings": true, "extra": 1}}),
+            from_workspace: false,
         }
     }
 

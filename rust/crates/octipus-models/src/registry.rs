@@ -60,9 +60,24 @@ pub struct ModelConfigRow {
     pub is_enabled: bool,
     pub is_default: bool,
     pub metadata: Value,
+    /// Not a column: the workspace of the conversation set this model
+    /// ([`crate::workspace`]), which the page shows with the run.
+    #[serde(skip)]
+    pub from_workspace: bool,
 }
 
 impl ModelConfigRow {
+    /// Who pays for a background job on this row: the install, unless it is
+    /// somebody's own model.
+    #[must_use]
+    pub const fn job_funding(&self) -> crate::Funding {
+        if self.owner_user_id.is_some() {
+            crate::Funding::Own
+        } else {
+            crate::Funding::Install
+        }
+    }
+
     /// The columns pricing reads.
     #[must_use]
     pub fn pricing(&self) -> PricingModel {
@@ -116,6 +131,7 @@ impl ModelConfigRow {
             is_enabled: r.try_get("is_enabled")?,
             is_default: r.try_get("is_default")?,
             metadata: json("metadata")?,
+            from_workspace: false,
         })
     }
 }
@@ -161,6 +177,10 @@ impl ModelRegistry {
             db,
             extensions: RwLock::new(HashMap::new()),
         }
+    }
+
+    pub(crate) const fn db(&self) -> &PgPool {
+        &self.db
     }
 
     /// Register an extension row under its `ext/` name (also its model id).

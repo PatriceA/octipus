@@ -4,7 +4,10 @@ In a session, open **Activity & settings → connection & model**. Running agent
 show their own underlying model and CLI adapter separately. When no run is active,
 the latest run is shown. An old record containing only `cli/codex` is an adapter
 identity, not a model: the panel says the CLI default was not reported instead of
-inventing a model. New Codex runs can read model/effort from the linked session log;
+inventing a model. **Set in the workspace setup** says that the
+[workspace](MODEL-ROUTING.md#models-of-a-workspace) chose the model. The panel
+names every model the workspace sets that cannot be used any more, because the work
+that needs it fails. New Codex runs can read model/effort from the linked session log;
 Claude-compatible CLIs report their model in initialization and assistant events.
 
 Expand **Models for this session**:
@@ -30,6 +33,10 @@ new launch gets a fresh CLI context and the applicable saved Octipus conversatio
 or stage brief. Hidden vendor history, reasoning and cache cannot be transferred.
 Work already committed and saved pipeline progress are not discarded. Saving does
 not itself resume a pipeline.
+
+The topics listed are the ones the conversation uses, with the models of its
+workspace. A choice here is for one registered CLI: when the workspace changes to
+another model, it waits until that CLI is used again.
 
 Other sessions and global topic/model configuration are unchanged. Overrides
 persist in session settings across reloads, restarts and conversation clearing.

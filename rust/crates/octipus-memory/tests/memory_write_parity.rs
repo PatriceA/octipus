@@ -435,6 +435,7 @@ async fn rust(db: &PgPool, op: &Value) -> Value {
                 fail_on_error: c["failOnError"].as_bool().unwrap(),
                 user_id: c["userId"].as_str().unwrap().into(),
                 workspace_id: opt_str(&c["workspaceId"]),
+                model_workspace_id: None,
                 agent_scope: opt_str(&c["agentScope"]),
             };
             let candidates = op["candidates"]
@@ -467,6 +468,7 @@ async fn rust(db: &PgPool, op: &Value) -> Value {
         ),
         "extract" => {
             let input = ExtractorInput {
+                workspace_id: None,
                 owner: op["owner"]
                     .as_array()
                     .unwrap()

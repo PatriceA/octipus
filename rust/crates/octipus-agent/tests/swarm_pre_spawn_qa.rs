@@ -4,10 +4,11 @@ use std::time::Instant;
 
 use futures_util::future::BoxFuture;
 use octipus_agent::swarm::{
-    MAX_REASON_CHARS, ModelChoice, PreSpawnRoute, RouteHost, Target, as_lane,
+    MAX_REASON_CHARS, ModelChoice, PreSpawnRoute, RouteHost, RoutedBy, Target, as_lane,
     route_around_unavailable, route_mismatch_message,
 };
 use octipus_models::BreakerStatus;
+use octipus_models::workspace::ResolveError;
 
 struct Host;
 
@@ -37,7 +38,12 @@ fn target(id: &str, name: &str, provider: Option<&str>) -> Target {
         model_id: id.to_owned(),
         name: name.to_owned(),
         provider: provider.map(str::to_owned),
+        from_workspace: false,
     }
+}
+
+fn down(why: &str) -> ResolveError {
+    sqlx::Error::Protocol(why.to_owned()).into()
 }
 
 #[tokio::test]
@@ -46,7 +52,7 @@ async fn healthy_primary_does_not_poll_backup_lookup() {
     let primary = target("healthy", "healthy", None);
     let result = route_around_unavailable(&Host, "build", &primary, true, async {
         calls.fetch_add(1, Ordering::SeqCst);
-        Err("must not query registry".to_owned())
+        Err(down("must not query registry"))
     })
     .await;
     assert_eq!(result, PreSpawnRoute::Primary);
@@ -73,7 +79,7 @@ async fn missing_error_and_identical_backup_have_same_refusal() {
     let primary = target("missing", "primary", None);
     for answer in [
         Ok(None),
-        Err("registry down".to_owned()),
+        Err(down("registry down")),
         Ok(Some(primary.clone())),
     ] {
         let result =
@@ -103,6 +109,21 @@ async fn another_named_row_of_same_model_can_be_available_on_another_provider() 
     );
 }
 
+/// A backup the workspace sets but nobody can use is not "no backup".
+#[tokio::test]
+async fn an_unusable_workspace_backup_is_named() {
+    let primary = target("missing", "primary", None);
+    let result = route_around_unavailable(&Host, "build", &primary, true, async {
+        Err(ResolveError::Workspace(
+            "the backup 'gone' was removed".to_owned(),
+        ))
+    })
+    .await;
+    assert_eq!(result, PreSpawnRoute::Deny(
+        "lane 'build' model primary (missing) unavailable: CLI 'absent-cli' not installed; the backup 'gone' was removed".to_owned()
+    ));
+}
+
 #[test]
 fn lane_inputs_reject_invalid_values_and_keep_aliases_case_sensitive() {
     for invalid in [
@@ -130,13 +151,19 @@ fn refusal_reasons_keep_exact_limit_and_truncate_only_above_it() {
     let resolved = ModelChoice {
         model_id: "id".to_owned(),
         name: "row".to_owned(),
+        from_workspace: false,
     };
-    let base = route_mismatch_message("", "build", &resolved, None);
+    let base = route_mismatch_message("", "build", &resolved, RoutedBy::Lane);
     let remaining = MAX_REASON_CHARS - base.len();
-    let exact = route_mismatch_message(&"x".repeat(remaining), "build", &resolved, None);
+    let exact = route_mismatch_message(&"x".repeat(remaining), "build", &resolved, RoutedBy::Lane);
     assert_eq!(exact.len(), MAX_REASON_CHARS);
     assert!(!exact.ends_with('…'));
-    let over = route_mismatch_message(&"x".repeat(remaining + 1), "build", &resolved, None);
+    let over = route_mismatch_message(
+        &"x".repeat(remaining + 1),
+        "build",
+        &resolved,
+        RoutedBy::Lane,
+    );
     assert_eq!(over.encode_utf16().count(), MAX_REASON_CHARS);
     assert!(over.ends_with('…'));
 }

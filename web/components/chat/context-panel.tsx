@@ -83,6 +83,8 @@ export default function ContextPanel({ sessionId, running, onCompact }: Props) {
   useEffect(() => { if (!running && sessionId) void refetch(); }, [running, sessionId, refetch]);
 
   const latest = data?.latest ?? null;
+  const measured = agentId || data?.agentId;
+  const shownRun = models.data?.runs.find(run => measured ? run.id === measured : run.root);
   const unavailable = isError || errorUpdatedAt > dataUpdatedAt;
   const contextWindow = data?.cliContext?.contextWindow ?? (latest?.source === 'cli-payload' ? undefined : latest?.contextWindow);
   const used = latest?.totals.tokens ?? 0;
@@ -131,7 +133,7 @@ export default function ContextPanel({ sessionId, running, onCompact }: Props) {
       {sessionId && data && !latest && <p className="text-sm text-on-surface-variant">No measurement is available for this agent yet. New API and CLI launches record their known prompt sizes.</p>}
 
       {latest && <>
-        <p className="text-xs text-on-surface-variant break-words">{latest.role} · {data?.cliContext?.model ?? latest.model} · measured {new Date(latest.measuredAt).toLocaleString()}</p>
+        <p className="text-xs text-on-surface-variant break-words">{latest.role} · {data?.cliContext?.model ?? latest.model}{shownRun?.fromWorkspace && ' (set in the workspace setup)'} · measured {new Date(latest.measuredAt).toLocaleString()}</p>
         <p className="text-xs text-on-surface-variant">
           {latest.source === 'cli-payload'
             ? `Known Octipus payload, estimated as characters ÷ 4. ${latest.resumed ? 'This is new input to a resumed CLI, not its full retained context. ' : ''}Vendor instructions, internal tool definitions and later tool results may add more. These sizes are not a complete CLI context reading.`

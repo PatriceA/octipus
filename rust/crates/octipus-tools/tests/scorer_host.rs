@@ -134,6 +134,7 @@ async fn a_retry_is_judged_against_the_first_attempts_baseline() {
         model: ModelChoice {
             model_id: "primary".into(),
             name: "primary-row".into(),
+            from_workspace: false,
         },
         route: Route::Primary,
         reason: SpawnReason::Normal,

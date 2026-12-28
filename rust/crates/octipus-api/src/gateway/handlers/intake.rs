@@ -14,6 +14,7 @@ use octipus_agent::ChatModel;
 use octipus_agent::service::commands::COMMANDS;
 use octipus_models::registry::{ModelRegistry, UsageCall};
 use octipus_models::resolve::{Requester, resolve_by_topic};
+use octipus_models::workspace::ResolveError;
 use octipus_models::{Message, Request};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use crate::AppState;
+use crate::agent_host::chosen_row;
 use crate::pipeline::js_trim;
 
 #[derive(Deserialize)]
@@ -201,18 +203,41 @@ Rules:
 - Use professional but accessible language
 - Keep it concise — each section should be 2-5 bullet points or 1-3 sentences";
 
-/// `compileBrief`: the `everyday` lane's model, else the fixed brief.
-async fn compile_brief(app: &Arc<AppState>, db: &PgPool, user: &str, s: &State) -> String {
+/// `compileBrief`: the chat's `/model`, else the `everyday` lane's model, else
+/// the fixed brief.
+async fn compile_brief(
+    app: &Arc<AppState>,
+    db: &PgPool,
+    session: &str,
+    user: &str,
+    s: &State,
+) -> String {
+    let workspace = match crate::workspace_project::of_session(db, session).await {
+        Ok(w) => w,
+        Err(err) => return format!("The brief could not be written: {err}"),
+    };
     let who = Requester {
         user_id: Some(user),
+        workspace: workspace.as_deref(),
+        role: Some("general"),
         ..Requester::default()
     };
     let registry = ModelRegistry::new(db.clone());
     // A CLI row answers through KeyedProvider's tool-less one-shot; a vendor
     // with no tool-less mode errors and falls back below.
-    let row = match resolve_by_topic(&registry, &|_| false, who, "everyday", false, true).await {
+    let routed = match chosen_row(app, &registry, who, user, session).await {
+        Ok(Some(row)) => Ok(Some(row)),
+        Err(err) => {
+            tracing::warn!(%err, "Failed to compile brief with LLM, using fallback");
+            return s.fallback_brief();
+        }
+        Ok(None) => resolve_by_topic(&registry, &|_| false, who, "everyday", false, true).await,
+    };
+    let row = match routed {
         Ok(Some(r)) => r,
         Ok(_) => return s.fallback_brief(),
+        // The owner chose a model: say that it did not write this.
+        Err(ResolveError::Workspace(why)) => return format!("{why}\n\n{}", s.fallback_brief()),
         Err(err) => {
             tracing::warn!(%err, "Failed to compile brief with LLM, using fallback");
             return s.fallback_brief();
@@ -420,7 +445,7 @@ async fn step_locked(
             return Some(done.map_or_else(|e| e, |()| r));
         }
         // ponytail: no "working on the brief" notice (no notify channel here); it arrives with the brief.
-        Next::Compile => compile_brief(app, db, user, &s).await,
+        Next::Compile => compile_brief(app, db, session, user, &s).await,
     };
     let patch = json!({"planningState": {"brief": reply, "active": false, "executed": false}});
     if let Err(e) = save(db, session, user, &["activeCommand"], &patch).await {

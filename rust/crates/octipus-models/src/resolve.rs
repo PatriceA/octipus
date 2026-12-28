@@ -2,6 +2,7 @@
 //! `src/models/resolve-model.ts` and the lane table of `src/models/topics.ts`.
 //!
 //! - [`resolve_by_topic`]: which row runs a topic for a requester — the
+//!   model the conversation's workspace sets ([`crate::workspace`]), the
 //!   payer's personal binding (text lanes only), the install binding, then the
 //!   install default when the caller asks for it (root agent only).
 //! - [`resolve_by_name`]: an explicit choice resolves only to a row the
@@ -16,6 +17,7 @@
 //! depend on this crate; callers pass it in as `cli_space_mode`.
 
 use crate::registry::{ModelConfigRow, ModelRegistry, Sponsor};
+use crate::workspace::{ResolveError, Slot, workspace_setting};
 
 /// `TOPICS`: every canonical lane and its model class (`TopicKind`).
 pub const TOPICS: [(&str, &str); 12] = [
@@ -113,6 +115,11 @@ pub struct Requester<'a> {
     pub space_role: Option<SpaceRole>,
     /// A sponsored turn: the sponsor's models replace the requester's own.
     pub sponsor: Option<&'a Sponsor>,
+    /// The conversation's workspace, whose model settings come first. `None`
+    /// for work of no workspace.
+    pub workspace: Option<&'a str>,
+    /// The role that runs: the workspace may set a model for it.
+    pub role: Option<&'a str>,
 }
 
 /// `personalRowAllowed`: an install row always; a personal row for its owner,
@@ -155,6 +162,56 @@ pub fn usable_in_space(
     row.owner_user_id.is_some() || row.metadata["cliAgent"]["sharedUse"] == true
 }
 
+/// `/ocr|embed|whisper|tts\b|-tts|kokoro|piper|transcribe/i` over a model id.
+fn media_model_id(id: &str) -> bool {
+    let id = id.to_lowercase();
+    let tts_word = id.match_indices("tts").any(|(i, _)| {
+        !id[i + 3..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+    });
+    tts_word
+        || [
+            "ocr",
+            "embed",
+            "whisper",
+            "-tts",
+            "kokoro",
+            "piper",
+            "transcribe",
+        ]
+        .iter()
+        .any(|m| id.contains(m))
+}
+
+/// `serves(row, 'text')`: enabled, not an embedding or media model, bound to
+/// no lane or to a text one (`canServeText`).
+#[must_use]
+pub fn serves_text(row: &ModelConfigRow) -> bool {
+    if !row.is_enabled || media_model_id(&row.model_id) {
+        return false;
+    }
+    let topics: Vec<String> = row
+        .topics
+        .iter()
+        .flatten()
+        .cloned()
+        .chain(
+            row.topic_roles
+                .as_object()
+                .into_iter()
+                .flat_map(|o| o.keys().cloned()),
+        )
+        .collect();
+    // ponytail: an unknown topic counts as a text lane (`topicKind`'s
+    // default); Node does not count it.
+    topics.is_empty()
+        || topics
+            .iter()
+            .any(|t| matches!(topic_kind(t), "text" | "background"))
+}
+
 fn is_real_user(user: &str) -> bool {
     !user.is_empty() && user != "system"
 }
@@ -176,14 +233,15 @@ pub async fn is_registered_model(
     registry.is_registered(name_or_id, user).await
 }
 
-/// `resolveModel({ userId, topic, backup, fallbackToDefault, … })`.
+/// `resolveModel({ userId, topic, backup, fallbackToDefault, … })`, after the
+/// workspace's own setting.
 ///
 /// `backup` picks the lane's backup binding (personal bindings have none);
 /// `fallback_to_default` falls back to the install default when the lane is
 /// unbound (root agent only; worker lanes fail loud).
 ///
 /// # Errors
-/// Database failure.
+/// Database failure, or a workspace setting whose model cannot be used.
 pub async fn resolve_by_topic(
     registry: &ModelRegistry,
     cli_space_mode: &(dyn Fn(&str) -> bool + Sync),
@@ -191,8 +249,14 @@ pub async fn resolve_by_topic(
     topic: &str,
     backup: bool,
     fallback_to_default: bool,
-) -> Result<Option<ModelConfigRow>, sqlx::Error> {
+) -> Result<Option<ModelConfigRow>, ResolveError> {
     let user = who.user_id;
+    let slot = if backup { Slot::Backup } else { Slot::Primary };
+    if let Some(set) =
+        workspace_setting(registry, who.workspace, user, topic, who.role, slot).await?
+    {
+        return set.model(registry).await.map(Some);
+    }
     let usable =
         |r: &ModelConfigRow| !who.in_space || usable_in_space(r, who.space_role, cli_space_mode);
     let allowed = |r: &ModelConfigRow| personal_row_allowed(r, user, who.sponsor);
@@ -322,5 +386,22 @@ mod tests {
         assert!(SpaceRole::Owner.may_run_agent_write());
         assert!(!SpaceRole::Commenter.may_run_agent_write());
         assert!(!SpaceRole::Guest.may_run_agent_write());
+    }
+
+    #[test]
+    fn media_and_embedding_model_ids_do_not_serve_text() {
+        for id in ["llama3", "qwen2.5:7b", "ttsx-model"] {
+            assert!(!media_model_id(id), "{id}");
+        }
+        for id in [
+            "nomic-Embed-text",
+            "glm-ocr",
+            "piper",
+            "gpt-4o-mini-tts",
+            "tts",
+            "kokoro",
+        ] {
+            assert!(media_model_id(id), "{id}");
+        }
     }
 }

@@ -251,12 +251,18 @@ impl ToolGroup for SkillDistill {
                 Ok(m) => m,
                 Err(result) => return Ok(result),
             };
-            distill_to_proposal(&self.state, &material, &source_ref, &ctx.user_id)
-                .await
-                .map_err(|e| {
-                    tracing::error!(error = %e, "skill distillation failed");
-                    failed("The distillation failed.")
-                })
+            distill_to_proposal(
+                &self.state,
+                &material,
+                &source_ref,
+                &ctx.user_id,
+                ctx.workspace_id.as_deref(),
+            )
+            .await
+            .map_err(|e| {
+                tracing::error!(error = %e, "skill distillation failed");
+                failed("The distillation failed.")
+            })
         })?
     }
 }

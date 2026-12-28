@@ -1120,6 +1120,8 @@ async fn controller_model(db: &sqlx::PgPool, user: &str, name: &str) -> R<String
         in_space: false,
         space_role: None,
         sponsor: None,
+        workspace: None,
+        role: None,
     };
     let row =
         octipus_models::resolve::resolve_by_name(&registry, &|_| false, who, user, name).await?;

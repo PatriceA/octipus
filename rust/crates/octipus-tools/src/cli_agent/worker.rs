@@ -769,6 +769,10 @@ pub struct Message {
     /// was never shown can be given back at the end of the turn (S8).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// The images a person's steer carries (S4 step 5), for a CLI that
+    /// takes them in its live input (Claude Code). Not kept in a snapshot.
+    #[serde(skip)]
+    pub images: Vec<CliImage>,
 }
 
 impl Message {
@@ -778,6 +782,7 @@ impl Message {
             id: None,
             role: "user".into(),
             content: content.into(),
+            images: Vec::new(),
         }
     }
 }
@@ -932,6 +937,25 @@ pub trait WorkerHost: Send + Sync {
     fn prompt_dump(&self, _file_name: &str, _body: &str) {}
     /// An agent event (`emit(type, data)`).
     fn emit(&self, kind: &str, data: Value);
+    /// The CLI is about to have these steers (their root queue ids):
+    /// written to its input or shown in its context. It may read them then,
+    /// so a Stop & send never takes them back (S4 step 4). Returns those it
+    /// must not have: the steer a Stop & send holds back, which the root
+    /// has back, so the worker drops it. Called under the worker's lock: it
+    /// must not call back into the worker.
+    fn hand_steers(&self, _ids: &[String]) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+/// The worker's way to its host's [`WorkerHost::hand_steers`].
+#[derive(Default, Clone)]
+struct Hand(Option<Arc<dyn WorkerHost>>);
+
+impl std::fmt::Debug for Hand {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Hand")
+    }
 }
 
 /// The fixed part of a worker.
@@ -1085,6 +1109,8 @@ struct Shared {
     /// The ids of steers the CLI was shown (a tool response, live input):
     /// never given back, even if they are queued again (S8).
     shown: HashSet<String>,
+    /// Asks the host which steers may reach the CLI.
+    hand: Hand,
     live_guidance: Vec<(String, Vec<Message>)>,
     /// The CLI takes messages into the running turn (Codex over its
     /// app-server, an ACP agent): no interrupt, no waiting for a tool boundary.
@@ -1349,7 +1375,11 @@ impl Shared {
         {
             return;
         }
-        let guidance: Vec<Message> = std::mem::take(&mut self.steering_queue);
+        // Known as handed before the write: a Stop & send then stops nothing.
+        let guidance = self.take_handable();
+        if guidance.is_empty() {
+            return;
+        }
         self.shown
             .extend(guidance.iter().filter_map(|m| m.id.clone()));
         let uuid = uuid::Uuid::new_v4().to_string();
@@ -1364,7 +1394,22 @@ impl Shared {
         // ponytail: Node restores the batch when the pipe write fails; here a
         // failed write ends the run and the close path returns unacknowledged
         // guidance to the queue, which is where restore would put it.
-        let mut frame = json!({ "type": "user", "uuid": uuid, "message": { "role": "user", "content": content.join("\n\n") } });
+        let text = content.join("\n\n");
+        // A steer's images go with its text (S4 step 5).
+        let images: Vec<Value> = guidance
+            .iter()
+            .flat_map(|m| &m.images)
+            .map(|i| json!({ "type": "image", "source": { "type": "base64", "media_type": i.mime_type, "data": i.data } }))
+            .collect();
+        let body = if images.is_empty() {
+            json!(text)
+        } else {
+            let mut blocks = vec![json!({ "type": "text", "text": text })];
+            blocks.extend(images);
+            Value::Array(blocks)
+        };
+        let mut frame =
+            json!({ "type": "user", "uuid": uuid, "message": { "role": "user", "content": body } });
         if self.live_input {
             self.clear_alarm(io);
             if self.from_person {
@@ -1378,6 +1423,31 @@ impl Shared {
         self.live_results_pending += 1;
         self.live_turn_active = true;
         self.emit("thought", json!({ "type": "steering_submitted", "delivery": "CLI input stream", "id": uuid, "count": count }));
+    }
+
+    /// Ask the host about the queued steers (S4 step 4): the ones it holds
+    /// back are its again and leave this queue, so nothing waits here that
+    /// the CLI may not have; the others it now knows the CLI has.
+    fn hand_over_queue(&mut self) {
+        let ids: Vec<String> = self
+            .steering_queue
+            .iter()
+            .filter_map(|m| m.id.clone())
+            .collect();
+        let held: HashSet<String> = match &self.hand.0 {
+            Some(host) if !ids.is_empty() => host.hand_steers(&ids).into_iter().collect(),
+            _ => return,
+        };
+        if !held.is_empty() {
+            self.steering_queue
+                .retain(|m| !m.id.as_ref().is_some_and(|id| held.contains(id)));
+        }
+    }
+
+    /// Take the queued guidance the CLI may have now.
+    fn take_handable(&mut self) -> Vec<Message> {
+        self.hand_over_queue();
+        std::mem::take(&mut self.steering_queue)
     }
 
     /// `stop()` from inside the run (turn limit, budget).
@@ -2156,6 +2226,7 @@ impl CliWorker {
             interrupt_ack: setup.interrupt_ack,
             from_person: setup.root,
             accepting_steering: true,
+            hand: Hand(Some(host.clone())),
             ..Shared::default()
         };
         Self {
@@ -2285,16 +2356,17 @@ impl CliWorker {
         let mut sh = self.lock();
         if sh.accepts_live_guidance {
             // Native steering puts the message into the turn itself.
-            let shown = if sh.native_steering {
+            let shown: Vec<Message> = if sh.native_steering {
                 Vec::new()
             } else {
+                sh.hand_over_queue();
                 sh.steering_queue.clone()
             };
             let ids: Vec<String> = shown.iter().filter_map(|m| m.id.clone()).collect();
             sh.shown.extend(ids);
             return (shown, true);
         }
-        let presented: Vec<Message> = std::mem::take(&mut sh.steering_queue);
+        let presented = sh.take_handable();
         sh.turn.messages.extend(presented.iter().cloned());
         (presented, false)
     }

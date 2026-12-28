@@ -1,5 +1,5 @@
 {
-  "models": ["fake-model"],
+  "models": ["fake-model", "harbour-model"],
   "rules": [
     {
       "match": { "lastUser": "Fetch the tide table", "tool": "request_secret", "afterTool": false },
@@ -36,6 +36,8 @@
     {"match": {"lastUser": "Ask for the service manager", "afterTool": true}, "reply": {"text": "The command was started."}},
     {"match": {"lastUser": "Think for a long time"}, "reply": {"text": "This answer came too late.", "delayMs": 20000}},
     {"match": {"lastUser": "Answer after a while"}, "reply": {"text": "The answer after the break.", "delayMs": 4000}},
+    {"match": {"lastUser": "Which model answers me", "model": "harbour-model"}, "reply": {"text": "The model of this workspace."}},
+    {"match": {"lastUser": "Which model answers me"}, "reply": {"text": "The general model."}},
     {"match": {"lastUser": "Which greeting is right here", "anyText": "Workspace instructions.*Always greet with ahoy"}, "reply": {"text": "Ahoy, as this workspace asks."}},
     {"match": {"lastUser": "Which greeting is right here"}, "reply": {"text": "No workspace rule about greetings."}},
     {"match": {"lastUser": "Greet me"}, "reply": {"text": "Hello from the scripted model."}}

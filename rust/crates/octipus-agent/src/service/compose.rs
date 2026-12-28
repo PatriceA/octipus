@@ -1490,6 +1490,8 @@ pub struct RootModel<M> {
     /// The model id and `model_config.name` of its row.
     pub model: String,
     pub model_name: Option<String>,
+    /// [`crate::agent_manager::SpawnOptions::model_from_workspace`].
+    pub model_from_workspace: bool,
     /// The row's provider (prices the call).
     pub provider: String,
     /// The lite prompt tier (`resolvePromptTier`).
@@ -1524,6 +1526,9 @@ pub struct TurnSetup<M> {
     /// The native tool groups of the turn: a call by name, `None` for a
     /// name no group serves (it answers that it is not available).
     pub executor: Option<ToolExecutor>,
+    /// Reads the files of a steer, for an agent that takes them mid-turn
+    /// (S4 step 5); `None`: a message with files runs as its own turn.
+    pub steer_files: Option<std::sync::Arc<dyn crate::SteerFiles>>,
 }
 
 pub use crate::ToolExecutor;
@@ -1650,6 +1655,7 @@ impl<M: Send + 'static> ComposingFactory<M> {
                 companion_autonomy: None,
                 companion_tools: None,
                 executor: None,
+                steer_files: None,
             });
             Box::pin(std::future::ready(picked))
         })
@@ -1702,6 +1708,7 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
             companion_autonomy,
             companion_tools,
             executor,
+            steer_files,
         } = (self.select)(plan).await?;
         let persona = default_persona_block().unwrap_or_default();
         let capabilities: Vec<&str> = capabilities.iter().map(String::as_str).collect();
@@ -1783,6 +1790,9 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
                 .with_prompt_context(composed.turn_context.clone())
                 .with_turn_media(attached.media)
                 .with_final_tools(final_tools(&composed.tools));
+        if let Some(reader) = steer_files {
+            agent.steering().take_files(reader);
+        }
         // The role's registered tools the lazy path does not show stay
         // callable by name (after `describe_tool`), as in Node; nothing the
         // role does not register.
@@ -1809,6 +1819,7 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
             agent,
             model: m.model,
             model_name: m.model_name,
+            model_from_workspace: m.model_from_workspace,
             provider: m.provider,
             lite: m.lite,
             attachments: attached.stored,

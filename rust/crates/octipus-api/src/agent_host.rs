@@ -384,6 +384,7 @@ pub(crate) fn raw_row(provider: &str, model: &str) -> ModelConfigRow {
         is_enabled: true,
         is_default: false,
         metadata: Value::Null,
+        from_workspace: false,
     }
 }
 
@@ -868,7 +869,8 @@ fn finish_root_turn(
 
 /// The root's row (`selectForRootAgent`): the model the request names
 /// (`asked`), else the session's `/model`, else the session's bound Companion
-/// model, else the message's lane for the requester, else the install default.
+/// model, else what the workspace sets for the chat's role or the message's
+/// lane, else that lane for the requester, else the install default.
 /// The first two are resolved again here with the requester's visibility: a
 /// named model that is gone by now fails the turn, a `/model` choice that is
 /// gone stops applying (Node).
@@ -890,18 +892,8 @@ async fn root_row(
             .await?
             .ok_or_else(|| format!("Model `{name}` is not available"));
     }
-    if let Some(name) = state
-        .gateway_handler()
-        .and_then(|d| d.session_model(session_id, user))
-    {
-        if let Some(row) = named_row(registry, who, user, &name).await? {
-            return Ok(row);
-        }
-        tracing::warn!(
-            session_id,
-            name,
-            "Session model override is no longer available; using the configured routing"
-        );
+    if let Some(row) = chosen_row(state, registry, who, user, session_id).await? {
+        return Ok(row);
     }
     if let Some(name) = bound.filter(|n| !n.is_empty()) {
         return named_row(registry, who, user, name)
@@ -914,6 +906,32 @@ async fn root_row(
         .ok_or_else(|| NO_DEFAULT_MODEL.to_owned())
 }
 
+/// The model `user` chose for the conversation with `/model`. `None`: no
+/// choice, or one that is gone, which stops applying (Node).
+pub(crate) async fn chosen_row(
+    state: &AppState,
+    registry: &ModelRegistry,
+    who: Requester<'_>,
+    user: &str,
+    session_id: &str,
+) -> Result<Option<ModelConfigRow>, String> {
+    let Some(name) = state
+        .gateway_handler()
+        .and_then(|d| d.session_model(session_id, user))
+    else {
+        return Ok(None);
+    };
+    let row = named_row(registry, who, user, &name).await?;
+    if row.is_none() {
+        tracing::warn!(
+            session_id,
+            name,
+            "Session model override is no longer available; using the configured routing"
+        );
+    }
+    Ok(row)
+}
+
 /// Whether a chat can start a pipeline: some model its messages may run on gets
 /// the full tool set ([`is_lite`] models get no pipelines). The lane depends on
 /// the message, so each one counts.
@@ -921,6 +939,7 @@ pub(crate) async fn offers_pipelines(
     state: &AppState,
     user: &str,
     session_id: &str,
+    workspace: Option<&str>,
 ) -> Result<bool, String> {
     let settings = AgentSettings::read(state).await;
     let sp = Speech::new(state).map_err(|e| e.to_string())?;
@@ -929,6 +948,8 @@ pub(crate) async fn offers_pipelines(
         in_space: false,
         space_role: None,
         sponsor: None,
+        workspace,
+        role: Some("general"),
     };
     for lane in ["everyday", "build", "verify", "research"] {
         let row = root_row(state, &sp.registry, who, user, session_id, lane, None, None).await?;
@@ -1047,6 +1068,73 @@ async fn supervisor_settings(
     })
 }
 
+/// Reads the files of a steer into a running root turn (S4 step 5), with
+/// the turn's model and folder.
+struct SteerFilesReader {
+    state: std::sync::Weak<AppState>,
+    db: PgPool,
+    scope: crate::chat_media::Scope,
+    row: ModelConfigRow,
+}
+
+/// Protection for a steer's files (S4 step 5): what a turn checks before it
+/// picks its model, against the model already running. Unclassified files,
+/// or files at a level that would move a turn to a local model, are not
+/// read: the message runs as its own turn, which checks and moves.
+fn steer_protection(files: &[Value], local_from: i64) -> Result<(), String> {
+    #[allow(clippy::float_cmp)] // the four levels are exact integers
+    let level_of = |f: &Value| {
+        f.get("protectionLevel")
+            .and_then(Value::as_f64)
+            .and_then(|n| (1_i16..=4).find(|level| f64::from(*level) == n))
+    };
+    if files.iter().any(|f| level_of(f).is_none()) {
+        return Err(UNCLASSIFIED_ATTACHMENTS.into());
+    }
+    let highest = files.iter().filter_map(level_of).max().unwrap_or(4);
+    if i64::from(highest) >= local_from {
+        return Err(format!(
+            "These attachments are marked {}, which the model of the running turn may not read. The message runs as its own turn.",
+            crate::protection_policy::label(i64::from(highest))
+        ));
+    }
+    Ok(())
+}
+
+impl octipus_agent::SteerFiles for SteerFilesReader {
+    fn attach<'a>(
+        &'a self,
+        files: &'a [Value],
+        message: &'a str,
+    ) -> futures_util::future::BoxFuture<
+        'a,
+        Result<(String, octipus_agent::service::Attached), String>,
+    > {
+        Box::pin(async move {
+            let state = self.state.upgrade().ok_or("The server is shutting down.")?;
+            let protection_on = AgentSettings::read(&state)
+                .await
+                .modules_on
+                .iter()
+                .any(|m| m == "protection");
+            if protection_on {
+                let policy = Policy::load(&state).await?;
+                steer_protection(files, policy.local_from(&self.row))?;
+            }
+            // As for a turn's own files: they raise the session's level.
+            prepare_attachments(&self.db, &self.scope.session, files, protection_on, None).await?;
+            Box::pin(crate::chat_media::attach(
+                &state,
+                &self.scope,
+                &self.row,
+                files,
+                message,
+            ))
+            .await
+        })
+    }
+}
+
 /// The factory's setup of one root turn.
 #[allow(clippy::too_many_lines)]
 #[allow(clippy::too_many_arguments)] // the turn's plan, as the factory reads it
@@ -1133,6 +1221,8 @@ async fn root_setup(
         in_space: false,
         space_role: None,
         sponsor: None,
+        workspace: workspace.as_deref(),
+        role: Some("general"),
     };
     let supervisor = if companion.supervisor {
         Some(supervisor_settings(&db, &user, workspace.as_deref()).await?)
@@ -1302,6 +1392,25 @@ async fn root_setup(
             memory + &hooks.text + &context
         }
     };
+    // A steer's files are read as this turn read its own (S4 step 5): only
+    // for an agent that takes images mid-turn (the native loop, Claude
+    // Code), and only where the turn itself reads attachments.
+    let takes_files = row.provider != "cli"
+        || octipus_tools::cli_agent::worker::cli_tool_for(&row.model_id)
+            .is_some_and(|t| t.adapter == "Claude Code");
+    let steer_files = (takes_files
+        && !email
+        && !group
+        && remote.is_none()
+        && !(supervisor.is_some() && companion.trigger != "user"))
+        .then(|| {
+            Arc::new(SteerFilesReader {
+                state: Arc::downgrade(&state),
+                db: db.clone(),
+                scope: scope.clone(),
+                row: row.clone(),
+            }) as Arc<dyn octipus_agent::SteerFiles>
+        });
     let client = KeyedProvider::new(&state, row.clone())
         .in_session(session_id.clone())
         .with_media(scope);
@@ -1409,6 +1518,7 @@ async fn root_setup(
             },
             model: row.model_id.clone(),
             model_name: Some(row.name.clone()),
+            model_from_workspace: row.from_workspace,
             provider: row.provider.clone(),
             lite,
             local: on_own_hardware(&row),
@@ -1438,6 +1548,7 @@ async fn root_setup(
         },
         companion_autonomy: supervisor.map(|s| s.autonomy),
         executor,
+        steer_files,
     })
 }
 
@@ -1755,12 +1866,14 @@ pub(crate) fn classify_topic(message: &str) -> (&'static str, f64) {
 }
 
 /// `Router.route` for a user: `Ok(decision json)`, `Err(message)` for a
-/// personal model name the user may not see.
+/// personal model name the user may not see, or a model the workspace sets
+/// that cannot be used. `source` is `workspace` for one that can.
 pub(crate) async fn route(
     db: &PgPool,
     user: &str,
     message: &str,
     preferred: Option<&str>,
+    workspace: Option<&str>,
 ) -> Result<Value, String> {
     let registry = ModelRegistry::new(db.clone());
     let who = Requester {
@@ -1768,6 +1881,8 @@ pub(crate) async fn route(
         in_space: false,
         space_role: None,
         sponsor: None,
+        workspace,
+        role: Some("general"),
     };
     let err = |e: sqlx::Error| e.to_string();
     if let Some(name) = preferred {
@@ -1791,8 +1906,14 @@ pub(crate) async fn route(
     let (topic, confidence) = classify_topic(message);
     if let Some(row) = resolve_by_topic(&registry, &|_| false, who, topic, false, false)
         .await
-        .map_err(err)?
+        .map_err(|e| e.to_string())?
     {
+        if row.from_workspace {
+            return Ok(serde_json::json!({
+                "model": row.model_id, "modelName": row.name, "topic": topic, "source": "workspace",
+                "confidence": confidence, "reason": "Set in the workspace's setup",
+            }));
+        }
         return Ok(serde_json::json!({
             "model": row.model_id, "modelName": row.name, "topic": topic,
             "confidence": confidence, "reason": format!("Best model for topic: {topic}"),
@@ -2161,6 +2282,7 @@ impl AgentHost {
                 model: spec.row.model_id.clone(),
                 role: "general".into(),
                 model_name: Some(spec.row.name.clone()),
+                model_from_workspace: spec.row.from_workspace,
                 origin: Some(octipus_agent::persistence::resolve_agent_origin(
                     None,
                     "user",
@@ -2371,6 +2493,7 @@ mod tests {
             is_enabled: true,
             is_default: true,
             metadata,
+            from_workspace: false,
         }
     }
 
@@ -2444,5 +2567,33 @@ mod tests {
         assert_eq!(derive_param_count("m:1.5b", &json!({})), Some(1.5e9));
         assert_eq!(derive_param_count("mixtral-8x7b", &json!({})), Some(56e9));
         assert_eq!(derive_param_count("fake-model", &json!({})), None);
+    }
+}
+
+#[cfg(test)]
+mod steer_protection_tests {
+    use super::{UNCLASSIFIED_ATTACHMENTS, steer_protection};
+    use crate::protection_policy::CONFIDENTIAL;
+    use serde_json::json;
+
+    #[test]
+    fn a_steer_reads_only_files_the_running_model_may() {
+        let file = |level: serde_json::Value| json!({ "path": "a.pdf", "protectionLevel": level });
+        // A cloud model takes Internal, not Confidential: that turn moves.
+        assert_eq!(steer_protection(&[file(json!(2))], CONFIDENTIAL), Ok(()));
+        let refused =
+            steer_protection(&[file(json!(2)), file(json!(3))], CONFIDENTIAL).unwrap_err();
+        assert!(refused.contains("may not read"), "{refused}");
+        // A local model takes them all.
+        assert_eq!(steer_protection(&[file(json!(4))], i64::MAX), Ok(()));
+        // Unclassified, or not one of the four levels: never read.
+        assert_eq!(
+            steer_protection(&[json!({ "path": "a.pdf" })], i64::MAX),
+            Err(UNCLASSIFIED_ATTACHMENTS.into())
+        );
+        assert_eq!(
+            steer_protection(&[file(json!(2.5))], i64::MAX),
+            Err(UNCLASSIFIED_ATTACHMENTS.into())
+        );
     }
 }

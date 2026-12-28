@@ -49,11 +49,13 @@ use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
+use octipus_agent::prompt::ROOT_ROLE;
 use octipus_agent::service::BranchError;
 use octipus_agent::work_plan::{WorkPlanState, add_plan_feedback};
 use octipus_models::js;
 use octipus_models::registry::{ModelConfigRow, ModelRegistry};
 use octipus_models::resolve::{Requester, TOPICS, resolve_by_name, resolve_by_topic};
+use octipus_models::workspace::{ResolveError, workspace_settings};
 use octipus_tools::cli_agent::worker::cli_tool_for;
 use octipus_tools::environment::path_in_environment;
 use serde_json::{Map, Value, json};
@@ -1564,12 +1566,14 @@ fn no_space(_: &str) -> bool {
     false
 }
 
-fn requester(user: &str) -> Requester<'_> {
+fn requester<'a>(user: &'a str, workspace: Option<&'a str>) -> Requester<'a> {
     Requester {
         user_id: Some(user),
         in_space: false,
         space_role: None,
         sponsor: None,
+        workspace,
+        role: None,
     }
 }
 
@@ -1580,7 +1584,7 @@ async fn resolve_named(
     name: &str,
 ) -> Result<Option<ModelConfigRow>, Failure> {
     let registry = ModelRegistry::new(db.clone());
-    Ok(resolve_by_name(&registry, &no_space, requester(user), user, name).await?)
+    Ok(resolve_by_name(&registry, &no_space, requester(user, None), user, name).await?)
 }
 
 fn binding(
@@ -1642,14 +1646,33 @@ pub(crate) async fn model_controls(
             let runs: Vec<Value> = runs.iter().map(|r| parse_row(r)).collect::<Result<_, _>>()?;
             let registry = ModelRegistry::new(db.clone());
             let mut bindings: Vec<Value> = vec![];
-            for (topic, kind) in TOPICS {
-                if kind != "text" {
-                    continue;
+            // Work of the conversation can come to every setting of its
+            // workspace: one that cannot be used is shown before it does.
+            let mut problems: Vec<String> = vec![];
+            for set in workspace_settings(&registry, s.workspace_id(), Some(&user)).await? {
+                match set.model(&registry).await {
+                    Ok(_) => {}
+                    Err(ResolveError::Workspace(why)) => problems.push(why),
+                    Err(ResolveError::Db(e)) => return Err(e.into()),
                 }
-                let row = resolve_by_topic(&registry, &no_space, requester(&user), topic, false, false).await?;
+            }
+            let lanes = TOPICS.iter().filter(|(_, kind)| *kind == "text");
+            // The agents of each topic, and the chat itself where the
+            // workspace sets a model for its role.
+            for (topic, role) in lanes.flat_map(|(t, _)| [(*t, None), (*t, Some(ROOT_ROLE))]) {
+                let who = Requester { role, ..requester(&user, s.workspace_id()) };
+                let row = match resolve_by_topic(&registry, &no_space, who, topic, false, false).await {
+                    Ok(row) => row,
+                    // Among the problems.
+                    Err(ResolveError::Workspace(_)) => continue,
+                    Err(ResolveError::Db(e)) => return Err(e.into()),
+                };
                 let Some(row) = row.filter(|r| r.provider == "cli") else { continue };
                 let Some(tool) = cli_tool_for(&row.model_id) else { continue };
-                bindings.push(binding(&row, &json!(topic), tool));
+                let shown = binding(&row, &json!(topic), tool);
+                if !bindings.contains(&shown) {
+                    bindings.push(shown);
+                }
             }
             let ctx = s.context();
             let overrides = ctx.get("cliOverrides").cloned().unwrap_or_else(|| json!([]));
@@ -1694,12 +1717,15 @@ pub(crate) async fn model_controls(
                     if let Some(e) = info.and_then(|i| i.get("effort")) {
                         out["effort"] = e.clone();
                     }
+                    if r["metadata"].get("modelSource") == Some(&json!("workspace")) {
+                        out["fromWorkspace"] = json!(true);
+                    }
                     out["at"] = r["createdAt"].clone();
                     out
                 })
                 .collect();
             // Without a usable model the chat itself says what is missing.
-            let pipelines = crate::agent_host::offers_pipelines(&state, &user, &id)
+            let pipelines = crate::agent_host::offers_pipelines(&state, &user, &id, s.workspace_id())
                 .await
                 .unwrap_or(true);
             Ok(Reply::ok(json!({
@@ -1708,6 +1734,7 @@ pub(crate) async fn model_controls(
                 "revision": ctx.get("cliOverridesRevision").cloned().unwrap_or_else(|| json!(0)),
                 "overrides": overrides,
                 "bindings": bindings,
+                "problems": problems,
                 "runs": runs,
             })))
         }

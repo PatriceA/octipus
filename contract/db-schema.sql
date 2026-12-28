@@ -3977,6 +3977,22 @@ CREATE TABLE public.workspace_members (
 
 
 --
+-- Name: workspace_models; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.workspace_models (
+    workspace_id uuid NOT NULL,
+    scope text NOT NULL,
+    name text NOT NULL,
+    slot text NOT NULL,
+    model_name text NOT NULL,
+    CONSTRAINT workspace_models_role_chk CHECK (((scope = 'topic'::text) OR (slot = 'primary'::text))),
+    CONSTRAINT workspace_models_scope_chk CHECK ((scope = ANY (ARRAY['topic'::text, 'role'::text]))),
+    CONSTRAINT workspace_models_slot_chk CHECK ((slot = ANY (ARRAY['primary'::text, 'backup'::text, 'executor'::text])))
+);
+
+
+--
 -- Name: workspace_project_repos; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -5423,6 +5439,14 @@ ALTER TABLE ONLY public.workspace_invites
 
 ALTER TABLE ONLY public.workspace_members
     ADD CONSTRAINT workspace_members_pkey PRIMARY KEY (workspace_id, user_id);
+
+
+--
+-- Name: workspace_models workspace_models_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workspace_models
+    ADD CONSTRAINT workspace_models_pkey PRIMARY KEY (workspace_id, scope, name, slot);
 
 
 --
@@ -9767,6 +9791,14 @@ ALTER TABLE ONLY public.workspace_members
 
 ALTER TABLE ONLY public.workspace_members
     ADD CONSTRAINT workspace_members_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: workspace_models workspace_models_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workspace_models
+    ADD CONSTRAINT workspace_models_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
 
 
 --

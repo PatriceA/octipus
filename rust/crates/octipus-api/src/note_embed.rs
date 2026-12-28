@@ -56,9 +56,11 @@ pub(crate) fn bound_state() -> Option<Arc<AppState>> {
         .upgrade()
 }
 
-/// `generateAbstracts`' model call: the `background` row (never a CLI
+/// `generateAbstracts`' model call: the `background` row of `ws` (never a CLI
 /// agent) summarizing one chunk as install work billed to `user` in `ws`.
-/// `None`: nothing (usable) bound, abstracts stay off as in Node.
+/// `None`: nothing bound, abstracts stay off as in Node. A model the
+/// workspace sets but nobody can use is an error of the first chunk that
+/// needs it, logged once: many turns index nothing.
 pub(crate) async fn summarizer(
     state: &Arc<AppState>,
     user: &str,
@@ -66,14 +68,22 @@ pub(crate) async fn summarizer(
 ) -> Option<Arc<octipus_tools::Summarize>> {
     use octipus_agent::ChatModel;
     use octipus_models::registry::{ModelRegistry, UsageCall};
-    use octipus_models::{Funding, Message, Request, UsageOptions};
-    let registry = Arc::new(ModelRegistry::new(state.db().ok()?.clone()));
-    let row = registry
-        .get_model_for_topic("background")
-        .await
-        .ok()
-        .flatten()
-        .filter(|r| r.provider != "cli" && !r.model_id.is_empty())?;
+    use octipus_models::{Message, Request, UsageOptions};
+    let db = state.db().ok()?.clone();
+    let registry = Arc::new(ModelRegistry::new(db.clone()));
+    let found = octipus_memory::background::background_model(&db, user, ws).await;
+    let row = match found {
+        Ok(row) => row,
+        Err(err) => {
+            let (why, logged) = (err.to_string(), std::sync::Once::new());
+            return Some(Arc::new(move |_| {
+                logged.call_once(|| tracing::warn!(%why, "Chunks get no summaries"));
+                let why = why.clone();
+                Box::pin(async move { Err(why) })
+            }));
+        }
+    };
+    let row = row.filter(|r| r.provider != "cli" && !r.model_id.is_empty())?;
     let model = crate::agent_host::KeyedProvider::new(state, row.clone());
     let (user, ws) = (user.to_owned(), ws.map(str::to_owned));
     Some(Arc::new(move |text: String| {
@@ -112,7 +122,7 @@ pub(crate) async fn summarizer(
                             cache_creation_tokens: Some(u.cache_creation_tokens),
                             usage_available: Some(u.available),
                             workspace_id: ws,
-                            funding: Some(Funding::Install),
+                            funding: Some(row.job_funding()),
                             ..Default::default()
                         },
                     )
@@ -153,7 +163,16 @@ fn context(row: &ModelRow, user: &str, ws: Option<&str>) -> EmbedContext {
 /// No install state or embedding row ([`NO_EMBEDDING_MODEL`]), or the
 /// provider failed.
 pub(crate) async fn embed_document(text: &str) -> Result<Vec<f64>, String> {
-    embed_side(text, "document").await
+    embed_side(text, "document", None).await
+}
+
+/// [`embed_document`] for a text of `session`: a remote embedder is refused
+/// when the session's protection level keeps its content on local models.
+///
+/// # Errors
+/// As [`embed_document`], or the refusal.
+pub(crate) async fn embed_in_session(text: &str, session: &str) -> Result<Vec<f64>, String> {
+    embed_side(text, "document", Some(session)).await
 }
 
 /// [`embed_document`] for a search query (`'query'` side, its prefix).
@@ -161,13 +180,14 @@ pub(crate) async fn embed_document(text: &str) -> Result<Vec<f64>, String> {
 /// # Errors
 /// As [`embed_document`].
 pub(crate) async fn embed_query(text: &str) -> Result<Vec<f64>, String> {
-    embed_side(text, "query").await
+    embed_side(text, "query", None).await
 }
 
-async fn embed_side(text: &str, side: &str) -> Result<Vec<f64>, String> {
+async fn embed_side(text: &str, side: &str, session: Option<&str>) -> Result<Vec<f64>, String> {
     let (host, row) = bound().await?;
     let ctx = EmbedContext {
         model_config_name: Some(row.name.clone()),
+        session_id: session.map(str::to_owned),
         ..EmbedContext::default()
     };
     let texts = [format!("{}{text}", prefix(&row, side))];
@@ -193,10 +213,6 @@ pub(crate) async fn file_indexer(
         document_prefix: prefix(&row, "document"),
         query_prefix: prefix(&row, "query"),
     };
-    let abstracts = host
-        .topic_row("background")
-        .await
-        .is_some_and(|r| r.provider != "cli");
     let ctx = context(&row, user, ws);
     let (doc, model_id) = (model.document_prefix.clone(), row.model_id.clone());
     let embedder: Arc<octipus_tools::BatchEmbedding> = Arc::new(move |texts: Vec<String>| {
@@ -210,8 +226,8 @@ pub(crate) async fn file_indexer(
         })
     });
     let summarize = match bound_state() {
-        Some(state) if abstracts => summarizer(&state, user, ws).await,
-        _ => None,
+        Some(state) => summarizer(&state, user, ws).await,
+        None => None,
     };
     Ok(octipus_tools::FileIndexer {
         model,
@@ -312,25 +328,16 @@ pub(crate) async fn index_request(db: &PgPool, request: IndexRequest<'_>) -> Res
         .await
         .map_err(|e| e.to_string())?;
     // `generateAbstracts`, opt-in by a non-CLI `background` row; Node does not wait.
-    if host
-        .topic_row("background")
-        .await
-        .is_some_and(|r| r.provider != "cli")
-    {
-        let summarize = match bound_state() {
-            Some(state) => summarizer(&state, user, ws).await,
-            None => None,
-        };
+    let summarize = match bound_state() {
+        Some(state) => summarizer(&state, user, ws).await,
+        None => None,
+    };
+    if let Some(summarize) = summarize {
         let db = db.clone();
         tokio::spawn(async move {
             octipus_rag::generate_abstracts(&db, &stored, |text| {
                 let summarize = summarize.clone();
-                async move {
-                    match summarize {
-                        Some(f) => f(text).await,
-                        None => Err("no background model".to_owned()),
-                    }
-                }
+                async move { summarize(text).await }
             })
             .await;
         });

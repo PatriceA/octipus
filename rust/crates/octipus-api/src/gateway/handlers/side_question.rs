@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use crate::AppState;
-use crate::agent_host::KeyedProvider;
+use crate::agent_host::{KeyedProvider, chosen_row};
 use crate::gateway::handlers::compaction::{compactor, local_row_instead};
 use crate::routes::voice::speech::Speech;
 
@@ -247,16 +247,27 @@ impl DirectSide {
         messages: Vec<Message>,
     ) -> Result<String, (String, String)> {
         let registry = ModelRegistry::new(self.db.clone());
+        let workspace = crate::workspace_project::of_session(&self.db, sid)
+            .await
+            .map_err(|e| (String::new(), e.to_string()))?;
         let who = Requester {
             user_id: Some(user),
             in_space: false,
             space_role: None,
             sponsor: None,
+            workspace: workspace.as_deref(),
+            role: Some("general"),
         };
-        let row = resolve_by_topic(&registry, &|_| false, who, "general", false, true)
+        let chosen = chosen_row(state, &registry, who, user, sid)
             .await
-            .map_err(|e| (String::new(), e.to_string()))?
-            .ok_or_else(|| (String::new(), "No default model configured.".to_owned()))?;
+            .map_err(|e| (String::new(), e))?;
+        let row = match chosen {
+            Some(row) => row,
+            None => resolve_by_topic(&registry, &|_| false, who, "general", false, true)
+                .await
+                .map_err(|e| (String::new(), e.to_string()))?
+                .ok_or_else(|| (String::new(), "No default model configured.".to_owned()))?,
+        };
         let speech = Speech::new(state).map_err(|e| (row.model_id.clone(), e.to_string()))?;
         let model_id = row.model_id.clone();
         let row = local_row_instead(state, &speech, row, sid, true, Some(user))

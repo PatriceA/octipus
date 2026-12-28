@@ -31079,6 +31079,56 @@
                           "reason"
                         ]
                       }
+                    },
+                    "models": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "scope": {
+                            "type": "string",
+                            "enum": [
+                              "topic",
+                              "role"
+                            ]
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "slot": {
+                            "type": "string",
+                            "enum": [
+                              "primary",
+                              "backup",
+                              "executor"
+                            ]
+                          },
+                          "modelName": {
+                            "type": "string"
+                          },
+                          "available": {
+                            "type": "boolean"
+                          },
+                          "reason": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "scope",
+                          "name",
+                          "slot",
+                          "modelName",
+                          "available",
+                          "reason"
+                        ]
+                      }
                     }
                   },
                   "required": [
@@ -31086,12 +31136,13 @@
                     "instructions",
                     "revision",
                     "updatedAt",
-                    "repos"
+                    "repos",
+                    "models"
                   ]
                 }
               }
             },
-            "description": "The workspace's instructions and repositories"
+            "description": "The workspace's instructions, repositories and models"
           },
           "401": {
             "content": {
@@ -31201,6 +31252,46 @@
                         "rootPath"
                       ]
                     }
+                  },
+                  "models": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "scope": {
+                          "type": "string",
+                          "enum": [
+                            "topic",
+                            "role"
+                          ]
+                        },
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "slot": {
+                          "type": "string",
+                          "enum": [
+                            "primary",
+                            "backup",
+                            "executor"
+                          ]
+                        },
+                        "modelName": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": [
+                        "scope",
+                        "name",
+                        "slot",
+                        "modelName"
+                      ]
+                    },
+                    "maxItems": 300
                   }
                 },
                 "required": [
@@ -31284,6 +31375,56 @@
                           "reason"
                         ]
                       }
+                    },
+                    "models": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "scope": {
+                            "type": "string",
+                            "enum": [
+                              "topic",
+                              "role"
+                            ]
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "slot": {
+                            "type": "string",
+                            "enum": [
+                              "primary",
+                              "backup",
+                              "executor"
+                            ]
+                          },
+                          "modelName": {
+                            "type": "string"
+                          },
+                          "available": {
+                            "type": "boolean"
+                          },
+                          "reason": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "scope",
+                          "name",
+                          "slot",
+                          "modelName",
+                          "available",
+                          "reason"
+                        ]
+                      }
                     }
                   },
                   "required": [
@@ -31291,12 +31432,13 @@
                     "instructions",
                     "revision",
                     "updatedAt",
-                    "repos"
+                    "repos",
+                    "models"
                   ]
                 }
               }
             },
-            "description": "The workspace's instructions and repositories"
+            "description": "The workspace's instructions, repositories and models"
           },
           "400": {
             "content": {
@@ -31317,7 +31459,7 @@
                 }
               }
             },
-            "description": "Too long, listed twice, more than one default, or a folder or branch that cannot be used"
+            "description": "Too long, listed twice, more than one default, or a folder, branch, role or model that cannot be used"
           },
           "401": {
             "content": {
@@ -31396,6 +31538,194 @@
               }
             },
             "description": "Validation failed"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "tags": [
+          "workspaces"
+        ],
+        "x-auth": "session"
+      }
+    },
+    "/api/me/workspaces/{id}/model-options": {
+      "get": {
+        "operationId": "get /api/me/workspaces/:id/model-options",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "topics": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "topic": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "primary": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "backup": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "executor": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "slots": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "primary",
+                                "backup",
+                                "executor"
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "topic",
+                          "label",
+                          "primary",
+                          "backup",
+                          "executor",
+                          "slots"
+                        ]
+                      }
+                    },
+                    "roles": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "role": {
+                            "type": "string"
+                          },
+                          "topic": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "role",
+                          "topic"
+                        ]
+                      }
+                    },
+                    "models": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "modelId": {
+                            "type": "string"
+                          },
+                          "provider": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "modelId",
+                          "provider"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "topics",
+                    "roles",
+                    "models"
+                  ]
+                }
+              }
+            },
+            "description": "The general model settings, the roles, and the models a workspace can use"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Not a personal workspace of the caller"
           }
         },
         "security": [

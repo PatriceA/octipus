@@ -43,6 +43,11 @@ export default function SessionModelControlsPanel({ sessionId }: { sessionId: st
           </button>
         </p>
       )}
+      {query.data?.problems?.map((problem) => (
+        <p key={problem} role="alert" className="break-words text-xs text-warning">
+          {problem}
+        </p>
+      ))}
       {shown.map((run) => (
         <div key={run.id} className="rounded-xl bg-surface-container-low p-4 text-xs">
           <p className="text-on-surface-variant">
@@ -55,6 +60,7 @@ export default function SessionModelControlsPanel({ sessionId }: { sessionId: st
             {run.adapter}
             {run.effort ? ` · ${run.effort} effort` : ''}
           </p>
+          {run.fromWorkspace && <p className="text-on-surface-variant mt-1">Set in the workspace setup</p>}
         </div>
       ))}
       {!shown.length && !query.isError && (

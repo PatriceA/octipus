@@ -1,6 +1,6 @@
 'use client';
 
-import { STEER_BADGE, type SteerState } from '@/lib/follow-up';
+import { STEER_BADGE, STOP_AND_SEND_AFTER_MS, type SteerState } from '@/lib/follow-up';
 import type { CompanionAppearance, CompanionIdentity } from '../../../src/shared/companion';
 import {
   Bell,
@@ -106,7 +106,16 @@ export interface ChatMessageData {
   steer?: SteerState;
   /** The `turnId` its steer receipts are matched by (kept after `turnId` is cleared). */
   steerTurn?: string;
+  /** When this tab's steer started waiting to be read (ms): Stop & send after a while (S4 step 4). */
+  steerSince?: number;
+  /** No Stop & send: a CLI took the steer (it may have read it), or one was refused. */
+  steerHanded?: boolean;
+  /** A Stop & send for it was asked and not yet answered. */
+  steerStopping?: boolean;
 }
+
+/** Stop the running turn so a steer that has waited too long runs now. */
+export type StopAndSendSteer = (message: ChatMessageData) => void;
 
 /**
  * Sends `text` in place of the user's own `message`, which leaves the chat
@@ -348,7 +357,29 @@ function InlineUiActionValues({ context, align = 'end' }: { context: JsonObject;
   );
 }
 
-function MessageBubble({ message, retry, sessionId, untrusted, onOpenFile, onResend, onRetry, onBranch, companionName, companionAppearance, ownCompanion, motionPaused }: { message: ChatMessageData; retry?: ChatMessageData; sessionId?: string; untrusted?: boolean; onOpenFile?: (path: string) => void; onResend?: ResendMessage; onRetry?: (question: ChatMessageData) => void; onBranch?: (message: ChatMessageData) => void; companionName: string; companionAppearance?: CompanionAppearance; ownCompanion: boolean; motionPaused: boolean }) {
+/**
+ * Stop & send under a steer still unread after {@link STOP_AND_SEND_AFTER_MS}
+ * (S4 step 4): the agent is busy, usually with a tool. Only when asked.
+ */
+function SteerStopAndSend({ since, stopping, onClick }: { since: number; stopping: boolean; onClick: () => void }) {
+  const [due, setDue] = useState(() => Date.now() - since >= STOP_AND_SEND_AFTER_MS);
+  useEffect(() => {
+    if (due) return;
+    const timer = setTimeout(() => setDue(true), Math.max(0, since + STOP_AND_SEND_AFTER_MS - Date.now()));
+    return () => clearTimeout(timer);
+  }, [due, since]);
+  if (!due) return null;
+  return (
+    <button type="button" data-testid="steer-stop-and-send" disabled={stopping}
+      title="The agent has not read this yet. Stop the running turn and send this message now."
+      onClick={onClick}
+      className="px-1 text-[11px] font-medium text-primary transition-colors hover:text-on-surface disabled:opacity-60">
+      {stopping ? 'Stopping…' : 'Stop & send'}
+    </button>
+  );
+}
+
+function MessageBubble({ message, retry, sessionId, untrusted, onOpenFile, onResend, onRetry, onBranch, onStopAndSend, companionName, companionAppearance, ownCompanion, motionPaused }: { message: ChatMessageData; retry?: ChatMessageData; sessionId?: string; untrusted?: boolean; onOpenFile?: (path: string) => void; onResend?: ResendMessage; onRetry?: (question: ChatMessageData) => void; onBranch?: (message: ChatMessageData) => void; onStopAndSend?: StopAndSendSteer; companionName: string; companionAppearance?: CompanionAppearance; ownCompanion: boolean; motionPaused: boolean }) {
   const { role, content, timestamp, classification, metadata } = message;
   const timeStr = new Date(timestamp).toLocaleTimeString();
   // Only a freshly mounted reply celebrates. Reopening a session must not
@@ -477,6 +508,9 @@ function MessageBubble({ message, retry, sessionId, untrusted, onOpenFile, onRes
               className={cn('px-1 text-[10px]', message.steer === 'unconfirmed' ? 'text-warning' : 'text-on-surface-variant')}>
               {STEER_BADGE[message.steer]}
             </span>
+          )}
+          {message.steer === 'waiting' && !message.steerHanded && message.steerSince !== undefined && onStopAndSend && (
+            <SteerStopAndSend since={message.steerSince} stopping={!!message.steerStopping} onClick={() => onStopAndSend(message)} />
           )}
           {!editing && <div className={cn('flex items-center gap-2 px-1 transition-opacity', !retryButton && 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100')}>
             <span className="text-[10px] text-on-surface-variant/60">{timeStr}</span>
@@ -1081,6 +1115,8 @@ interface MessageTimelineProps {
   onRetry?: (question: ChatMessageData) => void;
   /** Starts a new chat with the conversation up to a message; without it no message offers that. Keep it stable. */
   onBranch?: (message: ChatMessageData) => void;
+  /** Stop & send for this tab's steer that waits too long unread (S4 step 4). Keep it stable. */
+  onStopAndSend?: StopAndSendSteer;
   /** The session the messages belong to: an answer's media is read from its files. */
   sessionId?: string;
   /** The empty state's text (default "Start a conversation"). */
@@ -1124,6 +1160,7 @@ export default function MessageTimeline({
   onResend,
   onRetry,
   onBranch,
+  onStopAndSend,
   sessionId,
   transcriptPositions,
   linkedMessageId,
@@ -1355,7 +1392,7 @@ export default function MessageTimeline({
         if (separateActivity && (entry.kind === 'agent' || entry.kind === 'team' || (entry.kind === 'message' && (entry.data.role === 'narration' || entry.data.activityOnly)))) return null;
         switch (entry.kind) {
           case 'message':
-            return <div key={`msg-${entry.data.id}`} data-message-id={entry.data.id} tabIndex={-1} className={entry.data.id === linkedMessageId ? 'rounded-lg outline-2 outline-offset-2 outline-primary/60' : undefined}><MemoMessageBubble message={entry.data} retry={!isLoading && !backgroundWorkRunning && retry?.under === entry.data.id ? retry.question : undefined} sessionId={sessionId} untrusted={untrusted} onOpenFile={onOpenFile} onResend={onResend} onRetry={onRetry} onBranch={onBranch} companionName={companionName} companionAppearance={companionAppearance} ownCompanion={ownCompanion} motionPaused={motionPaused} /></div>;
+            return <div key={`msg-${entry.data.id}`} data-message-id={entry.data.id} tabIndex={-1} className={entry.data.id === linkedMessageId ? 'rounded-lg outline-2 outline-offset-2 outline-primary/60' : undefined}><MemoMessageBubble message={entry.data} retry={!isLoading && !backgroundWorkRunning && retry?.under === entry.data.id ? retry.question : undefined} sessionId={sessionId} untrusted={untrusted} onOpenFile={onOpenFile} onResend={onResend} onRetry={onRetry} onBranch={onBranch} onStopAndSend={onStopAndSend} companionName={companionName} companionAppearance={companionAppearance} ownCompanion={ownCompanion} motionPaused={motionPaused} /></div>;
           case 'agent':
             return <MemoAgentActivityInline key={`agent-${entry.data.id}`} agent={entry.data} onOpenFile={onOpenFile} />;
           case 'team':

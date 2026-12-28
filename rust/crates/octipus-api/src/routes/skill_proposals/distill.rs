@@ -481,6 +481,7 @@ pub(crate) async fn distill_to_proposal(
     material: &str,
     source_ref: &str,
     user: &str,
+    workspace: Option<&str>,
 ) -> Result<Value, Failure> {
     let db = state.db()?;
     // 'skill_distillation' canonicalizes to the shared `background` lane.
@@ -490,6 +491,7 @@ pub(crate) async fn distill_to_proposal(
         PROMPT.to_owned(),
         material.to_owned(),
         user,
+        workspace,
         "skill-distill",
         source_ref,
         // A full procedure in markdown, JSON-escaped, overran 1500 tokens.
@@ -502,6 +504,7 @@ pub(crate) async fn distill_to_proposal(
                 json!({ "error": "No model is bound to the background lane — bind one on the Topics page.", "code": "no_model" }),
             );
         }
+        Call::Unusable(why) => return Ok(json!({ "error": why, "code": "model_unavailable" })),
         Call::ModelError => return Err(Failure::internal("The distillation model call failed")),
         Call::Reply(c, f) => (c, f),
     };

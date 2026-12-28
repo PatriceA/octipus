@@ -172,6 +172,8 @@ fn special(s: Scope, table: &str, column: &str) -> Option<String> {
         ("spend_budgets", "scope_kind") => q("workspace"),
         ("spend_budgets", "scope_ref") => q(&s.ws()),
         ("tool_actions", "status") => q("completed"),
+        ("workspace_models", "scope") => q("topic"),
+        ("workspace_models", "slot") => q("primary"),
         ("workspace_invites" | "workspace_members", "role") => q("viewer"),
         ("scan_folders" | "workspace_repos" | "workspace_project_repos", "path" | "root_path") => {
             Some(format!("'/srv/{}'", s.mark))

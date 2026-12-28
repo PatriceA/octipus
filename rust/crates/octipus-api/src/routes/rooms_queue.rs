@@ -391,6 +391,7 @@ pub(super) fn steer(room: &str, requester: &str, message_id: &str, content: &str
         workspace_id: None,
         requeue: true,
         notify: false,
+        files: None,
     };
     // The run ended between the two calls without reading it: queue it.
     steering.label(ticket, label).is_none()
@@ -661,10 +662,14 @@ async fn answer(
         in_space: true,
         space_role: role,
         sponsor: sponsor.as_ref(),
+        // A shared space keeps the general settings.
+        workspace: None,
+        role: None,
     };
     let row =
         octipus_models::resolve::resolve_by_topic(&registry, &|_| false, who, topic, false, true)
-            .await?
+            .await
+            .map_err(|e| Fault::Failed(e.to_string()))?
             .ok_or_else(|| {
                 Fault::Failed("No model configured. Please add one in the Models page.".into())
             })?;
