@@ -83,6 +83,13 @@ pub(crate) async fn session(
     message: &str,
 ) -> Result<Option<ReplyTarget>, sqlx::Error> {
     let chat = canonical_chat(db, kind, user, chat).await?;
+    // A mail draft sent by hand got its Message-ID then; the draft is what
+    // was kept.
+    let draft = match kind {
+        "email" => super::email::sent_draft(db, user, message).await?,
+        _ => None,
+    };
+    let message = draft.as_deref().unwrap_or(message);
     let scoped = key(kind, user, &chat, message);
     let linked: Option<(String, String, bool)> = sqlx::query_as(
         "SELECT k.key, s.id::text, s.status = 'active' FROM kv_store k
