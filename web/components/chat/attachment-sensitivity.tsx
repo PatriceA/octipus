@@ -11,11 +11,13 @@ import { PROTECTION_LEVELS, PROTECTION_LEVEL_LABELS, type ProtectionLevel } from
  * (docs/PROTECTION-LEVELS.md). A level this install has no local model for
  * cannot be picked: the turn would be refused.
  */
-export function AttachmentSensitivity({ level, onChange, status, disabled }: {
+export function AttachmentSensitivity({ level, onChange, status, disabled, linkModels = true }: {
   level: ProtectionLevel | '';
   onChange: (level: ProtectionLevel | '') => void;
   status: ProtectionStatus | undefined;
   disabled?: boolean;
+  /** Off in the quick-ask panel, a window with no room for the Models page. */
+  linkModels?: boolean;
 }) {
   const id = useId();
   const missing = status?.missing ?? null;
@@ -36,7 +38,7 @@ export function AttachmentSensitivity({ level, onChange, status, disabled }: {
         {level === '' ? 'Applies to all attached files. Choose by the most sensitive one.' : sensitivityConsequence(level, status)}
       </p>
       {missing !== null && (
-        <p className="text-on-surface-variant">{missing} <Link href="/models" className="text-primary underline">Open Models</Link></p>
+        <p className="text-on-surface-variant">{missing}{linkModels && <> <Link href="/models" className="text-primary underline">Open Models</Link></>}</p>
       )}
     </div>
   );
