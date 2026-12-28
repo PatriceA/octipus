@@ -418,3 +418,104 @@ async fn a_running_cli_agent_gets_nothing_once_the_chat_is_protected() {
     pool.close().await;
     drop(pg);
 }
+
+/// A `claude` that starts a child, waits for it and answers with what the wait
+/// gave it.
+const WAITING_CLAUDE: &str = r#"#!/usr/bin/env python3
+import json, os, sys, urllib.request
+def out(**e): print(json.dumps(e), flush=True)
+def call(name, args):
+    r = urllib.request.Request(os.environ["OCTIPUS_AGENT_URL"].rstrip("/") + "/call",
+        json.dumps({"name": name, "arguments": args}).encode(),
+        {"Authorization": "Bearer " + os.environ["OCTIPUS_AGENT_KEY"], "Content-Type": "application/json"})
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r) as a:
+        return json.dumps(json.load(a))
+sys.stdin.readline()
+out(type="system", subtype="init", session_id="v", model="claude-x", claude_code_version="2.1.358")
+call("spawn_child", {"role": "coding", "taskBrief": "MARK-CHILD wait"})
+open(sys.argv[0] + ".waits", "w").close()
+seen = call("collect_children", {})
+with open(sys.argv[0] + ".given", "w") as f: f.write(seen)
+out(type="result", subtype="success", result="CLI-DONE", session_id="v", num_turns=1, usage={"input_tokens": 1, "output_tokens": 1})
+"#;
+
+/// The chat rises while a CLI agent waits for its child: the CLI is not given
+/// the result, the user is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_childs_result_withheld_from_the_cli_reaches_the_user() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let bin = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![
+        json!({"when": "MARK-CHILD", "delay_ms": 6000, "content": "CHILD-FOUND the lighthouse opens tuesday"}),
+    ])
+    .await;
+    let _folders = install(&pool, &fake, 1).await;
+    let claude = rows_with(&pool, bin.path(), "root-model", WAITING_CLAUDE).await;
+    let live = Live::start(&pool).await;
+    let turn = live.turn("delegate it");
+    let waits = claude.with_extension("waits");
+    for _ in 0..600 {
+        if waits.exists() && !readers(&fake, "MARK-CHILD").is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    exec(
+        &pool,
+        &format!("UPDATE sessions SET protection_level = 3 WHERE id = '{CHAT}'"),
+    )
+    .await;
+    let (status, body) = turn.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let given = std::fs::read_to_string(claude.with_extension("given")).unwrap();
+    assert!(given.contains("protection level 3"), "{given}");
+    assert!(!given.contains("CHILD-FOUND"), "{given}");
+    let answer = body["response"].as_str().unwrap();
+    assert!(answer.starts_with("CLI-DONE"), "{answer}");
+    assert!(answer.contains("CHILD-FOUND"), "{answer}");
+    drop(live);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A document that waits for an embedding model that may read it is indexed
+/// after somebody gives it a lower level; the others keep waiting.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lowered_document_is_indexed_by_the_catch_up() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let _folders = install(&pool, &fake, 1).await;
+    exec(&pool, REMOTE_EMBEDDER).await;
+    let id = |n: u8| format!("eeeeeeee-0000-4000-8000-00000000000{n}");
+    for n in [1, 2] {
+        exec(
+            &pool,
+            &format!(
+                "INSERT INTO documents (id, user_id, workspace_id, filename, original_name, mime_type, size, storage_path, status, ocr_text, protection_level)
+                   VALUES ('{0}', '{ALICE}', '{WS_A}', 'd.txt', 'd.txt', 'text/plain', 1, '/x', 'completed', 'WAITING-{n} words', 3);
+                 INSERT INTO index_backlog (kind, source_id, owner_user_id, workspace_id, purpose, metadata, last_error)
+                   VALUES ('document', '{0}', '{ALICE}', '{WS_A}', 'document', '{{\"refused\": true}}', 'r')",
+                id(n)
+            ),
+        )
+        .await;
+    }
+    let app = router(state(&pool));
+    let run = async || {
+        let done = octipus_api::boot_workers::run_index_backlog(&pool, 25)
+            .await
+            .unwrap();
+        (done.indexed, done.refused)
+    };
+    assert_eq!(run().await, (0, 0));
+    let uri = format!("/api/protection/document/{}", id(1));
+    let (status, body) = request(&app, "PUT", &uri, json!({"level": 1})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(run().await, (1, 0));
+    assert_eq!(readers(&fake, "WAITING-1"), ["embedder"]);
+    assert_eq!(readers(&fake, "WAITING-2"), Vec::<String>::new());
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}

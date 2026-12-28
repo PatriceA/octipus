@@ -84,7 +84,9 @@ labels reflect blast radius, not contract guarantees.
   instead of names. A document or note that the embedding model may not read is
   saved with everything else and indexed once a local embedding model is bound.
   Notes, lessons and proposed skills remember which chats they came from, and a
-  deleted chat keeps its level for them. Update installs that use protection levels.
+  deleted chat keeps its level for them. Those from before the update whose chat is
+  gone count as strictly confidential, so they wait for a local embedding model
+  before a changed text is found again. Update installs that use protection levels.
 
 - **A running CLI agent gets nothing more once its chat is protected.** With
   protection levels on, a tool result that raised the chat to level 3 or 4 was still

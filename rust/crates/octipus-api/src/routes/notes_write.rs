@@ -910,8 +910,9 @@ type NotIndexed = Option<String>;
 /// `reindex`: with an embedding model the note's chunks are replaced
 /// (`indexChunks`, false and logged on failure). Without one the earlier
 /// chunks go and a non-empty note is recorded for the catch-up
-/// (`recordSkipped`). One the embedding model may not read at its level keeps
-/// its earlier chunks and is recorded as well, with the reason.
+/// (`recordSkipped`). One the embedding model may not read at its level is
+/// recorded as well, with the reason; its earlier chunks stay as long as its
+/// text is still the one they hold.
 async fn reindex(db: &PgPool, note: &Value) -> (bool, NotIndexed) {
     let id = text(note, "id");
     let empty = js_trim(text(note, "body")).is_empty();
@@ -926,6 +927,13 @@ async fn reindex(db: &PgPool, note: &Value) -> (bool, NotIndexed) {
     }
     let content = crate::note_embed::note_content(db, note).await;
     if !empty && let Some(why) = crate::note_embed::refused(&content).await {
+        let source = format!("note:{id}");
+        let outdated = octipus_rag::is_outdated(db, &source, text(note, "body"), None).await;
+        if outdated.unwrap_or(true)
+            && let Err(err) = delete_chunks(db, note).await
+        {
+            tracing::warn!(%err, note_id = id, "Could not remove the earlier chunks of an edited note");
+        }
         return (false, Some(leave_out(db, note, why).await));
     }
     let indexed = match delete_chunks(db, note).await {

@@ -400,3 +400,38 @@ async fn a_level_raised_during_the_work_counts_from_the_next_call() {
     let why = page.unwrap_err();
     assert!(why.contains("protection level 3"), "{why}");
 }
+
+/// The document is done and noted as not indexed yet in one step, so that a
+/// restart before the index is written loses nothing; the note goes with it.
+#[tokio::test]
+async fn a_finished_document_is_recorded_until_it_is_indexed() {
+    use crate::protection_policy::pg_tests::World;
+    let w = World::start().await;
+    // What is there at the moment the document is done: looked up at the commit.
+    w.exec(&format!(
+        "INSERT INTO users (id, username) VALUES ('{USER}', 'd');
+         CREATE TABLE probe (recorded bigint);
+         CREATE FUNCTION probe() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN
+             INSERT INTO probe SELECT count(*) FROM index_backlog WHERE source_id = NEW.id::text;
+             RETURN NULL;
+           END $$;
+         CREATE CONSTRAINT TRIGGER probe AFTER UPDATE ON documents DEFERRABLE INITIALLY DEFERRED
+           FOR EACH ROW WHEN (NEW.status = 'completed') EXECUTE FUNCTION probe()"
+    ))
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("r.txt");
+    std::fs::write(&file, "A short report.").unwrap();
+    doc(&w.db, file.to_str().unwrap(), "text/plain", "r.txt").await;
+    w.exec("UPDATE documents SET protection_level = 1").await;
+    drain(&w.state, &w.db).await.unwrap();
+    let counts: (Vec<i64>, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT array_agg(recorded) FROM probe), (SELECT count(*) FROM index_backlog),
+                (SELECT count(*) FROM embeddings WHERE source_id LIKE 'doc:%')",
+    )
+    .fetch_one(&w.db)
+    .await
+    .unwrap();
+    assert_eq!(counts, (vec![1], 0, 1));
+}

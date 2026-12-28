@@ -130,8 +130,8 @@ async fn a_deleted_chat_keeps_its_level() {
     panic!("the raise after the deletion was lost");
 }
 
-/// A note the embedding model may not read keeps its earlier chunks, says why,
-/// waits without using up its attempts, and is indexed by a local model.
+/// A note the embedding model may not read keeps its earlier chunks while it
+/// has their text, says why, waits without using up its attempts, and is indexed by a local model.
 #[tokio::test]
 async fn a_refused_note_waits_for_a_local_embedder() {
     let w = World::start().await;
@@ -151,7 +151,8 @@ async fn a_refused_note_waits_for_a_local_embedder() {
         "Rules",
         SaveInput {
             id: Some(&id),
-            body: Some("BACKLOG-SHUT"),
+            body: Some("BACKLOG-OPEN"),
+            note_kind: Some("lesson"),
             carries: Content::of_session(SHUT),
             ..SaveInput::default()
         },
@@ -160,6 +161,20 @@ async fn a_refused_note_waits_for_a_local_embedder() {
     let why = refused.not_indexed.unwrap_or_default();
     assert!(why.contains("protection level 3"), "{why}");
     assert_eq!(chunks(&w, &id).await, "1");
+    // Text taken out of the note is not found any more.
+    let edited = write(
+        &w,
+        "Rules",
+        SaveInput {
+            id: Some(&id),
+            body: Some("BACKLOG-SHUT"),
+            carries: Content::unprotected(),
+            ..SaveInput::default()
+        },
+    )
+    .await;
+    assert!(edited.not_indexed.is_some());
+    assert_eq!(chunks(&w, &id).await, "0");
     // Found refused by the catch-up itself: recorded, no attempt used.
     w.exec("UPDATE index_backlog SET metadata = '{}'").await;
     let left = BacklogTotals {
@@ -178,7 +193,6 @@ async fn a_refused_note_waits_for_a_local_embedder() {
     )
     .await;
     assert_eq!(row, "0 true");
-    assert_eq!(chunks(&w, &id).await, "1");
     assert_eq!(w.models.readers("BACKLOG-SHUT"), Vec::<String>::new());
 
     w.exec(LOCAL_EMBEDDER).await;
@@ -326,6 +340,42 @@ async fn a_lesson_lists_its_last_sightings_in_order() {
     let listed = one(&w, "SELECT frontmatter->>'sessions' FROM notes").await;
     let listed: Vec<String> = serde_json::from_str(&listed).unwrap();
     assert_eq!(listed, seen[3..]);
+}
+
+/// The level of a deleted conversation goes when nothing names it any more.
+#[tokio::test]
+async fn levels_nobody_needs_are_cleaned_up() {
+    let w = World::start().await;
+    let named = "33333333-3333-4333-8333-0000000000f1";
+    w.exec(&format!(
+        "INSERT INTO skill_proposals (user_id, fingerprint, name, description, draft_prompt_template, source_refs, last_exemplar_at)
+           VALUES ('{USER}', 'f', 'n', 'd', 't', '[\"learning:session:{named}\"]', now());
+         INSERT INTO deleted_session_levels VALUES ('{named}', 3, now() - interval '2 days');"
+    ))
+    .await;
+    let input = SaveInput {
+        body: Some("words"),
+        carries: Content::of_session(SHUT),
+        ..SaveInput::default()
+    };
+    write(&w, "Kept", input).await;
+    w.exec("DELETE FROM sessions").await;
+    let clean = async || {
+        crate::cron::sweeps::cleanup_deleted_levels(&w.db)
+            .await
+            .unwrap()
+    };
+    // Deleted today: a turn may still store what it learned.
+    assert_eq!(clean().await, 0);
+    w.exec("UPDATE deleted_session_levels SET deleted_at = now() - interval '2 days'")
+        .await;
+    assert_eq!(clean().await, 1);
+    let left = one(
+        &w,
+        "SELECT string_agg(session_id::text, ',' ORDER BY session_id) FROM deleted_session_levels",
+    )
+    .await;
+    assert_eq!(left, format!("{SHUT},{named}"));
 }
 
 /// A review on a remote model is shown the ordinary lessons, however many

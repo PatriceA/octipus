@@ -5,7 +5,8 @@
 -- conversation does not turn its notes into unclassified ones.
 CREATE TABLE deleted_session_levels (
   session_id uuid PRIMARY KEY,
-  protection_level smallint NOT NULL
+  protection_level smallint NOT NULL,
+  deleted_at timestamptz NOT NULL DEFAULT now()
 );
 --> statement-breakpoint
 CREATE FUNCTION keep_deleted_session_level() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -34,6 +35,10 @@ ALTER TABLE skill_proposals
 -- Agents are removed after their retention time: keep their conversation now.
 UPDATE notes n SET written_in = ARRAY[a.session_id]
   FROM agents a WHERE a.id = n.created_by_agent_id;
+--> statement-breakpoint
+-- Of an agent that is gone already, nobody knows the conversation: unclear.
+UPDATE notes n SET written_level = 4
+ WHERE n.created_by_agent_id <> '' AND n.written_in = '{}';
 --> statement-breakpoint
 -- Proposals whose every reference names a conversation.
 UPDATE skill_proposals p SET written_in = r.sessions

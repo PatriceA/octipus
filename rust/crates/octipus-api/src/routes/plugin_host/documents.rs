@@ -232,6 +232,11 @@ async fn index_document(
         } else {
             None
         };
+        if refused.is_some() {
+            crate::note_embed::forget_outdated(db, &owner, "document", &source, text, Some(path))
+                .await
+                .map_err(|e| e.to_string())?;
+        }
         if refused.is_none() {
             if replace {
                 octipus_rag::delete_by_source(db, &owner, "document", &source)

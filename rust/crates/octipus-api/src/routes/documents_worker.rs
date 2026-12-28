@@ -578,6 +578,15 @@ async fn process_doc(
     .await;
     let image_derived = strategy == Strategy::Ocr && doc.mime_type != "application/pdf";
     let new_path = move_to_category(path, &category).await;
+    let purpose = if image_derived {
+        "image_description"
+    } else {
+        "document"
+    };
+    let metadata = Map::from_iter([("filePath".into(), doc.original_name.clone().into())]);
+    // With its text goes the note that it is not in the search index yet: a
+    // restart in between loses neither.
+    let mut tx = db.begin().await.map_err(e)?;
     sqlx::query(
         "UPDATE documents SET category = $2, ocr_text = $3, summary = $4, status = 'completed',
            storage_path = $5, processed_at = now() WHERE id::text = $1",
@@ -587,11 +596,18 @@ async fn process_doc(
     .bind(&text)
     .bind(&summary)
     .bind(new_path.to_string_lossy().as_ref())
-    .execute(db)
+    .execute(&mut *tx)
     .await
     .map_err(e)?;
+    if crate::pipeline::workspace::is_uuid(&doc.user_id) {
+        let whose = (doc.user_id.as_str(), doc.workspace_id.as_deref());
+        crate::note_embed::document_later(&mut *tx, id, whose, purpose, &metadata, None)
+            .await
+            .map_err(e)?;
+    }
+    tx.commit().await.map_err(e)?;
     // Last: whatever becomes of the index, the text is there.
-    index(db, doc, id, &text, image_derived, &carries).await?;
+    index(db, doc, id, &text, (purpose, &metadata), &carries).await?;
     tracing::info!(
         document_id = id,
         category,
@@ -1589,43 +1605,39 @@ async fn index(
     doc: &Doc,
     id: &str,
     text: &str,
-    image_derived: bool,
+    (purpose, metadata): (&str, &Map<String, Value>),
     carries: &Content,
 ) -> Result<(), Failed> {
     if !crate::pipeline::workspace::is_uuid(&doc.user_id) {
         return Err(format!("Document {id} is owned by \"{}\", not a user — cannot index it into a personal knowledge base", doc.user_id).into());
     }
-    let purpose = if image_derived {
-        "image_description"
-    } else {
-        "document"
-    };
     let owner = octipus_rag::KnowledgeOwner::User {
         owner_user_id: doc.user_id.clone(),
         workspace_id: doc.workspace_id.clone(),
     };
     let source = format!("doc:{id}");
-    let mut metadata = Map::new();
-    metadata.insert("filePath".into(), doc.original_name.clone().into());
     let e = |e: sqlx::Error| Failed::from(e.to_string());
-    let metadata = &metadata;
     let on = crate::routes::knowledge::embedding_on(db)
         .await
         .map_err(e)?;
-    let whose = (doc.user_id.as_str(), doc.workspace_id.as_deref());
-    let later = |why: Option<String>| async move {
-        crate::note_embed::document_later(db, id, whose, purpose, metadata, why.as_deref())
+    let refuse = |why: String| async move {
+        let whose = (doc.user_id.as_str(), doc.workspace_id.as_deref());
+        crate::note_embed::document_later(db, id, whose, purpose, metadata, Some(&why))
             .await
             .map_err(e)
     };
     if on && let Some(why) = crate::note_embed::refused(carries).await {
-        return later(Some(why)).await;
+        let path = Some(doc.original_name.as_str());
+        crate::note_embed::forget_outdated(db, &owner, purpose, &source, text, path)
+            .await
+            .map_err(|e| Failed::from(e.to_string()))?;
+        return refuse(why).await;
     }
     octipus_rag::delete_by_source(db, &owner, purpose, &source)
         .await
         .map_err(|e| Failed::from(e.to_string()))?;
     if !on {
-        later(None).await?;
+        // It is recorded for the catch-up already.
         tracing::info!(
             document_id = id,
             "Document not indexed: no embedding model configured (recorded for catch-up)"
@@ -1644,11 +1656,16 @@ async fn index(
     )
     .await;
     let Err(err) = indexed else {
-        return Ok(());
+        return sqlx::query("DELETE FROM index_backlog WHERE kind = 'document' AND source_id = $1")
+            .bind(id)
+            .execute(db)
+            .await
+            .map(drop)
+            .map_err(e);
     };
     // Its level can have risen since it was checked.
     if let Some(why) = crate::note_embed::refused(carries).await {
-        return later(Some(why)).await;
+        return refuse(why).await;
     }
     tracing::error!(%err, document_id = id, "Knowledge indexing failed — document will be marked as failed");
     Err(Failed::from(err))

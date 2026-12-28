@@ -60,10 +60,26 @@ pub(crate) async fn refused(content: &Content) -> Option<String> {
     host.may_embed(&row, content).await.err()
 }
 
+/// Removes the chunks of a document no embedding model may read now, when they
+/// hold text it no longer has: deleted text must not stay findable.
+pub(crate) async fn forget_outdated(
+    db: &PgPool,
+    owner: &KnowledgeOwner,
+    purpose: &str,
+    source: &str,
+    text: &str,
+    file_path: Option<&str>,
+) -> Result<(), octipus_rag::Error> {
+    if octipus_rag::is_outdated(db, source, text, file_path).await? {
+        octipus_rag::delete_by_source(db, owner, purpose, source).await?;
+    }
+    Ok(())
+}
+
 /// Records the document `id` for the catch-up indexing; `refused`: until an
 /// embedding model may read it, and why none may now.
 pub(crate) async fn document_later(
-    db: &PgPool,
+    db: impl sqlx::PgExecutor<'_>,
     id: &str,
     (user, workspace): (&str, Option<&str>),
     purpose: &str,

@@ -1724,7 +1724,8 @@ CREATE TABLE public.cost_log (
 
 CREATE TABLE public.deleted_session_levels (
     session_id uuid NOT NULL,
-    protection_level smallint NOT NULL
+    protection_level smallint NOT NULL,
+    deleted_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 

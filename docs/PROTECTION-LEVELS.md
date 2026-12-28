@@ -187,11 +187,12 @@ conversations their text came from, whoever edits or moves them later; the
 record is not shown, because a note in a space may come from someone's private
 chat. A deleted conversation leaves its id and its level behind, so its notes
 and lessons keep that level. A source of which nothing is known counts as
-unclear.
+unclear, also for older notes, lessons and skills whose conversation is gone.
 
 At 3-4 the texts are read by a local model. Without one, a note is saved but
-not indexed: its last indexed version stays in the search, the agent that wrote
-it is told why, and it is indexed once a local embedding model is bound. Two
+not indexed: the agent that wrote it is told why, and it is indexed once a
+local embedding model is bound. What was indexed before stays findable until the
+text changes; the search then no longer has the old text. Two
 lessons or proposals that no model may compare both stay as they are, and a
 skill is not distilled; the reason is given. What a person types into a note, a
 skill that ships with the install and files of a repository carry no level.

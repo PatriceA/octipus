@@ -777,6 +777,11 @@ impl CliAgentRun {
     pub async fn control_context(&self) -> Result<String, String> {
         let plan = self.host.work_plan().await?;
         let permission = self.host.permission_run().await?;
+        // Last before the guidance counts as handed over: what is withheld
+        // stays queued.
+        if let Some(why) = self.host.withheld().await {
+            return Err(why);
+        }
         let (presented, live) = self.worker.present_guidance();
         let (guidance, items) = {
             let mut st = self.state();
@@ -951,14 +956,6 @@ impl CliAgentRun {
         if delegation {
             self.set_pause("delegation", true);
         }
-        // A collect answer can be lost without the bridge noticing: with
-        // nothing pending, re-send the last settled batch once.
-        let resent = if name == "collect_children" && self.host.detached_count() == 0 {
-            self.host.redeliver_last()
-        } else {
-            0
-        };
-        let id = uuid::Uuid::new_v4().to_string();
         // What these two hand over counts as delivered: not taken in vain.
         let takes = matches!(name.as_str(), "get_cli_run_context" | "collect_children");
         let before = if takes {
@@ -966,6 +963,15 @@ impl CliAgentRun {
         } else {
             None
         };
+        // A collect answer can be lost without the bridge noticing: with
+        // nothing pending, re-send the last settled batch once.
+        let resent =
+            if name == "collect_children" && before.is_none() && self.host.detached_count() == 0 {
+                self.host.redeliver_last()
+            } else {
+                0
+            };
+        let id = uuid::Uuid::new_v4().to_string();
         let outcome = match &before {
             Some(_) => Ok(ToolOutcome {
                 messages: Vec::new(),
@@ -977,9 +983,12 @@ impl CliAgentRun {
                     .await
             }
         };
-        // The call itself can have raised the level.
+        // The call itself, or what ran beside it, can have raised the level. The
+        // run context has looked for itself, before it took the guidance.
+        let ran = before.is_none();
         let withheld = match before {
             Some(why) => Some(format!("\"{name}\" was not run: {why}")),
+            None if name == "get_cli_run_context" => None,
             None => self
                 .host
                 .withheld()
@@ -989,6 +998,10 @@ impl CliAgentRun {
         let result = match outcome {
             Ok(_) if withheld.is_some() => {
                 let why = withheld.unwrap_or_default();
+                if ran && name == "collect_children" {
+                    // Its results reach the user with the answer instead.
+                    self.host.redeliver_last();
+                }
                 tracing::info!(agent = %self.agent_id, tool = name, %why, "Nothing more is handed to the CLI agent");
                 Ok(
                     json!({ "content": [text(format!("{why} The same holds for every further result: finish with what you have and tell the user."))], "isError": true }),
@@ -1223,8 +1236,18 @@ impl CliAgentRun {
             let snap = self.worker.snapshot();
             let withheld = self.host.withheld().await.is_some();
             if !snap.steering_queue.is_empty() && !snap.aborted && !withheld {
-                self.push("assistant", result);
-                let context = self.control_context().await.map_err(CliError::plain)?;
+                self.push("assistant", result.clone());
+                let context = match self.control_context().await {
+                    Ok(context) => context,
+                    // The level rose since: the guidance goes back.
+                    Err(_) if self.host.withheld().await.is_some() => {
+                        return Ok(format!(
+                            "{result}\n\n{}",
+                            format_collected_results(&collected)
+                        ));
+                    }
+                    Err(e) => return Err(CliError::plain(e)),
+                };
                 self.push("user", format!("Collection interrupted by new guidance. Children remain running; decide whether to steer_child or handle the change after collecting.\n{}\n{context}", format_collected_results(&collected)));
                 let result = self.execute().await?;
                 return if self.host.detached_count() > 0 {
@@ -1545,8 +1568,12 @@ Use list_tools and describe_tool to discover authorized Octipus tools, then call
                 break;
             }
             followups += 1;
-            self.push("assistant", result);
-            let context = self.control_context().await.map_err(CliError::plain)?;
+            self.push("assistant", result.clone());
+            let context = match self.control_context().await {
+                Ok(context) => context,
+                Err(_) if self.host.withheld().await.is_some() => break,
+                Err(e) => return Err(CliError::plain(e)),
+            };
             self.push("user", format!("New guidance: {context}\nReconcile this guidance with completed effects. Apply only outstanding instructions or report their blocker; do not repeat completed actions."));
             result = self.execute().await?;
             if !self.aborted() {
@@ -1573,6 +1600,8 @@ Use list_tools and describe_tool to discover authorized Octipus tools, then call
                 "this CLI reports only at completion"
             } else if snap.iteration >= snap.max_iterations {
                 "the turn budget is exhausted"
+            } else if self.host.withheld().await.is_some() {
+                "the conversation is protected now and stays on local models"
             } else {
                 "the follow-up limit was reached"
             };

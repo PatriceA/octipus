@@ -413,17 +413,23 @@ pub(crate) async fn gather_existing(
         let listed = usize::try_from(MAX_LISTED).unwrap_or(usize::MAX);
         let mut kept = Vec::new();
         for p in proposals {
+            if kept.len() == listed {
+                break;
+            }
             let content = crate::routes::skill_proposals::proposal_content(db, &p.0).await;
-            if kept.len() < listed && fits(db, &content, ceiling).await {
+            if fits(db, &content, ceiling).await {
                 kept.push(p);
             }
         }
         proposals = kept;
         let mut kept = Vec::new();
         for n in notes {
+            if kept.len() == listed {
+                break;
+            }
             let source: Value = serde_json::from_str(&n.3).unwrap_or_default();
             let content = crate::note_embed::note_content(db, &source).await;
-            if kept.len() < listed && fits(db, &content, ceiling).await {
+            if fits(db, &content, ceiling).await {
                 kept.push(n);
             }
         }
