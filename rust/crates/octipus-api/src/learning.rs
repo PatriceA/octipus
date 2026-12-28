@@ -31,7 +31,7 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 
 use crate::AppState;
-use crate::meta_tools::Models;
+use crate::meta_tools::{Models, log_job_usage};
 
 // ── audience ───────────────────────────────────────────────────────────────
 
@@ -1313,11 +1313,23 @@ async fn run(
         );
         let provider = crate::agent_host::KeyedProvider::new(state, model.clone())
             .in_session(session.to_owned());
+        let model = &model;
         async move {
-            provider
+            let done = provider
                 .complete(&call.request)
                 .await
-                .map_err(|e| e.message)
+                .map_err(|e| e.message)?;
+            let workspace = job.workspace_id.as_deref();
+            log_job_usage(
+                db,
+                model,
+                &done.usage,
+                &job.user_id,
+                workspace,
+                "learning_review",
+            )
+            .await;
+            Ok::<_, String>(done)
         }
     };
     let mut budget = initial;
@@ -1525,6 +1537,7 @@ async fn file_memory(
         &Models {
             state: Arc::clone(state),
             session: session.to_owned(),
+            workspace: job.workspace_id.clone(),
         },
         octipus_agent::prompt::SECURITY_PREAMBLE,
         accepted,

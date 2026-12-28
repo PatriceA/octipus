@@ -283,7 +283,7 @@ async fn a_check_uses_the_model_of_the_chats_workspace_or_the_general_one() {
     .unwrap();
     for (workspace, model) in [(None, "general"), (Some(P), mine.as_str())] {
         sqlx::raw_sql(sqlx::AssertSqlSafe(
-            "DELETE FROM memories; DELETE FROM background_jobs".to_owned(),
+            "DELETE FROM memories; DELETE FROM background_jobs; DELETE FROM cost_log".to_owned(),
         ))
         .execute(&db)
         .await
@@ -316,6 +316,25 @@ async fn a_check_uses_the_model_of_the_chats_workspace_or_the_general_one() {
         );
         let asked = std::mem::take(&mut *seen.lock().unwrap());
         let model = model.to_owned();
-        assert_eq!(asked, [(model.clone(), false), (model, true)]);
+        assert_eq!(asked, [(model.clone(), false), (model.clone(), true)]);
+        // Both calls count, against the user when the model is their own.
+        let used: Vec<(String, String, Option<String>, String, i64)> = sqlx::query_as(
+            "SELECT request_type, model_name, workspace_id::text, funding::text, input_tokens::bigint
+               FROM cost_log WHERE user_id = $1::uuid AND model_name <> 'embedder' ORDER BY 1",
+        )
+        .bind(U)
+        .fetch_all(&db)
+        .await
+        .unwrap();
+        let paid = if workspace.is_some() {
+            "own"
+        } else {
+            "install"
+        };
+        let row = |job: &str| {
+            let of = workspace.map(str::to_owned);
+            (job.to_owned(), model.clone(), of, paid.to_owned(), 100)
+        };
+        assert_eq!(used, [row("learning_review"), row("memory_extraction")]);
     }
 }

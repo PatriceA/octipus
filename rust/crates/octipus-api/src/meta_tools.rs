@@ -100,6 +100,8 @@ pub(crate) async fn log_job_usage(
 pub(crate) struct Models {
     pub(crate) state: Arc<AppState>,
     pub(crate) session: String,
+    /// The workspace of `session`, for the usage of the calls.
+    pub(crate) workspace: Option<String>,
 }
 
 impl JudgeModels for Models {
@@ -119,19 +121,30 @@ impl JudgeModels for Models {
         call: BackgroundCall,
     ) -> impl Future<Output = Result<String, String>> + Send {
         let (state, session) = (Arc::clone(&self.state), self.session.clone());
+        let workspace = self.workspace.clone();
         async move {
             use octipus_agent::ChatModel;
             let db = state.db().map_err(|f| f.to_string())?.clone();
-            let row = ModelRegistry::new(db)
+            let row = ModelRegistry::new(db.clone())
                 .get_model(&call.model_config_name)
                 .await
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| format!("model {} not found", call.model_config_name))?;
-            let done = crate::agent_host::KeyedProvider::new(&state, row)
+            let done = crate::agent_host::KeyedProvider::new(&state, row.clone())
                 .in_session(session)
                 .complete(&call.request)
                 .await
                 .map_err(|e| e.message)?;
+            let user = call.request.user_id.as_deref().unwrap_or_default();
+            log_job_usage(
+                &db,
+                &row,
+                &done.usage,
+                user,
+                workspace.as_deref(),
+                call.request_type,
+            )
+            .await;
             Ok(done.content)
         }
     }
@@ -222,6 +235,7 @@ async fn remember(
         &Models {
             state: Arc::clone(state),
             session: caller.session_id.clone(),
+            workspace: caller.workspace_id.clone(),
         },
         octipus_agent::prompt::SECURITY_PREAMBLE,
         vec![Verified {
@@ -372,6 +386,7 @@ async fn learn(state: &Arc<AppState>, db: &PgPool, session_id: &str) -> Result<(
     let models = Models {
         state: Arc::clone(state),
         session: session_id.to_owned(),
+        workspace: workspace_id.clone(),
     };
     let input = ExtractorInput {
         owner: vec![OwnerTurn {
