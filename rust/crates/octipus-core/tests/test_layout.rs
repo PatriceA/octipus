@@ -21,7 +21,7 @@ fn every_test_file_is_a_module_of_its_crates_one_binary() {
                 let Some(module) = name.strip_suffix(".rs") else {
                     continue;
                 };
-                if module != "main" && !main.lines().any(|l| l == format!("mod {module};")) {
+                if module != "main" && !main.lines().any(|l| declares(l, module)) {
                     missing.push(dir.join("tests").join(&name));
                 }
             }
@@ -31,4 +31,34 @@ fn every_test_file_is_a_module_of_its_crates_one_binary() {
         missing.is_empty(),
         "not declared in tests/main.rs: {missing:?}"
     );
+}
+
+/// `mod x;`, `pub mod x;`, `pub(crate) mod x; // note`: whether the line declares `module`.
+fn declares(line: &str, module: &str) -> bool {
+    let line = line.split("//").next().unwrap().trim();
+    let line = line.strip_prefix("pub").map_or(line, |rest| {
+        rest.trim_start()
+            .strip_prefix('(')
+            .map_or(rest, |r| r.split_once(')').map_or(r, |(_, t)| t))
+    });
+    line.trim_start()
+        .strip_prefix("mod ")
+        .and_then(|r| r.trim().strip_suffix(';'))
+        .is_some_and(|name| name.trim() == module)
+}
+
+#[test]
+fn declarations_are_matched_tolerantly() {
+    for line in [
+        "mod a;",
+        "pub mod a;",
+        "pub(crate) mod a;",
+        "  mod  a ; // x",
+        "pub(super) mod a;",
+    ] {
+        assert!(declares(line, "a"), "{line}");
+    }
+    for line in ["mod ab;", "// mod a;", "use a;", "mod a {"] {
+        assert!(!declares(line, "a"), "{line}");
+    }
 }
