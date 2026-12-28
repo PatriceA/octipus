@@ -9,6 +9,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Import from OpenClaw.** The import dialog also reads an OpenClaw setup on
+  the Octipus machine or a pasted `openclaw.json`: MCP servers (switched off,
+  without credentials) and the instruction and memory files of its agents.
+  Skills in OpenClaw's two default skill folders now show on the Skills page.
+  See [MCP-INTEGRATION.md](docs/MCP-INTEGRATION.md#import-from-claude-code-codex-cursor-or-openclaw).
 - **Calendar feed.** Settings → Calendar feed makes a secret link that a
   calendar app subscribes to, with your dated to-dos, goals and scheduled runs.
   Anyone who has the link can read their titles and times; it is shown once, and
@@ -462,7 +467,7 @@ labels reflect blast radius, not contract guarantees.
   programs have on the Octipus machine, or in a pasted configuration, and take
   over the ones ticked. Keys and passwords are not copied, and imported servers
   stay switched off until you review them. See
-  [MCP](docs/MCP-INTEGRATION.md#import-from-claude-code-codex-or-cursor).
+  [MCP](docs/MCP-INTEGRATION.md#import-from-claude-code-codex-cursor-or-openclaw).
 
 - **Trajectory records list the turn's steps, tokens and models.** They were
   empty before. Each step has the model or tool, tokens, duration and outcome,

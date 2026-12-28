@@ -1,5 +1,6 @@
 //! `/api/onboarding/import`: what an administrator can take over from Claude
-//! Code, Codex and Cursor on this machine, or from a pasted configuration.
+//! Code, Codex, Cursor and OpenClaw on this machine, or from a pasted
+//! configuration.
 //! It only lists. The MCP servers and instructions a person then picks are
 //! created through their own routes. No credential is copied: environment
 //! variables and headers are listed by name, and an argument or address that
@@ -197,6 +198,83 @@ fn server(entry: &Map<String, Value>) -> Result<(Map<String, Value>, Vec<String>
     Ok((body, needs))
 }
 
+/// An OpenClaw server entry in the shape [`server`] reads.
+fn openclaw_entry(entry: &Value) -> Value {
+    let Some(mut e) = entry.as_object().cloned() else {
+        return entry.clone();
+    };
+    if e.contains_key("url") {
+        // OpenClaw's kind of connection for an address is SSE unless named.
+        let kind = e.get("transport").or_else(|| e.get("type")).cloned();
+        e.insert("type".into(), kind.unwrap_or_else(|| json!("sse")));
+    }
+    if !e.contains_key("cwd")
+        && let Some(dir) = e.get("workingDirectory").cloned()
+    {
+        e.insert("cwd".into(), dir);
+    }
+    Value::Object(e)
+}
+
+/// How many files one configuration may include in all.
+const MAX_INCLUDES: u8 = 64;
+
+fn merge(into: &mut Value, from: Value) {
+    match (into, from) {
+        (Value::Object(into), Value::Object(from)) => {
+            for (k, v) in from {
+                merge(into.entry(k).or_insert(Value::Null), v);
+            }
+        }
+        (into, from) => *into = from,
+    }
+}
+
+/// `value` with its `$include`s read, as OpenClaw reads them: from the folder
+/// of the including file, never outside `root`, later files and then the
+/// keys beside `$include` winning. `None` when one cannot be read.
+fn included(value: Value, dir: &Path, root: &Path, left: &mut u8) -> Option<Value> {
+    Some(match value {
+        Value::Object(map) => {
+            let mut own = Map::new();
+            let mut include = None;
+            for (k, v) in map {
+                if k == "$include" {
+                    include = Some(v);
+                } else {
+                    own.insert(k, included(v, dir, root, left)?);
+                }
+            }
+            let files = match include {
+                None => return Some(Value::Object(own)),
+                Some(Value::Array(files)) => files,
+                Some(file) => vec![file],
+            };
+            let mut all = Value::Null;
+            for file in files {
+                *left = left.checked_sub(1)?;
+                let path = std::fs::canonicalize(dir.join(file.as_str()?)).ok()?;
+                if !path.starts_with(root) {
+                    return None;
+                }
+                let part = json5::from_str(&read(&path)?).ok()?;
+                merge(&mut all, included(part, path.parent()?, root, left)?);
+            }
+            if !own.is_empty() {
+                merge(&mut all, Value::Object(own));
+            }
+            all
+        }
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .map(|v| included(v, dir, root, left))
+                .collect::<Option<_>>()?,
+        ),
+        other => other,
+    })
+}
+
 /// What was found so far, and the server ids already taken.
 #[derive(Default)]
 struct Found {
@@ -236,17 +314,48 @@ impl Found {
         }
     }
 
-    /// A Claude Code or Cursor JSON file, or a Codex TOML file.
+    fn add_openclaw_servers(&mut self, source: &str, config: &Value) {
+        let servers = config["mcp"]["servers"].as_object().map(|servers| {
+            servers
+                .iter()
+                .map(|(name, e)| (name.clone(), openclaw_entry(e)))
+                .collect()
+        });
+        self.add_servers(source, servers.map(Value::Object).as_ref());
+    }
+
+    /// The file at `path` as instructions, when there is one with text.
+    fn add_instructions(&mut self, source: &str, path: &Path) {
+        let Some(text) = read(path) else { return };
+        let text = js::trim(&text);
+        if text.is_empty() {
+            return;
+        }
+        self.read.push(path.display().to_string());
+        if js::utf16_len(text) > MAX_INSTRUCTIONS {
+            self.problems.push(format!(
+                "{} is longer than {MAX_INSTRUCTIONS} characters. Copy the parts you want by hand.",
+                path.display()
+            ));
+        } else {
+            self.instructions
+                .push(json!({ "source": source, "text": text }));
+        }
+    }
+
+    /// A Claude Code or Cursor JSON file, a Codex TOML file, or an OpenClaw
+    /// JSON5 file.
     fn add_config(&mut self, source: &str, text: &str) -> bool {
         let config = match serde_json::from_str::<Value>(text) {
             Ok(v) => v,
-            Err(_) => match toml::from_str::<Value>(text) {
-                Ok(v) => v,
-                Err(_) => return false,
+            Err(_) => match toml::from_str::<Value>(text).or_else(|_| json5::from_str(text)) {
+                Ok(v) if v.is_object() => v,
+                _ => return false,
             },
         };
         self.add_servers(source, config.get("mcpServers"));
         self.add_servers(source, config.get("mcp_servers"));
+        self.add_openclaw_servers(source, &config);
         for (path, project) in config
             .get("projects")
             .and_then(Value::as_object)
@@ -281,19 +390,179 @@ struct Places {
     claude_dir: PathBuf,
     codex_dir: PathBuf,
     cursor_json: PathBuf,
+    home: PathBuf,
+    /// The home `~` stands for in OpenClaw's paths.
+    openclaw_home: PathBuf,
+    openclaw_dir: PathBuf,
+    openclaw_json: PathBuf,
+    /// `OPENCLAW_WORKSPACE_DIR`.
+    openclaw_workspace: Option<PathBuf>,
+}
+
+/// `~` and `~/…` under `home`.
+fn expand(path: PathBuf, home: &Path) -> PathBuf {
+    match path.strip_prefix("~") {
+        Ok(rest) if rest.as_os_str().is_empty() => home.to_path_buf(),
+        Ok(rest) => home.join(rest),
+        Err(_) => path,
+    }
 }
 
 impl Places {
     fn new(var: impl Fn(&str) -> Option<String>) -> Option<Self> {
-        let var = |k: &str| var(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+        let text = |k: &str| var(k).filter(|v| !v.is_empty());
+        let var = |k: &str| text(k).map(PathBuf::from);
         let home = var("HOME")?;
         let claude = var("CLAUDE_CONFIG_DIR");
+        let openclaw_home = var("OPENCLAW_HOME").map_or_else(|| home.clone(), |p| expand(p, &home));
+        let openclaw_var = |k: &str| var(k).map(|p| expand(p, &openclaw_home));
+        let openclaw_dir = openclaw_var("OPENCLAW_STATE_DIR").unwrap_or_else(|| {
+            match text("OPENCLAW_PROFILE").filter(|p| p != "default") {
+                Some(profile) => openclaw_home.join(format!(".openclaw-{profile}")),
+                // Its earlier name, used while there is no `.openclaw`.
+                None => {
+                    let dir = openclaw_home.join(".openclaw");
+                    let old = openclaw_home.join(".clawdbot");
+                    if !dir.exists() && old.is_dir() {
+                        old
+                    } else {
+                        dir
+                    }
+                }
+            }
+        });
         Some(Self {
             claude_json: claude.as_ref().unwrap_or(&home).join(".claude.json"),
             claude_dir: claude.unwrap_or_else(|| home.join(".claude")),
             codex_dir: var("CODEX_HOME").unwrap_or_else(|| home.join(".codex")),
             cursor_json: home.join(".cursor").join("mcp.json"),
+            openclaw_json: openclaw_var("OPENCLAW_CONFIG_PATH").unwrap_or_else(|| {
+                let file = openclaw_dir.join("openclaw.json");
+                let old = openclaw_dir.join("clawdbot.json");
+                if !file.exists() && old.is_file() {
+                    old
+                } else {
+                    file
+                }
+            }),
+            openclaw_workspace: openclaw_var("OPENCLAW_WORKSPACE_DIR"),
+            openclaw_home,
+            openclaw_dir,
+            home,
         })
+    }
+
+    /// The workspaces of OpenClaw's agents, each with a label.
+    fn openclaw_workspaces(&self, config: &Value) -> Vec<(String, PathBuf)> {
+        let path = |v: &Value| {
+            v.as_str()
+                .filter(|s| !s.is_empty())
+                .map(|s| expand(PathBuf::from(s), &self.openclaw_home))
+                .map(|p| self.openclaw_dir.join(p))
+        };
+        let agents = &config["agents"];
+        let shared = path(&agents["defaults"]["workspace"]);
+        let main = self
+            .openclaw_workspace
+            .clone()
+            .or_else(|| shared.clone())
+            .unwrap_or_else(|| self.openclaw_dir.join("workspace"));
+        let mut all = vec![("OpenClaw".to_owned(), main)];
+        // `agents.entries` by id, and the older `agents.list`.
+        let entries = agents["entries"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(id, a)| (id.as_str(), a));
+        let list = agents["list"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|a| Some((a["id"].as_str()?, a)));
+        for (id, agent) in entries.chain(list) {
+            // An id is a folder name in the two paths derived from it.
+            if id.contains(['/', '\\']) || id.starts_with('.') {
+                continue;
+            }
+            let dir = path(&agent["workspace"]).unwrap_or_else(|| {
+                shared.as_ref().map_or_else(
+                    || self.openclaw_dir.join(format!("workspace-{id}")),
+                    |s| s.join(id),
+                )
+            });
+            if !all.iter().any(|(_, known)| *known == dir) {
+                all.push((format!("OpenClaw agent {id}"), dir));
+            }
+        }
+        all
+    }
+
+    fn find_openclaw(&self, found: &mut Found) {
+        let mut config = Value::Null;
+        if let Some(text) = read(&self.openclaw_json) {
+            let file = self.openclaw_json.display().to_string();
+            found.read.push(file.clone());
+            let root = self
+                .openclaw_json
+                .parent()
+                .and_then(|d| std::fs::canonicalize(d).ok());
+            let mut left = MAX_INCLUDES;
+            match json5::from_str(&text)
+                .ok()
+                .zip(root)
+                .and_then(|(v, root)| included(v, &root, &root, &mut left))
+            {
+                Some(v) => config = v,
+                None => found
+                    .problems
+                    .push(format!("{file} or a file it includes could not be read.")),
+            }
+        }
+        found.add_openclaw_servers("OpenClaw", &config);
+        // The Skills page reads these two by itself.
+        let mounted = [".openclaw/skills", ".openclaw/workspace/skills"].map(|p| self.home.join(p));
+        let mut skills = vec![self.openclaw_dir.join("skills")];
+        for (label, dir) in self.openclaw_workspaces(&config) {
+            for file in [
+                "AGENTS.md",
+                "SOUL.md",
+                "IDENTITY.md",
+                "USER.md",
+                "TOOLS.md",
+                "MEMORY.md",
+            ] {
+                found.add_instructions(&format!("{label} {file}"), &dir.join(file));
+            }
+            let daily = std::fs::read_dir(dir.join("memory"))
+                .into_iter()
+                .flatten()
+                .filter_map(Result::ok)
+                .filter(|e| e.path().extension().is_some_and(|x| x == "md"))
+                .count();
+            if daily > 0 {
+                found.problems.push(format!(
+                    "The {daily} memory notes in {} are not imported.",
+                    dir.join("memory").display()
+                ));
+            }
+            skills.push(dir.join("skills"));
+        }
+        let extra = config["skills"]["load"]["extraDirs"].as_array();
+        skills.extend(
+            extra
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(|s| expand(PathBuf::from(s), &self.openclaw_home)),
+        );
+        for dir in skills {
+            if !mounted.contains(&dir) && dir.is_dir() {
+                found.problems.push(format!(
+                    "The skills in {} are not on the Skills page: add the folder to the setting skills.externalDirectories to use them.",
+                    dir.display()
+                ));
+            }
+        }
     }
 
     fn find(&self, found: &mut Found) {
@@ -311,27 +580,9 @@ impl Places {
                 }
             }
         }
-        for (source, path) in [
-            ("Claude Code", self.claude_dir.join("CLAUDE.md")),
-            ("Codex", self.codex_dir.join("AGENTS.md")),
-        ] {
-            let Some(text) = read(&path) else { continue };
-            let text = js::trim(&text);
-            if text.is_empty() {
-                continue;
-            }
-            found.read.push(path.display().to_string());
-            if js::utf16_len(text) > MAX_INSTRUCTIONS {
-                found.problems.push(format!(
-                    "{} is longer than {MAX_INSTRUCTIONS} characters. Copy the parts you want by hand.",
-                    path.display()
-                ));
-            } else {
-                found
-                    .instructions
-                    .push(json!({ "source": source, "text": text }));
-            }
-        }
+        found.add_instructions("Claude Code", &self.claude_dir.join("CLAUDE.md"));
+        found.add_instructions("Codex", &self.codex_dir.join("AGENTS.md"));
+        self.find_openclaw(found);
     }
 }
 
@@ -390,6 +641,11 @@ pub(crate) async fn pasted(
             StatusCode::BAD_REQUEST,
             json!({ "error": "This is neither JSON nor TOML. Paste the whole file." }),
         ));
+    }
+    if text.contains("$include") {
+        found
+            .problems
+            .push("The files this one includes ($include) are not part of the text.".into());
     }
     Ok(Reply::ok(found.json()))
 }
@@ -508,5 +764,135 @@ mod tests {
         );
         assert_eq!(v["problems"].as_array().unwrap().len(), 2, "{v}");
         assert_eq!(v["read"].as_array().unwrap().len(), 5);
+    }
+
+    /// What OpenClaw 2026.12 writes: JSON5 with `$include`, `mcp.servers`,
+    /// per-agent workspaces and their files.
+    #[test]
+    fn an_openclaw_setup_is_found() {
+        let home = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = home.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            ".openclaw/openclaw.json",
+            r#"{
+              // comments and trailing commas are allowed
+              mcp: { $include: "./mcp.json5" },
+              agents: {
+                entries: { main: {}, work: { workspace: "~/work-ws" }, "../up": {} },
+              },
+              skills: { load: { extraDirs: ["~/more-skills"] } },
+            }"#,
+        );
+        write(
+            ".openclaw/mcp.json5",
+            &format!(
+                "{{ servers: {{ docs: {{ url: 'https://d.example/mcp', headers: {{ Authorization: 'Bearer {KEY}' }} }},
+                   git: {{ command: 'gh-mcp', args: ['--token', '{KEY}'], env: {{ GITHUB_TOKEN: {{ source: 'env', id: 'T' }} }},
+                          workingDirectory: '/srv' }} }} }}"
+            ),
+        );
+        write(".openclaw/workspace/AGENTS.md", "Be brief.");
+        write(".openclaw/workspace/SOUL.md", "Kind.");
+        write(".openclaw/workspace/MEMORY.md", "");
+        write(".openclaw/workspace/memory/2026-01-01.md", "x");
+        write(".openclaw/workspace/skills/a/SKILL.md", "x");
+        write("work-ws/USER.md", "Sam.");
+        write("work-ws/skills/b/SKILL.md", "x");
+        write("more-skills/c/SKILL.md", "x");
+        let home_dir = home.path().display().to_string();
+        let places = |extra: &'static str, value: String| {
+            let home_dir = home_dir.clone();
+            Places::new(move |k| match k {
+                "HOME" => Some(home_dir.clone()),
+                k if k == extra => Some(value.clone()),
+                _ => None,
+            })
+            .unwrap()
+        };
+        let mut found = Found::default();
+        places("", String::new()).find(&mut found);
+        let v = found.json();
+        assert_eq!(
+            v["servers"],
+            json!([
+                {"name": "docs", "source": "OpenClaw", "exists": false,
+                 "needs": ["header Authorization"],
+                 "server": {"name": "docs", "isEnabled": false, "transport": "sse",
+                            "sseUrl": "https://d.example/mcp", "postUrl": "https://d.example/mcp"}},
+                {"name": "git", "source": "OpenClaw", "exists": false,
+                 "needs": ["argument 2", "variable GITHUB_TOKEN"],
+                 "server": {"name": "git", "isEnabled": false, "transport": "stdio",
+                            "command": "gh-mcp", "args": ["--token", FILL_IN], "cwd": "/srv",
+                            "env": {"GITHUB_TOKEN": ""}}},
+            ])
+        );
+        assert!(!v.to_string().contains(KEY), "{v}");
+        assert_eq!(
+            v["instructions"],
+            json!([
+                {"source": "OpenClaw AGENTS.md", "text": "Be brief."},
+                {"source": "OpenClaw SOUL.md", "text": "Kind."},
+                {"source": "OpenClaw agent work USER.md", "text": "Sam."},
+            ])
+        );
+        let problems = v["problems"].to_string();
+        assert!(problems.contains("The 1 memory notes"), "{problems}");
+        assert!(problems.contains("work-ws/skills"), "{problems}");
+        assert!(problems.contains("more-skills"), "{problems}");
+        // The Skills page reads the main workspace's skills by itself.
+        assert_eq!(v["problems"].as_array().unwrap().len(), 3, "{problems}");
+
+        // An include outside the config's folder is not read.
+        let stray = outside.path().join("stray.json5");
+        std::fs::write(&stray, "{ servers: { x: { command: 'x' } } }").unwrap();
+        let config = outside.path().join("sub/openclaw.json");
+        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+        std::fs::write(&config, "{ mcp: { $include: '../stray.json5' } }").unwrap();
+        let mut found = Found::default();
+        places("OPENCLAW_CONFIG_PATH", config.display().to_string()).find(&mut found);
+        assert!(found.servers.is_empty());
+        assert!(
+            found
+                .problems
+                .iter()
+                .any(|p| p.contains("could not be read")),
+            "{:?}",
+            found.problems
+        );
+
+        // The earlier name, and a named profile.
+        write(".clawdbot/clawdbot.json", "{}");
+        assert!(
+            places("", String::new())
+                .openclaw_json
+                .ends_with(".openclaw/openclaw.json")
+        );
+        std::fs::remove_dir_all(home.path().join(".openclaw")).unwrap();
+        assert!(
+            places("", String::new())
+                .openclaw_json
+                .ends_with(".clawdbot/clawdbot.json")
+        );
+        assert!(
+            places("OPENCLAW_PROFILE", "lab".into())
+                .openclaw_json
+                .ends_with(".openclaw-lab/openclaw.json")
+        );
+    }
+
+    #[test]
+    fn a_pasted_openclaw_file_is_read() {
+        let mut found = Found::default();
+        assert!(found.add_config(
+            "Pasted",
+            "{ mcp: { servers: { web: { url: 'https://w.example/mcp', transport: 'streamable-http', }, }, }, }"
+        ));
+        assert_eq!(found.servers[0]["server"]["transport"], "streamable-http");
+        assert!(!Found::default().add_config("Pasted", "just words"));
     }
 }
