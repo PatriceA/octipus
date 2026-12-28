@@ -35,10 +35,11 @@ async fn the_agent_reads_with_a_released_tool_of_a_connection() {
     tab.fill(&here("[name=name]"), "Plants").await;
     tab.pick(&here("[name=protectionLevel]"), "1").await;
     tab.fill(&here("[name=command]"), "octipus-mcp").await;
-    let data = format!("/tmp/plants-{}.json", std::process::id());
+    let files = tempfile::tempdir().unwrap();
+    let data = files.path().join("plants.json");
     tab.fill(
         &here("[name=args]"),
-        &format!("practice-server\n--data\n{data}"),
+        &format!("practice-server\n--data\n{}", data.display()),
     )
     .await;
     tab.click(&here("form button[type=submit]"), "Add").await;
