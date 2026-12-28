@@ -834,6 +834,31 @@ impl Begun {
     fn done(self) {
         let _ = std::fs::remove_file(&self.path);
     }
+
+    /// After a failure. When the row could not be put back, or nobody knows
+    /// what became of it, the note stays for the next start.
+    fn undone<T>(self, name: &str, row: Result<T, sqlx::Error>) {
+        match row {
+            Ok(_) => self.done(),
+            Err(e) => tracing::error!(
+                plugin = name,
+                error = %e,
+                "A failed install or upgrade is undone at the next start"
+            ),
+        }
+    }
+
+    /// Forget what earlier ones of `name` left behind.
+    fn forget(root: &Path, name: &str) {
+        for path in entries(root).unwrap_or_default() {
+            let shown = path.file_name().unwrap_or_default().to_string_lossy();
+            let of_name = shown.split_once(BEGUN).is_some_and(|(n, _)| n == name);
+            let unused = |f: std::fs::File| f.try_lock().is_ok();
+            if of_name && std::fs::File::open(&path).is_ok_and(unused) {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
 }
 
 /// What `dir` holds; nothing when it does not exist yet.
@@ -1648,10 +1673,8 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
             .bind(&name)
             .execute(&self.db)
             .await;
-            if let Err(e) = off {
-                begun.into_iter().for_each(Begun::done);
-                return Err(cleanup(e.into()));
-            }
+            // It may be off all the same, so the note stays.
+            off.map_err(|e| cleanup(e.into()))?;
             if current.enabled {
                 self.host.sync().await;
             }
@@ -1670,13 +1693,8 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
             .bind(origin.to_string())
             .execute(&self.db)
             .await;
-            let claimed = match claimed {
-                Ok(claimed) => claimed,
-                Err(e) => {
-                    note.done();
-                    return Err(cleanup(e.into()));
-                }
-            };
+            // It may be there all the same, so the note stays.
+            let claimed = claimed.map_err(|e| cleanup(e.into()))?;
             if claimed.rows_affected() == 0 {
                 note.done();
                 let existing = self
@@ -1692,6 +1710,7 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
                     ),
                 )));
             }
+            Begun::forget(&self.plugins_root(), &name);
             begun = Some(note);
         }
         let settings = previous
@@ -1718,23 +1737,18 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
             }
             Err(e) => {
                 let _ = std::fs::remove_dir_all(&named);
-                if let Some(p) = &previous {
-                    if p.enabled {
-                        let _ = sqlx::query(
-                            "UPDATE plugin_packages SET enabled = true WHERE name = $1",
-                        )
-                        .bind(&name)
-                        .execute(&self.db)
-                        .await;
+                if let Some(note) = begun {
+                    let undo = if previous.is_some() {
+                        "UPDATE plugin_packages SET enabled = true WHERE name = $1"
+                    } else {
+                        "DELETE FROM plugin_packages WHERE name = $1"
+                    };
+                    let undo = sqlx::query(undo).bind(&name).execute(&self.db).await;
+                    note.undone(&name, undo);
+                    if previous.is_some() {
                         self.host.sync().await;
                     }
-                } else {
-                    let _ = sqlx::query("DELETE FROM plugin_packages WHERE name = $1")
-                        .bind(&name)
-                        .execute(&self.db)
-                        .await;
                 }
-                begun.into_iter().for_each(Begun::done);
                 return Err(e);
             }
         };
@@ -2581,6 +2595,10 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
             store_above = delete_above(&mut tx, name, cap_after).await?;
         }
         tx.commit().await?;
+        if change.enabled.is_some() {
+            // The admin decided now.
+            Begun::forget(&self.plugins_root(), name);
+        }
         if store_above.0 > 0 {
             self.audit(actor, "store_deleted_above_max_protection", name, json!({ "version": row.version, "maxProtection": cap_after, "previous": cap_before, "entries": store_above.0, "users": store_above.1 })).await?;
         }

@@ -11,8 +11,8 @@ mod common;
 use common::{Pg, repo_root};
 use octipus_plugins::declarations::SandboxHost;
 use octipus_plugins::service::{
-    ConsentRequest, InstallOptions, NoHost, PluginConfig, PluginPackageError, PluginPackages,
-    PluginVault,
+    Change, ConsentRequest, InstallOptions, NoHost, PluginConfig, PluginPackageError,
+    PluginPackages, PluginVault,
 };
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
@@ -189,6 +189,14 @@ async fn consent_refuses_another_hash_and_installs_the_one_shown() {
     // Without a note its files may only be on a disk that is not there today.
     assert_eq!(names, ["unpinned", "wasm-echo"]);
     assert!(rows[1].enabled && !was_on.exists() && !began.exists());
+    // What the admin decides later counts more than what a failure left.
+    let off = Change {
+        enabled: Some(false),
+        ..Default::default()
+    };
+    let was_on = note("wasm-echo.begun-1-b", &json!({"on": staged.content_hash}));
+    svc.configure("wasm-echo", &off, ACTOR).await.unwrap();
+    assert!(!was_on.exists());
     // Killed after it: only the old files are left over.
     std::fs::create_dir(&aside).unwrap();
     std::fs::write(aside.join("echo.wasm"), "older").unwrap();

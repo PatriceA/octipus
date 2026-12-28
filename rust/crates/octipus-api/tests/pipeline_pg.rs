@@ -6670,10 +6670,13 @@ async fn skills_exports_topic_writes_and_registry_routes_native() {
         (status, body),
         (StatusCode::OK, json!({"error": "Assignment not found"}))
     );
-    let (status, _, _) = w
+    let (status, body, _) = w
         .call_json("PATCH", "/api/skills/topics/nope", &admin, &json!({}))
         .await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        (status, body),
+        (StatusCode::OK, json!({"error": "Assignment not found"}))
+    );
 
     let (status, _, _) = w
         .call_json(

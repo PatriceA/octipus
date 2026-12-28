@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read as _, Write};
 
-use calamine::{Data, DataRef, Reader as _, Sheets};
+use calamine::{Data, DataRef, Reader as _, Xls, Xlsb, Xlsx};
 
 /// The most all parts of one file may expand to together.
 const UNPACKED_MAX: u64 = 256 << 20;
@@ -50,41 +50,63 @@ impl Left {
     }
 }
 
+/// How an .xls begins.
+const COMPOUND_FILE: &[u8] = &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+
+type File = Cursor<Vec<u8>>;
+
+enum Sheets {
+    Xls(Xls<File>),
+    Xlsx(Xlsx<File>),
+    Xlsb(Xlsb<File>),
+}
+
 /// An open workbook. The limits count for all its sheets together.
 pub struct Book {
-    sheets: Sheets<Cursor<Vec<u8>>>,
+    sheets: Sheets,
     left: Left,
 }
 
 impl Book {
     /// # Errors
     /// It is no xlsx, xlsm, xlsb or xls file, or too large.
-    pub fn open(mut bytes: Vec<u8>) -> Result<Self, SheetError> {
+    pub fn open(bytes: Vec<u8>) -> Result<Self, SheetError> {
         let mut left = Left {
             cells: CELLS_MAX,
             text: TEXT_MAX,
         };
-        let mut unpacked = 0;
-        if let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(&bytes)) {
-            if zip.index_for_name("[Content_Types].xml").is_none() {
-                return Err(unreadable("Only Excel spreadsheets can be read"));
-            }
-            unpacked = check_unpacked(&mut zip, UNPACKED_MAX)?;
-        } else {
+        // An .xls may hold or end with a zip too, so its beginning decides.
+        if bytes.starts_with(COMPOUND_FILE) {
             // calamine builds the whole tables of these when it opens them.
-            bytes = measured_xls(&bytes, &mut left)?;
+            let file = Cursor::new(measured_xls(&bytes, &mut left)?);
+            let sheets = Sheets::Xls(calamine::open_workbook_from_rs(file).map_err(unreadable)?);
+            return Ok(Self { sheets, left });
         }
-        let sheets =
-            calamine::open_workbook_auto_from_rs(Cursor::new(bytes)).map_err(unreadable)?;
-        if sheets.sheet_names().len() as u64 * unpacked > READ_MAX {
+        let mut zip = zip::ZipArchive::new(Cursor::new(&bytes)).map_err(unreadable)?;
+        let unpacked = check_unpacked(&mut zip, UNPACKED_MAX)?;
+        // Not the OpenDocument reader, which writes repeated cells out at once.
+        let file = Cursor::new(bytes);
+        let sheets = match calamine::open_workbook_from_rs(file.clone()) {
+            Ok(book) => Sheets::Xlsx(book),
+            Err(e) => {
+                let book = calamine::open_workbook_from_rs(file);
+                Sheets::Xlsb(book.map_err(|_: calamine::XlsbError| unreadable(e))?)
+            }
+        };
+        let book = Self { sheets, left };
+        if book.names().len() as u64 * unpacked > READ_MAX {
             return Err(SheetError::TooLarge);
         }
-        Ok(Self { sheets, left })
+        Ok(book)
     }
 
     #[must_use]
     pub fn names(&self) -> Vec<String> {
-        self.sheets.sheet_names()
+        match &self.sheets {
+            Sheets::Xls(book) => book.sheet_names(),
+            Sheets::Xlsx(book) => book.sheet_names(),
+            Sheets::Xlsb(book) => book.sheet_names(),
+        }
     }
 
     /// The cells of the sheet `name`. The table between its first and last row
@@ -132,7 +154,6 @@ impl Book {
                 }
                 return Ok(rows);
             }
-            Sheets::Ods(_) => return Err(unreadable("Only Excel spreadsheets can be read")),
         }
         if let Some((first, last)) = columns(&rows) {
             let columns = (last - first) as usize + 1;
@@ -455,6 +476,30 @@ mod tests {
         assert_eq!(check_unpacked(&mut zip, 999), Err(SheetError::TooLarge));
     }
 
+    #[test]
+    fn an_opendocument_file_is_not_opened() {
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let kind = "application/vnd.oasis.opendocument.spreadsheet";
+        let cells = "<office:document-content><office:body><office:spreadsheet>\
+            <table:table table:name=\"A\"><table:table-row><table:table-cell \
+            office:value-type=\"string\"><text:p>x</text:p></table:table-cell></table:table-row>\
+            </table:table></office:spreadsheet></office:body></office:document-content>";
+        for (name, body) in [
+            ("mimetype", kind),
+            ("[Content_Types].xml", "<Types/>"),
+            ("META-INF/manifest.xml", "<manifest:manifest/>"),
+            ("content.xml", cells),
+        ] {
+            let packed = zip::write::SimpleFileOptions::default();
+            zip.start_file(name, packed).unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+        }
+        let file = zip.finish().unwrap().into_inner();
+        let auto = calamine::open_workbook_auto_from_rs(Cursor::new(file.clone()));
+        assert!(matches!(auto, Ok(calamine::Sheets::Ods(_))));
+        assert!(Book::open(file).is_err());
+    }
+
     fn record(kind: u16, data: &[u8]) -> Vec<u8> {
         let len = u16::try_from(data.len()).unwrap();
         [&kind.to_le_bytes()[..], &len.to_le_bytes(), data].concat()
@@ -508,6 +553,9 @@ mod tests {
         let long = [record(TEXTS, &long)];
         assert_eq!(read(xls(&long, &often)), Err(SheetError::TooLarge));
         assert_eq!(read(xls(&long, &often[..99])).unwrap().len(), 99);
+        // A zip in or after it changes nothing.
+        let both = [xls(&texts, &far), xlsx("", "x")].concat();
+        assert_eq!(read(both), Err(SheetError::TooLarge));
         assert!(Book::open(b"no spreadsheet".to_vec()).is_err());
     }
 }
