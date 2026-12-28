@@ -19,6 +19,8 @@ use octipus_memory::judge::{JudgeAction, JudgeContext, JudgeModels, judge_and_ap
 use octipus_memory::owner_messages::{load_recent_owner_messages, verify_owner_quotes};
 use octipus_memory::quote_basis::{Verified, check_quote_basis};
 use octipus_memory::repository::ScoredMemory;
+use octipus_models::registry::{ModelConfigRow, ModelRegistry, UsageCall};
+use octipus_models::{Usage, UsageOptions};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -55,6 +57,43 @@ fn mark_remembered(key: String) {
         .insert(key, Instant::now() + REMEMBER_TTL);
 }
 
+/// Logs what a background job of `user` in `workspace` used on `row`: paid by
+/// the install, or by the user when the model is their own.
+pub(crate) async fn log_job_usage(
+    db: &PgPool,
+    row: &ModelConfigRow,
+    usage: &Usage,
+    user: &str,
+    workspace: Option<&str>,
+    request_type: &str,
+) {
+    let logged = ModelRegistry::new(db.clone())
+        .log_usage_with_cost(
+            &UsageCall {
+                user_id: user,
+                model_name: &row.name,
+                input_tokens: usage.input_tokens,
+                output_tokens: usage.output_tokens,
+                provider: Some(&row.provider),
+                lookup_by_model_id: false,
+            },
+            UsageOptions {
+                request_type: Some(request_type.into()),
+                cached_input_tokens: usage.cache_read_tokens,
+                cache_creation_tokens: Some(usage.cache_creation_tokens),
+                reported_cost: usage.reported_cost.map(|c| json!(c)),
+                usage_available: Some(usage.available),
+                workspace_id: workspace.map(str::to_owned),
+                funding: Some(row.job_funding()),
+                ..Default::default()
+            },
+        )
+        .await;
+    if let Err(err) = logged {
+        tracing::error!(%err, "Usage persistence failed");
+    }
+}
+
 /// The install's models for the memory judge: the bound embedder, the LLM
 /// judge on the background row it names. What they read comes from `session`:
 /// its protection level decides what may leave for a remote model.
@@ -83,7 +122,7 @@ impl JudgeModels for Models {
         async move {
             use octipus_agent::ChatModel;
             let db = state.db().map_err(|f| f.to_string())?.clone();
-            let row = octipus_models::registry::ModelRegistry::new(db)
+            let row = ModelRegistry::new(db)
                 .get_model(&call.model_config_name)
                 .await
                 .map_err(|e| e.to_string())?

@@ -218,6 +218,17 @@ async fn consolidation_keeps_what_was_decided() {
         seen.iter().map(|c| c["model"].clone()).collect()
     };
     assert_eq!(models, ["jobs-model"]);
+    let used: Vec<(String, String, Option<String>)> =
+        sqlx::query_as("SELECT request_type, model_name, workspace_id::text FROM cost_log")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let expected = (
+        "lesson-note-merge".into(),
+        "jobs-model".into(),
+        Some(WS.into()),
+    );
+    assert_eq!(used, [expected]);
     let live: Vec<(String, String)> =
         sqlx::query_as("SELECT id::text, body FROM notes WHERE archived_at IS NULL ORDER BY id")
             .fetch_all(&pool)
