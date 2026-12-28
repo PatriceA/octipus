@@ -954,10 +954,11 @@ async fn run_child(
     // The fork's own row: the model its seed was sent on.
     let fork_row = match (&fork_seed, &parent_handle) {
         (Some(seed), Some(h)) => {
+            let parent = h.context();
             let choice = ModelChoice {
                 model_id: seed.model.clone(),
-                name: h.context().model_name.unwrap_or_default(),
-                from_workspace: false,
+                name: parent.model_name.unwrap_or_default(),
+                from_workspace: parent.model_from_workspace,
             };
             match row_for(&registry, &host, &who, &caller.user_id, &choice).await {
                 Ok(r) => protect_row(&state, &caller, r)
@@ -1343,7 +1344,7 @@ async fn run_child(
             ModelChoice {
                 model_id: start_row.model_id.clone(),
                 name: start_row.name.clone(),
-                from_workspace: false,
+                from_workspace: start_row.from_workspace,
             }
         } else {
             route.model.clone()

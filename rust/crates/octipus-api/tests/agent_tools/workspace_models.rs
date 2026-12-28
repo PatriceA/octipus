@@ -457,3 +457,40 @@ async fn the_lane_list_and_a_refusal_name_the_model_of_a_role() {
     pool.close().await;
     drop(pg);
 }
+
+/// A forked child goes on with its parent's model, and shows as well that the
+/// workspace chose it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_fork_shows_that_its_model_is_the_workspaces() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(vec![
+        json!({"when": "FORK-RUN", "content": "", "tool_calls": [
+            call("sp", "spawn_child", &json!({"role": "coding", "taskBrief": "FORK-CHILD check it", "fork": true})),
+        ]}),
+        json!({"when": "FORK-CHILD", "content": "FORK-DONE"}),
+    ])
+    .await;
+    let _folders = Folders::new(&pool, &fake).await;
+    add(&pool, &["ws-model", "lane-model"]).await;
+    role_tools(&pool, "coding", &json!(["filesystem", "shell"])).await;
+    let app = router(whole(&pool));
+    // The chat's model is that of its role, so a fork is told from a child on
+    // its lane.
+    let mut set = everywhere("lane-model");
+    set.push(role("general", "ws-model"));
+    save(&app, WS_A, set).await;
+    chat(&app, "FORK-RUN delegate it").await;
+    settled_child(&pool, "coding").await;
+    assert_eq!(asked(&fake, "You are now a FORK").await, "ws-model");
+    let runs = controls(&app).await["runs"].clone();
+    let fork = runs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["role"] == "coding")
+        .unwrap();
+    assert_eq!(fork["fromWorkspace"], true, "{runs}");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}

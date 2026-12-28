@@ -833,6 +833,7 @@ mod tests {
             root,
             spoken: false,
             model_name: None,
+            model_from_workspace: false,
             run_id: None,
             content_storage_off: false,
             companion_briefing: false,
