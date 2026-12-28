@@ -69,6 +69,11 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    ignore:
+      # Its ref is the Rust version, not a release of the action, and it has
+      # refs for releases that do not exist yet (1.120.0 was proposed while
+      # 1.101.0 was the newest). Raise it by hand with rust/rust-toolchain.toml.
+      - dependency-name: "dtolnay/rust-toolchain"
     groups:
       # Bundle routine action patch/minor bumps into one PR; majors still come
       # individually so version jumps get their own review.
