@@ -103,7 +103,7 @@ export function WorkspaceModels({ workspaceId, models, onChange }: {
 
   return <section className="setup-card project-form" aria-labelledby="setup-models-title">
     <h2 id="setup-models-title">Models</h2>
-    <p className="project-hint">Models for the work of this workspace. The general setting is that of the Topics page, or your own model for the topic. The primary does the work, the backup steps in when it fails, and the executor runs steps that are already planned. A model you choose in a chat goes first.</p>
+    <p className="project-hint">Models for the work of this workspace. The general setting is that of the Topics page, or your own model for the topic. The primary does the work, and the executor runs steps that are already planned. The backup steps in for agents and pipeline steps when their model fails, not for the chat&apos;s own answer. A model you choose in a chat goes first.</p>
     {!options && (query.isError
       ? <div role="alert" className="project-error"><p>The models could not be loaded. {query.error.message}</p>
         <button type="button" className="project-link" onClick={() => void query.refetch()}>Retry <RefreshCw size={13} aria-hidden /></button></div>

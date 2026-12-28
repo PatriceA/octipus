@@ -253,6 +253,7 @@ test('background jobs have a primary only', async ({ authenticatedPage: page }) 
   const row = page.getByRole('list', { name: 'Models by topic' }).getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Background' }) });
   await expect(row).toContainText('no backup and no executor');
   await expect(row.getByRole('combobox')).toHaveCount(1);
+  await expect(page.getByText('The backup steps in for agents and pipeline steps when their model fails, not for the chat\'s own answer.')).toBeVisible();
   await field(page, 'Background: Primary').selectOption('small-model');
   await save(page).click();
   await expect.poll(() => puts.at(-1)?.body.models).toEqual([{ scope: 'topic', name: 'background', slot: 'primary', modelName: 'small-model' }]);
