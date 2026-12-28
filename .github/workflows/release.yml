@@ -3,7 +3,9 @@ name: Release
 # Tag-driven release. Push a `v*` tag (e.g. `v0.3` or `v0.3.0`) to:
 #   1. gate on the core CI checks (typecheck · lint · test),
 #   2. sync package versions to the tag,
-#   3. cut a GitHub Release with notes extracted from CHANGELOG.md.
+#   3. cut a GitHub Release with notes extracted from CHANGELOG.md, carrying
+#      the install archives scripts/install.sh downloads (backend binaries,
+#      web app, migrations; scripts/package-release.sh) per platform.
 #
 # CHANGELOG curation stays manual — this only reads it.
 
@@ -57,8 +59,95 @@ jobs:
           name: windows-sandbox-release
           path: native/bin/*
           if-no-files-found: error
+  web-dist:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+      - uses: ./.github/actions/node-setup
+        with:
+          cache: ''
+      # As rust/Dockerfile's web stage: web/ imports shared modules from src/,
+      # which resolve their packages from the root node_modules.
+      - run: npm ci --include=dev --ignore-scripts
+      - run: npm ci --include=dev && npm run build
+        working-directory: web
+        env:
+          NEXT_PUBLIC_API_PORT: '3005'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-dist
+          path: web/dist
+          if-no-files-found: error
+
+  # One install archive per platform. Linux builds run in the Debian bookworm
+  # Rust image (as rust/Dockerfile), so the binaries need glibc 2.36, not the
+  # runner's. Only Linux x86_64 embeds the Postgres bundle (build.rs PINS);
+  # the other targets are optional: their failure does not block the release,
+  # and install.sh builds from source where no archive exists.
+  backend:
+    needs: web-dist
+    name: backend ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.optional }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      id-token: write # sign the build provenance attestation
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, optional: false }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm, optional: true }
+          - { target: aarch64-apple-darwin, os: macos-latest, optional: true }
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      TARGET: ${{ matrix.target }}
+      # Symbol tables are 50 MB of the 320 MB `octipus`; panics still print
+      # messages, backtraces lose function names.
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+      - name: Build (Linux, bookworm image)
+        if: runner.os == 'Linux'
+        run: |
+          # rust/rust-toolchain.toml pins the compiler inside the image.
+          docker run --rm -e CARGO_PROFILE_RELEASE_STRIP -v "$PWD:/src" -w /src/rust rust:bookworm \
+            cargo build --release --locked --bin octipus --bin octipus-mcp
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        working-directory: rust
+        run: cargo build --release --locked --bin octipus --bin octipus-mcp
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: web-dist
+      - name: Package
+        run: |
+          scripts/package-release.sh "$TARGET" rust/target/release web-dist dist "$RELEASE_TAG"
+          rust/target/release/octipus --version
+      # Verify with `gh attestation verify <archive> --repo PatriceA/octipus`.
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: octipus-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
   release:
-    needs: windows-sandbox
+    needs: [windows-sandbox, backend]
     permissions:
       contents: write # create the GitHub Release
     name: Release ${{ inputs.tag || github.ref_name }}
@@ -148,6 +237,12 @@ jobs:
           name: windows-sandbox-release
           path: native/bin
 
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: octipus-*
+          path: dist
+          merge-multiple: true
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
@@ -159,4 +254,5 @@ jobs:
           files: |
             native/bin/octipus-sandbox.exe
             native/bin/octipus-sandbox.exe.sha256
+            dist/*
 

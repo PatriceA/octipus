@@ -1,7 +1,8 @@
 # Heavy testing before the full version
 
-Status: **step 0 done, step 1 built (its 20 clean runs in a row come from the nightly runs), steps 2, 3 and 5 done, 2026-12-28**. The figures in "What exists
-today" come from reading the repository and from earlier recorded runs.
+Status, 2026-12-28: **steps 0, 2, 3 and 5 done, steps 1 and 4 built, the checklist of step 6
+written**. The 20 clean runs of step 1 come from the nightly runs. The 24 hours of step 4 and
+the checklist are open. The figures in "What exists today" come from reading the repository and from earlier recorded runs.
 
 ## What we want to know
 
@@ -22,7 +23,7 @@ well. They say little about five questions:
 | Invented answers | Last compared with the real backend in November: 14 of 59 had drifted | No check since |
 | Permissions | Single tests per feature | All operations and agent tools are swept since step 2 |
 | Crashes | Clean stop on SIGTERM; restore of a backup; recovery inside pipelines | Tested since step 3 |
-| Long runs | One 30-minute run on a copy of the owner's database, 18 December | 0.74% of requests failed with a 5xx or transport error, on Node and Rust alike. The record does not say which |
+| Long runs | One 30-minute run on a copy of the owner's database, 18 December | Every night since step 4 |
 | Hostile input | Single cases, such as broken plugin archives | Generated input since step 5 |
 | Known issues | 95 entries in [the list](octipus-known-issues.md) | 6 are open or put off, which only shows after reading all 95 rows |
 
@@ -242,6 +243,24 @@ uploads, schedules and open web pages that disconnect and come back.
   queues and log errors. After a warm-up none may keep growing.
 - First find out what the 0.74% failed requests of December were.
 
+It exists: [`long_run.rs`](../../rust/bin/octipus/tests/long_run.rs), an hour at night. How to
+run it for longer is in [Testing](../TESTING.md#long-runs).
+
+The 0.74% of December were most likely two addresses that failed each time: that run asked
+for 271 pages in turn, and two of 271 are 0.74%. Its record names none. The catalogue of
+models of a chat failed each time until step 2. The other is not known, and no page answers
+with a 5xx today.
+
+The first runs found the following, which its pull request fixes:
+
+- **Every finished run of an agent stayed in the memory** until a restart. The clean-up
+  after ten minutes existed, but the Rust server never started it. The list of agents
+  asked the database about each of them, and took up to eight seconds after 20 minutes.
+- **The Docker image did not know its version.** It took it from a file of the source code
+  and said 0.0.0 without it, so the store refused every plugin that needs a newer one. The
+  manual behind `/docs` was missing for the same reason, and the page of the local engine
+  failed on a server without the source code.
+
 **Done when** 24 hours pass with no crash, no unexplained 5xx and no steady growth.
 
 ### Step 5. Hostile and broken input
@@ -287,8 +306,8 @@ unbounded memory.
 
 ### Step 6. Real use
 
-What only a person and real services can show. [docs/QA.md](../QA.md) says itself that it is
-historical; replace it with one checklist of about an hour:
+What only a person and real services can show. [One checklist](../QA.md) of about an hour
+replaces the manual scenarios that were there:
 
 - Fresh install with Docker, and on Windows through WSL2.
 - Upgrade of a copy of the owner's install, then backup and restore on another machine.

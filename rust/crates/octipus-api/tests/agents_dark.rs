@@ -6,7 +6,7 @@
 //! on drop.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 #[path = "agents_dark/sessions.rs"]
 mod sessions_qa;

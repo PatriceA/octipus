@@ -11,8 +11,7 @@
 //! cleanup.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-#[path = "../../octipus-models/tests/common/fake_provider.rs"]
-mod fake_provider;
+use crate::fake_provider;
 use fake_provider::FakeProvider;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -768,6 +767,50 @@ fn cleanup_forgets_finished_agents_and_the_bridge_drops_their_events() {
         before,
         "an event of a removed agent has no owner"
     );
+    let done = m.spawn(opts()).unwrap();
+    done.start();
+    done.complete("ok");
+    let ended = done.context().updated_at;
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    // A message to it is about to start.
+    assert!(done.keep());
+    let age = chrono::TimeDelta::minutes(5);
+    let later = ended + age + chrono::TimeDelta::milliseconds(1);
+    assert_eq!(m.cleanup(age, later), 0, "in use");
+    assert_eq!(m.cleanup(age, later + age), 1);
+    assert!(!done.keep(), "forgotten");
+    // A child still at work keeps the limits of the roles above it.
+    let parent = m
+        .spawn(SpawnOptions {
+            role: "strict".into(),
+            ..opts()
+        })
+        .unwrap();
+    let child = m
+        .spawn(SpawnOptions {
+            parent_agent_id: Some(parent.id()),
+            role: "free".into(),
+            ..opts()
+        })
+        .unwrap();
+    child.start();
+    parent.start();
+    parent.complete("ok");
+    let later = chrono::Utc::now() + age + age;
+    assert_eq!(m.cleanup(age, later), 0);
+    assert_eq!(m.ancestor_roles(&child.id()), ["strict"]);
+    child.complete("ok");
+    assert_eq!(m.cleanup(age, later), 2);
+    // One whose parent is still at work is kept too.
+    let child = m
+        .spawn(SpawnOptions {
+            parent_agent_id: Some(live.id()),
+            ..opts()
+        })
+        .unwrap();
+    child.start();
+    child.complete("ok");
+    assert_eq!(m.cleanup(age, later), 0);
     assert!(m.remove(&live.id()));
     assert_eq!(live.status(), AgentStatus::Stopped);
     assert!(!m.remove(&live.id()));

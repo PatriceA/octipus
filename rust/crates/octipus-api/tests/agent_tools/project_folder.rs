@@ -692,9 +692,10 @@ fn with_own_worktrees(name: &str) -> bool {
 /// but none of a project whose repository lies outside the allowed folders.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_childs_worktree_is_made_of_a_repository_in_the_allowed_folders() {
-    if !with_own_worktrees(
-        "project_folder::a_childs_worktree_is_made_of_a_repository_in_the_allowed_folders",
-    ) {
+    if !with_own_worktrees(&common::test_name(
+        module_path!(),
+        "a_childs_worktree_is_made_of_a_repository_in_the_allowed_folders",
+    )) {
         return;
     }
     let (pg, _url, pool) = common::start_pg().await;

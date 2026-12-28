@@ -386,7 +386,7 @@ pub async fn complete(req: OneShot<'_>) -> Result<OneShotAnswer, String> {
         // The CLI's stderr can echo the account token it was launched with.
         let secrets: Vec<String> = req
             .owner
-            .map(|o| o.token.clone())
+            .and_then(|o| o.token.clone())
             .into_iter()
             .chain(req.provider_env.iter().map(|(_, v)| v.clone()))
             .filter(|v| !v.is_empty())

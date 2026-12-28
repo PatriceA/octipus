@@ -353,7 +353,7 @@ const FEATURES: [Feature; 12] = [
 /// The local embedding engine's state for a `local-engine` row: Node's
 /// `{ ...localEngineStatus(), installed }` from the process's live supervisor.
 fn local_engine(model_id: &str) -> Result<Value, Failure> {
-    let engine = super::local_engine::supervisor()?;
+    let engine = super::local_engine::supervisor();
     let installed =
         local_embedding_model(Some(model_id)).is_some_and(|m| engine.is_model_installed(m));
     let mut status =

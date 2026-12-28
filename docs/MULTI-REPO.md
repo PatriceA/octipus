@@ -16,9 +16,8 @@ The registry derives **direct dependency edges from manifests**. These help
 agents identify declared consumers before making a change. They do not capture
 HTTP APIs, shared databases, runtime configuration, or every import relationship.
 
-Native navigation does **not require CocoIndex Code or an embedding model**.
-Repo maps and symbol definitions are stored in the registry; optional semantic
-code search through MCP complements them. Maps and symbols are scan-time
+Native navigation does **not require an embedding model**.
+Repo maps and symbol definitions are stored in the registry. Maps and symbols are scan-time
 snapshots, so rescan after changing source files or manifests.
 
 ## Setup
@@ -168,7 +167,7 @@ Manifest and companion settings reads are capped at 400,000 bytes per file.
 ## Java repositories
 
 Java has native repository discovery, package/dependency matching and symbol
-indexing. The optional CocoIndex code index is not needed for these capabilities.
+indexing.
 
 - **Maven:** `pom.xml` supplies a `groupId:artifactId` package identity and direct
   project dependencies. Local property references and the declared parent group

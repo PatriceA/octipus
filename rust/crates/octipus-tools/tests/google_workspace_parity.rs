@@ -12,8 +12,7 @@
     clippy::zombie_processes
 )]
 
-#[path = "common/saved.rs"]
-mod saved;
+use crate::saved;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Mutex;

@@ -1914,6 +1914,10 @@ fn claude_window(key: &str, window: &Value, full: Option<f64>) -> Option<Value> 
 /// a window it does not carry is unchanged.
 fn codex_windows(limits: &Value) -> Vec<Value> {
     let id = str_of(limits, "limitId").unwrap_or("codex");
+    let quota_reached = id == "codex"
+        && str_of(limits, "rateLimitReachedType") == Some("rate_limit_reached")
+        && limits["credits"]["hasCredits"] != true
+        && limits["credits"]["unlimited"] != true;
     // Another model's limit is named, so it does not pass for the plan's.
     let of = str_of(limits, "limitName")
         .filter(|_| id != "codex")
@@ -1933,6 +1937,7 @@ fn codex_windows(limits: &Value) -> Vec<Value> {
                 ("window", Some(json!(format!("{id}/{slot}")))),
                 ("label", Some(json!(format!("{label}{of}")))),
                 ("usedPercent", Some(number(used))),
+                ("quotaReached", quota_reached.then_some(Value::Bool(true))),
                 (
                     "resetsAt",
                     window
@@ -2050,6 +2055,24 @@ mod tests {
         assert_eq!(other[0]["label"], "Primary limit (Mini)");
         // The update is sparse: nothing to say is no report.
         assert!(codex_windows(&json!({ "primary": null, "secondary": null })).is_empty());
+    }
+
+    #[test]
+    fn codex_does_not_infer_an_exhausted_subscription_from_rounded_usage() {
+        let mut limits = json!({
+            "limitId": "codex",
+            "primary": { "usedPercent": 100, "resetsAt": 1_800_000_000 },
+        });
+        let windows = codex_windows(&limits);
+        assert_eq!(windows[0]["resetsAt"], "2027-01-15T08:00:00.000Z");
+        assert!(windows[0].get("quotaReached").is_none());
+        limits["rateLimitReachedType"] = json!("rate_limit_reached");
+        assert_eq!(codex_windows(&limits)[0]["quotaReached"], true);
+        limits["credits"] = json!({"hasCredits": true});
+        assert!(codex_windows(&limits)[0].get("quotaReached").is_none());
+        limits["credits"] = Value::Null;
+        limits["limitId"] = json!("codex_other");
+        assert!(codex_windows(&limits)[0].get("quotaReached").is_none());
     }
 
     #[test]

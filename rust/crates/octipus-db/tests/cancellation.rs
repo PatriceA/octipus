@@ -14,7 +14,7 @@
 //! output and real exit status can be collected afterwards.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
@@ -258,7 +258,12 @@ while IFS= read -r line; do i=$((i + 1)); done < "$0.calls"
         let mut paths = vec![scratch.path().to_path_buf()];
         paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
         let output = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "reaper_retry_probe", "--ignored", "--nocapture"])
+            .args([
+                "--exact",
+                "cancellation::reaper_retry_probe",
+                "--ignored",
+                "--nocapture",
+            ])
             .env("PATH", std::env::join_paths(paths).unwrap())
             .env("OCTIPUS_REAPER_PROBE_FAILURES", failures.to_string())
             .env("OCTIPUS_REAPER_PROBE_DIR", scratch.path())
@@ -335,7 +340,7 @@ fn kill_child_holding(kind: &str) {
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "child_holds_container",
+            "cancellation::child_holds_container",
             "--ignored",
             "--nocapture",
         ])
@@ -404,7 +409,7 @@ esac
     let output = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "delayed_volume_cleanup_probe",
+            "cancellation::delayed_volume_cleanup_probe",
             "--ignored",
             "--nocapture",
         ])
@@ -464,7 +469,7 @@ exit 0
         let output = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "delayed_volume_cleanup_probe",
+                "cancellation::delayed_volume_cleanup_probe",
                 "--ignored",
                 "--nocapture",
             ])
@@ -564,7 +569,7 @@ fn killed_run_leaves_no_network_or_process_group() {
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "child_holds_fixtures",
+            "cancellation::child_holds_fixtures",
             "--ignored",
             "--nocapture",
         ])

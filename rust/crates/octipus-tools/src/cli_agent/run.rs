@@ -28,7 +28,7 @@ use tokio::time::{Instant, sleep_until};
 
 use super::acp::AcpClient;
 use super::args::{BuiltCommand, agy_isolation_error};
-use super::codex_app::{CodexApp, Step};
+use super::codex_app::{CodexApp, NativeApproval, Step};
 use super::command::js_prefix;
 use super::parser::{CliOutputParser, CliSignal, is_codex_hook_trust_warning};
 use super::vendors::{grok_tool_isolation_error, muse_protocol_step, vibe_answer};
@@ -38,6 +38,8 @@ use crate::credential_redaction::redact_credential_data;
 const STDERR_TAIL: usize = 8192;
 /// SIGTERM grace before SIGKILL.
 const KILL_GRACE: Duration = Duration::from_secs(5);
+/// Bound the wait for Codex to finish an interrupted turn before stopping it.
+const CODEX_INTERRUPT_GRACE: Duration = Duration::from_secs(2);
 /// Node's `hardTimeout` poll interval.
 const ACTIVE_CHECK: Duration = Duration::from_millis(250);
 /// [`RunHooks::poll`]'s interval (`contextTimer`).
@@ -270,6 +272,23 @@ impl Client {
         }
     }
 
+    fn take_approval(
+        &mut self,
+        message: &Value,
+    ) -> Option<(NativeApproval, futures_util::future::AbortRegistration)> {
+        match self {
+            Self::Codex(app) => app.take_approval(message),
+            Self::Acp(_) => None,
+        }
+    }
+
+    fn finish_approval(&mut self, response: &Value) -> bool {
+        match self {
+            Self::Codex(app) => app.finish_approval(response),
+            Self::Acp(_) => false,
+        }
+    }
+
     fn steer(&mut self, id: &str, text: &str) -> Vec<String> {
         match self {
             Self::Codex(c) => c.steer(id, text),
@@ -323,6 +342,7 @@ struct State<'p, H: RunHooks> {
     text: String,
     run_error: Option<String>,
     stopped: Option<String>,
+    interrupt: Option<(String, Instant)>,
     isolation_verified: bool,
     agy_result_received: bool,
     client: Option<Client>,
@@ -444,7 +464,30 @@ impl<H: RunHooks> State<'_, H> {
 
     /// `this.stop()`: the first reason wins.
     fn stop(&mut self, reason: String) {
+        let reason = self.interrupt.take().map_or(reason, |(reason, _)| reason);
         self.stopped.get_or_insert(reason);
+    }
+
+    /// Ask an active Codex turn to stop. All other runs use process shutdown.
+    fn user_stop(&mut self, reason: String) {
+        if self.stopped.is_some() || self.interrupt.is_some() {
+            return;
+        }
+        if self.stdin_open
+            && let Some(Client::Codex(client)) = &mut self.client
+            && let Some(request) = client.interrupt()
+        {
+            self.stdin.send(request);
+            self.interrupt = Some((reason, Instant::now() + CODEX_INTERRUPT_GRACE));
+        } else {
+            self.stop(reason);
+        }
+    }
+
+    fn finish_interrupt(&mut self) {
+        if let Some((reason, _)) = self.interrupt.take() {
+            self.stop(reason);
+        }
     }
 
     /// `verifyIsolation`: `false` drops the event (and stops the run).
@@ -679,6 +722,7 @@ pub async fn run_cli_hooked<H: RunHooks>(
         text: String::new(),
         run_error: None,
         stopped: None,
+        interrupt: None,
         // Muse's isolation is its per-run config, which muse enforces; it
         // reports none in-stream (`prepareMuseHome`). An ACP agent names no
         // tools either: the client refuses every foreign call that asks, and
@@ -730,6 +774,11 @@ pub async fn run_cli_hooked<H: RunHooks>(
     let mut ebuf = [0u8; 4096];
 
     loop {
+        if st.interrupt.is_some()
+            && (stdout_done || st.client.as_ref().is_some_and(Client::finished))
+        {
+            st.finish_interrupt();
+        }
         if st.stopped.is_some() && kill_at.is_none() && !terminated {
             // `stop()`: close stdin, SIGTERM, SIGKILL after the grace period.
             terminated = true;
@@ -749,6 +798,7 @@ pub async fn run_cli_hooked<H: RunHooks>(
         }
         let stopped_now = st.stopped.is_some();
         let timer = st.timer;
+        let interrupt_by = st.interrupt.as_ref().map(|(_, deadline)| *deadline);
         tokio::select! {
             result = child.wait(), if status.is_none() => {
                 status = Some(result.map_err(|e| format!("CLI wait failed: {e}"))?);
@@ -783,7 +833,7 @@ pub async fn run_cli_hooked<H: RunHooks>(
                     // Node resets the count, then `null.type` throws in the parser.
                     st.consecutive_non_json = 0;
                 }
-                let event = match parsed {
+                let (event, redacted_approval) = match parsed {
                     Ok(Value::Null) | Err(_) => {
                         st.consecutive_non_json += 1;
                         if st.consecutive_non_json >= 5 && !st.non_json_warned {
@@ -795,10 +845,29 @@ pub async fn run_cli_hooked<H: RunHooks>(
                         }
                         continue;
                     }
-                    Ok(v) => st.mask_value(v),
+                    Ok(v) if matches!(v["method"].as_str(), Some("item/commandExecution/requestApproval" | "item/fileChange/requestApproval")) => {
+                        let masked = st.mask_value(v.clone());
+                        let redacted = masked != v;
+                        (masked, redacted)
+                    }
+                    Ok(v) => (st.mask_value(v), false),
                 };
                 if let Some(client) = &mut st.client {
                     st.consecutive_non_json = 0;
+                    if !redacted_approval && let Some((approval, registration)) = client.take_approval(&event) {
+                        let permit = permission.clone();
+                        pending.push(Box::pin(async move {
+                            let response = futures_util::future::Abortable::new(async move {
+                                let answer = match permit {
+                                    Some(f) => f(approval.request()).await.ok(),
+                                    None => None,
+                                };
+                                approval.reply(answer)
+                            }, registration).await;
+                            Ok(response.unwrap_or_default())
+                        }));
+                        continue;
+                    }
                     let step = client.step(&event);
                     for line in step.write {
                         st.stdin.send(line);
@@ -865,9 +934,17 @@ pub async fn run_cli_hooked<H: RunHooks>(
                 }
             }
             Some(answer) = pending.next(), if !pending.is_empty() => {
-                if stopped_now { continue; }
+                if stopped_now || st.interrupt.is_some() { continue; }
                 match answer {
+                    Ok(response) if response.is_null() => {}
                     Ok(response) => {
+                        // JSON-RPC replies whose request was cancelled or whose
+                        // turn ended while the owner was deciding are discarded.
+                        if response.get("id").is_some()
+                            && !st.client.as_mut().is_some_and(|client| client.finish_approval(&response))
+                        {
+                            continue;
+                        }
                         if st.stdin_open {
                             st.stdin.send(serde_json::to_string(&response).unwrap_or_default() + "\n");
                         }
@@ -883,7 +960,7 @@ pub async fn run_cli_hooked<H: RunHooks>(
             message = async { match control.as_mut() { Some(rx) => rx.recv().await, None => std::future::pending().await } } => {
                 match message {
                     Some(Control::Wake) => if !stopped_now { st.with_hooks(H::settle); },
-                    Some(Control::Stop(reason)) => st.stop(reason),
+                    Some(Control::Stop(reason)) => st.user_stop(reason),
                     // Every sender is gone: nothing can reach this run any more.
                     None => control = None,
                 }
@@ -891,6 +968,9 @@ pub async fn run_cli_hooked<H: RunHooks>(
             () = async { if let Some(t) = timer { sleep_until(t).await } else { std::future::pending().await } }, if !stopped_now => {
                 st.timer = None;
                 st.with_hooks(|h, io| { h.timer(io); h.settle(io); });
+            }
+            () = async { if let Some(t) = interrupt_by { sleep_until(t).await } else { std::future::pending().await } } => {
+                st.finish_interrupt();
             }
             () = async { if let Some(d) = deadline { sleep_until(d).await } else { std::future::pending().await } }, if !stopped_now => {
                 let ms = spec.timeout.unwrap_or_default().as_millis();

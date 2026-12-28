@@ -2,8 +2,7 @@
 //! answers, without a backend or a database. Full walker coverage remains in `pipeline_lanes`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../octipus-tools/tests/common/saved.rs"]
-mod saved;
+use crate::saved;
 use std::time::Instant;
 
 use octipus_agent::pipeline_walk::new_denial_summary;

@@ -4,7 +4,7 @@
 //! records each request and answers as Octipus would.
 #![allow(clippy::unwrap_used)] // test helpers outside #[test] fns
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

@@ -23,8 +23,7 @@
     clippy::format_push_string
 )]
 
-#[path = "common/saved.rs"]
-mod saved;
+use crate::saved;
 use std::collections::VecDeque;
 use std::io::{BufRead as _, BufReader};
 use std::net::IpAddr;

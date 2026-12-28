@@ -86,7 +86,7 @@ fn what_git_connects_to_is_what_was_judged() {
     let mut path = vec![world.join("bin")];
     path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
     let out = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "child", "--ignored", "--nocapture"])
+        .args(["--exact", "git_over_ssh::child", "--ignored", "--nocapture"])
         .env("PATH", std::env::join_paths(path).unwrap())
         .env(CHILD, &world)
         .output()

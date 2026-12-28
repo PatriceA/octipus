@@ -1264,19 +1264,6 @@ required by their routes; choose from `api:chat`, `api:read`, `api:write` and `a
 | GET | `/api/auth/oauth/:provider/accounts` | The caller's connected accounts of the provider, default first |
 | POST | `/api/auth/oauth/:provider/accounts/default` | `{ account }`: make it the default (agents and the heartbeat use it) |
 
-## Code index
-
-The optional CocoIndex Code index (Knowledge page →
-[MCP-INTEGRATION.md](MCP-INTEGRATION.md#optional-code-search-with-cocoindex-code)): a managed MCP
-server that finds code by meaning.
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/api/code-index/cocoindex` | Status; a member gets it without paths or diagnostics |
-| POST | `/api/code-index/cocoindex/install` | Admin: `{workspacePath, embeddingSource?: "local" \| "octipus", embeddingModel?}` → `202` and the status; installs or reconfigures in the background |
-| DELETE | `/api/code-index/cocoindex` | Admin: disconnect and remove the managed server (the package and index files stay) |
-| POST | `/api/code-index/cocoindex/:side/embeddings` | Admin token only: the OpenAI-compatible endpoint the managed daemon embeds through with the embedding topic's model (`side`: `document` or `query`) |
-
 The built-in OAuth connector framework (`/api/connectors`, the space
 connectors, `connector_list_tools` / `connector_call_tool`) was removed; a
 [plugin package](PLUGIN-PACKAGES.md) brings its own tools, network hosts and

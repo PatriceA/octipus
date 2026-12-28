@@ -11,7 +11,7 @@
     clippy::many_single_char_names
 )]
 
-mod common;
+use crate::common;
 
 use std::net::SocketAddr;
 use std::sync::Arc;

@@ -1,5 +1,6 @@
 [package]
 name = "octipus-memory"
+autotests = false
 version = "0.1.0"
 description = "Long-term memory: the memories repository, turn-start retrieval, quote-basis verification and the extractor's gating"
 edition.workspace = true
@@ -32,3 +33,7 @@ octipus-db.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "it"
+path = "tests/main.rs"

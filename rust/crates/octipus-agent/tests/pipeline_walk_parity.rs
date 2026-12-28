@@ -18,10 +18,8 @@
 //! here the run pauses and is due to resume by itself (`resumeAfter`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-#[path = "../../octipus-db/tests/common/mod.rs"]
-mod common;
-#[path = "../../octipus-tools/tests/common/saved.rs"]
-mod saved;
+use crate::common;
+use crate::saved;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock, Weak};

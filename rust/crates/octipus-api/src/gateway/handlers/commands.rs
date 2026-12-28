@@ -508,7 +508,7 @@ fn docs_command(query: &str) -> String {
         return "Usage: `/docs <keywords>` — e.g. `/docs Telegram setup` or `/docs model provider`.".into();
     }
     let unavailable = "The bundled Octipus manual is unavailable. Check that this installation includes the docs directory; no embedding model is needed.";
-    let Some(root) = crate::routes::voice::speech::octipus_root() else {
+    let Some(root) = octipus_core::install::root() else {
         return unavailable.into();
     };
     let docs = octipus_tools::product_docs::ProductDocs::new(root.join("docs"));
@@ -694,10 +694,10 @@ impl Dispatcher {
     async fn run(&self, name: &str, ctx: &Ctx<'_>) -> Result<Out, String> {
         match name {
             "work-plan" | "work-plan-status" | "plan-feedback" => {
-                let cli = ctx
-                    .session
-                    .filter(|_| name == "work-plan")
-                    .and_then(|s| self.cli_capabilities(s));
+                let cli = match ctx.session.filter(|_| name == "work-plan") {
+                    Some(session) => self.cli_capabilities(ctx.db, session).await,
+                    None => None,
+                };
                 work_plan(name, ctx, cli).await
             }
             "model" => self.model(ctx).await,
@@ -766,14 +766,14 @@ impl Dispatcher {
                     .unwrap_or_else(|e| format!("Persona command failed: {e}")),
             ),
             // ponytail: Node prints its runtime (`Node <version>`).
-            "version" => text(format!("Octipus v{} (Rust)", env!("CARGO_PKG_VERSION"))),
+            "version" => text(format!("Octipus v{}", octipus_core::install::version())),
             _ => Err("not available on this server yet".into()),
         }
     }
 
     /// `describeCliCapabilities` of the session's running (else latest) root
     /// agent, when its model is a CLI.
-    fn cli_capabilities(&self, session: &str) -> Option<String> {
+    async fn cli_capabilities(&self, db: &PgPool, session: &str) -> Option<String> {
         let mut roots: Vec<_> = self
             .agents
             .get_by_session(session)
@@ -784,8 +784,20 @@ impl Dispatcher {
         let root = roots
             .iter()
             .find(|a| a.status() == AgentStatus::Running)
-            .or_else(|| roots.first())?;
-        let tool = octipus_tools::cli_agent::worker::cli_tool_for(&root.context().model)?;
+            .or_else(|| roots.first());
+        let model = match root {
+            Some(root) => root.context().model,
+            // It ended a while ago.
+            None => sqlx::query_scalar(
+                "SELECT model FROM agents WHERE session_id::text = $1 AND metadata->>'root' = 'true'
+                 ORDER BY created_at DESC LIMIT 1",
+            )
+            .bind(session)
+            .fetch_optional(db)
+            .await
+            .ok()??,
+        };
+        let tool = octipus_tools::cli_agent::worker::cli_tool_for(&model)?;
         Some(crate::routes::models::cli::description(tool.adapter))
     }
 

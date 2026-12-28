@@ -431,10 +431,7 @@ fn provider(env: &Env, warnings: &mut Vec<String>) -> Result<SdkTracerProvider, 
     let exporter = exporter.build().map_err(|e| e.to_string())?;
     let mut resource = vec![
         KeyValue::new("service.name", "octipus"),
-        KeyValue::new(
-            "service.version",
-            crate::routes::plugin_market::index::app_version(),
-        ),
+        KeyValue::new("service.version", octipus_core::install::version()),
     ];
     for (key, value) in key_values(var(env, "OTEL_RESOURCE_ATTRIBUTES")) {
         resource.push(KeyValue::new(key, value));

@@ -1,5 +1,6 @@
 [package]
 name = "octipus-security"
+autotests = false
 version = "0.1.0"
 description = "Vault, password hashing, tokens, cookies, TOTP, passkeys and SAML, compatible with the Node backend"
 edition.workspace = true
@@ -32,3 +33,7 @@ octipus-hostile.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "it"
+path = "tests/main.rs"

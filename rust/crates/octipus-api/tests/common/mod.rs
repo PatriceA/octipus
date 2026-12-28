@@ -12,12 +12,22 @@ use sqlx::PgPool;
 
 #[path = "../../../octipus-db/tests/common/reaper.rs"]
 mod reaper;
-use reaper::Reaper;
+pub use reaper::Reaper;
 
 pub const PASSWORD: &str = "test-only";
 
 pub fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
+}
+
+/// The libtest name of test `name` in `module` (its `module_path!()`), for a
+/// test that runs itself again in a child with `--exact`: a bare name matches
+/// no test in the one `it` binary, and a child that runs none passes.
+pub fn test_name(module: &str, name: &str) -> String {
+    let (_, module) = module
+        .split_once("::")
+        .unwrap_or_else(|| panic!("{module} is not a module of the `it` test binary"));
+    format!("{module}::{name}")
 }
 
 pub fn docker(args: &[&str]) -> String {
@@ -109,7 +119,19 @@ pub async fn start_pg_on(port: &str) -> (Pg, String, PgPool) {
         if ready && let Ok(pool) = PgPool::connect(&url).await {
             break pool;
         }
-        assert!(Instant::now() < deadline, "Postgres not ready in 180 s");
+        if Instant::now() > deadline {
+            let state = "{{.State.Status}} {{.State.ExitCode}} {{.State.Error}}";
+            let state = docker(&["inspect", "-f", state, &pg.0]);
+            let log = Command::new("docker")
+                .args(["logs", "--tail", "40", &pg.0])
+                .output()
+                .unwrap();
+            panic!(
+                "Postgres not ready in 180 s, answers itself: {ready}, container: {state}{}{}",
+                String::from_utf8_lossy(&log.stdout),
+                String::from_utf8_lossy(&log.stderr)
+            );
+        }
         tokio::time::sleep(Duration::from_millis(250)).await;
     };
     let migrations = octipus_db::read_migrations(&repo().join(octipus_db::MIGRATIONS_DIR)).unwrap();

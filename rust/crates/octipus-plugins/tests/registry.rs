@@ -12,12 +12,9 @@
 //!   remote.isolation.test.ts (changed files, signature file, revoked key).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-#[path = "../../octipus-db/tests/common/mod.rs"]
-mod common;
-#[path = "../../octipus-tools/tests/common/saved.rs"]
-mod saved;
-#[path = "common/mod.rs"]
-mod wasm_common;
+use crate::common as wasm_common;
+use crate::db_common as common;
+use crate::saved;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;

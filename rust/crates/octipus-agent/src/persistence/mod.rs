@@ -180,11 +180,16 @@ async fn writer(pool: PgPool, mut rx: mpsc::UnboundedReceiver<Write>, manager: W
                 let _ = done.send(());
                 Ok(())
             }
-            Write::Spawned { ctx, metadata, origin } => write_spawned(&pool, &ctx, metadata, origin).await,
+            Write::Spawned {
+                ctx,
+                metadata,
+                origin,
+            } => write_spawned(&pool, &ctx, metadata, origin).await,
             Write::Event { event, ctx } => write_event(&pool, &event, &ctx).await,
             Write::Terminal(t) => write_terminal(&pool, &t).await,
             Write::Zombie(id) => sqlx::query(
-                "UPDATE agents SET status = 'stopped', error = $2, completed_at = now() WHERE id = $1",
+                "UPDATE agents SET status = 'stopped', error = $2, completed_at = now()
+                  WHERE id = $1 AND status = 'running'",
             )
             .bind(&id)
             .bind(ZOMBIE_STOP_ERROR)
@@ -272,8 +277,8 @@ async fn write_event(
     ctx: &AgentContext,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO agent_events (agent_id, session_id, user_id, workspace_id, run_id, type, data)
-         VALUES ($1, $2, $3, $4::uuid, $5, $6, $7::jsonb)",
+        "INSERT INTO agent_events (agent_id, session_id, user_id, workspace_id, run_id, type, data, created_at)
+         VALUES ($1, $2, $3, $4::uuid, $5, $6, $7::jsonb, $8::timestamptz)",
     )
     .bind(&event.agent_id)
     .bind(&ctx.session_id)
@@ -282,6 +287,8 @@ async fn write_event(
     .bind(&ctx.run_id)
     .bind(event.kind.as_str())
     .bind(crate::text::storable_json(&event.data))
+    // Its cursor while it is in memory (`BufferedEvent::seq`).
+    .bind(event.timestamp.to_rfc3339())
     .execute(pool)
     .await
     .map(drop)

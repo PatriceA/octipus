@@ -21,9 +21,8 @@
     clippy::type_complexity
 )]
 
-mod common;
-#[path = "../../octipus-tools/tests/common/saved.rs"]
-mod saved;
+use crate::common;
+use crate::saved;
 
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};

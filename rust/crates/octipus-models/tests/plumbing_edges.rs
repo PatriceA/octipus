@@ -701,7 +701,7 @@ fn upgrade_flags_never_downgrade() {
 
 /// Local timing sample over a fixed corpus; prints elapsed time only, no
 /// threshold. Run explicitly:
-/// `cargo test -p octipus-models --test plumbing_edges -- --ignored --nocapture`.
+/// `cargo test -p octipus-models --test it plumbing_edges:: -- --ignored --nocapture`.
 #[test]
 #[ignore = "informational timing of token counting, cost and breaker"]
 fn timing_tokens_cost_breaker() {

@@ -12,32 +12,37 @@ serial-websearch = { max-threads = 1 }
 [profile.default]
 fail-fast = false
 # Benchmarks report timings, they gate nothing: run on demand with
-# `cargo nextest run --ignore-default-filter -E 'test(=shell_batch_benchmark)'`.
-default-filter = 'not (binary_id(octipus-tools::environment_runtime_parity) & test(=shell_batch_benchmark))'
+# `cargo nextest run --ignore-default-filter -E 'test(=environment_runtime_parity::shell_batch_benchmark)'`.
+default-filter = 'not (binary_id(octipus-tools::it) & test(=environment_runtime_parity::shell_batch_benchmark))'
 slow-timeout = { period = "60s", terminate-after = 10 }
 
 # `priority`: the serial queues start first, so they do not trail the run.
 [[profile.default.overrides]]
-filter = 'package(octipus-tools) & binary_id(/^octipus-tools::(cli_agent_run_parity|cli_agent_worker_parity|filesystem_parity|github_parity|github_space_parity|git_parity|google_workspace_parity|imagegen_parity|mail_parity|microsoft365_parity|vision_parity|voice_parity)$/)'
+filter = 'binary_id(octipus-tools::it) & test(/^(cli_agent_run_parity|cli_agent_worker_parity|filesystem_parity|github_parity|github_space_parity|git_parity|google_workspace_parity|imagegen_parity|mail_parity|microsoft365_parity|vision_parity|voice_parity)::/)'
 test-group = 'serial-parity'
 priority = 50
 
 # One test of a few minutes.
 [[profile.default.overrides]]
-filter = 'binary_id(octipus::permissions)'
+filter = 'binary_id(octipus::it) & test(/^permissions::/)'
 priority = 50
 
+# It runs as long as LONG_RUN_MINUTES says, up to a day.
 [[profile.default.overrides]]
-filter = 'package(octipus-tools) & binary_id(octipus-tools::browser_parity)'
+filter = 'binary_id(octipus::it) & test(/^long_run::/)'
+slow-timeout = "25h"
+
+[[profile.default.overrides]]
+filter = 'binary_id(octipus-tools::it) & test(/^browser_parity::/)'
 test-group = 'serial-browser'
 priority = 50
 
 [[profile.default.overrides]]
-filter = 'package(octipus-tools) & binary_id(octipus-tools::visual_parity)'
+filter = 'binary_id(octipus-tools::it) & test(/^visual_parity::/)'
 test-group = 'serial-visual'
 priority = 50
 
 [[profile.default.overrides]]
-filter = 'package(octipus-tools) & binary_id(octipus-tools::websearch_parity)'
+filter = 'binary_id(octipus-tools::it) & test(/^websearch_parity::/)'
 test-group = 'serial-websearch'
 priority = 50

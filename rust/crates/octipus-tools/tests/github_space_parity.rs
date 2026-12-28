@@ -355,7 +355,12 @@ fn rust(world: &World, ops: &[Value]) -> (Vec<Value>, Vec<Value>) {
     let mut cmd = Command::new(std::env::current_exe().unwrap());
     isolated(&mut cmd, &world.d);
     let out = cmd
-        .args(["--exact", "rust_side", "--nocapture", "--include-ignored"])
+        .args([
+            "--exact",
+            "github_space_parity::rust_side",
+            "--nocapture",
+            "--include-ignored",
+        ])
         // gh inherits this working directory (`<R>` in the log).
         .current_dir(repo_root())
         .env(CHILD, &ops_file)

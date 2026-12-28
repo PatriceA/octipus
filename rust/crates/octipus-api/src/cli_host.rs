@@ -214,11 +214,11 @@ fn native_cli_environment(path_dirs: &[String], host: &Env, vendor: Env) -> Env 
 }
 
 /// `cliCredentialOwnerFor`: `None` for an install row; a personal row's owner
-/// and their stored token. A personal row without a token fails loud, and
-/// runs only for its owner (`resolveModelKey`), never on the install's login.
+/// and their stored token or managed Codex login. A personal row runs only
+/// for its owner, using that owner's isolated CLI home.
 ///
 /// # Errors
-/// Another user's row, or a personal row with no token.
+/// Another user’s row, or a key-based personal row with no token.
 pub(crate) async fn credential_owner(
     state: &AppState,
     row: &ModelConfigRow,
@@ -227,6 +227,19 @@ pub(crate) async fn credential_owner(
     let Some(owner) = row.owner_user_id.clone() else {
         return Ok(None);
     };
+    if row.provider == "cli"
+        && row.api_key_ref.is_none()
+        && row.metadata.get("codexChatGpt").and_then(Value::as_bool) == Some(true)
+        && cli_tool_for(&row.model_id).is_some_and(|tool| tool.adapter == "Codex CLI")
+    {
+        if requester != Some(owner.as_str()) {
+            return Err("The personal Codex account belongs to another user".into());
+        }
+        return Ok(Some(CredentialOwner {
+            user_id: owner,
+            token: None,
+        }));
+    }
     let token = resolve_model_key(&Vault(state), row, requester, None)
         .await
         .map_err(|e| e.to_string())?
@@ -235,7 +248,7 @@ pub(crate) async fn credential_owner(
         })?;
     Ok(Some(CredentialOwner {
         user_id: owner,
-        token,
+        token: Some(token),
     }))
 }
 
@@ -1142,6 +1155,25 @@ impl Host {
                 &input,
             ));
         }
+        let codex_approval = raw["codexNativeApproval"] == true;
+        if codex_approval {
+            // An escalation bypasses the vendor sandbox under the server's
+            // OS account. Only an attended install administrator may decide.
+            let administrator: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM users WHERE id = $1::uuid AND is_admin AND is_active)",
+            )
+            .bind(&self.user)
+            .fetch_one(&self.db)
+            .await
+            .map_err(|error| error.to_string())?;
+            if !administrator || !self.root || self.attended == Some(false) || self.monitor {
+                return Ok(reply(
+                    false,
+                    "Native Codex approval needs an attended install administrator.",
+                    &input,
+                ));
+            }
+        }
         // A malformed question denies this one call; it must not end the run.
         let question = name == "AskUserQuestion";
         if question && !questions_ok(&raw["request"]["input"]) {
@@ -1209,7 +1241,7 @@ impl Host {
             }
         }
         // A stored ALLOW authorizes asking, but cannot invent the user's answers.
-        let level = if question && check.level != permissions::Level::Deny {
+        let level = if (question || codex_approval) && check.level != permissions::Level::Deny {
             permissions::Level::Ask
         } else {
             check.level
@@ -1227,7 +1259,7 @@ impl Host {
         let mut input = input;
         let mut resolution = None;
         let mut allowed = match routed.route {
-            Route::Execute => true,
+            Route::Execute => !codex_approval,
             Route::AskHuman => {
                 let id = octipus_tools::approval::request(
                     &self.db,
@@ -1279,7 +1311,7 @@ impl Host {
             )
             .await;
         }
-        if allowed && name == "Bash" && self.heavy_limited().await {
+        if allowed && !codex_approval && name == "Bash" && self.heavy_limited().await {
             octipus_tools::heavy::hold_slot(&mut input);
         }
         let why = routed

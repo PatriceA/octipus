@@ -140,6 +140,19 @@ PROPTEST_CASES=3000 cargo test -p octipus-api --lib -- hostile::    # as at nigh
 A stack overflow or a full memory ends the test without a message. With
 `HOSTILE_LAST=<file>`, its input is the last one in that file.
 
+### Long runs
+
+Twenty invented people work on a database with 100,000 messages, 10,000 notes and 2,000
+documents: chats with lost connections, a plugin, uploads, searches, schedules and every
+page. Nothing the server uses may keep growing, no answer may be a 5xx, and the log
+may show no error. It prints all figures. It needs Docker, runs for an hour every
+night, and for a day by hand before a release.
+
+```bash
+cd rust
+LONG_RUN_MINUTES=10 cargo test -p octipus --test it long_run -- --ignored --nocapture
+```
+
 ## Model evaluations
 
 Use `octipus eval --help` for the native harness options. For example,

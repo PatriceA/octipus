@@ -119,7 +119,7 @@ The current execution reference is [Agent Architecture](AGENT-ARCHITECTURE.md).
 |-----|----------------|
 | [DEVELOPMENT.md](DEVELOPMENT.md) | Project layout, commands (`octi`, `npm run …`), and how to add tools, skills, and roles. |
 | [TESTING.md](TESTING.md) | Unit, integration, E2E, and web test suites. |
-| [QA.md](QA.md) | Manual QA / feature-validation walkthroughs. |
+| [QA.md](QA.md) | The checklist before a release: what only a person and real services can show. |
 | [OBSERVABILITY.md](OBSERVABILITY.md) | Prometheus metrics, run correlation, and logging. |
 | [guides/channel-adapter.md](guides/channel-adapter.md) | Guide: writing a new channel adapter. |
 | [guides/harness-fit.md](guides/harness-fit.md) | Guide: measuring whether a harness adapter helps a local model in Octipus. |

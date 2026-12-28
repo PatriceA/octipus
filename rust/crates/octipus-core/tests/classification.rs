@@ -3,8 +3,7 @@
 //! answers of Node's `classifyError`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../octipus-tools/tests/common/saved.rs"]
-mod saved;
+use crate::saved;
 
 use octipus_core::classification::parse_retry_after;
 use octipus_core::{FailoverReason as F, RawError, classify};

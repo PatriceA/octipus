@@ -22,8 +22,7 @@
     clippy::needless_pass_by_value
 )]
 
-#[path = "common/saved.rs"]
-mod saved;
+use crate::saved;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -403,7 +402,12 @@ fn rust(world: &World, ops: &[Value]) -> (Value, Value) {
     let mut cmd = Command::new(std::env::current_exe().unwrap());
     isolated(&mut cmd, &world.d);
     let out = cmd
-        .args(["--exact", "rust_side", "--nocapture", "--include-ignored"])
+        .args([
+            "--exact",
+            "environment_runtime_parity::rust_side",
+            "--nocapture",
+            "--include-ignored",
+        ])
         .current_dir(repo_root())
         .env(CHILD, &ops_file)
         .env("OCTIPUS_ENV_RUNTIME_OUT", &out_file)

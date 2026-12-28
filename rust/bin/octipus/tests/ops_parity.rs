@@ -13,8 +13,7 @@
     clippy::type_complexity
 )]
 
-#[path = "../../../crates/octipus-tools/tests/common/saved.rs"]
-mod saved;
+use crate::saved;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;

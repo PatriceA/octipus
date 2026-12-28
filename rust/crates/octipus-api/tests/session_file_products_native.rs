@@ -2,7 +2,7 @@
 //! filesystem scope, including sessions started on a messaging channel.
 #![allow(clippy::unwrap_used)]
 
-mod common;
+use crate::common;
 
 use std::net::SocketAddr;
 use std::process::Command;
