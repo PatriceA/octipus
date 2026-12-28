@@ -773,6 +773,11 @@ labels reflect blast radius, not contract guarantees.
   connection for the Back button and used up the 20 per person. They now close
   it, and connect again when you go back.
 
+- **One failed request to an MCP server no longer ends the others.** When a
+  server at an address failed one request, all requests that were waiting for it
+  failed as well. Requests that a server refuses, for example because of wrong
+  arguments, no longer count as failures that switch it off for a minute.
+
 - **An MCP server can no longer fill the memory.** One message of a server, a
   line of a program or a body or event of an address, may have 64 MiB, and so may
   all pages of a list together. A larger message ends the request with an error; a

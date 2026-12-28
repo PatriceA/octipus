@@ -29,7 +29,7 @@ use tokio_util::sync::CancellationToken;
 
 use self::breaker::Breaker;
 use self::config::{ConfigError, Server, resolve_tool_exposure};
-use self::rpc::{PROTOCOL_VERSION, Rpc};
+use self::rpc::{PROTOCOL_VERSION, Rpc, is_answer};
 use self::transport::{Event, Transport, TrustedConnector, max_message};
 
 /// `PLUGIN_SERVER_PREFIX`.
@@ -909,6 +909,16 @@ impl Bridge {
         while let Some(event) = events.recv().await {
             match event {
                 Event::Message(line) => conn.rpc.handle(&line),
+                Event::Failed { id, error } => {
+                    let err = conn.rpc.error(&error);
+                    tracing::error!(server_id = conn.id, err, "MCP request failed");
+                    // Requests of others go on. Without any, the connection is
+                    // in doubt, and its next use opens it anew.
+                    if conn.rpc.alone(id) {
+                        conn.set_status(Status::Error, Some(err.clone()));
+                    }
+                    conn.rpc.fail(id, &err);
+                }
                 Event::Error(err) => {
                     let err = conn.rpc.error(&err);
                     tracing::error!(server_id = conn.id, err, "MCP transport error");
@@ -1260,7 +1270,12 @@ impl Bridge {
                 Ok(result)
             }
             Err(err) => {
-                breaker.record_failure(id);
+                // A refused request is an answer: the server works.
+                if is_answer(&err) {
+                    breaker.record_success(id);
+                } else {
+                    breaker.record_failure(id);
+                }
                 Err(ToolError::Failed(err))
             }
         }

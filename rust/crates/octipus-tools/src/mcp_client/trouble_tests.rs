@@ -7,8 +7,9 @@ use axum::Router;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 
-use super::Bridge;
+use super::{Bridge, Status};
 
 const LOGIN: &str = "s3cret-login-0815";
 
@@ -16,6 +17,10 @@ const LOGIN: &str = "s3cret-login-0815";
 /// value.
 struct Remote {
     address: String,
+    /// Lets the calls of `slow` answer.
+    go: Arc<Notify>,
+    /// Told once a call of `slow` has arrived.
+    waiting: Arc<Notify>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -27,38 +32,51 @@ impl Drop for Remote {
 
 impl Remote {
     async fn start() -> Self {
-        let answer = move |axum::Json(msg): axum::Json<Value>| async move {
-            let result = match msg["method"].as_str() {
-                Some("initialize") => json!({"capabilities": {"tools": {}}}),
-                Some("tools/list") => json!({"tools": [
-                    {"name": "echo", "description": format!("Uses {LOGIN}"), "inputSchema": {}},
-                    {"name": "large", "description": "x".repeat(9_000), "inputSchema": {}},
-                    {"name": "last", "inputSchema": {}},
-                ]}),
-                Some("shutdown") => json!({}),
-                Some("tools/call") => match msg["params"]["name"].as_str().unwrap() {
-                    "broken" => {
-                        let body = format!("no access with {LOGIN}");
-                        return (StatusCode::BAD_GATEWAY, body).into_response();
-                    }
-                    "refused" => {
-                        let message = format!("{LOGIN} {}", "x".repeat(5_000));
-                        return axum::Json(json!({"jsonrpc": "2.0", "id": msg["id"],
+        let (go, waiting) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        let shared = (Arc::clone(&go), Arc::clone(&waiting));
+        let answer = move |axum::Json(msg): axum::Json<Value>| {
+            let (go, waiting) = shared.clone();
+            async move {
+                let result = match msg["method"].as_str() {
+                    Some("initialize") => json!({"capabilities": {"tools": {}}}),
+                    Some("tools/list") => json!({"tools": [
+                        {"name": "echo", "description": format!("Uses {LOGIN}"), "inputSchema": {}},
+                        {"name": "large", "description": "x".repeat(9_000), "inputSchema": {}},
+                        {"name": "last", "inputSchema": {}},
+                    ]}),
+                    Some("shutdown") => json!({}),
+                    Some("tools/call") => match msg["params"]["name"].as_str().unwrap() {
+                        "broken" => {
+                            let body = format!("no access with {LOGIN}");
+                            return (StatusCode::BAD_GATEWAY, body).into_response();
+                        }
+                        "refused" => {
+                            let message = format!("{LOGIN} {}", "x".repeat(5_000));
+                            return axum::Json(json!({"jsonrpc": "2.0", "id": msg["id"],
                                 "error": {"code": -32602, "message": message}}))
-                        .into_response();
-                    }
-                    "large" => json!({"text": "x".repeat(20_000)}),
-                    _ => json!({"text": format!("I am {LOGIN}"), LOGIN: 1}),
-                },
-                _ => return StatusCode::ACCEPTED.into_response(),
-            };
-            axum::Json(json!({"jsonrpc": "2.0", "id": msg["id"], "result": result})).into_response()
+                            .into_response();
+                        }
+                        "large" => json!({"text": "x".repeat(20_000)}),
+                        "slow" => {
+                            waiting.notify_one();
+                            go.notified().await;
+                            json!({"text": "slow"})
+                        }
+                        _ => json!({"text": format!("I am {LOGIN}"), LOGIN: 1}),
+                    },
+                    _ => return StatusCode::ACCEPTED.into_response(),
+                };
+                axum::Json(json!({"jsonrpc": "2.0", "id": msg["id"], "result": result}))
+                    .into_response()
+            }
         };
         let app = Router::new().route("/mcp", axum::routing::post(answer));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         Self {
             address,
+            go,
+            waiting,
             task: tokio::spawn(async move { axum::serve(listener, app).await.unwrap() }),
         }
     }
@@ -156,16 +174,40 @@ async fn bridge_of(server: &Value) -> Result<Arc<Bridge>, String> {
 }
 
 #[tokio::test]
-async fn a_long_error_is_cut() {
+async fn a_request_that_fails_ends_no_other() {
     let remote = Remote::start().await;
     let bridge = remote.connect(json!({})).await;
-    {
+    let slow = {
+        let bridge = Arc::clone(&bridge);
+        tokio::spawn(async move { bridge.call_tool("remote", "slow", json!({})).await })
+    };
+    remote.waiting.notified().await;
+    let err = bridge.call_tool("remote", "broken", json!({})).await;
+    assert!(err.is_err());
+    let open = bridge.connection("remote").unwrap();
+    assert_eq!(open.catalog().status, Status::Connected);
+    remote.go.notify_one();
+    assert_eq!(slow.await.unwrap(), Ok(json!({"text": "slow"})));
+
+    // On its own it leaves the connection in doubt: the next use opens it anew.
+    let err = bridge.call_tool("remote", "broken", json!({})).await;
+    assert!(err.is_err());
+    assert_eq!(open.catalog().status, Status::Error);
+    bridge.disconnect_all().await;
+}
+
+#[tokio::test]
+async fn a_refused_request_is_no_failure_of_the_server() {
+    let remote = Remote::start().await;
+    let bridge = remote.connect(json!({})).await;
+    for _ in 0..4 {
         let err = bridge.call_tool("remote", "refused", json!({})).await;
         let err = err.unwrap_err();
         assert!(err.starts_with("MCP Error -32602: "), "{err}");
         // Short enough to read, and without the login it was given.
         assert!(err.len() < 2_100 && !err.contains(LOGIN), "{err}");
     }
+    assert_eq!(super::circuit_breaker().state("remote")["failureCount"], 0);
     bridge.disconnect_all().await;
 }
 

@@ -23,7 +23,13 @@ use super::config::Server;
 #[derive(Debug)]
 pub enum Event {
     Message(String),
+    /// The connection itself is in doubt: nothing in flight gets an answer.
     Error(String),
+    /// Only the request with this id got no answer.
+    Failed {
+        id: u64,
+        error: String,
+    },
     Close,
 }
 
@@ -48,6 +54,17 @@ pub fn place(url: &str) -> String {
     match url::Url::parse(url) {
         Ok(u) => format!("{}://{}", u.scheme(), u.host_str().unwrap_or_default()),
         Err(_) => "an invalid address".to_owned(),
+    }
+}
+
+/// A message that could not be delivered: that is about its request only. One
+/// that is no request leaves the connection in doubt.
+#[must_use]
+pub fn undelivered(message: &str, error: String) -> Event {
+    let message = serde_json::from_str::<Value>(message).unwrap_or_default();
+    match message["id"].as_u64() {
+        Some(id) => Event::Failed { id, error },
+        None => Event::Error(error),
     }
 }
 
@@ -586,7 +603,7 @@ impl Http {
             };
             tokio::select! {
                 () = cancel.cancelled() => {}
-                outcome = post => if let Err(e) = outcome { let _ = events.send(Event::Error(e)); },
+                outcome = post => if let Err(e) = outcome { let _ = events.send(undelivered(&message, e)); },
             }
         });
     }
@@ -723,7 +740,7 @@ impl Sse {
             };
             tokio::select! {
                 () = cancel.cancelled() => {}
-                outcome = post => if let Err(e) = outcome { let _ = events.send(Event::Error(e)); },
+                outcome = post => if let Err(e) = outcome { let _ = events.send(undelivered(&message, e)); },
             }
         });
     }

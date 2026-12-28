@@ -24,6 +24,16 @@ pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 /// Of an error a server sends: it goes into logs and to the model.
 const MAX_ERROR_CHARS: usize = 2_000;
 
+/// How [`Rpc::request`] begins the error a server answered with.
+const ANSWERED: &str = "MCP Error ";
+
+/// Whether `error` is the server's own answer: it works, and refused the
+/// request.
+#[must_use]
+pub fn is_answer(error: &str) -> bool {
+    error.starts_with(ANSWERED)
+}
+
 type Pending = HashMap<u64, oneshot::Sender<Result<Value, String>>>;
 
 pub struct Rpc {
@@ -66,6 +76,18 @@ impl Rpc {
         }
     }
 
+    /// Whether no request but `id` waits for an answer.
+    pub fn alone(&self, id: u64) -> bool {
+        self.pending().keys().all(|k| *k == id)
+    }
+
+    /// Fails the request `id` and no other.
+    pub fn fail(&self, id: u64, error: &str) {
+        if let Some(tx) = self.pending().remove(&id) {
+            let _ = tx.send(Err(error.to_owned()));
+        }
+    }
+
     /// `parseMessage` + `handleMessage` for one line from the transport.
     pub fn handle(&self, line: &str) {
         let message = match serde_json::from_str::<Value>(line) {
@@ -90,7 +112,7 @@ impl Rpc {
         {
             let outcome = match message.get("error").filter(|e| js::truthy(e)) {
                 Some(e) => Err(self.error(&format!(
-                    "MCP Error {}: {}",
+                    "{ANSWERED}{}: {}",
                     e.get("code").map_or_else(|| "undefined".into(), js_text),
                     e.get("message").map_or_else(|| "undefined".into(), js_text),
                 ))),

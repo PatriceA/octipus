@@ -134,6 +134,10 @@ fn forward(mut inner: mpsc::UnboundedReceiver<Event>, outer: Events, masks: Mask
                     ),
                 },
                 Event::Error(e) => Event::Error(masked(&e)),
+                Event::Failed { id, error } => Event::Failed {
+                    id,
+                    error: masked(&error),
+                },
                 Event::Close => {
                     let _ = outer.send(Event::Close);
                     break;
@@ -216,6 +220,7 @@ impl Remote {
         }
         let this = Arc::clone(self);
         tokio::spawn(async move {
+            let undelivered = |e| transport::undelivered(&message, e);
             let (url, path) = &this.post;
             let mut headers = this.headers.clone();
             headers.push(("content-type".into(), "application/json".into()));
@@ -230,7 +235,7 @@ impl Remote {
                 let initializes = transport::initializes_session(&message);
                 let response = tokio::time::timeout(
                     this.timeout,
-                    this.request(path, "POST", headers, Some(message.into_bytes())),
+                    this.request(path, "POST", headers, Some(message.clone().into_bytes())),
                 )
                 .await
                 .map_err(|_| "The operation was aborted due to timeout".to_owned())
@@ -244,7 +249,7 @@ impl Remote {
             };
             tokio::select! {
                 () = this.cancel.cancelled() => {}
-                outcome = post => if let Err(e) = outcome { let _ = this.events.send(Event::Error(e)); },
+                outcome = post => if let Err(e) = outcome { let _ = this.events.send(undelivered(e)); },
             }
         });
     }
