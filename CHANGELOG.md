@@ -1098,6 +1098,16 @@ labels reflect blast radius, not contract guarantees.
 - **Files can be dropped on the chat in the desktop app.** The app's window kept
   every dropped file to itself, so the composer never saw it.
 
+### Removed
+
+- **CocoIndex Code.** The optional code index on the Knowledge page, its
+  `/api/code-index/cocoindex` routes and embedding proxy, and the managed
+  `cocoindex-code` MCP server are gone. Upgrading removes that server from the
+  MCP server list; the `ccc` package and its index under
+  `~/.octipus/cocoindex-code` are not touched and can be deleted by hand.
+  Repository maps and symbols (see [MULTI-REPO.md](docs/MULTI-REPO.md)) work
+  as before.
+
 ### Rust port
 
 - **Pipeline stage roles:** Run each stage as the role its recipe step names in

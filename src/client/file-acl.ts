@@ -2,8 +2,8 @@
  * Restrict a file or directory to the account that owns it.
  *
  * Everywhere this is called, the thing being written is a secret or a private
- * working file: the CLI session bearer token, the CocoIndex settings that hold
- * an embedding endpoint, a spilled tool output, an editor draft. The codebase
+ * working file: the CLI session bearer token, a spilled tool output, an editor
+ * draft. The codebase
  * expressed that as `chmod 0600` — which on Windows sets nothing. Node's
  * `chmod` there toggles the read-only flag and nothing else, so `stat().mode`
  * comes back `0o666` no matter what was asked for, and every one of those files
