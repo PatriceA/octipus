@@ -239,3 +239,34 @@ done"#;
     assert!(err.unwrap_err().contains("more than 1000 bytes"));
     bridge.disconnect_all().await;
 }
+
+/// Whether `pid` still runs; a dead one can wait for its parent to notice.
+fn alive(pid: &str) -> bool {
+    std::fs::read_to_string(format!("/proc/{}/stat", pid.trim())).is_ok_and(|s| {
+        !s.rsplit(')')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .starts_with('Z')
+    })
+}
+
+#[tokio::test]
+async fn what_a_program_started_ends_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let child = dir.path().join("child");
+    let script = r#"sleep 300 & echo $! > "$1"
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/^{"jsonrpc":"2.0","id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"capabilities":{}}}\n' "$id" ;;
+    *'"shutdown"'*) exit 0 ;;
+  esac
+done"#;
+    let server = json!({"id": "parent", "command": "sh", "args": ["-c", script, "sh", child]});
+    let bridge = bridge_of(&server).await.unwrap();
+    let pid = std::fs::read_to_string(&child).unwrap();
+    assert!(alive(&pid));
+    bridge.disconnect("parent").await;
+    assert!(!alive(&pid));
+}

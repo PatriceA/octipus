@@ -773,6 +773,10 @@ labels reflect blast radius, not contract guarantees.
   connection for the Back button and used up the 20 per person. They now close
   it, and connect again when you go back.
 
+- **Programs of MCP servers end completely.** A server started through `npx` or
+  `sh -c` could go on running after it was stopped, removed or restarted. Octipus
+  now ends the program with everything it started.
+
 - **One failed request to an MCP server no longer ends the others.** When a
   server at an address failed one request, all requests that were waiting for it
   failed as well. Requests that a server refuses, for example because of wrong

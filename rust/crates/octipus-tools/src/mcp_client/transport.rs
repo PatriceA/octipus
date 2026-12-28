@@ -339,6 +339,9 @@ impl Transport {
 
 // ── stdio ────────────────────────────────────────────────────────────────
 
+/// How long the children of a program that has exited have to end.
+const GROUP_GRACE: Duration = Duration::from_secs(1);
+
 pub struct Stdio {
     writer: Mutex<Option<mpsc::UnboundedSender<String>>>,
     pid: Option<u32>,
@@ -353,6 +356,30 @@ fn spawn_error(command: &str, err: &std::io::Error) -> String {
         _ => return err.to_string(),
     };
     format!("spawn {command} {code}")
+}
+
+/// The process group of a server's program: its id is the program's.
+fn group_of(pid: Option<u32>) -> Option<rustix::process::Pid> {
+    pid.and_then(|p| i32::try_from(p).ok())
+        .and_then(rustix::process::Pid::from_raw)
+}
+
+/// Ends what a program that has exited left running in its group. The group's
+/// id stays taken as long as one of them lives.
+async fn end_group(pid: Option<u32>) {
+    use rustix::process::{Signal, kill_process_group, test_kill_process_group};
+    let Some(group) = group_of(pid) else { return };
+    if kill_process_group(group, Signal::TERM).is_err() {
+        return;
+    }
+    let until = tokio::time::Instant::now() + GROUP_GRACE;
+    while tokio::time::Instant::now() < until {
+        if test_kill_process_group(group).is_err() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let _ = kill_process_group(group, Signal::KILL);
 }
 
 impl Stdio {
@@ -385,7 +412,9 @@ impl Stdio {
             .envs(env)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped());
+            .stderr(std::process::Stdio::piped())
+            // `npx` and `sh -c` start the server as a child of their own.
+            .process_group(0);
         if let Some(cwd) = str_of(server, "cwd") {
             cmd.current_dir(cwd);
         }
@@ -447,8 +476,10 @@ impl Stdio {
         });
         let (etx, erx) = watch::channel(false);
         tokio::spawn(async move {
-            // `exit` (what closeAndWait waits for), then `close` once the pipes end.
+            // `exit` of the program and its children (what closeAndWait waits
+            // for), then `close` once the pipes end.
             let _ = child.wait().await;
+            end_group(pid).await;
             let _ = etx.send(true);
             let _ = out.await;
             let _ = err.await;
@@ -473,12 +504,8 @@ impl Stdio {
         if *self.exited.borrow() {
             return;
         }
-        if let Some(pid) = self
-            .pid
-            .and_then(|p| i32::try_from(p).ok())
-            .and_then(rustix::process::Pid::from_raw)
-        {
-            let _ = rustix::process::kill_process(pid, sig);
+        if let Some(group) = group_of(self.pid) {
+            let _ = rustix::process::kill_process_group(group, sig);
         }
     }
 
