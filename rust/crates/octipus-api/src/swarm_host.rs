@@ -1014,7 +1014,17 @@ async fn run_child(
         Err(e) => return refused(e),
     };
     if maintenance && octipus_tools::cli_agent::worker::cli_tool_for(&row.model_id).is_some() {
-        return denied("Maintenance reviewers require a scoped API or local model.".into());
+        let set = if row.from_workspace {
+            format!(
+                " This workspace runs reviews on the CLI model '{}': ask the user to choose another one in the workspace's setup.",
+                row.name
+            )
+        } else {
+            String::new()
+        };
+        return denied(format!(
+            "Maintenance reviewers require a scoped API or local model.{set}"
+        ));
     }
     let settings = AgentSettings::read(&state).await;
     let caps = capabilities(&state, &caller.db).await;

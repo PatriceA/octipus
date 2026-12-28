@@ -494,3 +494,43 @@ async fn a_fork_shows_that_its_model_is_the_workspaces() {
     pool.close().await;
     drop(pg);
 }
+
+/// A maintenance review takes no command-line agent. When the workspace chose
+/// one for reviews, the refusal says so.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_refused_maintenance_review_names_the_workspaces_choice() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(vec![
+        json!({"when": "FIX-RUN", "content": "", "tool_calls": [
+            call("sp", "spawn_child", &json!({"role": "review", "taskBrief": "MARK-REVIEW look"})),
+        ]}),
+    ])
+    .await;
+    let _folders = Folders::new(&pool, &fake).await;
+    let claude = FakeClaude::new(&pool).await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO model_config (name, provider, model_id, is_enabled, supports_tools) VALUES ('my-claude', 'cli', 'cli/claude', true, true);
+             UPDATE sessions SET context = '{{\"companionMaintenance\": true, \"companion\": {{\"modelName\": \"chat-model\"}}}}' WHERE id = '{CHAT}'"
+        ),
+    )
+    .await;
+    let app = router(whole(&pool));
+    save(&app, WS_A, vec![topic("verify", "primary", "my-claude")]).await;
+    let (status, body) = chat(&app, "FIX-RUN").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        sent(
+            &fake,
+            "This workspace runs reviews on the CLI model 'my-claude'"
+        )
+        .await,
+        "{:?}",
+        fake.chats.lock().unwrap()
+    );
+    assert!(claude.started().is_empty());
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
