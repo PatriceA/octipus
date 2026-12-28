@@ -85,7 +85,6 @@ impl Logins {
         staged: &std::path::Path,
         destination: &std::path::Path,
     ) -> Result<bool, &'static str> {
-        use std::os::unix::fs::DirBuilderExt as _;
         let mut logins = self
             .0
             .lock()
@@ -97,7 +96,13 @@ impl Logins {
             return Ok(false);
         }
         let error = "Could not store your personal Codex sign-in";
-        match std::fs::DirBuilder::new().mode(0o700).create(destination) {
+        let mut directory = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt as _;
+            directory.mode(0o700);
+        }
+        match directory.create(destination) {
             Ok(()) => {}
             Err(err)
                 if err.kind() == std::io::ErrorKind::AlreadyExists
@@ -536,7 +541,8 @@ mod tests {
             root.path()
                 .join("users")
                 .join(LOGIN_ID)
-                .join("cli-home/.codex-chatgpt")
+                .join("cli-home")
+                .join(".codex-chatgpt")
                 .to_string_lossy()
         );
         assert_ne!(home(&key), home(&managed));
@@ -581,8 +587,12 @@ mod tests {
 
         let other_home = personal_codex_home(root.path(), other).unwrap();
         std::fs::create_dir_all(&other_home).unwrap();
-        std::os::unix::fs::symlink(home.join("auth.json"), other_home.join("auth.json")).unwrap();
-        assert_eq!(logins.current(root.path(), other), Status::Idle);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(home.join("auth.json"), other_home.join("auth.json"))
+                .unwrap();
+            assert_eq!(logins.current(root.path(), other), Status::Idle);
+        }
         std::fs::remove_file(home.join("auth.json")).unwrap();
         assert_eq!(logins.current(root.path(), owner), Status::Idle);
     }
