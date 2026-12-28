@@ -1,6 +1,9 @@
 //! The crate's integration tests, one binary: every `tests/*.rs` file is a
 //! module here, so the full dependency graph links once instead of per file.
 //! Run one file's tests with `cargo nextest run -p octipus-tools --test it <file>::`.
+//! Use `cargo nextest`, not `cargo test`: nextest runs each test in its own
+//! process and keeps the serial groups of rust/.config/nextest.toml; `cargo test`
+//! would run the heavy parity files as concurrent threads of one process.
 
 #[path = "../../octipus-api/tests/common/mod.rs"]
 mod common;
