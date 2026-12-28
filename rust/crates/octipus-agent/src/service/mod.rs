@@ -509,6 +509,9 @@ pub struct MessageOptions {
 /// turn unstarted (`handleMessage`'s `beforeStart`).
 pub type BeforeStart = Arc<dyn Fn() -> BoxFuture<'static, Result<(), String>> + Send + Sync>;
 
+/// A resource that exists only while this turn owns the session queue.
+pub type BeginAttendance = Arc<dyn Fn() -> Box<dyn Send> + Send + Sync>;
+
 /// A read-only session briefing: the model it runs on (`settings.modelName`,
 /// never a topic lane) and its token budget (`settings.turnTokenBudget`).
 #[derive(Debug, Clone)]
@@ -536,6 +539,8 @@ pub struct InternalTurn {
     /// Runs where `before_start` does, for a turn that stays its owner's: it
     /// readies the session at the head of its queue.
     pub prepare: Option<BeforeStart>,
+    /// Hold a channel's approval destination until this turn releases the queue.
+    pub attendance: Option<BeginAttendance>,
     /// The schedule the turn runs for; its agent keeps it in `origin`.
     pub hook_id: Option<String>,
 }
@@ -549,6 +554,7 @@ impl std::fmt::Debug for InternalTurn {
             .field("token_budget", &self.token_budget)
             .field("before_start", &self.before_start.is_some())
             .field("prepare", &self.prepare.is_some())
+            .field("attendance", &self.attendance.is_some())
             .field("hook_id", &self.hook_id)
             .finish()
     }
@@ -1197,6 +1203,7 @@ impl<F: RootAgentFactory> AgentService<F> {
     ) -> MessageResult {
         // Admitted: the caller's last check, before anything is read or stored.
         let internal = &opts.internal;
+        let _attendance = internal.attendance.as_ref().map(|begin| begin());
         for check in [&internal.before_start, &internal.prepare]
             .into_iter()
             .flatten()

@@ -299,7 +299,8 @@ impl Store<'_> {
             sqlx::query_as(
                 "SELECT id::text, address, user_id::text, message_id_header, thread_key, subject, \"references\"
                    FROM email_channel_messages WHERE account_id = $1::uuid AND direction = 'in'
-                    AND thread_key = $2 AND status IN ('accepted', 'answered')
+                    AND (thread_key = $2 OR ($3::uuid IS NULL AND address = $2 AND status = 'accepted'))
+                    AND status IN ('accepted', 'answered')
                     AND ($3::uuid IS NULL OR id = $3::uuid)
                   ORDER BY created_at DESC LIMIT 1",
             )
@@ -596,6 +597,7 @@ pub(crate) fn account_problem(account: Option<&MailAccount>) -> Option<&'static 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Turn {
     pub(crate) record_id: String,
+    pub(crate) in_reply_to: Option<String>,
     pub(crate) thread_key: String,
     pub(crate) user_id: String,
     pub(crate) address: String,
@@ -778,8 +780,7 @@ impl EmailChannel {
                         user: t.user_id,
                         text: t.content,
                         message_id: Some(t.record_id),
-                        // A mail reply carries its conversation on by its thread.
-                        in_reply_to: None,
+                        in_reply_to: t.in_reply_to,
                         attachments: Vec::new(),
                     };
                     tokio::spawn(inbound::route(Arc::clone(&state), channel, msg));
@@ -986,10 +987,11 @@ impl EmailChannel {
         let subject = js::trim(&subject);
         let subject = subject[..js::utf16_to_byte(subject, 500)].to_owned();
         // References oldest first, then In-Reply-To; the newest kept.
+        let reply_ids = message_ids(first(&lines, "in-reply-to"));
         let mut refs: Vec<String> = vec![];
         for id in message_ids(first(&lines, "references"))
             .into_iter()
-            .chain(message_ids(first(&lines, "in-reply-to")))
+            .chain(reply_ids.iter().cloned())
         {
             if !refs.contains(&id) {
                 refs.push(id);
@@ -1101,6 +1103,7 @@ impl EmailChannel {
         store.finish(record, &p).await.map_err(e)?;
         Ok(Outcome::Turn(Turn {
             record_id: record.to_owned(),
+            in_reply_to: reply_ids.last().or_else(|| refs.last()).cloned(),
             thread_key,
             user_id: user,
             address,
@@ -1156,7 +1159,7 @@ impl EmailChannel {
                     )
                     .await
                     .map_err(|e| e.to_string())?;
-                Ok(out)
+                Ok(header.unwrap_or(out))
             }
             Err(err) => {
                 let reason = &err[..js::utf16_to_byte(&err, 300)];
@@ -1192,6 +1195,25 @@ async fn sync_row(db: &PgPool, account: &str) -> Result<Option<SyncAccount>, Str
     .map_err(|e| e.to_string())?;
     text.map(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
         .transpose()
+}
+
+/// A stored email thread carries the same recipient identity as an outbound
+/// notification addressed to that mailbox.
+pub(super) async fn thread_address(
+    db: &PgPool,
+    user: &str,
+    thread: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT address FROM email_channel_messages
+          WHERE user_id = $1::uuid AND thread_key = $2 AND address IS NOT NULL
+            AND direction = 'in' AND status = 'accepted'
+          ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(user)
+    .bind(thread)
+    .fetch_optional(db)
+    .await
 }
 
 /// `linkedUser`: the active local user this address is linked to.
