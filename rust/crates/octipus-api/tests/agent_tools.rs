@@ -2792,14 +2792,17 @@ async fn companion_dispatch_runs_delegated_turns_and_keeps_its_journal() {
           WHERE id = $1::uuid",
     )
     .bind(&sid)
-    .bind(json!({
-        "revision": 3, "previous": [],
-        "current": {
-            "id": "tabs-plan", "revision": 3, "kind": "proposal",
-            "title": "Tabs", "goal": "Reindent the project", "steps": [],
-            "updatedAt": "2026-01-01T00:00:00Z", "feedback": []
-        }
-    }))
+    .bind(
+        json!({
+            "revision": 3, "previous": [],
+            "current": {
+                "id": "tabs-plan", "revision": 3, "kind": "proposal",
+                "title": "Tabs", "goal": "Reindent the project", "steps": [],
+                "updatedAt": "2026-01-01T00:00:00Z", "feedback": []
+            }
+        })
+        .to_string(),
+    )
     .execute(&pool)
     .await
     .unwrap();
@@ -2833,11 +2836,11 @@ async fn companion_dispatch_runs_delegated_turns_and_keeps_its_journal() {
         });
         proof["messageId"] = json!(uuid::Uuid::new_v4().to_string());
         sqlx::query(
-            "UPDATE companion_actions SET basis = $2, status = 'queued', result = NULL
+            "UPDATE companion_actions SET basis = $2::jsonb, status = 'queued', result = NULL
              WHERE id = $1::uuid",
         )
         .bind(action_id)
-        .bind(proof)
+        .bind(proof.to_string())
         .execute(&pool)
         .await
         .unwrap();
