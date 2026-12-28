@@ -224,6 +224,7 @@ pub struct AppState {
     /// The agent runtime of the dark `chat` and `agents` groups.
     agents: std::sync::OnceLock<Arc<agent_host::AgentHost>>,
     approvals: approvals::Manager,
+    codex_logins: routes::models::codex_login::Logins,
     bridge: Arc<gateway::BrowserBridge>,
     /// The same extension connection as the `browser-ext` and `visual` tools
     /// see it ([`gateway`] mirrors the socket's frames into it).
@@ -258,6 +259,7 @@ impl AppState {
             federation_host: Arc::default(),
             agents: std::sync::OnceLock::new(),
             approvals: approvals::Manager::default(),
+            codex_logins: routes::models::codex_login::Logins::default(),
             bridge: Arc::default(),
             tool_bridge: Arc::default(),
             scratch_dsn: None,

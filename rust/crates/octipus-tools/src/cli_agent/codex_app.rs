@@ -11,9 +11,10 @@
 //! not read and starts the next turn. The recorded behaviour is in
 //! `tests/fixtures/codex-app-server/` and docs/plans/steering-v2-2026-11.md, S3.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
+use futures_util::future::{AbortHandle, AbortRegistration};
 use octipus_models::js::stringify;
 use serde_json::{Map, Value, json};
 
@@ -26,6 +27,7 @@ pub const OPEN_LIMIT: Duration = Duration::from_mins(2);
 
 const INITIALIZE: u64 = 1;
 const THREAD: u64 = 2;
+const RATE_LIMITS: &str = "octipus-rate-limits";
 
 /// What a launch passes to [`CodexApp`] ([`super::args`] builds it).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -56,7 +58,7 @@ enum Turn {
     Starting,
     Running(String),
     /// Codex refused a steer: the turn is over, its end is on the way.
-    Ending,
+    Ending(String),
     Idle,
 }
 
@@ -81,6 +83,12 @@ pub struct CodexApp {
     /// The thread's token total before this turn, and the latest one in it.
     used_before: Option<Value>,
     used: Option<Value>,
+    file_changes: HashMap<String, Value>,
+    native_approvals: Vec<(Value, AbortHandle)>,
+    native_approval_enabled: bool,
+    last_completed: Option<String>,
+    /// The request and turn being interrupted by the owner.
+    interrupt: Option<(u64, String)>,
     finished: bool,
 }
 
@@ -102,7 +110,11 @@ fn failed(message: &str) -> Value {
 
 impl CodexApp {
     #[must_use]
-    pub const fn new(launch: CodexLaunch) -> Self {
+    pub fn new(launch: CodexLaunch) -> Self {
+        let native_approval_enabled = launch
+            .thread
+            .get("approvalPolicy")
+            .is_some_and(|p| p == "on-request");
         Self {
             launch,
             thread: None,
@@ -112,6 +124,11 @@ impl CodexApp {
             unread: VecDeque::new(),
             used_before: None,
             used: None,
+            file_changes: HashMap::new(),
+            native_approvals: Vec::new(),
+            native_approval_enabled,
+            last_completed: None,
+            interrupt: None,
             finished: false,
         }
     }
@@ -138,6 +155,20 @@ impl CodexApp {
         self.finished
     }
 
+    /// Interrupt the active turn before the runner closes the process.
+    pub fn interrupt(&mut self) -> Option<String> {
+        let (Turn::Running(turn) | Turn::Ending(turn), Some(thread)) = (&self.turn, &self.thread)
+        else {
+            return None;
+        };
+        let params = json!({ "threadId": thread, "turnId": turn });
+        let turn = turn.clone();
+        let id = self.request_id();
+        self.interrupt = Some((id, turn));
+        self.cancel_approvals();
+        Some(request(id, "turn/interrupt", &params))
+    }
+
     fn request_id(&mut self) -> u64 {
         self.next_request += 1;
         self.next_request
@@ -156,6 +187,9 @@ impl CodexApp {
     /// Sends what is not on its way yet; waits while a turn starts or ends.
     fn send_unread(&mut self) -> Vec<String> {
         let mut out = Vec::new();
+        if self.interrupt.is_some() {
+            return out;
+        }
         if self.turn == Turn::Idle
             && let Some(first) = self.unread.front()
         {
@@ -192,6 +226,85 @@ impl CodexApp {
         request(self.turn_request, "turn/start", &params)
     }
 
+    /// Turn a bounded, current Codex request into the runner's permission
+    /// request. Unknown requests are answered by the ordinary denial path.
+    pub(super) fn take_approval(
+        &mut self,
+        message: &Value,
+    ) -> Option<(NativeApproval, AbortRegistration)> {
+        let Turn::Running(turn) = &self.turn else {
+            return None;
+        };
+        let params = &message["params"];
+        if self.interrupt.is_some()
+            || !self.native_approval_enabled
+            || params["threadId"].as_str() != self.thread.as_deref()
+            || params["turnId"].as_str() != Some(turn.as_str())
+            || !params["networkApprovalContext"].is_null()
+            || !params["additionalPermissions"].is_null()
+            || !params["proposedExecpolicyAmendment"].is_null()
+            || !params["grantRoot"].is_null()
+            || params["availableDecisions"]
+                .as_array()
+                .is_some_and(|choices| !choices.contains(&json!("accept")))
+        {
+            return None;
+        }
+        let id = message
+            .get("id")
+            .filter(|id| id.is_string() || id.is_number())?;
+        if self
+            .native_approvals
+            .iter()
+            .any(|(pending, _)| pending == id)
+        {
+            return None;
+        }
+        let (tool, args) = match message["method"].as_str()? {
+            "item/commandExecution/requestApproval" => {
+                let cmd = params["command"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())?;
+                ("Bash", json!({ "command": cmd, "cwd": params["cwd"] }))
+            }
+            "item/fileChange/requestApproval" => {
+                let files = self.file_changes.get(params["itemId"].as_str()?)?;
+                ("Edit", json!({ "files": files }))
+            }
+            _ => return None,
+        };
+        let (handle, registration) = AbortHandle::new_pair();
+        self.native_approvals.push((id.clone(), handle));
+        Some((
+            NativeApproval {
+                id: id.clone(),
+                tool,
+                args,
+            },
+            registration,
+        ))
+    }
+
+    /// The turn may have ended while Octipus waited for the owner.
+    pub(super) fn finish_approval(&mut self, response: &Value) -> bool {
+        if let Some(at) = self
+            .native_approvals
+            .iter()
+            .position(|(id, _)| id == &response["id"])
+        {
+            self.native_approvals.swap_remove(at);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn cancel_approvals(&mut self) {
+        for (_, pending) in self.native_approvals.drain(..) {
+            pending.abort();
+        }
+    }
+
     /// Handles one line of the server.
     pub fn step(&mut self, message: &Value) -> Step {
         let id = message.get("id").filter(|i| !i.is_null());
@@ -201,6 +314,10 @@ impl CodexApp {
                 events: Vec::new(),
             },
             (Some(method), None) => self.notification(method, &message["params"]),
+            (None, Some(id)) if id == RATE_LIMITS => Step {
+                events: rate_limit_events(&message["result"]),
+                ..Step::default()
+            },
             (None, Some(id)) => self.response(id.as_u64(), message),
             (None, None) => Step::default(),
         }
@@ -209,6 +326,14 @@ impl CodexApp {
     fn response(&mut self, id: Option<u64>, message: &Value) -> Step {
         let mut step = Step::default();
         let error = message.get("error").filter(|e| !e.is_null());
+        if self.interrupt.as_ref().is_some_and(|(i, _)| Some(*i) == id) {
+            // An acknowledgement alone does not end the turn. On refusal,
+            // the runner must stop the process itself.
+            if error.is_some() {
+                self.finished = true;
+            }
+            return step;
+        }
         if let Some(m) = self
             .unread
             .iter_mut()
@@ -218,7 +343,9 @@ impl CodexApp {
                 // Nothing was taken: the turn is over, or a version without
                 // `turn/steer`. It goes into the next turn.
                 m.request = None;
-                self.turn = Turn::Ending;
+                if let Turn::Running(id) = &self.turn {
+                    self.turn = Turn::Ending(id.clone());
+                }
             }
             return step;
         }
@@ -254,6 +381,9 @@ impl CodexApp {
                     .push(json!({ "type": "thread.started", "thread_id": thread }));
                 let input = std::mem::take(&mut self.launch.input);
                 step.write.push(self.start_turn(&input, None));
+                step.write.push(line(
+                    &json!({ "id": RATE_LIMITS, "method": "account/rateLimits/read" }),
+                ));
             }
             Some(i) if i == self.turn_request => {
                 step.write = self.running(&message["result"]["turn"]);
@@ -281,15 +411,11 @@ impl CodexApp {
             return step;
         }
         match method {
-            // Sparse: an update can carry neither window.
-            "account/rateLimits/updated" => {
-                let limits = &params["rateLimits"];
-                if limits["primary"].is_object() || limits["secondary"].is_object() {
-                    step.events
-                        .push(json!({ "type": "rate_limits.updated", "rate_limits": limits }));
-                }
-            }
+            "account/rateLimits/updated" => step.events = rate_limit_events(params),
             "turn/started" => {
+                if self.stale_turn(&params["turn"]) {
+                    return step;
+                }
                 step.events.push(json!({ "type": "turn.started" }));
                 // The message a turn starts with is read by definition; older
                 // versions may not name it in the item.
@@ -306,8 +432,7 @@ impl CodexApp {
             "thread/tokenUsage/updated" => {
                 let usage = &params["tokenUsage"];
                 let own = match &self.turn {
-                    Turn::Running(id) => params["turnId"].as_str() == Some(id),
-                    Turn::Ending => true,
+                    Turn::Running(id) | Turn::Ending(id) => params["turnId"].as_str() == Some(id),
                     // A resumed thread first reports what it used before.
                     Turn::Starting | Turn::Idle => false,
                 };
@@ -320,47 +445,100 @@ impl CodexApp {
                     self.used_before = Some(usage["total"].clone());
                 }
             }
-            "item/started" | "item/completed" => {
-                let item = &params["item"];
-                if item["type"] == "userMessage" {
-                    if let Some(at) = item["clientId"]
-                        .as_str()
-                        .and_then(|id| self.unread.iter().position(|m| m.id == id))
-                        && let Some(m) = self.unread.remove(at)
-                    {
-                        step.events.push(json!({ "type": STEER_READ, "id": m.id }));
-                    }
-                } else if let Some(item) = exec_item(item) {
-                    let kind = method.replace('/', ".");
-                    step.events.push(json!({ "type": kind, "item": item }));
+            "item/started" | "item/completed" => self.item_event(method, params, &mut step),
+            "serverRequest/resolved" => {
+                if let Some(at) = self
+                    .native_approvals
+                    .iter()
+                    .position(|(id, _)| id == &params["requestId"])
+                {
+                    let (_, pending) = self.native_approvals.swap_remove(at);
+                    pending.abort();
                 }
             }
             "warning" => step.events.push(json!({ "type": "item.completed", "item": {
                 "type": "error", "severity": "warning", "message": params["message"] } })),
-            "turn/completed" => {
-                self.turn = Turn::Idle;
-                self.finished = true;
-                let turn = &params["turn"];
-                match turn["status"].as_str() {
-                    Some("completed") => {
-                        for m in &mut self.unread {
-                            m.request = None;
-                        }
-                        step.events.push(self.turn_completed());
-                        step.write = self.send_unread();
-                    }
-                    status => {
-                        let reason = turn["error"]["message"].as_str().map_or_else(
-                            || format!("codex turn {}", status.unwrap_or("failed")),
-                            str::to_owned,
-                        );
-                        step.events.push(failed(&reason));
-                    }
-                }
-            }
+            "turn/completed" => self.complete_turn(&params["turn"], &mut step),
             _ => {}
         }
         step
+    }
+
+    fn item_event(&mut self, method: &str, params: &Value, step: &mut Step) {
+        let item = &params["item"];
+        if item["type"] == "fileChange"
+            && matches!(&self.turn, Turn::Running(active) if params["turnId"].as_str() == Some(active))
+            && let Some(id) = item["id"].as_str()
+        {
+            if method == "item/started" {
+                let paths: Vec<&str> = item["changes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|change| change["path"].as_str())
+                    .collect();
+                if !paths.is_empty() && paths.iter().all(|p| !p.contains("[REDACTED_CREDENTIAL]")) {
+                    self.file_changes.insert(id.to_owned(), json!(paths));
+                }
+            } else {
+                self.file_changes.remove(id);
+            }
+        }
+        if item["type"] == "userMessage" {
+            if let Some(at) = item["clientId"]
+                .as_str()
+                .and_then(|id| self.unread.iter().position(|m| m.id == id))
+                && let Some(m) = self.unread.remove(at)
+            {
+                step.events.push(json!({ "type": STEER_READ, "id": m.id }));
+            }
+        } else if let Some(item) = exec_item(item) {
+            let kind = method.replace('/', ".");
+            step.events.push(json!({ "type": kind, "item": item }));
+        }
+    }
+
+    fn complete_turn(&mut self, turn: &Value, step: &mut Step) {
+        if let Some((_, interrupted)) = &self.interrupt {
+            if turn["id"].as_str() == Some(interrupted.as_str()) {
+                self.turn = Turn::Idle;
+                self.finished = true;
+                // Keep captured usage and leave unread steers with the worker.
+                step.events.push(self.turn_completed());
+            }
+            return;
+        }
+        if self.stale_turn(turn) {
+            return;
+        }
+        self.last_completed = turn["id"].as_str().map(str::to_owned);
+        self.file_changes.clear();
+        self.cancel_approvals();
+        self.turn = Turn::Idle;
+        self.finished = true;
+        match turn["status"].as_str() {
+            Some("completed") => {
+                for m in &mut self.unread {
+                    m.request = None;
+                }
+                step.events.push(self.turn_completed());
+                step.write = self.send_unread();
+            }
+            status => {
+                let reason = turn["error"]["message"].as_str().map_or_else(
+                    || format!("codex turn {}", status.unwrap_or("failed")),
+                    str::to_owned,
+                );
+                step.events.push(failed(&reason));
+            }
+        }
+    }
+
+    fn stale_turn(&self, turn: &Value) -> bool {
+        turn["id"].as_str().is_some_and(|id| {
+            self.last_completed.as_deref() == Some(id)
+                || matches!(&self.turn, Turn::Running(active) | Turn::Ending(active) if active != id)
+        })
     }
 
     /// `turn.completed` with the tokens of this turn alone.
@@ -379,13 +557,56 @@ impl CodexApp {
     }
 }
 
-/// The reply to a request of the server. Runs have no approval prompt of
-/// Codex's own (`approvalPolicy: never`): Octipus's tools ask through the
-/// bridge. A request must still get an answer, or the turn waits for ever.
+fn rate_limit_events(report: &Value) -> Vec<Value> {
+    let mut buckets: Vec<&Value> = report["rateLimitsByLimitId"]
+        .as_object()
+        .into_iter()
+        .flat_map(Map::values)
+        .collect();
+    if !buckets
+        .iter()
+        .any(|bucket| bucket["limitId"] == report["rateLimits"]["limitId"])
+    {
+        buckets.push(&report["rateLimits"]);
+    }
+    buckets
+        .into_iter()
+        .filter(|bucket| bucket["primary"].is_object() || bucket["secondary"].is_object())
+        .map(|bucket| json!({ "type": "rate_limits.updated", "rate_limits": bucket }))
+        .collect()
+}
+
+pub(super) struct NativeApproval {
+    id: Value,
+    tool: &'static str,
+    args: Value,
+}
+
+impl NativeApproval {
+    pub(super) fn request(&self) -> Value {
+        json!({
+            "request_id": self.id,
+            "request": { "tool_name": self.tool, "input": self.args },
+            "codexNativeApproval": true
+        })
+    }
+
+    pub(super) fn reply(self, answer: Option<Value>) -> Value {
+        let allowed =
+            answer.is_some_and(|answer| answer["response"]["response"]["behavior"] == "allow");
+        let decision = if allowed { "accept" } else { "decline" };
+        json!({ "id": self.id, "result": { "decision": decision } })
+    }
+}
+
+/// Decline unsupported requests so they cannot hold a turn open.
 fn answer(method: &str, id: &Value) -> String {
     line(&match method {
         "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
             json!({ "id": id, "result": { "decision": "decline" } })
+        }
+        "item/permissions/requestApproval" => {
+            json!({ "id": id, "result": { "permissions": {}, "scope": "turn" } })
         }
         "mcpServer/elicitation/request" => {
             json!({ "id": id, "result": { "action": "cancel", "content": null } })
@@ -569,6 +790,100 @@ mod tests {
                 .iter()
                 .any(|w| w["id"] == 0 && w["result"]["decision"] == "decline")
         );
+    }
+
+    #[test]
+    fn an_interrupt_acknowledgement_does_not_finish_or_retry_the_turn() {
+        let mut app = running();
+        app.steer("unread", "keep this");
+        let interrupt: Value = serde_json::from_str(&app.interrupt().unwrap()).unwrap();
+        assert_eq!(interrupt["method"], "turn/interrupt");
+        assert_eq!(
+            interrupt["params"],
+            json!({ "threadId": "th", "turnId": "t1" })
+        );
+
+        let ack = app.step(&json!({ "id": interrupt["id"], "result": {} }));
+        assert!(ack.events.is_empty());
+        assert!(!app.finished());
+        assert!(app.step(&turn("other", "interrupted")).events.is_empty());
+        let done = app.step(&turn("t1", "interrupted"));
+        assert!(app.finished());
+        assert_eq!(kinds(&done.events), ["turn.completed"]);
+        assert!(done.write.is_empty());
+        assert_eq!(app.unread.front().unwrap().id, "unread");
+    }
+
+    #[test]
+    fn codex_account_rate_limits_are_read_without_blocking_the_turn() {
+        let mut app = CodexApp::new(CodexLaunch::default());
+        let launched = app.step(&json!({ "id": 2, "result": { "thread": { "id": "th" } } }));
+        let sent = sent(&launched.write);
+        assert_eq!(sent[0]["method"], "turn/start");
+        assert_eq!(sent[1]["method"], "account/rateLimits/read");
+        let primary = json!({ "usedPercent": 100, "resetsAt": 2050000000 });
+        let result = app.step(&json!({ "id": RATE_LIMITS, "result": {
+            "rateLimits": { "limitId": "codex", "primary": primary },
+            "rateLimitsByLimitId": { "codex": { "limitId": "codex", "primary": primary } }
+        } }));
+        assert_eq!(result.events.len(), 1);
+        assert_eq!(result.events[0]["rate_limits"]["primary"], primary);
+        assert_eq!(
+            app.step(&json!({ "id": RATE_LIMITS, "error": { "code": -32600 } })),
+            Step::default()
+        );
+        assert!(!app.finished());
+    }
+
+    #[test]
+    fn codex_native_approval_is_once_and_only_in_its_active_turn() {
+        let mut app = CodexApp::new(CodexLaunch {
+            thread: Map::from_iter([("approvalPolicy".into(), json!("on-request"))]),
+            ..CodexLaunch::default()
+        });
+        app.step(&json!({ "id": 1, "result": {} }));
+        app.step(&json!({ "id": 2, "result": { "thread": { "id": "th" } } }));
+        app.step(&json!({ "id": 3, "result": { "turn": { "id": "t1" } } }));
+        let mut request = json!({ "id": "permit", "method": "item/commandExecution/requestApproval",
+            "params": { "threadId": "th", "turnId": "t1", "command": "printf hello",
+                        "cwd": "/workspace", "availableDecisions": ["accept", "decline"] }
+        });
+        let (approval, _) = app.take_approval(&request).unwrap();
+        assert_eq!(
+            approval.request()["request"]["input"]["command"],
+            "printf hello"
+        );
+        let response = approval.reply(Some(
+            json!({ "response": { "response": { "behavior": "allow" } } }),
+        ));
+        assert_eq!(response["result"]["decision"], "accept");
+        assert!(app.finish_approval(&response));
+        assert!(!app.finish_approval(&response));
+
+        request["params"]["turnId"] = json!("t0");
+        assert!(app.take_approval(&request).is_none());
+        request["params"]["turnId"] = json!("t1");
+        request["params"]["networkApprovalContext"] =
+            json!({ "host": "example.test", "protocol": "https" });
+        assert!(app.take_approval(&request).is_none());
+        request["params"]["networkApprovalContext"] = Value::Null;
+        let (approval, registration) = app.take_approval(&request).unwrap();
+        app.step(&turn("t1", "completed"));
+        assert!(registration.handle().is_aborted());
+        assert!(!app.finish_approval(&approval.reply(None)));
+    }
+
+    #[test]
+    fn codex_ignores_duplicate_turn_notifications_during_the_steer_followup() {
+        let mut app = running();
+        app.steer("one", "next");
+        app.step(&turn("t1", "completed"));
+        assert_eq!(app.step(&turn("t1", "completed")), Step::default());
+        let stale_start = json!({ "method": "turn/started", "params": {
+            "threadId": "th", "turn": { "id": "t1" }
+        } });
+        assert_eq!(app.step(&stale_start), Step::default());
+        assert_eq!(app.unread.len(), 1);
     }
 
     #[test]

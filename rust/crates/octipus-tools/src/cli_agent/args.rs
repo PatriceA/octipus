@@ -925,8 +925,14 @@ fn codex_app_launch(
             "hooks": [{ "type": "command", "command": env.hook()? }] }] });
     }
     let mut thread = Map::new();
-    // As `codex exec`: Octipus's own tools ask through the bridge.
-    thread.insert("approvalPolicy".into(), json!("never"));
+    // A native escalation may be approved only in an unlocked workspace-write
+    // run. Read-only and isolated runs use the scoped bridge for approvals.
+    let approval = if sandbox == "workspace-write" && !locked(Some(c)) {
+        "on-request"
+    } else {
+        "never"
+    };
+    thread.insert("approvalPolicy".into(), json!(approval));
     thread.insert("sandbox".into(), json!(sandbox));
     thread.insert("config".into(), config);
     if let Some(cwd) = &c.working_directory {

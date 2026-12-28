@@ -392,7 +392,7 @@ fn codex_app_server_launch_carries_the_scope_into_the_thread() {
     let (built, command) = native_launch(root.path(), "Codex CLI");
     assert_eq!(built.args, ["app-server", "--strict-config"]);
     let launch = built.codex_app.unwrap();
-    assert_eq!(launch.thread["approvalPolicy"], "never");
+    assert_eq!(launch.thread["approvalPolicy"], "on-request");
     assert_eq!(launch.thread["ephemeral"], true);
     assert_eq!(launch.input[0]["text"], "QA launch config");
     let config = &launch.thread["config"];
@@ -414,6 +414,55 @@ fn codex_app_server_launch_carries_the_scope_into_the_thread() {
         config["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
         "octipus cli-shell-guard"
     );
+}
+
+#[tokio::test]
+async fn codex_app_server_relays_a_native_command_approval() {
+    use octipus_tools::cli_agent::PermissionFn;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    let root = tempfile::tempdir().unwrap();
+    let mut spec = spec(
+        root.path(),
+        r#"
+        IFS= read -r line
+        printf '%s\n' '{"id":1,"result":{}}'
+        IFS= read -r line
+        IFS= read -r line
+        printf '%s\n' '{"id":2,"result":{"thread":{"id":"th"}}}'
+        IFS= read -r line
+        IFS= read -r line
+        printf '%s\n' '{"id":3,"result":{"turn":{"id":"t"}}}'
+        printf '%s\n' '{"id":"permit","method":"item/commandExecution/requestApproval","params":{"threadId":"th","turnId":"t","command":"printf hello"}}'
+        IFS= read -r line
+        case "$line" in
+            *'"id":"permit"'*'"decision":"accept"'*) ;;
+            *) exit 11 ;;
+        esac
+        printf '%s\n' '{"method":"item/completed","params":{"threadId":"th","turnId":"t","item":{"type":"agentMessage","id":"a","text":"Approved"}}}'
+        printf '%s\n' '{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"t","status":"completed"}}}'
+    "#,
+    );
+    spec.adapter = "Codex CLI".into();
+    spec.timeout = Some(Duration::from_secs(3));
+    spec.built.codex_app = Some(CodexLaunch {
+        thread: serde_json::Map::from_iter([("approvalPolicy".into(), json!("on-request"))]),
+        ..CodexLaunch::default()
+    });
+    let approval: PermissionFn = Arc::new(|request| {
+        Box::pin(async move {
+            assert_eq!(request["codexNativeApproval"], true);
+            assert_eq!(request["request"]["tool_name"], "Bash");
+            assert_eq!(request["request"]["input"]["command"], "printf hello");
+            Ok(json!({ "response": { "response": { "behavior": "allow" } } }))
+        })
+    });
+    let mut parser = CliOutputParser::new(root.path());
+    let outcome = run_cli(&spec, &mut parser, Some(approval), |_| {})
+        .await
+        .unwrap();
+    assert_eq!(outcome.result, RunResult::Completed("Approved".into()));
 }
 
 #[tokio::test]

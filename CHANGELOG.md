@@ -9,6 +9,9 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Codex app-server controls.** Stop a running Codex turn, review eligible
+  native approvals, and use ChatGPT rate-limit reset times. Personal Codex
+  models can sign in through the ChatGPT device-code flow in My models.
 - **`octipus://` links.** `octipus://new?prompt=…` opens the desktop app on a
   new chat with that text, not sent. Links, on the web too, can name a `role`
   and a `workspace`, and a `SKILL.md` can declare an `example-prompt` for

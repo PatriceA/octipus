@@ -218,11 +218,25 @@ the events of `codex exec --json`, so parser, usage and budgets are unchanged.
 - **Model and effort** are fixed when the thread opens; a steer carries text only.
 - **`/stop`** ends the process as before; `turn/interrupt` is not used.
 
-Open:
-- the acceptance workflows with a real account, then step 4 (remove `exec`);
-- step 5, limits and login. A spent limit already arrives with an error code
-  (`usageLimitExceeded`), without a reset time;
-- Codex's own approval requests in the Octipus approval dialog.
+### Remaining S3 work, 2026-12-28
+
+- **Stop:** the runner sends `turn/interrupt` for the active turn and waits
+  up to two seconds for its final event before process cleanup. Unread
+  steering is kept for the caller.
+- **Approvals:** eligible native command and file requests reach the attended
+  install administrator through Octipus approvals. Isolated and read-only
+  turns use the scoped bridge.
+- **Limits and sign-in:** the app-server supplies current windows and reset
+  times. My models starts personal ChatGPT device sign-in in the owner's
+  isolated Codex home. That login has a separate quota key from API-key rows.
+- **Local subscription smoke:** Codex 0.179.0 returned a quota window, read
+  steering in the existing turn on `gpt-6.2-sol`, reported an interrupted
+  turn after cancellation, and recalled prior context after a new process
+  resumed the same thread. Protocol and subprocess regressions exercise
+  approvals and unread steering.
+- **Compatibility fallback:** keep `OCTIPUS_CODEX_TRANSPORT=exec` until the
+  full linked acceptance workflows run against the managed Rust integration
+  with a live account.
 
 ## S4. Claude delivery without an interrupt (fixes G2, eases G3)
 

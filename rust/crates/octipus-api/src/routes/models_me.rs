@@ -86,7 +86,7 @@ enum Field {
 }
 
 /// One zod object: its shape in order; `required` marks the non-optional keys.
-struct Schema(&'static [(&'static str, Field, bool)]);
+struct Schema<'a>(&'a [(&'static str, Field, bool)]);
 
 const CONTEXT_WINDOW: Field = Field::Int {
     min: 4_096,
@@ -116,7 +116,7 @@ const KEY: Field = Field::Str {
 };
 
 /// `createPersonalModelSchema`.
-const CREATE: Schema = Schema(&[
+const CREATE_FIELDS: &[(&str, Field, bool)] = &[
     (
         "slug",
         Field::Str {
@@ -140,14 +140,25 @@ const CREATE: Schema = Schema(&[
     ),
     ("label", LABEL, false),
     ("endpoint", ENDPOINT, false),
-    ("key", KEY, true),
     ("topics", Field::Topics, false),
     ("contextWindow", CONTEXT_WINDOW, false),
     ("maxTokens", MAX_TOKENS, false),
-]);
+];
+
+fn parse_create(body: Option<&Value>) -> Result<Map<String, Value>, String> {
+    let mut fields = CREATE_FIELDS.to_vec();
+    // Keep the existing key requirement unless ChatGPT sign-in was explicitly chosen.
+    let managed = body
+        .and_then(|v| v.get("codexChatGpt"))
+        .and_then(Value::as_bool)
+        == Some(true);
+    fields.insert(5, ("key", KEY, !managed));
+    fields.push(("codexChatGpt", Field::Bool, false));
+    parse(&Schema(&fields), body)
+}
 
 /// `updatePersonalModelSchema`.
-const UPDATE: Schema = Schema(&[
+const UPDATE: Schema<'static> = Schema(&[
     ("label", LABEL, false),
     ("endpoint", ENDPOINT, false),
     ("key", KEY, false),
@@ -579,7 +590,7 @@ async fn list_views(db: &PgPool, user: &str) -> Result<Vec<Value>, Failure> {
                 .map(|(t, _)| t.as_str())
                 .collect();
             topics.sort_unstable();
-            json!({
+            let mut view = json!({
                 "name": r.name,
                 "slug": r.name.strip_prefix(&prefix).unwrap_or(&r.name),
                 "provider": r.provider,
@@ -591,7 +602,13 @@ async fn list_views(db: &PgPool, user: &str) -> Result<Vec<Value>, Failure> {
                 "contextWindow": r.context_window,
                 "maxTokens": r.max_tokens,
                 "topics": topics,
-            })
+            });
+            if r.api_key_ref.is_none()
+                && r.metadata.get("codexChatGpt").and_then(Value::as_bool) == Some(true)
+            {
+                view["codexChatGpt"] = json!(true);
+            }
+            view
         })
         .collect())
 }
@@ -675,7 +692,29 @@ async fn create(state: &AppState, user: &str, input: &Map<String, Value>) -> Res
             json!({ "auth": { "type": "bearer" } }),
         );
     }
-    let key_ref = store_key(state, db, user, &name, s("key").unwrap_or_default()).await?;
+    let key_ref = if input.get("codexChatGpt").and_then(Value::as_bool) == Some(true) {
+        if provider != "cli"
+            || !cli_tool_for(model_id).is_some_and(|t| t.adapter == "Codex CLI")
+            || input.contains_key("key")
+        {
+            return Err(Refusal(
+                StatusCode::BAD_REQUEST,
+                "ChatGPT sign-in is only available for Codex without an API key".into(),
+            )
+            .into());
+        }
+        if !super::codex_login::ready(state, user).await {
+            return Err(Refusal(
+                StatusCode::CONFLICT,
+                "Complete your personal Codex sign-in before adding the model".into(),
+            )
+            .into());
+        }
+        metadata.insert("codexChatGpt".into(), true.into());
+        None
+    } else {
+        Some(store_key(state, db, user, &name, s("key").unwrap_or_default()).await?)
+    };
     // Family inference only: no personal provider is Ollama.
     let detection = octipus_models::detect_inputs(
         &reqwest::Client::new(),
@@ -937,7 +976,7 @@ pub(crate) async fn post(
         Ok(u) => u,
         Err(r) => return Ok(r),
     };
-    let input = match parse(&CREATE, any_body(&body)?.as_ref()) {
+    let input = match parse_create(any_body(&body)?.as_ref()) {
         Ok(i) => i,
         Err(e) => return Ok(bad(&e)),
     };
@@ -994,11 +1033,11 @@ mod tests {
     #[test]
     fn zod_messages_match_node() {
         assert_eq!(
-            parse(&CREATE, None).unwrap_err(),
+            parse_create(None).unwrap_err(),
             "body: Invalid input: expected object, received undefined"
         );
         assert_eq!(
-            issues(&CREATE, &json!([])),
+            parse_create(Some(&json!([]))).unwrap_err(),
             "body: Invalid input: expected object, received array"
         );
         let all = PROVIDERS
@@ -1007,16 +1046,16 @@ mod tests {
             .collect::<Vec<_>>()
             .join("|");
         assert_eq!(
-            issues(&CREATE, &json!({})),
+            parse_create(Some(&json!({}))).unwrap_err(),
             format!(
                 "slug: Invalid input: expected string, received undefined; provider: Invalid option: expected one of {all}; modelId: Invalid input: expected string, received undefined; key: Invalid input: expected string, received undefined"
             )
         );
         assert_eq!(
-            issues(
-                &CREATE,
+            parse_create(Some(
                 &json!({"slug":"A","provider":"cli","modelId":"  ","key":"","extra":1,"other":2})
-            ),
+            ))
+            .unwrap_err(),
             "slug: slug must be 1–40 characters of a-z, 0-9 and -; modelId: Too small: expected string to have >=1 characters; key: Too small: expected string to have >=1 characters; body: Unrecognized keys: \"extra\", \"other\""
         );
         assert_eq!(
@@ -1037,10 +1076,9 @@ mod tests {
             issues(&UPDATE, &json!({"contextWindow": 1e20})),
             "contextWindow: Too big: expected int to be <=9007199254740991; contextWindow: Too big: expected number to be <=2000000"
         );
-        let ok = parse(
-            &CREATE,
-            Some(&json!({"slug":"a-1","provider":"openai","modelId":" gpt ","key":"k"})),
-        )
+        let ok = parse_create(Some(
+            &json!({"slug":"a-1","provider":"openai","modelId":" gpt ","key":"k"}),
+        ))
         .unwrap();
         assert_eq!(ok["modelId"], "gpt");
     }
