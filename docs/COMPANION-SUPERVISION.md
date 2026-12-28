@@ -154,7 +154,7 @@ The Rust Companion API regression checks settings requests against PostgreSQL.
 Run it from `rust/` with Docker available:
 
 ```sh
-cargo nextest run -p octipus-api --test r1_companion_native
+cargo nextest run -p octipus-api --test it r1_companion_native::
 ```
 
 The [browser suite](../tests/web/companion-supervision.spec.ts) covers

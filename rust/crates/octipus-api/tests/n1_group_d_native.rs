@@ -1,7 +1,7 @@
 //! N1 group (d) against the tracked contract and a router without a Node peer.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::net::SocketAddr;

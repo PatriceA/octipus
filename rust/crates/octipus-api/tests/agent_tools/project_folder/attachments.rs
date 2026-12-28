@@ -331,7 +331,7 @@ async fn a_file_uploaded_before_the_folder_was_chosen_stays_readable() {
         &format!("INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id) VALUES ('{OTHER}', '{ALICE}', '{WS_A}', 'webchat', 'o')"),
     )
     .await;
-    let app = router(crate::workspace_project::whole(&pool));
+    let app = router(crate::agent_tools::workspace_project::whole(&pool));
     let png = image(8, image::ImageFormat::Png);
     let own = send_file(&app, CHAT, "own.png", &png).await;
     let foreign = send_file(&app, OTHER, "foreign.png", &png).await;
@@ -395,7 +395,7 @@ async fn attachments_stay_out_of_the_projects_repository() {
     let f = Folders::new(&pool, &fake).await;
     std::fs::remove_dir(f.repo().join("listed-in-repo")).unwrap();
     git(&f.repo(), &["init", "-q"]);
-    let app = router(crate::workspace_project::whole(&pool));
+    let app = router(crate::agent_tools::workspace_project::whole(&pool));
     let png = image(8, image::ImageFormat::Png);
     let first = send_file(&app, CHAT, "first.png", &png).await;
     let (status, body) = request(
@@ -434,7 +434,7 @@ async fn a_file_reaches_a_project_behind_a_link_of_its_environment() {
     std::os::unix::fs::symlink(&granted, &root).unwrap();
     std::os::unix::fs::symlink(granted.join("app"), granted.join("link")).unwrap();
     environment(&pool, &root).await;
-    let app = router(crate::workspace_project::whole(&pool));
+    let app = router(crate::agent_tools::workspace_project::whole(&pool));
     let png = image(8, image::ImageFormat::Png);
     let path = send_file(&app, CHAT, "own.png", &png).await;
     let (status, body) = request(
@@ -459,7 +459,7 @@ async fn a_refused_folder_keeps_no_copy_of_the_files() {
     let (pg, _url, pool) = common::start_pg().await;
     let fake = Fake::start(Vec::new()).await;
     let f = Folders::new(&pool, &fake).await;
-    let app = router(crate::workspace_project::whole(&pool));
+    let app = router(crate::agent_tools::workspace_project::whole(&pool));
     let png = image(8, image::ImageFormat::Png);
     let path = send_file(&app, CHAT, "own.png", &png).await;
     exec(

@@ -16,7 +16,7 @@
     clippy::type_complexity
 )]
 
-mod common;
+use crate::common;
 
 use std::time::Instant;
 

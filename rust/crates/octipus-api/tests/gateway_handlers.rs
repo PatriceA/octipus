@@ -9,9 +9,8 @@
 //! received equal Node's after the conformance placeholders.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-mod common;
-#[path = "../../octipus-tools/tests/common/saved.rs"]
-mod saved;
+use crate::common;
+use crate::saved;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;

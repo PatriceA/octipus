@@ -3,7 +3,7 @@
 //! proxy (67921d0e, D14).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use std::net::SocketAddr;
 use std::sync::Arc;

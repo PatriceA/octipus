@@ -17,9 +17,8 @@
     clippy::format_collect
 )]
 
-mod common;
-#[path = "../../octipus-tools/tests/common/saved.rs"]
-mod saved;
+use crate::common;
+use crate::saved;
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -760,7 +759,11 @@ fn telnyx_and_media_calls_answer_like_node() {
         // Held until the child exits; see `reserve_port`.
         let (_reservation, port) = reserve_port();
         let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", TEST, "--nocapture"])
+            .args([
+                "--exact",
+                &common::test_name(module_path!(), TEST),
+                "--nocapture",
+            ])
             .env(
                 "OCTIPUS_TELNYX_API_BASE",
                 format!("http://127.0.0.1:{port}/v2"),

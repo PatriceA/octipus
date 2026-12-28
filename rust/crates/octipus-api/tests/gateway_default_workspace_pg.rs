@@ -5,7 +5,7 @@
 //! user claims it, else under its id. Concurrent sign-ins create one row.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use std::net::SocketAddr;
 use std::sync::Arc;

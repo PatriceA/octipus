@@ -6,7 +6,7 @@
 //! application DSN boot resolved names the right one.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-mod common;
+use crate::common;
 
 use std::net::SocketAddr;
 use std::path::Path;
