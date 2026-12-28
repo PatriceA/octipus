@@ -280,8 +280,11 @@ pub(crate) async fn usage(
     let user = p.user.as_ref().map(|u| u.id.as_str()).unwrap_or_default();
     let since = since(q.as_deref())?;
     let reg = ModelRegistry::new(state.db()?.clone());
-    let totals = reg.get_user_stats(user, since.as_deref()).await?;
-    let by_model = reg.get_user_stats_by_model(user, since.as_deref()).await?;
+    // Two full aggregates over cost_log, polled by the phone: run side by side.
+    let (totals, by_model) = tokio::try_join!(
+        reg.get_user_stats(user, since.as_deref()),
+        reg.get_user_stats_by_model(user, since.as_deref()),
+    )?;
     Ok(Reply::ok(
         json!({ "stats": to_json(&totals)?, "byModel": to_json(&by_model)? }),
     ))

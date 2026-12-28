@@ -108,7 +108,8 @@ ENV NODE_ENV=production \
     WEB_DIST_DIR=/app/web/dist \
     WORKSPACE_PATH=/data/workspace \
     DOCUMENTS_PATH=/data/documents \
-    LOG_FORMAT=json
+    LOG_FORMAT=json \
+    MALLOC_ARENA_MAX=2
 
 # Same uid as the Node image's `node` user, so volumes written by a Node
 # install stay writable after the upgrade.

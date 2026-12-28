@@ -6,6 +6,10 @@
 # migrations and seeds, and start it again if it was running. On an embedded
 # install left by the Node backend, `octipus migrate` first imports its PGlite
 # DATA_DIR natively (verified, original kept as DATA_DIR.pglite-backup-<time>).
+# Not a v0.1/v0.2 (Postgres 17) PGlite DATA_DIR: that import needs a backend
+# built with `--features legacy-pglite-import` (then run with
+# OCTIPUS_SKIP_BUILD=1); without it `migrate` stops after the backend was
+# stopped (docs/INSTALLATION.md).
 # This is also the upgrade from a running Node installation: the Node CLI's
 # own `octi update` cannot build the Rust backend, and a Node checkout has no
 # copy of this script yet, so fast-forward first and run it directly:
