@@ -2198,6 +2198,9 @@ async fn a_reply_to_a_routines_message_carries_its_conversation_on() {
         .execute(&db)
         .await
         .unwrap();
+    crate::pipeline::workspace::ensure_personal_default(&db, USER)
+        .await
+        .unwrap();
     let hook: String = sqlx::query_scalar(
         "INSERT INTO hooks (user_id, name, trigger, trigger_config, action, action_config)
          VALUES ($1::uuid, 'Morning brief', 'schedule', '{}', 'spawn_agent',
@@ -2306,7 +2309,7 @@ async fn a_reply_to_a_routines_message_carries_its_conversation_on() {
     .unwrap();
     sqlx::query(
         "INSERT INTO companion_settings (user_id, workspace_id, enabled, supervisor_session_id, model_name)
-         SELECT user_id, workspace_id, true, id, 'group-test'  FROM sessions WHERE id = $1::uuid",
+         SELECT user_id, workspace_id, true, id, 'group-test' FROM sessions WHERE id = $1::uuid",
     )
     .bind(&supervisor)
     .execute(&db)

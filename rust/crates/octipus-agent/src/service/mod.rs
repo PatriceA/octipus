@@ -554,6 +554,7 @@ impl std::fmt::Debug for InternalTurn {
             .field("token_budget", &self.token_budget)
             .field("before_start", &self.before_start.is_some())
             .field("prepare", &self.prepare.is_some())
+            .field("attendance", &self.attendance.is_some())
             .field("hook_id", &self.hook_id)
             .finish()
     }
