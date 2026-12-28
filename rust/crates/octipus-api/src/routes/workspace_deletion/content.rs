@@ -174,10 +174,10 @@ impl Places {
     }
 
     /// The folders that something of the workspace is below. While one of
-    /// them is not there its disk is not either, and nothing is removed.
+    /// them is not there its disk is not either.
     fn roots(&self, documents: &[String]) -> Vec<PathBuf> {
         let below = |root: &Path| {
-            [root.join("users"), root.to_owned()]
+            [root.join(files::USERS), root.to_owned()]
                 .into_iter()
                 .find(|p| p.exists())
         };
@@ -266,13 +266,16 @@ async fn counts(
 /// an entry for everything, an environment or a chat that stays. It is not the
 /// workspace's alone, so it stays; a folder in a repository with all of that.
 /// A folder has many names, so they are compared with their links resolved.
+/// Of a home that is a link nothing behind it is looked for: it stays itself
+/// when a path of something else leads through it.
 pub(super) async fn shared_folders(
     c: &mut PgConnection,
     ws: &str,
     homes: &[PathBuf],
     other_roots: &[String],
 ) -> Result<Vec<PathBuf>, sqlx::Error> {
-    let homes = files::both(homes);
+    let links = homes.iter().filter(|h| h.is_symlink());
+    let homes = files::both(&files::unlinked(homes));
     // Octipus itself wrote where a document is, and there can be very many.
     let mut found: Vec<PathBuf> = sqlx::query_scalar::<_, String>(
         "SELECT root_path FROM workspace_project_repos WHERE workspace_id <> $1::uuid
@@ -291,7 +294,10 @@ pub(super) async fn shared_folders(
     .map(PathBuf::from)
     .collect();
     found.extend(other_roots.iter().map(PathBuf::from));
-    Ok(whole(&found, &homes))
+    let mut shared = whole(&found, &homes);
+    let used = |link: &&PathBuf| found.iter().any(|p| files::is_through(link, p));
+    shared.extend(links.filter(used).cloned());
+    Ok(shared)
 }
 
 /// Those of `paths` that are in one of `homes`, by any name, each as the
@@ -326,8 +332,15 @@ pub(super) async fn kept_folders(
     let worked = worked_folders(c, ws, places).await?;
     homes.extend(worked.iter().flat_map(|f| files::kept_areas(f)));
     let mut kept = shared_folders(c, ws, &homes, &places.other_roots).await?;
-    kept.extend(repositories(c, ws).await?.into_iter().map(PathBuf::from));
-    Ok(whole(&kept, &files::both(&homes)))
+    let own: Vec<PathBuf> = repositories(c, ws)
+        .await?
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    kept.extend(whole(&own, &files::both(&files::unlinked(&homes))));
+    kept.sort_unstable();
+    kept.dedup_by(|inner, outer| inner.starts_with(outer));
+    Ok(kept)
 }
 
 /// The folders the workspace lists as its repositories.
@@ -693,6 +706,15 @@ pub(super) async fn tree(
         tree.linked.sort_unstable();
         tree.linked.dedup();
         tree.roots = places.roots(&documents);
+        let bundles: Vec<PathBuf> = artifacts.iter().map(|a| places.bundles.join(a)).collect();
+        let away = files::away(&tree.roots);
+        tree.there = homes
+            .iter()
+            .chain(&bundles)
+            .cloned()
+            .chain(folders.iter().map(|f| f.join(".octipus")))
+            .filter(|p| !files::is_missing(p).unwrap_or(false) || files::is_away(&away, p))
+            .collect();
         let homes = files::both(&homes);
         for path in documents.iter().map(Path::new) {
             match files::is_elsewhere(&places.documents_root, path) {
@@ -706,8 +728,8 @@ pub(super) async fn tree(
             }
         }
         tree.kept = keep;
-        for id in artifacts {
-            files::measure(&places.bundles.join(id), &[], false, &mut tree);
+        for bundle in &bundles {
+            files::measure(bundle, &[], false, &mut tree);
         }
         tree
     })

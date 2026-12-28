@@ -12,6 +12,9 @@ use octipus_models::media::MEDIA_CACHE_DIR;
 /// More entries than this are not counted; the preview says so.
 const MAX_ENTRIES: usize = 100_000;
 
+/// The folder in the data and the documents folder that has everybody's.
+pub(super) const USERS: &str = "users";
+
 /// What the walk of a workspace's folders found.
 #[derive(Debug)]
 pub(super) struct Tree {
@@ -33,8 +36,10 @@ pub(super) struct Tree {
     /// The folders outside the documents folder with how many documents they
     /// have: those stay.
     pub elsewhere: BTreeMap<PathBuf, u64>,
-    /// The folders that have to be there when something is removed.
+    /// The folders that are not there while their disk is not: [`is_away`].
     pub roots: Vec<PathBuf>,
+    /// The folders that go and are there, or on a disk that is not.
+    pub there: HashSet<PathBuf>,
     seen: usize,
 }
 
@@ -51,6 +56,7 @@ impl Default for Tree {
             linked: Vec::new(),
             elsewhere: BTreeMap::new(),
             roots: Vec::new(),
+            there: HashSet::new(),
             seen: 0,
         }
     }
@@ -282,9 +288,14 @@ pub(super) fn kept_paths(
     Ok(found)
 }
 
-/// Where Octipus keeps files for the chats that worked in `folder`.
-pub(super) fn kept_areas(folder: &Path) -> [PathBuf; 3] {
-    ["attachments", "media", "tool-output"].map(|area| folder.join(".octipus").join(area))
+/// Where Octipus keeps files for the chats that worked in `folder`; not behind
+/// a link, as in [`kept_paths`].
+pub(super) fn kept_areas(folder: &Path) -> Vec<PathBuf> {
+    let own = folder.join(".octipus");
+    if own.is_symlink() {
+        return Vec::new();
+    }
+    unlinked(&["attachments", "media", "tool-output"].map(|area| own.join(area)))
 }
 
 /// Whether a git repository is among what Octipus kept in `folder` for any
@@ -387,6 +398,36 @@ pub(super) fn is_behind_link(folder: &Path, homes: &[PathBuf]) -> bool {
             .iter()
             .any(|f| homes.iter().any(|h| f.starts_with(h)))
     })
+}
+
+/// Whether `path` is `link` or leads through it, by whatever name of the
+/// folder that `link` is in.
+pub(super) fn is_through(link: &Path, path: &Path) -> bool {
+    real(link).is_ok_and(|link| path.ancestors().any(|a| real(a).is_ok_and(|a| a == link)))
+}
+
+/// Those of `folders` that are no link: such a one goes as a link, so what it
+/// leads to is not in it.
+pub(super) fn unlinked(folders: &[PathBuf]) -> Vec<PathBuf> {
+    let real = folders.iter().filter(|f| !f.is_symlink());
+    real.cloned().collect()
+}
+
+/// Those of `roots` that are not there: their disk is not mounted.
+pub(super) fn away(roots: &[PathBuf]) -> Vec<PathBuf> {
+    let away = |root: &&PathBuf| is_missing(root).unwrap_or(true);
+    roots.iter().filter(away).cloned().collect()
+}
+
+/// Whether `path` is on the disk of one of `away`, so that nobody can tell
+/// whether it is gone.
+pub(super) fn is_away(away: &[PathBuf], path: &Path) -> bool {
+    let below = |root: &PathBuf| {
+        // `users` is in the folder that is the root.
+        let disk = root.parent().filter(|_| root.ends_with(USERS));
+        path.starts_with(disk.unwrap_or(root))
+    };
+    away.iter().any(below) && is_missing(path).unwrap_or(true)
 }
 
 /// Whether nothing is at `path`; an error when nobody can tell.
@@ -564,6 +605,26 @@ mod tests {
         assert_eq!((tree.count, tree.linked), (0, vec![disk.join("ws")]));
         assert!(remove(&root.join("../home"), &[]).is_empty());
         assert!(!dir.path().join("home").exists() && disk.join("ws/files/other").exists());
+    }
+
+    #[test]
+    fn what_is_on_a_disk_that_is_not_there_is_not_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let (data, other) = (dir.path().join("data"), dir.path().join("other"));
+        write(&data.join("a.txt"));
+        write(&other.join("b.txt"));
+        // The folder it is mounted at is there.
+        let away = away(&[data.join(USERS), other]);
+        assert_eq!(away, [data.join(USERS)]);
+        for (path, is) in [
+            ("data/users/x", true),
+            ("data/trajectories/x.jsonl", true),
+            ("data/a.txt", false),
+            ("other/missing", false),
+            ("database/x", false),
+        ] {
+            assert_eq!(is_away(&away, &dir.path().join(path)), is, "{path}");
+        }
     }
 
     #[test]

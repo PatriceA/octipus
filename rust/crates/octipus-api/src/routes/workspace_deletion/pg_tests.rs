@@ -25,6 +25,7 @@ use octipus_security::tokens::{hash_api_token, session_cache_key};
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool, Row as _};
 use tower::ServiceExt as _;
+use tracing::instrument::WithSubscriber as _;
 
 use super::purge::{GLOBAL, Rule, TABLES};
 use crate::AppState;
@@ -531,10 +532,11 @@ impl World {
     /// workspace is there again.
     async fn settled(&self) -> Value {
         for _ in 0..600 {
-            let body = self.preview().await;
+            // First, so that the answer has what that try left.
             let failed = self
                 .texts("SELECT attempts::text FROM workspace_deletions WHERE attempts > 0")
                 .await;
+            let body = self.preview().await;
             if matches!(body["state"].as_str(), None | Some("done")) || !failed.is_empty() {
                 return body;
             }
@@ -2026,10 +2028,18 @@ async fn a_later_try_does_not_take_what_others_use_by_then() {
     )
     .await;
     w.restart();
-    super::sweep(&w.state).await;
+    let log = Arc::new(std::fs::File::create(w.at("log")).unwrap());
+    let log = tracing_subscriber::fmt().with_ansi(false).with_writer(log);
+    super::sweep(&w.state).with_subscriber(log.finish()).await;
     assert!(!w.home(GOES).join("files/late.txt").exists());
     let taken = w.home(GOES).join("files/taken");
     assert!(taken.join("b.txt").exists());
+    let log = std::fs::read_to_string(w.at("log")).unwrap();
+    assert!(
+        log.lines()
+            .any(|l| l.contains("it stays") && l.contains(taken.to_str().unwrap())),
+        "{log}"
+    );
     let shown = w.preview().await;
     assert_eq!(
         (
@@ -2055,17 +2065,6 @@ async fn a_late_file_that_cannot_be_removed_is_told() {
     let w = World::small().await;
     write(&w.home(GOES).join("files/a.txt"));
     assert_eq!(w.delete_now().await["state"], "done");
-    std::fs::rename(w.at("data"), w.at("away")).unwrap();
-    super::sweep(&w.state).await;
-    let shown = w.preview().await;
-    assert_eq!(
-        (&shown["state"], &shown["left"]),
-        (&json!("cleaning"), &json!([w.at("data/users")])),
-        "the disk is not there"
-    );
-    std::fs::rename(w.at("away"), w.at("data")).unwrap();
-    w.sweep_later().await;
-    assert_eq!(w.preview().await["state"], "done");
     // It cannot be looked at: a link in a circle on the way.
     let user = w.home(GOES).parent().unwrap().to_owned();
     std::fs::rename(&user, w.at("workspaces")).unwrap();
@@ -2127,6 +2126,13 @@ fn what_is_left_is_named_up_to_a_number() {
     assert_eq!(lines.lines().count(), 21);
     assert!(lines.ends_with("/f/19\nand 3 more, named in the server log"));
     assert_eq!(super::lines(&left[..1], &[]), "/f/0");
+    // Those that something else uses have their own number.
+    let both = super::lines(&left, &left[..22]);
+    assert_eq!(both.lines().count(), 42);
+    assert!(
+        both.contains("and 3 more, named in the server log\n/f/0 (something else uses it now)\n")
+    );
+    assert!(both.ends_with("and 2 more (something else uses it now), named in the server log"));
 }
 
 /// What stays where the deletion does not go is said before.
@@ -2227,6 +2233,90 @@ async fn a_folder_in_an_upload_that_others_work_in_stays() {
     w.end().await;
 }
 
+/// Nothing behind a link goes, so what others have there is not told.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_others_have_behind_a_link_is_not_named() {
+    let mut w = World::small().await;
+    let (home, theirs) = (w.home(GOES), w.at("disk/files/theirs"));
+    write(&theirs.join("work.rs"));
+    std::fs::create_dir_all(home.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(w.at("disk"), &home).unwrap();
+    let chat = format!(
+        "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, context)
+           VALUES ('{}', '{BOB}', '{}', 'webchat', 'b', jsonb_build_object('projectPath', '{}'))",
+        BOBS.id("sessions"),
+        BOBS.ws(),
+        theirs.display()
+    );
+    exec(&w.pool, &chat).await;
+    let shown = w.preview().await;
+    assert!(!shown.to_string().contains("theirs"), "{shown}");
+    assert!(
+        shown["stays"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({ "kind": "linked_folder", "label": w.at("disk") }))
+    );
+    // Neither when that began after the agreement.
+    at_its_files(&w, 0, &json!({ "roots": [w.at("data")], "homes": [home] })).await;
+    exec(&w.pool, &chat).await;
+    w.restart();
+    super::sweep(&w.state).await;
+    let shown = w.preview().await;
+    assert_eq!(
+        (&shown["state"], &shown["left"]),
+        (&json!("done"), &json!([])),
+        "{shown}"
+    );
+    assert!(!home.is_symlink() && theirs.join("work.rs").exists());
+    w.end().await;
+}
+
+/// The link that is the workspace's folder stays when a path of something else
+/// leads through it. Only the link is named.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_linked_home_that_others_work_in_stays() {
+    for below in ["", "files/theirs"] {
+        let mut w = World::small().await;
+        let home = w.home(GOES);
+        write(&w.at("disk/files/theirs/work.rs"));
+        std::fs::create_dir_all(home.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(w.at("disk"), &home).unwrap();
+        let path = format!("{}/{below}", home.display());
+        let chat = format!(
+            "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, context)
+               VALUES ('{}', '{BOB}', '{}', 'webchat', 'b', jsonb_build_object('projectPath', '{}'))",
+            BOBS.id("sessions"),
+            BOBS.ws(),
+            path.trim_end_matches('/')
+        );
+        exec(&w.pool, &chat).await;
+        let shown = w.preview().await;
+        let told = json!({ "kind": "repository", "label": home });
+        assert!(
+            shown["stays"].as_array().unwrap().contains(&told),
+            "{shown}"
+        );
+        assert!(!shown.to_string().contains("theirs"), "{shown}");
+        // Somebody began to use it after the agreement.
+        at_its_files(&w, 0, &json!({ "roots": [w.at("data")], "homes": [home] })).await;
+        exec(&w.pool, &chat).await;
+        w.restart();
+        super::sweep(&w.state).await;
+        let shown = w.preview().await;
+        assert_eq!(
+            (&shown["state"], &shown["left"]),
+            (
+                &json!("done"),
+                &json!([format!("{} (something else uses it now)", home.display())])
+            ),
+            "{shown}"
+        );
+        assert!(home.is_symlink() && home.join("files/theirs/work.rs").exists());
+        w.end().await;
+    }
+}
+
 /// A deletion that has been at its files for 8 days, `attempts` times.
 async fn at_its_files(w: &World, attempts: i32, work: &Value) {
     marked(w, "files").await;
@@ -2280,21 +2370,31 @@ async fn files_that_never_go_are_left_to_the_owner() {
     w.end().await;
 }
 
-/// While a disk is not there nothing counts as removed. One that never comes
-/// back is named, and ends the deletion too.
+/// What is on a disk that is not there is named and does not count as removed;
+/// everything else goes. A disk that never comes back ends the deletion too.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_disk_that_is_gone_is_left_to_the_owner() {
     let mut w = World::small().await;
-    let work = json!({ "roots": [w.at("data"), w.at("disk")], "homes": [w.home(GOES)] });
+    let artifact = GOES.id("artifacts");
+    let (home, bundle) = (w.at("disk/home"), w.at("bundles").join(&artifact));
+    let document = w.at("disk/documents/a.pdf");
+    // Nobody saw anything in `disk/never`.
+    let work = json!({
+        "roots": [w.at("data"), w.at("disk"), w.at("bundles")], "there": [home, bundle],
+        "homes": [w.home(GOES), home, w.at("disk/never")], "bundles": w.at("bundles"), "going": [["artifact", artifact]],
+        "documentsRoot": w.at("disk/documents"), "documents": [document],
+    });
+    let left = json!([bundle, document, home]);
     at_its_files(&w, 8, &work).await;
     w.restart();
     super::sweep(&w.state).await;
     let shown = w.preview().await;
     assert_eq!(
         (&shown["state"], &shown["left"], &shown["failing"]),
-        (&json!("cleaning"), &json!([w.at("disk")]), &json!(true)),
+        (&json!("cleaning"), &left, &json!(true)),
         "{shown}"
     );
+    assert!(!w.home(GOES).exists(), "it is on a disk that is there");
     for _ in 0..2 {
         exec(
             &w.pool,
@@ -2304,8 +2404,7 @@ async fn a_disk_that_is_gone_is_left_to_the_owner() {
         super::sweep(&w.state).await;
     }
     assert_eq!(w.texts(NOW).await, ["done10true"]);
-    assert_eq!(w.preview().await["left"], json!([w.at("disk")]));
-    assert!(w.home(GOES).join("files/a.txt").exists());
+    assert_eq!(w.preview().await["left"], left);
     exec(
         &w.pool,
         "UPDATE workspace_deletions SET finished_at = now() - interval '31 days'",
@@ -2316,7 +2415,43 @@ async fn a_disk_that_is_gone_is_left_to_the_owner() {
     w.end().await;
 }
 
+/// A disk that comes back is cleaned; one that goes when everything was
+/// removed holds nothing that anybody knows of.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_disk_that_comes_back_is_cleaned() {
+    let w = World::small().await;
+    write(&w.home(GOES).join("files/a.txt"));
+    std::fs::rename(w.at("data"), w.at("away")).unwrap();
+    let shown = w.delete_now().await;
+    assert_eq!(
+        (&shown["state"], &shown["left"]),
+        (&json!("cleaning"), &json!([w.home(GOES)])),
+        "{shown}"
+    );
+    std::fs::rename(w.at("away"), w.at("data")).unwrap();
+    // The first try may hold its lock a moment longer.
+    for _ in 0..100 {
+        w.sweep_later().await;
+        if w.preview().await["state"] == "done" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(!w.home(GOES).exists());
+    std::fs::rename(w.at("data"), w.at("away")).unwrap();
+    super::sweep(&w.state).await;
+    let shown = w.preview().await;
+    assert_eq!(
+        (&shown["state"], &shown["left"], &shown["failing"]),
+        (&json!("done"), &json!([]), &json!(false)),
+        "{shown}"
+    );
+    assert_eq!(w.texts(NOW).await, ["done0true"]);
+    w.end().await;
+}
+
 /// The pass for late files that fails itself waits longer each time, and ends.
+/// It says that nobody looked, not that files could not be removed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_late_pass_that_always_fails_ends() {
     let mut w = World::small().await;
@@ -2338,7 +2473,39 @@ async fn a_late_pass_that_always_fails_ends() {
     .await;
     super::sweep(&w.state).await;
     assert_eq!(w.texts(NOW).await, ["done10true"]);
-    assert_eq!(w.preview().await["failing"], true);
+    let shown = w.preview().await;
+    assert_eq!(
+        (&shown["left"], &shown["failing"]),
+        (&json!([super::NOT_LOOKED]), &json!(true))
+    );
+    w.end().await;
+}
+
+/// After files were given up, that pass has its own days.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_late_pass_after_giving_up_has_its_own_days() {
+    let mut w = World::small().await;
+    let day = w.at("2026-12-01.jsonl");
+    write(&day.join("x"));
+    at_its_files(&w, 9, &json!({ "trajectories": [day] })).await;
+    w.restart();
+    super::sweep(&w.state).await;
+    assert_eq!(w.texts(NOW).await, ["done10false"]);
+    exec(&w.pool, "UPDATE workspace_deletions SET work = '[1]'").await;
+    w.sweep_later().await;
+    assert_eq!(w.texts(NOW).await, ["done10false"], "not due yet");
+    for (days, now) in [(1, "done11false"), (8, "done12true")] {
+        exec(&w.pool, &format!(
+            "UPDATE workspace_deletions SET tried_at = now() - interval '1 day', finished_at = now() - interval '{days} days'"
+        )).await;
+        super::sweep(&w.state).await;
+        assert_eq!(w.texts(NOW).await, [now]);
+        assert_eq!(
+            w.preview().await["left"],
+            json!([day, super::NOT_LOOKED]),
+            "once"
+        );
+    }
     w.end().await;
 }
 

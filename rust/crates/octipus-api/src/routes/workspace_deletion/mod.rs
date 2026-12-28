@@ -59,7 +59,12 @@ const KEEP_ANSWER: &str = "30 days";
 /// Files that could not be removed for so long, and so often, are left to the
 /// owner. A server that was off did not try.
 const OVERDUE: &str = "files_at < now() - interval '7 days' AND attempts >= 9";
-/// So many of the things that are left are named.
+/// The same for the pass after the last step, from that step on.
+const LATE_OVERDUE: &str = "finished_at < now() - interval '7 days' AND attempts >= 9";
+/// What is told when that pass fails: nobody knows whether something is left.
+const NOT_LOOKED: &str =
+    "Perhaps entries and files that arrived at the last moment: looking for them failed";
+/// So many of the things that are left are named, and of those used again.
 const MAX_LEFT: usize = 20;
 
 /// Why the work is stopped, as whoever finds it stopped reads it.
@@ -351,7 +356,9 @@ async fn look(c: &mut PgConnection, t: &Target, places: &Places) -> Result<Previ
     let worktrees = content::worktrees(c, &t.id).await?;
     let mut worktrees: Vec<PathBuf> = worktrees.into_iter().map(PathBuf::from).collect();
     worktrees.sort_unstable();
-    let used = content::shared_folders(c, &t.id, &worktrees, &places.other_roots).await?;
+    // Of one that was moved and is a link now, both places.
+    let used =
+        content::shared_folders(c, &t.id, &files::both(&worktrees), &places.other_roots).await?;
     let staying = unsaved(&worktrees, &used).await;
     let going: Vec<PathBuf> = worktrees
         .into_iter()
@@ -359,9 +366,12 @@ async fn look(c: &mut PgConnection, t: &Target, places: &Places) -> Result<Previ
         .filter(|p| !files::is_missing(p).unwrap_or(false))
         .collect();
     let mut preview = content::preview(c, t, places, &tree, &staying, &going).await?;
+    let mut there = tree.there;
+    there.extend(going);
     preview.work = Work {
         told: files::both(&[tree.kept, tree.repositories].concat()),
         roots: tree.roots,
+        there,
         staying,
         ..Work::default()
     };
@@ -851,22 +861,23 @@ async fn finish(state: &Arc<AppState>, db: &PgPool, t: &Target, step: &str) -> R
 /// `left` for its owner, a line each, and what stays because something else
 /// began to use it.
 fn lines(left: &[PathBuf], used: &[PathBuf]) -> String {
-    let used = used
-        .iter()
-        .map(|u| format!("{} (something else uses it now)", u.display()).into());
-    let left: Vec<PathBuf> = left.iter().cloned().chain(used).collect();
-    let mut named: Vec<String> = left
-        .iter()
-        .take(MAX_LEFT)
-        .map(|l| l.to_string_lossy().replace('\n', " "))
-        .collect();
-    if left.len() > MAX_LEFT {
-        named.push(format!(
-            "and {} more, named in the server log",
-            left.len() - MAX_LEFT
-        ));
-    }
-    named.join("\n")
+    let named = |paths: &[PathBuf], why: &str| {
+        let first = paths.iter().take(MAX_LEFT);
+        let mut named: Vec<String> = first
+            .map(|p| format!("{}{why}", p.to_string_lossy().replace('\n', " ")))
+            .collect();
+        if paths.len() > MAX_LEFT {
+            let more = paths.len() - MAX_LEFT;
+            named.push(format!("and {more} more{why}, named in the server log"));
+        }
+        named
+    };
+    [
+        named(left, ""),
+        named(used, " (something else uses it now)"),
+    ]
+    .concat()
+    .join("\n")
 }
 
 /// What is left to do, empty when the deletion is done.
@@ -936,9 +947,14 @@ async fn remove_all(
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 struct Work {
-    /// What the files are below: nothing is removed while one is not there.
+    /// What the files are below: while one is not there, what is below it is
+    /// not looked at.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     roots: Vec<PathBuf>,
+    /// The folders that something of the workspace may still be in: only
+    /// those are named while their disk is not there.
+    #[serde(skip_serializing_if = "HashSet::is_empty")]
+    there: HashSet<PathBuf>,
     /// The worktrees the owner was told stay. They do, also when nothing is
     /// only in them any more.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1002,7 +1018,7 @@ async fn drop_used(
         .collect();
     let mut places = work.homes.clone();
     places.extend(work.folders.iter().flat_map(|f| files::kept_areas(f)));
-    places.extend(work.worktrees.iter().cloned());
+    places.extend(files::both(&work.worktrees));
     let shared =
         content::shared_folders(&mut *db.acquire().await?, &t.id, &places, &others).await?;
     let kept: Vec<&str> = work.kept.iter().map(String::as_str).collect();
@@ -1045,6 +1061,7 @@ async fn drop_used(
     for path in news {
         let real = |p: &PathBuf| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone());
         if !work.used.iter().any(|u| real(u) == real(&path)) {
+            tracing::warn!(workspace = %t.id, path = %path.display(), "Something else uses this of a deleted workspace now; it stays");
             work.used.push(path);
         }
     }
@@ -1058,7 +1075,8 @@ async fn drop_used(
 }
 
 /// Remove what `work` lists and nothing else uses by now. Everything is tried;
-/// what could not be removed is answered and stays in `work`, with the homes.
+/// what could not be removed, or is on a disk that is not there, is answered
+/// and stays in `work`, with the homes.
 async fn remove_files(
     state: &AppState,
     db: &PgPool,
@@ -1066,88 +1084,29 @@ async fn remove_files(
     work: &mut Work,
 ) -> Result<files::Failed, Failure> {
     // Everything on a disk that is not mounted looks as if it was gone.
-    let away: Vec<PathBuf> = work
-        .roots
-        .iter()
-        .filter(|root| files::is_missing(root).unwrap_or(true))
-        .cloned()
-        .collect();
-    if !away.is_empty() {
-        return Ok(away);
+    let missing = files::away(&work.roots);
+    if !missing.is_empty() {
+        tracing::warn!(workspace = %t.id, ?missing, "What a deleted workspace has below these folders is not looked at: they are not there");
     }
     let shared = drop_used(state, db, t, work).await?;
-    let mut worktrees = Vec::new();
+    let (mut worktrees, mut failed) = (Vec::new(), Vec::new());
     for path in std::mem::take(&mut work.worktrees) {
         let Some(branch) = own_worktree(&path) else {
             continue;
         };
-        if !remove_own_worktree(&path, &branch).await {
+        if files::is_away(&missing, &path) {
+            worktrees.push(path);
+        } else if !remove_own_worktree(&path, &branch).await {
+            // One that got something only it has is tried again too: its owner
+            // can save that.
+            failed.push(path.clone());
             worktrees.push(path);
         }
     }
     work.worktrees = worktrees;
     let mut todo = std::mem::take(work);
     let (after, failed) = tokio::task::spawn_blocking(move || {
-        let work = &mut todo;
-        let sessions: HashSet<String> = work.of("session").into_iter().collect();
-        // A worktree that got something only it has is tried again too: its
-        // owner can save that.
-        let mut failed = work.worktrees.clone();
-        // Whether something of it is left.
-        let mut left = |now: files::Failed| {
-            let some = !now.is_empty();
-            failed.extend(now);
-            some
-        };
-        let mut again = HashSet::new();
-        work.folders.retain(|folder| {
-            let mut now = Vec::new();
-            again.extend(files::remove_kept(folder, &work.kept, &shared, &mut now));
-            left(now)
-        });
-        work.kept = again;
-        let used = files::both(&shared);
-        for (of, index) in super::code_index::indexes_below(&files::both(&work.homes)) {
-            if !used.iter().any(|s| of.starts_with(s)) {
-                left(files::remove(&index, &[]));
-            }
-        }
-        work.keep.extend(shared);
-        work.keep.sort_unstable();
-        work.keep.dedup();
-        for home in &work.homes {
-            left(files::remove(home, &work.keep));
-        }
-        let (root, keep) = (&work.documents_root, &work.keep);
-        work.documents
-            .retain(|path| match files::is_elsewhere(root, path) {
-                // Its owner was told.
-                Ok(true) => false,
-                Ok(false) => left(files::remove(path, keep)),
-                Err(e) => {
-                    tracing::warn!(path = %path.display(), err = %e, "A document of a deleted workspace could not be looked at");
-                    left(vec![path.clone()])
-                }
-            });
-        // Only the first step names the folder of the bundles.
-        if !work.bundles.as_os_str().is_empty() {
-            let mut some = false;
-            for id in work.of("artifact") {
-                some |= left(files::remove(&work.bundles.join(id), &[]));
-            }
-            if !some {
-                work.bundles = PathBuf::new();
-            }
-        }
-        work.indexed
-            .retain(|path| left(files::remove(&super::code_index::index_dir(path), &[])));
-        work.trajectories.retain(|path| {
-            let blanked = octipus_agent::trajectories::blank::sessions(path, &sessions);
-            left(blanked.err().map_or_else(Vec::new, |e| {
-                tracing::warn!(path = %path.display(), err = %e, "The records of a deleted workspace are still in a file");
-                vec![path.clone()]
-            }))
-        });
+        failed.extend(remove_listed(&mut todo, &missing, shared));
         (todo, failed)
     })
     .await
@@ -1159,6 +1118,114 @@ async fn remove_files(
         .execute(db)
         .await?;
     Ok(failed)
+}
+
+/// What [`remove_files`] does off the async threads. `missing` are the roots
+/// that are not there.
+fn remove_listed(work: &mut Work, missing: &[PathBuf], shared: Vec<PathBuf>) -> files::Failed {
+    let mut failed = Vec::new();
+    let sessions: HashSet<String> = work.of("session").into_iter().collect();
+    // What is on a disk that is not there; of the folders, those that
+    // were there.
+    let mut away = Vec::new();
+    let there = std::mem::take(&mut work.there);
+    let mut is_away = |path: &FsPath, known: bool| {
+        let is = files::is_away(missing, path);
+        if is && (known || there.contains(path)) {
+            away.push(path.to_owned());
+        }
+        is
+    };
+    for path in &work.worktrees {
+        is_away(path, false);
+    }
+    // Whether something is left.
+    let mut left = |now: files::Failed| {
+        let some = !now.is_empty();
+        failed.extend(now);
+        some
+    };
+    let mut again = HashSet::new();
+    work.folders.retain(|folder| {
+        let own = folder.join(".octipus");
+        if is_away(&own, false) {
+            again.extend(work.kept.iter().cloned());
+            return true;
+        }
+        let mut now = Vec::new();
+        again.extend(files::remove_kept(folder, &work.kept, &shared, &mut now));
+        let some = left(now);
+        work.there.extend(some.then_some(own));
+        some
+    });
+    work.kept = again;
+    let used = files::both(&shared);
+    let mut homes = files::both(&files::unlinked(&work.homes));
+    homes.extend(work.homes.iter().cloned());
+    for (of, index) in super::code_index::indexes_below(&homes) {
+        if !used.iter().any(|s| of.starts_with(s)) {
+            left(files::remove(&index, &[]));
+        }
+    }
+    work.keep.extend(shared);
+    work.keep.sort_unstable();
+    work.keep.dedup();
+    for home in &work.homes {
+        if !is_away(home, false) && left(files::remove(home, &work.keep)) {
+            work.there.insert(home.clone());
+        }
+    }
+    let (root, keep) = (&work.documents_root, &work.keep);
+    work.documents.retain(|path| {
+        if path.starts_with(root) && is_away(path, true) {
+            return true;
+        }
+        match files::is_elsewhere(root, path) {
+            // Its owner was told.
+            Ok(true) => false,
+            Ok(false) => left(files::remove(path, keep)),
+            Err(e) => {
+                tracing::warn!(path = %path.display(), err = %e, "A document of a deleted workspace could not be looked at");
+                left(vec![path.clone()])
+            }
+        }
+    });
+    // Only the first step names the folder of the bundles.
+    if !work.bundles.as_os_str().is_empty() {
+        let mut some = false;
+        for id in work.of("artifact") {
+            let bundle = work.bundles.join(id);
+            if is_away(&bundle, false) {
+                some = true;
+            } else if left(files::remove(&bundle, &[])) {
+                some = true;
+                work.there.insert(bundle);
+            }
+        }
+        if !some {
+            work.bundles = PathBuf::new();
+        }
+    }
+    work.indexed.retain(|path| {
+        let index = super::code_index::index_dir(path);
+        is_away(&index, true) || left(files::remove(&index, &[]))
+    });
+    work.trajectories.retain(|path| {
+        if is_away(path, true) {
+            return true;
+        }
+        let blanked = octipus_agent::trajectories::blank::sessions(path, &sessions);
+        left(blanked.err().map_or_else(Vec::new, |e| {
+            tracing::warn!(path = %path.display(), err = %e, "The records of a deleted workspace are still in a file");
+            vec![path.clone()]
+        }))
+    });
+    work.there.extend(away.iter().cloned());
+    // A folder stands for what is in it.
+    away.sort_unstable();
+    away.dedup_by(|inner, outer| inner.starts_with(outer));
+    failed.extend(away);
+    failed
 }
 
 /// The workspace's execution environments, out of the settings.
@@ -1250,11 +1317,14 @@ async fn late(state: &AppState, db: &PgPool, t: &Target) -> Result<(), Failure> 
     let done = once_more(state, db, t).await;
     if done.is_err() {
         sqlx::query(sqlx::AssertSqlSafe(format!(
-            "UPDATE workspace_deletions SET attempts = attempts + 1, tried_at = now(), work = CASE WHEN {OVERDUE} THEN '{{}}' ELSE work END,
-                    files_dir = CASE WHEN {OVERDUE} THEN '' ELSE files_dir END
+            "UPDATE workspace_deletions SET attempts = attempts + 1, tried_at = now(), work = CASE WHEN {LATE_OVERDUE} THEN '{{}}' ELSE work END,
+                    files_dir = CASE WHEN {LATE_OVERDUE} THEN '' ELSE files_dir END,
+                    last_error = CASE WHEN attempts < 2 OR strpos(last_error, $2) > 0 THEN last_error
+                                      ELSE concat_ws(E'\n', last_error, $2) END
               WHERE workspace_id = $1::uuid AND state = 'done'"
         )))
         .bind(&t.id)
+        .bind(NOT_LOOKED)
         .execute(db)
         .await?;
     }

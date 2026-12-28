@@ -864,13 +864,13 @@ server goes on by itself. From then on `GET .../deletion` answers the same shape
 |---|---|
 | `stopping` | Running work is being stopped, which can take 25 seconds. If it does not stop, or the server is restarted, nothing is deleted: the workspace is as before, without the work that did stop, and `GET` shows what a deletion does again |
 | `deleting` | The entries are being deleted. There is no way back |
-| `cleaning` | The entries are gone and files are being removed, also after a restart. `left` has the paths of what could not be removed yet, up to 20 and then how many more. `Settings: execution environments` in it stands for the workspace's environments. A worktree that got uncommitted changes after you agreed is there too, until you commit or remove them. While a disk is not there, `left` has its folder |
-| `done` | Finished. Files that cannot be removed in 7 days and at least nine tries are given up and stay in `left`. `left` also names what stays because something else began to use it after you agreed, with `(something else uses it now)`. A file that running work wrote at the last moment is removed a minute later; if that fails the state is `cleaning` again |
+| `cleaning` | The entries are gone and files are being removed, also after a restart. `left` has the paths of what could not be removed yet, up to 20 and then how many more. `Settings: execution environments` in it stands for the workspace's environments. A worktree that got uncommitted changes after you agreed is there too, until you commit or remove them. While a disk is not there, `left` has the folders and documents of the workspace on it |
+| `done` | Finished. Files that cannot be removed in 7 days and at least nine tries are given up and stay in `left`. `left` also names what stays because something else began to use it after you agreed, with `(something else uses it now)`, again up to 20 and then how many more. A file that running work wrote at the last moment is removed a minute later; if that fails the state is `cleaning` again. When even looking for late entries and files fails, `left` says so |
 
 A step that fails is tried again by itself, 2, 4, 8 minutes and so on after the last
 try, and every six hours in the end. The files have their own count, from when they
 begin to go.
-Nothing is removed while the disk with the data or the documents is not there.
+What is on a disk that is not there is tried again too; everything else is removed.
 `failing` is `true` after three tries, and when something was given
 up. A schedule of the workspace does not start any more, also when its owner runs it. The server log says why.
 

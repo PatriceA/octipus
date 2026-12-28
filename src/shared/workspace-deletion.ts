@@ -25,8 +25,9 @@ export type WorkspaceDeletion = z.infer<typeof workspaceDeletionSchema>;
 /**
  * How far a deletion is that was agreed to. `stopping` can still end with the
  * workspace as before; from `cleaning` on it is deleted, and `left` names
- * what could not be removed, or is used by something else by now: paths, `Settings: …`, and a last line with how many
- * more there are.
+ * what could not be removed, is on a disk that is not there or is used by
+ * something else by now: paths, `Settings: …`, how many more there are, and
+ * that looking for late entries failed.
  */
 export const deletionProgressSchema = z.object({
   workspaceId: z.string(),
