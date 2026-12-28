@@ -35,6 +35,10 @@ A personal workspace other than your default one opens on its project home: the
 Companion conversation, and your threads next to it. On a phone these are two
 tabs. The default workspace keeps its desktop; its project home is one link away.
 
+**Workspace setup** on the project home, or "set up …" in the workspace list, has the
+workspace's [instructions, repositories](MULTI-REPO.md#instructions-and-repositories-of-a-workspace)
+and [models](MODEL-ROUTING.md#models-of-a-workspace).
+
 A **thread** is a Companion goal with all its sessions, a light thread, or one of
 your own chats in this workspace that belongs to no goal. The threads therefore
 also work with Companion off. The first rule that matches decides the group:

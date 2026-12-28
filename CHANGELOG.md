@@ -17,6 +17,12 @@ labels reflect blast radius, not contract guarantees.
   without credentials) and the instruction and memory files of its agents.
   Skills in OpenClaw's two default skill folders now show on the Skills page.
   See [MCP-INTEGRATION.md](docs/MCP-INTEGRATION.md#import-from-claude-code-codex-cursor-or-openclaw).
+- **Models for one workspace.** In a workspace's setup you can choose its primary,
+  backup and executor model per topic, and a model for a role. What you leave empty
+  uses the general settings of the Topics and Models pages, which work as before,
+  and `/model` in a chat still comes first. A change applies to the next message. A
+  chosen model that is turned off or removed later fails with its name instead of
+  being replaced. See [MODEL-ROUTING.md](docs/MODEL-ROUTING.md#models-of-a-workspace).
 - **Calendar feed.** Settings → Calendar feed makes a secret link that a
   calendar app subscribes to, with your dated to-dos, goals and scheduled runs.
   Anyone who has the link can read their titles and times; it is shown once, and

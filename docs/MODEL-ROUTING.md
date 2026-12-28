@@ -27,6 +27,47 @@ no silent default-model fallback for workers. A root turn is gentler: it falls
 through to the default model rather than failing, so an install that never split
 its lanes keeps working.
 
+## Models of a workspace
+
+The owner of a personal workspace can set models for its work in the workspace's
+setup, next to the instructions: a primary, a backup and an executor for each of
+the topics `build`, `everyday`, `verify` and `research`, and a model for a role.
+Every empty field uses the general setting described above.
+
+The order for each agent:
+
+1. The chat's own choice: `/model`, or a model named in the request, the routine or
+   the spawn. The CLI model and effort of a conversation
+   ([Session model controls](SESSION-MODEL-CONTROLS.md)) apply on top of whatever
+   CLI is chosen.
+2. The workspace's model for the role. The chat itself has the role `general`.
+3. The workspace's primary for the topic.
+4. Your own binding for the topic, then the general one, then, for a chat, the
+   default model.
+
+- A role's model comes first because it is the more exact choice. It replaces the
+  primary only: backup and executor are always the topic's, from the workspace or
+  the general setting. A child with a plan runs on the executor, also when its role
+  has a model.
+- It follows the workspace of the conversation: chats, side questions, child agents,
+  pipeline stages (one after another or in parallel), background threads, routines
+  and the pipeline a role agent runs for a task of the workspace.
+- These keep the general setting or their own: shared spaces and rooms, a role
+  agent's own heartbeat (it belongs to no workspace), sorting of mail, the background topic and media, phone calls, and Companion's supervisor,
+  maintenance and briefing, which have a model of their own.
+- Nothing is copied or cached. A change applies to the next turn on every server
+  process; work that runs goes on.
+- You can choose only models that you can use. When one is turned off or removed
+  later, the turn fails and names it, and the setup and the chat's model panel say
+  so. It is never replaced: a backup is for a model that fails or is unavailable
+  while it works, not for a setting that points nowhere. A backup that cannot be
+  used is named in the result of the failed agent.
+- Giving the workspace to somebody else deletes the settings, and so does deleting
+  it.
+
+Stored in `workspace_models`, read by one function (`workspace_setting`), which both
+resolvers ask first.
+
 ## Root-turn resolution
 
 There is no single "the model that answers you". The request is classified to a
@@ -35,9 +76,10 @@ different models on purpose:
 
 ```
 1. session /model override an explicit choice by the user — always wins
-2. the routed lane's primary selectLane(message) → getModelForTopic(lane)
-3. the default model when that lane is unbound
-4. capability gate reject/reroute no-tools, reasoning, or
+2. the workspace's model role `general`, else the routed lane
+3. the routed lane's primary selectLane(message) → getModelForTopic(lane)
+4. the default model when that lane is unbound
+5. capability gate reject/reroute no-tools, reasoning, or
                                  recently shim-dependent models
 ```
 
@@ -63,9 +105,11 @@ Both spawn paths — direct workers and swarm children
                                  has an executor configured — a plan is the
                                  parent saying "the thinking is done, run these
                                  steps", and mechanical steps are what a cheap
-                                 executor is for
-3. lane primary getModelForTopic(lane)
-4. fail loud no inheritance of the parent's model. The
+                                 executor is for. The workspace's executor
+                                 comes before the general one
+3. the workspace's model for the child's role, else for the lane
+4. lane primary getModelForTopic(lane)
+5. fail loud no inheritance of the parent's model. The
                                  parent's model is whatever its own routing
                                  picked; inheriting hides routing bugs
 ```
@@ -194,6 +238,7 @@ judge counts as available.
 | Child model resolution (planned executor → lane primary) | `rust/crates/octipus-agent/src/swarm/routing.rs` (`resolveChildModel`) |
 | Worker model resolution | `rust/crates/octipus-agent/src/agent_manager.rs` |
 | `plan` schema + validation + delegation guidance | `rust/crates/octipus-agent/src/service/mod.rs` |
+| Models of a workspace | `rust/crates/octipus-models/src/workspace.rs` (`workspace_setting`) |
 | Executor binding storage/cache | `rust/crates/octipus-models/src/registry.rs` (`topics_config`) |
 | Primary/backup topic bindings | `rust/crates/octipus-models/src/registry.rs` (`getModelForTopic`, `getBackupModelForTopic`) |
 | Tool-capability reroute | `rust/crates/octipus-agent/src/model.rs` |
@@ -208,4 +253,4 @@ again on Models. Saving capabilities or CLI options alone does not enable it.
 A disabled legacy fallback does not satisfy the default-model requirement;
 enable it or choose an enabled fallback to restore callers that need one.
 
-**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
+**Last updated 2026-12-27.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
