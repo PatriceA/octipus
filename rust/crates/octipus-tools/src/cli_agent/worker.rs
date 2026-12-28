@@ -937,10 +937,24 @@ pub trait WorkerHost: Send + Sync {
     fn prompt_dump(&self, _file_name: &str, _body: &str) {}
     /// An agent event (`emit(type, data)`).
     fn emit(&self, kind: &str, data: Value);
-    /// The CLI has these steers (their root queue ids): written to its
-    /// input or shown in its context. It may have read them, so a Stop &
-    /// send never takes them back (S4 step 4).
-    fn steers_handed(&self, _ids: &[String]) {}
+    /// The CLI is about to have these steers (their root queue ids):
+    /// written to its input or shown in its context. It may read them then,
+    /// so a Stop & send never takes them back (S4 step 4). Returns those it
+    /// must not have yet: the steer a Stop & send holds back. Called under
+    /// the worker's lock: it must not call back into the worker.
+    fn hand_steers(&self, _ids: &[String]) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+/// The worker's way to its host's [`WorkerHost::hand_steers`].
+#[derive(Default, Clone)]
+struct Hand(Option<Arc<dyn WorkerHost>>);
+
+impl std::fmt::Debug for Hand {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Hand")
+    }
 }
 
 /// The fixed part of a worker.
@@ -1094,8 +1108,8 @@ struct Shared {
     /// The ids of steers the CLI was shown (a tool response, live input):
     /// never given back, even if they are queued again (S8).
     shown: HashSet<String>,
-    /// Steers shown since the last flush, for [`WorkerHost::steers_handed`].
-    handed_out: Vec<String>,
+    /// Asks the host which steers may reach the CLI.
+    hand: Hand,
     live_guidance: Vec<(String, Vec<Message>)>,
     /// The CLI takes messages into the running turn (Codex over its
     /// app-server, an ACP agent): no interrupt, no waiting for a tool boundary.
@@ -1360,10 +1374,13 @@ impl Shared {
         {
             return;
         }
-        let guidance: Vec<Message> = std::mem::take(&mut self.steering_queue);
-        let ids: Vec<String> = guidance.iter().filter_map(|m| m.id.clone()).collect();
-        self.shown.extend(ids.iter().cloned());
-        self.handed_out.extend(ids);
+        // Known as handed before the write: a Stop & send then stops nothing.
+        let guidance = self.take_handable();
+        if guidance.is_empty() {
+            return;
+        }
+        self.shown
+            .extend(guidance.iter().filter_map(|m| m.id.clone()));
         let uuid = uuid::Uuid::new_v4().to_string();
         let content: Vec<&str> = guidance.iter().map(|m| m.content.as_str()).collect();
         if self.native_steering {
@@ -1405,6 +1422,26 @@ impl Shared {
         self.live_results_pending += 1;
         self.live_turn_active = true;
         self.emit("thought", json!({ "type": "steering_submitted", "delivery": "CLI input stream", "id": uuid, "count": count }));
+    }
+
+    /// The steers of `messages` the host holds back (S4 step 4); the others
+    /// it now knows the CLI has.
+    fn held_back(&self, messages: &[Message]) -> HashSet<String> {
+        let ids: Vec<String> = messages.iter().filter_map(|m| m.id.clone()).collect();
+        match &self.hand.0 {
+            Some(host) if !ids.is_empty() => host.hand_steers(&ids).into_iter().collect(),
+            _ => HashSet::new(),
+        }
+    }
+
+    /// Take the queued guidance the CLI may have now; a held steer stays.
+    fn take_handable(&mut self) -> Vec<Message> {
+        let held = self.held_back(&self.steering_queue);
+        let (kept, taken) = std::mem::take(&mut self.steering_queue)
+            .into_iter()
+            .partition(|m| m.id.as_ref().is_some_and(|id| held.contains(id)));
+        self.steering_queue = kept;
+        taken
     }
 
     /// `stop()` from inside the run (turn limit, budget).
@@ -1521,18 +1558,7 @@ impl Invocation {
     }
 
     fn flush(&self) {
-        let (out, handed) = {
-            let mut sh = self.lock();
-            (
-                std::mem::take(&mut sh.outbox),
-                std::mem::take(&mut sh.handed_out),
-            )
-        };
-        // Known before its receipt is published: a Stop & send that sees
-        // `submitted` cannot take the steer back.
-        if !handed.is_empty() {
-            self.host.steers_handed(&handed);
-        }
+        let out = std::mem::take(&mut self.lock().outbox);
         for (kind, data) in out {
             self.host.emit(kind, data);
         }
@@ -2194,6 +2220,7 @@ impl CliWorker {
             interrupt_ack: setup.interrupt_ack,
             from_person: setup.root,
             accepting_steering: true,
+            hand: Hand(Some(host.clone())),
             ..Shared::default()
         };
         Self {
@@ -2323,26 +2350,22 @@ impl CliWorker {
         let mut sh = self.lock();
         if sh.accepts_live_guidance {
             // Native steering puts the message into the turn itself.
-            let shown = if sh.native_steering {
+            let shown: Vec<Message> = if sh.native_steering {
                 Vec::new()
             } else {
-                sh.steering_queue.clone()
+                let held = sh.held_back(&sh.steering_queue);
+                sh.steering_queue
+                    .iter()
+                    .filter(|m| !m.id.as_ref().is_some_and(|id| held.contains(id)))
+                    .cloned()
+                    .collect()
             };
             let ids: Vec<String> = shown.iter().filter_map(|m| m.id.clone()).collect();
-            sh.shown.extend(ids.iter().cloned());
-            drop(sh);
-            if !ids.is_empty() {
-                self.host.steers_handed(&ids);
-            }
+            sh.shown.extend(ids);
             return (shown, true);
         }
-        let presented: Vec<Message> = std::mem::take(&mut sh.steering_queue);
+        let presented = sh.take_handable();
         sh.turn.messages.extend(presented.iter().cloned());
-        drop(sh);
-        let ids: Vec<String> = presented.iter().filter_map(|m| m.id.clone()).collect();
-        if !ids.is_empty() {
-            self.host.steers_handed(&ids);
-        }
         (presented, false)
     }
 
@@ -2379,18 +2402,7 @@ impl CliWorker {
     }
 
     fn flush(&self) {
-        let (out, handed) = {
-            let mut sh = self.lock();
-            (
-                std::mem::take(&mut sh.outbox),
-                std::mem::take(&mut sh.handed_out),
-            )
-        };
-        // Known before its receipt is published: a Stop & send that sees
-        // `submitted` cannot take the steer back.
-        if !handed.is_empty() {
-            self.host.steers_handed(&handed);
-        }
+        let out = std::mem::take(&mut self.lock().outbox);
         for (kind, data) in out {
             self.host.emit(kind, data);
         }

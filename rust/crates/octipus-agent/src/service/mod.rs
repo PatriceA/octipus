@@ -2693,6 +2693,8 @@ impl<F: RootAgentFactory> AgentService<F> {
                     label.source.clone()
                 },
             };
+            // Said to run next only once it is first.
+            let mut first = steer.first;
             // The row is queued first and the stored message hidden after:
             // a failure in between leaves it in the conversation, not lost.
             let row = {
@@ -2704,11 +2706,12 @@ impl<F: RootAgentFactory> AgentService<F> {
                     Ok(row) => {
                         self.shifted(sid, owner, row.position);
                         // Stop & send: it runs before the owner's other messages.
-                        if steer.first
+                        if first
                             && let Err(err) = store
                                 .reorder(sid, owner, std::slice::from_ref(&row.id))
                                 .await
                         {
+                            first = false;
                             tracing::warn!(%err, session_id = sid, "A Stop & send steer stays in its place");
                         }
                         row
@@ -2741,7 +2744,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             }
             let mut payload = json!({"agentId": agent_id, "stage": "returned",
                 "messageId": label.message_id, "followupId": row.id});
-            if steer.first {
+            if first {
                 payload["first"] = json!(true);
             }
             if let Some(t) = &label.turn_id {
@@ -3039,20 +3042,28 @@ impl<F: RootAgentFactory> AgentService<F> {
         };
         // Known before the mark: a turn that ends in between still puts
         // its unread steers back, the marked one first.
-        stops().insert(id.clone());
-        match steering.send_first(owner, turn_id) {
-            Ok(_) | Err(crate::steering::SendFirst::Stopping) => {}
-            Err(why) => {
+        let inserted = stops().insert(id.clone());
+        let refused = match steering.send_first(owner, turn_id) {
+            Ok(_) => None,
+            Err(crate::steering::SendFirst::Stopping) => Some((
+                "refused",
+                "The turn is already stopping for another of your messages; this one goes back to the queue after it.",
+            )),
+            Err(crate::steering::SendFirst::Handed) => Some((
+                "missing",
+                "The agent has this message already; it reads it when its current step ends.",
+            )),
+            Err(crate::steering::SendFirst::NotHere) => Some((
+                "missing",
+                "The agent has read this message already, or it is not in the running turn.",
+            )),
+        };
+        if let Some(why) = refused {
+            // Only its own: an earlier Stop & send still stops this turn.
+            if inserted {
                 stops().remove(&id);
-                return Err((
-                    "missing",
-                    if why == crate::steering::SendFirst::Handed {
-                        "The agent has this message already; it reads it when its current step ends."
-                    } else {
-                        "The agent has read this message already, or it is not in the running turn."
-                    },
-                ));
             }
+            return Err(why);
         }
         // This turn only: one that ended meanwhile is not stopped, nor the
         // next one.

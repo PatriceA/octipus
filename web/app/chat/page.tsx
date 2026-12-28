@@ -1206,6 +1206,16 @@ export default function ChatPage() {
       noteInChat(sessionId, 'Not connected. Nothing was stopped.');
     }
   };
+  /** The turn ended and a Stop & send's steer did not come back (`returned` goes first): say so, offer it no more. */
+  const settleRestarts = (sessionId: string) => {
+    const stuck = (sessionStates.get(sessionId)?.messages ?? [])
+      .filter(m => m.role === 'user' && m.steerTurn && restartingRef.current.has(m.steerTurn))
+      .map(m => m.steerTurn!);
+    if (!stuck.length) return;
+    for (const turnId of stuck) restartingRef.current.delete(turnId);
+    markSteers(sessionId, stuck, { steerStopping: false, steerHanded: true });
+    noteInChat(sessionId, 'The turn stopped, but your message did not go back to the queue.');
+  };
   /** After a stop: the unread steers and dropped queued messages, back in the composer. */
   const restoreUnread = (sessionId: string) => {
     const unread = receiptsOf(sessionId).drain();
@@ -1633,7 +1643,10 @@ export default function ChatPage() {
         const result = (payload.response ?? {}) as Record<string, any>;
         // The turn ended: what it took as steers was handled by it, or is
         // run next by the server; none waits to be read any more.
-        if (sid && (!payload.turnId || !keptTurnsRef.current.has(payload.turnId))) setSteerState(sid, receiptsOf(sid).drain(), 'read');
+        if (sid && (!payload.turnId || !keptTurnsRef.current.has(payload.turnId))) {
+          settleRestarts(sid);
+          setSteerState(sid, receiptsOf(sid).drain(), 'read');
+        }
         // Answered without replacing anything (a spent budget): the reply says why.
         settleResend(payload.turnId, 'Your message was not sent. The reason is at the end of the chat.');
         handleChatResponse({ ...result, control: payload.control === true, sessionId: eventSessionId ?? result.sessionId }, typeof payload.turnId === 'string' ? payload.turnId : undefined, { id: event.id, timestamp: event.timestamp });
@@ -1700,6 +1713,7 @@ export default function ChatPage() {
           }
         }
         const goesOn = keptOnly && !!sid && !!queues[sid]?.some(item => item.status === 'dispatching');
+        if (sid && !keptOnly) settleRestarts(sid);
         // A resend that was still in the queue: what ran before it goes on.
         const settled = settleResend(payload.turnId, String(payload.error ?? 'The turn failed.'));
         if (!settled && !goesOn && concernsThisTab(eventSessionId)) turnOver();

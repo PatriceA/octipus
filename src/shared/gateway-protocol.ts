@@ -618,8 +618,9 @@ export const ChatQueuePromoteSchema = z.object({
  * read yet (steering v2, S4 step 4). The turn stops; its unread steers go
  * back to the queue as at a turn's end, and this one (`turnId`, as its
  * `chat.send` carried) runs first. Answered with `chat.queue.result` (`op`
- * `chat.steer.restart`, `turnId`): `missing` when no turn runs or the agent
- * read it already, `refused` for another member's turn.
+ * `chat.steer.restart`, `turnId`): `missing` when no turn runs, the agent
+ * read it already or a CLI has it, `refused` for another member's turn or
+ * one already stopping for another steer.
  */
 export const ChatSteerRestartSchema = z.object({
   type: z.literal('chat.steer.restart'),

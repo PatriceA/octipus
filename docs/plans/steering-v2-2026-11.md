@@ -264,19 +264,26 @@ local stand-in for the model:
     end. The kept queue is not dropped as by `/stop`.
   - A steer a CLI already has is never taken back: written to its input
     (Claude Code's live input, Codex's app-server) or shown in its context.
-    The worker reports each hand-over (`WorkerHost::steers_handed`,
-    `Steering::handed`). After that the CLI may have read the steer, and a
-    second run could repeat it. Such a click is answered `missing`, "The
-    agent has this message already", and nothing stops. The web client does
-    not offer the button for a steer in a `submitted` batch. A steer a CLI
-    took from its root but has not shown yet (Codex exec or a Claude without
-    live input, waiting for a tool to end) goes back unshown, as in S8, and
-    runs next.
+    Before either, the worker asks the root queue (`WorkerHost::hand_steers`
+    → `Steering::hand`), under one lock with the mark. Either the steer is
+    handed first, and a click is answered `missing`, "The agent has this
+    message already", and nothing stops. Or it is marked first, and the
+    worker keeps it back. The web client does not offer the button for a
+    steer in a `submitted` batch.
+  - The root queue remembers each steer a CLI's watcher took
+    (`drain_tickets`) until the CLI has it or gives it back. At the end such
+    a steer is unread wherever it was: still with the worker, or with a
+    watcher reading its images. A stop drops the CLI run before it can
+    give steers back, so this is what brings them back to the queue.
   - So in practice Stop & send is for the built-in loop and for CLIs that
     hold steers until a tool ends. Claude Code with live input takes a steer
     within the running turn (steps 2 and 3).
-  - A second click, for another steer while the turn is stopping, does not
-    move the mark: that steer goes back to the queue after the first.
+  - A second click, for another steer while the turn is stopping, is
+    refused and does not move the mark: that steer goes back to the queue
+    after the first. A refused click does not undo the first one.
+  - If the turn ends and the steer does not come back (the store failed, or
+    a `/stop` came too), the web client says so and stops offering the
+    button. `first` is sent only when the steer was moved to the front.
   - The button does not look at whether a tool is running: a steer unread
     for a minute means the agent is in a tool or a long reply, and in both
     cases it does not read new input. The plan's "while a tool runs" is met

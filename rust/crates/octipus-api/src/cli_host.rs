@@ -1568,16 +1568,23 @@ impl WorkerHost for Host {
         self.publish(TurnEventKind::StatusUpdate, json!({ "message": text }));
         ok(())
     }
+    fn hand_steers(&self, ids: &[String]) -> Vec<String> {
+        let tickets: Vec<u64> = ids.iter().filter_map(|id| id.parse().ok()).collect();
+        // Leaf locks only (the steering maps, then the queue): the worker
+        // holds its own.
+        self.state
+            .upgrade()
+            .and_then(|state| crate::swarm_host::steering_of(&state, &self.agent_id))
+            .map(|q| {
+                q.hand(&tickets)
+                    .into_iter()
+                    .map(|t| t.to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
     /// The agent manager's `bridgeEventsToGateway` for this run: streamed text,
     /// tool events and status reach the client like a native turn's.
-    fn steers_handed(&self, ids: &[String]) {
-        let tickets: Vec<u64> = ids.iter().filter_map(|id| id.parse().ok()).collect();
-        if let Some(state) = self.state.upgrade()
-            && let Some(q) = crate::swarm_host::steering_of(&state, &self.agent_id)
-        {
-            q.handed(&tickets);
-        }
-    }
     fn emit(&self, kind: &str, mut data: Value) {
         let kind = match kind {
             // The root agent's own loop reports its status, result and error.

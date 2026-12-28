@@ -197,7 +197,7 @@
           "type": "string"
         },
         "result": {
-          "description": "`done`; `dispatched`: it already went out, nothing changed; `missing`: not the caller's, or gone (for `chat.steer.restart`: no turn runs, or the agent read the steer already); `refused`: a promote that could not steer, or a restart of another member's turn (see `reason`).",
+          "description": "`done`; `dispatched`: it already went out, nothing changed; `missing`: not the caller's, or gone (for `chat.steer.restart`: no turn runs, the agent read the steer already, or a CLI has it); `refused`: a promote that could not steer, or a restart of another member's turn or of one already stopping for another steer (see `reason`).",
           "enum": [
             "dispatched",
             "done",
