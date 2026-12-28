@@ -56,13 +56,17 @@ fn mark_remembered(key: String) {
 }
 
 /// The install's models for the memory judge: the bound embedder, the LLM
-/// judge on the background row it names.
-pub(crate) struct Models(pub(crate) Arc<AppState>);
+/// judge on the background row it names. What they read comes from `session`:
+/// its protection level decides what may leave for a remote model.
+pub(crate) struct Models {
+    pub(crate) state: Arc<AppState>,
+    pub(crate) session: String,
+}
 
 impl JudgeModels for Models {
     fn embed(&self, text: &str) -> impl Future<Output = Result<Vec<f64>, String>> + Send {
-        let text = text.to_owned();
-        async move { crate::note_embed::embed_document(&text).await }
+        let (text, session) = (text.to_owned(), self.session.clone());
+        async move { crate::note_embed::embed_in_session(&text, &session).await }
     }
 
     // ponytail: no decision-model shortcut (`memory.judge` site); the LLM
@@ -75,7 +79,7 @@ impl JudgeModels for Models {
         &self,
         call: BackgroundCall,
     ) -> impl Future<Output = Result<String, String>> + Send {
-        let state = Arc::clone(&self.0);
+        let (state, session) = (Arc::clone(&self.state), self.session.clone());
         async move {
             use octipus_agent::ChatModel;
             let db = state.db().map_err(|f| f.to_string())?.clone();
@@ -85,6 +89,7 @@ impl JudgeModels for Models {
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| format!("model {} not found", call.model_config_name))?;
             let done = crate::agent_host::KeyedProvider::new(&state, row)
+                .in_session(session)
                 .complete(&call.request)
                 .await
                 .map_err(|e| e.message)?;
@@ -175,7 +180,10 @@ async fn remember(
     };
     let outcomes = judge_and_apply(
         db,
-        &Models(Arc::clone(state)),
+        &Models {
+            state: Arc::clone(state),
+            session: caller.session_id.clone(),
+        },
         octipus_agent::prompt::SECURITY_PREAMBLE,
         vec![Verified {
             candidate,
@@ -321,7 +329,10 @@ async fn learn(state: &Arc<AppState>, db: &PgPool, session_id: &str) -> Result<(
     .await
     .map_err(e)?;
     context.reverse();
-    let models = Models(Arc::clone(state));
+    let models = Models {
+        state: Arc::clone(state),
+        session: session_id.to_owned(),
+    };
     let input = ExtractorInput {
         owner: vec![OwnerTurn {
             id: owner.id,

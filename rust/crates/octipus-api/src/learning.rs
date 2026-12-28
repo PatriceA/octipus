@@ -1516,9 +1516,13 @@ async fn file_memory(
             )),
         ));
     }
+    let session = job.payload["sessionId"].as_str().unwrap_or_default();
     let outcomes = judge_and_apply(
         db,
-        &Models(Arc::clone(state)),
+        &Models {
+            state: Arc::clone(state),
+            session: session.to_owned(),
+        },
         octipus_agent::prompt::SECURITY_PREAMBLE,
         accepted,
         &JudgeContext {
@@ -1530,7 +1534,6 @@ async fn file_memory(
     )
     .await
     .map_err(|e| e.to_string())?;
-    let session = job.payload["sessionId"].as_str().unwrap_or_default();
     crate::self_changes::record_memory(db, &job.user_id, session, &outcomes).await;
     let [one] = outcomes.as_slice() else {
         return Err("Memory judge produced no write outcome".into());

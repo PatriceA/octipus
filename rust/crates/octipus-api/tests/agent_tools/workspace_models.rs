@@ -525,6 +525,89 @@ async fn background_jobs_run_on_the_background_model_of_the_workspace() {
     drop(pg);
 }
 
+/// What a protected chat says stays off remote models also when it is read for
+/// facts: the extraction, the judge and the embedder, on the general
+/// background model as on the workspace's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn facts_of_a_protected_chat_stay_off_remote_models() {
+    let (pg, _url, pool) = common::start_pg().await;
+    // One fact each: a repeated one is not judged again.
+    let turn = |marker: &str, place: &str| {
+        let args = json!({"fact": format!("The user prefers short names in {place}"),
+            "fact_type": "preference", "quote": format!("I prefer short names in {place}")});
+        json!({"when": marker, "content": "", "tool_calls": [call("r", "remember_this", &args)]})
+    };
+    let fake = Fake::start(vec![
+        turn("OPEN-RUN", "shells"),
+        turn("GENERAL-RUN", "functions"),
+        turn("WORKSPACE-RUN", "modules"),
+        turn("EMBED-RUN", "databases"),
+    ])
+    .await;
+    let _folders = Folders::new(&pool, &fake).await;
+    add(&pool, &["local-model", "jobs-model"]).await;
+    exec(
+        &pool,
+        "UPDATE model_config SET metadata = metadata || '{\"dataPolicy\": {\"hosting\": \"local\"}}' WHERE name = 'local-model';
+         UPDATE model_config SET topics = ARRAY['background'] WHERE name = 'chat-model'",
+    )
+    .await;
+    setting(&pool, "agent.promptTier", "full", "string").await;
+    let modules = json!(["protection"]).to_string();
+    setting(&pool, "modules.enabled", &modules, "json").await;
+    let app = router(whole(&pool));
+    chat(&app, "OPEN-RUN I prefer short names in shells").await;
+    assert_eq!(asked(&fake, "Today:").await, "chat-model");
+    exec(
+        &pool,
+        &format!("UPDATE sessions SET protection_level = 3 WHERE id = '{CHAT}'"),
+    )
+    .await;
+
+    // Which model read the facts of a protected turn, and for what, once a
+    // late call would have been made.
+    let readers = async |marker: &str, place: &str| -> Vec<String> {
+        let text = format!("{marker} I prefer short names in {place}");
+        let (status, body) = chat(&app, &text).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let chats = fake.chats.lock().unwrap();
+        let of = |job: &str| {
+            let hit = chats.iter().filter(|c| {
+                let sent = c["messages"].to_string();
+                sent.contains(job) && sent.contains(place)
+            });
+            hit.map(|c| format!("{job} {}", c["model"]))
+                .collect::<Vec<_>>()
+        };
+        [of("Today:"), of("CANDIDATE (")].concat()
+    };
+    let general = readers("GENERAL-RUN", "functions").await;
+    save(
+        &app,
+        WS_A,
+        vec![topic("background", "primary", "jobs-model")],
+    )
+    .await;
+    let own = readers("WORKSPACE-RUN", "modules").await;
+    // A remote embedder does not get the fact either.
+    let hosting = "UPDATE model_config SET metadata = metadata || '{\"dataPolicy\": {\"hosting\": \"cloud\"}}' WHERE name = 'embedder'";
+    exec(&pool, hosting).await;
+    readers("EMBED-RUN", "databases").await;
+    let embedded = |place: &str| {
+        let fact = format!("The user prefers short names in {place}");
+        let embeds = fake.embeds.lock().unwrap();
+        embeds.iter().any(|e| e.to_string().contains(&fact))
+    };
+    assert_eq!(
+        (general, own, embedded("modules"), embedded("databases")),
+        (Vec::new(), Vec::new(), true, false)
+    );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
 /// Answers every question of `/intake` with `marker`, to its brief.
 async fn brief(app: &Router, marker: &str) {
     chat(app, "/intake").await;

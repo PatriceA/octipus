@@ -37,6 +37,13 @@ labels reflect blast radius, not contract guarantees.
 
 ### Security
 
+- **Facts of a protected chat stay on local models.** With protection levels on, the
+  automatic reading of a chat for facts to remember sent its text to the background
+  model at any level, also a remote one, and the found fact to the embedding model. At
+  a level that keeps the chat on local models, a remote model is now refused, as
+  [PROTECTION-LEVELS.md](docs/PROTECTION-LEVELS.md) says; at level 2 it gets
+  placeholders. Update installs that use protection levels.
+
 - **Signing out of the web app ends the session.** It only forgot the session in
   the page. The cookie stayed valid, so whoever opened the web app next in the
   same browser was signed in again. If the server cannot be reached, the page now

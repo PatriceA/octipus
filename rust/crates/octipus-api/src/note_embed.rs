@@ -154,7 +154,16 @@ fn context(row: &ModelRow, user: &str, ws: Option<&str>) -> EmbedContext {
 /// No install state or embedding row ([`NO_EMBEDDING_MODEL`]), or the
 /// provider failed.
 pub(crate) async fn embed_document(text: &str) -> Result<Vec<f64>, String> {
-    embed_side(text, "document").await
+    embed_side(text, "document", None).await
+}
+
+/// [`embed_document`] for a text of `session`: a remote embedder is refused
+/// when the session's protection level keeps its content on local models.
+///
+/// # Errors
+/// As [`embed_document`], or the refusal.
+pub(crate) async fn embed_in_session(text: &str, session: &str) -> Result<Vec<f64>, String> {
+    embed_side(text, "document", Some(session)).await
 }
 
 /// [`embed_document`] for a search query (`'query'` side, its prefix).
@@ -162,13 +171,14 @@ pub(crate) async fn embed_document(text: &str) -> Result<Vec<f64>, String> {
 /// # Errors
 /// As [`embed_document`].
 pub(crate) async fn embed_query(text: &str) -> Result<Vec<f64>, String> {
-    embed_side(text, "query").await
+    embed_side(text, "query", None).await
 }
 
-async fn embed_side(text: &str, side: &str) -> Result<Vec<f64>, String> {
+async fn embed_side(text: &str, side: &str, session: Option<&str>) -> Result<Vec<f64>, String> {
     let (host, row) = bound().await?;
     let ctx = EmbedContext {
         model_config_name: Some(row.name.clone()),
+        session_id: session.map(str::to_owned),
         ..EmbedContext::default()
     };
     let texts = [format!("{}{text}", prefix(&row, side))];
