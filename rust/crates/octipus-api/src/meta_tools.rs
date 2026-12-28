@@ -245,7 +245,9 @@ async fn remember(
             status: "stated",
         }],
         &JudgeContext {
-            fail_on_error: false,
+            // One fact: what kept it from being judged is the answer, and it
+            // may be told again.
+            fail_on_error: true,
             user_id: caller.user_id.clone(),
             workspace_id: caller.workspace_id.clone(),
             model_workspace_id: caller.workspace_id.clone(),

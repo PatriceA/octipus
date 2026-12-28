@@ -84,6 +84,11 @@ labels reflect blast radius, not contract guarantees.
   instead of names. Notes and skills indexed by a remote embedding model before the
   update stay as they are. Update installs that use protection levels.
 
+- **`remember_this` says why a fact was not stored.** When protection levels kept a
+  fact from the model that checks it, the agent was told it had been handled, and
+  telling it again did nothing for 30 minutes. It now gets the reason and can try
+  again.
+
 - **Facts of a protected chat stay on local models.** With protection levels on, the
   automatic reading of a chat for facts to remember sent its text to the background
   model at any level, also a remote one, and the found fact to the embedding model. At

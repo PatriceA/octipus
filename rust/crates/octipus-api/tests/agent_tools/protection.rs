@@ -281,3 +281,57 @@ async fn a_skill_is_distilled_and_merged_by_a_local_model() {
     pool.close().await;
     drop(pg);
 }
+
+/// `remember_this` answers with the refusal when no model may judge the fact,
+/// and the fact can be told again once one may.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn remember_this_says_why_a_fact_was_not_stored() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let turn = |when: &str| {
+        let args = json!({"fact": "The user prefers tea", "fact_type": "preference", "quote": "I prefer tea"});
+        json!({"when": when, "content": "", "tool_calls": [call("rt", "remember_this", &args)]})
+    };
+    let fake = Fake::start(vec![turn("TEA-ONE"), turn("TEA-TWO"), turn("TEA-THREE")]).await;
+    let _folders = install(&pool, &fake, 3).await;
+    setting(&pool, "agent.promptTier", "full", "string").await;
+    // A fact close to it, so that the background model has to judge.
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO memories (user_id, workspace_id, fact_type, content, embedding, embedding_version)
+             VALUES ('{ALICE}', '{WS_A}', 'preference', 'The user prefers hot drinks', '[0.1,0.2,0.3]', 'nomic-embed-text')"
+        ),
+    )
+    .await;
+    let app = router(whole(&pool));
+    let answer = async |marker: &str| -> Value {
+        chat(&app, &format!("{marker} I prefer tea")).await;
+        let chats = fake.chats.lock().unwrap();
+        let last = chats
+            .iter()
+            .rfind(|c| {
+                c["messages"].to_string().contains(marker) && tool_results(c).contains_key("rt")
+            })
+            .unwrap();
+        serde_json::from_str(&tool_results(last)["rt"]).unwrap()
+    };
+    let judge = answer("TEA-ONE").await;
+    assert_eq!(judge["stored"], false, "{judge}");
+    let why = judge["reason"].as_str().unwrap_or_default();
+    assert!(why.contains("protection level 3"), "{judge}");
+    exec(&pool, REMOTE_EMBEDDER).await;
+    let embedder = answer("TEA-TWO").await;
+    let why = embedder["reason"].as_str().unwrap_or_default();
+    assert!(why.contains("protection level 3"), "{embedder}");
+    exec(
+        &pool,
+        r#"UPDATE model_config SET metadata = metadata || '{"dataPolicy": {"hosting": "local"}}'"#,
+    )
+    .await;
+    let third = answer("TEA-THREE").await;
+    let why = third["reason"].as_str().unwrap_or_default();
+    assert!(!why.contains("already handled"), "{third}");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
