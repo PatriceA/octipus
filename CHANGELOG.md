@@ -772,6 +772,12 @@ labels reflect blast radius, not contract guarantees.
 - **Live updates with several tabs.** Pages you had left kept their live
   connection for the Back button and used up the 20 per person. They now close
   it, and connect again when you go back.
+
+- **An MCP server can no longer fill the memory.** One message of a server, a
+  line of a program or a body or event of an address, may have 64 MiB, and so may
+  all pages of a list together. A larger message ends the request with an error; a
+  longer list is cut and logged.
+
 - **Two messages sent quickly after each other run in the order you sent them.** On a busy
   server the second could overtake the first and was answered before it.
 - A waiting message no longer disappears from the list above the composer while it still

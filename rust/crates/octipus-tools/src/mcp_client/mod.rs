@@ -30,7 +30,7 @@ use tokio_util::sync::CancellationToken;
 use self::breaker::Breaker;
 use self::config::{ConfigError, Server, resolve_tool_exposure};
 use self::rpc::{PROTOCOL_VERSION, Rpc};
-use self::transport::{Event, Transport, TrustedConnector};
+use self::transport::{Event, Transport, TrustedConnector, max_message};
 
 /// `PLUGIN_SERVER_PREFIX`.
 pub const PLUGIN_SERVER_PREFIX: &str = "plugin-";
@@ -200,15 +200,28 @@ impl Connection {
         listed.any(|t| t["name"] == tool && apps::app_visible(t))
     }
 
-    /// `drainPages`: every page of a paginated list.
+    /// `drainPages`: every page of a paginated list, together no larger than
+    /// one message may be.
     async fn drain(&self, method: &str, key: &str) -> Result<Vec<Value>, String> {
         let mut items = Vec::new();
         let mut cursor: Option<Value> = None;
+        let mut room = max_message(&self.server());
         for _ in 0..MAX_LIST_PAGES {
             let params = cursor.take().map(|c| json!({ "cursor": c }));
             let result = self.request(method, params).await?;
             if let Some(batch) = result.get(key).and_then(Value::as_array) {
-                items.extend(batch.iter().cloned());
+                for item in batch {
+                    let Some(rest) = room.checked_sub(item.to_string().len()) else {
+                        tracing::warn!(
+                            method,
+                            items = items.len(),
+                            "MCP list is too large — the rest of it is left out"
+                        );
+                        return Ok(items);
+                    };
+                    room = rest;
+                    items.push(item.clone());
+                }
             }
             match result.get("nextCursor").filter(|c| js::truthy(c)) {
                 Some(c) => cursor = Some(c.clone()),

@@ -26,7 +26,8 @@ use octipus_tools::credential_redaction::{
 };
 use octipus_tools::mcp_client::config::Server;
 use octipus_tools::mcp_client::transport::{
-    self, BoundSession, Event, Events, StreamableSession, Transport, TrustedConnector,
+    self, BoundSession, Event, Events, MAX_MESSAGE_BYTES, StreamableSession, Transport,
+    TrustedConnector,
 };
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
@@ -239,7 +240,7 @@ impl Remote {
                     return Ok(());
                 }
                 this.session.initialize(initializes, &response);
-                transport::deliver_post(url, response, &this.events).await
+                transport::deliver_post(url, response, MAX_MESSAGE_BYTES, &this.events).await
             };
             tokio::select! {
                 () = this.cancel.cancelled() => {}
@@ -255,7 +256,7 @@ impl Remote {
                 let response = this
                     .request(&path, "GET", this.headers.clone(), None)
                     .await?;
-                transport::deliver_sse(response, &this.events).await
+                transport::deliver_sse(response, MAX_MESSAGE_BYTES, &this.events).await
             };
             tokio::select! {
                 () = this.cancel.cancelled() => {}

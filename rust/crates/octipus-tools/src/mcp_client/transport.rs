@@ -27,6 +27,20 @@ pub enum Event {
     Close,
 }
 
+/// The largest message a server may send, unless its config says less
+/// (`maxMessageBytes`): one line of a program, one body or event of an address.
+pub const MAX_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
+
+pub(super) fn max_message(server: &Server) -> usize {
+    let own = server.get("maxMessageBytes").and_then(Value::as_u64);
+    own.and_then(|n| usize::try_from(n).ok())
+        .map_or(MAX_MESSAGE_BYTES, |n| n.min(MAX_MESSAGE_BYTES))
+}
+
+fn too_large(max: usize) -> String {
+    format!("The MCP server sent more than {max} bytes in one message")
+}
+
 /// What an error says of an address: its scheme and host. The rest can hold a
 /// login, and errors are logged.
 #[must_use]
@@ -204,12 +218,16 @@ async fn send_with(
 /// after the last one is the answer.
 async fn lines(
     mut response: reqwest::Response,
+    max: usize,
     mut line: impl FnMut(&str),
 ) -> Result<Vec<u8>, String> {
     let mut buf: Vec<u8> = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(broken)? {
         let mut parts = chunk.split(|b| *b == b'\n').peekable();
         while let Some(part) = parts.next() {
+            if buf.len() + part.len() > max {
+                return Err(too_large(max));
+            }
             buf.extend_from_slice(part);
             if parts.peek().is_some() {
                 line(String::from_utf8_lossy(&buf).as_ref());
@@ -249,12 +267,16 @@ impl Transport {
             str_of(server, "postUrl"),
         ) {
             (Some("sse"), Some(sse), Some(post)) if !sse.is_empty() && !post.is_empty() => {
-                Ok(Self::Sse(Sse::start(sse, post, headers, bearer, events)?))
+                let max = max_message(server);
+                Ok(Self::Sse(Sse::start(
+                    sse, post, headers, bearer, max, events,
+                )?))
             }
             (Some("streamable-http"), Some(url), _) if !url.is_empty() => Ok(Self::Http(Http {
                 url: url.to_owned(),
                 headers,
                 bearer,
+                max: max_message(server),
                 client: client()?,
                 cancel: CancellationToken::new(),
                 events,
@@ -366,18 +388,26 @@ impl Stdio {
             }
         });
         let out_events = events.clone();
+        let max = max_message(server);
         let out = tokio::spawn(async move {
             let mut reader = BufReader::new(stdout);
             let mut buf = Vec::new();
             loop {
                 buf.clear();
-                match reader.read_until(b'\n', &mut buf).await {
+                let mut line = (&mut reader).take(max as u64 + 1);
+                match line.read_until(b'\n', &mut buf).await {
                     Ok(0) | Err(_) => break,
                     Ok(_) if buf.last() == Some(&b'\n') => {
                         let line = String::from_utf8_lossy(&buf[..buf.len() - 1]).into_owned();
                         if !line.trim().is_empty() {
                             let _ = out_events.send(Event::Message(line));
                         }
+                    }
+                    Ok(_) if buf.len() > max => {
+                        // The rest of the line is not read: the program ends
+                        // on its closed output, or with the connection.
+                        let _ = out_events.send(Event::Error(too_large(max)));
+                        break;
                     }
                     // A last line without its newline stays in Node's buffer.
                     Ok(_) => break,
@@ -518,6 +548,7 @@ pub struct Http {
     url: String,
     headers: Vec<(String, String)>,
     bearer: Option<Arc<dyn Bearer>>,
+    max: usize,
     client: reqwest::Client,
     cancel: CancellationToken,
     events: Events,
@@ -539,6 +570,7 @@ impl Http {
         self.session.headers(&mut extra);
         let session = Arc::clone(&self.session);
         let bearer = self.bearer.clone();
+        let max = self.max;
         tokio::spawn(async move {
             let post = async {
                 let base = [
@@ -550,7 +582,7 @@ impl Http {
                     .await
                     .map_err(|e| format!("MCP POST to {} failed: {e}", place(&url)))?;
                 session.initialize(initializes_session(&message), &response);
-                deliver_post(&url, response, &events).await
+                deliver_post(&url, response, max, &events).await
             };
             tokio::select! {
                 () = cancel.cancelled() => {}
@@ -570,10 +602,11 @@ impl Http {
 /// error is not repeated: it can hold what was sent.
 ///
 /// # Errors
-/// A non-2xx status or an unreadable body.
+/// A non-2xx status, or a body that cannot be read or is larger than `max`.
 pub async fn deliver_post(
     url: &str,
-    response: reqwest::Response,
+    mut response: reqwest::Response,
+    max: usize,
     events: &Events,
 ) -> Result<(), String> {
     let status = response.status();
@@ -601,12 +634,19 @@ pub async fn deliver_post(
         }
     };
     if content_type.contains("text/event-stream") {
-        let rest = lines(response, data).await?;
+        let rest = lines(response, max, data).await?;
         data(String::from_utf8_lossy(&rest).as_ref());
     } else {
-        let text = response.text().await.map_err(broken)?;
+        let mut body: Vec<u8> = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(broken)? {
+            if body.len() + chunk.len() > max {
+                return Err(too_large(max));
+            }
+            body.extend_from_slice(&chunk);
+        }
+        let text = String::from_utf8_lossy(&body);
         if !text.trim().is_empty() {
-            let _ = events.send(Event::Message(text));
+            let _ = events.send(Event::Message(text.into_owned()));
         }
     }
     Ok(())
@@ -629,6 +669,7 @@ impl Sse {
         post_url: &str,
         headers: Vec<(String, String)>,
         bearer: Option<Arc<dyn Bearer>>,
+        max: usize,
         events: Events,
     ) -> Result<Self, String> {
         let t = Self {
@@ -650,7 +691,7 @@ impl Sse {
         tokio::spawn(async move {
             let listen = async {
                 let response = send_with(bearer.as_ref(), &extra, &[], || client.get(&url)).await?;
-                deliver_sse(response, &events).await
+                deliver_sse(response, max, &events).await
             };
             tokio::select! {
                 () = cancel.cancelled() => {}
@@ -691,8 +732,12 @@ impl Sse {
 /// An SSE stream's `data:` lines until it ends, then `Close`.
 ///
 /// # Errors
-/// A non-2xx status or a broken stream.
-pub async fn deliver_sse(response: reqwest::Response, events: &Events) -> Result<(), String> {
+/// A non-2xx status, a broken stream or an event larger than `max`.
+pub async fn deliver_sse(
+    response: reqwest::Response,
+    max: usize,
+    events: &Events,
+) -> Result<(), String> {
     let status = response.status();
     if !status.is_success() {
         return Err(format!(
@@ -701,7 +746,7 @@ pub async fn deliver_sse(response: reqwest::Response, events: &Events) -> Result
             status.canonical_reason().unwrap_or_default()
         ));
     }
-    lines(response, |line| {
+    lines(response, max, |line| {
         if let Some(d) = line.strip_prefix("data: ").filter(|d| !d.trim().is_empty()) {
             let _ = events.send(Event::Message(d.to_owned()));
         }

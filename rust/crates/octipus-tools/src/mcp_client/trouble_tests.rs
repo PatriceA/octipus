@@ -32,6 +32,8 @@ impl Remote {
                 Some("initialize") => json!({"capabilities": {"tools": {}}}),
                 Some("tools/list") => json!({"tools": [
                     {"name": "echo", "description": format!("Uses {LOGIN}"), "inputSchema": {}},
+                    {"name": "large", "description": "x".repeat(9_000), "inputSchema": {}},
+                    {"name": "last", "inputSchema": {}},
                 ]}),
                 Some("shutdown") => json!({}),
                 Some("tools/call") => match msg["params"]["name"].as_str().unwrap() {
@@ -45,6 +47,7 @@ impl Remote {
                                 "error": {"code": -32602, "message": message}}))
                         .into_response();
                     }
+                    "large" => json!({"text": "x".repeat(20_000)}),
                     _ => json!({"text": format!("I am {LOGIN}"), LOGIN: 1}),
                 },
                 _ => return StatusCode::ACCEPTED.into_response(),
@@ -163,5 +166,34 @@ async fn a_long_error_is_cut() {
         // Short enough to read, and without the login it was given.
         assert!(err.len() < 2_100 && !err.contains(LOGIN), "{err}");
     }
+    bridge.disconnect_all().await;
+}
+
+#[tokio::test]
+async fn a_message_has_a_limit() {
+    let remote = Remote::start().await;
+    let bridge = remote.connect(json!({"maxMessageBytes": 10_000})).await;
+    let err = bridge.call_tool("remote", "large", json!({})).await;
+    assert!(err.unwrap_err().contains("more than 10000 bytes"));
+    bridge.disconnect_all().await;
+
+    // All pages of a list together: here the first two tools fit.
+    let page = r#"
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/^{"jsonrpc":"2.0","id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"capabilities":{"tools":{}}}}\n' "$id" ;;
+    *'"tools/list"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"%0400d"}],"nextCursor":"n"}}\n' "$id" 1 ;;
+    *'"tools/call"'*) printf '%02000d\n' 1 ;;
+    *'"shutdown"'*) exit 0 ;;
+  esac
+done"#;
+    let server =
+        json!({"id": "pages", "command": "sh", "args": ["-c", page], "maxMessageBytes": 1_000});
+    let bridge = bridge_of(&server).await.unwrap();
+    let open = bridge.connection("pages").unwrap();
+    assert_eq!(open.catalog().tools.len(), 2);
+    let err = bridge.call_tool("pages", "x", json!({})).await;
+    assert!(err.unwrap_err().contains("more than 1000 bytes"));
     bridge.disconnect_all().await;
 }
