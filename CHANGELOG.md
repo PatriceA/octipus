@@ -680,6 +680,10 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **Piper voice files.** Downloaded Piper voices load their standard
+  `.onnx.json` configuration alongside the model. Existing `.json` sidecars
+  still take precedence.
+
 - **Two messages sent quickly after each other run in the order you sent them.** On a busy
   server the second could overtake the first and was answered before it.
 - A waiting message no longer disappears from the list above the composer while it still

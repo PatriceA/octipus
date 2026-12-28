@@ -63,7 +63,7 @@ Every place that hears or speaks resolves its engine from the lane
 | Voxtral | Transcription | `mistral` / `voxtral-mini-latest` | Cloud; streams live. Mistral key (or the row's own key). |
 | OpenAI | Transcription | `openai` / `gpt-4o-transcribe` | Cloud; streams live (`gpt-realtime-whisper`). OpenAI key. |
 | Kokoro | Speech | `local-audio` / `kokoro:<voice>` | On this machine, 54 voices in nine languages. Needs `uv`. |
-| Piper | Speech | `local-audio` / `piper:<voice>` | On this machine, very small. You install the binary; the row's *Model file* is the `.onnx` voice. |
+| Piper | Speech | `local-audio` / `piper:<voice>` | On this machine, very small. Install the Piper binary, then keep the voice's `.onnx.json` beside its `.onnx`. Set the row's *Model file* to the `.onnx`. Existing `.json` sidecars still take precedence. |
 | Voxtral | Speech | `mistral` / `voxtral-mini-tts-2603` | Cloud. Preset voices or a reference clip. |
 | OpenAI | Speech | `openai` / `gpt-4o-mini-tts` | Cloud. Preset voices, a style description, speed; streams. |
 | **Your own speech server** | either | a row with an `endpoint` (`custom-openai`) / any model id | Any OpenAI-compatible server — see below. |
