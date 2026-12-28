@@ -14,8 +14,7 @@
 //! test re-runs itself as a child with that PATH. Needs Docker and `python3`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-#[path = "../../octipus-api/tests/common/mod.rs"]
-mod common;
+use crate::common;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -230,7 +229,7 @@ async fn scorer_checks_run_in_ssh_and_host_environments() {
     let out = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "scorer_checks_run_in_ssh_and_host_environments",
+            "scorer_environment::scorer_checks_run_in_ssh_and_host_environments",
             "--nocapture",
         ])
         .env("PATH", std::env::join_paths(paths).unwrap())

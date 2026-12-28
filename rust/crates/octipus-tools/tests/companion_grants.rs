@@ -8,8 +8,7 @@
 //! Needs Docker.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-#[path = "../../octipus-api/tests/common/mod.rs"]
-mod common;
+use crate::common;
 
 use octipus_tools::companion::maintenance_runtime;
 use octipus_tools::middleware::{ApprovalCall, Caller, Route, route_approval};

@@ -43,10 +43,15 @@ fn s(p: &Path) -> String {
 fn in_child(name: &str, env: &[(&str, &str)]) {
     let mut cmd = Command::new(std::env::current_exe().unwrap());
     // English tool messages; no global git config of the caller's session.
-    cmd.args(["--exact", name, "--nocapture", "--include-ignored"])
-        .env(CHILD, "1")
-        .env("LC_ALL", "C")
-        .env_remove("GIT_CONFIG_GLOBAL");
+    cmd.args([
+        "--exact",
+        &format!("shell_exec::{name}"),
+        "--nocapture",
+        "--include-ignored",
+    ])
+    .env(CHILD, "1")
+    .env("LC_ALL", "C")
+    .env_remove("GIT_CONFIG_GLOBAL");
     for (k, v) in env {
         cmd.env(k, v);
     }
