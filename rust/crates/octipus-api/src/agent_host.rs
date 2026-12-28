@@ -1531,6 +1531,7 @@ async fn root_setup(
             room,
         ))
     } else {
+        let by_person = companion.trigger == "user" && !companion.unattended && !email;
         let caller = crate::swarm_host::Caller {
             state: Arc::downgrade(&state),
             db: db.clone(),
@@ -1541,6 +1542,7 @@ async fn root_setup(
             original_request: message,
             monitor: monitor_delivery,
             unattended: monitor_delivery || monitor || companion.unattended,
+            by_person,
         };
         let executor = crate::turn_tools::executor_with_mode(
             &state,
@@ -1555,6 +1557,7 @@ async fn root_setup(
                 model_name: Some(row.name.clone()),
                 funding: Some("own".into()),
                 trigger: companion.trigger.into(),
+                by_person,
                 companion_revision: supervisor
                     .as_ref()
                     .map(|s| companion.internal.authority_revision.unwrap_or(s.revision)),
@@ -2136,6 +2139,8 @@ pub(crate) struct WorkerSpec {
     pub topic: String,
     pub row: ModelConfigRow,
     pub system_prompt: Option<String>,
+    /// See [`crate::turn_tools::Turn::by_person`].
+    pub by_person: bool,
 }
 
 /// agent-worker.ts closes the tabs an agent opened when it ends.
@@ -2439,6 +2444,7 @@ impl AgentHost {
                 model_name: Some(spec.row.name.clone()),
                 funding: Some("own".into()),
                 trigger: "user".into(),
+                by_person: spec.by_person,
                 companion_revision: None,
             },
         )
@@ -2452,14 +2458,16 @@ impl AgentHost {
             .await,
         );
         specs.extend(crate::turn_tools::plugin_specs(&state).await);
-        specs.extend(
-            crate::turn_tools::project_connection_specs(
-                &state,
-                &spec.user_id,
-                spec.workspace_id.as_deref(),
-            )
-            .await,
-        );
+        if spec.by_person {
+            specs.extend(
+                crate::turn_tools::project_connection_specs(
+                    &state,
+                    &spec.user_id,
+                    spec.workspace_id.as_deref(),
+                )
+                .await,
+            );
+        }
         let tools = executed_tools(&specs, executor.as_ref());
         let usage = UsageContext {
             hidden: false,

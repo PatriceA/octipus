@@ -102,6 +102,10 @@ pub struct Turn {
     pub funding: Option<String>,
     /// `AgentTrigger` (`user`, `remote`, …).
     pub trigger: String,
+    /// A person asked for this turn in a conversation here. Not a schedule, a
+    /// hook, a pipeline or an agent of `POST /api/agents`, whatever `trigger`
+    /// says, nor what they start.
+    pub by_person: bool,
     /// `metadata.companionAuthorityRevision`: the supervisor settings
     /// revision the turn started under.
     pub companion_revision: Option<i64>,
@@ -1368,7 +1372,7 @@ pub(crate) async fn executor_with_mode(
     }
     let mut tools = build_runtime(state, native, &settings, turn, email).await?;
     tools.unattended |= unattended;
-    if !tools.unattended {
+    if tools.turn.by_person && !tools.unattended {
         // Here, not with the other groups: monitors and direct calls build
         // those too, and this one is only for a conversation of a person.
         let on = settings.modules_enabled.iter().any(|m| m == "protection");
@@ -1650,6 +1654,7 @@ pub(crate) async fn artifact_value(
         model_name: None,
         funding: None,
         trigger: "schedule".into(),
+        by_person: false,
         companion_revision: None,
     };
     let runtime = hosted_runtime(state, turn).await?;

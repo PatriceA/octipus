@@ -615,6 +615,7 @@ impl NativeEffects {
                 model_name: Some(row.name.clone()),
                 funding: Some("own".into()),
                 trigger: "user".into(),
+                by_person: false,
                 companion_revision: None,
             },
         )
@@ -1205,6 +1206,7 @@ impl NativeEffects {
                 model_name: None,
                 funding: Some("own".into()),
                 trigger: "user".into(),
+                by_person: false,
                 companion_revision: None,
             },
         )

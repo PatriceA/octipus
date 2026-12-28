@@ -704,6 +704,7 @@ async fn answer(
             topic: topic.to_owned(),
             row: row.clone(),
             system_prompt: Some(format!("{ROOM_PROMPT}\n\n{transcript}")),
+            by_person: true,
         })
         .await
         .map_err(Fault::Failed)?;

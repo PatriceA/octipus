@@ -269,6 +269,7 @@ fn turn(who: &str, trigger: &str) -> Turn {
         model_name: None,
         funding: Some("own".into()),
         trigger: trigger.into(),
+        by_person: trigger == "user",
         companion_revision: None,
     }
 }
