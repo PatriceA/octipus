@@ -923,6 +923,31 @@ impl Companion {
         .map_err(|e| failed(e.to_string()))
     }
 
+    /// The chat reply the owner's quoted message is, when it answers a
+    /// notification of `session`.
+    async fn reply_about(
+        &self,
+        basis: &BasisRecord,
+        session: &str,
+    ) -> Result<Option<Value>, ToolError> {
+        let Some(message) = &basis.message_id else {
+            return Ok(None);
+        };
+        let reply: Option<Option<String>> = sqlx::query_scalar(
+            "SELECT (metadata->'replyTo')::text FROM messages WHERE id = $1::uuid",
+        )
+        .bind(message)
+        .fetch_optional(self.pool()?)
+        .await
+        .map_err(|error| failed(error.to_string()))?;
+        reply
+            .flatten()
+            .map(|text| serde_json::from_str::<Value>(&text))
+            .transpose()
+            .map(|reply| reply.filter(|r| r["session"] == session))
+            .map_err(|error| failed(error.to_string()))
+    }
+
     /// Match an explicit start instruction against the entire verified owner
     /// turn. A quote alone might be an excerpt from a refusal or a question.
     /// The plan must be the one saved when the owner wrote, and a reply to a
@@ -1101,11 +1126,19 @@ impl Companion {
             })
             .flatten();
         let mut stamp = Self::stamp(basis.as_ref(), auth.as_ref());
-        if let (Some(revision), Some(basis)) = (start_plan, basis.as_ref()) {
-            self.confirm_plan_start(ctx, &input, basis, revision)
-                .await?;
+        if let (Some(basis), "message_session") = (basis.as_ref(), name) {
             let mut proof = serde_json::to_value(basis).map_err(|e| failed(e.to_string()))?;
-            proof["startPlanRevision"] = json!(revision);
+            if let Some(revision) = start_plan {
+                self.confirm_plan_start(ctx, &input, basis, revision)
+                    .await?;
+                proof["startPlanRevision"] = json!(revision);
+            }
+            // A reply handed on: the session's answer goes back to the chat.
+            if let Some(session) = input.get("sessionId").and_then(Value::as_str)
+                && let Some(reply) = self.reply_about(basis, session).await?
+            {
+                proof["replyTo"] = reply;
+            }
             stamp.basis = Some(proof.to_string());
         }
         let (h, b) = json_body(input);

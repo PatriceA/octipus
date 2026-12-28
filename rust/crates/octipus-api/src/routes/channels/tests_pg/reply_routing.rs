@@ -389,6 +389,74 @@ async fn companions_row_records_what_the_owner_answered() {
     world.stop();
 }
 
+/// A reply Companion hands to its session: that session's answer comes back
+/// to the chat the reply came from, and can be replied to.
+#[tokio::test]
+async fn a_delegated_replys_answer_reaches_the_chat() {
+    let world = World::start("coordinate").await;
+    let goal: String = sqlx::query_scalar(
+        "INSERT INTO companion_goals (user_id, workspace_id, request_key, title, request, outcome,
+           acceptance_criteria, state)
+         SELECT user_id, workspace_id, gen_random_uuid(), 'Brief', 'Brief', 'Brief', '[\"done\"]', 'active'
+           FROM sessions WHERE id = $1::uuid RETURNING id::text",
+    )
+    .bind(&world.routine)
+    .fetch_one(&world.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO companion_session_links (goal_id, session_id, purpose) VALUES ($1::uuid, $2::uuid, 'work')",
+    )
+    .bind(&goal)
+    .bind(&world.routine)
+    .execute(&world.db)
+    .await
+    .unwrap();
+    let basis = json!({
+        "source": "owner_message", "quote": "rerun the brief",
+        "replyTo": { "session": world.routine, "channel": "telegram", "chat": "42" },
+    });
+    sqlx::query(
+        "INSERT INTO companion_actions (goal_id, request_key, session_id, kind, message, basis)
+         VALUES ($1::uuid, gen_random_uuid(), $2::uuid, 'message_session', 'Rerun the brief', $3::jsonb)",
+    )
+    .bind(&goal)
+    .bind(&world.routine)
+    .bind(basis.to_string())
+    .execute(&world.db)
+    .await
+    .unwrap();
+    crate::companion_dispatch::tick(&world.rig.state)
+        .await
+        .unwrap();
+    let at = world.telegram_got("Public answer").await;
+    let action: (String, Option<String>) =
+        sqlx::query_as("SELECT status, result FROM companion_actions")
+            .fetch_one(&world.db)
+            .await
+            .unwrap();
+    let at = at.unwrap_or_else(|| panic!("the answer did not reach the chat: {action:?}"));
+    // The fake Bot API numbers a message by how many calls it has had.
+    let id = (1001 + at).to_string();
+    let mut known = None;
+    for _ in 0..100 {
+        known = super::super::continues::session(&world.db, "telegram", USER, "42", &id)
+            .await
+            .unwrap();
+        if known.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        known,
+        Some(super::super::continues::ReplyTarget::Active(
+            world.routine.clone()
+        ))
+    );
+    world.stop();
+}
+
 /// A reply is looked up before anything answers it; a prompt posted during
 /// that lookup was not on screen when the user wrote, and stays open.
 #[tokio::test]

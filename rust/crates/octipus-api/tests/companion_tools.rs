@@ -229,13 +229,17 @@ async fn owner_turn_writes_record_the_quoted_basis() {
             .expect_err("starting a plan needs current owner words")
             .contains("current message")
     );
-    sql(&pool, &format!(
-        "UPDATE sessions SET metadata = jsonb_build_object('workPlan', jsonb_build_object(
+    sql(
+        &pool,
+        &format!(
+            "UPDATE sessions SET metadata = jsonb_build_object('workPlan', jsonb_build_object(
             'revision', 3, 'current', jsonb_build_object('title', 'Release notes',
               'updatedAt', '2026-01-01T00:00:00.000Z'))) WHERE id = '{session}';
          INSERT INTO messages (session_id, role, content)
            VALUES ('{CHAT}', 'user', 'Do not start the plan yet')"
-    )).await;
+        ),
+    )
+    .await;
     let refusal = run(
         &state,
         CHAT,
@@ -418,9 +422,19 @@ async fn plan_start_is_bound_to_the_owners_message(
     let elsewhere = elsewhere.expect_err("the reply is about another session");
     assert!(elsewhere.contains("another session"), "{elsewhere}");
 
-    // Asked again with the plan on screen, it starts.
-    say(json!({})).await;
-    start("babbbbbb-bbbb-4bbb-8bbb-000000000004").await.unwrap();
+    // A reply to this session's notification: it starts, and the action
+    // keeps where the answer goes.
+    let from = json!({ "session": session, "channel": "telegram", "chat": "42" });
+    say(json!({ "replyTo": from })).await;
+    let own = start("babbbbbb-bbbb-4bbb-8bbb-000000000004").await.unwrap();
+    let kept: String = sqlx::query_scalar(
+        "SELECT (basis->'replyTo')::text FROM companion_actions WHERE id = $1::uuid",
+    )
+    .bind(own["id"].as_str().unwrap_or_else(|| panic!("{own}")))
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&kept).unwrap(), from);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
