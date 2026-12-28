@@ -46,6 +46,10 @@ labels reflect blast radius, not contract guarantees.
   more than 5 million cells or 128 MB of text, and so is a fetched page, feed or
   data source of more than 25 MB.
 
+- **A pipeline started right after the server came up could be paused by itself** as
+  "Interrupted by a restart". The server now first closes what the last one left
+  open, then answers.
+
 - **A tool called through the API works again after a call that was cut off.** Every
   later call of the same person that way failed until an admin cleaned the database.
 

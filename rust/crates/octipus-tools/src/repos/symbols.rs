@@ -600,6 +600,39 @@ fn extract_java(ex: &mut Ex<'_>, root: Node<'_>) {
 /// Code nested thousands deep, which nobody writes, takes the parser minutes.
 const PARSE_TIME: Duration = Duration::from_secs(1);
 
+/// The most brackets open at once in a file that is read. At the end of a file
+/// the parser compares all readings of the open ones in one step, which no
+/// [`PARSE_TIME`] ends: 20,000 took it over a minute.
+const MAX_OPEN: usize = 1_000;
+
+fn many_open(source: &str) -> bool {
+    let mut open = Vec::new();
+    source.bytes().any(|b| {
+        let start = match b {
+            b'(' | b'[' | b'{' | b'<' => {
+                open.push(b);
+                return open.len() > MAX_OPEN;
+            }
+            b')' => b'(',
+            b']' => b'[',
+            b'}' => b'{',
+            // `a < b` opens nothing, which shows at the end of what it is in.
+            b';' => {
+                while open.last() == Some(&b'<') {
+                    open.pop();
+                }
+                return false;
+            }
+            b'>' if open.last() == Some(&b'<') => b'<',
+            _ => return false,
+        };
+        if let Some(at) = open.iter().rposition(|o| *o == start) {
+            open.truncate(at);
+        }
+        false
+    })
+}
+
 /// The deepest syntax tree read: the visitors below call themselves per level,
 /// and a Java name holds those of all classes around it.
 const MAX_DEPTH: u32 = 2_000;
@@ -627,6 +660,9 @@ fn shallow(root: Node<'_>) -> bool {
 /// `extractSymbols`: `None` when the source does not parse to a tree in time.
 #[must_use]
 pub fn extract_symbols(source: &str, lang: Lang) -> Option<Vec<CodeSymbol>> {
+    if many_open(source) {
+        return None;
+    }
     let mut parser = Parser::new();
     parser.set_language(&lang.grammar()).ok()?;
     let end = Instant::now() + PARSE_TIME;

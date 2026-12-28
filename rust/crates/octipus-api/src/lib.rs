@@ -2285,23 +2285,29 @@ pub fn router(state: Arc<AppState>) -> Router {
         .with_state(state)
 }
 
+/// Closes what the previous process left open: questions nobody waits for any
+/// more, and pipeline runs, which are paused. To be awaited before anything
+/// can start a run, or that one is paused as well.
+pub async fn settle_previous(state: &AppState) {
+    if state.native.is_none() {
+        return;
+    }
+    if let Ok(db) = state.db()
+        && let Err(err) = state.approvals.expire_previous(db).await
+    {
+        tracing::warn!(%err, "Could not expire approvals from the previous Rust process");
+    }
+    // Node's boot `reconcileInterrupted`: runs a restart cut off.
+    if let Some(host) = state.agents.get() {
+        host.reconcile_pipelines().await;
+    }
+}
+
 /// Boot work of the native groups that Node starts in `src/index.ts`:
 /// connect the configured MCP servers (`startConnectAll`, not awaited).
 pub fn start_background(state: &Arc<AppState>) {
     if state.native.is_some() {
         let _ = state.federation_visitor();
-        let startup = Arc::clone(state);
-        tokio::spawn(async move {
-            if let Ok(db) = startup.db()
-                && let Err(err) = startup.approvals.expire_previous(db).await
-            {
-                tracing::warn!(%err, "Could not expire approvals from the previous Rust process");
-            }
-            // Node's boot `reconcileInterrupted`: runs a restart cut off.
-            if let Some(host) = startup.agents.get() {
-                host.reconcile_pipelines().await;
-            }
-        });
         tokio::spawn(routes::health_checker::warm_provider_health(Arc::clone(
             state,
         )));

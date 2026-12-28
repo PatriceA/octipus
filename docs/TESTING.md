@@ -128,6 +128,8 @@ answer there fails and ends up in `test-results/live-model.log`.
 `hostile.rs` in a crate gives everything there that reads data from outside cut,
 mixed, repeated and changed samples. A reader may refuse them, but not panic, hang or
 use up the memory. New readers belong in it.
+Pull requests always use the same input (`PROPTEST_RNG_SEED`), the nightly run new
+one.
 
 ```bash
 cd rust

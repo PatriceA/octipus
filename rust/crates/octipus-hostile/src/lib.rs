@@ -243,7 +243,7 @@ mod tests {
         let samples = ["{\"a\": [1, 2]}"];
         let bad = || {
             check(text(&["<", "</"], &samples), |t| {
-                assert!(!t.contains("<</"));
+                assert!(!t.contains("</"));
             });
         };
         assert!(catch_unwind(bad).is_err());

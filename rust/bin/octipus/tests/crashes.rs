@@ -467,3 +467,36 @@ async fn the_first_start_is_cut_short() {
         .await;
     assert_eq!(status, 200);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn left_runs_are_paused_before_new_ones_start() {
+    let install = Install::new(json!([])).await;
+    install.start().await.kill();
+    sqlx::query(
+        "INSERT INTO pipelines (root_agent_id, session_id, user_id, workspace_id, title, type, status)
+         VALUES ('root', $1::uuid, $2::uuid, $3::uuid, 'Left', 'Left', 'running')",
+    )
+    .bind(CHAT)
+    .bind(ADA)
+    .bind(HOME)
+    .execute(&install.db)
+    .await
+    .unwrap();
+
+    // While the left run cannot be paused, the server must not take new ones:
+    // it would pause those too.
+    let mut busy = install.db.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM pipelines FOR UPDATE")
+        .execute(&mut *busy)
+        .await
+        .unwrap();
+    let server = install.start().await;
+    let answer = install.ask(&server, "GET", "/api/pipelines", Value::Null);
+    tokio::pin!(answer);
+    let early = tokio::time::timeout(Duration::from_secs(8), &mut answer).await;
+    assert!(early.is_err(), "answers before it paused the left run");
+    busy.commit().await.unwrap();
+    assert_eq!(answer.await.0, 200);
+    let paused = "SELECT count(*) FROM pipelines WHERE status = 'paused'";
+    assert_eq!(install.count(paused).await, 1);
+}

@@ -54,7 +54,11 @@ fn code() {
             let _ = codemode::source::parse(&t);
         },
     );
+    let less = "f(a < 1); if (a < 2) { b = c < 3; }\n".repeat(2_000);
+    let open = format!("export {}", "R&a<".repeat(5_000));
     for lang in [TypeScript, Tsx, JavaScript, Jsx, Python, Rust, Go, Java] {
+        assert!(symbols::extract_symbols(&open, lang).is_none());
+        assert!(symbols::extract_symbols(&less, lang).is_some());
         check(text(&pieces, &["class A { b() { return 1 } }"]), |t| {
             let _ = symbols::extract_symbols(&t, lang);
         });

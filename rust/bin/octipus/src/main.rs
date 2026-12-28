@@ -439,6 +439,18 @@ async fn connect(url: &Secret, database: &DatabaseConfig) -> anyhow::Result<sqlx
     Ok(pool)
 }
 
+/// Clears out what modules and deleted spaces no longer need, again and again.
+async fn sweep(state: Arc<octipus_api::AppState>) {
+    let mut every = tokio::time::interval(std::time::Duration::from_mins(1));
+    let mut hourly = tokio::time::interval(std::time::Duration::from_hours(1));
+    loop {
+        tokio::select! {
+            _ = every.tick() => octipus_api::sweep_modules(&state).await,
+            _ = hourly.tick() => octipus_api::sweep_purged_space_files(&state).await,
+        }
+    }
+}
+
 async fn serve_on(
     config: Config,
     env: Env,
@@ -492,6 +504,7 @@ async fn serve_on(
         web_dist = ?web_dist,
         "octipus front listening"
     );
+    octipus_api::settle_previous(&state).await;
     // Only after the bind succeeded: a failed start must not consume due slots.
     let queue_pool = cron_pool.as_ref().map(|(pool, _)| pool.clone());
     // Node's boot one-shots, before the cron loop, documents and channels.
@@ -499,19 +512,9 @@ async fn serve_on(
         octipus_api::boot_workers::boot(&state, all_leases, &mcp_token).await;
     }
     let cron = cron_pool.map(start_cron);
-    let sweep = cron.as_ref().map(|_| {
-        let state = Arc::clone(&state);
-        tokio::spawn(async move {
-            let mut every = tokio::time::interval(std::time::Duration::from_mins(1));
-            let mut hourly = tokio::time::interval(std::time::Duration::from_hours(1));
-            loop {
-                tokio::select! {
-                    _ = every.tick() => octipus_api::sweep_modules(&state).await,
-                    _ = hourly.tick() => octipus_api::sweep_purged_space_files(&state).await,
-                }
-            }
-        })
-    });
+    let sweep = cron
+        .as_ref()
+        .map(|_| tokio::spawn(sweep(Arc::clone(&state))));
     octipus_api::start_background(&state);
     let owned = if cron.is_some() {
         octipus_api::boot_workers::start(&state)
