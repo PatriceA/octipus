@@ -178,6 +178,8 @@ pub(super) const TABLES: &[(&str, Rule)] = &[
     ("workspace_invites", Cascade),
     ("workspace_members", Cascade),
     ("workspace_models", Cascade),
+    ("space_connections", Cascade),
+    ("space_connection_tools", Cascade),
     ("workspace_project_repos", Cascade),
     ("workspace_projects", Cascade),
     ("workspace_settle_actions", Cascade),
