@@ -430,6 +430,35 @@ async fn companion_for_chat(
         .map_err(|e| e.to_string())
 }
 
+/// Check the origin again at admission, when a queued reply can reach a model.
+fn recheck_companion(
+    state: &Arc<AppState>,
+    origin: &str,
+    destination: &str,
+    user: &str,
+) -> octipus_agent::service::BeforeStart {
+    let (origin, destination, user) = (origin.to_owned(), destination.to_owned(), user.to_owned());
+    let state = Arc::clone(state);
+    Arc::new(move || {
+        let (origin, destination, user, state) = (
+            origin.clone(),
+            destination.clone(),
+            user.clone(),
+            Arc::clone(&state),
+        );
+        Box::pin(async move {
+            let db = state.db().map_err(|error| error.to_string())?;
+            let controller = super::continues::companion(db, &user, Some(&origin))
+                .await
+                .map_err(|error| error.to_string())?;
+            if controller.as_deref() != Some(&destination) {
+                return Err("The original session's channel routing changed. Reply to the notification again.".into());
+            }
+            Ok(())
+        })
+    })
+}
+
 /// Runs the message as a turn and returns what to send back.
 async fn answer(
     state: &Arc<AppState>,
@@ -492,24 +521,7 @@ async fn answer(
     let closing = origin.map(|origin| {
         format!("This owner message is a direct reply to a notification from session {origin}. Use that session as the subject of their reply. Read it for context. If the owner asks for action, follow the normal approvals and act through that existing session.")
     });
-    let prepare: Option<octipus_agent::service::BeforeStart> = origin.map(|origin| {
-        let (origin, destination, user) = (origin.to_owned(), session.clone(), msg.user.clone());
-        let state = Arc::clone(state);
-        let prepare: octipus_agent::service::BeforeStart = Arc::new(move || {
-            let (origin, destination, user, state) =
-                (origin.clone(), destination.clone(), user.clone(), Arc::clone(&state));
-            Box::pin(async move {
-                let db = state.db().map_err(|error| error.to_string())?;
-                let controller = super::continues::companion(db, &user, Some(&origin))
-                    .await.map_err(|error| error.to_string())?;
-                if controller.as_deref() != Some(&destination) {
-                    return Err("The original session's channel routing changed. Reply to the notification again.".into());
-                }
-                Ok(())
-            })
-        });
-        prepare
-    });
+    let prepare = origin.map(|origin| recheck_companion(state, origin, &session, &msg.user));
     let turn = host
         .service
         .handle_message(

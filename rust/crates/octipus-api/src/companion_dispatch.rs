@@ -375,12 +375,26 @@ fn start_approved_plan(
     })
 }
 
-/// `run`: re-authorize, carry the goal's protection into the session, run
-/// the turn, then save the receipt under the lease.
-async fn run(state: &AppState, db: &PgPool, id: &str, token: &str) -> Result<(), sqlx::Error> {
-    let row: Option<(String, String, String, String, String, String, Option<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT a.session_id::text, a.message, g.user_id::text, a.kind, g.id::text, g.workspace_id::text,
-                CASE WHEN a.basis ? 'startPlanRevision' THEN a.basis->>'quote' END
+#[derive(sqlx::FromRow)]
+struct ClaimedAction {
+    session: String,
+    message: String,
+    user: String,
+    kind: String,
+    goal: String,
+    workspace: String,
+    plan_approval: Option<String>,
+}
+
+async fn claimed_action(
+    db: &PgPool,
+    id: &str,
+    token: &str,
+) -> Result<Option<ClaimedAction>, sqlx::Error> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT a.session_id::text AS session, a.message, g.user_id::text AS user, a.kind,
+                g.id::text AS goal, g.workspace_id::text AS workspace,
+                CASE WHEN a.basis ? 'startPlanRevision' THEN a.basis->>'quote' END AS plan_approval
            FROM companion_actions a JOIN companion_goals g ON g.id = a.goal_id
            JOIN sessions s ON s.id = a.session_id
           WHERE a.id = $1::uuid AND a.lease_token = $2::uuid AND a.status = 'running'
@@ -393,8 +407,22 @@ async fn run(state: &AppState, db: &PgPool, id: &str, token: &str) -> Result<(),
     .bind(id)
     .bind(token)
     .fetch_optional(db)
-    .await?;
-    let Some((session, message, user, kind, goal, workspace, plan_approval)) = row else {
+    .await
+}
+
+/// `run`: re-authorize, carry the goal's protection into the session, run
+/// the turn, then save the receipt under the lease.
+async fn run(state: &AppState, db: &PgPool, id: &str, token: &str) -> Result<(), sqlx::Error> {
+    let Some(ClaimedAction {
+        session,
+        message,
+        user,
+        kind,
+        goal,
+        workspace,
+        plan_approval,
+    }) = claimed_action(db, id, token).await?
+    else {
         return save(db, id, token, "cancelled", NOT_AUTHORIZED).await;
     };
     sqlx::query(
