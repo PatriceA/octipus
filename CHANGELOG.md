@@ -595,6 +595,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **The setup import no longer copies some secrets.** A key in the query of a
+  web address given as a command argument, and passwords or keys written in
+  `CLAUDE.md` or `AGENTS.md`, were taken over. Such lines are now left out and
+  reported, and a link from an instruction file to another kind of file is not
+  followed. Check notes and MCP servers you imported before.
+
 - **A plugin with settings can be installed in the web app again.** "Continue to
   review" always answered that the package changed or the preview expired, and what
   you had typed was not kept. Plugins without settings showed the same error, but

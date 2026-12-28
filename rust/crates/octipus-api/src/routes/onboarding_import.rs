@@ -1,5 +1,5 @@
 //! `/api/onboarding/import`: what an administrator can take over from Claude
-//! Code, Codex, Cursor and OpenClaw on this machine, or from a pasted
+//! Code, Codex, Cursor and `OpenClaw` on this machine, or from a pasted
 //! configuration.
 //! It only lists. The MCP servers and instructions a person then picks are
 //! created through their own routes. No credential is copied: environment
@@ -7,6 +7,7 @@
 //! looks like it holds a secret is replaced by [`FILL_IN`].
 
 use std::collections::HashSet;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
@@ -62,6 +63,51 @@ fn is_secret(value: &str) -> bool {
         || redacted_command(&quoted).contains("[REDACTED]")
 }
 
+/// An argument or a value that is an address is cleaned as a server's is.
+fn safe_value(value: &str) -> String {
+    let address = value.starts_with("http://") || value.starts_with("https://");
+    match address.then(|| safe_url(value)) {
+        Some(Some((url, true))) => url,
+        Some(None) => FILL_IN.to_owned(),
+        _ if is_secret(value) => FILL_IN.to_owned(),
+        _ => value.to_owned(),
+    }
+}
+
+/// Lines of prose that hold what a password or key looks like.
+static SECRET_LINE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r#"(?i)(passwo?r?d|passwd|pwd|passphrase|secret|token|api[_ -]?key|access[_ -]?key|private[_ -]?key|credential)["'`*_]*\s*([:=]|\bis\b)[\s*"'`]*\S{4,}"#,
+        r"|\b(gh[pousr]_|github_pat_|sk-|xox[abposr]-|AKIA|AIza)[A-Za-z0-9_-]{12,}",
+        r"|\bbearer\s+[A-Za-z0-9._~+/-]{16,}",
+        r"|://[^/\s:@]+:[^/\s@]+@",
+    ))
+    .ok()
+});
+
+const LEFT_OUT: &str = "(a line that looked like it held a password or key was left out)";
+
+/// `text` without the lines that look like they hold a secret, and how many
+/// there were. A guess, as for the arguments.
+fn without_secrets(text: &str) -> (String, usize) {
+    let mut left_out = 0;
+    let mut in_key = false;
+    let lines: Vec<&str> = text
+        .lines()
+        .map(|line| {
+            let starts = line.contains("-----BEGIN") && line.contains("PRIVATE KEY");
+            let secret = in_key
+                || starts
+                || looks_random(line)
+                || SECRET_LINE.as_ref().is_none_or(|r| r.is_match(line));
+            in_key = (in_key || starts) && !line.contains("-----END");
+            left_out += usize::from(secret);
+            if secret { LEFT_OUT } else { line }
+        })
+        .collect();
+    (lines.join("\n"), left_out)
+}
+
 /// The arguments without secrets, and the positions (from 1) left to fill in.
 fn safe_args(args: &[&str]) -> (Vec<String>, Vec<usize>) {
     let (mut out, mut missing) = (Vec::new(), Vec::new());
@@ -73,9 +119,9 @@ fn safe_args(args: &[&str]) -> (Vec<String>, Vec<usize>) {
             FILL_IN.to_owned()
         } else {
             match pair {
-                Some((k, v)) if secret_name(k) || is_secret(v) => format!("{k}={FILL_IN}"),
-                None if is_secret(arg) => FILL_IN.to_owned(),
-                _ => (*arg).to_owned(),
+                Some((k, _)) if secret_name(k) => format!("{k}={FILL_IN}"),
+                Some((k, v)) => format!("{k}={}", safe_value(v)),
+                None => safe_value(arg),
             }
         };
         after_flag = flag && secret_name(arg);
@@ -198,7 +244,7 @@ fn server(entry: &Map<String, Value>) -> Result<(Map<String, Value>, Vec<String>
     Ok((body, needs))
 }
 
-/// An OpenClaw server entry in the shape [`server`] reads.
+/// An `OpenClaw` server entry in the shape [`server`] reads.
 fn openclaw_entry(entry: &Value) -> Value {
     let Some(mut e) = entry.as_object().cloned() else {
         return entry.clone();
@@ -230,7 +276,7 @@ fn merge(into: &mut Value, from: Value) {
     }
 }
 
-/// `value` with its `$include`s read, as OpenClaw reads them: from the folder
+/// `value` with its `$include`s read, as `OpenClaw` reads them: from the folder
 /// of the including file, never outside `root`, later files and then the
 /// keys beside `$include` winning. `None` when one cannot be read.
 fn included(value: Value, dir: &Path, root: &Path, left: &mut u8) -> Option<Value> {
@@ -326,7 +372,22 @@ impl Found {
 
     /// The file at `path` as instructions, when there is one with text.
     fn add_instructions(&mut self, source: &str, path: &Path) {
-        let Some(text) = read(path) else { return };
+        // A link may point elsewhere, to a `.env` or `/proc`; only one that
+        // ends at another Markdown file is followed.
+        let Ok(target) = std::fs::canonicalize(path) else {
+            return;
+        };
+        if !target
+            .extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("md"))
+        {
+            self.problems.push(format!(
+                "{} is a link to a file that is not Markdown and is left out.",
+                path.display()
+            ));
+            return;
+        }
+        let Some(text) = read(&target) else { return };
         let text = js::trim(&text);
         if text.is_empty() {
             return;
@@ -338,12 +399,19 @@ impl Found {
                 path.display()
             ));
         } else {
+            let (text, left_out) = without_secrets(text);
+            if left_out > 0 {
+                self.problems.push(format!(
+                    "Lines of {} that looked like they held a password or key are left out ({left_out}).",
+                    path.display()
+                ));
+            }
             self.instructions
                 .push(json!({ "source": source, "text": text }));
         }
     }
 
-    /// A Claude Code or Cursor JSON file, a Codex TOML file, or an OpenClaw
+    /// A Claude Code or Cursor JSON file, a Codex TOML file, or an `OpenClaw`
     /// JSON5 file.
     fn add_config(&mut self, source: &str, text: &str) -> bool {
         let config = match serde_json::from_str::<Value>(text) {
@@ -380,8 +448,14 @@ fn read(path: &Path) -> Option<String> {
     if !meta.is_file() || meta.len() > MAX_FILE {
         return None;
     }
-    let bytes = std::fs::read(path).ok()?;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    // Read to the limit: a size can be reported as 0 and not be.
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX_FILE + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() as u64 <= MAX_FILE).then(|| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Where the programs keep their files, with their own override variables.
@@ -391,7 +465,7 @@ struct Places {
     codex_dir: PathBuf,
     cursor_json: PathBuf,
     home: PathBuf,
-    /// The home `~` stands for in OpenClaw's paths.
+    /// The home `~` stands for in `OpenClaw`'s paths.
     openclaw_home: PathBuf,
     openclaw_dir: PathBuf,
     openclaw_json: PathBuf,
@@ -452,7 +526,7 @@ impl Places {
         })
     }
 
-    /// The workspaces of OpenClaw's agents, each with a label.
+    /// The workspaces of `OpenClaw`'s agents, each with a label.
     fn openclaw_workspaces(&self, config: &Value) -> Vec<(String, PathBuf)> {
         let path = |v: &Value| {
             v.as_str()
@@ -766,7 +840,7 @@ mod tests {
         assert_eq!(v["read"].as_array().unwrap().len(), 5);
     }
 
-    /// What OpenClaw 2026.12 writes: JSON5 with `$include`, `mcp.servers`,
+    /// What `OpenClaw` 2026.12 writes: JSON5 with `$include`, `mcp.servers`,
     /// per-agent workspaces and their files.
     #[test]
     fn an_openclaw_setup_is_found() {
@@ -894,5 +968,60 @@ mod tests {
         ));
         assert_eq!(found.servers[0]["server"]["transport"], "streamable-http");
         assert!(!Found::default().add_config("Pasted", "just words"));
+    }
+
+    #[test]
+    fn an_address_as_an_argument_keeps_no_secret() {
+        let (args, missing) = safe_args(&[
+            "mcp-remote",
+            "https://x.example/mcp?key=abc123secret",
+            "--url=https://u:hunter22@x.example/mcp",
+            "https://x.example/mcp",
+        ]);
+        assert_eq!(
+            args,
+            [
+                "mcp-remote",
+                "https://x.example/mcp?key=FILL_IN",
+                "--url=https://x.example/mcp",
+                "https://x.example/mcp",
+            ]
+        );
+        assert_eq!(missing, [2, 3]);
+    }
+
+    #[test]
+    fn instruction_files_are_read_without_secrets() {
+        let (text, left_out) = without_secrets(&format!(
+            "Be brief.\n**Password**: hunter22\nthe token is abcd1234\nuse {KEY}\n\
+             -----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\n\
+             Token budget: keep it small. Secrets stay in the vault."
+        ));
+        assert_eq!(left_out, 6, "{text}");
+        for gone in ["hunter22", "abcd1234", KEY, "AAAA"] {
+            assert!(!text.contains(gone), "{gone}: {text}");
+        }
+        assert!(text.starts_with("Be brief.\n"));
+        assert!(text.ends_with("Token budget: keep it small. Secrets stay in the vault."));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_something_else_is_not_an_instruction_file() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path();
+        std::fs::write(dir.join(".env"), "A=1").unwrap();
+        std::fs::write(dir.join("dotfiles.md"), "Be brief.").unwrap();
+        std::os::unix::fs::symlink(dir.join(".env"), dir.join("CLAUDE.md")).unwrap();
+        std::os::unix::fs::symlink(dir.join("dotfiles.md"), dir.join("AGENTS.md")).unwrap();
+        let mut found = Found::default();
+        for name in ["CLAUDE.md", "AGENTS.md"] {
+            found.add_instructions(name, &dir.join(name));
+        }
+        assert_eq!(
+            found.instructions,
+            [json!({"source": "AGENTS.md", "text": "Be brief."})]
+        );
+        assert_eq!(found.problems.len(), 1, "{:?}", found.problems);
     }
 }
