@@ -206,3 +206,116 @@ async fn learning_jobs_read_evidence_skip_shared_sessions_and_file_once() {
     enqueue_turn_learning(&state, &db, OWN, "a2").await.unwrap();
     assert_eq!(queued(&db).await.unwrap(), 1);
 }
+
+const SAID: &str = "44444444-4444-4444-8444-0000000000d1";
+
+/// A provider that reviews a chat with two similar facts of the user, so that
+/// the second is judged; it keeps `(model, judge call)` of each chat call.
+async fn reviewer() -> (String, Arc<std::sync::Mutex<Vec<(String, bool)>>>) {
+    use axum::{Json, Router, routing::post};
+    use serde_json::{Value, json};
+    let seen: Arc<std::sync::Mutex<Vec<(String, bool)>>> = Arc::default();
+    let rec = Arc::clone(&seen);
+    let chat = move |Json(body): Json<Value>| {
+        let judge = body["messages"].to_string().contains("CANDIDATE (");
+        let model = body["model"].as_str().unwrap().to_owned();
+        rec.lock().unwrap().push((model, judge));
+        let memory = |content: &str, quote: &str| {
+            json!({"factType": "preference", "kind": "preference", "content": content,
+                   "confidence": 0.9, "quote": quote, "sources": [format!("message:{SAID}")]})
+        };
+        let answer = if judge {
+            json!({"action": "NOOP"})
+        } else {
+            json!({"reason": "Preferences", "memories": [
+                memory("The user prefers tabs for indentation", "I prefer tabs for indentation"),
+                memory("The user prefers short names in code", "I prefer short names in code"),
+            ]})
+        };
+        async move {
+            Json(
+                json!({"id": "c", "object": "chat.completion", "created": 0, "model": "m",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": answer.to_string()}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120}}),
+            )
+        }
+    };
+    let embed = || async {
+        Json(
+            json!({"object": "list", "model": "e", "usage": {"prompt_tokens": 3, "total_tokens": 3},
+                   "data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2, 0.3]}]}),
+        )
+    };
+    let app = Router::new()
+        .route("/v1/chat/completions", post(chat))
+        .route("/v1/embeddings", post(embed));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let root = format!("http://{}", listener.local_addr().unwrap());
+    // Ends with the test's runtime.
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    (root, seen)
+}
+
+/// The check of a chat, and the judge of what it finds, ask the model of the
+/// chat's workspace; for a chat without one the general model, although its
+/// lessons go to the default workspace.
+#[tokio::test]
+async fn a_check_uses_the_model_of_the_chats_workspace_or_the_general_one() {
+    let (_pg, _, db) = common::start_pg().await;
+    let state = seed(&db).await;
+    crate::note_embed::bind(&state);
+    let (root, seen) = reviewer().await;
+    let mine = format!("u/{U}/mine");
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        r#"INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, topics, owner_user_id)
+             SELECT n, p, n, '{root}' || path,
+                    '{{"customProvider": {{"auth": {{"type": "none"}}, "pathOverride": "/chat/completions"}}}}'::jsonb,
+                    true, t, o::uuid
+               FROM (VALUES ('general', 'custom-openai', '/v1', ARRAY['background'], NULL), ('embedder', 'ollama', '', ARRAY['embedding'], NULL),
+                            ('{mine}', 'custom-openai', '/v1', NULL, '{U}')) AS v(n, p, path, t, o);
+           INSERT INTO workspace_models (workspace_id, scope, name, slot, model_name)
+             VALUES ('{P}', 'topic', 'background', 'primary', '{mine}');
+           INSERT INTO messages (id, session_id, role, content)
+             VALUES ('{SAID}', '{OWN}', 'user', 'I prefer tabs for indentation. I prefer short names in code.')"#
+    )))
+    .execute(&db)
+    .await
+    .unwrap();
+    for (workspace, model) in [(None, "general"), (Some(P), mine.as_str())] {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(
+            "DELETE FROM memories; DELETE FROM background_jobs".to_owned(),
+        ))
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE sessions SET workspace_id = $2::uuid WHERE id = $1::uuid")
+            .bind(OWN)
+            .bind(workspace)
+            .execute(&db)
+            .await
+            .unwrap();
+        seen.lock().unwrap().clear();
+        let id = queue(&db, OWN, U).await;
+        let job = Job {
+            id: id.clone(),
+            workspace_id: workspace.map(Into::into),
+            ..job("", OWN, U)
+        };
+        process_job(&state, &db, &job).await;
+        let (status, stg, _) = stage(&db, &id).await;
+        let result: Option<String> =
+            sqlx::query_scalar("SELECT result::text FROM background_jobs WHERE id = $1::uuid")
+                .bind(&id)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        assert_eq!(
+            (status.as_str(), stg.as_str()),
+            ("done", "checked"),
+            "{result:?}"
+        );
+        let asked = std::mem::take(&mut *seen.lock().unwrap());
+        let model = model.to_owned();
+        assert_eq!(asked, [(model.clone(), false), (model, true)]);
+    }
+}

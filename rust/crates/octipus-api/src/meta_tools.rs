@@ -194,6 +194,7 @@ async fn remember(
             fail_on_error: false,
             user_id: caller.user_id.clone(),
             workspace_id: caller.workspace_id.clone(),
+            model_workspace_id: caller.workspace_id.clone(),
             agent_scope: None,
         },
     )
@@ -363,6 +364,7 @@ async fn learn(state: &Arc<AppState>, db: &PgPool, session_id: &str) -> Result<(
         &JudgeContext {
             fail_on_error: false,
             user_id: user_id.clone(),
+            model_workspace_id: workspace_id.clone(),
             workspace_id,
             agent_scope: None,
         },

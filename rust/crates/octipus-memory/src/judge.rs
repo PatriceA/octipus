@@ -129,7 +129,11 @@ pub struct JudgeContext {
     /// Background receipts must tell failed writes from deliberate NOOPs.
     pub fail_on_error: bool,
     pub user_id: String,
+    /// Where the fact is kept.
     pub workspace_id: Option<String>,
+    /// The workspace of the conversation, whose model judges; `None` for a
+    /// conversation without one: the general model.
+    pub model_workspace_id: Option<String>,
     pub agent_scope: Option<String>,
 }
 
@@ -182,7 +186,7 @@ async fn llm_judge<M: JudgeModels>(
     closest: &ScoredMemory,
     ctx: &JudgeContext,
 ) -> Result<JudgeAction, Error> {
-    let model = background_model(db, &ctx.user_id, ctx.workspace_id.as_deref())
+    let model = background_model(db, &ctx.user_id, ctx.model_workspace_id.as_deref())
         .await
         .map_err(|e| match e {
             ResolveError::Db(e) => Error::Db(e),

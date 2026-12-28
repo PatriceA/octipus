@@ -1248,10 +1248,13 @@ async fn run(
         .map_err(e)?;
         return Ok(());
     }
-    let model = octipus_memory::background::background_model(db, &job.user_id, Some(&workspace))
-        .await
-        .map_err(|e| e.to_string())?
-        .ok_or("No model bound to background; configure one on Topics")?;
+    // A chat without a workspace files its lessons in the default one, but is
+    // no work of it: the general model reads it, as it does for the facts.
+    let model =
+        octipus_memory::background::background_model(db, &job.user_id, job.workspace_id.as_deref())
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("No model bound to background; configure one on Topics")?;
     progress(
         db,
         &job.id,
@@ -1529,6 +1532,7 @@ async fn file_memory(
             fail_on_error: true,
             user_id: job.user_id.clone(),
             workspace_id: Some(workspace.to_owned()),
+            model_workspace_id: job.workspace_id.clone(),
             agent_scope: None,
         },
     )
