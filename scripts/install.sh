@@ -116,11 +116,24 @@ for tool in curl tar; do
 done
 
 # ─── Release archive ───────────────────────────────────────────────────────
-# Fetched and verified before anything is asked or written. No archive for
-# this platform (or a release without assets) falls back to the source build;
-# a checksum mismatch never does.
+# Fetched and verified before anything is asked or written. Only a missing
+# archive (HTTP 404: no build for this platform, or a release without assets)
+# falls back to the source build; any other download failure, a missing
+# checksum or a mismatch stops the install.
+# A release install: what this installer unpacked (the .old names cover a
+# swap interrupted between its two moves).
+release_install() {
+  { [ -f "$INSTALL_DIR/VERSION" ] || [ -f "$INSTALL_DIR/VERSION.old" ]; } && [ ! -d "$INSTALL_DIR/.git" ] \
+    && { [ -f "$INSTALL_DIR/bin/octi" ] || [ -f "$INSTALL_DIR/bin.old/octi" ]; }
+}
+not_empty() { [ -d "$INSTALL_DIR" ] && [ -n "$(ls -A "$INSTALL_DIR")" ]; }
 STAGE=""
 if [ "$FROM_SOURCE" = 0 ] && [ ! -d "$INSTALL_DIR/.git" ]; then
+  if not_empty && ! release_install; then
+    err "$INSTALL_DIR is not empty and is not an Octipus installation; nothing installed."
+    err 'Choose another directory with OCTIPUS_INSTALL_DIR or empty it.'
+    exit 1
+  fi
   case "$OS-$(uname -m)" in
     linux-x86_64) TRIPLE=x86_64-unknown-linux-gnu ;;
     linux-aarch64|linux-arm64) TRIPLE=aarch64-unknown-linux-gnu ;;
@@ -128,26 +141,45 @@ if [ "$FROM_SOURCE" = 0 ] && [ ! -d "$INSTALL_DIR/.git" ]; then
     *) TRIPLE="" ;;
   esac
   if [ -n "${OCTIPUS_VERSION:-}" ]; then base="download/$OCTIPUS_VERSION"; else base=latest/download; fi
+  curl_opts=(-fsSL --retry 3)
+  # HTTPS only, unless the download directory was given explicitly (a mirror, tests).
+  [ -n "${OCTIPUS_RELEASE_URL:-}" ] || curl_opts+=(--proto '=https' --proto-redir '=https')
   RELEASE_URL="${OCTIPUS_RELEASE_URL:-https://github.com/PatriceA/octipus/releases/$base}"
   asset="octipus-$TRIPLE.tar.gz"
   tmp=$(mktemp -d)
-  trap 'rm -rf "$tmp"' EXIT
-  STAGE=$tmp
-  if [ -n "$TRIPLE" ] && curl -fsSL "$RELEASE_URL/$asset" -o "$STAGE/$asset" \
-      && curl -fsSL "$RELEASE_URL/$asset.sha256" -o "$STAGE/$asset.sha256"; then
-    want=$(cut -d' ' -f1 < "$STAGE/$asset.sha256")
-    if command -v sha256sum >/dev/null 2>&1; then have=$(sha256sum "$STAGE/$asset" | cut -d' ' -f1)
-    else have=$(shasum -a 256 "$STAGE/$asset" | cut -d' ' -f1); fi
+  new=""
+  trap 'rm -rf "$tmp" ${new:+"$new"}' EXIT
+  fetch() { rc=0; code=$(curl "${curl_opts[@]}" -w '%{http_code}' -o "$2" "$1") || rc=$?; }
+  rc=0; code=404
+  [ -z "$TRIPLE" ] || fetch "$RELEASE_URL/$asset" "$tmp/$asset"
+  if [ "$rc" = 0 ] && [ -n "$TRIPLE" ]; then
+    fetch "$RELEASE_URL/$asset.sha256" "$tmp/$asset.sha256"
+    [ "$rc" = 0 ] || { err "The release has $asset but no readable $asset.sha256 (curl exit $rc, HTTP $code); nothing installed."; exit 1; }
+    want=$(cut -d' ' -f1 < "$tmp/$asset.sha256")
+    if command -v sha256sum >/dev/null 2>&1; then have=$(sha256sum "$tmp/$asset" | cut -d' ' -f1)
+    else have=$(shasum -a 256 "$tmp/$asset" | cut -d' ' -f1); fi
     [ -n "$want" ] && [ "$want" = "$have" ] || { err "Checksum mismatch for $asset; nothing installed."; exit 1; }
-    mkdir "$STAGE/x" && tar -xzf "$STAGE/$asset" -C "$STAGE/x"
+    STAGE="$tmp/$asset"
     ok "Downloaded and verified $asset"
-  else
+  elif [ "$code" = 404 ] || [ "$rc" = 37 ]; then # 37: file:// not found
     warn "No release archive for $OS $(uname -m) at $RELEASE_URL; building from source."
-    STAGE=""
+  else
+    err "Downloading $RELEASE_URL/$asset failed (curl exit $rc, HTTP $code); nothing installed."
+    err 'Check the network and retry, or build from source with --from-source.'
+    exit 1
   fi
 fi
 
 if [ -z "$STAGE" ]; then
+  # Never clone into a release install or another populated directory.
+  if [ ! -d "$INSTALL_DIR/.git" ] && not_empty; then
+    if release_install; then
+      err "$INSTALL_DIR is a release installation; no archive to update it from. Install from source into an empty OCTIPUS_INSTALL_DIR, or retry once the release has one."
+    else
+      err "$INSTALL_DIR is not empty and is not a Git checkout; nothing installed."
+    fi
+    exit 1
+  fi
   for tool in git cargo; do
     if ! command -v "$tool" >/dev/null 2>&1; then
       [ "$tool" = cargo ] && err "Rust toolchain not found. Install it from https://rustup.rs and re-run." \
@@ -174,18 +206,26 @@ fi
 
 # ─── Unpack the release, or clone/update the checkout ─────────────────────
 if [ -n "$STAGE" ]; then
-  mkdir -p "$INSTALL_DIR" "$TARGET_BIN_DIR"
+  mkdir -p "${INSTALL_DIR:?}" "$TARGET_BIN_DIR"
+  # Unpack next to the install (same filesystem), then swap each shipped tree
+  # with two renames: an interrupted install leaves at most one tree as
+  # <name>.old, which the next run replaces. .env, data and plugins stay.
+  new=$(mktemp -d "${INSTALL_DIR:?}.new.XXXXXX")
+  tar --no-same-owner -xzf "$STAGE" -C "$new"
   for b in octipus octipus-mcp; do
-    install -m 755 "$STAGE/x/bin/$b" "$TARGET_BIN_DIR/$b.new"
-    rm -f "$STAGE/x/bin/$b"
+    install -m 755 "$new/bin/$b" "$TARGET_BIN_DIR/$b.new"
+    rm -f "$new/bin/$b"
   done
-  # Replace the shipped trees; .env, plugins and anything else stay. Removing
-  # scripts/ first (not overwriting) keeps a running `octi update`, which
-  # executes scripts/install.sh, reading its own unchanged copy.
-  rm -rf "${INSTALL_DIR:?}/web/dist" "$INSTALL_DIR/rust/crates/octipus-db/migrations" \
-    "$INSTALL_DIR/scripts" "${INSTALL_DIR:?}/bin"
-  cp -R "$STAGE/x/." "$INSTALL_DIR/"
-  ok "Release $(cat "$INSTALL_DIR/VERSION" 2>/dev/null || echo '?') unpacked in $INSTALL_DIR"
+  # bin last but one and VERSION last: release_install() still recognises
+  # the directory if this loop is interrupted.
+  for d in web/dist rust/crates/octipus-db/migrations personas docs scripts package.json bin VERSION; do
+    mkdir -p "$(dirname "$INSTALL_DIR/$d")"
+    rm -rf "${INSTALL_DIR:?}/$d.old"
+    if [ -e "$INSTALL_DIR/$d" ]; then mv "$INSTALL_DIR/$d" "$INSTALL_DIR/$d.old"; fi
+    mv "$new/$d" "$INSTALL_DIR/$d"
+    rm -rf "${INSTALL_DIR:?}/$d.old"
+  done
+  ok "Release $(cat "$INSTALL_DIR/VERSION") unpacked in $INSTALL_DIR"
 elif [ -d "$INSTALL_DIR/.git" ]; then
   if [ -n "$(git -C "$INSTALL_DIR" status --porcelain --untracked-files=no)" ]; then
     err 'Existing checkout has local changes. Commit or stash them before updating.'

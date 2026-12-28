@@ -21,6 +21,9 @@ cp -R "$root/rust/crates/octipus-db/migrations" "$pkg/rust/crates/octipus-db/"
 cp -R "$root/personas" "$root/docs" "$pkg/"
 cp "$root/scripts/install.sh" "$root/scripts/update.sh" "$root/scripts/install-desktop-deps.sh" "$pkg/scripts/"
 printf '%s\n' "$version" > "$pkg/VERSION"
+# The backend finds its install root (product docs, local model paths, app
+# version) as the nearest package.json named "octipus" above its cwd.
+printf '{"name":"octipus","version":"%s","private":true}\n' "${version#v}" > "$pkg/package.json"
 asset="octipus-$triple.tar.gz"
 tar -C "$pkg" -czf "$out/$asset" .
 (cd "$out" && { sha256sum "$asset" 2>/dev/null || shasum -a 256 "$asset"; } > "$asset.sha256")
