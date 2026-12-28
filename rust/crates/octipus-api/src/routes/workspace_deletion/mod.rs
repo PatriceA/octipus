@@ -1003,6 +1003,18 @@ impl Work {
             .map(|(_, id)| id.clone())
             .collect()
     }
+
+    /// Add `shared` to `keep`, and what stays with the folders in it, now that
+    /// their disk is there.
+    fn keep_too(&mut self, homes: &[PathBuf], shared: &[PathBuf]) {
+        let areas = self.folders.iter().flat_map(|f| files::kept_areas(f));
+        let areas: Vec<PathBuf> = homes.iter().cloned().chain(areas).collect();
+        let with = content::whole(&self.keep, &files::both(&areas));
+        self.keep.extend(with);
+        self.keep.extend(shared.iter().cloned());
+        self.keep.sort_unstable();
+        self.keep.dedup();
+    }
 }
 
 async fn work(db: &PgPool, id: &str) -> Result<Work, Failure> {
@@ -1200,13 +1212,7 @@ fn remove_listed(work: &mut Work, missing: &[PathBuf], shared: &[PathBuf]) -> fi
         some
     };
     let mut homes = files::both(&files::unlinked(&work.homes));
-    let mut areas = homes.clone();
-    areas.extend(work.folders.iter().flat_map(|f| files::kept_areas(f)));
-    work.keep
-        .extend(content::whole(&work.keep, &files::both(&areas)));
-    work.keep.extend(shared.iter().cloned());
-    work.keep.sort_unstable();
-    work.keep.dedup();
+    work.keep_too(&homes, shared);
     let mut again = HashSet::new();
     work.folders.retain(|folder| {
         let own = folder.join(".octipus");
@@ -1278,11 +1284,7 @@ fn remove_listed(work: &mut Work, missing: &[PathBuf], shared: &[PathBuf]) -> fi
         if is_away(path, true) {
             return true;
         }
-        let blanked = octipus_agent::trajectories::blank::sessions(path, &sessions);
-        left(blanked.err().map_or_else(Vec::new, |e| {
-            tracing::warn!(path = %path.display(), err = %e, "The records of a deleted workspace are still in a file");
-            vec![path.clone()]
-        }))
+        left(blank(path, &sessions))
     });
     work.there.extend(away.iter().cloned());
     // A folder stands for what is in it.
@@ -1290,6 +1292,15 @@ fn remove_listed(work: &mut Work, missing: &[PathBuf], shared: &[PathBuf]) -> fi
     away.dedup_by(|inner, outer| inner.starts_with(outer));
     failed.extend(away);
     failed
+}
+
+/// Take the records of `sessions` out of the file `path`.
+fn blank(path: &FsPath, sessions: &HashSet<String>) -> files::Failed {
+    let blanked = octipus_agent::trajectories::blank::sessions(path, sessions);
+    blanked.err().map_or_else(Vec::new, |e| {
+        tracing::warn!(path = %path.display(), err = %e, "The records of a deleted workspace are still in a file");
+        vec![path.to_owned()]
+    })
 }
 
 /// The workspace's execution environments, out of the settings.
