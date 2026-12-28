@@ -13,8 +13,9 @@ const RULES = 'Use tabs.\nRun the tests before you finish.';
 
 const MODEL_OPTIONS = {
   topics: [
-    { topic: 'build', label: 'Build', primary: 'house-coder', backup: 'house-spare', executor: null },
-    { topic: 'everyday', label: 'Everyday', primary: 'house-chat', backup: null, executor: null },
+    { topic: 'build', label: 'Build', primary: 'house-coder', backup: 'house-spare', executor: null, slots: ['primary', 'backup', 'executor'] },
+    { topic: 'everyday', label: 'Everyday', primary: 'house-chat', backup: null, executor: null, slots: ['primary', 'backup', 'executor'] },
+    { topic: 'background', label: 'Background', primary: null, backup: null, executor: null, slots: ['primary'] },
   ],
   roles: [{ role: 'general', topic: 'everyday' }, { role: 'coding', topic: 'build' }, { role: 'writing', topic: 'everyday' }],
   models: ['house-chat', 'house-coder', 'big-model', 'small-model'].map(name => ({ name, modelId: name, provider: 'openai' })),
@@ -245,6 +246,16 @@ test('each topic shows the general setting, and can have models of its own', asy
   await primary.selectOption('');
   await save(page).click();
   await expect.poll(() => puts.at(-1)!.body.models).toEqual([{ scope: 'topic', name: 'build', slot: 'executor', modelName: 'small-model' }]);
+});
+
+test('background jobs have a primary only', async ({ authenticatedPage: page }) => {
+  const { puts } = await openSetup(page);
+  const row = page.getByRole('list', { name: 'Models by topic' }).getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Background' }) });
+  await expect(row).toContainText('no backup and no executor');
+  await expect(row.getByRole('combobox')).toHaveCount(1);
+  await field(page, 'Background: Primary').selectOption('small-model');
+  await save(page).click();
+  await expect.poll(() => puts.at(-1)?.body.models).toEqual([{ scope: 'topic', name: 'background', slot: 'primary', modelName: 'small-model' }]);
 });
 
 test('a role gets a model by keyboard, and loses it again', async ({ authenticatedPage: page }) => {

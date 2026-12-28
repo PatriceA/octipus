@@ -774,10 +774,10 @@ fn role(name: &str, model: &str) -> Value {
     json!({"scope": "role", "name": name, "slot": "primary", "modelName": model})
 }
 
-/// The models are a part of the project like the others: replaced as a whole
-/// when sent, kept when not, and part of the revision.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_owner_sets_models_for_topics_and_roles() {
+/// Where the workspace sets nothing the general settings apply, and only
+/// models that can be used are offered.
+#[tokio::test]
+async fn the_choice_of_models_shows_what_applies_without_one() {
     let w = World::new().await;
     models(&w).await;
     let (status, options) = w
@@ -793,7 +793,8 @@ async fn the_owner_sets_models_for_topics_and_roles() {
     // What applies where the workspace sets nothing, her own binding included.
     assert_eq!(
         options["topics"][0],
-        json!({"topic": "build", "label": "Build", "primary": "house-build", "backup": "house-spare", "executor": "small"})
+        json!({"topic": "build", "label": "Build", "primary": "house-build", "backup": "house-spare", "executor": "small",
+               "slots": ["primary", "backup", "executor"]})
     );
     assert_eq!(
         (
@@ -805,6 +806,12 @@ async fn the_owner_sets_models_for_topics_and_roles() {
     );
     // Not bound: the default model.
     assert_eq!(options["topics"][3]["primary"], "big");
+    // Background jobs have a primary only, and stay off without one.
+    assert_eq!(
+        options["topics"][4],
+        json!({"topic": "background", "label": "Background", "primary": null, "backup": null, "executor": null,
+               "slots": ["primary"]})
+    );
     let names: Vec<&str> = options["models"]
         .as_array()
         .unwrap()
@@ -827,10 +834,19 @@ async fn the_owner_sets_models_for_topics_and_roles() {
             .contains(&json!({"role": "coding", "topic": "build"})),
         "{options}"
     );
+    w.end().await;
+}
 
+/// The models are a part of the project like the others: replaced as a whole
+/// when sent, kept when not, and part of the revision.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_owner_sets_models_for_topics_and_roles() {
+    let w = World::new().await;
+    models(&w).await;
     let list = json!([
         topic("build", "executor", "small"),
         topic("build", "primary", "big"),
+        topic("background", "primary", "small"),
         role("coding", "small")
     ]);
     let (status, saved) = w
@@ -848,6 +864,7 @@ async fn the_owner_sets_models_for_topics_and_roles() {
             &json!(1),
             &json!([
                 shown(role("coding", "small")),
+                shown(topic("background", "primary", "small")),
                 shown(topic("build", "executor", "small")),
                 shown(topic("build", "primary", "big"))
             ])
@@ -859,7 +876,7 @@ async fn the_owner_sets_models_for_topics_and_roles() {
     let (status, again) = w
         .put(
             PROJECT,
-            json!({"expectedRevision": 0, "models": [list[2], list[0], list[1]]}),
+            json!({"expectedRevision": 0, "models": [list[3], list[2], list[0], list[1]]}),
         )
         .await;
     assert_eq!((status, &again), (StatusCode::OK, &saved));
@@ -935,6 +952,9 @@ async fn only_a_model_the_owner_can_use_is_saved() {
         json!([topic("vision", "primary", "big")]),
         json!([topic("coding", "primary", "big")]),
         json!([topic("build", "spare", "big")]),
+        // Neither has an effect on a background job.
+        json!([topic("background", "backup", "big")]),
+        json!([topic("background", "executor", "big")]),
         json!([topic("build", "primary", "")]),
         json!([{"scope": "role", "name": "coding", "slot": "backup", "modelName": "big"}]),
         json!([

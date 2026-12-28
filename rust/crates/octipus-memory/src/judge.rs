@@ -12,13 +12,14 @@
 
 use std::future::Future;
 
+use octipus_models::workspace::ResolveError;
 use octipus_rag::EmbeddingModel;
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::PgPool;
 
 use crate::Error;
-use crate::background::{BackgroundCall, model_for};
+use crate::background::{BackgroundCall, background_model, model_for};
 use crate::extractor::{CandidateFact, strip_fences};
 use crate::pii::filter_pii;
 use crate::quote_basis::{Verified, stored_quote};
@@ -172,6 +173,7 @@ fn norm(s: &str) -> String {
 
 /// `llmJudge`: the `background` model, NOOP when none is bound, the call
 /// fails or the reply is not an action — errors instead with `fail_on_error`.
+/// A model the workspace sets but nobody can use is always an error.
 async fn llm_judge<M: JudgeModels>(
     db: &PgPool,
     models: &M,
@@ -180,7 +182,13 @@ async fn llm_judge<M: JudgeModels>(
     closest: &ScoredMemory,
     ctx: &JudgeContext,
 ) -> Result<JudgeAction, Error> {
-    let Some(model) = model_for(db, "background").await? else {
+    let model = background_model(db, &ctx.user_id, ctx.workspace_id.as_deref())
+        .await
+        .map_err(|e| match e {
+            ResolveError::Db(e) => Error::Db(e),
+            ResolveError::Workspace(why) => Error::Model(why),
+        })?;
+    let Some(model) = model else {
         if ctx.fail_on_error {
             return Err(Error::Model(
                 "No background model configured for memory judge".into(),

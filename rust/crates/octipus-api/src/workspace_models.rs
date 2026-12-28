@@ -19,8 +19,18 @@ use crate::AppState;
 use crate::pipeline::{Failure, Principal, Reply};
 use crate::routes::roles;
 
-/// The topics agents work in, in the order the page shows them.
-const LANES: [&str; 4] = ["build", "everyday", "verify", "research"];
+const ALL_SLOTS: &[&str] = &["primary", "backup", "executor"];
+
+/// The topics to set, in the order the page shows them, each with the uses
+/// that have an effect. Background jobs are single calls: they have no backup,
+/// and no planned child runs there.
+const LANES: [(&str, &[&str]); 5] = [
+    ("build", ALL_SLOTS),
+    ("everyday", ALL_SLOTS),
+    ("verify", ALL_SLOTS),
+    ("research", ALL_SLOTS),
+    ("background", &["primary"]),
+];
 /// One per topic and use, and one for each role.
 const MAX: usize = 300;
 const MAX_NAME: usize = 200;
@@ -103,10 +113,9 @@ pub(crate) fn parse(list: &Value) -> Option<Vec<Setting>> {
             model: text("modelName")?,
         };
         let known = match m.scope.as_str() {
-            "topic" => {
-                LANES.contains(&m.name.as_str())
-                    && matches!(m.slot.as_str(), "primary" | "backup" | "executor")
-            }
+            "topic" => LANES
+                .iter()
+                .any(|(lane, slots)| *lane == m.name && slots.contains(&m.slot.as_str())),
             "role" => m.slot == "primary",
             _ => false,
         };
@@ -214,9 +223,11 @@ pub(crate) async fn options(
     };
     let name = |row: Option<ModelConfigRow>| row.map(|r| r.name);
     let mut lanes = Vec::with_capacity(LANES.len());
-    for lane in LANES {
-        // An unbound topic runs on the default model, as `list_lanes` says.
-        let primary = resolve_by_topic(&registry, &|_| false, who, lane, false, true).await?;
+    for (lane, slots) in LANES {
+        // An unbound topic runs on the default model, as `list_lanes` says;
+        // without a background model those jobs stay off.
+        let or_default = lane != "background";
+        let primary = resolve_by_topic(&registry, &|_| false, who, lane, false, or_default).await?;
         let backup = resolve_by_topic(&registry, &|_| false, who, lane, true, false).await?;
         let executor: Option<String> =
             sqlx::query_scalar("SELECT executor_model FROM topics_config WHERE topic = $1")
@@ -232,6 +243,7 @@ pub(crate) async fn options(
         lanes.push(json!({
             "topic": lane,
             "label": crate::routes::topics::label(lane),
+            "slots": slots,
             "primary": name(primary),
             "backup": name(backup),
             "executor": executor,

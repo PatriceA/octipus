@@ -329,6 +329,7 @@ async fn learn(state: &Arc<AppState>, db: &PgPool, session_id: &str) -> Result<(
         }],
         context,
         user_id: user_id.clone(),
+        workspace_id: workspace_id.clone(),
         now_ms: chrono::Utc::now().timestamp_millis(),
         timezone: None,
     };
@@ -339,7 +340,7 @@ async fn learn(state: &Arc<AppState>, db: &PgPool, session_id: &str) -> Result<(
         |call| models.complete(call),
     )
     .await
-    .map_err(e)?;
+    .map_err(|e| e.to_string())?;
     let (accepted, _) = verify_owner_quotes(db, &user_id, &candidates)
         .await
         .map_err(|e| e.to_string())?;

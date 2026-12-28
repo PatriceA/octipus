@@ -467,6 +467,7 @@ async fn rust(db: &PgPool, op: &Value) -> Value {
         ),
         "extract" => {
             let input = ExtractorInput {
+                workspace_id: None,
                 owner: op["owner"]
                     .as_array()
                     .unwrap()

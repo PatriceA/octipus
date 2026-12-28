@@ -1248,9 +1248,9 @@ async fn run(
         .map_err(e)?;
         return Ok(());
     }
-    let model = octipus_memory::background::model_for(db, "background")
+    let model = octipus_memory::background::background_model(db, &job.user_id, Some(&workspace))
         .await
-        .map_err(e)?
+        .map_err(|e| e.to_string())?
         .ok_or("No model bound to background; configure one on Topics")?;
     progress(
         db,

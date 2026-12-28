@@ -458,6 +458,73 @@ async fn the_lane_list_and_a_refusal_name_the_model_of_a_role() {
     drop(pg);
 }
 
+/// The work beside the chat that belongs to a workspace: reading a turn for
+/// facts, and judging a fact against the one that is stored.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn background_jobs_run_on_the_background_model_of_the_workspace() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fact = |text: &str, quote: &str| {
+        json!({"fact_type": "preference", "content": text, "confidence": 0.9, "kind": "preference",
+               "quote": quote, "m": ["m1"]})
+    };
+    let facts = json!({"facts": [
+        fact("The user prefers tabs for indentation", "I prefer tabs for indentation"),
+        fact("The user prefers short names", "I prefer short names"),
+    ]});
+    let fake = Fake::start(vec![
+        json!({"when": "Today:", "content": facts.to_string()}),
+        json!({"when": "Today:", "content": facts.to_string()}),
+    ])
+    .await;
+    let _folders = Folders::new(&pool, &fake).await;
+    add(&pool, &["jobs-model"]).await;
+    exec(
+        &pool,
+        "UPDATE model_config SET topics = ARRAY['background'] WHERE name = 'chat-model'",
+    )
+    .await;
+    let app = router(whole(&pool));
+    let models = |fake: &Fake, part: &str| -> Vec<String> {
+        let chats = fake.chats.lock().unwrap();
+        let hit = |c: &&Value| c["messages"].to_string().contains(part);
+        let name = |c: &Value| c["model"].as_str().unwrap().to_owned();
+        chats.iter().filter(hit).map(name).collect()
+    };
+    chat(
+        &app,
+        "ONE-RUN I prefer tabs for indentation. I prefer short names.",
+    )
+    .await;
+    assert!(sent(&fake, "CANDIDATE (").await);
+    assert_eq!(models(&fake, "Today:"), ["chat-model"]);
+    let general = models(&fake, "CANDIDATE (").len();
+
+    save(
+        &app,
+        WS_A,
+        vec![topic("background", "primary", "jobs-model")],
+    )
+    .await;
+    chat(
+        &app,
+        "TWO-RUN I prefer tabs for indentation. I prefer short names.",
+    )
+    .await;
+    for _ in 0..200 {
+        if models(&fake, "CANDIDATE (").len() > general {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(models(&fake, "Today:"), ["chat-model", "jobs-model"]);
+    assert!(models(&fake, "CANDIDATE (").contains(&"jobs-model".to_owned()));
+    // The chat itself is no background job.
+    assert_eq!(asked(&fake, "TWO-RUN").await, "chat-model");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
 /// A forked child goes on with its parent's model, and shows as well that the
 /// workspace chose it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

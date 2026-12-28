@@ -56,7 +56,7 @@ pub(crate) fn bound_state() -> Option<Arc<AppState>> {
         .upgrade()
 }
 
-/// `generateAbstracts`' model call: the `background` row (never a CLI
+/// `generateAbstracts`' model call: the `background` row of `ws` (never a CLI
 /// agent) summarizing one chunk as install work billed to `user` in `ws`.
 /// `None`: nothing (usable) bound, abstracts stay off as in Node.
 pub(crate) async fn summarizer(
@@ -66,11 +66,12 @@ pub(crate) async fn summarizer(
 ) -> Option<Arc<octipus_tools::Summarize>> {
     use octipus_agent::ChatModel;
     use octipus_models::registry::{ModelRegistry, UsageCall};
-    use octipus_models::{Funding, Message, Request, UsageOptions};
-    let registry = Arc::new(ModelRegistry::new(state.db().ok()?.clone()));
-    let row = registry
-        .get_model_for_topic("background")
+    use octipus_models::{Message, Request, UsageOptions};
+    let db = state.db().ok()?.clone();
+    let registry = Arc::new(ModelRegistry::new(db.clone()));
+    let row = octipus_memory::background::background_model(&db, user, ws)
         .await
+        .inspect_err(|err| tracing::warn!(%err, "Chunks get no summaries"))
         .ok()
         .flatten()
         .filter(|r| r.provider != "cli" && !r.model_id.is_empty())?;
@@ -112,7 +113,7 @@ pub(crate) async fn summarizer(
                             cache_creation_tokens: Some(u.cache_creation_tokens),
                             usage_available: Some(u.available),
                             workspace_id: ws,
-                            funding: Some(Funding::Install),
+                            funding: Some(row.job_funding()),
                             ..Default::default()
                         },
                     )
@@ -193,10 +194,6 @@ pub(crate) async fn file_indexer(
         document_prefix: prefix(&row, "document"),
         query_prefix: prefix(&row, "query"),
     };
-    let abstracts = host
-        .topic_row("background")
-        .await
-        .is_some_and(|r| r.provider != "cli");
     let ctx = context(&row, user, ws);
     let (doc, model_id) = (model.document_prefix.clone(), row.model_id.clone());
     let embedder: Arc<octipus_tools::BatchEmbedding> = Arc::new(move |texts: Vec<String>| {
@@ -210,8 +207,8 @@ pub(crate) async fn file_indexer(
         })
     });
     let summarize = match bound_state() {
-        Some(state) if abstracts => summarizer(&state, user, ws).await,
-        _ => None,
+        Some(state) => summarizer(&state, user, ws).await,
+        None => None,
     };
     Ok(octipus_tools::FileIndexer {
         model,
@@ -312,25 +309,16 @@ pub(crate) async fn index_request(db: &PgPool, request: IndexRequest<'_>) -> Res
         .await
         .map_err(|e| e.to_string())?;
     // `generateAbstracts`, opt-in by a non-CLI `background` row; Node does not wait.
-    if host
-        .topic_row("background")
-        .await
-        .is_some_and(|r| r.provider != "cli")
-    {
-        let summarize = match bound_state() {
-            Some(state) => summarizer(&state, user, ws).await,
-            None => None,
-        };
+    let summarize = match bound_state() {
+        Some(state) => summarizer(&state, user, ws).await,
+        None => None,
+    };
+    if let Some(summarize) = summarize {
         let db = db.clone();
         tokio::spawn(async move {
             octipus_rag::generate_abstracts(&db, &stored, |text| {
                 let summarize = summarize.clone();
-                async move {
-                    match summarize {
-                        Some(f) => f(text).await,
-                        None => Err("no background model".to_owned()),
-                    }
-                }
+                async move { summarize(text).await }
             })
             .await;
         });

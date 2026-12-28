@@ -1,8 +1,8 @@
 //! The models a personal workspace sets for its own work
-//! (`workspace_models`): per text lane a primary, a backup and an executor,
-//! and one model per role.
+//! (`workspace_models`): per text lane a primary, a backup and an executor, for
+//! the background lane a primary, and one model per role.
 //!
-//! This is the only place that reads them for a turn. Both resolvers
+//! This is the only place that reads them for work. Both resolvers
 //! ([`crate::resolve`] and the swarm's lane routing) ask it first, by the
 //! workspace of the conversation; without a setting they go on as before. Every
 //! call reads the database, so a saved change applies to the next turn of every
@@ -118,7 +118,7 @@ pub async fn usable_model(
 
 /// What `workspace` sets for this work of `user`: for a primary the role's
 /// model first, then the lane's. `None`: the general setting applies. Shared
-/// spaces, other users' workspaces and lanes that do not chat have none.
+/// spaces, other users' workspaces and media lanes have none.
 ///
 /// # Errors
 /// Database failure.
@@ -136,7 +136,7 @@ pub async fn workspace_setting(
     ) else {
         return Ok(None);
     };
-    if topic_kind(topic) != "text" {
+    if !matches!(topic_kind(topic), "text" | "background") {
         return Ok(None);
     }
     let found: Option<(String, String, String, String)> = sqlx::query_as(

@@ -696,6 +696,7 @@ async fn decide_lesson_merge(
         LESSON_PROMPT,
         input,
         text(target, "userId"),
+        target.get("workspaceId").and_then(Value::as_str),
         "lesson-note-merge",
         id,
     )
@@ -703,7 +704,7 @@ async fn decide_lesson_merge(
     let reply = match call {
         Call::Reply(content, finish) => interpret_lesson(&content, &finish, allow_distinct),
         Call::NoModel => Err(ModelReply::NoModel),
-        Call::ModelError => Err(ModelReply::ModelError),
+        Call::Unusable(_) | Call::ModelError => Err(ModelReply::ModelError),
     };
     let failed = match reply {
         Ok(decision) => return Ok(decision),

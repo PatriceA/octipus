@@ -123,6 +123,18 @@ async fn a_workspace_comes_before_the_users_own_and_the_general_bindings() {
             "big*"
         );
     }
+    // Background jobs have no role; an agent that works there has.
+    let job = who(ANN, WS, None);
+    assert_eq!(
+        runs(&pool, ann, "background", false).await,
+        "house-default*"
+    );
+    assert_eq!(runs(&pool, job, "background", false).await, "house-default");
+    set(&pool, WS, "topic", "background", "primary", "small").await;
+    for topic in ["background", "memory_extraction"] {
+        assert_eq!(runs(&pool, job, topic, false).await, "small*");
+    }
+    assert_eq!(runs(&pool, job, "everyday", false).await, "house-default");
     // A topic that does not chat has a model of another kind.
     assert_eq!(runs(&pool, ann, "vision", false).await, "house-eyes");
 

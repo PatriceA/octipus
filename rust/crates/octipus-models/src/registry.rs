@@ -67,6 +67,17 @@ pub struct ModelConfigRow {
 }
 
 impl ModelConfigRow {
+    /// Who pays for a background job on this row: the install, unless it is
+    /// somebody's own model.
+    #[must_use]
+    pub const fn job_funding(&self) -> crate::Funding {
+        if self.owner_user_id.is_some() {
+            crate::Funding::Own
+        } else {
+            crate::Funding::Install
+        }
+    }
+
     /// The columns pricing reads.
     #[must_use]
     pub fn pricing(&self) -> PricingModel {

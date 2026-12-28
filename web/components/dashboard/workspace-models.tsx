@@ -6,7 +6,6 @@ import { useWorkspaceModelOptions } from '@/hooks/useWorkspaceProject';
 
 type Model = WorkspaceModelOptions['models'][number];
 
-const SLOTS = ['primary', 'backup', 'executor'] as const;
 const SLOT_LABELS = { primary: 'Primary', backup: 'Backup', executor: 'Executor' } as const;
 
 /** What a setting is for, such as "build, backup" or "the role writing". */
@@ -112,7 +111,8 @@ export function WorkspaceModels({ workspaceId, models, onChange }: {
     {options && <>
       <ul aria-label="Models by topic" className="setup-models">{options.topics.map(topic => <li key={topic.topic}>
         <h3>{topic.label}</h3>
-        <div className="setup-model-fields">{SLOTS.map(slot => {
+        {topic.topic === 'background' && <p className="project-hint">Small jobs beside the chat, such as remembering facts. Each is one call, so there is no backup and no executor.</p>}
+        <div className="setup-model-fields">{topic.slots.map(slot => {
           const use = { scope: 'topic', name: topic.topic, slot } as const;
           return <ModelSelect key={slot} label={SLOT_LABELS[slot]} name={`${topic.label}: ${SLOT_LABELS[slot]}`} setting={models.find(model => same(model, use))}
             general={`General setting (${topic[slot] ?? 'none'})`} models={options.models} onChoose={model => choose(use, model)} />;

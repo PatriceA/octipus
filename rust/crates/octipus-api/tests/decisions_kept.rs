@@ -162,6 +162,17 @@ async fn consolidation_keeps_what_was_decided() {
         json!({"verdict": "merged", "title": "Deploys", "content": "Deploy with the script."});
     let (endpoint, seen, server) = model(&merged.to_string()).await;
     let app = app(&pool, &endpoint).await;
+    // The notes belong to a workspace with a background model of its own.
+    sql(
+        &pool,
+        &format!(
+            "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled)
+               SELECT 'jobs-model', provider, 'jobs-model', endpoint, metadata, true FROM model_config;
+             INSERT INTO workspace_models (workspace_id, scope, name, slot, model_name)
+               VALUES ('{WS}', 'topic', 'background', 'primary', 'jobs-model');"
+        ),
+    )
+    .await;
     note(
         &pool,
         KEPT,
@@ -201,7 +212,11 @@ async fn consolidation_keeps_what_was_decided() {
         (&json!(1), &json!(1)),
         "{report}"
     );
-    assert_eq!(seen.lock().unwrap().len(), 1);
+    let models: Vec<Value> = {
+        let seen = seen.lock().unwrap();
+        seen.iter().map(|c| c["model"].clone()).collect()
+    };
+    assert_eq!(models, ["jobs-model"]);
     let live: Vec<(String, String)> =
         sqlx::query_as("SELECT id::text, body FROM notes WHERE archived_at IS NULL ORDER BY id")
             .fetch_all(&pool)

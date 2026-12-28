@@ -1020,6 +1020,11 @@ async fn a_routine_runs_on_the_models_of_its_workspace() {
     for (name, more, model) in [
         ("TURN", json!({"orchestrated": true}), "ws-model"),
         ("DIRECT", json!({}), "ws-model"),
+        (
+            "BACKGROUND",
+            json!({"agentTopic": "background"}),
+            "ws-model",
+        ),
         ("NAMED", json!({"agentModel": "chat-model"}), "chat-model"),
     ] {
         let (status, error, _) = run(name, more).await;

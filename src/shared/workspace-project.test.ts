@@ -42,7 +42,7 @@ test('models are sent without what the server found out about them, in any order
 });
 
 test('a general setting may be missing', () => {
-  const options = { topics: [{ topic: 'build', label: 'Build', primary: 'opus', backup: null, executor: null }], roles: [{ role: 'coding', topic: 'build' }], models: [] };
+  const options = { topics: [{ topic: 'build', label: 'Build', primary: 'opus', backup: null, executor: null, slots: ['primary', 'backup', 'executor'] }], roles: [{ role: 'coding', topic: 'build' }], models: [] };
   expect(workspaceModelOptionsSchema.parse(options)).toEqual(options);
   expect(workspaceModelOptionsSchema.safeParse({ ...options, models: undefined }).success).toBe(false);
 });

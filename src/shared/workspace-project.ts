@@ -16,12 +16,14 @@ const repoSchema = z.object({
 });
 export type WorkspaceRepo = z.infer<typeof repoSchema>;
 
+const slotSchema = z.enum(['primary', 'backup', 'executor']);
+
 const modelSchema = z.object({
   /** For a topic, or for one role in every topic. */
   scope: z.enum(['topic', 'role']),
   name: z.string(),
   /** A role has a primary only. */
-  slot: z.enum(['primary', 'backup', 'executor']),
+  slot: slotSchema,
   modelName: z.string(),
   available: z.boolean(),
   /** Why it is not available. */
@@ -38,6 +40,8 @@ export const workspaceModelOptionsSchema = z.object({
     primary: z.string().nullable(),
     backup: z.string().nullable(),
     executor: z.string().nullable(),
+    /** The ones that have an effect here, so the ones to choose. */
+    slots: z.array(slotSchema),
   })),
   roles: z.array(z.object({ role: z.string(), topic: z.string() })),
   models: z.array(z.object({ name: z.string(), modelId: z.string(), provider: z.string() })),

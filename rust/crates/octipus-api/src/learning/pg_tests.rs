@@ -142,6 +142,32 @@ async fn learning_jobs_read_evidence_skip_shared_sessions_and_file_once() {
     assert_eq!((status.as_str(), stg.as_str()), ("error", "failed"));
     assert!(err.unwrap().contains("ownership"));
 
+    // The model is the one of the job's workspace.
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO model_config (name, provider, model_id, is_enabled) VALUES ('off-model', 'openai', 'gpt-off', false);
+         INSERT INTO workspace_models (workspace_id, scope, name, slot, model_name) VALUES ('{P}', 'topic', 'background', 'primary', 'off-model')"
+    )))
+    .execute(&db)
+    .await
+    .unwrap();
+    let own_job = queue(&db, OWN, U).await;
+    process_job(
+        &state,
+        &db,
+        &Job {
+            id: own_job.clone(),
+            ..job("", OWN, U)
+        },
+    )
+    .await;
+    let (_, stg, err) = stage(&db, &own_job).await;
+    assert_eq!(stg, "failed");
+    let err = err.unwrap();
+    assert!(
+        err.contains("uses the model 'off-model' for the topic 'background', but it is turned off"),
+        "{err}"
+    );
+
     // A learned skill is filed once; its second sighting is a duplicate.
     let item = SkillItem {
         name: "Fix the build".into(),

@@ -825,8 +825,8 @@ What has no entry uses the general setting:
 
 | Field | Meaning |
 |---|---|
-| `scope`, `name` | `topic` with `build`, `everyday`, `verify` or `research`, or `role` with the name of a role |
-| `slot` | `primary`, `backup` or `executor`; only `primary` for a role |
+| `scope`, `name` | `topic` with `build`, `everyday`, `verify`, `research` or `background`, or `role` with the name of a role |
+| `slot` | `primary`, `backup` or `executor`; only `primary` for `background` and for a role |
 | `modelName` | The registered name of the model |
 | `available`, `reason` | Whether it can be used now, and if not, why. Turns that need it fail with that reason |
 
@@ -850,8 +850,8 @@ repeated request is safe. What breaks a rule gets `400` with a sentence and a
 | `unknown_role` | The role of a new entry exists |
 
 `GET .../model-options` answers `{ topics, roles, models }`: per topic
-`{ topic, label, primary, backup, executor }` with the names that apply without a
-setting of the workspace (`null` for none), the roles as `{ role, topic }`, and the
+`{ topic, label, primary, backup, executor, slots }` with the names that apply without
+a setting of the workspace (`null` for none) and the slots you can set, the roles as `{ role, topic }`, and the
 models you can choose as `{ name, modelId, provider }`.
 
 [Multi-repo workflows](MULTI-REPO.md#instructions-and-repositories-of-a-workspace)
