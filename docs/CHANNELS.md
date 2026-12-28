@@ -95,23 +95,23 @@ Hooks, scheduled tasks, monitors, notifications and agents (the `messaging` tool
 
 #### Replying to a routine
 
-Reply to the message itself in Telegram, Slack, Discord, Mattermost or WhatsApp
-and your answer goes into that routine's chat: the agent sees what the runs
-asked and answered. Use Telegram's or WhatsApp's **Reply** (swipe the message),
-Discord's **Reply**, or start a thread on the message in Slack and Mattermost;
-there the answer comes back in the thread. A reply to that answer carries on in
-the same place. A message that is no reply belongs to your ordinary chat with
-the bot, as before.
+Reply to the result message in your linked private chat. Use **Reply** in
+Telegram, Discord, WhatsApp, Teams or email. In Slack and Mattermost, answer in
+the message's thread. A reply to Octipus's answer keeps the original session
+attached. Replies work for 30 days after delivery.
 
-- This works for a routine's result (`notifyOwner`) and for what its agent sends
-  you with `send_to_user` or `send_message`, in your own direct chat with the
-  bot, for 30 days. It does not cover `notify` actions (their text is fixed, no
-  run stands behind them), Teams or email.
-- While your reply is being worked on, permission requests, questions and
-  approvals of that routine's chat are posted where you wrote.
-- Reply to the text of a message, not to a picture or voice message sent with
-  it. To stop the work or steer it, send `/stop` or `/steer` as a reply too:
-  without one they go to your ordinary chat.
+When Companion is enabled in the routine's workspace, it can read and coordinate
+the original session. With Companion off, the reply goes directly to that session.
+Protected sessions, attachments and slash commands also go directly to the
+original session. Permission questions raised by an attended turn go to the
+chat you replied from. A new message without a reply goes to your default
+workspace's Companion when enabled, or to your normal chat session.
+
+This applies to run results sent by **Notify me** and messages sent by the
+routine's agent. Fixed-text **Notify** hooks have no run session. For an older
+notification that Octipus cannot identify safely, open the original session.
+Email results use the linked sender's existing thread after they have sent a
+message to Octipus.
 
 #### When a send fails
 
