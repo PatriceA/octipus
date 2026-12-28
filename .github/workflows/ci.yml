@@ -54,6 +54,12 @@ jobs:
         run: cargo clippy --all-targets --all-features -- -D warnings
         working-directory: rust
 
+      # The default build (no legacy-pglite-import) is what installs ship;
+      # only the octipus crate recompiles.
+      - name: Clippy (octipus, default features)
+        run: cargo clippy -p octipus --all-targets -- -D warnings
+        working-directory: rust
+
       - name: Dependency audit
         run: cargo deny check
         working-directory: rust

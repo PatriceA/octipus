@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 limit=${TARGET_TRIM_GB:-40}
 [ -d target ] || exit 0
-size() { du -s --block-size=1G target | cut -f1; }
+size() { echo $(( $(du -sk target | cut -f1) / 1048576 )); }
 before=$(size)
 if [ "$before" -le "$limit" ]; then
   echo "rust/target: ${before} GB (limit ${limit} GB), nothing to trim"

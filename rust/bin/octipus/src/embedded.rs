@@ -452,7 +452,7 @@ async fn provision_scratch(conn: &mut sqlx::PgConnection, password: &str) -> any
 pub fn install_legacy(dir: &Path) -> anyhow::Result<PathBuf> {
     anyhow::ensure!(
         !LEGACY_BUNDLE.is_empty(),
-        "this PGlite database is from Octipus v0.1/v0.2 (Postgres 17) and this octipus binary was built without the Postgres 17 import bundle. Rebuild with `cargo build --release --features legacy-pglite-import` (and without OCTIPUS_PG_BUNDLE=off), or import it with an Octipus release from before 2026-12-28 first"
+        "this PGlite database is from Octipus v0.1/v0.2 (Postgres 17) and this octipus binary was built without the Postgres 17 import bundle. Rebuild it with `cargo build --release --features legacy-pglite-import` (and without OCTIPUS_PG_BUNDLE=off); no release tag ships that bundle"
     );
     tar::Archive::new(flate2::read::GzDecoder::new(LEGACY_BUNDLE))
         .unpack(dir)

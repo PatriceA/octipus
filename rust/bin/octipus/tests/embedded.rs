@@ -1038,8 +1038,6 @@ fn import_pglite_upgrades_a_v0_2_postgres_17_cluster() {
     );
 }
 
-/// Rows of `sql`, run as the superuser on the stopped embedded cluster of
-/// `data` (started and stopped around it).
 /// Without the `legacy-pglite-import` feature the binary has no Postgres 17:
 /// a v0.2 import says how to get one and leaves the data as it was.
 #[cfg(not(feature = "legacy-pglite-import"))]
@@ -1058,6 +1056,8 @@ fn import_pglite_of_a_v0_2_cluster_names_the_feature() {
     assert!(tree(&data) == before, "the PGlite original changed");
 }
 
+/// Rows of `sql`, run as the superuser on the stopped embedded cluster of
+/// `data` (started and stopped around it).
 #[cfg(feature = "legacy-pglite-import")]
 fn query(data: &Path, scratch: &Path, sql: &str) -> Vec<String> {
     let bin = bin_dir(data);
