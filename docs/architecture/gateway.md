@@ -137,6 +137,19 @@ it a second time. A turn that is writing its last answer takes no more messages:
 `auto` queues them. A steered message is also published as `chat.message`
 with `injected: true`.
 
+Your turn can be reserved while its agent has not started yet (its history
+loads, its message is stored). An `auto` message sent then is kept and
+answered `queued` with `parked: true`: it joins that turn as a steer once its
+agent runs, published as `chat.message` with `injected` and `promoted: true`
+(a `chat.queue.promote` sends the same echo). Parked messages join in the
+order sent; one under edit waits for the edit, and a `/stop` cancels them. If
+the turn's agent ends first or another turn runs, it runs as its own turn. If
+the running agent refuses it, the sender gets a second `chat.delivery`
+(`queued`, `unparked: true`, `reason`) and it runs as its own turn. A `steer`
+sent then is kept and answered the same way (where messages are kept;
+otherwise it is refused: "The running turn is still starting and cannot take
+messages yet.").
+
 A buffered CLI root (`bufferOutput`: Mistral Vibe) reads guidance
 only with a later Octipus tool response and otherwise reports it unhandled at
 the end of its turn, so it does not take input mid-turn: `auto` queues the
@@ -219,7 +232,7 @@ badges ([steering v2 S7](../plans/steering-v2-2026-11.md#s7-composer-ux-fixes-g7
 | `events_dropped` | Notification that events were dropped from the replay buffer |
 | `permission.pending` | `{ requests, approvals }` — your open permission requests and root-agent approvals. Sent after every `subscribe` with patterns, and again after a `permission.respond` that found the request already answered. Authoritative: the client replaces its list |
 | `replay` | `{ sessionId, events, gap }` — answer to `replay`; `gap: true` when `afterEventId` is missing or no longer buffered and the client must reload from REST |
-| `chat.delivery` | `{ sessionId, mode, outcome, ahead?, reason?, followupId? }` — what became of a `chat.send` / `chat.steer` ([Send modes](#send-modes)); `followupId` names a kept queued message |
+| `chat.delivery` | `{ sessionId, mode, outcome, ahead?, reason?, followupId?, parked? }` — what became of a `chat.send` / `chat.steer` ([Send modes](#send-modes)); `followupId` names a kept queued message; `parked`: it joins your starting turn once that runs; `unparked`: that turn refused it after all |
 | `chat.queue.result` | Answer to a `chat.queue.*` frame ([Queued messages](#queued-messages)) |
 
 ### Pending snapshot

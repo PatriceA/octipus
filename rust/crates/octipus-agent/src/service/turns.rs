@@ -60,8 +60,13 @@ struct Waiter {
 #[derive(Debug, Default)]
 struct Lane {
     running: bool,
+    /// The reservation that runs: a steer parked for it joins no other.
+    running_id: u64,
     running_owner: Option<String>,
     running_private: bool,
+    /// The turn whose root agent has run and ended (0: none): nothing
+    /// joins it any more.
+    ended_root: u64,
     /// The running turn was stopped, perhaps before it had an agent.
     stopped: bool,
     waiters: Vec<Waiter>,
@@ -106,6 +111,7 @@ impl SessionTurns {
         let lane = st.lanes.entry(session_id.to_owned()).or_default();
         let place = if !lane.running && lane.waiters.is_empty() {
             lane.running = true;
+            lane.running_id = id;
             lane.running_owner = opts.owner;
             lane.running_private = opts.private;
             Place::Running
@@ -146,10 +152,13 @@ impl SessionTurns {
         if st.lanes.contains_key(session_id) {
             return None;
         }
+        st.next_id += 1;
+        let id = st.next_id;
         st.lanes.insert(
             session_id.to_owned(),
             Lane {
                 running: true,
+                running_id: id,
                 running_owner: opts.owner,
                 running_private: opts.private,
                 ..Lane::default()
@@ -174,6 +183,7 @@ impl SessionTurns {
             // A receiver dropped between its own cleanup and this handover is
             // gone: pass the lane on to the one after it.
             if next.tx.send(Ok(())).is_ok() {
+                lane.running_id = next.id;
                 lane.running_owner = next.owner;
                 lane.running_private = next.private;
                 lane.stopped = false;
@@ -244,6 +254,42 @@ impl SessionTurns {
             .is_some_and(|l| l.stopped)
     }
 
+    /// The running turn of this session: its reservation and owner.
+    #[must_use]
+    pub fn running_turn(&self, session_id: &str) -> Option<(u64, Option<String>)> {
+        self.state()
+            .lanes
+            .get(session_id)
+            .filter(|l| l.running)
+            .map(|l| (l.running_id, l.running_owner.clone()))
+    }
+
+    /// The running turn a message of its owner can still join (S5 point 5):
+    /// its reservation and owner, unless it is private (a companion
+    /// briefing), stopped, or its root agent already ended.
+    #[must_use]
+    pub fn joinable_turn(&self, session_id: &str) -> Option<(u64, Option<String>)> {
+        self.state()
+            .lanes
+            .get(session_id)
+            .filter(|l| {
+                l.running && !l.running_private && !l.stopped && l.ended_root != l.running_id
+            })
+            .map(|l| (l.running_id, l.running_owner.clone()))
+    }
+
+    /// Called inside the running turn once its root agent exists: when the
+    /// returned guard drops, that turn's root has ended and no parked
+    /// message joins it any more.
+    #[must_use]
+    pub fn root_runs(&self, session_id: &str) -> RootRun {
+        RootRun {
+            turns: self.clone(),
+            session_id: session_id.to_owned(),
+            turn: self.running_turn(session_id).map(|(t, _)| t),
+        }
+    }
+
     /// Is a turn of this session running (holding the lock)?
     #[must_use]
     pub fn is_running(&self, session_id: &str) -> bool {
@@ -298,6 +344,28 @@ impl SessionTurns {
         let out = turn.await;
         drop(place);
         Ok(out)
+    }
+}
+
+/// See [`SessionTurns::root_runs`].
+#[derive(Debug)]
+pub struct RootRun {
+    turns: SessionTurns,
+    session_id: String,
+    turn: Option<u64>,
+}
+
+impl Drop for RootRun {
+    fn drop(&mut self) {
+        let Some(turn) = self.turn else {
+            return;
+        };
+        if let Some(lane) = self.turns.state().lanes.get_mut(&self.session_id)
+            && lane.running
+            && lane.running_id == turn
+        {
+            lane.ended_root = turn;
+        }
     }
 }
 
@@ -422,6 +490,34 @@ mod tests {
         drop(c);
         assert!(!turns.is_running("s"));
         assert_eq!(turns.queued("s"), 0);
+    }
+
+    #[test]
+    fn a_turn_is_joinable_until_its_root_ended() {
+        let of = |user: &str| TurnOptions {
+            owner: Some(user.to_owned()),
+            ..TurnOptions::default()
+        };
+        let turns = SessionTurns::default();
+        let briefing = turns.reserve(
+            "s",
+            TurnOptions {
+                private: true,
+                ..of("u1")
+            },
+        );
+        assert_eq!(turns.joinable_turn("s"), None, "a private turn");
+        drop(briefing);
+        let turn = turns.reserve("s", of("u1"));
+        let next = turns.reserve("s", of("u1"));
+        let (id, owner) = turns.joinable_turn("s").expect("the starting turn");
+        assert_eq!(owner.as_deref(), Some("u1"));
+        drop(turns.root_runs("s"));
+        assert_eq!(turns.joinable_turn("s"), None, "its root ended");
+        drop(turn);
+        let (later, _) = turns.joinable_turn("s").expect("the next turn");
+        assert_ne!(later, id);
+        drop(next);
     }
 
     #[tokio::test]
