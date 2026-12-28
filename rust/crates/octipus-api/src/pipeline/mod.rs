@@ -821,11 +821,10 @@ async fn rate_limit(
     {
         return Ok(None);
     }
-    let workload = guards::rate_workload(path, &facts.method);
     if native.baseline_ip_limit > 0.0 {
         let (ok, _, retry) = check(
             db,
-            &format!("{workload}:ip:{}", ip()?),
+            &format!("api:ip:{}", ip()?),
             native.baseline_ip_limit,
             60,
         )
@@ -846,19 +845,13 @@ async fn rate_limit(
     if !max.is_finite() || max <= 0.0 {
         return Ok(None);
     }
-    let suffix = if workload == "indexing" {
-        ":indexing"
-    } else {
-        ""
+    let (ok, remaining, retry) = match check(db, &format!("user:rl:{}", user.id), max, 60).await {
+        Ok(r) => r,
+        Err(err) => {
+            tracing::debug!(%err, "Per-user rate-limit lookup failed; allowing request");
+            return Ok(None);
+        }
     };
-    let (ok, remaining, retry) =
-        match check(db, &format!("user:rl:{}{suffix}", user.id), max, 60).await {
-            Ok(r) => r,
-            Err(err) => {
-                tracing::debug!(%err, "Per-user rate-limit lookup failed; allowing request");
-                return Ok(None);
-            }
-        };
     extra.push((limit_name, js_num(max)));
     extra.push((remaining_name, js_num(remaining)));
     if ok {

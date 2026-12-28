@@ -137,7 +137,7 @@ impl Tab {
             .unwrap_or(0)
     }
 
-    async fn until(&self, what: &str, mut done: impl AsyncFnMut() -> bool) {
+    pub(super) async fn until(&self, what: &str, mut done: impl AsyncFnMut() -> bool) {
         let end = Instant::now() + WAIT;
         while !done().await {
             if Instant::now() > end {

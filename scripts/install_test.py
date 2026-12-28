@@ -3,13 +3,14 @@
 Run: python3 -B -m unittest discover -s scripts -p install_test.py -v
 
 scripts/install.sh and scripts/update.sh run against fake `git`, `cargo` and
-`octipus` programs that log their calls, so no build, network or database is
-needed. A real end-to-end install (cargo build, embedded Postgres, /health)
+`octipus` programs that log their calls, and the download path against a
+local fake release (file://), so no build, network or database is needed. A real end-to-end install (cargo build, embedded Postgres, /health)
 is the scripted run in the 6ab-C handoff; rust/scripts/install-fresh.sh
 covers the Docker image.
 """
 
 from pathlib import Path
+import json
 import os
 import re
 import subprocess
@@ -211,6 +212,149 @@ class InstallShTests(Harness):
         r = self.run_script([str(INSTALL), "--skip-setup"], OCTIPUS_WEB_DIST=str(self.dir / "empty"))
         self.assertEqual(r.returncode, 1)
         self.assertIn("no index.html", r.stderr)
+
+
+class DownloadInstallTests(Harness):
+    """The default path: a release archive (scripts/package-release.sh) from a local fake release."""
+
+    def setUp(self):
+        super().setUp()
+        self.app = self.dir / "app"
+        self.release = self.dir / "release"
+        built = self.dir / "built"
+        built.mkdir()
+        for b in ("octipus", "octipus-mcp"):
+            (built / b).write_text(f'#!/bin/sh\nprintf "{b} %s\\n" "$*" >> "$CALLS"\n')
+            (built / b).chmod(0o755)
+        web = self.dir / "web-dist"
+        web.mkdir()
+        (web / "index.html").write_text("<html>release</html>")
+        subprocess.run([str(ROOT / "scripts" / "package-release.sh"), "x86_64-unknown-linux-gnu", str(built),
+                        str(web), str(self.release), "v9.9.9"], check=True, capture_output=True)
+        self.tool("uname", '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n')
+        # Neither Git nor Cargo may be used on this path.
+        (self.tools / "cargo").unlink()
+        self.tool("git", '#!/bin/sh\nprintf "git %s\\n" "$*" >> "$CALLS"\nexit 1\n')
+        self.env.update(OCTIPUS_INSTALL_DIR=str(self.app), OCTIPUS_RELEASE_URL=self.release.as_uri(),
+                        OCTIPUS_SETUP_ADMIN_USER="admin", OCTIPUS_SETUP_ADMIN_PASS="fixture-pass")
+
+    def http(self, root):
+        import functools, http.server, threading
+        class Quiet(http.server.SimpleHTTPRequestHandler):
+            log_message = lambda *a: None
+        handler = functools.partial(Quiet, directory=str(root))
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_address[1]}"
+
+    def source_tools(self):
+        self.tool("cargo", CARGO)
+        self.tool("git", '#!/bin/bash\nprintf "git %s\\n" "$*" >> "$CALLS"\n'
+                  '[ "$1" != clone ] || mkdir -p "${@: -1}/.git" "${@: -1}/rust"\n')
+
+    def test_installs_the_archive_without_git_or_cargo(self):
+        r = self.run_script([str(INSTALL), "--non-interactive"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.lines(), ["octipus setup --non-interactive"])
+        for b in ("octipus", "octipus-mcp"):
+            self.assertTrue(os.access(self.dir / "bin" / b, os.X_OK), b)
+            self.assertFalse((self.app / "bin" / b).exists(), b)
+        self.assertEqual(os.readlink(self.dir / "bin" / "octi"), str(self.app / "bin" / "octi"))
+        self.assertEqual((self.app / "web" / "dist" / "index.html").read_text(), "<html>release</html>")
+        self.assertTrue((self.app / "rust/crates/octipus-db/migrations/meta/_journal.json").is_file())
+        self.assertTrue((self.app / "personas" / "octipus.yaml").is_file())
+        self.assertEqual((self.app / "VERSION").read_text().strip(), "v9.9.9")
+        # octipus_root(): the nearest package.json named "octipus" above the cwd.
+        pkg = json.loads((self.app / "package.json").read_text())
+        self.assertEqual((pkg["name"], pkg["version"]), ("octipus", "9.9.9"))
+        self.assertEqual([p.name for p in self.dir.iterdir() if ".new." in p.name], [])
+        self.assert_no_node()
+
+    def test_reinstall_replaces_shipped_trees_and_keeps_env(self):
+        self.assertEqual(self.run_script([str(INSTALL), "--skip-setup"]).returncode, 0)
+        (self.app / ".env").write_text("MASTER_KEY=keep\n")
+        (self.app / "docs" / "stale.md").write_text("old")
+        r = self.run_script([str(INSTALL), "--skip-setup"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse((self.app / "docs" / "stale.md").exists())
+        self.assertEqual((self.app / ".env").read_text(), "MASTER_KEY=keep\n")
+        self.assertEqual([p.name for p in self.app.iterdir() if p.name.endswith(".old")], [])
+
+    def test_checksum_mismatch_installs_nothing(self):
+        sha = self.release / "octipus-x86_64-unknown-linux-gnu.tar.gz.sha256"
+        sha.write_text("0" * 64 + "  octipus-x86_64-unknown-linux-gnu.tar.gz\n")
+        r = self.run_script([str(INSTALL), "--non-interactive"])
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("Checksum mismatch", r.stderr)
+        self.assertFalse(self.app.exists())
+        self.assertEqual(self.lines(), [])
+
+    def test_missing_checksum_file_is_an_error_not_a_fallback(self):
+        (self.release / "octipus-x86_64-unknown-linux-gnu.tar.gz.sha256").unlink()
+        r = self.run_script([str(INSTALL), "--non-interactive"])
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no readable", r.stderr)
+        self.assertFalse(self.app.exists())
+
+    def test_network_failure_is_an_error_not_a_fallback(self):
+        self.source_tools()
+        r = self.run_script([str(INSTALL), "--non-interactive"], OCTIPUS_RELEASE_URL="http://127.0.0.1:1")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("failed (curl exit 7", r.stderr)
+        self.assertIn("curl: (7)", r.stderr)
+        self.assertEqual(self.lines(), [])
+
+    def test_http_404_builds_from_source(self):
+        self.source_tools()
+        empty = self.dir / "no-assets"
+        empty.mkdir()
+        r = self.run_script([str(INSTALL), "--non-interactive"], OCTIPUS_RELEASE_URL=self.http(empty))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("building from source", r.stdout)
+        self.assertNotIn("curl:", r.stderr)
+        self.assertIn("cargo build --release --locked --bin octipus --bin octipus-mcp", self.lines())
+
+    def test_interrupted_first_install_is_finished_by_the_next_run(self):
+        # Killed mid-swap: the marker and a few trees, no VERSION or bin/octi yet.
+        (self.app / "docs.old").mkdir(parents=True)
+        (self.app / "web" / "dist").mkdir(parents=True)
+        (self.app / ".octipus-release").write_text("")
+        r = self.run_script([str(INSTALL), "--skip-setup"], OCTIPUS_INSTALL_DIR=f"{self.app}/")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue((self.app / "bin" / "octi").is_file())
+        self.assertEqual((self.app / "VERSION").read_text().strip(), "v9.9.9")
+        self.assertEqual([p.name for p in self.app.iterdir() if ".old" in p.name or ".new." in p.name], [])
+
+    def test_no_archive_for_a_release_install_refuses_to_clone(self):
+        self.assertEqual(self.run_script([str(INSTALL), "--skip-setup"]).returncode, 0)
+        self.source_tools()
+        for args, env in ((["--skip-setup"], {"OCTIPUS_RELEASE_URL": (self.dir / "none").as_uri()}),
+                          (["--skip-setup", "--from-source"], {})):
+            r = self.run_script([str(INSTALL), *args], **env)
+            self.assertEqual(r.returncode, 1, args)
+            self.assertIn("is a release installation", r.stderr)
+        self.assertFalse([c for c in self.lines() if c.startswith(("git", "cargo build"))], self.lines())
+        self.assertTrue((self.app / "bin" / "octi").is_file())
+
+    def test_foreign_non_empty_directory_is_left_alone(self):
+        self.app.mkdir()
+        (self.app / "docs").mkdir()
+        (self.app / "docs" / "mine.md").write_text("mine")
+        r = self.run_script([str(INSTALL), "--skip-setup"])
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("not an Octipus installation", r.stderr)
+        self.assertEqual((self.app / "docs" / "mine.md").read_text(), "mine")
+
+    def test_octi_update_reruns_the_installer(self):
+        r = self.run_script([str(INSTALL), "--skip-setup"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        (self.app / ".env").write_text("STORAGE_MODE=embedded\n")
+        r = self.run_script([str(self.app / "scripts" / "update.sh")])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.lines(), ["octipus migrate", "octipus seed"])
+        self.assertTrue((self.app / "scripts" / "install.sh").is_file())
 
 
 class UpdateShTests(Harness):

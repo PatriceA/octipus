@@ -9,6 +9,9 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Codex app-server controls.** Stop a running Codex turn, review eligible
+  native approvals, and use ChatGPT rate-limit reset times. Personal Codex
+  models can sign in through the ChatGPT device-code flow in My models.
 - **`octipus://` links.** `octipus://new?prompt=…` opens the desktop app on a
   new chat with that text, not sent. Links, on the web too, can name a `role`
   and a `workspace`, and a `SKILL.md` can declare an `example-prompt` for
@@ -1111,6 +1114,18 @@ labels reflect blast radius, not contract guarantees.
 
 - **Files can be dropped on the chat in the desktop app.** The app's window kept
   every dropped file to itself, so the composer never saw it.
+
+### Removed
+
+- **CocoIndex Code.** The optional code index on the Knowledge page, its
+  `/api/code-index/cocoindex` routes and embedding proxy, and the managed
+  `cocoindex-code` MCP server are gone. Upgrading removes that server from the
+  MCP server list; the `ccc` package and its index under
+  `~/.octipus/cocoindex-code` are not touched and can be deleted by hand.
+  Deleting a workspace no longer removes its CocoIndex index folders, so
+  existing ones stay on disk until removed by hand.
+  Repository maps and symbols (see [MULTI-REPO.md](docs/MULTI-REPO.md)) work
+  as before.
 
 ### Rust port
 

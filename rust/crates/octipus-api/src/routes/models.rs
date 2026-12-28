@@ -7,6 +7,8 @@
 pub(crate) mod admin;
 #[path = "models_cli.rs"]
 pub(crate) mod cli;
+#[path = "models_codex_login.rs"]
+pub(crate) mod codex_login;
 #[path = "models_hwfit.rs"]
 mod hwfit;
 #[path = "models_me.rs"]
@@ -144,6 +146,18 @@ pub(crate) fn mount() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         ),
         (r("GET", "/api/me/models"), get(me::list)),
         (r("POST", "/api/me/models"), post(me::post)),
+        (
+            r("POST", "/api/me/models/codex/login"),
+            post(codex_login::start),
+        ),
+        (
+            r("GET", "/api/me/models/codex/login"),
+            get(codex_login::status),
+        ),
+        (
+            r("DELETE", "/api/me/models/codex/login"),
+            delete(codex_login::cancel),
+        ),
         (r("PATCH", "/api/me/models/{slug}"), patch(me::patch)),
         (r("DELETE", "/api/me/models/{slug}"), delete(me::delete)),
     ]

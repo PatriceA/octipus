@@ -312,17 +312,30 @@ impl CliTool {
 /// `cliQuotaKey`.
 #[must_use]
 pub fn cli_quota_key(provider: &str, owner: Option<&CredentialOwner>) -> String {
-    owner.map_or_else(
-        || provider.to_owned(),
-        |o| format!("{provider}:user:{}", o.user_id),
-    )
+    match owner {
+        Some(o) if provider == "codex-cli" && o.token.is_none() => {
+            format!("{provider}:chatgpt:user:{}", o.user_id)
+        }
+        Some(o) => format!("{provider}:user:{}", o.user_id),
+        None => provider.to_owned(),
+    }
 }
 
 /// Whose CLI login a run uses (`CliCredentialOwner`); `None` is the install's.
 #[derive(Debug, Clone)]
 pub struct CredentialOwner {
     pub user_id: String,
-    pub token: String,
+    pub token: Option<String>,
+}
+
+impl CredentialOwner {
+    /// Identifies the managed subscription home for a saved thread.
+    #[must_use]
+    pub fn chatgpt_scope(&self) -> Option<String> {
+        self.token
+            .is_none()
+            .then(|| format!("chatgpt:{}", self.user_id))
+    }
 }
 
 type Env = Vec<(String, String)>;
@@ -469,6 +482,21 @@ const SERVER_AUTH_VARS: [&str; 13] = [
     "META_API_KEY",
 ];
 
+const PERSONAL_CODEX_DIR: &str = ".codex-chatgpt";
+
+fn personal_cli_home(workspace_root: &Path, user: &str) -> Option<PathBuf> {
+    if user.len() != 36 || uuid::Uuid::try_parse(user).is_err() {
+        return None;
+    }
+    Some(workspace_root.join("users").join(user).join("cli-home"))
+}
+
+/// The owner's isolated home for a managed subscription login.
+#[must_use]
+pub fn personal_codex_home(workspace_root: &Path, user: &str) -> Option<PathBuf> {
+    Some(personal_cli_home(workspace_root, user)?.join(PERSONAL_CODEX_DIR))
+}
+
 /// `cliEnvFor`: an install row keeps `buildChildEnv`; a personal row runs in
 /// its owner's CLI home with only the owner's token.
 ///
@@ -492,16 +520,8 @@ pub fn cli_env_for(
     };
     let mut env = build_child_env(tool.model_provider, tool_env, false, process);
     env.retain(|(k, _)| !SERVER_AUTH_VARS.contains(&k.as_str()));
-    let uuid = uuid::Uuid::try_parse(&owner.user_id)
-        .ok()
-        .filter(|_| owner.user_id.len() == 36);
-    if uuid.is_none() {
-        return Err(format!("Invalid CLI credential owner: {}", owner.user_id));
-    }
-    let home = workspace_root
-        .join("users")
-        .join(&owner.user_id)
-        .join("cli-home");
+    let home = personal_cli_home(workspace_root, &owner.user_id)
+        .ok_or_else(|| format!("Invalid CLI credential owner: {}", owner.user_id))?;
     {
         use std::os::unix::fs::DirBuilderExt as _;
         std::fs::DirBuilder::new()
@@ -516,15 +536,24 @@ pub fn cli_env_for(
     set(&mut env, "CLAUDE_CONFIG_DIR", format!("{h}/.claude"));
     set(&mut env, "CODEX_HOME", format!("{h}/.codex"));
     set(&mut env, "XDG_CONFIG_HOME", format!("{h}/.config"));
+    let Some(token) = owner.token.as_ref() else {
+        return if tool.adapter == "Codex CLI" {
+            // Avoid mixing this user's ChatGPT login with their API-key rows.
+            set(&mut env, "CODEX_HOME", format!("{h}/{PERSONAL_CODEX_DIR}"));
+            Ok(env)
+        } else {
+            Err(format!("{} requires a personal token", tool.name))
+        };
+    };
     let var = match tool.model_provider {
-        "anthropic" if owner.token.starts_with("sk-ant-api") => "ANTHROPIC_API_KEY",
+        "anthropic" if token.starts_with("sk-ant-api") => "ANTHROPIC_API_KEY",
         "anthropic" => "CLAUDE_CODE_OAUTH_TOKEN",
         "openai" => "OPENAI_API_KEY",
         "google" => "GEMINI_API_KEY",
         "mistral" => "MISTRAL_API_KEY",
         _ => return Err(format!("{} cannot run on a personal credential", tool.name)),
     };
-    set(&mut env, var, owner.token.clone());
+    set(&mut env, var, token.clone());
     Ok(env)
 }
 
@@ -849,6 +878,32 @@ pub struct ResolvedSettings {
 pub struct QuotaStatus {
     pub exhausted: bool,
     pub resets_at: Option<String>,
+}
+
+/// A provider-wide reset is governed by the last exhausted Codex window to
+/// reset. Additional model buckets and expired windows cannot block a run.
+fn codex_quota_reset(
+    windows: &Map<String, Value>,
+    now: chrono::DateTime<chrono::Utc>,
+    require_confirmation: bool,
+) -> Option<String> {
+    ["codex/primary", "codex/secondary"]
+        .into_iter()
+        .filter_map(|key| {
+            let window = windows.get(key)?;
+            if require_confirmation && window["quotaReached"] != true {
+                return None;
+            }
+            let full = window["usedPercent"].as_f64().is_some_and(|p| p >= 100.0);
+            let reset = chrono::DateTime::parse_from_rfc3339(window["resetsAt"].as_str()?).ok()?;
+            (full && reset > now).then_some(reset)
+        })
+        .max()
+        .map(|reset| {
+            reset
+                .to_utc()
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+        })
 }
 
 /// The services a CLI invocation reaches outside this crate.
@@ -1538,6 +1593,7 @@ struct Invocation {
     fingerprint: String,
     model_name: Option<String>,
     owner_id: Option<String>,
+    credential_scope: Option<String>,
     start_iteration: u32,
     session_writes: Effects,
     context_writes: Effects,
@@ -1585,6 +1641,9 @@ impl Invocation {
         }
         if let Some(o) = &self.owner_id {
             rec["credentialOwner"] = json!(o);
+        }
+        if let Some(scope) = &self.credential_scope {
+            rec["credentialScope"] = json!(scope);
         }
         rec
     }
@@ -2483,7 +2542,8 @@ impl CliWorker {
     }
 
     /// `stop()`: the user or the parent stopped this worker. False when the
-    /// run had already ended (nothing was stopped).
+    /// run had already ended (nothing was stopped). The runner interrupts an
+    /// active Codex turn before reaping its process.
     pub fn stop(&self) -> bool {
         {
             let mut sh = self.lock();
@@ -2629,6 +2689,8 @@ impl CliWorker {
         let settings = &resolved.settings;
         let owner = resolved.owner.as_ref();
         let owner_id = owner.map(|o| o.user_id.clone());
+        let credential_scope = owner.and_then(CredentialOwner::chatgpt_scope);
+        let resume_owner = credential_scope.as_deref().or(owner_id.as_deref());
         let quota_key = cli_quota_key(tool.quota_provider, owner);
         {
             let mut d = Map::new();
@@ -2712,12 +2774,11 @@ impl CliWorker {
         if resume_style(adapter).is_some() && !setup.room {
             if setup.root {
                 store = Some(StoreKey {
-                    key: root_cli_session_key(adapter, owner_id.as_deref()),
+                    key: root_cli_session_key(adapter, resume_owner),
                     root: true,
                 });
             } else if let Some(rk) = setup.resume_key.as_deref().filter(|k| !k.is_empty()) {
-                let key =
-                    child_cli_session_key(adapter, &owned_resume_key(rk, owner_id.as_deref()));
+                let key = child_cli_session_key(adapter, &owned_resume_key(rk, resume_owner));
                 if claim_cli_session(&setup.session_id, &key, &setup.agent_id) {
                     store = Some(StoreKey { key, root: false });
                 } else {
@@ -3261,6 +3322,7 @@ impl CliWorker {
             fingerprint: fingerprint.clone(),
             model_name: resolved.model_name.clone(),
             owner_id: owner_id.clone(),
+            credential_scope,
             start_iteration,
             session_writes: Effects::new(),
             context_writes: Effects::new(),
@@ -3455,23 +3517,43 @@ impl CliWorker {
         self.host
             .record_usage(record, code != Some(0) || aborted || run_error.is_some())
             .await;
-        // Only the install's login has a status panel to show it on.
-        if owner.is_none() && !plan_usage.is_empty() {
-            let windows = plan_usage.into_iter().map(|(_, w)| w).collect();
+        let is_codex = tool.quota_provider == "codex-cli";
+        let now = chrono::Utc::now();
+        let codex_confirmed_reset = is_codex
+            .then(|| codex_quota_reset(&plan_usage, now, true))
+            .flatten();
+        let codex_observed_reset = is_codex
+            .then(|| codex_quota_reset(&plan_usage, now, false))
+            .flatten();
+        // Codex can report subscription windows for either credential owner.
+        // The other providers still report usage only for the install's login.
+        if (owner.is_none() || is_codex) && !plan_usage.is_empty() {
+            let windows = plan_usage
+                .into_values()
+                .map(|mut window| {
+                    if let Some(fields) = window.as_object_mut() {
+                        fields.remove("quotaReached");
+                    }
+                    window
+                })
+                .collect();
             self.host.record_plan_usage(&quota_key, windows).await;
         }
-        // The vendor said its subscription allowance is spent (muse): the next
+        // The vendor said its subscription allowance is spent: the next
         // run would fail, so the quota is marked now, until the reported reset.
-        let allowance_spent = allowance
-            .as_ref()
-            .and_then(|a| a.get("usedPercent"))
-            .and_then(Value::as_f64)
-            .is_some_and(|p| p >= 100.0);
-        let allowance_resets = allowance
-            .as_ref()
-            .and_then(|a| a.get("resetsAt"))
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+        let allowance_spent = codex_confirmed_reset.is_some()
+            || allowance
+                .as_ref()
+                .and_then(|a| a.get("usedPercent"))
+                .and_then(Value::as_f64)
+                .is_some_and(|p| p >= 100.0);
+        let allowance_resets = codex_confirmed_reset.or_else(|| {
+            allowance
+                .as_ref()
+                .and_then(|a| a.get("resetsAt"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
         if allowance_spent {
             self.host
                 .mark_exhausted(&quota_key, allowance_resets.clone())
@@ -3569,7 +3651,8 @@ impl CliWorker {
             } else {
                 None
             }
-            .or_else(|| provider_reset_at(&evidence));
+            .or_else(|| provider_reset_at(&evidence))
+            .or(codex_observed_reset);
             if !allowance_spent {
                 self.host
                     .mark_exhausted(&quota_key, resets_at.clone())
@@ -3704,6 +3787,54 @@ impl Drop for MuseGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_personal_chatgpt_quota_does_not_block_the_same_users_api_key() {
+        let subscription = CredentialOwner {
+            user_id: "owner".into(),
+            token: None,
+        };
+        let api = CredentialOwner {
+            user_id: "owner".into(),
+            token: Some("example".into()),
+        };
+        assert_eq!(
+            cli_quota_key("codex-cli", Some(&subscription)),
+            "codex-cli:chatgpt:user:owner"
+        );
+        assert_eq!(
+            cli_quota_key("codex-cli", Some(&api)),
+            "codex-cli:user:owner"
+        );
+        assert_eq!(cli_quota_key("codex-cli", None), "codex-cli");
+    }
+
+    #[test]
+    fn codex_quota_uses_current_account_windows_and_the_latest_reset() {
+        let now = "2027-01-01T10:00:00Z".parse().unwrap();
+        let mut windows = json!({
+            "codex/primary": {"usedPercent": 100, "resetsAt": "2027-01-01T14:00:00+02:00"},
+            "codex/secondary": {"usedPercent": 100, "quotaReached": true, "resetsAt": "2027-01-02T00:00:00Z"},
+            "codex_other/primary": {"usedPercent": 100, "quotaReached": true, "resetsAt": "2027-02-01T00:00:00Z"},
+        }).as_object().unwrap().clone();
+        let latest = "2027-01-02T00:00:00.000Z";
+        assert_eq!(
+            codex_quota_reset(&windows, now, true).as_deref(),
+            Some(latest)
+        );
+        assert_eq!(
+            codex_quota_reset(&windows, now, false).as_deref(),
+            Some(latest)
+        );
+        windows["codex/secondary"]["resetsAt"] = json!("2027-01-01T09:00:00Z");
+        assert_eq!(codex_quota_reset(&windows, now, true), None);
+        assert_eq!(
+            codex_quota_reset(&windows, now, false).as_deref(),
+            Some("2027-01-01T12:00:00.000Z")
+        );
+        windows["codex/primary"]["usedPercent"] = json!(42);
+        assert_eq!(codex_quota_reset(&windows, now, false), None);
+    }
 
     /// As Codex 0.180.0 writes it when its session file is gone.
     #[test]

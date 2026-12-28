@@ -19,13 +19,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
-const GROUPS: [&str; 5] = [
-    "channels",
-    "documents",
-    "scan-folders",
-    "code-index",
-    "media",
-];
+const GROUPS: [&str; 4] = ["channels", "documents", "scan-folders", "media"];
 const OWNER: &str = "91aae777-e3dd-4128-ab23-a7975c6383d9";
 const OTHER: &str = "8f00ed44-20ab-4392-a3b6-a6075552864d";
 
@@ -56,7 +50,7 @@ fn native_mounts_cover_group_d_contract() {
             ))
         })
         .collect::<BTreeSet<_>>();
-    assert_eq!(expected.len(), 26);
+    assert_eq!(expected.len(), 22);
     assert_eq!(actual, expected);
 }
 
@@ -132,7 +126,6 @@ async fn group_d_auth_and_personal_scope_without_node() {
         "/api/me/group-channels",
         "/api/documents",
         "/api/scan-folders",
-        "/api/code-index/cocoindex",
     ] {
         let (status, _) = call(&app, Method::GET, path, None).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");

@@ -2,9 +2,9 @@
 
 ## Before you start
 
-- Git 2.31 or newer and the Rust 1.101.0 toolchain (`cargo`, from [rustup.rs](https://rustup.rs)). The backend is the Rust `octipus` binary; installing, running and updating it needs no Node.js.
-- Linux, macOS or WSL2: Bash and curl, plus a C/C++ toolchain to compile the backend. On Windows, Octipus runs inside WSL2 or Docker; the backend does not run natively on Windows.
-- A model: an API key for a hosted provider, or a running Ollama with a downloaded model. Embedded storage (the default) runs a bundled PostgreSQL with pgvector inside the data directory; it needs no Docker, PostgreSQL, Redis or Valkey. The bundle is downloaded once, when the backend is compiled.
+- Linux, macOS or WSL2 with Bash, curl and tar. The one-command installer downloads a prebuilt release; installing, running and updating the backend (the Rust `octipus` binary) needs no Node.js. On Windows, Octipus runs inside WSL2 or Docker; the backend does not run natively on Windows.
+- Only for a source build (`--from-source`, or a platform without a release archive): Git 2.31 or newer, a C/C++ toolchain and the Rust 1.101.0 toolchain (`cargo`, from [rustup.rs](https://rustup.rs)).
+- A model: an API key for a hosted provider, or a running Ollama with a downloaded model. Embedded storage (the default) runs a bundled PostgreSQL with pgvector inside the data directory; it needs no Docker, PostgreSQL, Redis or Valkey. The bundle is part of the `octipus` binary.
 - Vendor CLI subscriptions are another option: install and authenticate the vendor CLI separately, then add its CLI model in Models. If other people will use this install, read [Subscription logins and provider terms](CLI-AGENTS.md#subscription-logins-and-provider-terms) first.
 
 ## One-command installer
@@ -21,11 +21,17 @@ On Windows, install WSL2 with `wsl --install` and run the installer in its
 Linux shell. If you installed a web bundle, open the URL printed by the
 installer in your Windows browser. Docker is also supported.
 
-`--quick` uses embedded storage with the default data directory, host and port, asks only for the administrator's username and password, and finishes by starting the backend. Embedded storage needs the bundled PostgreSQL, which is built for Linux x86_64 only; on other platforms (macOS, ARM Linux) the installer stops before building and asks for `OCTIPUS_SETUP_STORAGE=external` with `OCTIPUS_SETUP_DATABASE_URL`, or use Docker. Existing Node installations are upgraded as described in [Upgrading from the Node backend](#upgrading-from-the-node-backend).
+`--quick` uses embedded storage with the default data directory, host and port, asks only for the administrator's username and password, and finishes by starting the backend. Embedded storage needs the bundled PostgreSQL, which is built for Linux x86_64 only; on other platforms (macOS, ARM Linux) the installer stops before installing and asks for `OCTIPUS_SETUP_STORAGE=external` with `OCTIPUS_SETUP_DATABASE_URL`, or use Docker. Existing Node installations are upgraded as described in [Upgrading from the Node backend](#upgrading-from-the-node-backend).
 
-The installer clones `main` into `~/.octipus/app`, or fast-forwards an existing clone, and compiles `octipus` and `octipus-mcp` with `cargo build --release --locked`. The first build takes several minutes. It copies both binaries and the `octi` launcher into `~/.local/bin`, installs the prebuilt web app when `OCTIPUS_WEB_DIST` names one, and runs `octipus setup --non-interactive`. Setup writes `.env` (secrets, storage, host and port), applies the database migrations and system seeds, starts the backend temporarily, creates the administrator and the provider settings, and stops it again. This is a source installation of the current development branch, not a pinned release binary.
+The installer downloads `octipus-<target>.tar.gz` and its `.sha256` from the latest GitHub Release (`OCTIPUS_VERSION=v0.9` picks a tag; `OCTIPUS_RELEASE_URL` replaces the download directory, for a mirror), refuses an archive whose checksum does not match, and unpacks it into `~/.octipus/app`: the web app (`web/dist`), the database migrations, the personas, the product docs and the `octi` launcher. It installs `octipus` and `octipus-mcp` into `~/.local/bin` and links `octi` there. The Linux x86_64 download is about 170 MB and the installation takes about 330 MB on disk (the `octipus` binary with its bundled PostgreSQL is 270 MB of it), plus the data directory (about 200 MB for a fresh embedded database); it finishes in seconds plus the download time. Archives are built for Linux x86_64 (`x86_64-unknown-linux-gnu`, glibc 2.36 or newer) and, when those release builds succeed, for ARM Linux (`aarch64-unknown-linux-gnu`) and Apple Silicon macOS (`aarch64-apple-darwin`). Releases up to v0.8.0 carry no archive; until a newer release is published the installer builds from source.
 
-The backend serves the web app on its own port from `web/dist`. `OCTIPUS_WEB_DIST` is a built web app as a directory or a `.tar.gz` path or URL; its files may sit at the top level or in one `dist/` directory. Without it, and without an existing `web/dist` in the checkout, the backend serves the API only.
+The `.sha256` file comes from the same release as the archive, so it only proves that the download is complete and unchanged in transit; it does not prove who built it. Each archive also carries a signed build-provenance attestation from the release workflow. To check that an archive was built by this repository's release workflow, download it and run `gh attestation verify octipus-x86_64-unknown-linux-gnu.tar.gz --repo PatriceA/octipus` (GitHub CLI; the installer itself does not need it). Downloads use HTTPS only, unless you set `OCTIPUS_RELEASE_URL` yourself.
+
+The installer builds from source instead when you pass `--from-source`, when `~/.octipus/app` is already a Git checkout (an earlier source installation keeps updating from source), or when the release has no archive for your platform (HTTP 404). Any other download failure, or an archive without its `.sha256`, stops the installer instead. It never clones into a release installation or another non-empty directory: to switch a release installation to source, install into an empty `OCTIPUS_INSTALL_DIR`. It then clones `main` into `~/.octipus/app`, or fast-forwards an existing clone, and compiles `octipus` and `octipus-mcp` with `cargo build --release --locked`. A source build needs about 5.5 GB of disk (Rust toolchain 0.7 GB, crate sources 1 GB, build directory 3.1 GB), up to 10 GB of RAM, and about ten minutes on a 24-core machine (longer on smaller ones). It installs the web app only when `OCTIPUS_WEB_DIST` names a built one.
+
+Both paths then run `octipus setup --non-interactive`. Setup writes `.env` (secrets, storage, host and port), applies the database migrations and system seeds, starts the backend temporarily, creates the administrator and the provider settings, and stops it again.
+
+The backend serves the web app on its own port from `web/dist`. `OCTIPUS_WEB_DIST` replaces it with a built web app as a directory or a `.tar.gz` path or URL; its files may sit at the top level or in one `dist/` directory. A source installation without it, and without an existing `web/dist` in the checkout, serves the API only.
 
 ```bash
 octi start           # migrations are already applied; starts the backend
@@ -36,7 +42,7 @@ octi logs
 octi stop
 ```
 
-Flags: `--quick`; `--start` starts the backend after setup; `--skip-setup` builds and installs only (on an existing `.env` it applies migrations and seeds); `--non-interactive` never prompts and reads the `OCTIPUS_SETUP_*` variables (see Headless setup); `--desktop` also installs the desktop client's Tauri system libraries. Pass flags after `bash -s --`. Without `--non-interactive`, the installer asks for the administrator account on the terminal unless `OCTIPUS_SETUP_ADMIN_USER` and `OCTIPUS_SETUP_ADMIN_PASS` are set.
+Flags: `--quick`; `--start` starts the backend after setup; `--skip-setup` installs only (on an existing `.env` it applies migrations and seeds); `--non-interactive` never prompts and reads the `OCTIPUS_SETUP_*` variables (see Headless setup); `--desktop` also installs the desktop client's Tauri system libraries; `--from-source` builds from a Git checkout instead of downloading. Pass flags after `bash -s --`. Without `--non-interactive`, the installer asks for the administrator account on the terminal unless `OCTIPUS_SETUP_ADMIN_USER` and `OCTIPUS_SETUP_ADMIN_PASS` are set.
 
 ## Manual source installation
 
@@ -99,7 +105,9 @@ policy](../scripts/audit-allowlist.README.md) for exceptions and review dates.
 
 ## Updates
 
-`octi update` (on an installation that already runs the Rust backend) updates a clean Git-checkout installation from its upstream branch: it fast-forwards, rebuilds `octipus` and `octipus-mcp`, replaces the copies the installer put on PATH, stops a running backend, applies migrations and seeds, and starts the backend again if it was running. `octi update --dry-run` prints the steps without changing anything. It refuses a checkout with local changes or without an upstream. The script is `scripts/update.sh`; it uses no Node.js.
+On a release-archive installation, `octi update` reruns the installer with `--skip-setup`: it downloads the latest release over the installed one (keeping `.env`), stops a running backend, applies migrations and seeds, and starts it again if it was running.
+
+On a source installation, `octi update` (on an installation that already runs the Rust backend) updates a clean Git-checkout installation from its upstream branch: it fast-forwards, rebuilds `octipus` and `octipus-mcp`, replaces the copies the installer put on PATH, stops a running backend, applies migrations and seeds, and starts the backend again if it was running. `octi update --dry-run` prints the steps without changing anything. It refuses a checkout with local changes or without an upstream. The script is `scripts/update.sh`; it uses no Node.js.
 
 ### Upgrading from the Node backend
 
