@@ -427,8 +427,7 @@ async fn run(state: &AppState, db: &PgPool, id: &str, token: &str) -> Result<(),
             token.to_owned(),
         ));
         format!(
-            "Companion verified that the owner asked to start implementation of the current saved work plan. The exact owner instruction was {quote:?}. Continue that plan within its original scope. Individual tool and pipeline approvals still apply.\n\n{}",
-            delegated(&message)
+            "{DELEGATED_HEADER}\n\nCompanion verified that the owner asked to start implementation of the current saved work plan. The exact owner instruction was {quote:?}. Continue that plan within its original scope. Individual tool and pipeline approvals still apply."
         )
     } else {
         delegated(&message)
