@@ -55,7 +55,7 @@ use octipus_agent::work_plan::{WorkPlanState, add_plan_feedback};
 use octipus_models::js;
 use octipus_models::registry::{ModelConfigRow, ModelRegistry};
 use octipus_models::resolve::{Requester, TOPICS, resolve_by_name, resolve_by_topic};
-use octipus_models::workspace::ResolveError;
+use octipus_models::workspace::{ResolveError, workspace_settings};
 use octipus_tools::cli_agent::worker::cli_tool_for;
 use octipus_tools::environment::path_in_environment;
 use serde_json::{Map, Value, json};
@@ -1646,7 +1646,16 @@ pub(crate) async fn model_controls(
             let runs: Vec<Value> = runs.iter().map(|r| parse_row(r)).collect::<Result<_, _>>()?;
             let registry = ModelRegistry::new(db.clone());
             let mut bindings: Vec<Value> = vec![];
+            // Work of the conversation can come to every setting of its
+            // workspace: one that cannot be used is shown before it does.
             let mut problems: Vec<String> = vec![];
+            for set in workspace_settings(&registry, s.workspace_id(), Some(&user)).await? {
+                match set.model(&registry).await {
+                    Ok(_) => {}
+                    Err(ResolveError::Workspace(why)) => problems.push(why),
+                    Err(ResolveError::Db(e)) => return Err(e.into()),
+                }
+            }
             let lanes = TOPICS.iter().filter(|(_, kind)| *kind == "text");
             // The agents of each topic, and the chat itself where the
             // workspace sets a model for its role.
@@ -1654,13 +1663,8 @@ pub(crate) async fn model_controls(
                 let who = Requester { role, ..requester(&user, s.workspace_id()) };
                 let row = match resolve_by_topic(&registry, &no_space, who, topic, false, false).await {
                     Ok(row) => row,
-                    // A turn fails with it: shown before one starts.
-                    Err(ResolveError::Workspace(why)) => {
-                        if !problems.contains(&why) {
-                            problems.push(why);
-                        }
-                        continue;
-                    }
+                    // Among the problems.
+                    Err(ResolveError::Workspace(_)) => continue,
                     Err(ResolveError::Db(e)) => return Err(e.into()),
                 };
                 let Some(row) = row.filter(|r| r.provider == "cli") else { continue };

@@ -525,6 +525,49 @@ async fn background_jobs_run_on_the_background_model_of_the_workspace() {
     drop(pg);
 }
 
+/// Everything the workspace sets is checked before work comes to it: the
+/// panel names a role, a backup, an executor and a background model that
+/// went away, although the chat itself runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_model_panel_names_every_setting_that_cannot_be_used() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let _folders = Folders::new(&pool, &fake).await;
+    add(&pool, &["off-model", "good-model"]).await;
+    let app = router(whole(&pool));
+    let mut set = everywhere("good-model");
+    set.extend([
+        role("writing", "off-model"),
+        topic("research", "backup", "off-model"),
+        topic("build", "executor", "off-model"),
+        topic("background", "primary", "off-model"),
+    ]);
+    save(&app, WS_A, set).await;
+    assert_eq!(controls(&app).await["problems"], json!([]));
+    exec(
+        &pool,
+        "UPDATE model_config SET is_enabled = false WHERE name = 'off-model'",
+    )
+    .await;
+    let problems = controls(&app).await["problems"].clone();
+    assert_eq!(problems.as_array().unwrap().len(), 4, "{problems}");
+    for what in [
+        "the role 'writing'",
+        "the backup of the topic 'research'",
+        "the executor of the topic 'build'",
+        "the topic 'background'",
+    ] {
+        let line = format!("uses the model 'off-model' for {what}, but it is turned off");
+        assert!(problems.to_string().contains(&line), "{line}: {problems}");
+    }
+    let (status, _) = chat(&app, "STILL-RUN").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(asked(&fake, "STILL-RUN").await, "good-model");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
 /// A forked child goes on with its parent's model, and shows as well that the
 /// workspace chose it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
