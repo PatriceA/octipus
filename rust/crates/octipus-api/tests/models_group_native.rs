@@ -670,7 +670,7 @@ fn group_b_contract_operations_have_native_mounts() {
             );
         }
     }
-    assert_eq!(scoped, 52);
+    assert_eq!(scoped, 55);
 }
 
 /// N1 wave 2 (b2): the rest of `models`, `/api/me/models` and `/v1/models`,
