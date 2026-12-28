@@ -154,6 +154,7 @@ export interface PostOutcome {
   messageId: string;
   clientId?: string;
   notQueued?: string;
+  delivery?: 'steered' | 'context';
   commandResult?: string;
   message?: RoomMessage;
 }

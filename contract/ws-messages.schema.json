@@ -926,6 +926,14 @@
           "description": "A room command's answer (`/status`, `/stop`, …), for the poster only.",
           "type": "string"
         },
+        "delivery": {
+          "description": "Set when a turn runs (steering S11b): `steered` went into the poster's running turn, `context` reached it as a note.",
+          "enum": [
+            "steered",
+            "context"
+          ],
+          "type": "string"
+        },
         "messageId": {
           "type": "string"
         },

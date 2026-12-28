@@ -3188,6 +3188,7 @@ CREATE TABLE public.room_modes (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     last_probe_at timestamp with time zone,
     last_probed_message_id uuid,
+    listen_in boolean DEFAULT true NOT NULL,
     CONSTRAINT room_modes_max_unprompted_per_day_check CHECK (((max_unprompted_per_day >= 1) AND (max_unprompted_per_day <= 100))),
     CONSTRAINT room_modes_min_minutes_between_check CHECK (((min_minutes_between >= 0) AND (min_minutes_between <= 1440))),
     CONSTRAINT room_modes_mode_check CHECK ((mode = ANY (ARRAY['mention'::text, 'listen'::text, 'proactive'::text]))),

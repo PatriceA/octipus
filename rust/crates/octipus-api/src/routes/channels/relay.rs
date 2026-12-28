@@ -63,7 +63,8 @@ async fn relay(db: &PgPool, room: &str, message: &str) -> Result<(), String> {
         "SELECT m.role::text, m.content, coalesce(m.metadata, '{}'::jsonb)::text, u.username,
                 g.channel_type, g.channel_id, r.thread_id,
                 EXISTS(SELECT 1 FROM messages q WHERE q.id::text = m.metadata->>'replyTo'
-                         AND q.session_id = m.session_id AND q.metadata ? 'bridged')
+                         AND q.session_id = m.session_id AND q.metadata ? 'bridged'
+                         AND NOT q.metadata ? 'steered')
          FROM messages m
          JOIN sessions s ON s.id = m.session_id AND s.room_visibility = 'space'
          JOIN group_channel_rooms r ON r.session_id = s.id
@@ -115,7 +116,8 @@ fn relay_text(
     let text = match role {
         // ponytail: the answer to a post from the platform goes back from
         // `group::bridged_reply` (as a reply, after the requester's access
-        // is read again), not here; Node relays it here too.
+        // is read again), not here; Node relays it here too. A steered post
+        // (S11b) has no waiting reply: its answer comes here.
         "assistant" if answers_bridged => return None,
         "assistant" => super::inbound::for_channel(content),
         "user" => format!(

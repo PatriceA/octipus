@@ -641,6 +641,51 @@ pub fn provider_reset_at(message: &str) -> Option<String> {
     })
 }
 
+/// Waits for a provider's usage limit without a completed stage before the run
+/// stays paused: hourly tries for a week, the longest limit known, and a day.
+const MOST_QUOTA_WAITS: u64 = 200;
+
+pub(crate) const WAITED_TOO_OFTEN: &str =
+    "It has waited too often to try again by itself: resume it when the limit is over.";
+
+/// The metadata that wakes a run which only a usage limit stopped, at `until`;
+/// `None` once it has waited too often. `quotaWait` marks that resume as going
+/// on with the same work; `quotaWaits` counts up until a stage completes.
+#[must_use]
+pub(crate) fn quota_wake(metadata: &serde_json::Value, until: &str) -> Option<serde_json::Value> {
+    let waits = metadata["quotaWaits"].as_u64().unwrap_or(0) + 1;
+    (waits <= MOST_QUOTA_WAITS).then(
+        || serde_json::json!({ "resumeAfter": until, "quotaWait": true, "quotaWaits": waits }),
+    )
+}
+
+/// "It resumes by itself at 2026-01-31 14:05 UTC."
+#[must_use]
+pub(crate) fn resumes_at(until: &str) -> String {
+    match (until.get(..10), until.get(11..16)) {
+        (Some(day), Some(time)) => format!("It resumes by itself at {day} {time} UTC."),
+        _ => format!("It resumes by itself at {until}."),
+    }
+}
+
+/// When a run paused on a usage limit goes on: a minute after the reset the
+/// provider reported, else in an hour.
+#[must_use]
+pub(crate) fn quota_resume_at(
+    resets_at: Option<&str>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> String {
+    let reported = resets_at
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .map(|at| at.with_timezone(&chrono::Utc))
+        // A reset weeks away is a misread, not a limit.
+        .filter(|at| *at > now && *at - now < chrono::TimeDelta::days(8));
+    let at = reported.unwrap_or_else(|| now + chrono::TimeDelta::hours(1));
+    (at + chrono::TimeDelta::minutes(1))
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string()
+}
+
 /// `coordinatorCriterion`: an acceptance criterion about the visible work
 /// plan, which only the coordinator can satisfy.
 #[must_use]
