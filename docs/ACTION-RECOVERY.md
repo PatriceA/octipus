@@ -88,6 +88,13 @@ Missing records do not establish that no action happened: the replay prompt
 explicitly warns about that uncertainty. A pipeline paused before any stage
 ran does not need this replay review.
 
+A run that waited for a provider's usage limit goes on without this review,
+whether it resumes by itself or you resume it: it continues the same work.
+The stage the limit interrupted runs again, so its actions can happen twice.
+A call with an unknown outcome is still held by the check above, before a call
+that could collide with it (the same tool, an MCP call, or another tool that
+works in the workspace). Remote runs are asked as before.
+
 A manual replay approval is bound to the checkpoint, its unchanged state, the
 current history head and the fresh/continue mode. If the process stops before
 the resume writes its first checkpoint, that unconsumed approval can be reused

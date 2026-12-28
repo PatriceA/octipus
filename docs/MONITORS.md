@@ -74,6 +74,29 @@ request without a new message from you, also after a restart. The chat shows
 - Schedules, API requests, e-mail, group chats and shared rooms do not wait.
   A schedule simply runs again at its next time.
 
+A **pipeline** whose stage reaches a limit waits too, without a monitor and
+without asking: the run pauses, keeps its finished stages, and resumes by
+itself a minute after the reset the provider reported, or in an hour when it
+reported none. The run's summary shows the time. Resume it sooner after you
+set a Backup model for the topic, or stop it to keep it from resuming. After
+200 such waits without a completed stage it stays paused.
+
+It does not resume by itself when something else needs you: you paused it, or
+another plan item waits for a decision, an approval or the token budget. Then
+it stays paused until you resume it.
+
+A resume by itself works like the Resume button: it also retries items held for
+a later date. A stage you had already approved is not asked about again; later
+stages still ask for their own approval. You are not asked to review a replay:
+the interrupted stage runs again, so work it did before the limit can happen
+twice (a command, a message). Remote (federated) runs are still asked.
+
+A call whose outcome is not known is still checked
+([Action recovery](ACTION-RECOVERY.md)), but only before a call that could
+collide with it: the same tool, an MCP call, or another tool that works in the
+workspace. With automatic recovery on, that check passes by itself. Tools built
+into a CLI model (Claude Code, Codex) are not recorded at all.
+
 ## Persistence and continuation
 
 Migration `0110_session_monitors` stores monitor definitions, check leases,

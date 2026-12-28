@@ -56,10 +56,11 @@ use crate::pipeline_evidence::{
 };
 use crate::pipeline_lanes::{GitLanes, LaneSpec, Parallel, wait_reason};
 use crate::pipeline_stops::{
-    StageCounters, apply_item_edits, coordinator_criterion, coordinator_criterion_satisfied,
-    decision_declined, js_round, pending_decision, pipeline_budget, provider_reset_at,
-    read_work_plan_steps, recorded_decision, reply_answer, settle_shown_decision,
-    stage_environment_reason, stage_policy_repair_reason,
+    StageCounters, WAITED_TOO_OFTEN, apply_item_edits, coordinator_criterion,
+    coordinator_criterion_satisfied, decision_declined, js_round, pending_decision,
+    pipeline_budget, provider_reset_at, quota_resume_at, quota_wake, read_work_plan_steps,
+    recorded_decision, reply_answer, resumes_at, settle_shown_decision, stage_environment_reason,
+    stage_policy_repair_reason,
 };
 use crate::qa_gate::{
     EvidenceRow, GateScope, QaAttempt, attempt_from_verdict, audit_scope_before,
@@ -544,13 +545,6 @@ pub enum Ask {
         summary: String,
         question: String,
     },
-    /// A stage's provider quota is exhausted: Approve (retry the saved
-    /// attempt after configuring a Backup model) / Pause.
-    Provider {
-        node: String,
-        summary: String,
-        question: String,
-    },
     /// A resume would replay recorded tool actions or earlier stage visits
     /// (`reviewPipeline`): Approve / Deny, asked once per resume.
     Replay {
@@ -993,6 +987,11 @@ async fn update_pipeline_row(db: &PgPool, id: &str, u: PipelineUpdate<'_>) -> Re
     crate::work_plan::sync_work_plan(&mut tx, id).await?;
     tx.commit().await?;
     Ok(())
+}
+
+/// The `metadata.quotaApproved` key of one stage for one plan item.
+fn approval_key(node: &NodeRow, item_id: Option<&str>) -> String {
+    format!("{}/{}", node.node_key, item_id.unwrap_or_default())
 }
 
 /// `PipelineManager.pause` without a walker of this process: ask a running
@@ -2044,22 +2043,31 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     .await?
                     .iter()
                     .any(|n| n.visits > 0);
-            self.review_replay(&review_run, &p, prior_visits).await?;
+            let after_limit =
+                from_seq.is_none() && p.status == "paused" && p.metadata["quotaWait"] == true;
+            self.review_replay(&review_run, &p, prior_visits, after_limit)
+                .await?;
         }
         // #7 (deviation from Node, which refuses before `resumeAfter`): a
         // resume is the user's override and releases every item hold.
         crate::pipeline_sched::release_holds(&self.db, pipeline_id).await?;
+        let mut settled = vec![
+            "pauseRequested",
+            "resumeAfter",
+            "deferredItemId",
+            "deferredReason",
+            "deferredWakeError",
+            "quotaWait",
+        ];
+        // A rewind runs stages again that were signed off for another try.
+        if from_seq.is_some() {
+            settled.extend(["quotaApproved", "quotaWaits"]);
+        }
         update_pipeline(
             &self.db,
             pipeline_id,
             PipelineUpdate {
-                drop: &[
-                    "pauseRequested",
-                    "resumeAfter",
-                    "deferredItemId",
-                    "deferredReason",
-                    "deferredWakeError",
-                ],
+                drop: &settled,
                 ..PipelineUpdate::default()
             },
         )
@@ -3160,7 +3168,8 @@ impl<E: PipelineEffects> PipelineManager<E> {
         })
     }
 
-    /// `pauseRequested`: true once, then cleared.
+    /// `pauseRequested`: true once, then cleared. A person's pause also cancels
+    /// a timed wake, so that it lasts.
     async fn pause_requested(&self, id: &str) -> Result<bool> {
         let requested = get_pipeline(&self.db, id)
             .await?
@@ -3170,7 +3179,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 &self.db,
                 id,
                 PipelineUpdate {
-                    drop: &["pauseRequested"],
+                    drop: &["pauseRequested", "resumeAfter", "quotaWait"],
                     ..PipelineUpdate::default()
                 },
             )
@@ -3978,12 +3987,12 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     } else if stage_environment_reason(&message).is_some() {
                         After::Environment(message)
                     } else if kind == FailureKind::Quota {
-                        match Box::pin(self.quota_paused(run, node, &message, attempt_id, lane))
-                            .await?
-                        {
-                            Some(visit) => After::Visit(visit),
-                            None => After::Rerun(String::new(), false),
-                        }
+                        After::Visit(
+                            Box::pin(
+                                self.quota_paused(run, node, &message, attempt_id, item_id, lane),
+                            )
+                            .await?,
+                        )
                     } else if kind == FailureKind::Other {
                         return self.fail_stage(run, node, &message, &false, lane).await;
                     } else {
@@ -4885,36 +4894,73 @@ impl<E: PipelineEffects> PipelineManager<E> {
         }
     }
 
-    /// The provider-quota pause: the node waits with the error, the run
-    /// pauses with the reset time it reports, and an attended run is asked
-    /// once per attempt and reset whether to retry now. `None`: approved,
-    /// run the attempt again.
+    /// The provider-quota pause: the node waits with the error and the run
+    /// pauses until the limit should have reset, when the deferred-wake
+    /// worker resumes it ([`quota_wake`]). Nobody is asked: a person can
+    /// still resume it at once, or stop it. In a lane only the item is
+    /// blocked, and the drain decides for the run once nothing else moves.
     async fn quota_paused(
         &self,
         run: &Run<'_>,
         node: &NodeRow,
         message: &str,
         attempt_id: &str,
+        item_id: Option<&str>,
         lane: bool,
-    ) -> Result<Option<StepVisit>> {
+    ) -> Result<StepVisit> {
         let db = &self.db;
         let resets_at = provider_reset_at(message);
         let current = get_pipeline(db, &run.id).await?;
-        let mut provider = current
-            .as_ref()
-            .and_then(|p| {
-                p.metadata["stageProviders"][&node.node_key]
-                    .as_object()
-                    .cloned()
-            })
+        let metadata = current.as_ref().map_or(&Value::Null, |p| &p.metadata);
+        let mut provider = metadata["stageProviders"][&node.node_key]
+            .as_object()
+            .cloned()
             .unwrap_or_default();
         provider.insert("quota".into(), json!("exhausted"));
         provider.insert("resetsAt".into(), json!(resets_at));
         provider.insert("error".into(), json!(message));
+        let until = quota_resume_at(resets_at.as_deref(), chrono::Utc::now());
+        // A person's pause, asked for while the stage ran, outlasts the limit.
+        let held = !lane && metadata.get("pauseRequested").is_some_and(truthy);
+        let wake = (!lane && !held)
+            .then(|| quota_wake(metadata, &until))
+            .flatten();
+        let next = match &wake {
+            _ if lane => String::new(),
+            Some(_) => format!("{} ", resumes_at(&until)),
+            None if held => "You paused it: resume it when the limit is over. ".to_owned(),
+            None => format!("{WAITED_TOO_OFTEN} "),
+        };
         let summary = format!(
-            "Provider quota unavailable at \"{}\". Configure its topic Backup model or wait for reset, then resume this saved attempt. {message}",
+            "Provider quota unavailable at \"{}\". {next}To go on sooner, configure its topic Backup model and resume. {message}",
             node.name
         );
+        // The sign-off this stage already had stands for its next try.
+        if node.requires_approval {
+            merge_entry(
+                db,
+                &run.id,
+                "quotaApproved",
+                &approval_key(node, item_id),
+                Value::Bool(true),
+            )
+            .await?;
+        }
+        if let Some(item) = item_id.filter(|_| lane) {
+            // `until` marks the lane as waiting for a limit, nothing else.
+            sqlx::query(
+                "UPDATE plan_items SET lane = COALESCE(lane, '{}'::jsonb) || jsonb_build_object('block',
+                        jsonb_build_object('kind', 'paused', 'reason', $2::text, 'at', $3::text, 'until', $4::text)),
+                        updated_at = now()
+                  WHERE id = $1::uuid AND COALESCE(lane->'block'->>'kind', 'paused') = 'paused'",
+            )
+            .bind(item)
+            .bind(&summary)
+            .bind(now_iso())
+            .bind(&until)
+            .execute(db)
+            .await?;
+        }
         update_node(
             db,
             &node.id,
@@ -4933,63 +4979,28 @@ impl<E: PipelineEffects> PipelineManager<E> {
             Value::Object(provider),
         )
         .await?;
-        update_pipeline(db, &run.id, PipelineUpdate {
-            status: (!lane).then_some("paused"),
-            summary: (!lane).then_some(summary.as_str()),
-            merge: Some(json!({
-                "providerBlock": { "nodeKey": node.node_key, "attemptId": attempt_id, "resetsAt": resets_at, "error": message },
-            })),
-            ..PipelineUpdate::default()
-        }).await?;
-        let prompt_key = format!(
-            "{}:{attempt_id}:{}",
-            node.node_key,
-            resets_at.as_deref().unwrap_or(message)
-        );
-        let prompted = current
-            .as_ref()
-            .is_some_and(|p| p.metadata["quotaPrompted"].as_str() == Some(prompt_key.as_str()));
-        if run.cfg.attended != Some(false) && !prompted {
-            update_pipeline(
-                db,
-                &run.id,
-                PipelineUpdate {
-                    merge: Some(json!({ "quotaPrompted": prompt_key })),
-                    ..PipelineUpdate::default()
-                },
-            )
-            .await?;
-            let answer = self.effects.ask(&run.id, Ask::Provider {
-                node: node.name.clone(),
-                summary: format!("Provider quota exhausted at \"{}\". {} Configured alternatives did not complete the stage.", node.name,
-                    resets_at.as_ref().map_or_else(|| message.to_owned(), |at| format!("Reported reset: {at}."))),
-                question: "Configure an alternate model in this topic’s Backup binding, then approve to retry this saved attempt. Pause leaves all previous outputs intact.".into(),
-            }).await;
-            if answer.approved
-                && reply_answer(answer.response.as_deref().unwrap_or_default()) == Some(true)
-            {
-                update_pipeline(
-                    db,
-                    &run.id,
-                    PipelineUpdate {
-                        status: Some("running"),
-                        summary: Some(&format!(
-                            "Retrying \"{}\" after provider configuration review.",
-                            node.name
-                        )),
-                        ..PipelineUpdate::default()
-                    },
-                )
-                .await?;
-                return Ok(None);
-            }
-            update_pipeline(db, &run.id, PipelineUpdate {
-                status: (!lane).then_some("paused"),
-                summary: (!lane).then_some(format!("Provider quota unavailable at \"{}\"; resume after configuring a Backup or quota reset.", node.name).as_str()),
-                ..PipelineUpdate::default()
-            }).await?;
+        let mut merge = json!({
+            "providerBlock": { "nodeKey": node.node_key, "attemptId": attempt_id, "resetsAt": resets_at, "error": message },
+        });
+        if let Some(wake) = wake {
+            merge_into(&mut merge, &wake);
         }
-        Ok(Some(StepVisit::Blocked("Pipeline paused on provider quota; prior stage outputs and this attempt checkpoint are preserved.".to_owned())))
+        update_pipeline(
+            db,
+            &run.id,
+            PipelineUpdate {
+                status: (!lane).then_some("paused"),
+                summary: (!lane).then_some(summary.as_str()),
+                merge: Some(merge),
+                drop: &["deferredWakeError"],
+                ..PipelineUpdate::default()
+            },
+        )
+        .await?;
+        let why = format!(
+            "Pipeline paused on provider quota; prior stage outputs and this attempt checkpoint are preserved. {next}"
+        );
+        Ok(StepVisit::Blocked(why.trim_end().to_owned()))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -5089,6 +5100,17 @@ impl<E: PipelineEffects> PipelineManager<E> {
             .cloned()
             .unwrap_or_default();
         provider.insert("quota".to_owned(), json!("available"));
+        // The limit is over: the next one counts its waits anew, and this
+        // stage's next visit is signed off anew.
+        drop.push("quotaWaits");
+        sqlx::query(
+            "UPDATE pipelines SET metadata = metadata #- ARRAY['quotaApproved', $2::text]
+              WHERE id = $1::uuid AND metadata->'quotaApproved' ? $2::text",
+        )
+        .bind(&run.id)
+        .bind(approval_key(node, item_id))
+        .execute(&self.db)
+        .await?;
         merge_entry(
             &self.db,
             &run.id,
@@ -5124,6 +5146,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let db = &self.db;
         let id = run.id.as_str();
         let user_id = run.cfg.user_id.as_str();
+        // Signed off before a usage limit cut the stage off: not asked again.
+        let signed = get_pipeline(db, id).await?.is_some_and(|p| {
+            p.metadata["quotaApproved"][approval_key(node, s.current_item_id.as_deref())] == true
+        });
+        if signed {
+            return Ok(Approval::Go);
+        }
         if let Some(grant) = self.auto_grant(run, independent).await? {
             self.auto_approve(run, node, &format!("\"{}\"", node.name), grant)
                 .await?;
@@ -5921,6 +5950,8 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let mut rechecked: HashMap<String, String> = HashMap::new();
         let mut out = Drained::default();
         let mut last_budget = Value::Null;
+        // Blocked items that only wait for a usage limit, and until when.
+        let mut limited: HashMap<String, String> = HashMap::new();
         let started = std::time::Instant::now();
         let spent_at_start = spent_tokens(db, id).await?;
         let max_items = run
@@ -6192,7 +6223,30 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     }
                     // Nothing runs and nothing can start: only the budget gate
                     // or items stuck on decisions get here.
-                    let summary = if budget_blocked {
+                    // Only a usage limit stands in the way: the run wakes by
+                    // itself. Anything that needs a person waits for them.
+                    let limit_until = (!budget_blocked
+                        && !blocked.is_empty()
+                        && blocked.keys().all(|item| limited.contains_key(item)))
+                    .then(|| limited.values().min())
+                    .flatten();
+                    let wake = match limit_until {
+                        Some(until) => {
+                            let p = get_pipeline(db, id).await?;
+                            let meta = p.as_ref().map_or(&Value::Null, |p| &p.metadata);
+                            quota_wake(meta, until)
+                        }
+                        None => None,
+                    };
+                    let summary = if let Some(until) = limit_until {
+                        let next = match wake {
+                            Some(_) => resumes_at(until),
+                            None => WAITED_TOO_OFTEN.to_owned(),
+                        };
+                        let mut on: Vec<&str> = blocked.values().map(String::as_str).collect();
+                        on.sort_unstable();
+                        format!("Plan-item lanes wait on a usage limit. {next} {}", on.join("; "))
+                    } else if budget_blocked {
                         format!(
                             "Plan-item lanes paused at the token pool: {} of {} spent, the next item is forecast at {}. Raise tokenBudget on resume_pipeline to continue.",
                             grouped(spent),
@@ -6213,9 +6267,20 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         )
                     };
                     // #7: the earliest deferral wakes the run (`wakeDeferredPipelines`).
-                    if let (_, Some((until, item))) = plan.stalled(now) {
+                    // A deferred item also wakes the run by its own `until`.
+                    let deferred = plan.stalled(now).1.map(|(until, item)| {
+                        json!({ "resumeAfter": until, "deferredItemId": item })
+                    });
+                    let merge = match (deferred, wake) {
+                        (Some(mut merge), Some(wake)) => {
+                            merge_into(&mut merge, &wake);
+                            Some(merge)
+                        }
+                        (deferred, wake) => deferred.or(wake),
+                    };
+                    if let Some(merge) = merge {
                         update_pipeline(db, id, PipelineUpdate {
-                            merge: Some(json!({ "resumeAfter": until, "deferredItemId": item })),
+                            merge: Some(merge),
                             ..PipelineUpdate::default()
                         })
                         .await?;
@@ -6272,14 +6337,20 @@ impl<E: PipelineEffects> PipelineManager<E> {
                                 update_item(db, &item.id, "pending", None, None, false).await?;
                                 // An item hold (#3 #7) keeps its own record; a
                                 // deferral or a new dependency releases itself.
-                                let kind = lane_of(db, &item.id).await?["block"]["kind"].as_str().map(str::to_owned);
+                                let block = lane_of(db, &item.id).await?["block"].take();
+                                let kind = block["kind"].as_str().map(str::to_owned);
+                                let limit = block["until"]
+                                    .as_str()
+                                    .filter(|_| kind.as_deref() == Some("paused"));
                                 // #43 #46: waiting on another item: released when it merges.
                                 let waiting = !crate::pipeline_sched::Plan::load(db, id).await?
                                     .open_prerequisites(&item.id).is_empty();
                                 let own = waiting || matches!(kind.as_deref(), Some(crate::pipeline_sched::DECISION
                                     | crate::pipeline_sched::DEFERRED | crate::pipeline_sched::QA_PARKED));
                                 let mut patch = json!({ "state": "blocked", "queueReason": null });
-                                if !own {
+                                if let Some(until) = limit {
+                                    limited.insert(item.id.clone(), until.to_owned());
+                                } else if !own {
                                     patch["block"] = json!({ "kind": "paused", "reason": why, "at": now_iso() });
                                 }
                                 save_lane(db, &item.id, patch).await?;

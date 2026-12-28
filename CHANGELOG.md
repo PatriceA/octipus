@@ -136,6 +136,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
+- **A pipeline that hits a usage limit resumes by itself.** It no longer asks
+  whether to retry: it waits for the reset the provider reported, or an hour.
+  It does not ask you to review the replay either, so work the interrupted
+  stage did before the limit can happen twice. Stop the run to keep it from
+  resuming; a run that also needs a decision from you waits for you.
+
 - **A workspace shows only its own things.** Chats, pipeline runs, notes, note
   links and hooks of your other workspaces no longer appear in the header search,
   `/sessions`, the pipeline list, the note graph and what an agent finds or

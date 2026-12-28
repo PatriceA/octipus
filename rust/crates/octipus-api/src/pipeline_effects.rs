@@ -1070,11 +1070,6 @@ pub(crate) fn render(
             node,
             summary,
             question,
-        }
-        | Ask::Provider {
-            node,
-            summary,
-            question,
         } => (node, summary, question, opts(&["Approve", "Pause"]), "gate"),
         // `reviewPipeline`'s `action_recovery` / `replay_pipeline` request.
         Ask::Replay { node, summary, .. } => (

@@ -172,6 +172,10 @@ struct Item {
     /// The first Address stage asks the run to pause and rewrites the
     /// item's detail while it stops (#50).
     pause_and_rescope: bool,
+    /// The first Implement hits a provider's usage limit.
+    quota_once: bool,
+    /// The user asks the run to pause while that Implement runs.
+    pause_on_quota: bool,
 }
 
 #[derive(Default)]
@@ -757,6 +761,35 @@ impl Fx {
                         "need a choice\n```handoff\n{{\"completedWork\": \"nothing\", \"blockedOnDecision\": {{\"itemId\": \"{own_id}\", \"question\": \"Which way for {title}?\", \"options\": [\"left\", \"right\"]}}}}\n```"
                     ));
                 }
+                if item.quota_once && first {
+                    if item.pause_on_quota {
+                        assert!(
+                            octipus_agent::pipeline_walk::request_pause(
+                                &self.pool,
+                                &run.pipeline_id
+                            )
+                            .await
+                            .unwrap()
+                        );
+                    }
+                    // `meta.waited`: the waits the run has behind it already.
+                    if let Some(waited) = self.meta["waited"].as_u64() {
+                        sqlx::query(
+                            "UPDATE pipelines SET metadata = metadata || jsonb_build_object('quotaWaits', $2::bigint)
+                              WHERE id = $1::uuid",
+                        )
+                        .bind(&run.pipeline_id)
+                        .bind(i64::try_from(waited).unwrap())
+                        .execute(&self.pool)
+                        .await
+                        .unwrap();
+                    }
+                    return StageResult::Failed {
+                        message: "You have reached your usage limit".into(),
+                        tokens: 0,
+                        kind: FailureKind::Quota,
+                    };
+                }
                 if item.defer_once && first {
                     return reply("later\n```handoff\n{\"completedWork\": \"waiting\", \"deferredUntil\": \"2099-01-01T00:00:00Z\", \"deferredReason\": \"not yet\"}\n```".to_owned());
                 }
@@ -1183,7 +1216,7 @@ impl PipelineEffects for Fx {
                 }
                 return Answer::default();
             }
-            Ask::Decision { .. } | Ask::Provider { .. } | Ask::Profile { .. } => {
+            Ask::Decision { .. } | Ask::Profile { .. } => {
                 return Answer::default();
             }
             // #57: the resume replay review is approved.
@@ -6951,4 +6984,143 @@ fn qa_overlap_table_benchmark() {
         pairs.len() * 5,
         start.elapsed()
     );
+}
+
+fn limited(title: &'static str) -> Item {
+    Item {
+        quota_once: true,
+        ..item(title, lane(&[title]))
+    }
+}
+
+/// Runs `items` through Implement and QA and returns where the run stopped.
+async fn limit_run(items: Vec<Item>, meta: Value) -> (Pg, tempfile::TempDir, PgPool, Outcome) {
+    let (pg, pool) = migrated().await;
+    let (dir, git) = repo();
+    let (_manager, id) = walk(&pool, git, items, meta, &["Implement", "QA"]).await;
+    let o = outcome(&pool, &id).await;
+    (pg, dir, pool, o)
+}
+
+/// A usage limit alone: the run is armed to wake by itself, and the resume
+/// finishes it without asking for the stage's sign-off a second time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_usage_limit_wakes_the_run_and_keeps_the_stage_sign_off() {
+    for parallel in [1, 3] {
+        let (_pg, pool) = migrated().await;
+        let (_dir, git) = repo();
+        let items = vec![limited("A"), item("B", lane(&["B"]))];
+        let fx = Fx::new(&pool, git, items, json!({ "maxParallelItems": parallel }));
+        let manager = Arc::new(PipelineManager::new(pool.clone(), fx));
+        let mut stages = specs(&["Implement", "QA"]);
+        stages[1].requires_approval = true;
+        let (id, _) = manager
+            .create_and_run(&config(), &stages, |_| {})
+            .await
+            .unwrap();
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "paused", "parallel {parallel}: {}", o.summary);
+        assert!(
+            o.summary.contains("It resumes by itself at"),
+            "{}",
+            o.summary
+        );
+        assert!(o.meta["resumeAfter"].is_string(), "{}", o.meta);
+        assert_eq!(
+            (&o.meta["quotaWait"], &o.meta["quotaWaits"]),
+            (&json!(true), &json!(1))
+        );
+        let asked = manager.effects().log.lock().unwrap().step_asks.clone();
+        let before = asked.get("A").copied().unwrap_or(0);
+
+        manager
+            .resume(&config(), &id, &stages, None, false)
+            .await
+            .unwrap();
+        let o = outcome(&pool, &id).await;
+        assert_eq!(o.status, "completed", "parallel {parallel}: {}", o.summary);
+        let asked = manager.effects().log.lock().unwrap().step_asks.clone();
+        assert_eq!(
+            asked.get("A").copied().unwrap_or(0),
+            before,
+            "parallel {parallel}"
+        );
+        for key in ["resumeAfter", "quotaWait", "quotaWaits"] {
+            assert!(o.meta.get(key).is_none(), "{key}: {}", o.meta);
+        }
+        assert_eq!(
+            o.meta["quotaApproved"]
+                .as_object()
+                .map_or(0, serde_json::Map::len),
+            0
+        );
+    }
+}
+
+/// Another lane waits for a person: the run must not wake and ask them again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_usage_limit_beside_a_lane_that_needs_a_person_waits_for_them() {
+    let undecided = Item {
+        undecided: true,
+        ..item("B", lane(&["B"]))
+    };
+    let (_pg, _dir, _pool, o) = limit_run(
+        vec![limited("A"), undecided],
+        json!({ "maxParallelItems": 3 }),
+    )
+    .await;
+    assert_eq!(o.status, "paused", "{}", o.summary);
+    assert!(o.meta.get("resumeAfter").is_none(), "{}", o.meta);
+    assert!(o.meta.get("quotaWait").is_none(), "{}", o.meta);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pause_asked_during_the_limited_stage_outlasts_the_limit() {
+    for parallel in [1, 3] {
+        let held = Item {
+            pause_on_quota: true,
+            ..limited("A")
+        };
+        let (_pg, _dir, _pool, o) =
+            limit_run(vec![held], json!({ "maxParallelItems": parallel })).await;
+        assert_eq!(o.status, "paused", "parallel {parallel}: {}", o.summary);
+        assert!(
+            o.meta.get("resumeAfter").is_none(),
+            "parallel {parallel}: {}",
+            o.meta
+        );
+        assert!(o.meta.get("quotaWait").is_none(), "{}", o.meta);
+    }
+}
+
+/// A limit that never ends (an empty balance) stops being retried.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_usage_limit_is_not_retried_for_ever() {
+    for parallel in [1, 3] {
+        let (_pg, _dir, _pool, o) = limit_run(
+            vec![limited("A")],
+            json!({ "maxParallelItems": parallel, "waited": 200 }),
+        )
+        .await;
+        assert_eq!(o.status, "paused", "parallel {parallel}: {}", o.summary);
+        assert!(o.summary.contains("waited too often"), "{}", o.summary);
+        assert!(o.meta.get("resumeAfter").is_none(), "{}", o.meta);
+    }
+}
+
+/// A far deferral of one item does not postpone another item's limit.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deferred_item_does_not_postpone_the_limit() {
+    let deferred = Item {
+        defer_once: true,
+        ..item("B", lane(&["B"]))
+    };
+    let (_pg, _dir, _pool, o) = limit_run(
+        vec![limited("A"), deferred],
+        json!({ "maxParallelItems": 3 }),
+    )
+    .await;
+    assert_eq!(o.status, "paused", "{}", o.summary);
+    let due = o.meta["resumeAfter"].as_str().unwrap_or_default();
+    assert!(!due.is_empty() && !due.starts_with("2099"), "{}", o.meta);
 }
