@@ -15,7 +15,9 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::StatusCode;
 use octipus_agent::ChatModel;
-use octipus_models::registry::{ModelConfigRow, ModelRegistry, UsageCall};
+use octipus_memory::background::background_model;
+use octipus_models::registry::ModelConfigRow;
+use octipus_models::workspace::ResolveError;
 use octipus_models::{Message, Request};
 use serde_json::{Map, Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
@@ -23,6 +25,7 @@ use sqlx::{AssertSqlSafe, PgPool};
 use super::{VIEW_SQL, ViewRow, owner_filter, related_similarity, session_count, views};
 use crate::AppState;
 use crate::agent_host::KeyedProvider;
+use crate::meta_tools::log_job_usage;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply, js_trim};
 use crate::routes::notes::body_object;
@@ -508,6 +511,8 @@ async fn ask_merge_model(
         MERGE_PROMPT,
         input,
         &target.user_id,
+        // A proposed skill belongs to the user, not to a workspace.
+        None,
         "skill-proposal-merge",
         &target.id,
     )
@@ -515,7 +520,7 @@ async fn ask_merge_model(
     Ok(match call {
         Call::Reply(content, finish) => interpret(&content, &finish, allow_distinct),
         Call::NoModel => ModelReply::NoModel,
-        Call::ModelError => ModelReply::ModelError,
+        Call::Unusable(_) | Call::ModelError => ModelReply::ModelError,
     })
 }
 
@@ -523,16 +528,21 @@ async fn ask_merge_model(
 pub(super) enum Call {
     Reply(String, String),
     NoModel,
+    /// The workspace sets a model that cannot be used; why.
+    Unusable(String),
     ModelError,
 }
 
-/// `callMergeModel(prompt, input, ctx)` on the `background` topic.
+/// `callMergeModel(prompt, input, ctx)` on the `background` topic, of
+/// `workspace` when the texts belong to one.
+#[allow(clippy::too_many_arguments)] // one call's whole shape
 pub(super) async fn call_merge_model(
     state: &Arc<AppState>,
     db: &PgPool,
     prompt: &str,
     input: String,
     user: &str,
+    workspace: Option<&str>,
     request_type: &str,
     log_id: &str,
 ) -> Result<Call, Failure> {
@@ -543,6 +553,7 @@ pub(super) async fn call_merge_model(
         system,
         input,
         user,
+        workspace,
         request_type,
         log_id,
         (0.0, None),
@@ -559,15 +570,19 @@ pub(super) async fn call_background(
     system: String,
     input: String,
     user: &str,
+    workspace: Option<&str>,
     request_type: &str,
     log_id: &str,
     sampling: (f64, Option<i64>),
 ) -> Result<Call, Failure> {
-    let Some(model) = ModelRegistry::new(db.clone())
-        .get_model_for_topic("background")
-        .await?
-    else {
-        return Ok(Call::NoModel);
+    let model = match background_model(db, user, workspace).await {
+        Ok(Some(model)) => model,
+        Ok(None) => return Ok(Call::NoModel),
+        Err(ResolveError::Workspace(why)) => {
+            tracing::warn!(%why, id = log_id, request_type, "Merge model call failed");
+            return Ok(Call::Unusable(why));
+        }
+        Err(ResolveError::Db(err)) => return Err(err.into()),
     };
     Ok(
         match complete(
@@ -577,6 +592,7 @@ pub(super) async fn call_background(
             system,
             input,
             user,
+            workspace,
             request_type,
             sampling,
         )
@@ -591,7 +607,7 @@ pub(super) async fn call_background(
     )
 }
 
-/// `callMergeModel`: one JSON-mode call, stamped as install usage.
+/// `callMergeModel`: one JSON-mode call, its usage logged for `workspace`.
 #[allow(clippy::too_many_arguments)] // one call's whole shape
 async fn complete(
     state: &Arc<AppState>,
@@ -600,6 +616,7 @@ async fn complete(
     system: String,
     input: String,
     user: &str,
+    workspace: Option<&str>,
     request_type: &str,
     (temperature, cap): (f64, Option<i64>),
 ) -> Result<(String, String), String> {
@@ -621,31 +638,7 @@ async fn complete(
         .complete(&req)
         .await
         .map_err(|e| e.message)?;
-    let u = &done.usage;
-    let logged = ModelRegistry::new(db.clone())
-        .log_usage_with_cost(
-            &UsageCall {
-                user_id: user,
-                model_name: &row.name,
-                input_tokens: u.input_tokens,
-                output_tokens: u.output_tokens,
-                provider: Some(&row.provider),
-                lookup_by_model_id: false,
-            },
-            octipus_models::UsageOptions {
-                request_type: Some(request_type.into()),
-                cached_input_tokens: u.cache_read_tokens,
-                cache_creation_tokens: Some(u.cache_creation_tokens),
-                reported_cost: u.reported_cost.map(|c| json!(c)),
-                usage_available: Some(u.available),
-                funding: Some(octipus_models::Funding::Install),
-                ..Default::default()
-            },
-        )
-        .await;
-    if let Err(err) = logged {
-        tracing::error!(%err, "Usage persistence failed");
-    }
+    log_job_usage(db, row, &done.usage, user, workspace, request_type).await;
     Ok((done.content, done.finish_reason))
 }
 

@@ -421,6 +421,8 @@ export default function ChatPage() {
   const keptTurnsRef = useRef(new Set<string>());
   /** Kept messages this tab asked to steer now: id → turnId, for their badge. */
   const promotedRef = useRef(new Map<string, string>());
+  /** This tab's steers it asked to Stop & send (S4 step 4), by turnId. */
+  const restartingRef = useRef(new Set<string>());
   /** Edits this tab saved, until answered: a late one goes back to the composer. */
   const savedEditsRef = useRef(new Map<string, string>());
   /** Kept messages this tab deleted: their cancellation is not an error. */
@@ -536,6 +538,12 @@ export default function ChatPage() {
     if (!turnIds.length) return;
     updateSessionState(sessionId, prev => ({ ...prev, messages: prev.messages.map(message =>
       message.role === 'user' && message.steerTurn && turnIds.includes(message.steerTurn) ? { ...message, steer: state } : message) }));
+  }, [updateSessionState]);
+  /** Stop & send (S4 step 4) per steer: a CLI took it (`handed`), or a stop for it is asked (`stopping`). */
+  const markSteers = useCallback((sessionId: string, turnIds: string[], patch: Pick<ChatMessageData, 'steerHanded' | 'steerStopping'>) => {
+    if (!turnIds.length) return;
+    updateSessionState(sessionId, prev => ({ ...prev, messages: prev.messages.map(message =>
+      message.role === 'user' && message.steerTurn && turnIds.includes(message.steerTurn) ? { ...message, ...patch } : message) }));
   }, [updateSessionState]);
 
   /** Says in a chat why something asked for there did not happen. */
@@ -1050,8 +1058,9 @@ export default function ChatPage() {
         // Joined the running turn: waiting to be read until the root says so.
         const turnId = message.turnId;
         updateSessionState(message.sessionId, prev => ({ ...prev, messages: prev.messages.map(m =>
-          m.role === 'user' && m.turnId === turnId ? { ...m, steer: 'waiting' as const, steerTurn: turnId } : m) }));
+          m.role === 'user' && m.turnId === turnId ? { ...m, steer: 'waiting' as const, steerTurn: turnId, steerSince: Date.now() } : m) }));
         setSteerState(message.sessionId, receiptsOf(message.sessionId).steered(turnId), 'read');
+        if (receiptsOf(message.sessionId).isHanded(turnId)) markSteers(message.sessionId, [turnId], { steerHanded: true });
       }
       if (message.outcome === 'queued' && message.followupId) {
         if (message.turnId) keptTurnsRef.current.add(message.turnId);
@@ -1097,6 +1106,16 @@ export default function ChatPage() {
       showQueue(sessionId, message.items);
       return;
     }
+    if (message.op === 'chat.steer.restart') {
+      // Done: the turn stops and the steer comes back as the queue's first.
+      const turnId = message.turnId;
+      if (message.result !== 'done' && turnId && restartingRef.current.delete(turnId)) {
+        // Refused: not offered again for this steer.
+        markSteers(sessionId, [turnId], { steerStopping: false, steerHanded: true });
+        noteInChat(sessionId, `Nothing was stopped: ${message.reason ?? 'the steer is not waiting any more.'}`);
+      }
+      return;
+    }
     const id = message.id;
     if (message.op === 'chat.queue.promote' && message.result === 'refused' && id) {
       const why = message.reason ?? 'The running turn takes no steer.';
@@ -1111,9 +1130,10 @@ export default function ChatPage() {
       updateSessionState(sessionId, prev => {
         const moved = prev.messages.find(m => m.role === 'user' && m.turnId === turnId);
         if (!moved) return prev;
-        return { ...prev, messages: [...prev.messages.filter(m => m !== moved), { ...moved, steer: 'waiting', steerTurn: turnId }] };
+        return { ...prev, messages: [...prev.messages.filter(m => m !== moved), { ...moved, steer: 'waiting', steerTurn: turnId, steerSince: Date.now() }] };
       });
       setSteerState(sessionId, receiptsOf(sessionId).steered(turnId), 'read');
+      if (receiptsOf(sessionId).isHanded(turnId)) markSteers(sessionId, [turnId], { steerHanded: true });
       return;
     }
     if (id) promotedRef.current.delete(id);
@@ -1185,6 +1205,22 @@ export default function ChatPage() {
       stoppingRef.current = null;
       noteInChat(sessionId, 'Not connected. Nothing was stopped.');
     }
+  };
+  /**
+   * The running turn ended and a Stop & send's steer did not come back (`returned` goes first): say so, offer it no more.
+   * Not on a command's answer, nor on the end of a queued message (`turnId`): those end no running turn.
+   */
+  const settleRestarts = (sessionId: string, payload: Record<string, unknown>) => {
+    if (payload.control === true) return;
+    const ended = typeof payload.turnId === 'string' ? payload.turnId : undefined;
+    if (ended && (keptTurnsRef.current.has(ended) || queues[sessionId]?.some(item => item.turnId === ended))) return;
+    const stuck = (sessionStates.get(sessionId)?.messages ?? [])
+      .filter(m => m.role === 'user' && m.steerTurn && restartingRef.current.has(m.steerTurn))
+      .map(m => m.steerTurn!);
+    if (!stuck.length) return;
+    for (const turnId of stuck) restartingRef.current.delete(turnId);
+    markSteers(sessionId, stuck, { steerStopping: false, steerHanded: true });
+    noteInChat(sessionId, 'The turn stopped, but your message did not go back to the queue.');
   };
   /** After a stop: the unread steers and dropped queued messages, back in the composer. */
   const restoreUnread = (sessionId: string) => {
@@ -1613,7 +1649,10 @@ export default function ChatPage() {
         const result = (payload.response ?? {}) as Record<string, any>;
         // The turn ended: what it took as steers was handled by it, or is
         // run next by the server; none waits to be read any more.
-        if (sid && (!payload.turnId || !keptTurnsRef.current.has(payload.turnId))) setSteerState(sid, receiptsOf(sid).drain(), 'read');
+        if (sid && (!payload.turnId || !keptTurnsRef.current.has(payload.turnId))) {
+          settleRestarts(sid, payload);
+          setSteerState(sid, receiptsOf(sid).drain(), 'read');
+        }
         // Answered without replacing anything (a spent budget): the reply says why.
         settleResend(payload.turnId, 'Your message was not sent. The reason is at the end of the chat.');
         handleChatResponse({ ...result, control: payload.control === true, sessionId: eventSessionId ?? result.sessionId }, typeof payload.turnId === 'string' ? payload.turnId : undefined, { id: event.id, timestamp: event.timestamp });
@@ -1680,6 +1719,7 @@ export default function ChatPage() {
           }
         }
         const goesOn = keptOnly && !!sid && !!queues[sid]?.some(item => item.status === 'dispatching');
+        if (sid && !keptOnly) settleRestarts(sid, payload);
         // A resend that was still in the queue: what ran before it goes on.
         const settled = settleResend(payload.turnId, String(payload.error ?? 'The turn failed.'));
         if (!settled && !goesOn && concernsThisTab(eventSessionId)) turnOver();
@@ -1754,7 +1794,7 @@ export default function ChatPage() {
         const receipts = receiptsOf(sid);
         const id = typeof payload.id === 'string' ? payload.id : undefined;
         const count = typeof payload.count === 'number' ? payload.count : undefined;
-        if (payload.stage === 'submitted' && id) receipts.submitted(id, count ?? 1);
+        if (payload.stage === 'submitted' && id) markSteers(sid, receipts.submitted(id, count ?? 1), { steerHanded: true });
         if (payload.stage === 'read') setSteerState(sid, receipts.read({ id, count }), 'read');
         if (payload.stage === 'returned') {
           // The turn ended without reading it (S8): it waits in the queue as
@@ -1770,7 +1810,12 @@ export default function ChatPage() {
             if (own && m.turnId === turnId) return [{ ...m, steer: undefined, steerTurn: undefined }];
             return messageId && m.id === messageId ? [] : [m];
           }) }));
-          if (own) noteInChat(sid, 'The turn ended before reading your steer: it is back in the queue and runs on its own.');
+          const restarted = !!turnId && restartingRef.current.delete(turnId);
+          if (own) noteInChat(sid, payload.first === true
+            ? 'Stopped the running turn: your message runs next.'
+            : restarted
+              ? 'Stopped the running turn: your message is back in the queue.'
+              : 'The turn ended before reading your steer: it is back in the queue and runs on its own.');
         }
         break;
       }
@@ -2304,6 +2349,23 @@ export default function ChatPage() {
   const branchRef = useRef(branchFrom);
   useEffect(() => { branchRef.current = branchFrom; });
   const onBranch = useCallback((message: ChatMessageData) => { void branchRef.current(message); }, []);
+
+  /** Stop & send for this tab's steer still unread (S4 step 4): only when asked. */
+  const stopAndSendSteer = (message: ChatMessageData) => {
+    const sessionId = activeSessionId;
+    const turnId = message.steerTurn;
+    if (!sessionId || !turnId) return;
+    restartingRef.current.add(turnId);
+    markSteers(sessionId, [turnId], { steerStopping: true });
+    if (!gateway.send({ type: 'chat.steer.restart', sessionId, turnId })) {
+      restartingRef.current.delete(turnId);
+      markSteers(sessionId, [turnId], { steerStopping: false });
+      noteInChat(sessionId, 'Not connected. Nothing was stopped.');
+    }
+  };
+  const stopAndSendRef = useRef(stopAndSendSteer);
+  useEffect(() => { stopAndSendRef.current = stopAndSendSteer; });
+  const onStopAndSend = useCallback((message: ChatMessageData) => stopAndSendRef.current(message), []);
 
   // The launcher opens the draft flow by route. Session windows have no
   // embedded navigation, and pane URL changes select only this conversation.
@@ -2924,6 +2986,7 @@ export default function ChatPage() {
             onResend={onResend}
             onRetry={onRetry}
             onBranch={isCompanionChat || remoteWorkspace ? undefined : onBranch}
+            onStopAndSend={onStopAndSend}
             sessionId={activeSessionId ?? undefined}
             transcriptPositions={positions === NO_TRANSCRIPT_POSITIONS ? undefined : positions}
             historyReady={!!activeSessionId && appliedMessageLoadsRef.current.has(activeSessionId)}

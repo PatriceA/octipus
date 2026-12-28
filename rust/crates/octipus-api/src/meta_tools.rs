@@ -19,6 +19,8 @@ use octipus_memory::judge::{JudgeAction, JudgeContext, JudgeModels, judge_and_ap
 use octipus_memory::owner_messages::{load_recent_owner_messages, verify_owner_quotes};
 use octipus_memory::quote_basis::{Verified, check_quote_basis};
 use octipus_memory::repository::ScoredMemory;
+use octipus_models::registry::{ModelConfigRow, ModelRegistry, UsageCall};
+use octipus_models::{Usage, UsageOptions};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -55,14 +57,57 @@ fn mark_remembered(key: String) {
         .insert(key, Instant::now() + REMEMBER_TTL);
 }
 
+/// Logs what a background job of `user` in `workspace` used on `row`: paid by
+/// the install, or by the user when the model is their own.
+pub(crate) async fn log_job_usage(
+    db: &PgPool,
+    row: &ModelConfigRow,
+    usage: &Usage,
+    user: &str,
+    workspace: Option<&str>,
+    request_type: &str,
+) {
+    let logged = ModelRegistry::new(db.clone())
+        .log_usage_with_cost(
+            &UsageCall {
+                user_id: user,
+                model_name: &row.name,
+                input_tokens: usage.input_tokens,
+                output_tokens: usage.output_tokens,
+                provider: Some(&row.provider),
+                lookup_by_model_id: false,
+            },
+            UsageOptions {
+                request_type: Some(request_type.into()),
+                cached_input_tokens: usage.cache_read_tokens,
+                cache_creation_tokens: Some(usage.cache_creation_tokens),
+                reported_cost: usage.reported_cost.map(|c| json!(c)),
+                usage_available: Some(usage.available),
+                workspace_id: workspace.map(str::to_owned),
+                funding: Some(row.job_funding()),
+                ..Default::default()
+            },
+        )
+        .await;
+    if let Err(err) = logged {
+        tracing::error!(%err, "Usage persistence failed");
+    }
+}
+
 /// The install's models for the memory judge: the bound embedder, the LLM
-/// judge on the background row it names.
-pub(crate) struct Models(pub(crate) Arc<AppState>);
+/// judge on the background row it names. What they read comes from `session`:
+/// its protection level decides what may leave for a remote model.
+pub(crate) struct Models {
+    pub(crate) state: Arc<AppState>,
+    pub(crate) session: String,
+    /// The workspace of `session`, for the usage of the calls.
+    pub(crate) workspace: Option<String>,
+}
 
 impl JudgeModels for Models {
     fn embed(&self, text: &str) -> impl Future<Output = Result<Vec<f64>, String>> + Send {
-        let text = text.to_owned();
-        async move { crate::note_embed::embed_document(&text).await }
+        let (text, session) = (text.to_owned(), self.session.clone());
+        async move { crate::note_embed::embed_in_session(&text, &session).await }
     }
 
     // ponytail: no decision-model shortcut (`memory.judge` site); the LLM
@@ -75,19 +120,31 @@ impl JudgeModels for Models {
         &self,
         call: BackgroundCall,
     ) -> impl Future<Output = Result<String, String>> + Send {
-        let state = Arc::clone(&self.0);
+        let (state, session) = (Arc::clone(&self.state), self.session.clone());
+        let workspace = self.workspace.clone();
         async move {
             use octipus_agent::ChatModel;
             let db = state.db().map_err(|f| f.to_string())?.clone();
-            let row = octipus_models::registry::ModelRegistry::new(db)
+            let row = ModelRegistry::new(db.clone())
                 .get_model(&call.model_config_name)
                 .await
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| format!("model {} not found", call.model_config_name))?;
-            let done = crate::agent_host::KeyedProvider::new(&state, row)
+            let done = crate::agent_host::KeyedProvider::new(&state, row.clone())
+                .in_session(session)
                 .complete(&call.request)
                 .await
                 .map_err(|e| e.message)?;
+            let user = call.request.user_id.as_deref().unwrap_or_default();
+            log_job_usage(
+                &db,
+                &row,
+                &done.usage,
+                user,
+                workspace.as_deref(),
+                call.request_type,
+            )
+            .await;
             Ok(done.content)
         }
     }
@@ -175,7 +232,11 @@ async fn remember(
     };
     let outcomes = judge_and_apply(
         db,
-        &Models(Arc::clone(state)),
+        &Models {
+            state: Arc::clone(state),
+            session: caller.session_id.clone(),
+            workspace: caller.workspace_id.clone(),
+        },
         octipus_agent::prompt::SECURITY_PREAMBLE,
         vec![Verified {
             candidate,
@@ -186,6 +247,7 @@ async fn remember(
             fail_on_error: false,
             user_id: caller.user_id.clone(),
             workspace_id: caller.workspace_id.clone(),
+            model_workspace_id: caller.workspace_id.clone(),
             agent_scope: None,
         },
     )
@@ -321,7 +383,11 @@ async fn learn(state: &Arc<AppState>, db: &PgPool, session_id: &str) -> Result<(
     .await
     .map_err(e)?;
     context.reverse();
-    let models = Models(Arc::clone(state));
+    let models = Models {
+        state: Arc::clone(state),
+        session: session_id.to_owned(),
+        workspace: workspace_id.clone(),
+    };
     let input = ExtractorInput {
         owner: vec![OwnerTurn {
             id: owner.id,
@@ -329,6 +395,7 @@ async fn learn(state: &Arc<AppState>, db: &PgPool, session_id: &str) -> Result<(
         }],
         context,
         user_id: user_id.clone(),
+        workspace_id: workspace_id.clone(),
         now_ms: chrono::Utc::now().timestamp_millis(),
         timezone: None,
     };
@@ -339,7 +406,7 @@ async fn learn(state: &Arc<AppState>, db: &PgPool, session_id: &str) -> Result<(
         |call| models.complete(call),
     )
     .await
-    .map_err(e)?;
+    .map_err(|e| e.to_string())?;
     let (accepted, _) = verify_owner_quotes(db, &user_id, &candidates)
         .await
         .map_err(|e| e.to_string())?;
@@ -351,6 +418,7 @@ async fn learn(state: &Arc<AppState>, db: &PgPool, session_id: &str) -> Result<(
         &JudgeContext {
             fail_on_error: false,
             user_id: user_id.clone(),
+            model_workspace_id: workspace_id.clone(),
             workspace_id,
             agent_scope: None,
         },

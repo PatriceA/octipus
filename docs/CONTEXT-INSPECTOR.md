@@ -10,6 +10,8 @@ actually read.
 - **Fill.** Estimated tokens of the latest request against the model's context
   window (`~64.8k of 200k · 32% full`). When the model registry does not know
   the window, the bar shows each part's share of the request instead and says so.
+- **Model.** Next to the agent's role, with "(set in the workspace setup)" when the
+  [workspace](MODEL-ROUTING.md#models-of-a-workspace) chose it.
 - **Where context starts to go.** Lines on the bar mark where a worker starts
   cutting older tool outputs (half the window) and summarising older history
   (100k tokens or 80% of the window, whichever comes first), from

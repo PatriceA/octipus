@@ -23,6 +23,8 @@ mod steering;
 mod unattended;
 #[path = "agent_tools/workspace_deletion.rs"]
 mod workspace_deletion;
+#[path = "agent_tools/workspace_models.rs"]
+mod workspace_models;
 #[path = "agent_tools/workspace_project.rs"]
 mod workspace_project;
 #[path = "agent_tools/workspace_reading.rs"]
@@ -1724,6 +1726,52 @@ async fn swarm_child_follows_session_protection_and_runs_role_tools() {
         .expect("the child's tool result");
     assert!(shell.contains("child-shell"), "{shell}");
     assert!(!shell.starts_with("Tool not found"), "{shell}");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// The lane's backup may be the same model at another provider: a child whose
+/// provider is down goes on there, not on the row that failed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_backup_with_the_same_model_id_runs_on_its_own_row() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![
+        json!({"when": "SPAWN-FAILS", "content": "", "tool_calls": [
+            call("sp", "spawn_child", &json!({"role": "research", "taskBrief": "MARK-FAILS look"})),
+        ]}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    // Nothing listens at the primary's address.
+    exec(
+        &pool,
+        r#"UPDATE model_config SET topic_roles = topic_roles - 'research' WHERE name = 'chat-model';
+         INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, supports_tools, topic_roles)
+           SELECT v.name, provider, 'twin', coalesce(v.endpoint, m.endpoint), metadata, true, true, v.roles::jsonb
+             FROM model_config m, (VALUES ('down', 'http://127.0.0.1:9/v1', '{"research": "primary"}'),
+                                          ('up', NULL, '{"research": "backup"}')) v (name, endpoint, roles)
+            WHERE m.name = 'chat-model';"#,
+    )
+    .await;
+    role_tools(&pool, "research", &json!(["filesystem"])).await;
+    let app = router(state(&pool));
+    chat(&app, "SPAWN-FAILS now").await;
+    let mut answered = false;
+    for _ in 0..200 {
+        answered = fake
+            .chats
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c["model"] == "twin");
+        if answered {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(answered, "the backup was never asked");
     drop(fake);
     pool.close().await;
     drop(pg);

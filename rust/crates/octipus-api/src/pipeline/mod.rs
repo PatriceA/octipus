@@ -227,6 +227,12 @@ impl From<std::io::Error> for Failure {
     }
 }
 
+impl From<octipus_models::workspace::ResolveError> for Failure {
+    fn from(err: octipus_models::workspace::ResolveError) -> Self {
+        Self::Internal(err.to_string())
+    }
+}
+
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
         // Node's error hook never sets `set.status`: the audit row says 200.

@@ -26,6 +26,8 @@ export interface SessionModelControls {
   revision: number;
   overrides: SessionCliOverride[];
   bindings: SessionCliBinding[];
+  /** Models the workspace sets that cannot be used now: a turn on one fails. */
+  problems?: string[];
   runs: Array<{
     id: string;
     role: string;
@@ -35,6 +37,8 @@ export interface SessionModelControls {
     adapter: string;
     model: string | null;
     effort?: string;
+    /** The workspace's setup chose the model. */
+    fromWorkspace?: boolean;
     at: string;
   }>;
 }

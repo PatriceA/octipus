@@ -1645,6 +1645,10 @@ mod tests {
         Mutex<Vec<bool>>,
         Mutex<Vec<String>>,
         Mutex<Vec<(String, String)>>,
+        /// Steers reported as handed to the CLI (S4 step 4).
+        Mutex<Vec<String>>,
+        /// Steers the root holds back for a Stop & send.
+        Mutex<Vec<String>>,
     );
 
     impl RunBridge for Arc<Quiet> {
@@ -1670,6 +1674,13 @@ mod tests {
     }
 
     impl WorkerHost for Quiet {
+        fn hand_steers(&self, ids: &[String]) -> Vec<String> {
+            let held = self.4.lock().unwrap().clone();
+            let (out, handed): (Vec<String>, Vec<String>) =
+                ids.iter().cloned().partition(|id| held.contains(id));
+            self.3.lock().unwrap().extend(handed);
+            out
+        }
         fn cli_settings(&self) -> Answer<'_, ResolvedSettings> {
             unreachable!()
         }
@@ -1910,6 +1921,8 @@ mod tests {
         assert!(run.worker.steer(steer("seen", Some("1"))));
         // A context read shows it to the CLI (and takes it from the queue).
         assert_eq!(run.worker.present_guidance().0.len(), 1);
+        // Its root hears that the CLI has it: no Stop & send takes it back.
+        assert_eq!(*quiet.3.lock().unwrap(), ["1".to_owned()]);
         assert!(run.worker.steer(steer("unseen", Some("2"))));
         assert!(run.worker.steer(steer("refused", Some("keep"))));
         run.worker
@@ -1920,6 +1933,7 @@ mod tests {
             *quiet.2.lock().unwrap(),
             [("2".to_owned(), "unseen".to_owned())]
         );
+        assert_eq!(quiet.3.lock().unwrap().len(), 1);
         let left: Vec<String> = run
             .worker
             .snapshot()
@@ -1931,6 +1945,36 @@ mod tests {
         // Nothing unshown is left to give back.
         run.give_back_unshown();
         assert_eq!(quiet.2.lock().unwrap().len(), 1);
+    }
+
+    /// A steer the root holds for a Stop & send never reaches the CLI and
+    /// leaves the worker; the rest does, known as handed first (S4 step 4).
+    #[tokio::test]
+    async fn a_held_steer_stays_with_the_worker() {
+        let quiet = Arc::new(Quiet::default());
+        quiet.4.lock().unwrap().push("1".into());
+        let run = running(&quiet);
+        assert!(run.worker.steer(steer("held", Some("1"))));
+        assert!(run.worker.steer(steer("read", Some("2"))));
+        let shown: Vec<String> = run
+            .worker
+            .present_guidance()
+            .0
+            .into_iter()
+            .map(|m| m.content)
+            .collect();
+        assert_eq!(shown, ["read"]);
+        assert_eq!(*quiet.3.lock().unwrap(), ["2".to_owned()]);
+        let left: Vec<String> = run
+            .worker
+            .snapshot()
+            .steering_queue
+            .into_iter()
+            .map(|m| m.content)
+            .collect();
+        // The root has it back: nothing waits here the CLI may not have.
+        assert!(left.is_empty());
+        assert_eq!(run.pending_guidance_count(), 0);
     }
 
     #[test]

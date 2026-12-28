@@ -17,6 +17,14 @@ labels reflect blast radius, not contract guarantees.
   without credentials) and the instruction and memory files of its agents.
   Skills in OpenClaw's two default skill folders now show on the Skills page.
   See [MCP-INTEGRATION.md](docs/MCP-INTEGRATION.md#import-from-claude-code-codex-cursor-or-openclaw).
+- **Models for one workspace.** In a workspace's setup you can choose its primary,
+  backup and executor model per topic, the model of its background jobs, and a model
+  for a role. What you leave empty uses the general settings of the Topics and
+  Models pages, which work as before, and `/model` in a chat still comes first. A
+  change applies to the next message. Where no general background model is set, one
+  of the workspace turns those jobs on there, which costs tokens. A chosen model
+  that is turned off or removed later fails with its name instead of being replaced.
+  See [MODEL-ROUTING.md](docs/MODEL-ROUTING.md#models-of-a-workspace).
 - **Calendar feed.** Settings → Calendar feed makes a secret link that a
   calendar app subscribes to, with your dated to-dos, goals and scheduled runs.
   Anyone who has the link can read their titles and times; it is shown once, and
@@ -52,6 +60,13 @@ labels reflect blast radius, not contract guarantees.
 
 - **A tool called through the API works again after a call that was cut off.** Every
   later call of the same person that way failed until an admin cleaned the database.
+
+- **Facts of a protected chat stay on local models.** With protection levels on, the
+  automatic reading of a chat for facts to remember sent its text to the background
+  model at any level, also a remote one, and the found fact to the embedding model. At
+  a level that keeps the chat on local models, a remote model is now refused, as
+  [PROTECTION-LEVELS.md](docs/PROTECTION-LEVELS.md) says; at level 2 it gets
+  placeholders. Update installs that use protection levels.
 
 - **Signing out of the web app ends the session.** It only forgot the session in
   the page. The cookie stayed valid, so whoever opened the web app next in the
@@ -688,6 +703,13 @@ labels reflect blast radius, not contract guarantees.
 - A chat message is no longer listed as waiting while it is being answered. When a
   waiting message goes while you change its text, the text comes back to the composer,
   and one deleted in another tab no longer looks like the end of the running answer.
+- A side question and the brief of `/intake` use the model chosen with `/model` in
+  that chat. They used the model of the topic.
+- When a topic's backup is the same model at another provider, a failed agent now
+  goes on there. It ran on the provider that had failed once more.
+- Learning reviews and the reading of a chat for facts to remember appear in the
+  usage and count toward a user's spend budget. They were not logged, so a tight
+  budget can now be used up sooner.
 - After you create a scheduled task, the page shows the list it is in. It showed the
   empty list of hooks. The form says that a bare `*` minute means on the hour, and
   the buttons in the list name their task for screen readers.

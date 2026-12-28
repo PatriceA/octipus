@@ -203,12 +203,15 @@ fn completes(row: &ModelConfigRow) -> bool {
     row.provider != "cli"
 }
 
+/// Mail is no conversation of a workspace: the general settings apply.
 fn who(user: &str) -> Requester<'_> {
     Requester {
         user_id: Some(user),
         in_space: false,
         space_role: None,
         sponsor: None,
+        workspace: None,
+        role: None,
     }
 }
 

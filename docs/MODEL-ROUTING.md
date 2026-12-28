@@ -27,6 +27,79 @@ no silent default-model fallback for workers. A root turn is gentler: it falls
 through to the default model rather than failing, so an install that never split
 its lanes keeps working.
 
+## Models of a workspace
+
+The owner of a personal workspace can set models for its work in the workspace's
+setup, next to the instructions: a primary, a backup and an executor for each of
+the topics `build`, `everyday`, `verify` and `research`, a primary for `background`,
+and a model for a role. Every empty field uses the general setting described above.
+
+The order for each agent:
+
+1. The chat's own choice: a model named in the request or the routine, else `/model`.
+   `/model` is for the chat itself, its side questions and the brief of `/intake`, not
+   for child agents and pipeline stages. The CLI model and effort of a conversation
+   ([Session model controls](SESSION-MODEL-CONTROLS.md)) apply on top of whatever
+   CLI is chosen.
+2. The workspace's model for the role. The chat itself has the role `general`.
+3. The workspace's primary for the topic.
+4. Your own binding for the topic, then the general one, then, for a chat, the
+   default model.
+
+- A role's model comes first because it is the more exact choice. It replaces the
+  primary only: backup and executor are always the topic's, from the workspace or
+  the general setting. A child with a plan runs on the executor, also when its role
+  has a model; without an executor it runs like the others.
+- It follows the workspace of the conversation: chats, side questions, child agents,
+  pipeline stages (one after another or in parallel), background threads, routines
+  and the pipeline a role agent runs for a task of the workspace. The reviewers of a
+  Companion maintenance run are child agents too. They take no command-line agent:
+  when the workspace chose one, the refusal says so.
+- The backup steps in for child agents and pipeline stages. An answer of the chat
+  itself has none, with or without a workspace.
+- `background` is for the jobs beside the conversation: reading a turn for facts to
+  remember and judging them, the learning check, turning work into a skill, merging
+  lesson notes, summaries of indexed text and guessed links between notes. Each is a
+  single call that nothing repeats on another model, and no child agent or plan runs
+  there. So it has a primary only: a backup or an executor would have no effect. A
+  job uses the workspace of its conversation, note or document. One without a
+  workspace keeps the general setting: merging proposed skills, evaluations, and
+  posts to rooms and group channels. A job whose model cannot be used does not run;
+  the log and the model panel name the model. As with the general setting, a
+  command-line agent here writes no summaries of text and guesses no links.
+- Where no general `background` model is set, these jobs are off. A model of the
+  workspace turns them on there: from then on they read each turn, and that costs
+  tokens. Their usage is logged with the workspace, and as yours when the model is
+  your own. It counts toward a user's spend budget, but not
+  toward the budget of a workspace.
+- **A local model here is not a privacy boundary.** It chooses who does the work of
+  this workspace, not who may read it. The learning check of any workspace is shown
+  the names of your skills and your proposed skills from all workspaces, and
+  proposed skills are merged by the general model. The general `embedding` model
+  reads all indexed text, facts and searches. The `decision` model, when one is set,
+  is asked first for a guessed note link and reads the text of the link and the
+  titles of notes. To keep content on local models, use
+  [protection levels](PROTECTION-LEVELS.md).
+- A routine or a role that works in the topic `background` is an agent: the model of
+  its role comes first, as in every topic. A pipeline stage there has the general
+  backup.
+- These keep the general setting or their own: shared spaces and rooms, a role
+  agent's own heartbeat (it belongs to no workspace), sorting of mail, media, phone
+  calls, summaries of a long conversation (the default model), and Companion's
+  supervisor, maintenance and briefing, which have a model of their own.
+- Nothing is copied or cached. A change applies to the next turn on every server
+  process; work that runs goes on.
+- You can choose only models that you can use. When one is turned off or removed
+  later, the turn fails and names it, and the setup and the chat's model panel say
+  so for every setting of the workspace. It is never replaced: a backup is for a
+  model that fails or is unavailable while it works, not for a setting that points
+  nowhere. A backup that cannot be used is named in the result of the failed agent.
+- Giving the workspace to somebody else deletes the settings, and so does deleting
+  it.
+
+Stored in `workspace_models`, read by one function (`workspace_setting`), which both
+resolvers ask first.
+
 ## Root-turn resolution
 
 There is no single "the model that answers you". The request is classified to a
@@ -35,9 +108,10 @@ different models on purpose:
 
 ```
 1. session /model override an explicit choice by the user — always wins
-2. the routed lane's primary selectLane(message) → getModelForTopic(lane)
-3. the default model when that lane is unbound
-4. capability gate reject/reroute no-tools, reasoning, or
+2. the workspace's model role `general`, else the routed lane
+3. the routed lane's primary selectLane(message) → getModelForTopic(lane)
+4. the default model when that lane is unbound
+5. capability gate reject/reroute no-tools, reasoning, or
                                  recently shim-dependent models
 ```
 
@@ -58,14 +132,16 @@ Both spawn paths — direct workers and swarm children
 (`resolve_child_model`) — resolve in this order:
 
 ```
-1. explicit override (caller-pinned model, e.g. session override)
+1. explicit override (caller-pinned model; not the chat's `/model`)
 2. lane executorModel ONLY if the spawn carried a `plan` AND the lane
                                  has an executor configured — a plan is the
                                  parent saying "the thinking is done, run these
                                  steps", and mechanical steps are what a cheap
-                                 executor is for
-3. lane primary getModelForTopic(lane)
-4. fail loud no inheritance of the parent's model. The
+                                 executor is for. The workspace's executor
+                                 comes before the general one
+3. the workspace's model for the child's role, else for the lane
+4. lane primary getModelForTopic(lane)
+5. fail loud no inheritance of the parent's model. The
                                  parent's model is whatever its own routing
                                  picked; inheriting hides routing bugs
 ```
@@ -194,6 +270,7 @@ judge counts as available.
 | Child model resolution (planned executor → lane primary) | `rust/crates/octipus-agent/src/swarm/routing.rs` (`resolveChildModel`) |
 | Worker model resolution | `rust/crates/octipus-agent/src/agent_manager.rs` |
 | `plan` schema + validation + delegation guidance | `rust/crates/octipus-agent/src/service/mod.rs` |
+| Models of a workspace | `rust/crates/octipus-models/src/workspace.rs` (`workspace_setting`) |
 | Executor binding storage/cache | `rust/crates/octipus-models/src/registry.rs` (`topics_config`) |
 | Primary/backup topic bindings | `rust/crates/octipus-models/src/registry.rs` (`getModelForTopic`, `getBackupModelForTopic`) |
 | Tool-capability reroute | `rust/crates/octipus-agent/src/model.rs` |
@@ -208,4 +285,4 @@ again on Models. Saving capabilities or CLI options alone does not enable it.
 A disabled legacy fallback does not satisfy the default-model requirement;
 enable it or choose an enabled fallback to restore callers that need one.
 
-**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
+**Last updated 2026-12-28.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

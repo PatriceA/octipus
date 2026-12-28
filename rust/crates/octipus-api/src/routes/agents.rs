@@ -477,6 +477,8 @@ async fn spawn_inner(
             in_space: false,
             space_role: None,
             sponsor: None,
+            workspace: None,
+            role: None,
         };
         match octipus_models::resolve::resolve_by_name(&registry, &|_| false, who, &user.id, name)
             .await?
@@ -495,7 +497,15 @@ async fn spawn_inner(
     let (row, topic) = if let Some(row) = row {
         (row, topic.unwrap_or("general").to_owned())
     } else {
-        let routed = match agent_host::route(db, &user.id, topic.unwrap_or_default(), None).await {
+        let routed = match agent_host::route(
+            db,
+            &user.id,
+            topic.unwrap_or_default(),
+            None,
+            workspace.as_deref(),
+        )
+        .await
+        {
             Ok(r) => r,
             Err(e) => return Ok(Reply::ok(json!({ "error": e }))),
         };
@@ -506,7 +516,10 @@ async fn spawn_inner(
             ));
         };
         match registry.get_model(name).await? {
-            Some(row) => (row, topic),
+            Some(mut row) => {
+                row.from_workspace = routed["source"] == "workspace";
+                (row, topic)
+            }
             None => {
                 return Ok(Reply::ok(json!({
                     "error": format!("Model '{name}' is not registered or is disabled")
@@ -739,7 +752,11 @@ pub(crate) async fn route(
     let Some(user) = p.user.as_ref() else {
         return not_authenticated();
     };
-    match agent_host::route(state.db()?, &user.id, message, preferred).await {
+    let workspace = match &p.workspace {
+        Some(crate::pipeline::Workspace::Personal { id }) => Some(id.as_str()),
+        _ => None,
+    };
+    match agent_host::route(state.db()?, &user.id, message, preferred, workspace).await {
         Ok(decision) => ok(decision),
         Err(e) => ok(json!({ "error": e })),
     }

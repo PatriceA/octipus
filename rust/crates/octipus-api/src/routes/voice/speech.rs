@@ -1360,6 +1360,7 @@ fn unsaved(c: &Candidate) -> ModelConfigRow {
         is_enabled: true,
         is_default: false,
         metadata: Value::Object(metadata),
+        from_workspace: false,
     }
 }
 
@@ -1593,6 +1594,7 @@ pub(super) mod tests {
             is_enabled: true,
             is_default: false,
             metadata,
+            from_workspace: false,
         }
     }
 

@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Page, Route } from '@playwright/test';
-import type { WorkspaceProject } from '../../src/shared/workspace-project';
+import type { WorkspaceModel, WorkspaceProject } from '../../src/shared/workspace-project';
 import { json, workspaceProject, workspaceRepo } from './fixtures/api-stubs';
 import { expect, test } from './fixtures/auth';
 import { stubGateway } from './fixtures/gateway';
@@ -11,7 +11,19 @@ const docs = workspaceRepo('/srv/docs');
 const gone = workspaceRepo('/srv/old', { available: false, reason: 'The folder does not exist' });
 const RULES = 'Use tabs.\nRun the tests before you finish.';
 
-interface Put { path: string; body: { expectedRevision: number; instructions?: string; repos?: { rootPath: string; baseBranch: string | null; isDefault: boolean }[] } }
+const MODEL_OPTIONS = {
+  topics: [
+    { topic: 'build', label: 'Build', primary: 'house-coder', backup: 'house-spare', executor: null, slots: ['primary', 'backup', 'executor'] },
+    { topic: 'everyday', label: 'Everyday', primary: 'house-chat', backup: null, executor: null, slots: ['primary', 'backup', 'executor'] },
+    { topic: 'background', label: 'Background', primary: null, backup: null, executor: null, slots: ['primary'] },
+  ],
+  roles: [{ role: 'general', topic: 'everyday' }, { role: 'coding', topic: 'build' }, { role: 'writing', topic: 'everyday' }],
+  models: ['house-chat', 'house-coder', 'big-model', 'small-model'].map(name => ({ name, modelId: name, provider: 'openai' })),
+};
+const setModel = (more: Partial<WorkspaceModel>): WorkspaceModel => ({ scope: 'topic', name: 'build', slot: 'primary', modelName: 'big-model', available: true, reason: null, ...more });
+const field = (page: Page, name: string) => page.getByRole('combobox', { name, exact: true });
+
+interface Put { path: string; body: { expectedRevision: number; instructions?: string; repos?: { rootPath: string; baseBranch: string | null; isDefault: boolean }[]; models?: { scope: 'topic' | 'role'; name: string; slot: 'primary' | 'backup' | 'executor'; modelName: string }[] } }
 type Before = (put: Put, route: Route) => Promise<'handled' | void> | 'handled' | void;
 
 /** The setups the server has. A PUT replaces the given parts, or is refused on another revision, as the real one does. */
@@ -34,10 +46,12 @@ async function serve(page: Page, start: Partial<WorkspaceProject> = {}, before?:
       state.set(id, {
         ...now, revision: now.revision + 1, updatedAt: new Date().toISOString(), instructions: put.body.instructions ?? now.instructions,
         repos: put.body.repos?.map(repo => ({ ...workspaceRepo(repo.rootPath), ...now.repos.find(old => old.rootPath === repo.rootPath), ...repo })) ?? now.repos,
+        models: put.body.models?.map(model => ({ available: true, reason: null, ...now.models.find(old => old.name === model.name && old.slot === model.slot && old.modelName === model.modelName), ...model })) ?? now.models,
       });
     }
     return json(route, 200, state.get(id));
   });
+  await page.route('**/api/me/workspaces/*/model-options', route => json(route, 200, MODEL_OPTIONS));
   await page.route('**/api/workspace/repos', route => json(route, 200, {
     repos: [{ id: 'r1', name: 'app', kind: 'node', languages: [], path: '/srv/app', hasAgentsMd: false, dependents: 0, dependencies: 0, lastScannedAt: null },
       { id: 'r2', name: 'docs', kind: 'node', languages: [], path: '/srv/docs', hasAgentsMd: false, dependents: 0, dependencies: 0, lastScannedAt: null }],
@@ -77,7 +91,7 @@ test('the setup is one click from the project home, and saved instructions are t
   await page.goto('/');
   await page.getByRole('link', { name: 'Workspace setup' }).click();
   await expect(page).toHaveURL('/workspace-setup');
-  await expect(page.getByText('For Solar map. Changes apply to new conversations')).toBeVisible();
+  await expect(page.getByText('For Solar map. Instructions and repositories apply to new conversations')).toBeVisible();
   await expect(save(page)).toBeDisabled();
   await expect(page.getByText('0 of 16,000 characters')).toBeVisible();
   await text(page).fill(RULES);
@@ -210,6 +224,122 @@ test('a repository that is not available shows the reason and may stay', async (
   await main(page).selectOption('docs');
   await save(page).click();
   await expect.poll(() => puts[0]?.body.repos?.map(repo => [repo.rootPath, repo.isDefault])).toEqual([['/srv/old', false], ['/srv/docs', true]]);
+});
+
+test('each topic shows the general setting, and can have models of its own', async ({ authenticatedPage: page }) => {
+  const { puts } = await openSetup(page);
+  const primary = field(page, 'Build: Primary');
+  await expect(primary.locator('option:checked')).toHaveText('General setting (house-coder)');
+  await expect(field(page, 'Build: Backup').locator('option:checked')).toHaveText('General setting (house-spare)');
+  await expect(field(page, 'Build: Executor').locator('option:checked')).toHaveText('General setting (none)');
+  await primary.selectOption('big-model');
+  await field(page, 'Build: Executor').selectOption('small-model');
+  await save(page).press('Enter');
+  await expect(page.getByText('Saved. The models apply from the next message.')).toBeFocused();
+  // Only what was changed is sent.
+  expect(puts.map(put => put.body)).toEqual([{ expectedRevision: 0, models: [
+    { scope: 'topic', name: 'build', slot: 'primary', modelName: 'big-model' }, { scope: 'topic', name: 'build', slot: 'executor', modelName: 'small-model' },
+  ] }]);
+  await page.reload();
+  await expect(primary).toHaveValue('big-model');
+  // Back to the general setting: no entry is left for it.
+  await primary.selectOption('');
+  await save(page).click();
+  await expect.poll(() => puts.at(-1)!.body.models).toEqual([{ scope: 'topic', name: 'build', slot: 'executor', modelName: 'small-model' }]);
+});
+
+test('background jobs have a primary only', async ({ authenticatedPage: page }) => {
+  const { puts } = await openSetup(page);
+  const row = page.getByRole('list', { name: 'Models by topic' }).getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Background' }) });
+  await expect(row).toContainText('no backup and no executor');
+  await expect(row).toContainText('a model here turns them on in this workspace, and they use tokens');
+  await expect(row.getByRole('combobox')).toHaveCount(1);
+  await expect(page.getByText('The backup steps in for agents and pipeline steps when their model fails, not for the chat\'s own answer.')).toBeVisible();
+  await field(page, 'Background: Primary').selectOption('small-model');
+  await save(page).click();
+  await expect.poll(() => puts.at(-1)?.body.models).toEqual([{ scope: 'topic', name: 'background', slot: 'primary', modelName: 'small-model' }]);
+});
+
+test('a role gets a model by keyboard, and loses it again', async ({ authenticatedPage: page }) => {
+  const { puts } = await openSetup(page);
+  const add = page.getByRole('button', { name: 'Set a model for a role' });
+  await add.press('Enter');
+  const form = page.getByRole('form', { name: 'Set a model for a role' });
+  await expect(form.getByRole('combobox', { name: 'Role' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(add).toBeFocused();
+  await add.press('Enter');
+  await form.getByRole('combobox', { name: 'Role' }).selectOption('writing');
+  await expect(form.getByRole('button', { name: 'Add' })).toBeDisabled();
+  await form.getByRole('combobox', { name: 'Model' }).selectOption('big-model');
+  await form.getByRole('button', { name: 'Add' }).press('Enter');
+  await expect(add).toBeFocused();
+  await expect(field(page, 'Model of the role writing')).toHaveValue('big-model');
+  await save(page).click();
+  await expect.poll(() => puts.at(-1)?.body.models).toEqual([{ scope: 'role', name: 'writing', slot: 'primary', modelName: 'big-model' }]);
+  // It is not offered twice.
+  await add.click();
+  await expect(form.getByRole('combobox', { name: 'Role' }).locator('option')).toHaveText(['Choose a role', 'general (the chat itself)', 'coding']);
+  await form.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('button', { name: 'Remove the model of the role writing' }).press('Enter');
+  await expect(add).toBeFocused();
+  await expect(page.getByText('The role writing uses the model of its topic.')).toBeVisible();
+  await save(page).click();
+  await expect.poll(() => puts.at(-1)?.body.models).toEqual([]);
+});
+
+test('a model that cannot be used any more is named with the reason', async ({ authenticatedPage: page }) => {
+  await openSetup(page, { models: [setModel({ modelName: 'old-model', available: false, reason: "The model 'old-model' is turned off." })] });
+  const primary = field(page, 'Build: Primary');
+  await expect(primary.locator('option:checked')).toHaveText('old-model (not available)');
+  await expect(primary).toHaveAccessibleDescription(/The model 'old-model' is turned off\. Agents that need it fail/);
+  await expect(primary).toHaveAttribute('aria-invalid', 'true');
+  await primary.selectOption('big-model');
+  await expect(page.getByText('is turned off')).toHaveCount(0);
+});
+
+test('an unusable background model says that its jobs do not run', async ({ authenticatedPage: page }) => {
+  await openSetup(page, { models: [setModel({ name: 'background', modelName: 'old-model', available: false, reason: "The model 'old-model' is turned off." })] });
+  await expect(field(page, 'Background: Primary')).toHaveAccessibleDescription(/is turned off\. These jobs do not run until you choose another one\.$/);
+});
+
+test('models changed elsewhere are shown before they are replaced', async ({ authenticatedPage: page }) => {
+  const { elsewhere } = await openSetup(page);
+  await field(page, 'Build: Primary').selectOption('big-model');
+  elsewhere({ models: [setModel({ slot: 'backup', modelName: 'small-model' })] });
+  await save(page).click();
+  await conflict(page).getByText('Show the other version').click();
+  await expect(conflict(page).getByRole('listitem')).toHaveText(['build, backup: small-model']);
+  await conflict(page).getByRole('button', { name: 'Drop mine and load the other' }).click();
+  await expect(field(page, 'Build: Primary')).toHaveValue('');
+  await expect(field(page, 'Build: Backup')).toHaveValue('small-model');
+});
+
+test('without the choice of models the rest of the setup still works', async ({ authenticatedPage: page }) => {
+  await serve(page);
+  let broken = true;
+  await page.route('**/api/me/workspaces/ws-solar/model-options', route => broken ? json(route, 500, { error: 'Database is away' }) : route.fallback());
+  await page.goto('/workspace-setup');
+  await expect(page.getByRole('alert')).toContainText('The models could not be loaded. Database is away');
+  await text(page).fill(RULES);
+  await save(page).click();
+  await expect(page.getByText('Saved. New conversations use it.')).toBeVisible();
+  broken = false;
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(field(page, 'Build: Primary')).toBeVisible();
+});
+
+test('the models fit a phone', async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await openSetup(page, { models: [setModel({}), setModel({ scope: 'role', name: 'writing', modelName: 'a-model-with-a-very-long-name-that-does-not-fit-on-a-phone-at-all', available: false, reason: 'It was removed.' })] });
+  await field(page, 'Model of the role writing').scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  for (const select of await page.getByRole('region', { name: 'Models', exact: true }).getByRole('combobox').all()) {
+    const box = (await select.boundingBox())!;
+    expect(box.x >= 0 && box.x + box.width <= 360).toBe(true);
+  }
+  const { violations } = await new AxeBuilder({ page }).include('.workspace-setup').analyze();
+  expect(violations).toEqual([]);
 });
 
 test('a change made elsewhere is never overwritten without asking', async ({ authenticatedPage: page }) => {

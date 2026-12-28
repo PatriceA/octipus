@@ -102,6 +102,14 @@ const TOPICS: [(&str, &str, &str, &str); 12] = [
     ),
 ];
 
+/// The name of a topic on the pages.
+pub(crate) fn label(topic: &str) -> &str {
+    TOPICS
+        .iter()
+        .find(|(value, ..)| *value == topic)
+        .map_or(topic, |(_, label, ..)| label)
+}
+
 /// `SINGLE_MODEL_CHAT_TOPICS`: the text and background lanes.
 pub(crate) const SINGLE_MODEL_CHAT_TOPICS: [&str; 5] =
     ["build", "everyday", "verify", "research", "background"];

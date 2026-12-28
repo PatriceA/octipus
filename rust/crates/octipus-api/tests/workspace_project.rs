@@ -218,7 +218,7 @@ async fn the_owner_saves_instructions_and_repositories() {
     let w = World::new().await;
     assert_eq!(
         w.get(PROJECT).await,
-        json!({"workspaceId": PROJECT, "instructions": "", "revision": 0, "updatedAt": null, "repos": []})
+        json!({"workspaceId": PROJECT, "instructions": "", "revision": 0, "updatedAt": null, "repos": [], "models": []})
     );
     let (status, saved) = w
         .put(
@@ -428,6 +428,7 @@ async fn a_repository_that_went_away_stays_in_the_list() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn only_the_owner_of_a_personal_workspace_reaches_it() {
     let w = World::new().await;
+    let options = |ws: &str| format!("/api/me/workspaces/{ws}/model-options");
     let save = || Some(json!({"expectedRevision": 0, "instructions": "Mine"}));
     for (who, ws) in [
         ("bob", PROJECT),
@@ -444,11 +445,15 @@ async fn only_the_owner_of_a_personal_workspace_reaches_it() {
                 "{who} {method} {ws}"
             );
         }
+        let (status, _) = w.send("GET", &options(ws), who, "", None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{who} {ws}");
     }
     for (method, body) in [("GET", None), ("PUT", save())] {
         let (status, _) = w.send(method, &uri(PROJECT), "", "", body).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
+    let (status, _) = w.send("GET", &options(PROJECT), "", "", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(w.count("workspace_projects").await, 0);
     w.end().await;
 }
@@ -465,6 +470,14 @@ async fn a_repository_belongs_to_as_many_workspaces_as_name_it() {
             .await;
         assert_eq!(status, StatusCode::OK, "{body}");
     }
+    exec(
+        &w.pool,
+        &format!(
+            "INSERT INTO workspace_models (workspace_id, scope, name, slot, model_name) VALUES
+               ('{HOME}', 'topic', 'build', 'primary', 'big'), ('{PROJECT}', 'topic', 'build', 'primary', 'big');"
+        ),
+    )
+    .await;
     assert_eq!(w.folder(&w.thread(1, None).await).await, Some(api.clone()));
     let one = format!("/api/me/workspaces/{PROJECT}");
     let (_, shown) = w
@@ -487,6 +500,7 @@ async fn a_repository_belongs_to_as_many_workspaces_as_name_it() {
     assert_eq!(state["state"], "done", "{state}");
     assert_eq!(w.count("workspace_projects").await, 1);
     assert_eq!(w.count("workspace_project_repos").await, 1);
+    assert_eq!(w.count("workspace_models").await, 1);
     let home = w.get(HOME).await;
     assert_eq!(
         (&home["instructions"], &home["repos"][0]["available"]),
@@ -517,6 +531,8 @@ async fn a_repository_belongs_to_as_many_workspaces_as_name_it() {
         (&bobs["instructions"], &bobs["repos"], &bobs["revision"]),
         (&json!(""), &json!([]), &json!(0))
     );
+    assert_eq!(bobs["models"], json!([]));
+    assert_eq!(w.count("workspace_models").await, 0);
     assert_eq!(w.count("session_instructions").await, 0);
     w.end().await;
 }
@@ -725,6 +741,261 @@ async fn a_save_that_is_stored_already_succeeds_again() {
     for (status, body) in answers {
         assert_eq!((status, &body["revision"]), (StatusCode::OK, &json!(2)));
     }
+    w.end().await;
+}
+
+/// Models of every kind: usable, off, no chat model, and one of Bob's.
+async fn models(w: &World) {
+    exec(
+        &w.pool,
+        &format!(
+            r#"INSERT INTO model_config (name, provider, model_id, is_enabled, is_default, topic_roles, owner_user_id) VALUES
+               ('house-build', 'openai', 'gpt-build', true, false, '{{"build": "primary"}}', NULL),
+               ('house-spare', 'openai', 'gpt-spare', true, false, '{{"build": "backup"}}', NULL),
+               ('big', 'openai', 'gpt-big', true, true, '{{}}', NULL),
+               ('small', 'openai', 'gpt-small', true, false, '{{}}', NULL),
+               ('off', 'openai', 'gpt-off', false, false, '{{}}', NULL),
+               ('vectors', 'openai', 'text-embedding-3', true, false, '{{"embedding": "primary"}}', NULL),
+               ('u/alice/mine', 'openai', 'gpt-alice', true, false, '{{}}', '{ALICE}'),
+               ('u/bob/his', 'openai', 'gpt-bob', true, false, '{{}}', '{BOB}');
+             INSERT INTO topics_config (topic, executor_model) VALUES ('build', 'small')
+               ON CONFLICT (topic) DO UPDATE SET executor_model = 'small';
+             INSERT INTO user_model_bindings (user_id, topic, model_name) VALUES ('{ALICE}', 'everyday', 'u/alice/mine');"#
+        ),
+    )
+    .await;
+}
+
+fn topic(name: &str, slot: &str, model: &str) -> Value {
+    json!({"scope": "topic", "name": name, "slot": slot, "modelName": model})
+}
+
+fn role(name: &str, model: &str) -> Value {
+    json!({"scope": "role", "name": name, "slot": "primary", "modelName": model})
+}
+
+/// Where the workspace sets nothing the general settings apply, and only
+/// models that can be used are offered.
+#[tokio::test]
+async fn the_choice_of_models_shows_what_applies_without_one() {
+    let w = World::new().await;
+    models(&w).await;
+    let (status, options) = w
+        .send(
+            "GET",
+            &format!("/api/me/workspaces/{PROJECT}/model-options"),
+            "alice",
+            HOME,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{options}");
+    // What applies where the workspace sets nothing, her own binding included.
+    assert_eq!(
+        options["topics"][0],
+        json!({"topic": "build", "label": "Build", "primary": "house-build", "backup": "house-spare", "executor": "small",
+               "slots": ["primary", "backup", "executor"]})
+    );
+    assert_eq!(
+        (
+            &options["topics"][1]["topic"],
+            &options["topics"][1]["primary"],
+            &options["topics"][1]["backup"]
+        ),
+        (&json!("everyday"), &json!("u/alice/mine"), &Value::Null)
+    );
+    // Not bound: the default model.
+    assert_eq!(options["topics"][3]["primary"], "big");
+    // Background jobs have a primary only, and stay off without one.
+    assert_eq!(
+        options["topics"][4],
+        json!({"topic": "background", "label": "Background", "primary": null, "backup": null, "executor": null,
+               "slots": ["primary"]})
+    );
+    let names: Vec<&str> = options["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["name"].as_str().unwrap())
+        .collect();
+    for (name, offered) in [
+        ("big", true),
+        ("small", true),
+        ("off", false),
+        ("vectors", false),
+        ("u/bob/his", false),
+    ] {
+        assert_eq!(names.contains(&name), offered, "{name}: {names:?}");
+    }
+    assert!(
+        options["roles"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({"role": "coding", "topic": "build"})),
+        "{options}"
+    );
+    w.end().await;
+}
+
+/// The models are a part of the project like the others: replaced as a whole
+/// when sent, kept when not, and part of the revision.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_owner_sets_models_for_topics_and_roles() {
+    let w = World::new().await;
+    models(&w).await;
+    let list = json!([
+        topic("build", "executor", "small"),
+        topic("build", "primary", "big"),
+        topic("background", "primary", "small"),
+        role("coding", "small")
+    ]);
+    let (status, saved) = w
+        .put(PROJECT, json!({"expectedRevision": 0, "models": list}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let shown = |mut m: Value| {
+        m["available"] = json!(true);
+        m["reason"] = Value::Null;
+        m
+    };
+    assert_eq!(
+        (&saved["revision"], &saved["models"]),
+        (
+            &json!(1),
+            &json!([
+                shown(role("coding", "small")),
+                shown(topic("background", "primary", "small")),
+                shown(topic("build", "executor", "small")),
+                shown(topic("build", "primary", "big"))
+            ])
+        )
+    );
+    assert_eq!(w.get(PROJECT).await, saved);
+    assert_eq!(w.get(HOME).await["models"], json!([]));
+    // The answer was lost and it is sent again, in another order.
+    let (status, again) = w
+        .put(
+            PROJECT,
+            json!({"expectedRevision": 0, "models": [list[3], list[2], list[0], list[1]]}),
+        )
+        .await;
+    assert_eq!((status, &again), (StatusCode::OK, &saved));
+    let (status, body) = w
+        .put(PROJECT, json!({"expectedRevision": 0, "models": [list[0]]}))
+        .await;
+    assert_eq!(
+        (status, &body["code"]),
+        (StatusCode::CONFLICT, &json!("revision_conflict"))
+    );
+    let (_, text) = w
+        .put(
+            PROJECT,
+            json!({"expectedRevision": 1, "instructions": "Short."}),
+        )
+        .await;
+    assert_eq!(
+        (&text["revision"], &text["models"]),
+        (&json!(2), &saved["models"])
+    );
+    let (_, none) = w
+        .put(PROJECT, json!({"expectedRevision": 2, "models": []}))
+        .await;
+    assert_eq!(
+        (&none["models"], &none["instructions"]),
+        (&json!([]), &json!("Short."))
+    );
+    w.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_a_model_the_owner_can_use_is_saved() {
+    let w = World::new().await;
+    models(&w).await;
+    for (entry, code, why) in [
+        (
+            topic("build", "primary", "gone"),
+            "model_unavailable",
+            "The model 'gone' was removed or is not available to you.",
+        ),
+        (
+            topic("build", "backup", "u/bob/his"),
+            "model_unavailable",
+            "The model 'u/bob/his' was removed or is not available to you.",
+        ),
+        (
+            topic("build", "executor", "off"),
+            "model_unavailable",
+            "The model 'off' is turned off.",
+        ),
+        (
+            role("coding", "vectors"),
+            "model_unavailable",
+            "The model 'vectors' cannot chat.",
+        ),
+        (
+            role("nobody", "big"),
+            "unknown_role",
+            "The role 'nobody' does not exist.",
+        ),
+    ] {
+        // Nothing beside it is saved either.
+        let body = json!({"expectedRevision": 0, "instructions": "kept?", "models": [topic("verify", "primary", "big"), entry]});
+        let (status, answer) = w.put(PROJECT, body).await;
+        assert_eq!(
+            (status, &answer["code"], &answer["error"]),
+            (StatusCode::BAD_REQUEST, &json!(code), &json!(why))
+        );
+    }
+    for bad in [
+        json!({}),
+        json!([5]),
+        json!([topic("vision", "primary", "big")]),
+        json!([topic("coding", "primary", "big")]),
+        json!([topic("build", "spare", "big")]),
+        // Neither has an effect on a background job.
+        json!([topic("background", "backup", "big")]),
+        json!([topic("background", "executor", "big")]),
+        json!([topic("build", "primary", "")]),
+        json!([{"scope": "role", "name": "coding", "slot": "backup", "modelName": "big"}]),
+        json!([
+            topic("build", "primary", "big"),
+            topic("build", "primary", "small")
+        ]),
+    ] {
+        let (status, answer) = w
+            .put(PROJECT, json!({"expectedRevision": 0, "models": bad}))
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}: {answer}");
+    }
+    assert_eq!(w.get(PROJECT).await["revision"], 0);
+
+    // One that went away later stays in the list with the reason, and does
+    // not stand in the way of another change.
+    let set = [
+        topic("build", "primary", "big"),
+        topic("build", "backup", "small"),
+    ];
+    w.put(PROJECT, json!({"expectedRevision": 0, "models": set}))
+        .await;
+    exec(&w.pool, "UPDATE model_config SET is_enabled = false WHERE name = 'small'; DELETE FROM model_config WHERE name = 'big'").await;
+    let read = w.get(PROJECT).await;
+    assert_eq!(
+        read["models"],
+        json!([
+            {"scope": "topic", "name": "build", "slot": "backup", "modelName": "small", "available": false, "reason": "The model 'small' is turned off."},
+            {"scope": "topic", "name": "build", "slot": "primary", "modelName": "big", "available": false, "reason": "The model 'big' was removed or is not available to you."},
+        ])
+    );
+    let next = json!({"expectedRevision": 1, "models": [set[0], set[1], topic("verify", "primary", "house-build")]});
+    let (status, body) = w.put(PROJECT, next).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = w
+        .put(
+            PROJECT,
+            json!({"expectedRevision": 2, "models": [topic("research", "primary", "small")]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     w.end().await;
 }
 

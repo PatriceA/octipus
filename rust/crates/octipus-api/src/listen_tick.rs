@@ -554,6 +554,8 @@ fn nobody() -> Requester<'static> {
         in_space: false,
         space_role: None,
         sponsor: None,
+        workspace: None,
+        role: None,
     }
 }
 

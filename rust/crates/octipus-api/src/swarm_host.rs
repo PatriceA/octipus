@@ -32,14 +32,14 @@ use octipus_agent::swarm::{
     LevelDefaults, ModelChoice, PendingInfo, Persist, PgSwarmStore, PreSpawn, RegistryBackup,
     Requester, Route, Routing, ScopeContext, ScorerHost, SideEffectCounters, SpawnBrief, SpawnMode,
     SpawnPolicy, SpawnReason, SpawnRequest, SteerFn, SwarmEvent, SwarmEvents, SwarmNode,
-    SwarmStore, WorktreeHandle, canonical_topic, describe_model, effective_scorers,
-    prepare_worktree, resolve_by_name, resolve_child_model, route_refusal, settle_worktree,
-    spawn_child_routed, wants_file_evidence,
+    SwarmStore, WorktreeHandle, describe_model, effective_scorers, prepare_worktree,
+    resolve_by_name, resolve_child_model, route_refusal, settle_worktree, spawn_child_routed,
+    wants_file_evidence,
 };
 use octipus_agent::trajectories::trace::{RunInfo, TraceRun};
 use octipus_agent::trajectories::{Outcome, RunLog, TurnLog};
 use octipus_agent::{Agent, AgentError, LoopConfig, Steering};
-use octipus_models::registry::ModelRegistry;
+use octipus_models::registry::{ModelConfigRow, ModelRegistry};
 use octipus_models::{Message, ToolSpec};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -834,7 +834,7 @@ async fn row_for(
     who: &Requester,
     user: &str,
     m: &ModelChoice,
-) -> Result<octipus_models::registry::ModelConfigRow, String> {
+) -> Result<ModelConfigRow, String> {
     let key = if m.name.is_empty() {
         &m.model_id
     } else {
@@ -843,6 +843,10 @@ async fn row_for(
     resolve_by_name(registry, host, who, user, key)
         .await
         .map_err(|e| e.to_string())?
+        .map(|row| ModelConfigRow {
+            from_workspace: m.from_workspace,
+            ..row
+        })
         .ok_or_else(|| {
             format!(
                 "Model {} is not available",
@@ -857,8 +861,8 @@ async fn row_for(
 async fn protect_row(
     state: &Arc<AppState>,
     caller: &Caller,
-    row: octipus_models::registry::ModelConfigRow,
-) -> Result<octipus_models::registry::ModelConfigRow, String> {
+    row: ModelConfigRow,
+) -> Result<ModelConfigRow, String> {
     let sp = crate::routes::voice::speech::Speech::new(state).map_err(|e| e.to_string())?;
     crate::gateway::handlers::compaction::local_row_instead(
         state,
@@ -935,6 +939,8 @@ async fn run_child(
         in_space: space.is_some(),
         space_role: space,
         sponsor: None,
+        workspace_id: caller.workspace_id.clone(),
+        role: Some(params.role.to_owned()),
     };
     // A fork continues the parent's conversation (swarm/fork.ts); a parent
     // that has not reached a tool call (a vendor CLI) or a child meant to be
@@ -948,9 +954,11 @@ async fn run_child(
     // The fork's own row: the model its seed was sent on.
     let fork_row = match (&fork_seed, &parent_handle) {
         (Some(seed), Some(h)) => {
+            let parent = h.context();
             let choice = ModelChoice {
                 model_id: seed.model.clone(),
-                name: h.context().model_name.unwrap_or_default(),
+                name: parent.model_name.unwrap_or_default(),
+                from_workspace: parent.model_from_workspace,
             };
             match row_for(&registry, &host, &who, &caller.user_id, &choice).await {
                 Ok(r) => protect_row(&state, &caller, r)
@@ -1006,7 +1014,17 @@ async fn run_child(
         Err(e) => return refused(e),
     };
     if maintenance && octipus_tools::cli_agent::worker::cli_tool_for(&row.model_id).is_some() {
-        return denied("Maintenance reviewers require a scoped API or local model.".into());
+        let set = if row.from_workspace {
+            format!(
+                " This workspace runs reviews on the CLI model '{}': ask the user to choose another one in the workspace's setup.",
+                row.name
+            )
+        } else {
+            String::new()
+        };
+        return denied(format!(
+            "Maintenance reviewers require a scoped API or local model.{set}"
+        ));
     }
     let settings = AgentSettings::read(&state).await;
     let caps = capabilities(&state, &caller.db).await;
@@ -1169,12 +1187,7 @@ async fn run_child(
             ancestry: &ancestry,
             params: &params,
             available: &available,
-            executor: can_spawn
-                && octipus_agent::swarm::RouteHost::executor_model(
-                    &host,
-                    canonical_topic(&route.lane),
-                )
-                .is_some(),
+            executor: can_spawn && route.has_executor,
         },
         &names,
         can_spawn,
@@ -1265,7 +1278,7 @@ async fn run_child(
         allowed,
         resume_key,
         requested_model: route.routed.model_id.clone(),
-        start_model: start_row.model_id.clone(),
+        start_model: (start_row.model_id.clone(), start_row.name.clone()),
         fork: fork_run,
         allow_backup,
         inherited_tree: parent.tree.clone(),
@@ -1341,6 +1354,7 @@ async fn run_child(
             ModelChoice {
                 model_id: start_row.model_id.clone(),
                 name: start_row.name.clone(),
+                from_workspace: start_row.from_workspace,
             }
         } else {
             route.model.clone()
@@ -1511,7 +1525,7 @@ struct ChildRun<'a> {
     caller: &'a Caller,
     parent_id: String,
     /// The row the child starts on.
-    row: &'a octipus_models::registry::ModelConfigRow,
+    row: &'a ModelConfigRow,
     registry: &'a ModelRegistry,
     host: &'a ApiRouteHost,
     who: &'a Requester,
@@ -1533,8 +1547,8 @@ struct ChildRun<'a> {
     resume_key: Option<String>,
     /// `appliedRoutePolicy.primaryModel`: the lane's routed model.
     requested_model: String,
-    /// The model the child's first attempt runs on.
-    start_model: String,
+    /// The model the child's first attempt runs on, and its row's name.
+    start_model: (String, String),
     allow_backup: bool,
     /// A worktree child's ancestor tree, which this child works in too.
     inherited_tree: Option<std::path::PathBuf>,
@@ -1567,10 +1581,7 @@ impl ChildRun<'_> {
     /// child's own, made on first use for a coding child that starts on a CLI
     /// (`prepareWorktree`; only a CLI worker honours `worktreePath`, so a
     /// native backup attempt stays on the shared tree).
-    async fn tree_for(
-        &self,
-        row: &octipus_models::registry::ModelConfigRow,
-    ) -> Option<std::path::PathBuf> {
+    async fn tree_for(&self, row: &ModelConfigRow) -> Option<std::path::PathBuf> {
         if let Some(t) = &self.inherited_tree {
             return Some(t.clone());
         }
@@ -1665,12 +1676,7 @@ impl ChildRun<'_> {
 
     /// `runDelegationAttempt` before the run: the attempt's record, stored
     /// on the agent row as `running`. Its index in the history.
-    async fn open_attempt(
-        &self,
-        agent_id: &str,
-        row: &octipus_models::registry::ModelConfigRow,
-        route: Route,
-    ) -> usize {
+    async fn open_attempt(&self, agent_id: &str, row: &ModelConfigRow, route: Route) -> usize {
         let at = {
             let mut history = lock(&self.history);
             let mut a = Map::new();
@@ -1781,9 +1787,12 @@ impl ChildRun<'_> {
             result: Err(ChildError::Other(e)),
             counters: None,
         };
-        // The attempt's model: the start model, or the lane backup.
+        // The attempt's model: the start model, or the lane backup, which may
+        // be another row with the same model id.
         let moved;
-        let row = if attempt.model.model_id == self.start_model {
+        let (id, name) = &self.start_model;
+        let to = &attempt.model;
+        let row = if to.model_id == *id && (to.name.is_empty() || to.name == *name) {
             self.row
         } else {
             let found = row_for(
@@ -1823,6 +1832,7 @@ impl ChildRun<'_> {
                 role: self.role.to_owned(),
                 parent_agent_id: Some(self.parent_id.clone()),
                 model_name: Some(row.name.clone()),
+                model_from_workspace: row.from_workspace,
                 delegation_dispatch_id: Some(self.dispatch.to_owned()),
                 // Node's ambient run id: a child's events carry the turn's.
                 run_id: manager

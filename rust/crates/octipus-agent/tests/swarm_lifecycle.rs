@@ -1195,6 +1195,7 @@ async fn a_gate_rejected_attempt_persists_as_contract_failed() {
         model: ModelChoice {
             model_id: "fake/model".into(),
             name: "fake".into(),
+            from_workspace: false,
         },
         route: Route::Primary,
         reason: SpawnReason::Normal,

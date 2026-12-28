@@ -260,6 +260,8 @@ pub struct TurnResult {
 pub struct TurnExtras {
     /// `model_config.name` of the row (`agents.metadata.modelName`).
     pub model_name: Option<String>,
+    /// [`SpawnOptions::model_from_workspace`].
+    pub model_from_workspace: bool,
     /// The turn's run id (`agents.metadata.runId`).
     pub run_id: Option<String>,
     /// `agents.metadata.origin`.
@@ -536,6 +538,7 @@ impl RootTurnRunner {
             root: true,
             spoken: turn.spoken,
             model_name: extras.model_name.clone(),
+            model_from_workspace: extras.model_from_workspace,
             run_id: extras.run_id.clone(),
             origin: extras.origin.clone(),
             companion_briefing: extras.companion_briefing,
@@ -830,6 +833,7 @@ mod tests {
             root,
             spoken: false,
             model_name: None,
+            model_from_workspace: false,
             run_id: None,
             content_storage_off: false,
             companion_briefing: false,

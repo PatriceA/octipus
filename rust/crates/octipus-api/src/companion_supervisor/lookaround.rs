@@ -351,6 +351,8 @@ async fn ask_model(
         in_space: false,
         space_role: None,
         sponsor: None,
+        workspace: None,
+        role: None,
     };
     let row =
         octipus_models::resolve::resolve_by_name(&registry, &|_| false, who, &scope.user_id, model)

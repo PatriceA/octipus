@@ -14,13 +14,14 @@ use std::fmt::Display;
 use std::future::Future;
 use std::sync::LazyLock;
 
+use octipus_models::workspace::ResolveError;
 use regress::Regex;
 use serde::Serialize;
 use serde_json::Value;
 
 use sqlx::PgPool;
 
-use crate::background::{BackgroundCall, model_for};
+use crate::background::{BackgroundCall, background_model};
 use crate::quote_basis::Cited;
 use crate::text::{js_len, js_slice, js_trim};
 use crate::timezone::{date_only_to_end_of_day, local_date, owner_timezone};
@@ -339,6 +340,8 @@ pub struct ExtractorInput {
     /// Earlier turns `(role, content)`, oldest first; never citable.
     pub context: Vec<(String, String)>,
     pub user_id: String,
+    /// The conversation's workspace, whose background model is asked.
+    pub workspace_id: Option<String>,
     /// Epoch ms for `Today` and for dropping facts already past.
     pub now_ms: i64,
     /// The owner's zone; read from their preferences when `None`.
@@ -375,13 +378,14 @@ async fn expiries(
 /// the payload, `maxTokens` 800.
 ///
 /// # Errors
-/// A failed registry or zone query.
+/// A failed registry or zone query, or the workspace sets a model that cannot
+/// be used.
 pub async fn extract_facts_from_owner<C, CF, E>(
     db: &PgPool,
     input: &ExtractorInput,
     security_preamble: &str,
     complete: C,
-) -> Result<Vec<CandidateFact>, sqlx::Error>
+) -> Result<Vec<CandidateFact>, ResolveError>
 where
     C: FnOnce(BackgroundCall) -> CF,
     CF: Future<Output = Result<String, E>>,
@@ -394,7 +398,8 @@ where
     {
         return Ok(Vec::new());
     }
-    let Some(model) = model_for(db, "background").await? else {
+    let Some(model) = background_model(db, &input.user_id, input.workspace_id.as_deref()).await?
+    else {
         tracing::debug!("memory.extractor: no model bound to the \"background\" topic — skipping");
         return Ok(Vec::new());
     };

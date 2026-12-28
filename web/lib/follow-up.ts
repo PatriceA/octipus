@@ -99,6 +99,13 @@ export const STEER_BADGE: Record<SteerState, string> = {
 
 export { SteerReceipts } from '../../src/shared/steer-receipts';
 
+/**
+ * Stop & send for a steer (S4 step 4): offered once this tab's steer has
+ * waited this long unread. Never done on its own: stopping by itself could
+ * run a message twice.
+ */
+export const STOP_AND_SEND_AFTER_MS = 60_000;
+
 /** A long press on touch: the time before it counts. */
 export const LONG_PRESS_MS = 500;
 /** Holding the modifier this long shows what Mod+Enter would do. */
