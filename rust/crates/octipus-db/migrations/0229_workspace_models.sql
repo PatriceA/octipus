@@ -9,8 +9,7 @@ CREATE TABLE workspace_models (
   slot text NOT NULL,
   model_name text NOT NULL,
   PRIMARY KEY (workspace_id, scope, name, slot),
-  CONSTRAINT workspace_models_scope_chk CHECK (
-    (scope = 'topic' AND slot IN ('primary', 'backup', 'executor'))
-    OR (scope = 'role' AND slot = 'primary')
-  )
+  CONSTRAINT workspace_models_scope_chk CHECK (scope IN ('topic', 'role')),
+  CONSTRAINT workspace_models_slot_chk CHECK (slot IN ('primary', 'backup', 'executor')),
+  CONSTRAINT workspace_models_role_chk CHECK (scope = 'topic' OR slot = 'primary')
 );

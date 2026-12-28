@@ -3985,7 +3985,9 @@ CREATE TABLE public.workspace_models (
     name text NOT NULL,
     slot text NOT NULL,
     model_name text NOT NULL,
-    CONSTRAINT workspace_models_scope_chk CHECK ((((scope = 'topic'::text) AND (slot = ANY (ARRAY['primary'::text, 'backup'::text, 'executor'::text]))) OR ((scope = 'role'::text) AND (slot = 'primary'::text))))
+    CONSTRAINT workspace_models_role_chk CHECK (((scope = 'topic'::text) OR (slot = 'primary'::text))),
+    CONSTRAINT workspace_models_scope_chk CHECK ((scope = ANY (ARRAY['topic'::text, 'role'::text]))),
+    CONSTRAINT workspace_models_slot_chk CHECK ((slot = ANY (ARRAY['primary'::text, 'backup'::text, 'executor'::text])))
 );
 
 
