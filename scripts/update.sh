@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # `octi update`: update a Git-checkout install of Octipus (scripts/install.sh)
+# (a release-archive install reruns its scripts/install.sh instead)
 # without Node.js (AGENTS.md D14): fast-forward, rebuild the Rust backend,
 # install the binaries where install.sh put them, stop the backend, apply
 # migrations and seeds, and start it again if it was running. On an embedded
@@ -35,7 +36,15 @@ run() {
   [ "$dry" = 1 ] || "$@" || fail "$1 failed (exit $?); update stopped."
 }
 
-[ -d "$root/.git" ] || fail 'This installation is not a Git checkout. Update it with its original installer.'
+if [ ! -d "$root/.git" ]; then
+  # A release-archive install (scripts/install.sh) ships its installer: rerun
+  # it to download the latest release over this one.
+  [ -f "$root/scripts/install.sh" ] && [ -f "$root/VERSION" ] \
+    || fail 'This installation is not a Git checkout. Update it with its original installer.'
+  echo "> scripts/install.sh --skip-setup (release $(cat "$root/VERSION"))"
+  [ "$dry" = 1 ] && { echo 'Preview only; no changes made.'; exit 0; }
+  OCTIPUS_INSTALL_DIR="$root" exec bash "$root/scripts/install.sh" --skip-setup
+fi
 git=(git -C "$root")
 branch=$("${git[@]}" symbolic-ref --quiet --short HEAD) || fail 'Checkout is on a detached HEAD.'
 upstream=$("${git[@]}" rev-parse --abbrev-ref '@{upstream}' 2>/dev/null) || fail "Branch $branch has no upstream."

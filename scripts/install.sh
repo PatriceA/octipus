@@ -5,16 +5,20 @@
 #   curl -fsSL https://raw.githubusercontent.com/PatriceA/octipus/main/scripts/install.sh | bash
 #
 # What it does:
-#   1. Checks prerequisites: git, curl and the Rust toolchain (cargo).
-#   2. Clones the repo into ~/.octipus/app, or fast-forwards an existing clone.
-#   3. Builds the backend binaries `octipus` and `octipus-mcp` with
+#   1. Downloads the release archive for this OS/CPU from GitHub Releases
+#      (latest, or the tag in OCTIPUS_VERSION; OCTIPUS_RELEASE_URL overrides
+#      the download directory), verifies its SHA-256 and unpacks it into
+#      ~/.octipus/app: binaries, the built web app, migrations, personas, docs.
+#      Needs only curl and tar.
+#   2. From source instead, with --from-source, when ~/.octipus/app is already
+#      a Git checkout, or when no archive matches this platform: needs Git and
+#      the Rust toolchain; clones (or fast-forwards) the repo and runs
 #      `cargo build --release --locked` (as rust/Dockerfile does; the embedded
 #      Postgres bundle of STORAGE_MODE=embedded, decision D1, comes with it).
-#   4. Installs the prebuilt web app (OCTIPUS_WEB_DIST: a directory or a
-#      .tar.gz path/URL holding the built `web/dist`); the backend serves it
-#      on its own port.
-#   5. Puts `octi`, `octipus` and `octipus-mcp` on PATH.
-#   6. Runs `octipus setup --non-interactive` (writes .env, migrates, seeds,
+#      The web app then comes from OCTIPUS_WEB_DIST (a directory or a .tar.gz
+#      path/URL holding the built `web/dist`), or is left out.
+#   3. Puts `octi`, `octipus` and `octipus-mcp` on PATH.
+#   4. Runs `octipus setup --non-interactive` (writes .env, migrates, seeds,
 #      creates the admin); with --skip-setup on an existing .env it runs
 #      `octipus migrate` and `octipus seed` instead.
 #
@@ -22,7 +26,8 @@
 #   --quick            Embedded storage with defaults; asks only for the admin
 #                      account, then starts Octipus.
 #   --non-interactive  Never prompt: OCTIPUS_SETUP_ADMIN_USER/PASS must be set.
-#   --skip-setup       Build and link only.
+#   --skip-setup       Install and link only.
+#   --from-source      Build from a Git checkout instead of downloading.
 #   --start            Start the backend after setup (`octi start`).
 #   --desktop          Also install the desktop client's build dependencies
 #                      (Tauri system libraries). Optional client, not backend.
@@ -34,8 +39,8 @@
 # separate and optional; they need Node.js as clients and are not installed
 # here. The backend, this installer and the updater use no Node.js.
 #
-# Idempotent: re-running fast-forwards, rebuilds and re-runs setup, which
-# reuses the existing .env.
+# Idempotent: re-running updates (download or fast-forward and rebuild) and
+# re-runs setup, which reuses the existing .env.
 
 set -euo pipefail
 umask 077
@@ -58,6 +63,7 @@ TARGET_BIN_DIR="${OCTIPUS_BIN_DIR:-$HOME/.local/bin}"
 
 WANT_DESKTOP="${OCTIPUS_DESKTOP:-}"
 NON_INTERACTIVE=0
+FROM_SOURCE=0
 QUICK=0
 SKIP_SETUP=0
 START=0
@@ -67,10 +73,11 @@ for arg in "$@"; do
     --non-interactive) NON_INTERACTIVE=1 ;;
     --quick) QUICK=1; START=1 ;;
     --skip-setup) SKIP_SETUP=1 ;;
+    --from-source) FROM_SOURCE=1 ;;
     --start) START=1 ;;
     --help|-h)
-      echo 'Usage: install.sh [--quick] [--desktop] [--non-interactive] [--skip-setup] [--start]'
-      echo 'Requires Git, curl and the Rust toolchain (https://rustup.rs). No Node.js.'
+      echo 'Usage: install.sh [--quick] [--desktop] [--non-interactive] [--skip-setup] [--start] [--from-source]'
+      echo 'Downloads a release (curl, tar); --from-source needs Git and Rust (https://rustup.rs). No Node.js.'
       exit 0 ;;
     *) echo "Unknown option: $arg" >&2; exit 2 ;;
   esac
@@ -104,14 +111,52 @@ if [ "$storage" = embedded ] && [ "$SKIP_SETUP" = 0 ] && ! { [ "$OS" = linux ] &
   exit 1
 fi
 
-for tool in git curl cargo; do
-  if ! command -v "$tool" >/dev/null 2>&1; then
-    [ "$tool" = cargo ] && err "Rust toolchain not found. Install it from https://rustup.rs and re-run." \
-      || err "$tool is required. Install it and retry."
-    exit 1
-  fi
+for tool in curl tar; do
+  command -v "$tool" >/dev/null 2>&1 || { err "$tool is required. Install it and retry."; exit 1; }
 done
-ok "cargo: $(cargo --version)"
+
+# ─── Release archive ───────────────────────────────────────────────────────
+# Fetched and verified before anything is asked or written. No archive for
+# this platform (or a release without assets) falls back to the source build;
+# a checksum mismatch never does.
+STAGE=""
+if [ "$FROM_SOURCE" = 0 ] && [ ! -d "$INSTALL_DIR/.git" ]; then
+  case "$OS-$(uname -m)" in
+    linux-x86_64) TRIPLE=x86_64-unknown-linux-gnu ;;
+    linux-aarch64|linux-arm64) TRIPLE=aarch64-unknown-linux-gnu ;;
+    darwin-arm64) TRIPLE=aarch64-apple-darwin ;;
+    *) TRIPLE="" ;;
+  esac
+  if [ -n "${OCTIPUS_VERSION:-}" ]; then base="download/$OCTIPUS_VERSION"; else base=latest/download; fi
+  RELEASE_URL="${OCTIPUS_RELEASE_URL:-https://github.com/PatriceA/octipus/releases/$base}"
+  asset="octipus-$TRIPLE.tar.gz"
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  STAGE=$tmp
+  if [ -n "$TRIPLE" ] && curl -fsSL "$RELEASE_URL/$asset" -o "$STAGE/$asset" \
+      && curl -fsSL "$RELEASE_URL/$asset.sha256" -o "$STAGE/$asset.sha256"; then
+    want=$(cut -d' ' -f1 < "$STAGE/$asset.sha256")
+    if command -v sha256sum >/dev/null 2>&1; then have=$(sha256sum "$STAGE/$asset" | cut -d' ' -f1)
+    else have=$(shasum -a 256 "$STAGE/$asset" | cut -d' ' -f1); fi
+    [ -n "$want" ] && [ "$want" = "$have" ] || { err "Checksum mismatch for $asset; nothing installed."; exit 1; }
+    mkdir "$STAGE/x" && tar -xzf "$STAGE/$asset" -C "$STAGE/x"
+    ok "Downloaded and verified $asset"
+  else
+    warn "No release archive for $OS $(uname -m) at $RELEASE_URL; building from source."
+    STAGE=""
+  fi
+fi
+
+if [ -z "$STAGE" ]; then
+  for tool in git cargo; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+      [ "$tool" = cargo ] && err "Rust toolchain not found. Install it from https://rustup.rs and re-run." \
+        || err "$tool is required. Install it and retry."
+      exit 1
+    fi
+  done
+  ok "cargo: $(cargo --version)"
+fi
 
 # Admin account for setup: from OCTIPUS_SETUP_ADMIN_USER/PASS, else asked on
 # the terminal (curl | bash occupies stdin, so read /dev/tty); captured at the
@@ -127,8 +172,21 @@ if [ "$SKIP_SETUP" = 0 ] && [ -z "$admin_user$admin_pass" ]; then
 fi
 [ -z "$storage" ] || setup_env+=("OCTIPUS_SETUP_STORAGE=$storage")
 
-# ─── Clone or update ───────────────────────────────────────────────────────
-if [ -d "$INSTALL_DIR/.git" ]; then
+# ─── Unpack the release, or clone/update the checkout ─────────────────────
+if [ -n "$STAGE" ]; then
+  mkdir -p "$INSTALL_DIR" "$TARGET_BIN_DIR"
+  for b in octipus octipus-mcp; do
+    install -m 755 "$STAGE/x/bin/$b" "$TARGET_BIN_DIR/$b.new"
+    rm -f "$STAGE/x/bin/$b"
+  done
+  # Replace the shipped trees; .env, plugins and anything else stay. Removing
+  # scripts/ first (not overwriting) keeps a running `octi update`, which
+  # executes scripts/install.sh, reading its own unchanged copy.
+  rm -rf "${INSTALL_DIR:?}/web/dist" "$INSTALL_DIR/rust/crates/octipus-db/migrations" \
+    "$INSTALL_DIR/scripts" "${INSTALL_DIR:?}/bin"
+  cp -R "$STAGE/x/." "$INSTALL_DIR/"
+  ok "Release $(cat "$INSTALL_DIR/VERSION" 2>/dev/null || echo '?') unpacked in $INSTALL_DIR"
+elif [ -d "$INSTALL_DIR/.git" ]; then
   if [ -n "$(git -C "$INSTALL_DIR" status --porcelain --untracked-files=no)" ]; then
     err 'Existing checkout has local changes. Commit or stash them before updating.'
     exit 1
@@ -143,7 +201,7 @@ else
   git clone --branch "$BRANCH" --depth 1 "$REPO_URL" "$INSTALL_DIR"
 fi
 cd "$INSTALL_DIR"
-ok "Repository ready at $INSTALL_DIR"
+ok "App directory: $INSTALL_DIR"
 
 # A non-purge `octi uninstall` stashes the old .env (MASTER_KEY): restore it
 # so the vault stays decryptable.
@@ -155,15 +213,15 @@ if [ -f "$BACKUP_ENV" ] && [ ! -f .env ]; then
 fi
 
 # ─── Backend binaries ──────────────────────────────────────────────────────
-say "Building the backend (cargo build --release; the first build takes a while)..."
-(cd rust && cargo build --release --locked --bin octipus --bin octipus-mcp)
-RELEASE_DIR="${CARGO_TARGET_DIR:-$INSTALL_DIR/rust/target}/release"
-case "$RELEASE_DIR" in /*) ;; *) RELEASE_DIR="$INSTALL_DIR/rust/$RELEASE_DIR" ;; esac
-mkdir -p "$TARGET_BIN_DIR"
-for b in octipus octipus-mcp; do
-  install -m 755 "$RELEASE_DIR/$b" "$TARGET_BIN_DIR/$b.new"
-  mv -f "$TARGET_BIN_DIR/$b.new" "$TARGET_BIN_DIR/$b"
-done
+if [ -z "$STAGE" ]; then
+  say "Building the backend (cargo build --release; the first build takes a while)..."
+  (cd rust && cargo build --release --locked --bin octipus --bin octipus-mcp)
+  RELEASE_DIR="${CARGO_TARGET_DIR:-$INSTALL_DIR/rust/target}/release"
+  case "$RELEASE_DIR" in /*) ;; *) RELEASE_DIR="$INSTALL_DIR/rust/$RELEASE_DIR" ;; esac
+  mkdir -p "$TARGET_BIN_DIR"
+  for b in octipus octipus-mcp; do install -m 755 "$RELEASE_DIR/$b" "$TARGET_BIN_DIR/$b.new"; done
+fi
+for b in octipus octipus-mcp; do mv -f "$TARGET_BIN_DIR/$b.new" "$TARGET_BIN_DIR/$b"; done
 ln -sf "$INSTALL_DIR/bin/octi" "$TARGET_BIN_DIR/octi"
 ORIG_PATH=$PATH
 export PATH="$TARGET_BIN_DIR:$PATH"
@@ -226,7 +284,7 @@ if [ "$START" = 1 ]; then
 fi
 
 ok "Installation complete."
-printf 'Checkout: %s\nCLI: %s/octi\n' "$INSTALL_DIR" "$TARGET_BIN_DIR"
+printf 'App: %s\nCLI: %s/octi\n' "$INSTALL_DIR" "$TARGET_BIN_DIR"
 case ":$ORIG_PATH:" in *":$TARGET_BIN_DIR:"*) ;; *) printf 'Add to PATH: export PATH="%s:$PATH"\n' "$TARGET_BIN_DIR" ;; esac
 port=$(grep -s '^API_PORT=' .env | cut -d= -f2 || true)
 echo "Next: octi start, then open http://localhost:${port:-3005} (the backend serves the web app) and log in."
