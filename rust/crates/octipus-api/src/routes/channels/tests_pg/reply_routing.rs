@@ -346,3 +346,71 @@ async fn an_observing_companion_takes_no_replies() {
     assert_eq!(world.asked(&world.supervisor).await, ["What is open?"]);
     world.stop();
 }
+
+/// A reply is looked up before anything answers it; a prompt posted during
+/// that lookup was not on screen when the user wrote, and stays open.
+#[tokio::test]
+async fn a_prompt_posted_while_a_reply_is_looked_up_is_not_answered_by_it() {
+    use octipus_agent::permissions::{ApprovalRequest, PermissionManager};
+
+    let world = World::start("observe").await;
+    super::super::permission_prompts::forget_all();
+    let pm = world.rig.state.gateway_handler().map_or_else(
+        || {
+            let pm = PermissionManager::new(world.db.clone());
+            super::super::permission_prompts::listen(&world.rig.state, &pm);
+            pm
+        },
+        |d| Arc::clone(d.permissions()),
+    );
+    let chat = super::super::inbound::resolve_session(&world.db, USER, "telegram", "42")
+        .await
+        .unwrap();
+    // The reply's session lookup reads this table: hold it there.
+    let mut held = world.db.begin().await.unwrap();
+    sqlx::query("LOCK TABLE kv_store IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let (state, channel) = (Arc::clone(&world.rig.state), world.rig.channel.clone());
+    let replying = tokio::spawn(route(
+        state,
+        channel,
+        Inbound {
+            chat: "42".into(),
+            user: USER.into(),
+            text: "yes".into(),
+            message_id: None,
+            in_reply_to: Some("31337".into()),
+            attachments: Vec::new(),
+        },
+    ));
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!replying.is_finished());
+    let request = pm
+        .request_approval(ApprovalRequest {
+            user_id: USER.into(),
+            agent_id: "agent-807".into(),
+            tool_id: "shell".into(),
+            action: "execute".into(),
+            tool_name: Some("shell".into()),
+            args: json!({ "command": "echo later" }),
+            session_id: Some(chat),
+            ..ApprovalRequest::default()
+        })
+        .await
+        .unwrap();
+    assert!(world.telegram_got("echo later").await.is_some());
+    held.rollback().await.unwrap();
+    replying.await.unwrap();
+    let status: String =
+        sqlx::query_scalar("SELECT status::text FROM permission_requests WHERE id::text = $1")
+            .bind(&request)
+            .fetch_one(&world.db)
+            .await
+            .unwrap();
+    assert_eq!(status, "pending");
+    pm.deny(&request, USER, None).await.unwrap();
+    super::super::permission_prompts::forget_all();
+    world.stop();
+}

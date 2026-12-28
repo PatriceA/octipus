@@ -302,8 +302,12 @@ pub(crate) struct Inbound {
 /// The `umi.on('message')` turn of a direct chat.
 pub(crate) async fn route(state: Arc<AppState>, channel: Arc<dyn Channel>, msg: Inbound) {
     let kind = channel.kind();
+    // Taken before any await: what the user could see when they wrote.
+    let arrived = Arrived {
+        prompts: super::permission_prompts::waiting(&approval_reply(&msg, kind)),
+    };
     let mut continued = Continued::default();
-    let result = answer(&state, &channel, &msg, &mut continued).await;
+    let result = answer(&state, &channel, &msg, arrived, &mut continued).await;
     match result {
         Ok(Some(out)) => {
             if let Err(err) =
@@ -323,6 +327,23 @@ pub(crate) async fn route(state: Arc<AppState>, channel: Arc<dyn Channel>, msg: 
             };
             let _ = channel.send(&msg.chat, &sorry).await;
         }
+    }
+}
+
+/// The prompts that were waiting when a message came in.
+struct Arrived {
+    prompts: super::permission_prompts::Waiting,
+}
+
+/// The message as an answer to a prompt posted in its chat.
+fn approval_reply<'a>(msg: &'a Inbound, kind: &'a str) -> super::approvals::Reply<'a> {
+    super::approvals::Reply {
+        user: &msg.user,
+        kind,
+        chat: &msg.chat,
+        thread: None,
+        text: &msg.text,
+        has_attachments: !msg.attachments.is_empty(),
     }
 }
 
@@ -346,6 +367,7 @@ async fn destination(
     state: &AppState,
     msg: &Inbound,
     kind: &str,
+    prompts: super::permission_prompts::Waiting,
     continued: &mut Continued,
 ) -> Result<Destination, String> {
     use super::continues::ReplyTarget;
@@ -388,15 +410,8 @@ async fn destination(
         });
     }
 
-    let reply = super::approvals::Reply {
-        user: &msg.user,
-        kind,
-        chat: &msg.chat,
-        thread: None,
-        text: &msg.text,
-        has_attachments: !msg.attachments.is_empty(),
-    };
-    match super::permission_prompts::try_resolve_prompt_reply(state, &reply).await {
+    let reply = approval_reply(msg, kind);
+    match super::permission_prompts::resolve_waiting(state, &reply, prompts).await {
         Ok(true) => return Ok(Destination::Answer(None)),
         Ok(false) => {}
         Err(error) => tracing::warn!(%error, kind, "Could not read an approval reply"),
@@ -490,11 +505,12 @@ async fn answer(
     state: &Arc<AppState>,
     channel: &Arc<dyn Channel>,
     msg: &Inbound,
+    arrived: Arrived,
     continued: &mut Continued,
 ) -> Result<Option<Outbound>, String> {
     let kind = channel.kind();
     let reply_to = msg.message_id.clone();
-    let (session, routed) = match destination(state, msg, kind, continued).await? {
+    let (session, routed) = match destination(state, msg, kind, arrived.prompts, continued).await? {
         Destination::Session { id, routed } => (id, routed),
         Destination::Answer(text) => {
             return Ok(text.map(|text| Outbound {
