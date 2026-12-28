@@ -49,6 +49,17 @@ describe.skipIf(process.platform === 'win32')('links and images in a real termin
     expect(tui.rawOutput()).not.toContain('\x1b]1337;File=');
   });
 
+  test('a file dropped on the terminal after /attach is attached', async () => {
+    tui = await TuiHarness.start('src/tui-pi/index.ts', 100, 24);
+    await tui.waitFor('connected');
+    writeFileSync(join(tui.project, 'my report.pdf'), '%PDF-1.7');
+    tui.send('/attach ');
+    // What a terminal types for a drop: the escaped path, as a paste.
+    tui.send(`\x1b[200~${join(tui.project, 'my report.pdf').replaceAll(' ', '\\ ')}\x1b[201~`);
+    tui.send('\r');
+    await tui.waitFor('[file1] received: my report.pdf (8 B)');
+  });
+
   test('while protection levels are on, sending an image asks how sensitive it is; Esc keeps the draft', async () => {
     const protection = { localModel: 'qwen-local', localModels: ['qwen-local'], preferred: null, externalConfidential: true, missing: null };
     tui = await TuiHarness.start('src/tui-pi/index.ts', 100, 24, [], { http: path => path === '/modules' ? { body: { enabled: ['protection'], protection } } : undefined });

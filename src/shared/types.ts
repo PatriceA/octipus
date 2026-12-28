@@ -79,6 +79,8 @@ export interface GroupChannelSummary {
   maxUnpromptedPerDay: number;
   minMinutesBetween: number;
   lastUnpromptedAt: string | null;
+  /** While a turn runs in a thread, other messages there reach it as context (steering S11). */
+  listenIn: boolean;
   /** ✅ / ❌ reactions members put on the bot's replies. */
   feedback: { up: number; down: number };
   createdAt: string;

@@ -9,8 +9,13 @@
 //! the run never read (it ended by an error, a budget, or a CLI that could not
 //! take it) comes out with [`Steering::take_unread`], so the turn's owner can
 //! queue it again (steering v2, S8).
+//!
+//! A note ([`Steering::note`]) is context, not guidance: what others post in
+//! a group thread or room while the turn runs (S11). It rides along with the
+//! next model call, but does not wake the run, count as pending, grant an
+//! iteration or keep the run alive, and it is dropped when the run ends.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use chrono::{DateTime, Utc};
@@ -67,7 +72,16 @@ struct State {
     closed: bool,
     /// Iterations granted by steers not yet taken by the loop.
     granted: usize,
+    /// Context notes waiting for the next model call, oldest first.
+    notes: VecDeque<String>,
+    /// Notes dropped because too many waited.
+    dropped: usize,
+    /// A native run reads notes ([`Self::open`]); a CLI's watcher never does.
+    reads_notes: bool,
 }
+
+/// How many notes wait at most; older ones are dropped and counted.
+pub const MAX_NOTES: usize = 20;
 
 /// A cloneable handle to one agent's steering queue.
 #[derive(Debug, Clone, Default)]
@@ -93,6 +107,40 @@ impl Steering {
         drop(s);
         self.1.notify_waiters();
         Some(ticket)
+    }
+
+    /// Context for the next model call (S11). False: the run is finishing
+    /// and takes no more, or it never reads notes (a CLI).
+    #[must_use = "false: the note was not taken"]
+    pub fn note(&self, text: String) -> bool {
+        let mut s = self.state();
+        if s.closed || !s.reads_notes {
+            return false;
+        }
+        s.notes.push_back(text);
+        while s.notes.len() > MAX_NOTES {
+            s.notes.pop_front();
+            s.dropped += 1;
+        }
+        true
+    }
+
+    /// The waiting notes as one user message, or none. They are read.
+    #[must_use]
+    pub fn take_notes(&self) -> Option<Message> {
+        let mut s = self.state();
+        if s.notes.is_empty() {
+            return None;
+        }
+        let dropped = std::mem::take(&mut s.dropped);
+        let mut parts: Vec<String> = std::mem::take(&mut s.notes).into();
+        if dropped > 0 {
+            parts.insert(
+                0,
+                format!("({dropped} earlier messages posted meanwhile were left out.)"),
+            );
+        }
+        Some(Message::user(parts.join("\n\n")))
     }
 
     /// Resolves once guidance is waiting: at once when some already is.
@@ -180,6 +228,8 @@ impl Steering {
     pub fn take_unread(&self, keep_late: bool) -> Vec<UnreadSteer> {
         let mut s = self.state();
         s.closed = true;
+        s.notes.clear();
+        s.dropped = 0;
         let mut left: Vec<_> = std::mem::take(&mut s.queue)
             .into_iter()
             .map(|(t, m)| (t, m.content))
@@ -204,13 +254,21 @@ impl Steering {
 
     /// Take guidance (again): a run starts.
     pub(crate) fn open(&self) {
-        self.state().closed = false;
+        let mut s = self.state();
+        s.closed = false;
+        s.reads_notes = true;
+        s.notes.clear();
+        s.dropped = 0;
     }
 
     /// End the taking of guidance, unless some is waiting (then false).
     pub(crate) fn close_if_empty(&self) -> bool {
         let mut s = self.state();
         s.closed = s.queue.is_empty();
+        if s.closed {
+            s.notes.clear();
+            s.dropped = 0;
+        }
         s.closed
     }
 
@@ -367,5 +425,39 @@ mod tests {
         assert!(s.give_back(held[0].0, "x".to_owned()));
         let read: Vec<_> = s.drain().into_iter().map(|m| m.content).collect();
         assert_eq!(read, ["x", "y"]);
+    }
+
+    #[test]
+    fn a_note_rides_along_without_waking_or_keeping_the_run() {
+        let s = Steering::default();
+        assert!(!s.note("x".to_owned()), "no native run reads it yet");
+        s.open();
+        assert!(s.note("Dana: the logs are in /var/log".to_owned()));
+        assert!(!s.pending(), "a note is not guidance");
+        assert_eq!(s.take_grants(), 0, "a note grants no iteration");
+        let read = s.take_notes().map(|m| m.content);
+        assert_eq!(read.as_deref(), Some("Dana: the logs are in /var/log"));
+        assert!(s.take_notes().is_none(), "read once");
+        // The run ends: what waits is dropped and nothing more is taken.
+        assert!(s.note("late".to_owned()));
+        assert!(s.close_if_empty());
+        assert!(s.take_notes().is_none());
+        assert!(!s.note("after".to_owned()));
+        // A new run starts with none.
+        s.open();
+        assert!(s.take_notes().is_none());
+    }
+
+    #[test]
+    fn too_many_notes_keep_the_newest_and_count_the_rest() {
+        let s = Steering::default();
+        s.open();
+        for i in 0..MAX_NOTES + 3 {
+            assert!(s.note(format!("n{i}")));
+        }
+        let text = s.take_notes().map(|m| m.content).unwrap_or_default();
+        assert!(text.starts_with("(3 earlier messages posted meanwhile were left out.)"));
+        assert!(!text.contains("\n\nn2\n\n"), "{text}");
+        assert!(text.contains("n3") && text.ends_with(&format!("n{}", MAX_NOTES + 2)));
     }
 }

@@ -2036,6 +2036,7 @@ CREATE TABLE public.group_channels (
     unprompted_day text,
     unprompted_count smallint DEFAULT 0 NOT NULL,
     workspace_id uuid,
+    listen_in boolean DEFAULT true NOT NULL,
     CONSTRAINT group_channels_mode_check CHECK ((mode = ANY (ARRAY['mention'::text, 'listen'::text, 'proactive'::text])))
 );
 

@@ -590,6 +590,10 @@ labels reflect blast radius, not contract guarantees.
   `GET /api/sessions/search`; see
   [Chat continuity](docs/CHAT-CONTINUITY.md#search).
 
+- **Drop files on the desktop app's quick-ask panel.** They go with the next
+  thing you ask, typed or spoken; while protection levels are on, the panel asks
+  first how sensitive they are. See [DESKTOP.md](docs/DESKTOP.md#quick-ask).
+
 - **The phone tells you when an answer is ready.** Send a message from the mobile
   app, put the phone away, and it notifies you when the answer is there or the
   turn failed. There is no notification while the phone shows that chat. It names
@@ -597,6 +601,11 @@ labels reflect blast radius, not contract guarantees.
   has read content that is not public. Needs push set up as for approvals and an
   updated mobile app, where you can switch it off. See
   [CHAT-CONTINUITY.md](docs/CHAT-CONTINUITY.md#told-on-the-phone).
+
+- **Attach any file in the terminal app.** `/attach <path>` takes PDFs, documents,
+  recordings and every other file up to 10 MiB, not only images. Typing `/attach `
+  and dropping a file on the terminal works too. See
+  [CHAT-CONTINUITY.md](docs/CHAT-CONTINUITY.md#files-in-the-terminal-app).
 
 ### Fixed
 
@@ -614,6 +623,12 @@ labels reflect blast radius, not contract guarantees.
   stayed broken.
 - An answer of a model that breaks off halfway is asked for again, as after a refused
   connection. It ended the turn.
+- **Slack direct messages count as yours.** A permission request from a
+  conversation in a Slack DM was not posted there (it waited in the web app),
+  approvals came without their details, and replies from background runs and
+  notifications to the DM were refused. After updating, send the bot one
+  message.
+
 - **A plugin with settings can be installed in the web app again.** "Continue to
   review" always answered that the package changed or the preview expired, and what
   you had typed was not kept. Plugins without settings showed the same error, but
@@ -997,6 +1012,9 @@ labels reflect blast radius, not contract guarantees.
 - Starting a thread from the project home: the cursor no longer jumps back to
   the request when you go straight to the title, which put the title into the
   request.
+
+- **Files can be dropped on the chat in the desktop app.** The app's window kept
+  every dropped file to itself, so the composer never saw it.
 
 ### Rust port
 
