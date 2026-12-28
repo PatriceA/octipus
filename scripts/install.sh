@@ -58,6 +58,7 @@ done
 
 REPO_URL="${OCTIPUS_REPO:-https://github.com/PatriceA/octipus.git}"
 INSTALL_DIR="${OCTIPUS_INSTALL_DIR:-$HOME/.octipus/app}"
+INSTALL_DIR="${INSTALL_DIR%/}" # the staging dir $INSTALL_DIR.new.* must be a sibling
 BRANCH="${OCTIPUS_BRANCH:-main}"
 TARGET_BIN_DIR="${OCTIPUS_BIN_DIR:-$HOME/.local/bin}"
 
@@ -120,11 +121,10 @@ done
 # archive (HTTP 404: no build for this platform, or a release without assets)
 # falls back to the source build; any other download failure, a missing
 # checksum or a mismatch stops the install.
-# A release install: what this installer unpacked (the .old names cover a
-# swap interrupted between its two moves).
+# A release install: what this installer unpacked. The marker is written
+# before the first swap, so even an interrupted first install is recognised.
 release_install() {
-  { [ -f "$INSTALL_DIR/VERSION" ] || [ -f "$INSTALL_DIR/VERSION.old" ]; } && [ ! -d "$INSTALL_DIR/.git" ] \
-    && { [ -f "$INSTALL_DIR/bin/octi" ] || [ -f "$INSTALL_DIR/bin.old/octi" ]; }
+  [ -f "$INSTALL_DIR/.octipus-release" ] && [ ! -d "$INSTALL_DIR/.git" ]
 }
 not_empty() { [ -d "$INSTALL_DIR" ] && [ -n "$(ls -A "$INSTALL_DIR")" ]; }
 STAGE=""
@@ -149,12 +149,13 @@ if [ "$FROM_SOURCE" = 0 ] && [ ! -d "$INSTALL_DIR/.git" ]; then
   tmp=$(mktemp -d)
   new=""
   trap 'rm -rf "$tmp" ${new:+"$new"}' EXIT
-  fetch() { rc=0; code=$(curl "${curl_opts[@]}" -w '%{http_code}' -o "$2" "$1") || rc=$?; }
+  # curl's own error is shown only for a hard failure, not before the 404 fallback.
+  fetch() { rc=0; code=$(curl "${curl_opts[@]}" -w '%{http_code}' -o "$2" "$1" 2>"$tmp/curl.err") || rc=$?; }
   rc=0; code=404
   [ -z "$TRIPLE" ] || fetch "$RELEASE_URL/$asset" "$tmp/$asset"
   if [ "$rc" = 0 ] && [ -n "$TRIPLE" ]; then
     fetch "$RELEASE_URL/$asset.sha256" "$tmp/$asset.sha256"
-    [ "$rc" = 0 ] || { err "The release has $asset but no readable $asset.sha256 (curl exit $rc, HTTP $code); nothing installed."; exit 1; }
+    [ "$rc" = 0 ] || { cat "$tmp/curl.err" >&2; err "The release has $asset but no readable $asset.sha256 (curl exit $rc, HTTP $code); nothing installed."; exit 1; }
     want=$(cut -d' ' -f1 < "$tmp/$asset.sha256")
     if command -v sha256sum >/dev/null 2>&1; then have=$(sha256sum "$tmp/$asset" | cut -d' ' -f1)
     else have=$(shasum -a 256 "$tmp/$asset" | cut -d' ' -f1); fi
@@ -164,6 +165,7 @@ if [ "$FROM_SOURCE" = 0 ] && [ ! -d "$INSTALL_DIR/.git" ]; then
   elif [ "$code" = 404 ] || [ "$rc" = 37 ]; then # 37: file:// not found
     warn "No release archive for $OS $(uname -m) at $RELEASE_URL; building from source."
   else
+    cat "$tmp/curl.err" >&2
     err "Downloading $RELEASE_URL/$asset failed (curl exit $rc, HTTP $code); nothing installed."
     err 'Check the network and retry, or build from source with --from-source.'
     exit 1
@@ -216,8 +218,9 @@ if [ -n "$STAGE" ]; then
     install -m 755 "$new/bin/$b" "$TARGET_BIN_DIR/$b.new"
     rm -f "$new/bin/$b"
   done
-  # bin last but one and VERSION last: release_install() still recognises
-  # the directory if this loop is interrupted.
+  # Marks the directory as ours before anything in it changes; an
+  # interrupted run is then recognised and finished by the next one.
+  : > "$INSTALL_DIR/.octipus-release"
   for d in web/dist rust/crates/octipus-db/migrations personas docs scripts package.json bin VERSION; do
     mkdir -p "$(dirname "$INSTALL_DIR/$d")"
     rm -rf "${INSTALL_DIR:?}/$d.old"

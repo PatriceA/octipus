@@ -303,6 +303,7 @@ class DownloadInstallTests(Harness):
         r = self.run_script([str(INSTALL), "--non-interactive"], OCTIPUS_RELEASE_URL="http://127.0.0.1:1")
         self.assertEqual(r.returncode, 1)
         self.assertIn("failed (curl exit 7", r.stderr)
+        self.assertIn("curl: (7)", r.stderr)
         self.assertEqual(self.lines(), [])
 
     def test_http_404_builds_from_source(self):
@@ -312,7 +313,19 @@ class DownloadInstallTests(Harness):
         r = self.run_script([str(INSTALL), "--non-interactive"], OCTIPUS_RELEASE_URL=self.http(empty))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("building from source", r.stdout)
+        self.assertNotIn("curl:", r.stderr)
         self.assertIn("cargo build --release --locked --bin octipus --bin octipus-mcp", self.lines())
+
+    def test_interrupted_first_install_is_finished_by_the_next_run(self):
+        # Killed mid-swap: the marker and a few trees, no VERSION or bin/octi yet.
+        (self.app / "docs.old").mkdir(parents=True)
+        (self.app / "web" / "dist").mkdir(parents=True)
+        (self.app / ".octipus-release").write_text("")
+        r = self.run_script([str(INSTALL), "--skip-setup"], OCTIPUS_INSTALL_DIR=f"{self.app}/")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue((self.app / "bin" / "octi").is_file())
+        self.assertEqual((self.app / "VERSION").read_text().strip(), "v9.9.9")
+        self.assertEqual([p.name for p in self.app.iterdir() if ".old" in p.name or ".new." in p.name], [])
 
     def test_no_archive_for_a_release_install_refuses_to_clone(self):
         self.assertEqual(self.run_script([str(INSTALL), "--skip-setup"]).returncode, 0)
