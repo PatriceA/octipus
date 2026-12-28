@@ -333,7 +333,7 @@ pub(crate) async fn topic_update(
         "UPDATE skill_topic_assignments AS t
             SET is_active = COALESCE($2, t.is_active),
                 updated_at = date_trunc('milliseconds', clock_timestamp())
-          WHERE t.id = $1::uuid RETURNING {TOPIC_JSON}"
+          WHERE t.id::text = lower($1) RETURNING {TOPIC_JSON}"
     )))
     .bind(&id)
     .bind(active)
@@ -381,11 +381,12 @@ pub(crate) async fn topic_delete(
     DecodedParam(id): DecodedParam,
 ) -> Result<Reply, Failure> {
     admin_or_reply!(principal);
-    let deleted: Option<i32> =
-        sqlx::query_scalar("DELETE FROM skill_topic_assignments WHERE id = $1::uuid RETURNING 1")
-            .bind(&id)
-            .fetch_optional(state.db()?)
-            .await?;
+    let deleted: Option<i32> = sqlx::query_scalar(
+        "DELETE FROM skill_topic_assignments WHERE id::text = lower($1) RETURNING 1",
+    )
+    .bind(&id)
+    .fetch_optional(state.db()?)
+    .await?;
     Ok(Reply::ok(json!({ "deleted": deleted.is_some() })))
 }
 

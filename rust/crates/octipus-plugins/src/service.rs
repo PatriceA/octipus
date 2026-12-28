@@ -806,6 +806,35 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// After its name: what a running install or upgrade of it began.
+const BEGUN: &str = ".begun-";
+
+/// The note for `repair_interrupted`: `{"new": true}`, or the content hash of
+/// the package that an upgrade switched off, as `{"on": …}`. It is locked while
+/// its process works, and a killed one leaves it behind unlocked.
+struct Begun {
+    path: PathBuf,
+    _lock: std::fs::File,
+}
+
+impl Begun {
+    fn write(root: &Path, name: &str, what: &Value) -> std::io::Result<Self> {
+        let suffix = unique_suffix();
+        // Under its own name only once it is locked and whole.
+        let draft = root.join(format!("{name}.installing-{suffix}.note"));
+        let mut lock = std::fs::File::create_new(&draft)?;
+        lock.lock()?;
+        std::io::Write::write_all(&mut lock, what.to_string().as_bytes())?;
+        let path = root.join(format!("{name}{BEGUN}{suffix}"));
+        std::fs::rename(&draft, &path)?;
+        Ok(Self { path, _lock: lock })
+    }
+
+    fn done(self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
 /// What `dir` holds; nothing when it does not exist yet.
 fn entries(dir: &Path) -> Res<Vec<PathBuf>> {
     match std::fs::read_dir(dir) {
@@ -816,13 +845,13 @@ fn entries(dir: &Path) -> Res<Vec<PathBuf>> {
 }
 
 /// Another process may still be working on a younger one.
-fn remove_older(dir: &Path, than: std::time::Duration) {
-    let age = std::fs::symlink_metadata(dir)
+fn remove_older(path: &Path, than: std::time::Duration) {
+    let age = std::fs::symlink_metadata(path)
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.elapsed().ok());
     if age.is_some_and(|age| age > than) {
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(path).or_else(|_| std::fs::remove_file(path));
     }
 }
 
@@ -1534,6 +1563,7 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
             let _ = std::fs::remove_dir_all(&named);
             e
         };
+        let mut begun = None;
         let mut previous: Option<PackageRow> = None;
         let mut overrides = Map::new();
         let mut publisher_changes = false;
@@ -1606,18 +1636,28 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
                 overrides.insert("signerChange".into(), change.clone());
             }
             publisher_changes = signer.is_some() || source_change;
-            sqlx::query(
+            if current.enabled {
+                let what = json!({ "on": current.content_hash });
+                let note = Begun::write(&self.plugins_root(), &name, &what);
+                begun = Some(note.map_err(|e| cleanup(io(&e)))?);
+            }
+            let off = sqlx::query(
                 "UPDATE plugin_packages SET enabled = false, updated_at = now() WHERE name = $1",
             )
             .bind(&name)
             .execute(&self.db)
-            .await
-            .map_err(|e| cleanup(e.into()))?;
+            .await;
+            if let Err(e) = off {
+                begun.into_iter().for_each(Begun::done);
+                return Err(cleanup(e.into()));
+            }
             if current.enabled {
                 self.host.sync().await;
             }
             previous = Some(current);
         } else {
+            let note = Begun::write(&self.plugins_root(), &name, &json!({ "new": true }));
+            let note = note.map_err(|e| cleanup(io(&e)))?;
             let claimed = sqlx::query(
                 "INSERT INTO plugin_packages (name, version, manifest, enabled, settings, installed_by, origin)
                  VALUES ($1, $2, $3::jsonb, false, '{}'::jsonb, $4::uuid, $5::jsonb) ON CONFLICT DO NOTHING",
@@ -1628,9 +1668,16 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
             .bind(actor)
             .bind(origin.to_string())
             .execute(&self.db)
-            .await
-            .map_err(|e| cleanup(e.into()))?;
+            .await;
+            let claimed = match claimed {
+                Ok(claimed) => claimed,
+                Err(e) => {
+                    note.done();
+                    return Err(cleanup(e.into()));
+                }
+            };
             if claimed.rows_affected() == 0 {
+                note.done();
                 let existing = self
                     .find_row(&name)
                     .await
@@ -1644,6 +1691,7 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
                     ),
                 )));
             }
+            begun = Some(note);
         }
         let settings = previous
             .as_ref()
@@ -1663,7 +1711,10 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
             )
             .await;
         let store_changes = match written {
-            Ok(changes) => changes,
+            Ok(changes) => {
+                begun.into_iter().for_each(Begun::done);
+                changes
+            }
             Err(e) => {
                 let _ = std::fs::remove_dir_all(&named);
                 if let Some(p) = &previous {
@@ -1682,6 +1733,7 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
                         .execute(&self.db)
                         .await;
                 }
+                begun.into_iter().for_each(Begun::done);
                 return Err(e);
             }
         };
@@ -1851,7 +1903,8 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
 
     /// Finish what a killed server left of an install or upgrade: the files
     /// and the row are changed one after the other. A package whose files are
-    /// not those of its row gets the previous ones back, and what was put
+    /// not those of its row gets the previous ones back and is on again if it
+    /// was, a package that never got its files is forgotten, and what was put
     /// aside or being unpacked is removed.
     ///
     /// # Errors
@@ -1866,9 +1919,51 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
                 remove_older(&path, UNPACKING);
             }
         }
+        for path in entries(&self.plugins_root())? {
+            let shown = path.file_name().unwrap_or_default().to_string_lossy();
+            if let Some((name, _)) = shown.split_once(BEGUN) {
+                self.repair_begun(name, &path).await?;
+            }
+        }
         for path in entries(&self.downloads_root())? {
             remove_older(&path, UNPACKING);
         }
+        Ok(())
+    }
+
+    /// `note` is what an install or upgrade of `name` began.
+    async fn repair_begun(&self, name: &str, note: &Path) -> Res<()> {
+        let Ok(mut file) = std::fs::File::open(note) else {
+            return Ok(());
+        };
+        if file.try_lock().is_err() {
+            return Ok(()); // It is still at work, maybe in another process.
+        }
+        let mut text = String::new();
+        let _ = std::io::Read::read_to_string(&mut file, &mut text);
+        let what: Value = serde_json::from_str(&text).unwrap_or_default();
+        if what["new"] == true {
+            // Claimed, but its files were never confirmed.
+            let forgotten =
+                sqlx::query("DELETE FROM plugin_packages WHERE name = $1 AND content_hash IS NULL")
+                    .bind(name)
+                    .execute(&self.db)
+                    .await?;
+            if forgotten.rows_affected() > 0 {
+                let _ = std::fs::remove_dir_all(self.package_dir(name));
+            }
+        } else if let Some(hash) = what.get("on") {
+            // After a finished upgrade it is off until its new version is agreed to.
+            sqlx::query(
+                "UPDATE plugin_packages SET enabled = true, updated_at = now()
+                  WHERE name = $1 AND content_hash IS NOT DISTINCT FROM $2",
+            )
+            .bind(name)
+            .bind(hash.as_str())
+            .execute(&self.db)
+            .await?;
+        }
+        let _ = std::fs::remove_file(note);
         Ok(())
     }
 

@@ -652,7 +652,6 @@ pub async fn run_cli_hooked<H: RunHooks>(
         .args(&built.args)
         .env_clear()
         .envs(spec.base_env.iter().chain(&built.env).map(|(k, v)| (k, v)))
-        .envs([crate::shell::left_over::mine()])
         .current_dir(&cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -666,6 +665,7 @@ pub async fn run_cli_hooked<H: RunHooks>(
         .id()
         .and_then(|id| i32::try_from(id).ok())
         .and_then(Pid::from_raw);
+    let _noted = pid.map(|pid| crate::shell::left_over::Note::new(pid.as_raw_nonzero().get()));
     let mut stdout = BufReader::new(child.stdout.take().ok_or("CLI stdout unavailable")?);
     let mut stderr_pipe = child.stderr.take().ok_or("CLI stderr unavailable")?;
 

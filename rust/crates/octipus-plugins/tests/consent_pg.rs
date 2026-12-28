@@ -14,7 +14,7 @@ use octipus_plugins::service::{
     ConsentRequest, InstallOptions, NoHost, PluginConfig, PluginPackageError, PluginPackages,
     PluginVault,
 };
-use serde_json::{Map, json};
+use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 const ACTOR: &str = "11111111-1111-4111-8111-111111111111";
@@ -69,6 +69,7 @@ fn request(hash: &str, accepted: Vec<String>) -> ConsentRequest {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 #[tokio::test]
 async fn consent_refuses_another_hash_and_installs_the_one_shown() {
     let pg = Pg::start();
@@ -160,8 +161,34 @@ async fn consent_refuses_another_hash_and_installs_the_one_shown() {
     std::fs::create_dir(&target).unwrap();
     std::fs::write(target.join("echo.wasm"), "newer").unwrap();
     std::fs::create_dir(&unpacking).unwrap();
+    let note = |name: &str, what: &Value| {
+        let path = target.with_file_name(name);
+        std::fs::write(&path, what.to_string()).unwrap();
+        path
+    };
+    let was_on = note("wasm-echo.begun-1-a", &json!({"on": staged.content_hash}));
+    let began = note("half.begun-1-a", &json!({"new": true}));
+    sqlx::query(
+        "INSERT INTO plugin_packages (name, version, manifest, settings)
+         SELECT unnest(ARRAY['half', 'unpinned']), version, manifest, settings FROM plugin_packages",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    // An install that is still at work is left alone.
+    let working = std::fs::File::open(&began).unwrap();
+    working.lock().unwrap();
+    svc.repair_interrupted().await.unwrap();
+    assert!(began.exists());
+    assert_eq!(svc.installed().await.unwrap().len(), 3);
+    drop(working);
     svc.repair_interrupted().await.unwrap();
     assert_eq!((files(&target), aside.exists()), (good.clone(), false));
+    let rows = svc.installed().await.unwrap();
+    let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
+    // Without a note its files may only be on a disk that is not there today.
+    assert_eq!(names, ["unpinned", "wasm-echo"]);
+    assert!(rows[1].enabled && !was_on.exists() && !began.exists());
     // Killed after it: only the old files are left over.
     std::fs::create_dir(&aside).unwrap();
     std::fs::write(aside.join("echo.wasm"), "older").unwrap();

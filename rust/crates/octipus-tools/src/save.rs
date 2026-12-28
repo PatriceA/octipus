@@ -1,5 +1,7 @@
 //! Writing a file so that a full disk costs nothing: neither the old content
-//! nor space for half of the new one.
+//! nor space for half of the new one. The file itself stays, with its owner,
+//! mode and links. Where the file system cannot reserve space, a full disk can
+//! still cut it.
 
 use std::fs::{File, OpenOptions, remove_file};
 use std::io::{ErrorKind, Result, Write as _};
@@ -56,7 +58,11 @@ fn reserve(file: &File, len: usize) -> Result<()> {
         return Ok(());
     }
     match rustix::fs::fallocate(file, FallocateFlags::KEEP_SIZE, 0, len as u64) {
-        Err(e @ (Errno::NOSPC | Errno::DQUOT)) => Err(e.into()),
+        Err(e @ (Errno::NOSPC | Errno::DQUOT)) => {
+            // Some file systems keep what they could reserve; this gives it back.
+            file.set_len(file.metadata()?.len())?;
+            Err(e.into())
+        }
         // Not every file system can; the write tells then.
         _ => Ok(()),
     }

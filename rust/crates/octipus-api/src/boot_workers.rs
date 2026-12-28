@@ -1050,6 +1050,17 @@ async fn sweep_git_folders(state: &AppState) {
     }
 }
 
+/// Before anything resumes the work they were doing.
+async fn stop_left_over() {
+    match tokio::task::spawn_blocking(octipus_tools::shell::left_over::stop).await {
+        Ok(0) | Err(_) => {}
+        Ok(stopped) => tracing::warn!(
+            stopped,
+            "Stopped commands and CLI agents that a killed server left running"
+        ),
+    }
+}
+
 /// The DB-affecting one-shots of Node's boot (`src/index.ts`), in its
 /// order, each logged and never stopping the boot: orphaned permission
 /// requests released, stale `running` agents failed, agent events older
@@ -1079,14 +1090,7 @@ pub async fn boot(state: &Arc<AppState>, all_leases: bool, mcp_token: &std::path
         }
         bootstrap_artifact_settings(state).await;
     }
-    // Before anything resumes the work they were doing.
-    match tokio::task::spawn_blocking(octipus_tools::shell::left_over::stop).await {
-        Ok(0) | Err(_) => {}
-        Ok(stopped) => tracing::warn!(
-            stopped,
-            "Stopped commands and CLI agents that a killed server left running"
-        ),
-    }
+    stop_left_over().await;
     let permissions = match state.gateway_handler() {
         Some(d) => Arc::clone(d.permissions()),
         None => octipus_agent::permissions::PermissionManager::new(db.clone()),

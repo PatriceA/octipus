@@ -1840,9 +1840,11 @@ pub(crate) async fn model_catalog(
             settings_session(&state, &p, &id).await?;
             let user = user_of(&p)?.id.clone();
             let row = resolve_named(state.db()?, &user, &name).await?;
-            let row = row
-                .filter(|r| r.provider == "cli" && cli_tool_for(&r.model_id).is_some())
-                .ok_or_else(|| Refusal::Fail(Failure::internal("CLI model unavailable")))?;
+            let Some(row) =
+                row.filter(|r| r.provider == "cli" && cli_tool_for(&r.model_id).is_some())
+            else {
+                return Ok(Reply::ok(json!({ "models": [], "error": "This CLI model is not available." })));
+            };
             if row.owner_user_id.is_some() {
                 return Ok(Reply::ok(json!({ "models": [], "error": "Live discovery is unavailable for personal CLI credentials." })));
             }

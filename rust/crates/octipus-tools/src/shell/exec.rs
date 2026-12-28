@@ -418,9 +418,7 @@ pub fn exec(command: &str, cwd: &str, options: &ExecOptions) -> Result<ShellExec
         });
     }
     let mut cmd = command_for(&launch)?;
-    let (mark, server) = super::left_over::mine();
-    cmd.env(mark, server)
-        .stdin(Stdio::piped())
+    cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| spawn_error(&launch.argv[0], &e))?;
@@ -429,6 +427,7 @@ pub fn exec(command: &str, cwd: &str, options: &ExecOptions) -> Result<ShellExec
         s.attach(child.id(), true);
     }
     let _tracked = Tracked::new(pid);
+    let _noted = super::left_over::Note::new(pid);
     // Node keeps stdin open (a pipe nobody writes) unless there is input.
     let mut stdin = child.stdin.take();
     if let Some(input) = options.input.as_ref()
