@@ -21,6 +21,7 @@ and log in.
 | Tauri config | `web/src-tauri/tauri.conf.json` |
 | Web dev port | `3008` (separate from the regular web UI on `3007`) |
 | Background use | Closing the window keeps the companion in the tray, notifying |
+| On screen | An opt-in [desk pet](#desk-pet), a small window on top of the others |
 
 ---
 
@@ -156,7 +157,7 @@ server*, enabled when the configured backend is on this machine and down — it
 runs `octi start` (found next to the app, in `~/.octipus/app`, `OCTIPUS_HOME`
 or `PATH`, through a login shell on macOS/Linux);
 *Notifications*; *Start at login*; *Keep running when the window closes*;
-*Quick ask* (below); and *Quit Octipus* (the server keeps running — stop it with `octi stop`).
+*Quick ask* and *Desk pet* (below); and *Quit Octipus* (the server keeps running — stop it with `octi stop`).
 
 **Waiting for you.** Permission requests, approvals and questions are listed
 here, then the other threads that [need you](API.md#needs-you) in any of your
@@ -266,6 +267,43 @@ Limits:
 
 ---
 
+## Desk pet
+
+Your companion in a small window of its own, on top of your other windows. It
+is off until you tick *Desk pet* in the tray menu, or *Desk pet: keep … on
+screen* on the Persona page under *Presence & notifications*; unticking either
+closes the window. The switch and the pet's place belong to this computer.
+
+- A **badge** shows how much waits for you: the same list as the tray's
+  *Waiting for you*. **Click** the pet to open the first of them, or Octipus when
+  nothing waits. Nothing is approved from the pet itself.
+- **Drag** it where you want it. It comes back there after a restart.
+- When the companion dozes, after twenty quiet minutes, the pet moves to the
+  nearest **corner** of its display and sleeps. Something waiting wakes it, and
+  it returns to its place.
+- While an app is **full-screen** on the pet's display there is no pet window at
+  all; it returns afterwards.
+- It takes no keyboard focus. The window is 96×96 (logical pixels): clicks
+  inside that square are the pet's, clicks around it go to what is there.
+- While you are away (see above) it holds still.
+
+It draws what the main window knows, so it needs no sign-in or connection of its
+own. Closing the main window hides that window as usual and the pet stays; with
+*Keep running when the window closes* unticked, the pet closes with the app.
+
+| System | What differs |
+|---|---|
+| Linux, X11 | See-through where a compositor runs; without one it is a small square card. Dragging needs a window manager. |
+| Linux, Wayland | No program may put its own window on top or at a chosen place: the pet may sit under other windows, does not go to a corner and may not return to where you left it. Of full-screen apps only X11 ones (XWayland, many games) are seen. |
+| Windows | Full-screen means the front window covers the whole display, taskbar included, and is not a maximized window. |
+| macOS | A small square card: a see-through window needs a private API the app does not use. Full-screen is read from the window list, which needs no permission. |
+
+Tried on Linux under a virtual X display (Openbox, with and without a
+compositor). The Windows and macOS code has been compiled but never run, and
+the pet has not been tried on a Wayland desktop or with two displays.
+
+---
+
 ## Links
 
 An `octipus://new?prompt=…` link, from a web page or a note, opens the app on a
@@ -295,7 +333,10 @@ companion's `companion_update` (tray frames and status), `companion_notify`
 (whether you are away) — are declared in an
 app manifest (`web/src-tauri/build.rs`) and granted to the main window in
 `capabilities/default.json`; a command no capability grants is refused, and
-content from a remote origin cannot call them. The webview gets no permission
+content from a remote origin cannot call them. The quick-ask and desk pet
+windows have their own, smaller lists (`capabilities/quick-ask.json`,
+`capabilities/desk-pet.json`): the pet may hear how to look, ask for it, open
+the app and drag its window, and nothing else. The webview gets no permission
 on the notification plugin itself. The webview has no permission on
 the settings store itself, so the backend URL changes only through
 `set_backend_url`, which accepts `http(s)` URLs only. A new command needs both

@@ -90,6 +90,12 @@ fn last(state: &Away) -> MutexGuard<'_, Presence> {
     state.0.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The last look: whether the user is away.
+pub fn is_away(app: &AppHandle) -> bool {
+    app.try_state::<Away>()
+        .is_some_and(|state| last(&state).away)
+}
+
 /// Watch for as long as the app runs.
 pub fn setup(app: &AppHandle) {
     app.manage(Away::default());

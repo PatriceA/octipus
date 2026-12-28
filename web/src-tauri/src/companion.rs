@@ -10,7 +10,8 @@
 //! it is down, and holds the per-computer switches: notifications, start at
 //! login, and keep running when the window closes. It also lists what is
 //! waiting for the user (`companion_requests`); an answer picked there goes
-//! back to the webview, which sends it (`web/lib/tray-requests.ts`).
+//! back to the webview, which sends it (`web/lib/tray-requests.ts`). The desk
+//! pet's switch is here too (`desk_pet.rs`).
 
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
@@ -59,6 +60,7 @@ pub struct Companion {
     server: MenuItem<Wry>,
     start_server: MenuItem<Wry>,
     menu: Menu<Wry>,
+    desk_pet: CheckMenuItem<Wry>,
 }
 
 /// One thing waiting for the user.
@@ -179,6 +181,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let quick_ask_on = store_flag(app, QUICK_ASK_KEY, true);
     let label = format!("Quick ask ({})", crate::quick_ask::SHORTCUT);
     let quick_ask = CheckMenuItem::with_id(app, "quick-ask", label, true, quick_ask_on, None::<&str>)?;
+    let desk_pet = CheckMenuItem::with_id(app, "desk-pet", "Desk pet", true, crate::desk_pet::is_on(app), None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Octipus", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[
         &status,
@@ -192,12 +195,14 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         &autostart,
         &keep,
         &quick_ask,
+        &desk_pet,
         &PredefinedMenuItem::separator(app)?,
         &quit,
     ])?;
 
     let quick_ask_item = quick_ask_on.then(|| quick_ask.clone());
     let icon = app.default_window_icon().cloned().ok_or_else(|| tauri::Error::AssetNotFound("default window icon".into()))?;
+    let pet_item = desk_pet.clone();
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
         .tooltip("Octipus")
@@ -223,6 +228,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
                 Err(e) => log::warn!("could not read the keep-running toggle: {e}"),
             },
             "quick-ask" => toggle_quick_ask(app, &quick_ask),
+            "desk-pet" => toggle_desk_pet(app, &pet_item),
             "quit" => app.exit(0),
             item => {
                 if let Some((verb, id)) = menu_answer(item) {
@@ -244,7 +250,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         }
     }
 
-    app.manage(Companion { generation: AtomicU64::new(0), status, server, start_server, menu });
+    app.manage(Companion { generation: AtomicU64::new(0), status, server, start_server, menu, desk_pet });
     watch_server(app.clone());
     Ok(())
 }
@@ -265,6 +271,31 @@ fn toggle_quick_ask(app: &AppHandle, item: &CheckMenuItem<Wry>) {
         return;
     }
     set_store_flag(app, QUICK_ASK_KEY, wanted);
+}
+
+fn toggle_desk_pet(app: &AppHandle, item: &CheckMenuItem<Wry>) {
+    let wanted = match item.is_checked() {
+        Ok(on) => on,
+        Err(e) => {
+            log::warn!("could not read the desk pet toggle: {e}");
+            return;
+        }
+    };
+    if let Err(e) = crate::desk_pet::set_on(app, wanted) {
+        notify(app, "Could not change the desk pet", &e);
+        if let Err(e) = item.set_checked(!wanted) {
+            log::warn!("could not reset the desk pet toggle: {e}");
+        }
+    }
+}
+
+/// Keep the menu's tick in step with a switch made in the settings.
+pub fn tick_desk_pet(app: &AppHandle, on: bool) {
+    if let Some(companion) = app.try_state::<Companion>() {
+        if let Err(e) = companion.desk_pet.set_checked(on) {
+            log::warn!("could not update the desk pet toggle: {e}");
+        }
+    }
 }
 
 fn toggle_autostart(app: &AppHandle, item: &CheckMenuItem<Wry>) {
@@ -340,9 +371,9 @@ fn animate(app: AppHandle, images: Vec<Image<'static>>, interval: Duration, loop
     }
 }
 
-/// Hand an answer picked in the menu to the webview, which holds the
-/// connection that sends it.
-fn answer(app: &AppHandle, verb: &str, id: &str) {
+/// Hand an answer picked in the menu (or a click on the desk pet) to the
+/// webview, which holds the connection that sends it.
+pub fn answer(app: &AppHandle, verb: &str, id: &str) {
     if verb == "open" {
         show_main(app);
     }
@@ -363,6 +394,7 @@ pub fn companion_requests(
     if requests.len() > MAX_REQUESTS {
         return Err(format!("expected at most {MAX_REQUESTS} requests, got {}", requests.len()));
     }
+    crate::desk_pet::waiting(&app, total, requests.first().map(|request| request.id.clone()));
     list_waiting(&app, &companion.menu, &requests, total).map_err(|e| format!("could not list the requests in the tray: {e}"))
 }
 

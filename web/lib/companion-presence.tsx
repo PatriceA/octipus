@@ -14,10 +14,12 @@ import { type Held, type Hold, isLeft, summary, useAwayHold } from './away';
 import { useAuth } from './auth-context';
 import { openBrief, useBriefClock } from './daily-brief';
 import { getCompanionPrefs, useCompanionPrefs } from './companion-prefs';
+import { useDesktopCompanion } from '@/components/companion/desktop-presence-store';
 import { iconDataUrl, iconPngBytes } from './companion-icon';
 import { useGateway, useGatewayMessages, useGatewayStatus } from './gateway-context';
 import { isDesktop } from './tauri-backend';
 import { notifyDesktop, updateTray } from './tauri-companion';
+import { updateDeskPet } from './tauri-desk-pet';
 import { claim } from './notified';
 import { useTrayRequests } from './tray-requests';
 import { sessionHref } from './workspace-links';
@@ -253,6 +255,7 @@ export function CompanionPresenceProvider({ children }: { children: ReactNode })
 
   useTabIcon(prefs.tabIcon && isAuthenticated ? state : null, appearance, unseen);
   useTray(isAuthenticated ? state : null, appearance, label);
+  useDeskPetLook(isAuthenticated ? state : 'idle', appearance);
   useTrayRequests(isAuthenticated);
 
   const requestPermission = useCallback(async () => {
@@ -325,4 +328,15 @@ function useTray(state: CompanionState | null, appearance: CompanionAppearance |
       clearTimeout(timer);
     };
   }, [state, appearance, label]);
+}
+
+/** Desktop: tell the desk pet's window how to look, through the Rust side. */
+function useDeskPetLook(state: CompanionState, appearance: CompanionAppearance | undefined) {
+  const character = useDesktopCompanion(setting => setting.character);
+  const motion = useDesktopCompanion(setting => setting.motion);
+  useEffect(() => {
+    if (!isDesktop()) return;
+    void updateDeskPet({ state, appearance: appearance ?? null, character, motion })
+      .catch(err => console.warn('desk pet update failed', err));
+  }, [state, appearance, character, motion]);
 }
