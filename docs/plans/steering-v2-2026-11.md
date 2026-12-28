@@ -33,7 +33,8 @@ What works and stays:
 - Only the running root is steered; it decides on `steer_child`. A waiting
   `collect_children` wakes without cancelling children
   (`service/mod.rs:1564-1631`, `steer_running_root`).
-- Room turns and Companion briefings are never steered.
+- Companion briefings are never steered. Room turns and group-channel turns
+  are steered from S11 on.
 - Claude: waits for the running tool, sends a streaming `interrupt`, then one
   user message per batch; `--replay-user-messages` gives `steering_submitted`
   and `steering_delivered`; 30 s fallback; unacknowledged input is kept for up
@@ -724,9 +725,9 @@ Effort: low.
   read as none; Slack swallowed `/steer`; the TUI did not show the text;
   commands after `/steer` got a wrong note; email steered mails; `mode:
   null` was refused.
-- **Not covered.** Group channels and rooms keep `queue`: their replies are
-  posted and recorded per thread, so `/steer` there needs its own answer
-  path. No acceptance criterion needs it.
+- **Not covered here.** Group channels and rooms keep `queue`: their replies
+  are posted and recorded per thread, so steering there needs its own answer
+  path. S11 owns it.
 
 ## S10. ACP agents (generic ACP adapter, decided 2026-11-25)
 
@@ -778,6 +779,106 @@ What is still open belongs to F3 and F4, not here:
 - Antigravity on ACP is off by default because of its 3-minute limit on a
   tool call.
 
+## S11. Steering in group channels and rooms (decided 2026-12-27)
+
+A group thread or a room is a conversation of several people. While a turn
+runs there, messages keep arriving. Decided with the user on 2026-12-27:
+
+- **The requester steers when they address the bot.** While the requester's
+  own turn runs in a thread, their message that mentions the bot or replies
+  to one of its messages goes into the running turn, with the same rules and
+  answers as `/steer` in a direct chat (S9). `/steer <text>`, where the
+  platform delivers it in the thread, does the same. A message that only
+  talks with colleagues ("@Dana can you check?") does not steer.
+- **Everyone else's messages reach the turn as context (listening in).**
+  While a turn runs, the other messages posted in its thread or room go to
+  the turn as fenced context: the turn can use them, but it never takes
+  instructions from them. A request that addresses the bot from another
+  member still runs as that member's own turn, as today.
+- **On by default.** Each enrolled channel has a switch, **Listen in on
+  running turns**, for its owner (Settings → Channels → Group channels) and
+  admins (Admin → Group channels). A room has the same switch for its
+  creator and the space's owners.
+
+### How a message is sorted while a turn runs
+
+For a message in a thread or room with a running turn, in this order:
+
+1. Session controls (`/stop`, `/status`, …), other `/` commands, a bare
+   `yes` / `no` and plan `go`: as today. An approval answer must never
+   become context.
+2. The requester's own message that addresses the bot (a mention, a reply to
+   the bot, a room post with Ask on or `@octipus`, `/steer`): steered into
+   their running turn. A steer that is not taken (the turn is finishing, or
+   the message has files) runs as their next turn, as today. The answer is
+   private to the requester: "Steered: the running turn reads it at its next
+   step." (S9 wording).
+3. Another member's message that addresses the bot explicitly: their own
+   turn, as today (queued behind the running one in a room).
+4. Any other message in that thread or room, the requester's included, and
+   with listening in on: context for every turn running there. It does not
+   start a turn of its own. In Slack and Mattermost this changes what a
+   plain reply in a bot thread does while a turn runs: before, it started a
+   turn for its author; now it is context, and the bot must be mentioned to
+   be asked. Once no turn runs, a plain reply starts a turn as before.
+   With listening in off: as today.
+
+### Context, not guidance
+
+- A note is a fenced block (random tag, as the thread transcript): the
+  author's display name, marked when it is the requester, and the text
+  flattened to one line and clipped. Files are named, not read.
+- Notes do not wake the run, do not count as pending steers, do not grant
+  iterations and do not keep a run alive: they ride along with the next
+  model call, and are dropped when the run ends (the next turn reads the
+  thread afresh). At most 20 wait; older ones are dropped and counted.
+- Notes are not stored as messages. Only the root receives them; a CLI root
+  does not (its watcher takes only steers).
+- Unlinked people's messages can be notes: they already reach the turn as
+  the fenced transcript.
+
+### Steps
+
+- **S11a, group channels not bound to a space** (Slack, Teams, Telegram,
+  Discord, Mattermost): `Steering::note`; the sorting above in
+  `group.rs::handle_message`; the running turns of a thread from its
+  sessions (`group_channel_id`, `thread_id`); the switch
+  (`group_channels.listen_in`, default true) in the owner and admin forms.
+- **S11b, rooms and channels bound to a space**: the room queue keeps the
+  running worker's id; an addressed post of the running requester steers
+  it, any other post is a note; the room's switch; bound channels go through
+  the room.
+
+### Status (2026-12-27)
+
+- **S11a built.** `Steering::note` and `take_notes` (`octipus-agent/src/steering.rs`),
+  read before the steers in `drain_steering`; `AgentService::note_root`.
+  `channels/group_steer.rs` sorts the message (`sort`) and keeps the turns
+  of each thread in memory while their message is handled
+  (`Running`, held in `public_reply`), so no query runs per message.
+  Migration 0228 adds `group_channels.listen_in`; both PATCH routes take
+  `listenIn` and the mode form has the checkbox. Slack's `/steer` slash
+  command in a channel now points to a mention in the thread.
+- **Found by the independent review, all fixed:** a mention with only a
+  file got the `/steer` usage and was dropped (it runs with the file again);
+  in a chat without threads every mention of the requester steered, so no
+  new request could be queued (only a reply to the bot or `/steer` steers
+  there now); a display name could look like the requester's marker (the
+  role now comes before the quoted name); a CLI root reported notes as
+  taken (`Steering::note` is refused until a native run opens it); a bare
+  Telegram `/steer` was taken as addressed to this bot; `/steer` alone in a
+  group explained the direct-chat rules; the switch showed for bound
+  channels. Kept as designed and documented: a note that arrives during the
+  final model call is not read by that turn, only by the next one through
+  the transcript.
+- **S11b next.**
+
+### Limits
+
+- Teams without resource-specific consent and Telegram with privacy mode on
+  deliver only messages addressed to the bot, so they give few notes.
+- A note does not reach a CLI root (Claude, Codex, ACP agents).
+
 ---
 
 ## Testing
@@ -801,11 +902,11 @@ What is still open belongs to F3 and F4, not here:
 7. S8 and S9.
 8. S10 together with the generic ACP adapter (ecosystem F3) and Antigravity
    on ACP (F4).
+9. S11a, then S11b.
 
 ## Not doing
 
 - Automatically stopping a turn because a steer is unread.
-- Steering room turns.
 - A model choosing between queue and steer (OpenMausBot #1809 proposal).
 - Steering from channels by default.
 

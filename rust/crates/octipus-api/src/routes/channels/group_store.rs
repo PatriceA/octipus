@@ -38,8 +38,16 @@ pub(crate) struct GroupChannel {
     pub(crate) unprompted_day: Option<String>,
     pub(crate) unprompted_count: i32,
     pub(crate) workspace_id: Option<String>,
+    /// Messages posted in a thread while a turn runs there reach the turn
+    /// as context (steering S11).
+    #[serde(default = "listen_in_default")]
+    pub(crate) listen_in: bool,
     pub(crate) created_at: String,
     pub(crate) updated_at: String,
+}
+
+const fn listen_in_default() -> bool {
+    true
 }
 
 impl GroupChannel {
@@ -978,11 +986,21 @@ mod tests {
             "id": "00000000-0000-4000-8000-000000000001", "channelType": "telegram", "channelId": "-100",
             "label": null, "ownerUserId": "u", "mode": "mention", "quietHoursStart": null, "quietHoursEnd": null,
             "timezone": "UTC", "maxUnpromptedPerDay": 4, "minMinutesBetween": 60, "lastUnpromptedAt": null,
-            "unpromptedDay": null, "unpromptedCount": 0, "workspaceId": null,
+            "unpromptedDay": null, "unpromptedCount": 0, "workspaceId": null, "listenIn": false,
             "createdAt": "2026-01-01T00:00:00.000Z", "updatedAt": "2026-01-01T00:00:00.000Z"
         });
         let g = GroupChannel::parse(&v.to_string()).expect("parses");
         assert_eq!(g.to_value(), v);
+        // A row without the field (a cached or older one) listens in.
+        let mut old = v.clone();
+        if let Some(m) = old.as_object_mut() {
+            m.remove("listenIn");
+        }
+        assert!(
+            GroupChannel::parse(&old.to_string())
+                .expect("parses")
+                .listen_in
+        );
     }
 
     #[test]

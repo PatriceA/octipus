@@ -99,6 +99,7 @@ pub fn run() {
             away::companion_away,
             quick_ask::quick_ask_held,
             quick_ask::quick_ask_hide,
+            quick_ask::quick_ask_show,
             quick_ask::quick_ask_focus,
             quick_ask::quick_ask_open
         ]);
@@ -108,6 +109,13 @@ pub fn run() {
     let app = builder
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_notification::init())
+        // A dropped file that no page takes, also one on an embedded frame:
+        // the webview would open it in place of the app.
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("no-file-pages")
+                .on_navigation(|_, url| url.scheme() != "file")
+                .build(),
+        )
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(

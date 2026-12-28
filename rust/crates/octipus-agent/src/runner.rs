@@ -598,6 +598,10 @@ impl<M: ChatModel> Agent<M> {
     }
 
     fn drain_steering(&mut self) {
+        // Context posted meanwhile comes before the guidance (S11).
+        if let Some(notes) = self.steering.take_notes() {
+            self.messages.push(notes);
+        }
         let guidance = self.steering.drain();
         if !guidance.is_empty() {
             tracing::debug!(count = guidance.len(), "Steering messages injected");
