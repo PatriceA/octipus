@@ -4,8 +4,7 @@
 //! Needs Docker; the container is removed on drop.
 #![allow(clippy::unwrap_used)]
 
-#[path = "../../octipus-db/tests/common/mod.rs"]
-mod common;
+use crate::common;
 
 use octipus_models::registry::ModelRegistry;
 use octipus_models::resolve::{Requester, resolve_by_topic};

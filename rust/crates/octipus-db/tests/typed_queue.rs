@@ -2,7 +2,7 @@
 //! foreign or malformed rows, and retain atomic ordering under row locks.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use std::time::{Duration, Instant};
 

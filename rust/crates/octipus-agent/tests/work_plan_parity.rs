@@ -11,8 +11,7 @@
     clippy::needless_pass_by_value
 )]
 
-#[path = "../../octipus-tools/tests/common/saved.rs"]
-mod saved;
+use crate::saved;
 
 use std::path::PathBuf;
 

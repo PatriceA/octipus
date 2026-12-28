@@ -23,10 +23,8 @@
     clippy::items_after_statements
 )]
 
-#[path = "../../octipus-db/tests/common/mod.rs"]
-mod common;
-#[path = "../../octipus-tools/tests/common/saved.rs"]
-mod saved;
+use crate::common;
+use crate::saved;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;

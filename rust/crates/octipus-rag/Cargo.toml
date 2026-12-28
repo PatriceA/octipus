@@ -1,5 +1,6 @@
 [package]
 name = "octipus-rag"
+autotests = false
 version = "0.1.0"
 description = "Knowledge retrieval: knowledge scopes and the BM25 + pgvector hybrid search over embeddings"
 edition.workspace = true
@@ -29,3 +30,7 @@ sha1.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "it"
+path = "tests/main.rs"

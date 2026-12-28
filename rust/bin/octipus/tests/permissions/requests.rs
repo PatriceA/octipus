@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use serde_json::{Map, Value, json};
 
-use crate::seed::Ids;
+use super::seed::Ids;
 
 /// The table whose row a path parameter names, by the longest path before it.
 const PATHS: &[(&str, &str)] = &[
