@@ -94,6 +94,13 @@ labels reflect blast radius, not contract guarantees.
 
 ### Security
 
+- **Errors of MCP servers are short and name only the host.** Logs and messages
+  held the whole address of a server, with a key in it, and what the server sent
+  back. They now name scheme and host, mask the login from the server's settings,
+  and give the length of a line that is no message instead of the line. Update
+  installs with MCP servers, and replace a key that is part of a server's address
+  if others can read your logs.
+
 - **One mail to the email channel could stop the server,** again after each start.
   An unusual space character in a header that everybody can write filled the memory.
   Update installs that use the email channel.

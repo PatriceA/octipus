@@ -27,6 +27,16 @@ pub enum Event {
     Close,
 }
 
+/// What an error says of an address: its scheme and host. The rest can hold a
+/// login, and errors are logged.
+#[must_use]
+pub fn place(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(u) => format!("{}://{}", u.scheme(), u.host_str().unwrap_or_default()),
+        Err(_) => "an invalid address".to_owned(),
+    }
+}
+
 pub type Events = mpsc::UnboundedSender<Event>;
 
 /// `MINIMAL_ENV_NAMES` (src/security/child-env.ts).
@@ -132,7 +142,7 @@ fn header_map(
         let name = HeaderName::from_bytes(k.as_bytes())
             .map_err(|_| format!("Headers.append: \"{k}\" is an invalid header name."))?;
         let value = HeaderValue::from_str(v)
-            .map_err(|_| format!("Headers.append: \"{v}\" is an invalid header value."))?;
+            .map_err(|_| format!("The value of the header \"{k}\" is invalid."))?;
         map.insert(name, value);
     }
     Ok(map)
@@ -190,21 +200,30 @@ async fn send_with(
     }
 }
 
-/// Calls `line` for every `\n`-terminated line of a streamed body.
+/// Calls `line` for every `\n`-terminated line of a streamed body; the rest
+/// after the last one is the answer.
 async fn lines(
     mut response: reqwest::Response,
     mut line: impl FnMut(&str),
-) -> Result<Vec<u8>, reqwest::Error> {
+) -> Result<Vec<u8>, String> {
     let mut buf: Vec<u8> = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
-        buf.extend_from_slice(&chunk);
-        while let Some(i) = buf.iter().position(|b| *b == b'\n') {
-            let rest = buf.split_off(i + 1);
-            line(String::from_utf8_lossy(&buf[..i]).as_ref());
-            buf = rest;
+    while let Some(chunk) = response.chunk().await.map_err(broken)? {
+        let mut parts = chunk.split(|b| *b == b'\n').peekable();
+        while let Some(part) = parts.next() {
+            buf.extend_from_slice(part);
+            if parts.peek().is_some() {
+                line(String::from_utf8_lossy(&buf).as_ref());
+                buf.clear();
+            }
         }
     }
     Ok(buf)
+}
+
+/// reqwest names the whole address in its errors.
+#[allow(clippy::needless_pass_by_value)] // a `map_err` argument
+fn broken(err: reqwest::Error) -> String {
+    err.without_url().to_string()
 }
 
 impl Transport {
@@ -521,43 +540,23 @@ impl Http {
         let session = Arc::clone(&self.session);
         let bearer = self.bearer.clone();
         tokio::spawn(async move {
-            let post = Self::post(
-                &url,
-                &client,
-                &extra,
-                bearer.as_ref(),
-                message,
-                &events,
-                &session,
-            );
+            let post = async {
+                let base = [
+                    (CONTENT_TYPE, "application/json"),
+                    (ACCEPT, "application/json, text/event-stream"),
+                ];
+                let request = || client.post(&url).body(message.clone());
+                let response = send_with(bearer.as_ref(), &extra, &base, request)
+                    .await
+                    .map_err(|e| format!("MCP POST to {} failed: {e}", place(&url)))?;
+                session.initialize(initializes_session(&message), &response);
+                deliver_post(&url, response, &events).await
+            };
             tokio::select! {
                 () = cancel.cancelled() => {}
                 outcome = post => if let Err(e) = outcome { let _ = events.send(Event::Error(e)); },
             }
         });
-    }
-
-    async fn post(
-        url: &str,
-        client: &reqwest::Client,
-        extra: &[(String, String)],
-        bearer: Option<&Arc<dyn Bearer>>,
-        message: String,
-        events: &Events,
-        session: &StreamableSession,
-    ) -> Result<(), String> {
-        let failed = |m: &str| format!("MCP POST to {url} failed: {m}");
-        let base = [
-            (CONTENT_TYPE, "application/json"),
-            (ACCEPT, "application/json, text/event-stream"),
-        ];
-        let initializes = initializes_session(&message);
-        let request = || client.post(url).body(message.clone());
-        let response = send_with(bearer, extra, &base, request)
-            .await
-            .map_err(|e| failed(&e))?;
-        session.initialize(initializes, &response);
-        deliver_post(url, response, events).await
     }
 
     fn close(&self) {
@@ -567,7 +566,8 @@ impl Http {
 }
 
 /// A Streamable HTTP POST answer as `send` reports it: the error for a
-/// non-2xx status, else each SSE `data:` line or the JSON body.
+/// non-2xx status, else each SSE `data:` line or the JSON body. The body of an
+/// error is not repeated: it can hold what was sent.
 ///
 /// # Errors
 /// A non-2xx status or an unreadable body.
@@ -578,15 +578,11 @@ pub async fn deliver_post(
 ) -> Result<(), String> {
     let status = response.status();
     if !status.is_success() {
-        let body = response.text().await.unwrap_or_default();
-        let text = if body.is_empty() {
-            status.canonical_reason().unwrap_or_default().to_owned()
-        } else {
-            body
-        };
         return Err(format!(
-            "MCP POST to {url} failed ({}): {text}",
-            status.as_u16()
+            "MCP POST to {} failed ({}): {}",
+            place(url),
+            status.as_u16(),
+            status.canonical_reason().unwrap_or_default()
         ));
     }
     let content_type = response
@@ -605,14 +601,10 @@ pub async fn deliver_post(
         }
     };
     if content_type.contains("text/event-stream") {
-        match lines(response, data).await {
-            Ok(rest) => data(String::from_utf8_lossy(&rest).as_ref()),
-            Err(e) => {
-                let _ = events.send(Event::Error(e.to_string()));
-            }
-        }
+        let rest = lines(response, data).await?;
+        data(String::from_utf8_lossy(&rest).as_ref());
     } else {
-        let text = response.text().await.map_err(|e| e.to_string())?;
+        let text = response.text().await.map_err(broken)?;
         if !text.trim().is_empty() {
             let _ = events.send(Event::Message(text));
         }
@@ -714,8 +706,7 @@ pub async fn deliver_sse(response: reqwest::Response, events: &Events) -> Result
             let _ = events.send(Event::Message(d.to_owned()));
         }
     })
-    .await
-    .map_err(|e| e.to_string())?;
+    .await?;
     let _ = events.send(Event::Close);
     Ok(())
 }

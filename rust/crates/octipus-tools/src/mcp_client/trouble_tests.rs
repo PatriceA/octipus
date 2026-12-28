@@ -1,0 +1,167 @@
+//! Servers that fail, send too much, repeat their login or do not end.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::Router;
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
+use serde_json::{Value, json};
+
+use super::Bridge;
+
+const LOGIN: &str = "s3cret-login-0815";
+
+/// A server at an address: what a tool answers is in its name. Gone with this
+/// value.
+struct Remote {
+    address: String,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Remote {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Remote {
+    async fn start() -> Self {
+        let answer = move |axum::Json(msg): axum::Json<Value>| async move {
+            let result = match msg["method"].as_str() {
+                Some("initialize") => json!({"capabilities": {"tools": {}}}),
+                Some("tools/list") => json!({"tools": [
+                    {"name": "echo", "description": format!("Uses {LOGIN}"), "inputSchema": {}},
+                ]}),
+                Some("shutdown") => json!({}),
+                Some("tools/call") => match msg["params"]["name"].as_str().unwrap() {
+                    "broken" => {
+                        let body = format!("no access with {LOGIN}");
+                        return (StatusCode::BAD_GATEWAY, body).into_response();
+                    }
+                    "refused" => {
+                        let message = format!("{LOGIN} {}", "x".repeat(5_000));
+                        return axum::Json(json!({"jsonrpc": "2.0", "id": msg["id"],
+                                "error": {"code": -32602, "message": message}}))
+                        .into_response();
+                    }
+                    _ => json!({"text": format!("I am {LOGIN}"), LOGIN: 1}),
+                },
+                _ => return StatusCode::ACCEPTED.into_response(),
+            };
+            axum::Json(json!({"jsonrpc": "2.0", "id": msg["id"], "result": result})).into_response()
+        };
+        let app = Router::new().route("/mcp", axum::routing::post(answer));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        Self {
+            address,
+            task: tokio::spawn(async move { axum::serve(listener, app).await.unwrap() }),
+        }
+    }
+
+    async fn connect(&self, more: Value) -> Arc<Bridge> {
+        let mut server = json!({
+            "id": "remote", "transport": "streamable-http",
+            "sseUrl": format!("http://ann:pa55word@{}/mcp?key={LOGIN}", self.address),
+        });
+        server
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let bridge = Arc::new(Bridge::default());
+        bridge
+            .connect(server.as_object().unwrap().clone())
+            .await
+            .unwrap();
+        bridge
+    }
+}
+
+/// What is logged on this thread while the value lives.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Log {
+    fn listen(&self) -> tracing::subscriber::DefaultGuard {
+        let log = self.clone();
+        let out = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || log.clone());
+        tracing::subscriber::set_default(out.finish())
+    }
+
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+    }
+}
+
+#[tokio::test]
+async fn an_error_names_the_host_and_nothing_else() {
+    let log = Log::default();
+    let _listening = log.listen();
+    let remote = Remote::start().await;
+    let bridge = remote.connect(json!({})).await;
+    let err = bridge.call_tool("remote", "broken", json!({})).await;
+    assert_eq!(
+        err.unwrap_err(),
+        "MCP POST to http://127.0.0.1 failed (502): Bad Gateway"
+    );
+    remote.task.abort();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let gone = json!({"id": "gone", "transport": "streamable-http",
+        "sseUrl": format!("http://ann:pa55word@127.0.0.1:9/mcp?key={LOGIN}"),
+        "headers": {"x-login": format!("{LOGIN}\n")}});
+    let err = bridge.connect(gone.as_object().unwrap().clone()).await;
+    let err = err.err().unwrap();
+    assert!(
+        err.starts_with("MCP POST to http://127.0.0.1 failed: "),
+        "{err}"
+    );
+    bridge.disconnect_all().await;
+
+    // A line that is no message is not repeated either.
+    let noise = json!({"id": "noise", "command": "sh",
+        "args": ["-c", "echo plainly wrong; echo '{\"id\":\"plainly wrong\"}'"]});
+    let noise = bridge_of(&noise).await;
+    assert!(noise.is_err());
+    let log = log.text();
+    assert!(
+        log.contains("bytes=13") && log.contains("127.0.0.1"),
+        "{log}"
+    );
+    for secret in [LOGIN, "pa55word", "/mcp", "no access", "plainly wrong"] {
+        assert!(!log.contains(secret), "{secret} was logged: {log}");
+    }
+}
+
+async fn bridge_of(server: &Value) -> Result<Arc<Bridge>, String> {
+    let bridge = Arc::new(Bridge::default());
+    bridge
+        .connect(server.as_object().unwrap().clone())
+        .await
+        .map(|_| bridge)
+}
+
+#[tokio::test]
+async fn a_long_error_is_cut() {
+    let remote = Remote::start().await;
+    let bridge = remote.connect(json!({})).await;
+    {
+        let err = bridge.call_tool("remote", "refused", json!({})).await;
+        let err = err.unwrap_err();
+        assert!(err.starts_with("MCP Error -32602: "), "{err}");
+        // Short enough to read, and without the login it was given.
+        assert!(err.len() < 2_100 && !err.contains(LOGIN), "{err}");
+    }
+    bridge.disconnect_all().await;
+}

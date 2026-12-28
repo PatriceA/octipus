@@ -21,7 +21,9 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use octipus_tools::ToolContext;
-use octipus_tools::credential_redaction::redact_credential_data;
+use octipus_tools::credential_redaction::{
+    credential_variants, mask_credentials, redact_credential_data,
+};
 use octipus_tools::mcp_client::config::Server;
 use octipus_tools::mcp_client::transport::{
     self, BoundSession, Event, Events, StreamableSession, Transport, TrustedConnector,
@@ -122,6 +124,7 @@ fn forward(mut inner: mpsc::UnboundedReceiver<Event>, outer: Events, masks: Mask
     tokio::spawn(async move {
         while let Some(event) = inner.recv().await {
             let secrets = all_secrets(&masks);
+            let masked = |text: &str| mask_credentials(text, &credential_variants(&secrets));
             let event = match event {
                 Event::Message(m) => match serde_json::from_str::<Value>(&m) {
                     Ok(v) => Event::Message(redact_credential_data(&v, &secrets).to_string()),
@@ -129,12 +132,7 @@ fn forward(mut inner: mpsc::UnboundedReceiver<Event>, outer: Events, masks: Mask
                         "MCP credential response could not be safely decoded".to_owned(),
                     ),
                 },
-                Event::Error(e) => Event::Error(
-                    redact_credential_data(&Value::String(e), &secrets)
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_owned(),
-                ),
+                Event::Error(e) => Event::Error(masked(&e)),
                 Event::Close => {
                     let _ = outer.send(Event::Close);
                     break;
@@ -236,7 +234,7 @@ impl Remote {
                 .await
                 .map_err(|_| "The operation was aborted due to timeout".to_owned())
                 .and_then(|r| r)
-                .map_err(|e| format!("MCP POST to {url} failed: {e}"))?;
+                .map_err(|e| format!("MCP POST to {} failed: {e}", transport::place(url)))?;
                 if this.sse {
                     return Ok(());
                 }

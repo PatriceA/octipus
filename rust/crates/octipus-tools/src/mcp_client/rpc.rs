@@ -11,12 +11,18 @@ use octipus_models::js;
 use serde_json::{Map, Value};
 use tokio::sync::{mpsc, oneshot};
 
+use super::config::Server;
+use super::login;
 use super::transport::Transport;
+use crate::credential_redaction::mask_credentials;
 
 /// `MCP_PROTOCOL_VERSION`.
 pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// `DEFAULT_REQUEST_TIMEOUT_MS`.
 pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
+
+/// Of an error a server sends: it goes into logs and to the model.
+const MAX_ERROR_CHARS: usize = 2_000;
 
 type Pending = HashMap<u64, oneshot::Sender<Result<Value, String>>>;
 
@@ -24,19 +30,22 @@ pub struct Rpc {
     next_id: AtomicU64,
     pending: Mutex<Pending>,
     timeout_ms: AtomicU64,
+    /// The server's logins, to mask in its errors.
+    logins: Vec<String>,
     /// Requests and notifications from the server (`emit('request')`).
     inbound: mpsc::UnboundedSender<Value>,
 }
 
 impl Rpc {
     #[must_use]
-    pub fn new() -> (Self, mpsc::UnboundedReceiver<Value>) {
+    pub fn new(server: &Server) -> (Self, mpsc::UnboundedReceiver<Value>) {
         let (tx, rx) = mpsc::unbounded_channel();
         (
             Self {
                 next_id: AtomicU64::new(0),
                 pending: Mutex::new(HashMap::new()),
                 timeout_ms: AtomicU64::new(DEFAULT_TIMEOUT_MS),
+                logins: login::variants(server),
                 inbound: tx,
             },
             rx,
@@ -47,19 +56,29 @@ impl Rpc {
         self.pending.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// An error as it may be logged and handed on: without the server's
+    /// logins, and not longer than anybody reads.
+    pub fn error(&self, text: &str) -> String {
+        let text = mask_credentials(text, &self.logins);
+        match text.char_indices().nth(MAX_ERROR_CHARS) {
+            Some((end, _)) => format!("{} [cut]", &text[..end]),
+            None => text,
+        }
+    }
+
     /// `parseMessage` + `handleMessage` for one line from the transport.
     pub fn handle(&self, line: &str) {
         let message = match serde_json::from_str::<Value>(line) {
             Ok(m) if m.get("jsonrpc").and_then(Value::as_str) == Some("2.0") => js::normalize(m),
             Ok(_) => {
                 tracing::error!(
-                    line,
+                    bytes = line.len(),
                     "Failed to parse MCP message: Invalid JSON-RPC version"
                 );
                 return;
             }
             Err(err) => {
-                tracing::error!(line, %err, "Failed to parse MCP message");
+                tracing::error!(bytes = line.len(), %err, "Failed to parse MCP message");
                 return;
             }
         };
@@ -70,11 +89,11 @@ impl Rpc {
             && let Some(tx) = self.pending().remove(&id)
         {
             let outcome = match message.get("error").filter(|e| js::truthy(e)) {
-                Some(e) => Err(format!(
+                Some(e) => Err(self.error(&format!(
                     "MCP Error {}: {}",
                     e.get("code").map_or_else(|| "undefined".into(), js_text),
                     e.get("message").map_or_else(|| "undefined".into(), js_text),
-                )),
+                ))),
                 None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
             };
             let _ = tx.send(outcome);

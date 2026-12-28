@@ -11,6 +11,7 @@ pub mod apps;
 pub mod breaker;
 pub mod config;
 pub mod dispatch;
+mod login;
 pub mod rpc;
 pub mod transport;
 
@@ -831,7 +832,7 @@ impl Bridge {
         .inspect_err(|err| {
             tracing::error!(server_id = id, err, "Failed to connect to MCP server");
         })?;
-        let (rpc, inbound) = Rpc::new();
+        let (rpc, inbound) = Rpc::new(&server);
         let timeout = server.get("requestTimeoutMs").cloned();
         let conn = Arc::new(Connection {
             id: id.to_owned(),
@@ -896,6 +897,7 @@ impl Bridge {
             match event {
                 Event::Message(line) => conn.rpc.handle(&line),
                 Event::Error(err) => {
+                    let err = conn.rpc.error(&err);
                     tracing::error!(server_id = conn.id, err, "MCP transport error");
                     conn.set_status(Status::Error, Some(err.clone()));
                     conn.rpc.cleanup(&err);
@@ -1393,3 +1395,5 @@ async fn read_file(path: &str) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod trouble_tests;
