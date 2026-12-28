@@ -55,7 +55,7 @@ Gaps:
 | G5 | Queued messages live in an in-memory map; lost on restart; `/stop` drops the caller's queued message turns. | `rust/crates/octipus-agent/src/service/turns.rs` | All four store queued messages durably |
 | G6 | No per-message actions: edit, cancel, reorder, promote to steer. | — | All four (reorder: Orca, OpenBot; API-only at T3) |
 | G7 | Web composer always sends `auto`; no choice, no queued cards, no delivery badge. `steering_*` events are not shown; the activity strip says only "Queued · N ahead". | `web/app/chat/page.tsx:1736-1745`, `web/components/chat/activity-state.ts` | Enter = default, Mod+Enter = other, Mod+Shift+Enter = steer the first queued message; "Steer · waiting to be read" badge |
-| G8 | Messages with files are never steered. | `service/mod.rs:1702-1706` | Claude accepts images in a steer (OpenMausBot); T3 restarts the turn |
+| G8 | Messages with files are never steered. Fixed for the native loop and Claude Code (S4 step 5). | `service/mod.rs:1702-1706` | Claude accepts images in a steer (OpenMausBot); T3 restarts the turn |
 | G9 | No steer before the vendor turn exists; no steer to buffered CLIs (Vibe) or ACP agents; Antigravity has no live input. A steer sent before the CLI takes input waits in the root queue (the CLI watcher polls every 500 ms), untested. | `octipus-api/src/cli_host.rs:596-626`, `agent_run.rs:497,540`, `args.rs:1023` | T3 and OpenBot park the steer until the turn starts; ACP strategies per agent |
 
 ## Principles
@@ -247,8 +247,37 @@ local stand-in for the model:
 - G3 for a waiting parent: the wake-up of `collect_children` was not connected in
   the Rust port, and `steer_child` did not reach a CLI child during its run. Both
   are now.
-- Open: steps 4 and 5. Codex and the adapters without live input still finish a
+- Open: step 4. Codex and the adapters without live input still finish a
   running command first.
+- **Step 5 built (2026-12-28).** A `chat.send` (or a queued row promoted to
+  a steer) with `fileRefs` steers a root that takes files mid-turn. The API's
+  root setup gives the agent's steering queue a reader (`SteerFiles`,
+  `agent_host::SteerFilesReader`) for the native loop and Claude Code only,
+  and not for e-mail, group, remote-space or unattended Companion turns. The
+  reader is `chat_media::attach`, as for the turn's own files: the steer's
+  text gets the same file blocks, and its images ride as media. The native
+  loop shows them through `hydrate`. The Claude watcher reads the images
+  (`chat_media::cli_steer_images`) and the worker writes them as `image`
+  blocks in the same `priority: "now"` frame as the text. The stored message
+  keeps the text as sent, with `metadata.attachments`. The label keeps the
+  file refs (`SentFiles`), so a steer the turn never read queues again with
+  them and its own text (S8). Without a reader the message queues, saying
+  why. Uploads not yet stored as files (`attachments`), `POST /api/chat` and
+  the TUI (whose upload starts its own turn) still queue. Codex and ACP
+  steers stay text only.
+  - Review findings (fixed): the reader skipped attachment protection. It
+    now refuses unclassified files when protection is on, and files at a
+    level that would move a turn to a local model (`Policy::local_from`
+    of the running row), so the message runs as its own turn, which
+    checks and moves; files it reads raise the session's level, as a
+    turn's own do. A Claude watcher aborted while it read a steer's
+    images dropped the steers it had taken; what it has not handed on
+    now goes back to the queue (`cli_host::Unsent`).
+  - Kept: a steer with files is read before it is queued, so a text steer
+    sent right after it can reach the model first; the live
+    `chat.message` echo of a steer carries no attachments (the stored row
+    does); the web queue card offers Steer for every row with files and
+    shows the server's refusal.
 
 Steps:
 1. Measure today's path on the pinned CLI, using recorded fixtures plus one
@@ -767,7 +796,8 @@ flavors in `octipus-tools/src/cli_agent/acp.rs`):
 - Both steering agents report when the agent read the message
   (`steering_delivered`), which the gateway publishes as `chat.steering`, so
   the web and TUI badges work for them.
-- A message with files is never steered, for any agent (`service/mod.rs`).
+- A message with files is never steered into an ACP agent: they take no
+  files mid-turn (no `SteerFiles` reader, S4 step 5).
 - Strategy 3 (`session/cancel`, then send again) waits for an agent that
   needs it.
 
@@ -777,7 +807,18 @@ What is still open belongs to F3 and F4, not here:
   no session opens. Nothing checks it at start.
 - Cursor and OpenCode are not added yet.
 - Antigravity on ACP is off by default because of its 3-minute limit on a
-  tool call.
+  tool call. A lead, to try in a local session with a Google account
+  (2026-12-28): Antigravity's MCP documentation has `timeoutSeconds` per
+  server in `mcp_config.json` (a positive value replaces the 180 s per-call
+  limit, a negative one turns it off), and users report that it works
+  (antigravity-cli issue #780). Over ACP, Octipus passes its server in
+  `session/new`, which has no such field. Registering it instead in the
+  private home's `<ANTIGRAVITY_GEMINI_DIR>/config/mcp_config.json` with
+  `timeoutSeconds: 7200` (the stream-json limit) may lift the limit. To
+  check: whether `agy acp` loads that file next to the session's servers,
+  whether the `octipus-managed` agent then sees the server, and whether a
+  tool call of more than 3 minutes comes back. If all three hold, the
+  `wait_for_tool` workaround and the default-off switch can go.
 
 ## S11. Steering in group channels and rooms (decided 2026-12-27)
 

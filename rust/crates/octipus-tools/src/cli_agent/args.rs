@@ -74,7 +74,7 @@ impl CliSettings {
 }
 
 /// An original image read from the session workspace for this invocation.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CliImage {
     pub path: String,

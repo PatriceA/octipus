@@ -769,6 +769,10 @@ pub struct Message {
     /// was never shown can be given back at the end of the turn (S8).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// The images a person's steer carries (S4 step 5), for a CLI that
+    /// takes them in its live input (Claude Code). Not kept in a snapshot.
+    #[serde(skip)]
+    pub images: Vec<CliImage>,
 }
 
 impl Message {
@@ -778,6 +782,7 @@ impl Message {
             id: None,
             role: "user".into(),
             content: content.into(),
+            images: Vec::new(),
         }
     }
 }
@@ -1364,7 +1369,22 @@ impl Shared {
         // ponytail: Node restores the batch when the pipe write fails; here a
         // failed write ends the run and the close path returns unacknowledged
         // guidance to the queue, which is where restore would put it.
-        let mut frame = json!({ "type": "user", "uuid": uuid, "message": { "role": "user", "content": content.join("\n\n") } });
+        let text = content.join("\n\n");
+        // A steer's images go with its text (S4 step 5).
+        let images: Vec<Value> = guidance
+            .iter()
+            .flat_map(|m| &m.images)
+            .map(|i| json!({ "type": "image", "source": { "type": "base64", "media_type": i.mime_type, "data": i.data } }))
+            .collect();
+        let body = if images.is_empty() {
+            json!(text)
+        } else {
+            let mut blocks = vec![json!({ "type": "text", "text": text })];
+            blocks.extend(images);
+            Value::Array(blocks)
+        };
+        let mut frame =
+            json!({ "type": "user", "uuid": uuid, "message": { "role": "user", "content": body } });
         if self.live_input {
             self.clear_alarm(io);
             if self.from_person {

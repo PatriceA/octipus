@@ -932,9 +932,37 @@ pub(crate) async fn cli_images(
         return Ok((images, notes));
     };
     let roots = scope.roots(state).await?;
-    let shown = asked.media.iter().filter(|m| m.kind == MediaKind::Image);
+    images_of(&roots, &asked.media, &mut images, &mut notes).await;
+    Ok((images, notes))
+}
+
+/// The images of a person's steer into a running CLI (S4 step 5), and a
+/// line for each one it does not get.
+///
+/// # Errors
+/// The session's environment is refused.
+pub(crate) async fn cli_steer_images(
+    state: &AppState,
+    scope: &Scope,
+    media: &[Media],
+) -> Result<(Vec<CliImage>, Vec<String>), String> {
+    let (mut images, mut notes) = (Vec::new(), Vec::new());
+    if media.iter().any(|m| m.kind == MediaKind::Image) {
+        let roots = scope.roots(state).await?;
+        images_of(&roots, media, &mut images, &mut notes).await;
+    }
+    Ok((images, notes))
+}
+
+async fn images_of(
+    roots: &[WorkspaceFs],
+    media: &[Media],
+    images: &mut Vec<CliImage>,
+    notes: &mut Vec<String>,
+) {
+    let shown = media.iter().filter(|m| m.kind == MediaKind::Image);
     for path in shown.filter_map(|m| m.path.as_deref()) {
-        match cli_image(&roots, path).await {
+        match cli_image(roots, path).await {
             Ok(image) => images.push(image),
             Err(err) => {
                 tracing::warn!(%err, "An attached image was not given to the CLI agent");
@@ -942,7 +970,6 @@ pub(crate) async fn cli_images(
             }
         }
     }
-    Ok((images, notes))
 }
 
 /// The original where vendor CLIs read its format, else a model-ready copy.

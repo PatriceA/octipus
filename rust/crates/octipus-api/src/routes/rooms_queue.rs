@@ -391,6 +391,7 @@ pub(super) fn steer(room: &str, requester: &str, message_id: &str, content: &str
         workspace_id: None,
         requeue: true,
         notify: false,
+        files: None,
     };
     // The run ended between the two calls without reading it: queue it.
     steering.label(ticket, label).is_none()

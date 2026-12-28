@@ -10,6 +10,11 @@
 //! take it) comes out with [`Steering::take_unread`], so the turn's owner can
 //! queue it again (steering v2, S8).
 //!
+//! A steer may carry files (steering v2, S4 step 5) when the run's builder
+//! gave the queue a [`SteerFiles`] reader: only agents that take images
+//! mid-turn get one (the native loop, Claude Code). Without it a message
+//! with files runs as its own turn.
+//!
 //! A note ([`Steering::note`]) is context, not guidance: what others post in
 //! a group thread or room while the turn runs (S11). It rides along with the
 //! next model call, but does not wake the run, count as pending, grant an
@@ -20,8 +25,34 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use chrono::{DateTime, Utc};
 
-use octipus_models::Message;
+use futures_util::future::BoxFuture;
+use octipus_models::{Media, Message};
+use serde_json::Value;
 use tokio::sync::Notify;
+
+/// Reads the files a person's steer carries, as the running turn takes
+/// them (S4 step 5): the text block for the model and the files shown to
+/// it. Set by the builder of a run whose agent takes images mid-turn.
+pub trait SteerFiles: Send + Sync {
+    /// `files` are the send's `fileRefs`; `message` its text.
+    ///
+    /// # Errors
+    /// A file cannot be read or the session's environment is refused: the
+    /// message then runs as its own turn.
+    fn attach<'a>(
+        &'a self,
+        files: &'a [Value],
+        message: &'a str,
+    ) -> BoxFuture<'a, Result<(String, crate::service::Attached), String>>;
+}
+
+/// The files a steer was sent with, kept on its label: a queued copy runs
+/// with them and its own text, not the text the files were read into.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentFiles {
+    pub file_refs: Vec<Value>,
+    pub content: String,
+}
 
 /// Who sent a steer and where it is stored: what queues it again if it is not read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +77,8 @@ pub struct SteerLabel {
     pub requeue: bool,
     /// Tell the user's phones when its own turn ended.
     pub notify: bool,
+    /// The files it carried (S4 step 5).
+    pub files: Option<SentFiles>,
 }
 
 /// A labelled steer the run did not read.
@@ -78,6 +111,21 @@ struct State {
     dropped: usize,
     /// A native run reads notes ([`Self::open`]); a CLI's watcher never does.
     reads_notes: bool,
+    /// The files of queued steers, by ticket: a CLI's watcher that gives
+    /// one back loses them otherwise ([`Self::give_back`]).
+    media: HashMap<u64, Vec<Media>>,
+    /// Set by the run's builder: steers may carry files.
+    files: Option<Reader>,
+}
+
+/// [`SteerFiles`], shown as a name only.
+#[derive(Clone)]
+struct Reader(Arc<dyn SteerFiles>);
+
+impl std::fmt::Debug for Reader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SteerFiles")
+    }
 }
 
 /// How many notes wait at most; older ones are dropped and counted.
@@ -102,6 +150,9 @@ impl Steering {
         }
         s.last += 1;
         let ticket = s.last;
+        if !message.media.is_empty() {
+            s.media.insert(ticket, message.media.clone());
+        }
         s.queue.push((ticket, message));
         s.granted += 1;
         drop(s);
@@ -214,7 +265,9 @@ impl Steering {
         }
         // Queued again: the root's loop reads it in order, or it comes out
         // unread at the end.
-        s.queue.push((ticket, Message::user(content)));
+        let mut message = Message::user(content);
+        message.media = s.media.get(&ticket).cloned().unwrap_or_default();
+        s.queue.push((ticket, message));
         s.queue.sort_by_key(|(t, _)| *t);
         drop(s);
         self.1.notify_waiters();
@@ -230,6 +283,7 @@ impl Steering {
         s.closed = true;
         s.notes.clear();
         s.dropped = 0;
+        s.media.clear();
         let mut left: Vec<_> = std::mem::take(&mut s.queue)
             .into_iter()
             .map(|(t, m)| (t, m.content))
@@ -272,6 +326,17 @@ impl Steering {
         s.closed
     }
 
+    /// Steers may carry files, read by `reader` (S4 step 5).
+    pub fn take_files(&self, reader: Arc<dyn SteerFiles>) {
+        self.state().files = Some(Reader(reader));
+    }
+
+    /// The reader of a steer's files: `None`, the agent takes none mid-turn.
+    #[must_use]
+    pub fn files(&self) -> Option<Arc<dyn SteerFiles>> {
+        self.state().files.as_ref().map(|r| Arc::clone(&r.0))
+    }
+
     /// Whether guidance is waiting.
     #[must_use]
     pub fn pending(&self) -> bool {
@@ -291,6 +356,7 @@ impl Steering {
         let taken = std::mem::take(&mut s.queue);
         for (t, _) in &taken {
             s.labels.remove(t);
+            s.media.remove(t);
         }
         taken.into_iter().map(|(_, m)| m).collect()
     }
@@ -312,6 +378,7 @@ mod tests {
             workspace_id: None,
             requeue: true,
             notify: false,
+            files: None,
         }
     }
 
@@ -459,5 +526,28 @@ mod tests {
         assert!(text.starts_with("(3 earlier messages posted meanwhile were left out.)"));
         assert!(!text.contains("\n\nn2\n\n"), "{text}");
         assert!(text.contains("n3") && text.ends_with(&format!("n{}", MAX_NOTES + 2)));
+    }
+
+    #[test]
+    fn a_steer_given_back_keeps_its_files() {
+        let steering = Steering::default();
+        steering.puts_back();
+        let mut message = Message::user("look");
+        message.media = vec![Media {
+            kind: octipus_models::MediaKind::Image,
+            mime_type: "image/png".into(),
+            path: Some("shot.png".into()),
+            data: None,
+            pages: None,
+        }];
+        let ticket = steering.steer(message).unwrap();
+        assert!(steering.label(ticket, label("m1")).is_none());
+        // A CLI's watcher took it and never showed it.
+        let taken = steering.drain_tickets();
+        assert_eq!(taken.len(), 1);
+        assert!(steering.give_back(ticket, "look".into()));
+        let back = steering.drain();
+        assert_eq!(back[0].media.len(), 1);
+        assert_eq!(back[0].media[0].path.as_deref(), Some("shot.png"));
     }
 }
