@@ -277,6 +277,9 @@ impl World {
             let on = format!("WS while alice calls {operation}");
             self.listen(&on, Duration::from_millis(5)).await;
         }
+        // The use of a skill she opened is counted five seconds later: else it
+        // looks like something the next caller changed.
+        tokio::time::sleep(Duration::from_secs(6)).await;
         self.before = alices_rows(&self.db, &self.rows).await;
     }
 

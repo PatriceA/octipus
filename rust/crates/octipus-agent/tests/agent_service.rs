@@ -2138,6 +2138,37 @@ fn statuses(queue: &MemFollowups) -> Vec<(String, FollowupStatus)> {
         .collect()
 }
 
+/// The list told last is the newest one, also when an older one was slow to
+/// read: else a waiting message is not shown.
+#[tokio::test]
+async fn an_older_list_of_kept_messages_is_never_told_last() {
+    let rig = Kept::new(ScriptedFactory(answers(2)));
+    let held = rig.service.turns.reserve(SESSION, TurnOptions::default());
+    rig.queue.next_list_late(Duration::from_millis(300));
+    let send = |content: &str| {
+        rig.spawn_send(json!({"type": "chat.send", "sessionId": SESSION, "content": content}))
+    };
+    let a = send("first");
+    rig.until("the first kept row", |r| {
+        r.service.turns.queued(SESSION) == 1
+    })
+    .await;
+    let b = send("second");
+    rig.until("both lists", |r| {
+        r.published("chat.queue.updated").len() == 2
+    })
+    .await;
+    let told: Vec<_> = rig
+        .published("chat.queue.updated")
+        .iter()
+        .map(|p| p["items"].as_array().unwrap().len())
+        .collect();
+    assert_eq!(told, [1, 2]);
+    drop(held);
+    a.await.unwrap();
+    b.await.unwrap();
+}
+
 #[tokio::test]
 async fn kept_messages_run_in_the_saved_order_with_their_edits() {
     let rig = Kept::new(ScriptedFactory(answers(2)));

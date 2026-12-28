@@ -734,6 +734,10 @@ pub struct AgentService<F> {
     /// Held while rows are put back (S8) or a `/stop` cancels: positions
     /// move only between, never under a cancel.
     queue_edits: Arc<tokio::sync::Mutex<()>>,
+    /// Held from reading the kept messages until they are told, so an older
+    /// list never comes after a newer one.
+    // ponytail: one lock for all chats; per chat if the read ever gets slow.
+    queue_told: tokio::sync::Mutex<()>,
     /// Root agents stopped by a Stop & send (S4 step 4): their unread steers
     /// go back to the queue although the run was stopped.
     send_stops: Arc<Mutex<std::collections::HashSet<String>>>,
@@ -834,6 +838,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             queue_changed: Arc::new(tokio::sync::Notify::new()),
             queue_marks: Arc::default(),
             queue_edits: Arc::default(),
+            queue_told: tokio::sync::Mutex::default(),
             send_stops: Arc::default(),
         }
     }
@@ -2833,6 +2838,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         let Some(store) = &self.followups else {
             return;
         };
+        let _told = self.queue_told.lock().await;
         match store.list(sid, owner).await {
             Ok(rows) => {
                 let items: Vec<Value> = rows.iter().map(followups::Followup::to_json).collect();
@@ -3124,16 +3130,19 @@ impl<F: RootAgentFactory> AgentService<F> {
             answer("missing", Some("The queue could not be read."))
         };
         let out = match kind {
-            "chat.queue.list" => match store.list(sid, owner).await {
-                Ok(rows) => {
-                    let mut f = answer("done", None);
-                    f["items"] =
-                        Value::Array(rows.iter().map(followups::Followup::to_json).collect());
-                    reply(f);
-                    return;
+            "chat.queue.list" => {
+                let _told = self.queue_told.lock().await;
+                match store.list(sid, owner).await {
+                    Ok(rows) => {
+                        let mut f = answer("done", None);
+                        f["items"] =
+                            Value::Array(rows.iter().map(followups::Followup::to_json).collect());
+                        reply(f);
+                        return;
+                    }
+                    Err(err) => failed(err),
                 }
-                Err(err) => failed(err),
-            },
+            }
             "chat.queue.edit" => match self.edit_queued(store.as_ref(), frame, id, owner).await {
                 Ok(a) => answer(a.as_str(), None),
                 Err(err) => failed(err),

@@ -670,6 +670,8 @@ labels reflect blast radius, not contract guarantees.
 
 - **Two messages sent quickly after each other run in the order you sent them.** On a busy
   server the second could overtake the first and was answered before it.
+- A waiting message no longer disappears from the list above the composer while it still
+  waits. An older list could arrive after the newer one.
 - **The server no longer uses more memory with every run of an agent.** Finished runs
   stayed in memory until a restart, and the list of agents became slower and slower. They
   are forgotten after ten minutes, as intended; their history is in the database.
