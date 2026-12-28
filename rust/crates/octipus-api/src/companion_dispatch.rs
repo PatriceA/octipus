@@ -333,11 +333,54 @@ async fn admission_wait(
     crate::companion_supervisor::maintenance::reserve(state, tx, host, id).await
 }
 
+/// Leave plan mode only at the head of the target conversation's queue.
+fn start_approved_plan(
+    db: PgPool,
+    id: String,
+    token: String,
+) -> octipus_agent::service::BeforeStart {
+    Arc::new(move || {
+        let (db, id, token) = (db.clone(), id.clone(), token.clone());
+        Box::pin(async move {
+            let updated = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE sessions s SET context = coalesce(s.context, '{{}}'::jsonb) || '{{\"planMode\":false}}'::jsonb,
+                   updated_at = now()
+                 FROM companion_actions a JOIN companion_goals g ON g.id = a.goal_id
+                 WHERE a.id = $1::uuid AND a.lease_token = $2::uuid AND a.status = 'running'
+                   AND s.id = a.session_id AND s.user_id = g.user_id AND s.workspace_id = g.workspace_id
+                   AND s.status = 'active' AND {OWNER_SCOPE} AND {AUTHORIZED}
+                   AND a.generation = coalesce(s.context->>'conversationGeneration', s.context->>'clearedAt', '')
+                   AND a.basis->>'source' = 'owner_message' AND a.basis->>'messageId' IS NOT NULL
+                   AND s.metadata#>'{{workPlan,revision}}' = a.basis->'startPlanRevision'
+                   AND jsonb_typeof(s.metadata#>'{{workPlan,current}}') = 'object'
+                   AND EXISTS (SELECT 1 FROM companion_session_links l WHERE l.goal_id = g.id AND l.session_id = s.id
+                     AND l.active AND l.ownership = 'owner' AND l.pipeline_id IS NULL)"
+            )))
+            .bind(id)
+            .bind(token)
+            .execute(&db)
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, "Could not start the approved Companion plan");
+                "Could not start the approved plan".to_owned()
+            })?;
+            if updated.rows_affected() != 1 {
+                return Err(
+                    "The approved plan or its session changed. Review it before starting again."
+                        .to_owned(),
+                );
+            }
+            Ok(())
+        })
+    })
+}
+
 /// `run`: re-authorize, carry the goal's protection into the session, run
 /// the turn, then save the receipt under the lease.
 async fn run(state: &AppState, db: &PgPool, id: &str, token: &str) -> Result<(), sqlx::Error> {
-    let row: Option<(String, String, String, String, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT a.session_id::text, a.message, g.user_id::text, a.kind, g.id::text, g.workspace_id::text
+    let row: Option<(String, String, String, String, String, String, Option<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT a.session_id::text, a.message, g.user_id::text, a.kind, g.id::text, g.workspace_id::text,
+                CASE WHEN a.basis ? 'startPlanRevision' THEN a.basis->>'quote' END
            FROM companion_actions a JOIN companion_goals g ON g.id = a.goal_id
            JOIN sessions s ON s.id = a.session_id
           WHERE a.id = $1::uuid AND a.lease_token = $2::uuid AND a.status = 'running'
@@ -351,7 +394,7 @@ async fn run(state: &AppState, db: &PgPool, id: &str, token: &str) -> Result<(),
     .bind(token)
     .fetch_optional(db)
     .await?;
-    let Some((session, message, user, kind, goal, workspace)) = row else {
+    let Some((session, message, user, kind, goal, workspace, plan_approval)) = row else {
         return save(db, id, token, "cancelled", NOT_AUTHORIZED).await;
     };
     sqlx::query(
@@ -377,6 +420,16 @@ async fn run(state: &AppState, db: &PgPool, id: &str, token: &str) -> Result<(),
     // A briefing's request is sent as written; delegated work carries the header.
     let text = if briefing {
         message
+    } else if let Some(quote) = plan_approval {
+        internal.before_start = Some(start_approved_plan(
+            db.clone(),
+            id.to_owned(),
+            token.to_owned(),
+        ));
+        format!(
+            "Companion verified that the owner asked to start implementation of the current saved work plan. The exact owner instruction was {quote:?}. Continue that plan within its original scope. Individual tool and pipeline approvals still apply.\n\n{}",
+            delegated(&message)
+        )
     } else {
         delegated(&message)
     };

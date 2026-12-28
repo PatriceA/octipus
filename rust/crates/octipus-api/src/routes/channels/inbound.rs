@@ -302,19 +302,6 @@ pub(crate) struct Inbound {
 /// The `umi.on('message')` turn of a direct chat.
 pub(crate) async fn route(state: Arc<AppState>, channel: Arc<dyn Channel>, msg: Inbound) {
     let kind = channel.kind();
-    let reply = super::approvals::Reply {
-        user: &msg.user,
-        kind,
-        chat: &msg.chat,
-        thread: None,
-        text: &msg.text,
-        has_attachments: !msg.attachments.is_empty(),
-    };
-    match super::permission_prompts::try_resolve_prompt_reply(&state, &reply).await {
-        Ok(true) => return,
-        Ok(false) => {}
-        Err(error) => tracing::warn!(%error, kind, "Could not read an approval reply"),
-    }
     let mut continued = Continued::default();
     let result = answer(&state, &channel, &msg, &mut continued).await;
     match result {
@@ -344,8 +331,103 @@ pub(crate) async fn route(state: Arc<AppState>, channel: Arc<dyn Channel>, msg: 
 struct Continued {
     /// The routine's session, once the turn's answer belongs to it.
     session: Option<String>,
+    /// True when Companion is handling the reply on behalf of the originating session.
+    via_companion: bool,
     /// The thread the answer goes into (Slack, Mattermost).
     thread: Option<String>,
+}
+
+enum Destination {
+    Session { id: String, routed: bool },
+    Answer(Option<&'static str>),
+}
+
+async fn destination(
+    state: &AppState,
+    msg: &Inbound,
+    kind: &str,
+    continued: &mut Continued,
+) -> Result<Destination, String> {
+    use super::continues::ReplyTarget;
+
+    let db = state.db().map_err(|e| e.to_string())?;
+    let routine = match msg.in_reply_to.as_deref() {
+        Some(message) => super::continues::session(db, kind, &msg.user, &msg.chat, message)
+            .await
+            .map_err(|e| e.to_string())?,
+        None => None,
+    };
+    // A reply to a notification belongs to its session. It must not be used
+    // to answer a separate permission prompt in this chat.
+    if let Some(target) = routine {
+        if matches!(kind, "slack" | "mattermost") {
+            continued.thread.clone_from(&msg.in_reply_to);
+        }
+        return Ok(match target {
+            ReplyTarget::Active(session) => {
+                let companion = if msg.attachments.is_empty()
+                    && !octipus_models::js::trim(&msg.text).starts_with('/')
+                {
+                    companion_for_chat(db, msg, kind, Some(&session)).await?
+                } else {
+                    None
+                };
+                continued.via_companion = companion.is_some();
+                continued.session = Some(session.clone());
+                Destination::Session {
+                    id: companion.unwrap_or(session),
+                    routed: true,
+                }
+            }
+            ReplyTarget::Inactive => Destination::Answer(Some(
+                "That session is no longer active. Resume it in Octipus to continue.",
+            )),
+            ReplyTarget::Legacy => Destination::Answer(Some(
+                "This older notification cannot be linked to this chat. Open the original session in Octipus to continue.",
+            )),
+        });
+    }
+
+    let reply = super::approvals::Reply {
+        user: &msg.user,
+        kind,
+        chat: &msg.chat,
+        thread: None,
+        text: &msg.text,
+        has_attachments: !msg.attachments.is_empty(),
+    };
+    match super::permission_prompts::try_resolve_prompt_reply(state, &reply).await {
+        Ok(true) => return Ok(Destination::Answer(None)),
+        Ok(false) => {}
+        Err(error) => tracing::warn!(%error, kind, "Could not read an approval reply"),
+    }
+
+    if let Some(companion) = companion_for_chat(db, msg, kind, None).await? {
+        return Ok(Destination::Session {
+            id: companion,
+            routed: true,
+        });
+    }
+    resolve_session(db, &msg.user, kind, &msg.chat)
+        .await
+        .map(|id| Destination::Session { id, routed: false })
+}
+
+async fn companion_for_chat(
+    db: &PgPool,
+    msg: &Inbound,
+    kind: &str,
+    source: Option<&str>,
+) -> Result<Option<String>, String> {
+    if !super::delivery::owns_chat(db, &msg.user, kind, &msg.chat)
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        return Ok(None);
+    }
+    super::continues::companion(db, &msg.user, source)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Runs the message as a turn and returns what to send back.
@@ -357,31 +439,20 @@ async fn answer(
 ) -> Result<Option<Outbound>, String> {
     let kind = channel.kind();
     let reply_to = msg.message_id.clone();
+    let (session, routed) = match destination(state, msg, kind, continued).await? {
+        Destination::Session { id, routed } => (id, routed),
+        Destination::Answer(text) => {
+            return Ok(text.map(|text| Outbound {
+                thread_id: continued.thread.clone(),
+                reply_to,
+                ..Outbound::text(text)
+            }));
+        }
+    };
     let Some(host) = state.agents.get() else {
         return Err("the agent runtime is not running in this process".into());
     };
-    let db = state.db().map_err(|e| e.to_string())?;
-    // A reply to a routine's message carries that routine's session on.
-    let routine = match msg.in_reply_to.as_deref() {
-        Some(message) => super::continues::session(db, kind, &msg.user, message)
-            .await
-            .map_err(|e| e.to_string())?,
-        None => None,
-    };
-    // Where a reply is a thread, the answer goes into it.
-    if routine.is_some() && matches!(kind, "slack" | "mattermost") {
-        continued.thread.clone_from(&msg.in_reply_to);
-    }
     let thread = continued.thread.clone();
-    let session = match &routine {
-        Some(session) => session.clone(),
-        None => resolve_session(db, &msg.user, kind, &msg.chat).await?,
-    };
-    // The user is in this chat now: approvals the turn raises are posted here.
-    let _attending = match &routine {
-        Some(_) => super::approvals::attend_chat_from(&session, kind, &msg.chat),
-        None => super::approvals::attend_chat(&session),
-    };
     channel.typing(&msg.chat).await;
     // A voice note gets a spoken reply.
     let voice_in = msg.attachments.iter().any(super::media::is_audio);
@@ -399,10 +470,46 @@ async fn answer(
         Ok(text) => text,
         Err(said) => return Ok(said),
     };
-    continued.session = routine;
     let Some(prepared) = super::media::prepare(&ctx, text, msg.attachments.clone()).await else {
         return Ok(None);
     };
+    // Bind approvals to this chat while the turn holds the session queue.
+    let attendance: octipus_agent::service::BeginAttendance = {
+        let session = session.clone();
+        let chat = msg.chat.clone();
+        Arc::new(move || {
+            Box::new(if routed {
+                super::approvals::attend_chat_from(&session, kind, &chat)
+            } else {
+                super::approvals::attend_chat(&session)
+            })
+        })
+    };
+    let origin = continued
+        .session
+        .as_deref()
+        .filter(|_| continued.via_companion);
+    let closing = origin.map(|origin| {
+        format!("This owner message is a direct reply to a notification from session {origin}. Use that session as the subject of their reply. Read it for context. If the owner asks for action, follow the normal approvals and act through that existing session.")
+    });
+    let prepare: Option<octipus_agent::service::BeforeStart> = origin.map(|origin| {
+        let (origin, destination, user) = (origin.to_owned(), session.clone(), msg.user.clone());
+        let state = Arc::clone(state);
+        let prepare: octipus_agent::service::BeforeStart = Arc::new(move || {
+            let (origin, destination, user, state) =
+                (origin.clone(), destination.clone(), user.clone(), Arc::clone(&state));
+            Box::pin(async move {
+                let db = state.db().map_err(|error| error.to_string())?;
+                let controller = super::continues::companion(db, &user, Some(&origin))
+                    .await.map_err(|error| error.to_string())?;
+                if controller.as_deref() != Some(&destination) {
+                    return Err("The original session's channel routing changed. Reply to the notification again.".into());
+                }
+                Ok(())
+            })
+        });
+        prepare
+    });
     let turn = host
         .service
         .handle_message(
@@ -412,6 +519,12 @@ async fn answer(
             MessageOptions {
                 channel: Some(kind.to_owned()),
                 attached_files: prepared.files,
+                closing,
+                internal: octipus_agent::service::InternalTurn {
+                    attendance: Some(attendance),
+                    prepare,
+                    ..Default::default()
+                },
                 ..MessageOptions::default()
             },
         )
@@ -453,7 +566,7 @@ async fn send_answer(
     };
     let sent = super::continues::send_parts(channel.as_ref(), &msg.chat, out).await?;
     let db = state.db().map_err(|e| e.to_string())?;
-    super::continues::remember(db, channel.kind(), &msg.user, &sent, session)
+    super::continues::remember(db, channel.kind(), &msg.user, &msg.chat, &sent, session)
         .await
         .map_err(|e| e.to_string())
 }

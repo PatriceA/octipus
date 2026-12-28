@@ -2786,6 +2786,23 @@ async fn companion_dispatch_runs_delegated_turns_and_keeps_its_journal() {
     .unwrap();
 
     let goal_id = goal["id"].as_str().unwrap();
+    sqlx::query(
+        "UPDATE sessions SET context = context || '{\"planMode\":true}'::jsonb,
+                metadata = jsonb_build_object('workPlan', $2::jsonb)
+          WHERE id = $1::uuid",
+    )
+    .bind(&sid)
+    .bind(json!({
+        "revision": 3, "previous": [],
+        "current": {
+            "id": "tabs-plan", "revision": 3, "kind": "proposal",
+            "title": "Tabs", "goal": "Reindent the project", "steps": [],
+            "updatedAt": "2026-01-01T00:00:00Z", "feedback": []
+        }
+    }))
+    .execute(&pool)
+    .await
+    .unwrap();
     sqlx::query("UPDATE companion_goals SET token_budget = 1000 WHERE id = $1::uuid")
         .bind(goal_id)
         .execute(&pool)
@@ -2809,7 +2826,53 @@ async fn companion_dispatch_runs_delegated_turns_and_keeps_its_journal() {
         .execute(&pool)
         .await
         .unwrap();
-    octipus_api::companion_dispatch::tick(&st).await.unwrap();
+    let action_id = started["id"].as_str().unwrap();
+    for revision in [2, 3] {
+        let mut proof = json!({
+            "source": "owner_message", "quote": "Start the tabs plan", "startPlanRevision": revision,
+        });
+        proof["messageId"] = json!(uuid::Uuid::new_v4().to_string());
+        sqlx::query(
+            "UPDATE companion_actions SET basis = $2, status = 'queued', result = NULL
+             WHERE id = $1::uuid",
+        )
+        .bind(action_id)
+        .bind(proof)
+        .execute(&pool)
+        .await
+        .unwrap();
+        octipus_api::companion_dispatch::tick(&st).await.unwrap();
+        if revision == 2 {
+            let mut receipt = String::new();
+            for _ in 0..150 {
+                let (status, result): (String, Option<String>) = sqlx::query_as(
+                    "SELECT status, result FROM companion_actions WHERE id = $1::uuid",
+                )
+                .bind(action_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+                if status == "cancelled" {
+                    receipt = result.unwrap_or_default();
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            assert!(
+                receipt.contains("The approved plan or its session changed"),
+                "{receipt}"
+            );
+            let mode: bool = sqlx::query_scalar(
+                "SELECT context->'planMode' = 'true'::jsonb FROM sessions WHERE id = $1::uuid",
+            )
+            .bind(&sid)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert!(mode);
+            assert!(fake.chats.lock().unwrap().is_empty());
+        }
+    }
     let mut journal: Vec<(String, String, Option<String>)> = Vec::new();
     for _ in 0..150 {
         journal = sqlx::query_as(
@@ -2856,6 +2919,15 @@ async fn companion_dispatch_runs_delegated_turns_and_keeps_its_journal() {
         "{turn}"
     );
     assert!(turn.contains("Companion goal: Tabs"), "{turn}");
+    assert!(turn.contains("Start the tabs plan"), "{turn}");
+    let mode: bool = sqlx::query_scalar(
+        "SELECT context->'planMode' = 'true'::jsonb FROM sessions WHERE id = $1::uuid",
+    )
+    .bind(&sid)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(!mode);
     let trigger: String = sqlx::query_scalar(
         "SELECT metadata->>'trigger' FROM messages WHERE session_id = $1::uuid AND role = 'user'",
     )
