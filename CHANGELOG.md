@@ -14,11 +14,14 @@ labels reflect blast radius, not contract guarantees.
   and a `workspace`, and a `SKILL.md` can declare an `example-prompt` for
   **Try skill**. See [links](docs/CHAT-COMMANDS.md).
 - **Start a saved plan from Companion.** Say “Start the plan” in the Companion
-  conversation. Octipus checks your instruction and the saved plan revision
-  before starting the existing session.
-- **Reply to a routine from your phone.** Reply directly to a run result in
-  a linked private chat. Companion picks up the original session when enabled.
-  Otherwise, the reply goes straight to the run's session.
+  conversation. Octipus starts the plan as it was saved when you sent that
+  message; a plan saved afterwards needs your word again.
+- **Reply to a routine from your phone.** Reply directly to a run result in a
+  linked private chat or by mail. In a chat, Companion picks up the original
+  session when it is enabled and can act; its approvals are asked in that chat
+  and the session's answer comes back to it. Otherwise, and by mail, the reply
+  goes straight to the run's session. Run results also reach your linked mail
+  address as an answer in your newest thread; approval prompts are never mailed.
   See [CHANNELS.md](docs/CHANNELS.md#replying-to-a-routine).
 - **Import from OpenClaw.** The import dialog also reads an OpenClaw setup on
   the Octipus machine or a pasted `openclaw.json`: MCP servers (switched off,
