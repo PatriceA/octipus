@@ -134,8 +134,9 @@ as 4 if protection is enabled later.
 
 - **Choosing the model.** The root agent and every child are switched to the
   [local model](#what-it-needs-to-be-on) when the bound one may not answer.
-- **Mid-turn.** A tool result that raises the level switches the agent to a
-  local model before its next call, compaction included.
+- **Mid-turn.** When a tool result raises the level and the model of the running
+  turn may not see it, the turn stops before its next call and says why. The
+  next turn runs on the local model.
 - **No local model.** The turn stops and says so, rather than sending the
   data out, and names where to set one up and which one would be used.
 - **CLI agents** are not started for such a session. One already running when
