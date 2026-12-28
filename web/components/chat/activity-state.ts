@@ -4,8 +4,9 @@ import type { SessionActivity } from './activity-strip';
 const queueDetail = (ahead: number) => `${ahead} ahead of your new turn`;
 
 export function deliveryActivity(previous: SessionActivity | undefined, message: ChatDeliveryMessage): SessionActivity | undefined {
-  // A command is answered at once, next to whatever runs.
-  if (message.control) return previous;
+  // A command is answered at once, next to whatever runs; a parked message
+  // the turn refused later only changes its own card.
+  if (message.control || message.unparked) return previous;
   if (message.outcome === 'refused') return { status: 'failed', detail: message.reason };
   if (message.outcome === 'queued' && (message.ahead ?? 0) > 0) {
     return { ...previous, status: 'queued', ahead: message.ahead, detail: queueDetail(message.ahead!), turnId: message.turnId };

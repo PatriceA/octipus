@@ -167,6 +167,11 @@
         },
         "type": {
           "const": "chat.delivery"
+        },
+        "unparked": {
+          "const": true,
+          "description": "A second `queued` for a parked message the running turn refused once it ran (`reason` says why): it runs as its own turn, and changes nothing else of the sender's activity.",
+          "type": "boolean"
         }
       },
       "required": [

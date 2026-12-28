@@ -1037,6 +1037,11 @@ export default function ChatPage() {
       setSideAnswers(previous => previous[message.sessionId]?.question === message.question
         ? { ...previous, [message.sessionId]: { question: message.question, answer: message.answer } }
         : previous);
+    } else if (message.type === 'chat.delivery' && message.unparked) {
+      // The turn it was parked for refused it: Stop & send is offered.
+      const why = message.reason;
+      const id = message.followupId;
+      if (why && id) setCannotSteer(prev => ({ ...prev, [message.sessionId]: { ...prev[message.sessionId], [id]: why } }));
     } else if (message.type === 'chat.delivery') {
       // A refused resend leaves what runs alone.
       const untouched = message.outcome === 'refused' && settleResend(message.turnId, message.reason ?? 'The server refused it.') && stillBusy();

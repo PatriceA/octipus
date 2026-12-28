@@ -2757,6 +2757,133 @@ async fn a_message_for_a_turn_still_starting_joins_it_once_it_runs() {
     assert_eq!(rig.user_rows(), ["Start the work.", "Use staging."]);
 }
 
+/// A turn whose first user row is being stored: reserved, its root not
+/// running yet. The model's first call waits for `gate`.
+async fn starting_turn(
+    replies: &[&str],
+) -> (
+    Kept<ScriptedFactory>,
+    Scripted,
+    Arc<Notify>,
+    Arc<Notify>,
+    tokio::task::JoinHandle<()>,
+) {
+    let gate = Arc::new(Notify::new());
+    let model = Scripted {
+        replies: Arc::new(Mutex::new(
+            replies.iter().map(|r| (*r).to_owned()).collect(),
+        )),
+        gate: Some(Arc::clone(&gate)),
+        ..Scripted::default()
+    };
+    let rig = Kept::new(ScriptedFactory(model.clone()));
+    let stall = Arc::new(Notify::new());
+    *rig.store.stall_writes.lock().unwrap() = Some(Arc::clone(&stall));
+    let first = rig.spawn_send(
+        json!({"type": "chat.send", "sessionId": SESSION, "content": "Start the work.", "turnId": "t1"}),
+    );
+    rig.until("the stalled user row", |_| Arc::strong_count(&stall) >= 3)
+        .await;
+    (rig, model, gate, stall, first)
+}
+
+fn parked_id(rig: &Kept<ScriptedFactory>, turn: &str) -> Option<String> {
+    rig.replies
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|v| v["type"] == "chat.delivery" && v["turnId"] == turn && v["parked"] == true)
+        .and_then(|v| v["followupId"].as_str().map(str::to_owned))
+}
+
+fn promoted(rig: &Kept<ScriptedFactory>) -> Vec<Value> {
+    rig.published("chat.message")
+        .into_iter()
+        .filter(|p| p["promoted"] == true)
+        .map(|p| p["turnId"].clone())
+        .collect()
+}
+
+/// Parked messages join in the order they were sent; one under edit holds
+/// the ones after it and joins with its saved text (S5 point 5).
+#[tokio::test]
+async fn parked_messages_join_in_order_and_wait_for_an_edit() {
+    let (rig, model, gate, stall, first) = starting_turn(&["Working.", "Done."]).await;
+    let a = rig.spawn_send(
+        json!({"type": "chat.send", "sessionId": SESSION, "content": "Use staging.", "turnId": "t2"}),
+    );
+    rig.until("the first parked", |r| parked_id(r, "t2").is_some())
+        .await;
+    let b = rig.spawn_send(
+        json!({"type": "chat.send", "sessionId": SESSION, "content": "Then deploy.", "turnId": "t3"}),
+    );
+    rig.until("the second parked", |r| parked_id(r, "t3").is_some())
+        .await;
+    let id = parked_id(&rig, "t2").unwrap();
+    let held = rig
+        .op(json!({"type": "chat.queue.edit", "sessionId": SESSION, "id": id, "action": "hold"}))
+        .await;
+    assert_eq!(held["result"], "done", "{held}");
+    *rig.store.stall_writes.lock().unwrap() = None;
+    stall.notify_waiters();
+    rig.until("the root running", |r| {
+        r.service
+            .runner
+            .manager
+            .get_by_session(SESSION)
+            .iter()
+            .any(|a| a.status() == AgentStatus::Running)
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(promoted(&rig).is_empty(), "taken while under edit");
+    let saved = rig
+        .op(json!({"type": "chat.queue.edit", "sessionId": SESSION, "id": id, "action": "save", "content": "Use staging, edited."}))
+        .await;
+    assert_eq!(saved["result"], "done", "{saved}");
+    rig.until("both promoted", |r| promoted(r).len() == 2).await;
+    assert_eq!(promoted(&rig), [json!("t2"), json!("t3")]);
+    gate.notify_one();
+    first.await.unwrap();
+    a.await.unwrap();
+    b.await.unwrap();
+    let seen = format!("{:?}", model.seen.lock().unwrap()[1]);
+    let (edited, then) = (
+        seen.find("Use staging, edited.").expect("the edited text"),
+        seen.find("Then deploy.").expect("the second"),
+    );
+    assert!(edited < then, "{seen}");
+}
+
+/// A `/stop` while a message is parked cancels it: it joins nothing and
+/// never runs (S5 point 5).
+#[tokio::test]
+async fn a_stop_cancels_a_parked_message() {
+    let (rig, model, gate, stall, first) = starting_turn(&["Working."]).await;
+    let kept = rig.spawn_send(
+        json!({"type": "chat.send", "sessionId": SESSION, "content": "Use staging.", "turnId": "t2"}),
+    );
+    rig.until("the parked delivery", |r| parked_id(r, "t2").is_some())
+        .await;
+    let id = parked_id(&rig, "t2").unwrap();
+    rig.service.stop_queued(SESSION, USER);
+    rig.until("the row cancelled", |r| {
+        r.queue
+            .rows()
+            .iter()
+            .any(|row| row.id == id && row.status == FollowupStatus::Cancelled)
+    })
+    .await;
+    *rig.store.stall_writes.lock().unwrap() = None;
+    stall.notify_waiters();
+    gate.notify_one();
+    first.await.unwrap();
+    kept.await.unwrap();
+    assert!(promoted(&rig).is_empty());
+    assert_eq!(model.seen.lock().unwrap().len(), 1);
+    assert_eq!(rig.user_rows(), ["Start the work."]);
+}
+
 /// A message kept for a starting turn that ends before its agent runs runs
 /// as its own turn, once (S5 point 5).
 #[tokio::test]

@@ -166,6 +166,25 @@ test('a message kept for the starting turn joins it once it runs (S5 point 5)', 
   await expect(page.getByRole('region', { name: 'Queued messages' })).toHaveCount(0);
 });
 
+test('a parked message the turn refused offers Stop & send', async ({ authenticatedPage: page }) => {
+  const { gateway, input } = await startTurn(page);
+  await input.fill('Use the staging database');
+  await input.press('Enter');
+  await expect.poll(() => sends(gateway).length).toBe(2);
+  const frame = sends(gateway)[1];
+  const id = '00000000-0000-4000-8000-0000000000c6';
+  gateway.send({ type: 'chat.delivery', sessionId: SESSION, mode: 'auto', outcome: 'queued', ahead: 1, reason: 'The turn is still starting: your message joins it once it runs.', parked: true, turnId: frame.turnId, followupId: id });
+  gateway.event('chat.queue.updated', { sessionId: SESSION, items: [{ id, content: frame.content, status: 'pending', position: 0, mode: 'auto', hasFiles: false, createdAt: new Date().toISOString(), turnId: frame.turnId }] }, SESSION);
+  const card = page.getByRole('region', { name: 'Queued messages' }).getByRole('listitem');
+  await expect(card.getByRole('button', { name: 'Stop & send' })).toHaveCount(0);
+  const reason = 'The running agent cannot take guidance.';
+  gateway.send({ type: 'chat.delivery', sessionId: SESSION, mode: 'auto', outcome: 'queued', unparked: true, reason, turnId: frame.turnId, followupId: id });
+  await expect(card.getByText(reason)).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Stop & send' })).toBeVisible();
+  // The turn still runs: the second answer changes nothing else.
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+});
+
 test('Stop puts what the agent had not read back in the composer', async ({ authenticatedPage: page }) => {
   const { gateway, input } = await startTurn(page);
   await input.fill('Prefer the smaller fix');

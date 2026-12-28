@@ -1013,6 +1013,12 @@ export interface ChatDeliveryMessage {
    * `chat.message` with `promoted: true`), or runs as its own turn if it ends first.
    */
   parked?: boolean;
+  /**
+   * A second `queued` for a parked message the running turn refused once it
+   * ran (`reason` says why): it runs as its own turn, and changes nothing
+   * else of the sender's activity.
+   */
+  unparked?: boolean;
 }
 
 /** A message waiting for its session's turn, as `chat.queue.*` lists it. */

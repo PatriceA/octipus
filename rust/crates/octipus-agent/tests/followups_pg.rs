@@ -137,6 +137,19 @@ async fn queued_messages_keep_their_order_edits_and_state_across_a_restart() {
     );
     store.unclaim(&b.id).await.unwrap();
 
+    // A parked row is not taken under edit (S5 point 5); once saved it is.
+    assert_eq!(store.hold(&b.id, U).await.unwrap(), Answer::Done);
+    assert_eq!(
+        store.claim_unheld(&b.id, U).await.unwrap(),
+        Err(Answer::Done)
+    );
+    assert_eq!(store.release(&b.id, U, None).await.unwrap(), Answer::Done);
+    let Ok(joined) = store.claim_unheld(&b.id, U).await.unwrap() else {
+        panic!("claimed once the edit ended");
+    };
+    assert_eq!(joined.status, FollowupStatus::Dispatching);
+    store.unclaim(&b.id).await.unwrap();
+
     // The fence: rows up to it are not claimed, and a stop cancels them.
     let Claim::Row(after) = store.claim_next(S, U, 3).await.unwrap() else {
         panic!("b is after the fence");

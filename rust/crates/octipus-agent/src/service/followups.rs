@@ -205,6 +205,14 @@ pub trait FollowupStore: Send + Sync {
         id: &'a str,
         owner_id: &'a str,
     ) -> BoxFuture<'a, Result<Result<Followup, Answer>, StoreError>>;
+    /// Claim one pending row by id unless it is under edit (a parked message
+    /// joining its turn, S5 point 5): a held row answers `Done`, still
+    /// pending.
+    fn claim_unheld<'a>(
+        &'a self,
+        id: &'a str,
+        owner_id: &'a str,
+    ) -> BoxFuture<'a, Result<Result<Followup, Answer>, StoreError>>;
     /// Put a claimed row back where it was (a promotion that did not steer).
     fn unclaim<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), StoreError>>;
     /// A claimed row went out.
@@ -470,6 +478,35 @@ impl FollowupStore for PgFollowups {
             let row = sqlx::query(sqlx::AssertSqlSafe(format!(
                 "UPDATE session_followups SET status = 'dispatching', held_until = NULL, updated_at = now()
                   WHERE id = $1::uuid AND owner_id = $2::uuid AND status = 'pending' RETURNING {COLUMNS}"
+            )))
+            .bind(id)
+            .bind(owner_id)
+            .fetch_optional(&self.0)
+            .await
+            .map_err(|e| err(&e))?;
+            match row {
+                Some(r) => Ok(Ok(read(&r))),
+                None => Ok(Err(match self.status(id, owner_id).await? {
+                    Some(FollowupStatus::Interrupted) => Answer::Missing,
+                    other => Answer::of(other),
+                })),
+            }
+        })
+    }
+
+    fn claim_unheld<'a>(
+        &'a self,
+        id: &'a str,
+        owner_id: &'a str,
+    ) -> BoxFuture<'a, Result<Result<Followup, Answer>, StoreError>> {
+        Box::pin(async move {
+            if !uuid_ok(&[id, owner_id]) {
+                return Ok(Err(Answer::Missing));
+            }
+            let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE session_followups SET status = 'dispatching', updated_at = now()
+                  WHERE id = $1::uuid AND owner_id = $2::uuid AND status = 'pending'
+                    AND (held_until IS NULL OR held_until <= now()) RETURNING {COLUMNS}"
             )))
             .bind(id)
             .bind(owner_id)
@@ -941,6 +978,26 @@ impl FollowupStore for MemFollowups {
                 r.held_until = None;
                 Ok(r.clone())
             }
+            _ => Err(s.answer(id, owner_id)),
+        });
+        ready(Ok(out))
+    }
+
+    fn claim_unheld<'a>(
+        &'a self,
+        id: &'a str,
+        owner_id: &'a str,
+    ) -> BoxFuture<'a, Result<Result<Followup, Answer>, StoreError>> {
+        let out = self.with(|s| match s.find(id, owner_id) {
+            Some(r)
+                if r.status == FollowupStatus::Pending
+                    && r.held_until.is_none_or(|h| h <= Utc::now()) =>
+            {
+                r.status = FollowupStatus::Dispatching;
+                r.held_until = None;
+                Ok(r.clone())
+            }
+            Some(r) if r.status == FollowupStatus::Pending => Err(Answer::Done),
             _ => Err(s.answer(id, owner_id)),
         });
         ready(Ok(out))

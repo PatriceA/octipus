@@ -367,17 +367,28 @@ Effort: medium.
   session's turn was reserved, but its root agent was not `Running` yet. A
   `steer` there was refused with "No turn is running", and an `auto` message
   was queued as its own turn.
-- **Now.** `SessionTurns` records which reservation runs (`running_turn`).
-  An `auto` message whose sender owns that starting turn is kept on its row
-  as before and answered `queued` with `parked: true`. Next to its place,
-  `chat_send` waits (50 ms steps, at most 2 min) until the owner's root of
-  that same turn runs. It then claims the row and steers it as
-  `chat.queue.promote` does (`promote_when_started`). The echo carries
-  `promoted: true`, so the sender's tab moves the card into the turn as a
-  waiting steer.
-- **It runs as its own turn instead** if the turn ends first, another turn
-  runs, it takes longer, or the person edits, deletes or `/stop`s it (the
-  claim fails). A crash leaves a pending row, restored as in point 3.
+- **Now.** `SessionTurns` records which reservation runs and whether its
+  root agent has ended (`joinable_turn`; a private companion briefing never
+  counts). An `auto` message whose sender owns that turn, sent before its
+  root runs, is kept on its row as before and answered `queued` with
+  `parked: true`. Next to its place, `chat_send` waits (50 ms steps, at most
+  2 min) until the owner's root of that same turn runs. It then claims the
+  row and steers it as `chat.queue.promote` does (`promote_when_started`),
+  checking again after the claim that the turn is the same and no `/stop`
+  came. The echo carries `promoted: true`, so the sender's tab moves the card
+  into the turn as a waiting steer.
+- **Order.** Parked messages join in the order they were sent. An `auto`
+  message sent while some are still parked parks behind them instead of
+  steering ahead.
+- **Edits.** A row under edit is not taken (`claim_unheld`): it and the rows
+  parked after it wait until the edit is saved or given up.
+- **It runs as its own turn instead** if the turn's root ends first, another
+  turn runs, or it takes longer. If the root refuses it once it runs (a CLI
+  that takes no guidance, the input guard), the sender gets a second
+  `queued` with `unparked: true` and the reason, and Stop & send is offered.
+- **Stop and delete.** A deleted row is not taken. A `/stop` since it was
+  parked cancels it, also when the stop came while it was being taken. A
+  crash leaves a pending row, restored as in point 3.
 - **`steer` mode** is still refused there, now with "The running turn is
   still starting and cannot take messages yet."
 - **Not covered.** Channel `/steer` and REST `steer_from` keep their answer

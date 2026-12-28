@@ -583,6 +583,13 @@ const STILL_STARTING: &str = "The running turn is still starting and cannot take
 /// A message kept for its owner's starting turn (S5 point 5).
 const PARKED: &str = "The turn is still starting: your message joins it once it runs.";
 
+/// A row parked for the owner's starting turn `turn`, after `stops` `/stop`s.
+struct ParkedWait<'a> {
+    row_id: &'a str,
+    turn: u64,
+    stops: u64,
+}
+
 const STEER_UNCONFIRMED: &str = "The turn ended just as it took this message; it may not have been acted on. Send it again if you miss an answer.";
 
 impl SteerAttempt {
@@ -742,6 +749,31 @@ pub struct AgentService<F> {
     /// Root agents stopped by a Stop & send (S4 step 4): their unread steers
     /// go back to the queue although the run was stopped.
     send_stops: Arc<Mutex<std::collections::HashSet<String>>>,
+    /// Per (session, owner): rows parked for the starting turn, in the order
+    /// they were sent (S5 point 5). They join it in that order.
+    parked: ParkedRows,
+}
+
+/// Per (session, owner): the ids of parked rows, in order.
+type ParkedRows = Arc<Mutex<HashMap<(String, String), Vec<String>>>>;
+
+/// A parked row's entry in `parked`, removed when its wait ends.
+struct ParkedRow {
+    parked: ParkedRows,
+    key: (String, String),
+    id: String,
+}
+
+impl Drop for ParkedRow {
+    fn drop(&mut self) {
+        let mut parked = self.parked.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(rows) = parked.get_mut(&self.key) {
+            rows.retain(|r| *r != self.id);
+            if rows.is_empty() {
+                parked.remove(&self.key);
+            }
+        }
+    }
 }
 
 /// What becomes of the steers a turn did not read (steering v2, S8).
@@ -840,6 +872,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             queue_marks: Arc::default(),
             queue_edits: Arc::default(),
             send_stops: Arc::default(),
+            parked: Arc::default(),
         }
     }
 
@@ -1563,6 +1596,8 @@ impl<F: RootAgentFactory> AgentService<F> {
         // Admitted from here: every early return, error or dropped (cancelled)
         // future below stops it instead of leaving it Running in its slot.
         let _admitted = StopOnDrop(Arc::clone(&handle));
+        // Until it ended, a message parked for this turn may join it.
+        let root_run = self.turns.root_runs(sid);
         // Stopped while it was being prepared, when it had no agent yet.
         if self.turns.is_stopped(sid) {
             handle.stop(&format!("user_stop:{user_id}"));
@@ -1677,6 +1712,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             .runner
             .run_spawned(&turn, agent, Arc::clone(&handle), &extras)
             .await;
+        drop(root_run);
         // Still in the turn's place: an unread steer goes back before the
         // next kept message is claimed. A stop drops them, as it drops the queue.
         // A Stop & send keeps them: the person stopped the run to send one.
@@ -2301,6 +2337,9 @@ impl<F: RootAgentFactory> AgentService<F> {
                     self.turns.is_running(sid),
                     "A message with uploads is never steered; it runs as its own turn.",
                 )
+            } else if mode == "auto" && self.parked_ahead(sid, &conn.user_id) {
+                // Behind messages parked for this turn: it joins after them.
+                SteerAttempt::no(false, PARKED)
             } else {
                 self.steer_root_as(
                     sid,
@@ -2353,7 +2392,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             {
                 parked_for = self
                     .turns
-                    .running_turn(sid)
+                    .joinable_turn(sid)
                     .filter(|(_, owner)| owner.as_deref() == Some(conn.user_id.as_str()))
                     .map(|(turn, _)| turn);
             }
@@ -2466,6 +2505,14 @@ impl<F: RootAgentFactory> AgentService<F> {
             // Noted and reserved with no await between, so a `/stop` sees both
             // or neither (see `stop_queued`).
             self.note_kept(sid, &conn.user_id, row.position);
+            // Its wait ends with this send; a `/stop` since cancels it.
+            let parked_for = parked_for.map(|turn| {
+                (
+                    turn,
+                    self.stops(sid, &conn.user_id),
+                    self.park(sid, &conn.user_id, &row.id),
+                )
+            });
             drop(edits);
             let place = self.turns.reserve(
                 sid,
@@ -2480,8 +2527,13 @@ impl<F: RootAgentFactory> AgentService<F> {
             // whose message may already have run in another's place.
             let waits = Box::pin(self.run_followup(&*store, sid, &conn.user_id, place));
             let parked = async {
-                if let Some(turn) = parked_for {
-                    self.promote_when_started(&*store, conn, sid, &row.id, turn)
+                if let Some((turn, stops, _entry)) = parked_for {
+                    let wait = ParkedWait {
+                        row_id: &row.id,
+                        turn,
+                        stops,
+                    };
+                    self.promote_when_started(&*store, conn, sid, wait, reply)
                         .await;
                 }
             };
@@ -2989,28 +3041,77 @@ impl<F: RootAgentFactory> AgentService<F> {
         why
     }
 
-    /// S5 point 5: a message kept while its owner's turn `turn` was
-    /// reserved but had no running agent joins that turn as a steer once
-    /// its root runs, as a `chat.queue.promote` would. If that turn ends
-    /// first, another runs, or it takes too long, the row stays queued and
-    /// runs as its own message. A row the person edits, deletes or that a
-    /// `/stop` cancels meanwhile is not taken (`claim`).
+    /// Park a kept row for the owner's starting turn, after those parked
+    /// before it.
+    fn park(&self, sid: &str, owner: &str, id: &str) -> ParkedRow {
+        let key = (sid.to_owned(), owner.to_owned());
+        self.parked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(key.clone())
+            .or_default()
+            .push(id.to_owned());
+        ParkedRow {
+            parked: Arc::clone(&self.parked),
+            key,
+            id: id.to_owned(),
+        }
+    }
+
+    /// Are rows of the owner parked for the session's starting turn?
+    fn parked_ahead(&self, sid: &str, owner: &str) -> bool {
+        self.parked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(&(sid.to_owned(), owner.to_owned()))
+    }
+
+    /// Is `id` the first of the owner's parked rows?
+    fn parked_first(&self, sid: &str, owner: &str, id: &str) -> bool {
+        self.parked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&(sid.to_owned(), owner.to_owned()))
+            .and_then(|rows| rows.first())
+            .is_some_and(|first| first == id)
+    }
+
+    /// A parked row a `/stop` reached while it was being taken: cancelled
+    /// as the stop's own cancel would have done.
+    async fn cancel_stopped(&self, store: &dyn FollowupStore, owner: &str, row_id: &str) {
+        if let Err(err) = store.unclaim(row_id).await {
+            tracing::warn!(%err, "A stopped parked message was not put back");
+        }
+        match store.cancel(row_id, owner).await {
+            Ok((_, Some(row))) => self.answer_cancelled(&row, "Dropped by /stop before it ran"),
+            Ok(_) => {}
+            Err(err) => tracing::warn!(%err, "A stopped parked message was not cancelled"),
+        }
+    }
+
+    /// S5 point 5: a message kept while its owner's turn was reserved but
+    /// had no running agent joins that turn as a steer once its root runs,
+    /// as a `chat.queue.promote` would, after the messages parked before it.
+    /// It runs as its own message instead when that turn's root ends first,
+    /// another turn runs, it takes too long, or the root refuses it (the
+    /// sender is told why, `unparked`). A row under edit waits for the edit;
+    /// a deleted one is not taken; a `/stop` since it was parked cancels it.
     async fn promote_when_started(
         &self,
         store: &dyn FollowupStore,
         conn: &ChatConnection,
         sid: &str,
-        row_id: &str,
-        turn: u64,
+        wait: ParkedWait<'_>,
+        reply: &(dyn Fn(Value) + Sync),
     ) {
         const STEP: std::time::Duration = std::time::Duration::from_millis(50);
         const LONGEST: std::time::Duration = std::time::Duration::from_mins(2);
         let owner = conn.user_id.as_str();
         let started = tokio::time::Instant::now();
+        let same_turn = || self.turns.joinable_turn(sid).map(|(t, _)| t) == Some(wait.turn);
+        let stopped = || self.stops(sid, owner) != wait.stops;
         loop {
-            if self.turns.running_turn(sid).map(|(t, _)| t) != Some(turn)
-                || started.elapsed() > LONGEST
-            {
+            if !same_turn() || stopped() || started.elapsed() > LONGEST {
                 return;
             }
             let runs = self
@@ -3024,32 +3125,52 @@ impl<F: RootAgentFactory> AgentService<F> {
                         && c.root
                         && !c.companion_briefing
                         && c.user_id == owner
-                        && self.runner.steering(&a.id()).is_some()
                 });
-            if runs {
-                break;
+            if runs && self.parked_first(sid, owner, wait.row_id) {
+                self.promoting(sid, owner, true);
+                let done = match store.claim_unheld(wait.row_id, owner).await {
+                    // Taken: the same turn still, and no stop since.
+                    Ok(Ok(row)) => {
+                        if stopped() {
+                            self.cancel_stopped(store, owner, &row.id).await;
+                        } else if !same_turn() {
+                            if let Err(err) = store.unclaim(&row.id).await {
+                                tracing::warn!(%err, session_id = sid, "A parked message was not put back");
+                            }
+                        } else if let Some(why) = self.promote_queued(store, conn, sid, &row).await
+                        {
+                            if stopped() {
+                                self.cancel_stopped(store, owner, &row.id).await;
+                            } else {
+                                // It runs as its own turn: Stop & send is offered.
+                                let mut f = json!({"type": "chat.delivery", "sessionId": sid,
+                                    "mode": row.mode, "outcome": "queued", "unparked": true,
+                                    "reason": why, "followupId": row.id});
+                                if let Some(t) = &row.turn_id {
+                                    f["turnId"] = json!(t);
+                                }
+                                reply(f);
+                            }
+                        }
+                        true
+                    }
+                    // Under edit: it joins once the edit is saved.
+                    Ok(Err(followups::Answer::Done)) => false,
+                    Ok(Err(_)) => true,
+                    Err(err) => {
+                        tracing::warn!(%err, session_id = sid, "A parked message could not be taken; it runs as its own turn");
+                        true
+                    }
+                };
+                self.promoting(sid, owner, false);
+                self.queue_changed.notify_waiters();
+                if done {
+                    self.publish_queue(sid, owner).await;
+                    return;
+                }
             }
             tokio::time::sleep(STEP).await;
         }
-        self.promoting(sid, owner, true);
-        match store.claim(row_id, owner).await {
-            Ok(Ok(row)) => {
-                if let Some(why) = self.promote_queued(store, conn, sid, &row).await {
-                    tracing::info!(
-                        session_id = sid,
-                        why,
-                        "A parked message runs as its own turn"
-                    );
-                }
-            }
-            Ok(Err(_)) => {}
-            Err(err) => {
-                tracing::warn!(%err, session_id = sid, "A parked message could not be taken; it runs as its own turn");
-            }
-        }
-        self.promoting(sid, owner, false);
-        self.queue_changed.notify_waiters();
-        self.publish_queue(sid, owner).await;
     }
 
     /// `chat.queue.edit`: `hold`, `save` (with `content`) or `release`.
