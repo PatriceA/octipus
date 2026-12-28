@@ -31,12 +31,14 @@ async fn a_key_an_agent_asks_for_goes_to_the_vault() {
     let session = session.split("session=").nth(1).unwrap();
     let session = session.split('&').next().unwrap();
     let path = format!("/api/sessions/{session}/messages");
-    let (status, messages) = tab.ask(&path, "").await;
-    assert!(
-        status == 200 && messages.contains("The key is there."),
-        "{messages}"
-    );
-    assert!(!messages.contains(KEY) && !vault.contains(KEY));
+    // The streamed reply can render before the transcript has been saved.
+    tab.until("the reply to be saved in the transcript", async || {
+        let (status, messages) = tab.ask(&path, "").await;
+        assert!(!messages.contains(KEY));
+        status == 200 && messages.contains("The key is there.")
+    })
+    .await;
+    assert!(!vault.contains(KEY));
     prompt_tier(&tab, "auto").await;
     tab.open("/secrets").await;
     tab.wait("main", "tide-key").await;
