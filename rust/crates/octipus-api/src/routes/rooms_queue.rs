@@ -662,10 +662,14 @@ async fn answer(
         in_space: true,
         space_role: role,
         sponsor: sponsor.as_ref(),
+        // A shared space keeps the general settings.
+        workspace: None,
+        role: None,
     };
     let row =
         octipus_models::resolve::resolve_by_topic(&registry, &|_| false, who, topic, false, true)
-            .await?
+            .await
+            .map_err(|e| Fault::Failed(e.to_string()))?
             .ok_or_else(|| {
                 Fault::Failed("No model configured. Please add one in the Models page.".into())
             })?;

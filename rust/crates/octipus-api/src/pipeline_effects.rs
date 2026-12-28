@@ -350,22 +350,26 @@ async fn owner(db: &PgPool, pipeline_id: &str) -> Result<Option<Owner>, sqlx::Er
     )
 }
 
-/// `resolveStageModel` through the role's topic.
+/// `resolveStageModel` through the role's topic, by the models of the run's
+/// workspace first. Both walkers come here for every attempt.
 /// Known issue #12: a provider in `excluded` (it refused this attempt) is
 /// replaced by the topic's Backup binding; with no other backup the attempt
 /// cannot run.
 async fn stage_row(
     db: &PgPool,
-    user: &str,
+    owner: &Owner,
+    role: &str,
     topic: &str,
     excluded: &[String],
 ) -> Result<ModelConfigRow, String> {
     let registry = ModelRegistry::new(db.clone());
     let who = || Requester {
-        user_id: Some(user),
+        user_id: Some(&owner.user),
         in_space: false,
         space_role: None,
         sponsor: None,
+        workspace: owner.workspace.as_deref(),
+        role: Some(role),
     };
     let primary = resolve_by_topic(&registry, &|_| false, who(), topic, false, true)
         .await
@@ -446,7 +450,7 @@ impl NativeEffects {
             }
             Err(e) => return failed(e.to_string()),
         };
-        let row = match stage_row(db, &o.user, &role.topic, &run.excluded_providers).await {
+        let row = match stage_row(db, &o, &run.role, &role.topic, &run.excluded_providers).await {
             Ok(r) => r,
             Err(e) if run.excluded_providers.is_empty() => return failed(e),
             Err(e) => {
@@ -558,6 +562,7 @@ impl NativeEffects {
                 model: row.model_id.clone(),
                 role: run.role.clone(),
                 model_name: Some(row.name.clone()),
+                model_from_workspace: row.from_workspace,
                 parent_agent_id: Some(o.root_agent.clone()),
                 keep_chat_slot: run.keep_free_slots > 0,
                 // Known issue #28: the pipeline, not the coordinator turn, owns it.
@@ -1441,7 +1446,15 @@ impl PipelineEffects for NativeEffects {
         let Ok(Some(role)) = role_row(&self.db, &run.role).await else {
             return out;
         };
-        if let Ok(row) = stage_row(&self.db, &o.user, &role.topic, &run.excluded_providers).await {
+        if let Ok(row) = stage_row(
+            &self.db,
+            &o,
+            &run.role,
+            &role.topic,
+            &run.excluded_providers,
+        )
+        .await
+        {
             out.insert("model".into(), json!(row.model_id));
             out.insert("modelName".into(), json!(row.name));
             out.insert("provider".into(), json!(row.provider));

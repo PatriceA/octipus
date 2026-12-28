@@ -60,6 +60,10 @@ pub struct ModelConfigRow {
     pub is_enabled: bool,
     pub is_default: bool,
     pub metadata: Value,
+    /// Not a column: the workspace of the conversation set this model
+    /// ([`crate::workspace`]), which the page shows with the run.
+    #[serde(skip)]
+    pub from_workspace: bool,
 }
 
 impl ModelConfigRow {
@@ -116,6 +120,7 @@ impl ModelConfigRow {
             is_enabled: r.try_get("is_enabled")?,
             is_default: r.try_get("is_default")?,
             metadata: json("metadata")?,
+            from_workspace: false,
         })
     }
 }
@@ -161,6 +166,10 @@ impl ModelRegistry {
             db,
             extensions: RwLock::new(HashMap::new()),
         }
+    }
+
+    pub(crate) const fn db(&self) -> &PgPool {
+        &self.db
     }
 
     /// Register an extension row under its `ext/` name (also its model id).

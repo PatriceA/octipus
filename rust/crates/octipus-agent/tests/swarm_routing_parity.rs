@@ -594,15 +594,18 @@ impl BackupResolver for Backup {
     fn backup_for<'a>(
         &'a self,
         lane: &'a str,
-    ) -> BoxFuture<'a, Result<Option<ModelChoice>, String>> {
+    ) -> BoxFuture<'a, Result<Option<ModelChoice>, octipus_models::workspace::ResolveError>> {
         self.1.lock().unwrap().push(lane.to_owned());
         async move {
             match &self.0 {
                 Value::Null => Ok(None),
-                Value::String(s) if s == "throw" => Err("registry down".to_owned()),
+                Value::String(s) if s == "throw" => {
+                    Err(sqlx::Error::Protocol("registry down".to_owned()).into())
+                }
                 b => Ok(Some(ModelChoice {
                     model_id: b["id"].as_str().unwrap().to_owned(),
                     name: b["name"].as_str().unwrap().to_owned(),
+                    from_workspace: false,
                 })),
             }
         }
@@ -630,6 +633,7 @@ fn rust_ladder(op: &Value) -> Value {
             model: ModelChoice {
                 model_id: op["model"]["id"].as_str().unwrap().to_owned(),
                 name: op["model"]["name"].as_str().unwrap().to_owned(),
+                from_workspace: false,
             },
             route: Route::Primary,
             reason: SpawnReason::Normal,

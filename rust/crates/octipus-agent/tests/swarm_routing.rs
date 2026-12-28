@@ -23,6 +23,7 @@ fn model(id: &str) -> ModelChoice {
     ModelChoice {
         model_id: id.to_owned(),
         name: format!("{id}-row"),
+        from_workspace: false,
     }
 }
 
@@ -33,7 +34,7 @@ impl BackupResolver for Backup {
     fn backup_for<'a>(
         &'a self,
         _lane: &'a str,
-    ) -> BoxFuture<'a, Result<Option<ModelChoice>, String>> {
+    ) -> BoxFuture<'a, Result<Option<ModelChoice>, octipus_models::workspace::ResolveError>> {
         self.1.fetch_add(1, Ordering::SeqCst);
         let b = self.0.clone();
         async move { Ok(b) }.boxed()

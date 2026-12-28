@@ -23,6 +23,8 @@ mod steering;
 mod unattended;
 #[path = "agent_tools/workspace_deletion.rs"]
 mod workspace_deletion;
+#[path = "agent_tools/workspace_models.rs"]
+mod workspace_models;
 #[path = "agent_tools/workspace_project.rs"]
 mod workspace_project;
 #[path = "agent_tools/workspace_reading.rs"]

@@ -6,6 +6,7 @@ use octipus_models::resolve::{
     Requester, SpaceRole, canonical_topic, is_personal_bindable_topic, is_registered_model,
     personal_row_allowed, resolve_by_name, resolve_by_topic, topic_kind, usable_in_space,
 };
+use octipus_models::workspace::ResolveError;
 use serde_json::{Value, json};
 
 fn row(provider: &str, owner: Option<&str>, metadata: Value) -> ModelConfigRow {
@@ -35,6 +36,7 @@ fn row(provider: &str, owner: Option<&str>, metadata: Value) -> ModelConfigRow {
         is_enabled: true,
         is_default: false,
         metadata,
+        from_workspace: false,
     }
 }
 
@@ -188,7 +190,7 @@ async fn reserved_namespace_needs_no_database_but_other_queries_propagate_failur
             false
         )
         .await,
-        Err(sqlx::Error::PoolClosed)
+        Err(ResolveError::Db(sqlx::Error::PoolClosed))
     ));
     assert!(matches!(
         resolve_by_name(

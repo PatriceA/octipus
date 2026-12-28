@@ -1011,7 +1011,18 @@ async fn a_stage_works_only_in_a_repository_of_the_owners_folders() {
     drop(pg);
 }
 
-/// Every stage gets the instructions of the workspace the run belongs to.
+/// A second model on the fake provider.
+async fn ws_model(pool: &PgPool) {
+    exec(
+        pool,
+        "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, supports_tools)
+         SELECT 'ws-model', provider, 'ws-model', endpoint, metadata, true, true FROM model_config WHERE name = 'chat-model'",
+    )
+    .await;
+}
+
+/// Every stage gets the instructions and the model of the workspace the run
+/// belongs to.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stage_gets_the_workspace_instructions() {
     let (pg, _url, pool) = common::start_pg().await;
@@ -1020,9 +1031,11 @@ async fn a_stage_gets_the_workspace_instructions() {
     std::fs::create_dir_all(root.path().join(files)).unwrap();
     let fake = Fake::start(Vec::new()).await;
     seed(&pool, &fake, root.path()).await;
+    ws_model(&pool).await;
     exec(
         &pool,
         "INSERT INTO workspace_projects (workspace_id, instructions) SELECT id, 'Answer in Dutch.' FROM workspaces;
+         INSERT INTO workspace_models (workspace_id, scope, name, slot, model_name) SELECT id, 'topic', 'build', 'primary', 'ws-model' FROM workspaces;
          INSERT INTO pipeline_templates (name, description, is_preset, steps) VALUES
            ('told', 'Told', false, '[
              {\"name\": \"One\", \"topic\": \"walk-auditor\", \"promptTemplate\": \"first stage\"},
@@ -1059,6 +1072,12 @@ async fn a_stage_gets_the_workspace_instructions() {
             "{sent}"
         );
         assert!(sent.contains("Answer in Dutch."), "{sent}");
+    }
+    for asked in chats
+        .iter()
+        .filter(|c| c["messages"].to_string().contains("stage"))
+    {
+        assert_eq!(asked["model"], "ws-model");
     }
     drop(fake);
     pool.close().await;
@@ -1098,11 +1117,13 @@ async fn a_lane_gets_the_workspace_instructions() {
     let slow = |lane: &str| json!({"when": lane, "content": "done", "delay_ms": 500});
     let fake = Fake::start(vec![slow("Lane A"), slow("Lane B")]).await;
     seed(&pool, &fake, root.path()).await;
+    ws_model(&pool).await;
     // The run comes with its repository and a plan of two independent items.
     exec(
         &pool,
         &format!(
             "INSERT INTO workspace_projects (workspace_id, instructions) SELECT id, 'Answer in Dutch.' FROM workspaces;
+             INSERT INTO workspace_models (workspace_id, scope, name, slot, model_name) SELECT id, 'role', 'walk-auditor', 'primary', 'ws-model' FROM workspaces;
              INSERT INTO pipeline_templates (name, description, is_preset, steps) VALUES
                ('lanes', 'Lanes', false, '[
                  {{\"name\": \"Plan\", \"topic\": \"walk-auditor\", \"promptTemplate\": \"plan it\"}},
@@ -1160,6 +1181,12 @@ async fn a_lane_gets_the_workspace_instructions() {
             "{sent}"
         );
         assert!(sent.contains("Answer in Dutch."), "{sent}");
+    }
+    for asked in chats
+        .iter()
+        .filter(|c| c["messages"].to_string().contains("item stage"))
+    {
+        assert_eq!(asked["model"], "ws-model");
     }
     drop(fake);
     pool.close().await;

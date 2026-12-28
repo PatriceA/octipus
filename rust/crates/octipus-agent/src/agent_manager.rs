@@ -116,6 +116,8 @@ pub struct SpawnOptions {
     pub spoken: bool,
     /// `model_config.name` of the row the agent runs on (`metadata.modelName`).
     pub model_name: Option<String>,
+    /// The workspace's model settings chose that row (`metadata.modelSource`).
+    pub model_from_workspace: bool,
     /// The orchestrated turn's `run_<uuid>`, stamped on every event row.
     pub run_id: Option<String>,
     /// `resolveAgentOrigin` (see [`crate::persistence::resolve_agent_origin`]);

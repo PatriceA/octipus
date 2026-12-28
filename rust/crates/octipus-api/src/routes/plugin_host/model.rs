@@ -21,6 +21,7 @@ use axum::response::Response;
 use octipus_agent::ChatModel;
 use octipus_models::registry::{ModelRegistry, UsageCall};
 use octipus_models::resolve::{Requester, SpaceRole, resolve_by_topic};
+use octipus_models::workspace::ResolveError;
 use octipus_models::{Message, Request};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
@@ -345,19 +346,27 @@ async fn complete(
         .and_then(Value::as_str)
         .unwrap_or_default();
     let max_tokens = body.get("maxTokens").and_then(Value::as_f64);
-    let space_role = match &auth.principal.workspace {
-        Workspace::Shared { role, .. } => Some(SpaceRole::parse(role)),
-        Workspace::Personal { .. } => None,
+    let (space_role, workspace) = match &auth.principal.workspace {
+        Workspace::Shared { role, .. } => (Some(SpaceRole::parse(role)), None),
+        Workspace::Personal { id } => (None, Some(id.as_str())),
     };
     let who = Requester {
         user_id: Some(&g.user_id),
         in_space: space_role.is_some(),
         space_role: space_role.flatten(),
         sponsor: None,
+        workspace: workspace,
+        role: None,
     };
     let registry = ModelRegistry::new(auth.db.clone());
-    let Some(row) = resolve_by_topic(&registry, &|_| false, who, "everyday", false, true).await?
-    else {
+    let found = match resolve_by_topic(&registry, &|_| false, who, "everyday", false, true).await {
+        Ok(found) => found,
+        Err(ResolveError::Workspace(why)) => {
+            return Ok(Out::refuse(StatusCode::CONFLICT, &why, "no_model"));
+        }
+        Err(e) => return Err(Failure::internal(e.to_string())),
+    };
+    let Some(row) = found else {
         return Ok(Out::refuse(
             StatusCode::CONFLICT,
             "No model is bound to the \"everyday\" lane; bind one on the Topics page",

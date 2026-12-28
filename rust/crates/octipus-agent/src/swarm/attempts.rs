@@ -11,6 +11,7 @@ use std::future::Future;
 use std::time::{Duration, Instant};
 
 use futures_util::future::BoxFuture;
+use octipus_models::workspace::ResolveError;
 
 use super::scorers::render_contract_feedback;
 use super::{ChildResult, ChildStatus, MIN_CHILD_TOKENS, MIN_RETRY_WALL, SwarmNode};
@@ -21,6 +22,8 @@ use crate::text::js_slice;
 pub struct ModelChoice {
     pub model_id: String,
     pub name: String,
+    /// The conversation's workspace set it (shown with the run).
+    pub from_workspace: bool,
 }
 
 /// Which binding of the lane an attempt runs on.
@@ -72,11 +75,12 @@ pub struct AppliedRoutePolicy {
 pub trait BackupResolver: Send + Sync {
     /// # Errors
     ///
-    /// The lookup failed; the ladder keeps the original result.
+    /// The lookup failed: the ladder keeps the original result, and says so
+    /// there when the workspace's backup cannot be used.
     fn backup_for<'a>(
         &'a self,
         lane: &'a str,
-    ) -> BoxFuture<'a, Result<Option<ModelChoice>, String>>;
+    ) -> BoxFuture<'a, Result<Option<ModelChoice>, ResolveError>>;
 }
 
 /// A fork spawn (`fork` + `ordinary` on the spawn options): the seed runs
@@ -267,6 +271,13 @@ pub async fn run_attempts<R: AttemptRunner>(
                 surviving = (b, Route::Backup);
             }
             Ok(_) => {}
+            Err(ResolveError::Workspace(why)) => {
+                tracing::warn!(parent_node_id = %parent.id, topic = %plan.lane, %why, "The workspace's backup model cannot be used — surfacing original child result");
+                last.notes = Some(match last.notes.take() {
+                    Some(n) if !n.is_empty() => format!("{n}\nNo backup attempt: {why}"),
+                    _ => format!("No backup attempt: {why}"),
+                });
+            }
             Err(err) => {
                 tracing::warn!(%err, parent_node_id = %parent.id, topic = %plan.lane, "Topic backup-model retry failed — surfacing original child result");
             }

@@ -39,6 +39,7 @@ mod transform;
 mod usage;
 pub mod vision;
 mod wire;
+pub mod workspace;
 
 pub use args::{parse_tool_call_arguments, repair_truncated_json};
 pub use body::{CustomAuth, CustomEndpoint, OllamaOptions};

@@ -545,7 +545,7 @@ async fn the_pm_heartbeat_triages_a_few_tasks_at_a_time() {
 }
 
 /// A role's pipeline for a task runs in the task's workspace: its stages see
-/// that workspace's notes, not another's.
+/// that workspace's notes, not another's, and run on the model it sets.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_roles_pipeline_runs_in_the_workspace_of_its_task() {
     let (_pg, _url, pool) = common::start_pg().await;
@@ -569,6 +569,9 @@ async fn a_roles_pipeline_runs_in_the_workspace_of_its_task() {
              ON CONFLICT (role) DO UPDATE SET tool_ids = EXCLUDED.tool_ids;
              INSERT INTO pipeline_templates (user_id, name, is_preset, steps) VALUES
                ('{BOB}', 'reading', false, '[{{\"name\": \"Read\", \"topic\": \"reader\", \"promptTemplate\": \"read it\", \"readOnly\": true}}]');
+             INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, supports_tools)
+               SELECT 'ws-model', provider, 'ws-model', endpoint, metadata, true, true FROM model_config WHERE name = 'chat-model';
+             INSERT INTO workspace_models (workspace_id, scope, name, slot, model_name) VALUES ('{mine}', 'role', 'reader', 'primary', 'ws-model');
              INSERT INTO tasks (user_id, workspace_id, title, assignee_kind, assignee_ref)
                VALUES ('{BOB}', '{mine}', 'Read the notes', 'role', 'coding');"
         ),
@@ -589,6 +592,7 @@ async fn a_roles_pipeline_runs_in_the_workspace_of_its_task() {
     .await;
     assert_eq!(ran, format!("{mine} {mine} heartbeat"));
     let asked = seen.lock().unwrap();
+    assert!(asked.iter().all(|r| r["model"] == "ws-model"), "{asked:?}");
     let answers: Vec<String> = asked
         .iter()
         .flat_map(|r| r["messages"].as_array().unwrap())

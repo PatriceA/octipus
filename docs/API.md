@@ -797,8 +797,9 @@ for someone else.
 | GET | `/api/me/workspaces/:id/deletion` | What deleting it does, or how far that is: see [below](#deleting-a-workspace) |
 | POST | `/api/me/workspaces/:id/deletion/stop` | Stop the work in it without deleting it |
 | DELETE | `/api/me/workspaces/:id` | Delete one of my personal workspaces and everything in it: `{digest, name}`, see [below](#deleting-a-workspace) |
-| POST | `/api/me/workspaces/:id/transfer` | Give it to another user: `{recipientUserId}` or `{recipientUsername}`; its content moves with it, except its [instructions and repositories](#workspace-project), which are deleted |
-| GET, PUT | `/api/me/workspaces/:id/project` | Instructions and repositories of a personal workspace of mine: see [below](#workspace-project) |
+| POST | `/api/me/workspaces/:id/transfer` | Give it to another user: `{recipientUserId}` or `{recipientUsername}`; its content moves with it, except its [instructions, repositories and models](#workspace-project), which are deleted |
+| GET, PUT | `/api/me/workspaces/:id/project` | Instructions, repositories and models of a personal workspace of mine: see [below](#workspace-project) |
+| GET | `/api/me/workspaces/:id/model-options` | What can be chosen as `models` there, and the general settings: see [below](#workspace-project) |
 | GET | `/api/me/orgs` | My organization memberships |
 
 #### Workspace project
@@ -806,9 +807,9 @@ for someone else.
 What the owner sets for the work of a personal workspace. Another user's
 workspace and a shared space get `404`. Agents have no tool for it. An API token
 with scopes needs `api:write` to save (`403` otherwise), because the instructions
-steer every new conversation.
+steer every new conversation and the models decide what it costs.
 
-`GET` answers `{ workspaceId, instructions, revision, updatedAt, repos }`. Before
+`GET` answers `{ workspaceId, instructions, revision, updatedAt, repos, models }`. Before
 the first save `revision` is `0`, `updatedAt` is `null` and the rest is empty. A
 repository has:
 
@@ -819,8 +820,19 @@ repository has:
 | `isDefault` | New threads and Companion sessions start here. At most one |
 | `available`, `reason` | Whether new work can start in the folder now, and if not, why |
 
-`PUT` takes `{ expectedRevision, instructions?, repos? }`, `repos` being a list of
-`{ rootPath, baseBranch?, isDefault? }`. Each part you send replaces the stored
+An entry of `models` is one [model the workspace sets](MODEL-ROUTING.md#models-of-a-workspace).
+What has no entry uses the general setting:
+
+| Field | Meaning |
+|---|---|
+| `scope`, `name` | `topic` with `build`, `everyday`, `verify` or `research`, or `role` with the name of a role |
+| `slot` | `primary`, `backup` or `executor`; only `primary` for a role |
+| `modelName` | The registered name of the model |
+| `available`, `reason` | Whether it can be used now, and if not, why. Turns that need it fail with that reason |
+
+`PUT` takes `{ expectedRevision, instructions?, repos?, models? }`, `repos` being a
+list of `{ rootPath, baseBranch?, isDefault? }` and `models` one of
+`{ scope, name, slot, modelName }`, each scope, name and slot once. Each part you send replaces the stored
 one, and the answer is as for `GET`. When someone saved in between it is `409` with
 `code: "revision_conflict"`, unless everything you send is stored already, so a
 repeated request is safe. What breaks a rule gets `400` with a sentence and a
@@ -834,6 +846,13 @@ repeated request is safe. What breaks a rule gets `400` with a sentence and a
 | `duplicate_repo` | Each folder once, after links are resolved |
 | `folder_unavailable` | A new folder exists and is one a new [chat may use](MULTI-REPO.md#project-folder-of-a-chat), with the default execution environment if there is one. A stored one that went away may stay |
 | `invalid_branch` | A valid branch name |
+| `model_unavailable` | A new model is one you can use, is turned on and can chat. A stored one that is not any more may stay |
+| `unknown_role` | The role of a new entry exists |
+
+`GET .../model-options` answers `{ topics, roles, models }`: per topic
+`{ topic, label, primary, backup, executor }` with the names that apply without a
+setting of the workspace (`null` for none), the roles as `{ role, topic }`, and the
+models you can choose as `{ name, modelId, provider }`.
 
 [Multi-repo workflows](MULTI-REPO.md#instructions-and-repositories-of-a-workspace)
 says which conversations use them.

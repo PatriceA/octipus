@@ -311,6 +311,7 @@ fn row(r: &Value) -> ModelConfigRow {
         is_enabled: true,
         is_default: false,
         metadata: json!({}),
+        from_workspace: false,
     }
 }
 

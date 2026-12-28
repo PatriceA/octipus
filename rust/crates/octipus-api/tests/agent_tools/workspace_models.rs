@@ -1,0 +1,319 @@
+//! The models the owner sets for a workspace, at work: which one the chat, its
+//! child agents, a background thread and a vendor CLI run on, and how a
+//! conversation shows it.
+use super::project_folder::{FakeClaude, Folders};
+use super::workspace_project::whole;
+use super::*;
+
+const OTHER: &str = "aaaaaaaa-0000-4000-8000-0000000000aa";
+const LANES: [&str; 4] = ["build", "everyday", "verify", "research"];
+
+/// More models on `fake` like the one seeded, each its own model id.
+async fn add(pool: &PgPool, names: &[&str]) {
+    for name in names {
+        sqlx::query(
+            "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, supports_tools)
+             SELECT $1, provider, $1, endpoint, metadata, true, true FROM model_config WHERE name = 'chat-model'",
+        )
+        .bind(name)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+}
+
+fn topic(name: &str, slot: &str, model: &str) -> Value {
+    json!({"scope": "topic", "name": name, "slot": slot, "modelName": model})
+}
+
+fn role(name: &str, model: &str) -> Value {
+    json!({"scope": "role", "name": name, "slot": "primary", "modelName": model})
+}
+
+/// `model` as the primary of every topic: the test does not depend on the
+/// topic a message is sorted into.
+fn everywhere(model: &str) -> Vec<Value> {
+    LANES.map(|lane| topic(lane, "primary", model)).to_vec()
+}
+
+/// Saves `models` as the owner does.
+async fn save(app: &Router, ws: &str, models: Vec<Value>) {
+    let uri = format!("/api/me/workspaces/{ws}/project");
+    let (_, now) = request(app, "GET", &uri, Value::Null).await;
+    let body = json!({"expectedRevision": now["revision"], "models": models});
+    let (status, body) = request(app, "PUT", &uri, body).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// The model asked with `marker` in the last message, once it was.
+async fn asked(fake: &Fake, marker: &str) -> String {
+    for _ in 0..300 {
+        let found = fake
+            .chats
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|c| {
+                let last = c["messages"].as_array().and_then(|m| m.last());
+                last.is_some_and(|m| m.to_string().contains(marker))
+            })
+            .map(|c| c["model"].as_str().unwrap().to_owned());
+        if let Some(model) = found {
+            return model;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("no model was asked {marker}");
+}
+
+async fn controls(app: &Router) -> Value {
+    let uri = format!("/api/sessions/{CHAT}/model-controls");
+    let (status, body) = request(app, "GET", &uri, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body
+}
+
+/// The next turn uses what is saved, also in another server process. The
+/// chat's own choice wins, another workspace has none, and a model that
+/// cannot be used any more ends the turn with its name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_chat_runs_on_the_models_of_its_workspace() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let _folders = Folders::new(&pool, &fake).await;
+    add(&pool, &["ws-model", "role-model", "picked-model"]).await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO workspaces (id, user_id, slug, name, files_dir, kind) VALUES
+               ('{OTHER}', '{ALICE}', 'other', 'Other', 'other', 'personal');
+             INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id) VALUES
+               ('{OTHER}', '{ALICE}', '{OTHER}', 'webchat', 'o');"
+        ),
+    )
+    .await;
+    let (app, second) = (router(whole(&pool)), router(whole(&pool)));
+    chat(&second, "ONE-RUN").await;
+    assert_eq!(asked(&fake, "ONE-RUN").await, "chat-model");
+    let shown = controls(&app).await;
+    assert_eq!(
+        (&shown["problems"], &shown["runs"][0].get("fromWorkspace")),
+        (&json!([]), &None)
+    );
+
+    save(&app, WS_A, everywhere("ws-model")).await;
+    for (server, marker) in [(&second, "TWO-RUN"), (&app, "THREE-RUN")] {
+        let (status, body) = chat(server, marker).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(asked(&fake, marker).await, "ws-model");
+    }
+    let run = &controls(&app).await["runs"][0];
+    assert_eq!(
+        (&run["model"], &run["fromWorkspace"]),
+        (&json!("ws-model"), &json!(true))
+    );
+    let (_, decision) = request(
+        &app,
+        "POST",
+        "/api/agents/route",
+        json!({"message": "hello"}),
+    )
+    .await;
+    assert_eq!(
+        (&decision["model"], &decision["source"]),
+        (&json!("ws-model"), &json!("workspace")),
+        "{decision}"
+    );
+
+    let body = json!({"message": "OTHER-RUN", "sessionId": OTHER});
+    request_in(&app, OTHER, "POST", "/api/chat", body).await;
+    assert_eq!(asked(&fake, "OTHER-RUN").await, "chat-model");
+
+    // The chat itself is the role `general`.
+    let mut both = everywhere("ws-model");
+    both.push(role("general", "role-model"));
+    save(&app, WS_A, both).await;
+    chat(&second, "ROLE-RUN").await;
+    assert_eq!(asked(&fake, "ROLE-RUN").await, "role-model");
+
+    chat(&app, "/model picked-model").await;
+    chat(&app, "PICKED-RUN").await;
+    assert_eq!(asked(&fake, "PICKED-RUN").await, "picked-model");
+    assert_eq!(controls(&app).await["runs"][0].get("fromWorkspace"), None);
+    chat(&app, "/model clear").await;
+
+    exec(
+        &pool,
+        "UPDATE model_config SET is_enabled = false WHERE name = 'role-model'",
+    )
+    .await;
+    let why = "This workspace uses the model 'role-model' for the role 'general', but it is turned off. Choose another one in the workspace's setup.";
+    let (_, body) = chat(&second, "OFF-RUN").await;
+    assert!(body.to_string().contains(why), "{body}");
+    let sent = json!(*fake.chats.lock().unwrap()).to_string();
+    assert!(!sent.contains("OFF-RUN"), "no other model was asked");
+    assert_eq!(controls(&app).await["problems"], json!([why]));
+
+    save(&app, WS_A, Vec::new()).await;
+    chat(&second, "LAST-RUN").await;
+    assert_eq!(asked(&fake, "LAST-RUN").await, "chat-model");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A child runs on its role's model, one with a plan on the executor, and one
+/// whose model fails goes on with the workspace's backup.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn child_agents_run_on_the_models_of_the_workspace() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let spawn = |when: &str, args: Value| json!({"when": when, "content": "", "tool_calls": [call("sp", "spawn_child", &args)]});
+    let fake = Fake::start(vec![
+        json!({"when": "MARK-PLAIN", "content": "CHILD-DONE"}),
+        json!({"when": "MARK-PLANNED", "content": "CHILD-DONE"}),
+        spawn("SPAWN-PLAIN", json!({"role": "coding", "taskBrief": "MARK-PLAIN look"})),
+        spawn("SPAWN-PLANNED", json!({"role": "writing", "topic": "build", "taskBrief": "MARK-PLANNED look", "plan": ["Look", "Write"]})),
+        spawn("SPAWN-FAILS", json!({"role": "research", "taskBrief": "MARK-FAILS look"})),
+    ])
+    .await;
+    let _folders = Folders::new(&pool, &fake).await;
+    add(
+        &pool,
+        &[
+            "lane-model",
+            "coder-model",
+            "exec-model",
+            "spare-model",
+            "dead-model",
+        ],
+    )
+    .await;
+    for name in ["coding", "writing", "research"] {
+        role_tools(&pool, name, &json!(["filesystem"])).await;
+    }
+    // Nothing listens there.
+    exec(
+        &pool,
+        "UPDATE model_config SET endpoint = 'http://127.0.0.1:9/v1' WHERE name = 'dead-model'",
+    )
+    .await;
+    let app = router(whole(&pool));
+    let mut set = vec![
+        role("coding", "coder-model"),
+        topic("build", "primary", "lane-model"),
+        topic("build", "executor", "exec-model"),
+        topic("research", "primary", "dead-model"),
+    ];
+    set.extend(LANES.map(|lane| topic(lane, "backup", "spare-model")));
+    save(&app, WS_A, set).await;
+
+    chat(&app, "SPAWN-PLAIN").await;
+    settled_child(&pool, "coding").await;
+    assert_eq!(asked(&fake, "MARK-PLAIN").await, "coder-model");
+    chat(&app, "SPAWN-PLANNED").await;
+    settled_child(&pool, "writing").await;
+    assert_eq!(asked(&fake, "MARK-PLANNED").await, "exec-model");
+
+    chat(&app, "SPAWN-FAILS").await;
+    // Each attempt is an agent of its own; only the backup can answer.
+    assert_eq!(asked(&fake, "MARK-FAILS").await, "spare-model");
+    let tried: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT metadata->>'modelName' FROM agents WHERE role = 'research' ORDER BY created_at",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(tried[0].as_deref(), Some("dead-model"), "{tried:?}");
+    let runs = controls(&app).await["runs"].clone();
+    for name in ["coding", "writing", "research"] {
+        let run = runs
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["role"] == name)
+            .unwrap();
+        assert_eq!(run["fromWorkspace"], true, "{run}");
+    }
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A thread started from the project home is work of the workspace too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_background_thread_runs_on_the_models_of_the_workspace() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let _folders = Folders::new(&pool, &fake).await;
+    add(&pool, &["ws-model"]).await;
+    exec(&pool, &format!("INSERT INTO companion_settings (user_id, workspace_id, options) VALUES ('{ALICE}', '{WS_A}', '{{}}')")).await;
+    let state = whole(&pool);
+    let app = router(Arc::clone(&state));
+    save(&app, WS_A, everywhere("ws-model")).await;
+    let body = json!({"requestKey": "aaaaaaaa-aaaa-4aaa-8aaa-000000000001", "title": "Fix it", "request": "THREAD-RUN"});
+    let (status, body) = request(&app, "POST", "/api/companion/threads", body).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for _ in 0..300 {
+        octipus_api::companion_dispatch::tick(&state).await.unwrap();
+        if !fake.chats.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(asked(&fake, "THREAD-RUN").await, "ws-model");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// The model and effort chosen for a CLI in one conversation hold on top of
+/// the workspace's choice of that CLI.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_conversations_cli_settings_stay_on_top() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let _folders = Folders::new(&pool, &fake).await;
+    let claude = FakeClaude::new(&pool).await;
+    exec(
+        &pool,
+        "INSERT INTO model_config (name, provider, model_id, is_enabled, supports_tools) VALUES ('my-claude', 'cli', 'cli/claude', true, true)",
+    )
+    .await;
+    let app = router(whole(&pool));
+    save(&app, WS_A, everywhere("my-claude")).await;
+    let shown = controls(&app).await;
+    let bound: Vec<&Value> = shown["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| &b["topic"])
+        .collect();
+    assert_eq!(
+        bound,
+        LANES.map(|l| json!(l)).iter().collect::<Vec<_>>(),
+        "{shown}"
+    );
+    chat(&app, "one").await;
+    let overrides: Vec<Value> = LANES
+        .iter()
+        .map(|lane| json!({"modelName": "my-claude", "topic": lane, "model": "opus"}))
+        .collect();
+    let uri = format!("/api/sessions/{CHAT}/model-controls");
+    let (status, body) = request(
+        &app,
+        "PUT",
+        &uri,
+        json!({"revision": 0, "overrides": overrides}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    chat(&app, "two").await;
+    let started = claude.started();
+    assert_eq!(started.len(), 2, "{started:?}");
+    assert!(!started[0].contains("--model opus"), "{}", started[0]);
+    assert!(started[1].contains("--model opus"), "{}", started[1]);
+    assert!(fake.chats.lock().unwrap().is_empty());
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}

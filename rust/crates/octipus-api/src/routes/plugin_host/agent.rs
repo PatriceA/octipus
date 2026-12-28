@@ -489,6 +489,8 @@ async fn work(
         in_space: false,
         space_role: None,
         sponsor: None,
+        workspace: Some(&job.workspace_id),
+        role: Some(&job.role),
     };
     let row = resolve_by_topic(
         &ModelRegistry::new(db.clone()),
@@ -541,6 +543,7 @@ async fn work(
             model: row.model_id.clone(),
             role: job.role.clone(),
             model_name: Some(row.name.clone()),
+            model_from_workspace: row.from_workspace,
             ..SpawnOptions::default()
         })
         .await

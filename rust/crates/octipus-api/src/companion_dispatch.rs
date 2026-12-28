@@ -459,6 +459,8 @@ async fn briefing_turn(
         in_space: false,
         space_role: None,
         sponsor: None,
+        workspace: None,
+        role: None,
     };
     let registry = octipus_models::registry::ModelRegistry::new(db.clone());
     let row = if enabled && !name.trim().is_empty() {

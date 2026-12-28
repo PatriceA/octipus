@@ -247,11 +247,16 @@ impl DirectSide {
         messages: Vec<Message>,
     ) -> Result<String, (String, String)> {
         let registry = ModelRegistry::new(self.db.clone());
+        let workspace = crate::workspace_project::of_session(&self.db, sid)
+            .await
+            .map_err(|e| (String::new(), e.to_string()))?;
         let who = Requester {
             user_id: Some(user),
             in_space: false,
             space_role: None,
             sponsor: None,
+            workspace: workspace.as_deref(),
+            role: Some("general"),
         };
         let row = resolve_by_topic(&registry, &|_| false, who, "general", false, true)
             .await
