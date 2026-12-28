@@ -22,6 +22,9 @@
 //!   `messaging`, `mail`, `google-workspace`, `microsoft365` and `monitor`
 //!   (probing the others).
 //!
+//! `project_connections` reads through the MCP servers of the turn's shared
+//! space, in turns a person started.
+//!
 //! A group of a module that is off is not built (`isToolOn`). Every call
 //! runs the enabled in-process plugins' `tool:before`/`tool:after` hooks
 //! around the middleware ([`with_hooks`], Node's `executeWithMiddleware`).
@@ -1365,6 +1368,13 @@ pub(crate) async fn executor_with_mode(
     }
     let mut tools = build_runtime(state, native, &settings, turn, email).await?;
     tools.unattended |= unattended;
+    if !tools.unattended {
+        // Here, not with the other groups: monitors and direct calls build
+        // those too, and this one is only for a conversation of a person.
+        let on = settings.modules_enabled.iter().any(|m| m == "protection");
+        let connections = tool_hosts::project_connections::group(state, native.db.clone(), on);
+        tools.groups.push(connections);
+    }
     let tools = Arc::new(tools);
     Ok(Arc::new(move |name: &str, args: Value| {
         if email && !octipus_agent::service::EMAIL_TOOLS.contains(&name) {
@@ -1773,6 +1783,18 @@ pub(crate) async fn plugin_specs(state: &Arc<AppState>) -> Vec<octipus_models::T
             strict: false,
         })
         .collect()
+}
+
+/// The tools that read through the connections of the turn's shared space.
+pub(crate) async fn project_connection_specs(
+    state: &Arc<AppState>,
+    user: &str,
+    workspace: Option<&str>,
+) -> Vec<octipus_models::ToolSpec> {
+    match state.db() {
+        Ok(db) => tool_hosts::project_connections::specs(db, user, workspace).await,
+        Err(_) => Vec::new(),
+    }
 }
 
 /// The visible MCP descriptors for one turn, with the same server access

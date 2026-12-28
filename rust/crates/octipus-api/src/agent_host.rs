@@ -2260,13 +2260,26 @@ impl AgentHost {
             let user = plan.user_id.to_owned();
             let session = plan.session.id.clone();
             let workspace = plan.session.workspace_id.clone();
+            let by_person = plan.trigger == "user" && !plan.unattended;
             let front = plugin_front.clone();
             Box::pin(async move {
                 if remote {
                     crate::federation::remote_spaces::agent::specs()
                 } else {
-                    let mut specs = crate::turn_tools::mcp_specs(user, session, workspace).await;
+                    let mut specs =
+                        crate::turn_tools::mcp_specs(user.clone(), session, workspace.clone())
+                            .await;
                     if let Some(state) = front.upgrade() {
+                        if by_person {
+                            specs.extend(
+                                crate::turn_tools::project_connection_specs(
+                                    &state,
+                                    &user,
+                                    workspace.as_deref(),
+                                )
+                                .await,
+                            );
+                        }
                         specs.extend(crate::turn_tools::plugin_specs(&state).await);
                     }
                     specs
@@ -2439,6 +2452,14 @@ impl AgentHost {
             .await,
         );
         specs.extend(crate::turn_tools::plugin_specs(&state).await);
+        specs.extend(
+            crate::turn_tools::project_connection_specs(
+                &state,
+                &spec.user_id,
+                spec.workspace_id.as_deref(),
+            )
+            .await,
+        );
         let tools = executed_tools(&specs, executor.as_ref());
         let usage = UsageContext {
             hidden: false,

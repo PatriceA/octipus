@@ -426,6 +426,8 @@ const COMMENTER_TOOLS: &[&str] = &[
     "task_state:list_recent_session_tasks",
     "task_state:read_task_state",
     "skill_runtime:read_resource",
+    "project_connections:list",
+    "project_connections:read",
 ];
 const READ_SUFFIX_TOOL_IDS: &[&str] = &["google-workspace", "microsoft365"];
 const READ_ACTIONS: &[&str] = &["read", "list", "search", "fetch", "inspect", "read_file"];
@@ -457,6 +459,7 @@ const SPACE_TOOL_IDS: &[&str] = &[
     "action_recovery",
     "github",
     "space_memory",
+    "project_connections",
 ];
 const PERSONAL_ONLY_TOOL_IDS: &[&str] = &[
     "scheduling",
