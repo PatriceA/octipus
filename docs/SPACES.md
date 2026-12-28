@@ -278,7 +278,7 @@ layer (`spaceRepos`) and every surface beside it:
 | Notes | the notes whose slug is, or lies under, a folder (slugs keep `/`: `client/brief` is in `client`; the folder is compared in its slug form, so `Client Docs` matches `client-docs/…`), with their live documents, revisions, links between such notes and edit proposals |
 | Tasks | the tasks raised from one of their rooms (`source_ref.sessionId`), and commenting on them |
 | Knowledge | the chunks of those notes and files |
-| Documents, artifacts, space memory, the space's GitHub token and secrets | nothing: they have no room and no path |
+| Documents, artifacts, space memory, the space's GitHub token, connections and secrets | nothing: they have no room and no path |
 | Private chats, agents, pipelines | none: a guest asks Octipus in their rooms only |
 | The space itself (`GET /api/spaces/<id>`, the space list) | its name and settings; `memberCount` counts the members they see, `createdBy` and `sponsorUserId` are named only when among them, no sponsor models |
 | Activity (`GET /api/spaces/<id>/activity`) | the rows about their rooms only (room created, renamed, mode changes); the actor is named only when they see that member, a room's member list is cut to those members, an impersonating admin is never named; nothing else (members, invites, funding) |
@@ -813,7 +813,8 @@ the install's MCP servers). The web hides the matching pages
   and switches to it. Switching sends the space's id in `X-Octipus-Workspace`.
 - **Space settings** `/spaces/<id>/settings`: name, members (role, remove;
   "leave" for yourself), invites (role, expiry, uses; the link is shown once,
-  with a copy button; revoke), activity, archive / unarchive and delete for
+  with a copy button; revoke), GitHub token,
+  [connections](PROJECT-CONNECTIONS.md), activity, archive / unarchive and delete for
   good. Every member can open it; only owners see the controls that change
   the space.
 - **Join page** `/join/<token>`: anyone with the link sees the preview; a
@@ -1293,6 +1294,13 @@ absolute path (`~/.ssh`, the host's `gh` config); the sandbox is what hides
 them, and it binds the run's tool home in. A member whose role runs the
 shell in a space can read the space's GitHub token from the tool home.
 
+## Connections
+
+The agents of a space can read from outside systems through MCP servers that an
+administrator who is an owner connects to it (Space settings → Connections). Its
+own page says who may do what, how tools are released, and how to try it:
+[PROJECT-CONNECTIONS.md](PROJECT-CONNECTIONS.md).
+
 ## Settings
 
 | Key | Env | Default | Meaning |
@@ -1318,4 +1326,4 @@ shell in a space can read the space's GitHub token from the tool home.
 
 See [API.md → Spaces](API.md#spaces).
 
-**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
+**Last updated 2026-12-28.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

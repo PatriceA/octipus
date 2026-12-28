@@ -61,6 +61,13 @@ labels reflect blast radius, not contract guarantees.
   goes straight to the run's session. Run results also reach your linked mail
   address as an answer in your newest thread; approval prompts are never mailed.
   See [CHANNELS.md](docs/CHANNELS.md#replying-to-a-routine).
+- **Connections of a shared space.** An administrator who is an owner of a shared
+  space can connect an MCP server to it, under Space settings → Connections. An
+  owner then releases its tools one by one for reading, and the agent of every
+  owner, editor and commenter can read with them, each on their own model. Address
+  and login stay on the Octipus that hosts the space and are never shown.
+  `octipus-mcp practice-server` has invented entries to try it with. See
+  [PROJECT-CONNECTIONS.md](docs/PROJECT-CONNECTIONS.md).
 - **Import from OpenClaw.** The import dialog also reads an OpenClaw setup on
   the Octipus machine or a pasted `openclaw.json`: MCP servers (switched off,
   without credentials) and the instruction and memory files of its agents.
