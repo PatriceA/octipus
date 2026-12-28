@@ -322,16 +322,17 @@ async fn announce_now(state: &AppState, user: &str, data: &Value) -> Result<(), 
     };
     let kind = kind.unwrap_or_default();
     let gate = data["kind"] != "question";
-    let mut kind = kind;
-    let mut chat = chat;
-    if BACKGROUND.contains(&kind.as_str()) && !shared_space {
-        // Unless the user is carrying this run on from a chat right now.
-        let Some((from, to)) = talking_from(session) else {
+    // A conversation without a chat of its own (a run of the server's,
+    // Companion's web chat) is asked where the user carries it on from.
+    let from = talking_from(session)
+        .filter(|_| !shared_space && group.is_none() && !EXTERNAL.contains(&kind.as_str()));
+    let (kind, chat) = match from {
+        Some((from, to)) => (from, Some(to)),
+        None if BACKGROUND.contains(&kind.as_str()) && !shared_space => {
             return forward_to_owner_chats(db, user, request, data, gate).await;
-        };
-        kind = from;
-        chat = Some(to);
-    }
+        }
+        None => (kind, chat),
+    };
     let Some(chat) = chat.filter(|c| !c.is_empty() && EXTERNAL.contains(&kind.as_str())) else {
         return Ok(());
     };

@@ -9,10 +9,12 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse as _, Response};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use tokio_util::sync::CancellationToken;
 
 use super::super::inbound::{Inbound, route};
 use super::super::registry::{self, Channel, Outbound};
 use super::{Rig, USER, common, rig, seed};
+use crate::approvals::Ask;
 
 const MAIL: &str = "u@example.test";
 
@@ -137,6 +139,46 @@ impl World {
         .unwrap()
     }
 
+    /// Asks a gate approval of `session` and leaves it waiting.
+    fn ask(&self, session: &str, question: &str) -> tokio::task::JoinHandle<()> {
+        let state = Arc::clone(&self.rig.state);
+        let (session, question) = (session.to_owned(), question.to_owned());
+        tokio::spawn(async move {
+            let input = Ask {
+                user: USER,
+                session: &session,
+                agent: "agent-807",
+                summary: "Deploy the release",
+                question: &question,
+                options: None,
+                kind: "gate",
+            };
+            let _ = state
+                .approvals
+                .ask(
+                    &state,
+                    input,
+                    std::time::Duration::from_secs(20),
+                    CancellationToken::new(),
+                )
+                .await;
+        })
+    }
+
+    /// Whether the fake Telegram got a message with `needle` in time.
+    async fn telegram_got(&self, needle: &str) -> Option<usize> {
+        for _ in 0..100 {
+            let at = self.rig.sent.lock().unwrap().iter().position(|(m, b)| {
+                m == "sendMessage" && b["text"].as_str().is_some_and(|t| t.contains(needle))
+            });
+            if at.is_some() {
+                return at;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        None
+    }
+
     fn stop(self) {
         registry::unregister("telegram");
         registry::unregister("email");
@@ -223,5 +265,24 @@ async fn mail_never_reaches_companion() {
         world.asked(&world.routine).await,
         ["And by mail, what is next?"]
     );
+    world.stop();
+}
+
+/// Companion's conversation is a web chat: an approval raised while it
+/// answers a chat message is asked in that chat.
+#[tokio::test]
+async fn an_approval_of_companions_turn_is_asked_where_the_user_talks() {
+    let world = World::start("coordinate").await;
+    let attending = super::super::approvals::attend_chat_from(&world.supervisor, "telegram", "42");
+    let waiting = world.ask(&world.supervisor, "Ship it from Companion?");
+    assert!(
+        world
+            .telegram_got("Ship it from Companion?")
+            .await
+            .is_some(),
+        "the approval did not reach the chat"
+    );
+    drop(attending);
+    waiting.abort();
     world.stop();
 }
