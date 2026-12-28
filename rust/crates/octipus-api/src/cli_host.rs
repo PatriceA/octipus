@@ -1552,6 +1552,29 @@ impl WorkerHost for Host {
     fn cli_binary(&self, _binary: &str) -> String {
         self.binary.to_string_lossy().into_owned()
     }
+    fn antigravity_version(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async move {
+            let mut probe = tokio::process::Command::new(&self.binary);
+            probe
+                .arg("--version")
+                .env_clear()
+                .env("AGY_CLI_DISABLE_AUTO_UPDATE", "1")
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .kill_on_drop(true);
+            if let Some(path) = std::env::var_os("PATH") {
+                probe.env("PATH", path);
+            }
+            let output = tokio::time::timeout(Duration::from_secs(2), probe.output())
+                .await
+                .ok()?
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            String::from_utf8(output.stdout).ok()
+        })
+    }
     fn permission(&self) -> Option<PermissionFn> {
         let me = self.me.clone();
         Some(Arc::new(move |raw: Value| {
