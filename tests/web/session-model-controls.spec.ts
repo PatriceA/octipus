@@ -177,3 +177,25 @@ test('session CLI controls save role-specific choices, survive navigation, reset
   await expect(picker).toHaveValue('new-model');
   await expect(page.getByRole('textbox', { name: /Custom Model/ })).toHaveCount(0);
  });
+
+test('the model display says when the workspace chose the model, and when its model cannot be used', async ({ authenticatedPage: page }) => {
+  const run = { role: 'general', root: true, topic: 'everyday', status: 'completed', adapter: 'openai', at: '2026-12-27T10:00:00Z' };
+  await page.route('**/api/sessions/*/model-controls', route => json(route, 200, {
+    revision: 0, overrides: [], bindings: [], problems: ["This workspace uses the model 'old-model' for the topic 'build', but it is turned off."],
+    runs: [{ ...run, id: 'r2', model: 'big-model', fromWorkspace: true }, { ...run, id: 'r1', model: 'house-chat' }],
+  }));
+  await page.route('**/api/sessions/*/context', route => json(route, 200, {
+    agentId: 'r2', turns: [], usage: null, limits: null,
+    latest: { role: 'general', model: 'big-model', measuredAt: '2026-12-27T10:00:00Z', textAvailable: false, sections: [], totals: { tokens: 10 } },
+  }));
+  await page.goto('/chat');
+  await selectChatSession(page, 'sess-1');
+  const tools = await openChatTool(page, 'Models');
+  await expect(tools.getByTestId('session-run-model')).toHaveText('big-model');
+  await expect(tools.getByText('Set in the workspace setup')).toBeVisible();
+  await expect(tools.getByRole('alert')).toHaveText("This workspace uses the model 'old-model' for the topic 'build', but it is turned off.");
+  await openChatTool(page, 'Context');
+  const context = page.getByRole('region', { name: 'Context' });
+  await context.getByRole('button', { name: /Open/ }).click();
+  await expect(context.getByText(/general · big-model \(set in the workspace setup\)/)).toBeVisible();
+});
