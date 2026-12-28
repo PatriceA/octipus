@@ -93,6 +93,26 @@ Once linked, your channel identity is bound to your web account. This enables sh
 
 Hooks, scheduled tasks, monitors, notifications and agents (the `messaging` tool) may always message your own linked chats, including your 1:1 conversation with the bot. Shared channels, groups and Teams group chats or channels are different: the bot only posts there when an admin has approved the chat under **Admin → Notification destinations**, for everyone or for your org. Other targets are refused, or skipped when a hook runs. For Teams, the bot must also have received a message from the conversation once (for your personal chat: message the bot in Teams once). See [Who a hook may notify](HOOKS.md#who-a-hook-may-notify).
 
+#### Replying to a routine
+
+Reply to the message itself in Telegram, Slack, Discord, Mattermost or WhatsApp
+and your answer goes into that routine's chat: the agent sees what the runs
+asked and answered. Use Telegram's or WhatsApp's **Reply** (swipe the message),
+Discord's **Reply**, or start a thread on the message in Slack and Mattermost;
+there the answer comes back in the thread. A reply to that answer carries on in
+the same place. A message that is no reply belongs to your ordinary chat with
+the bot, as before.
+
+- This works for a routine's result (`notifyOwner`) and for what its agent sends
+  you with `send_to_user` or `send_message`, in your own direct chat with the
+  bot, for 30 days. It does not cover `notify` actions (their text is fixed, no
+  run stands behind them), Teams or email.
+- While your reply is being worked on, permission requests, questions and
+  approvals of that routine's chat are posted where you wrote.
+- Reply to the text of a message, not to a picture or voice message sent with
+  it. To stop the work or steer it, send `/stop` or `/steer` as a reply too:
+  without one they go to your ordinary chat.
+
 #### When a send fails
 
 Notifications, hook `notify` actions, hook results (`notifyOwner`) and approval prompts are retried when the platform fails the send: the API is down, the bot is reconnecting, or the server restarted in between. A message that goes out on the first try is not stored. A failed one goes into `channel_deliveries` and is retried after 30 s, 1, 2, 5, 10 and 20 minutes, about 38 minutes in all. If every attempt fails, the row is marked `failed` and you get an in-app notification (`channel_delivery_failed`) with the last error and the start of the message.

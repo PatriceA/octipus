@@ -907,9 +907,9 @@ async fn vault_groups(
 
 /// The channel side of the `messaging` group: the registry, the target
 /// check and the adapters of `routes::channels`, and the web chat bridge.
-struct ApiMessaging {
-    state: std::sync::Weak<AppState>,
-    db: PgPool,
+pub(crate) struct ApiMessaging {
+    pub(crate) state: std::sync::Weak<AppState>,
+    pub(crate) db: PgPool,
 }
 
 /// `IN_APP_CHANNELS`.
@@ -946,7 +946,14 @@ impl MessagingHost for ApiMessaging {
         Ok(checked.map(|_| ()).map_err(|(_, message)| message))
     }
 
-    async fn send(&self, user: &str, kind: &str, target: &str, text: &str) -> Result<(), String> {
+    async fn send(
+        &self,
+        user: &str,
+        kind: &str,
+        target: &str,
+        text: &str,
+        session: Option<&str>,
+    ) -> Result<(), String> {
         if IN_APP.contains(&kind) {
             // `webChatChannel.sendToUser`: only a connection showing the chat page counts.
             let state = self.state.upgrade().ok_or("server is shutting down")?;
@@ -974,10 +981,28 @@ impl MessagingHost for ApiMessaging {
             return Ok(());
         }
         let msg = crate::routes::channels::registry::Outbound::text(text);
-        crate::routes::channels::delivery::deliver(&self.db, user, kind, target, &msg)
-            .await
-            .map(|_| ())
-            .map_err(|(_, message)| message)
+        // A routine's message can be replied to, like its result.
+        let routine: Option<String> = sqlx::query_scalar(
+            "SELECT id::text FROM sessions
+              WHERE id::text = $1 AND user_id::text = $2 AND channel_type = 'hook'",
+        )
+        .bind(session.unwrap_or_default())
+        .bind(user)
+        .fetch_optional(&self.db)
+        .await
+        .map_err(|e| e.to_string())?;
+        let sent = match &routine {
+            Some(session) => {
+                crate::routes::channels::delivery::deliver_from(
+                    &self.db, user, kind, target, &msg, session,
+                )
+                .await
+            }
+            None => {
+                crate::routes::channels::delivery::deliver(&self.db, user, kind, target, &msg).await
+            }
+        };
+        sent.map(|_| ()).map_err(|(_, message)| message)
     }
 
     async fn owner_targets(&self, user: &str) -> Result<Vec<(String, String)>, String> {
@@ -1414,7 +1439,7 @@ async fn runtime_of(
     // `workspaceSegment`: the personal workspace's stored `files_dir`.
     let segment = match &turn.workspace_id {
         Some(ws) => sqlx::query_scalar::<_, String>(
-            "SELECT files_dir FROM workspaces WHERE id::text = $1 AND user_id::text = $2",
+            "SELECT files_dir FROM workspaces WHERE id::text = $1 AND user_id::text = $2 AND kind <> 'shared'",
         )
         .bind(ws)
         .bind(&turn.user_id)
@@ -1433,7 +1458,8 @@ async fn runtime_of(
         .fetch_optional(&db)
         .await
         .map_err(|e| e.to_string())?
-        .unwrap_or(false),
+        // Not the default workspace's files instead.
+        .ok_or("The workspace of this turn is gone")?,
         None => false,
     };
     let space = turn

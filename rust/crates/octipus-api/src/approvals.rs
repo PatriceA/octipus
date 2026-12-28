@@ -145,7 +145,7 @@ struct Wait {
 }
 
 pub(crate) struct Manager {
-    boot: String,
+    pub(crate) boot: String,
     active: Mutex<BTreeMap<String, Wait>>,
 }
 

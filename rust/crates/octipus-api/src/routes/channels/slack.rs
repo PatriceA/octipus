@@ -389,6 +389,8 @@ impl Slack {
                 user: linked,
                 text,
                 message_id: s("ts"),
+                // The parent of the thread this is written in.
+                in_reply_to: s("thread_ts").filter(|t| Some(t) != s("ts").as_ref()),
                 attachments,
             },
         )

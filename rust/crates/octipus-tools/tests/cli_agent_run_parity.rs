@@ -981,6 +981,7 @@ async fn rust_trace(root: &Path, s: &Value, paths: &Paths) -> Value {
                 id: None,
                 role: "system".into(),
                 content: part,
+                images: Vec::new(),
             });
         });
     }

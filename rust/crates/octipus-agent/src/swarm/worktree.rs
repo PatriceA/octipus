@@ -243,7 +243,9 @@ pub async fn has_tracked_changes(repo: &Path) -> bool {
     !r.ok || !r.stdout.trim().is_empty()
 }
 
-async fn has_uncommitted(cwd: &Path) -> bool {
+/// Work that is only in the worktree `cwd`, untracked files included; a
+/// failure reads as yes.
+pub async fn has_uncommitted(cwd: &Path) -> bool {
     let r = read(cwd, &["status", "--porcelain"]).await;
     !r.ok || !r.stdout.trim().is_empty()
 }

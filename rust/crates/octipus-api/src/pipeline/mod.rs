@@ -700,10 +700,17 @@ async fn before(
         return Ok(refusal(refused));
     }
     if denied && (facts.path.starts_with("/api/") || facts.path.starts_with("/v1/")) {
-        return Ok(refusal((
-            StatusCode::NOT_FOUND,
-            json!({ "error": "Workspace not found", "code": "workspace_denied" }),
-        )));
+        let mut body = json!({ "error": "Workspace not found", "code": "workspace_denied" });
+        // Its owner deleted it: what is kept elsewhere for it goes too.
+        if let (Some(user), Some(ws)) = (
+            &principal.user,
+            client_ip::header(&facts.headers, "x-octipus-workspace"),
+        ) && let Some(state) =
+            crate::routes::workspace_deletion::denied(&native.db, &user.id, &ws).await?
+        {
+            body["deletion"] = state.into();
+        }
+        return Ok(refusal((StatusCode::NOT_FOUND, body)));
     }
     let addr = client_ip::parse_trusted(&settings.trusted_proxies)
         .ok()

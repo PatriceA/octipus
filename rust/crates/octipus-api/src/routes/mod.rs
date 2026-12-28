@@ -92,6 +92,7 @@ pub(crate) mod verification;
 pub(crate) mod voice;
 pub(crate) mod work_state;
 pub(crate) mod workspace;
+pub(crate) mod workspace_deletion;
 pub(crate) mod workspace_overview;
 pub(crate) mod workspaces;
 

@@ -30,7 +30,7 @@ use crate::AppState;
 use crate::host_schema;
 use crate::pipeline::{Failure, Principal, Reply};
 
-const ENVIRONMENTS: &str = "security.executionEnvironments";
+pub(crate) const ENVIRONMENTS: &str = "security.executionEnvironments";
 const COMPANION: &str = "security.companionMaintenance";
 const CLI_RUNTIMES: &str = "security.cliRuntimes";
 const CLI_KUBECONFIGS: &str = "security.cliKubeconfigs";

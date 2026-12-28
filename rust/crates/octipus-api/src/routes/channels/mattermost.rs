@@ -408,6 +408,7 @@ impl Mattermost {
                 user: linked,
                 text,
                 message_id: Some(str_of(&post, "id").to_owned()),
+                in_reply_to: Some(str_of(&post, "root_id").to_owned()).filter(|r| !r.is_empty()),
                 attachments,
             },
         )

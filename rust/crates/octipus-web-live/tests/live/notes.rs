@@ -35,10 +35,12 @@ async fn a_note_is_written_changed_and_archived() {
     tab.wait("button[title='New note']", "").await;
     tab.gone(ROW, "Boat trip").await;
     tab.click("button", "Archive").await;
-    let restore = "button[aria-label^='Restore Boat trip']";
-    tab.click(restore, "").await;
-    // Leaving the page before the answer would cut the request off.
-    tab.gone(restore, "").await;
+    tab.click("button[aria-label^='Restore Boat trip']", "")
+        .await;
+    // The row leaves the archive once the server restored it; opening a page
+    // before that can cancel the request.
+    tab.gone("button[aria-label^='Restore Boat trip']", "")
+        .await;
     tab.open("/notes").await;
     tab.click(ROW, "Boat trip").await;
     tab.wait(TEXT, "Bring rope").await;

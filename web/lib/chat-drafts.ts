@@ -44,6 +44,21 @@ export function keepChatDraft(userId: string, key: string, text: string): void {
   }
 }
 
+/** Remove a user's drafts of a workspace that was deleted, also those another tab kept. */
+export function dropChatDrafts(userId: string, workspaceId: string): void {
+  for (const [key] of savedChatDrafts(userId)) if (isOfWorkspace(key, workspaceId)) keepChatDraft(userId, key, '');
+}
+
+/** The keys of what a chat keeps are JSON lists that begin with its workspace. */
+export function isOfWorkspace(key: string, workspaceId: string): boolean {
+  try {
+    const parts: unknown = JSON.parse(key);
+    return Array.isArray(parts) && parts[0] === workspaceId;
+  } catch {
+    return false; // Not such a key.
+  }
+}
+
 /** Remove every chat draft kept in this browser (signing out). */
 export function clearChatDrafts(): void {
   for (const key of draftKeys()) {

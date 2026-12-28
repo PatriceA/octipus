@@ -110,7 +110,7 @@ pub async fn personal_files_root(
             // `id::text` so an id that is not a uuid is "not loaded", as in
             // Node's map lookup, not a cast error.
             let row: Option<(Option<String>, Option<String>)> = sqlx::query_as(
-                "SELECT user_id::text, files_dir FROM workspaces WHERE id::text = $1 LIMIT 1",
+                "SELECT user_id::text, files_dir FROM workspaces WHERE id::text = $1 AND kind <> 'deleting' LIMIT 1",
             )
             .bind(id)
             .fetch_optional(db)

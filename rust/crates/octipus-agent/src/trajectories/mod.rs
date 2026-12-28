@@ -10,6 +10,7 @@
 //! message content; the content is in a full trace ([`trace`]), which needs
 //! an admin's and the workspace owner's consent.
 
+use std::collections::HashSet;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -23,6 +24,7 @@ use sqlx::PgPool;
 
 use crate::classifier::Classification;
 
+pub mod blank;
 pub mod trace;
 
 use trace::{Capture, RunInfo, TraceHost, TraceRun, TraceScope, TraceTurn};
@@ -537,6 +539,21 @@ impl TrajectoryRecorder {
         .await;
         if let Err(err) = inserted {
             tracing::error!(%err, "Trajectory DB pointer insert failed");
+            let gone = err
+                .as_database_error()
+                .is_some_and(sqlx::error::DatabaseError::is_foreign_key_violation);
+            if gone {
+                // The turn's workspace was deleted while it ran: so is its text.
+                let sessions = HashSet::from([self.opts.root_session_id.clone()]);
+                let blanked =
+                    tokio::task::spawn_blocking(move || blank::sessions(&path, &sessions)).await;
+                if !matches!(blanked, Ok(Ok(_))) {
+                    tracing::error!(
+                        ?blanked,
+                        "The record of a deleted workspace was not removed yet"
+                    );
+                }
+            }
         }
         Some(record)
     }
@@ -559,6 +576,13 @@ pub async fn default_workspace(db: &PgPool, user_id: &str) -> Option<String> {
 
 /// Serialises appends so concurrent turns get distinct line numbers.
 static APPEND: Mutex<()> = Mutex::new(());
+
+/// Run `work` while no turn is appended to a daily file: for everything that
+/// replaces one, or a line of it would be lost.
+pub fn while_closed<T>(work: impl FnOnce() -> T) -> T {
+    let _guard = APPEND.lock().unwrap_or_else(PoisonError::into_inner);
+    work()
+}
 
 /// `writeJsonlLine`: append `record` to the day's file under `root` and
 /// return the path and its 1-based line number.

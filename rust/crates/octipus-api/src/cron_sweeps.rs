@@ -224,6 +224,10 @@ pub fn compress_trajectory_for_date(
     date: DateTime<Utc>,
     root: &Path,
 ) -> std::io::Result<Compressed> {
+    octipus_agent::trajectories::while_closed(|| compress(date, root))
+}
+
+fn compress(date: DateTime<Utc>, root: &Path) -> std::io::Result<Compressed> {
     use std::io::Write as _;
     let path = octipus_agent::trajectories::file_path_for(date, root);
     let mut gz_name = path.clone().into_os_string();

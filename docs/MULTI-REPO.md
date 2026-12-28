@@ -68,9 +68,9 @@ the role and the persona, never shortened. They grant no permissions.
   chats, vendor CLIs, child agents, pipeline stages and Companion.
 - Shared spaces, rooms, group channels, mail replies, and phone calls with
   someone else do not get them.
-- A conversation keeps the text it began with, also when its workspace is deleted,
-  so an edit applies to new ones and after `/clear`. That matters for a
-  conversation that never ends, such as a Telegram chat or the chat of a routine.
+- A conversation keeps the text it began with, so an edit applies to new ones and
+  after `/clear`. That matters for a conversation that never ends, such as a
+  Telegram chat or the chat of a routine.
   Companion always reads the current text.
 - A branch continues its chat's history and keeps that chat's text.
 - Only the owner can change them, not an agent.
@@ -83,7 +83,11 @@ reason. A plain chat does not take it. Companion sees the whole list and passes
 the repository that the work belongs to.
 
 A workspace that is given to another user loses its instructions and
-repositories.
+repositories. Deleting a workspace never deletes a repository, also not one in the
+workspace's own folder. What Octipus kept in its `.octipus` for the deleted chats
+goes, unless another chat still uses it: attachments, long tool results and
+generated media. So do the clean worktrees Octipus made for the workspace. Their
+branches stay, and so do worktrees with uncommitted changes.
 
 ## Project folder of a chat
 

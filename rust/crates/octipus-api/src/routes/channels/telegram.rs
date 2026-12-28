@@ -449,6 +449,7 @@ impl Telegram {
                 user: linked,
                 text: content,
                 message_id: num("/message_id"),
+                in_reply_to: num("/reply_to_message/message_id"),
                 attachments,
             },
         )

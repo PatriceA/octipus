@@ -205,7 +205,7 @@ pub(crate) async fn session_fs(
     let segment = match s.workspace_id() {
         None => "default".to_owned(),
         Some(ws) => sqlx::query_scalar::<_, String>(
-            "SELECT files_dir FROM workspaces WHERE id = $1::uuid AND user_id = $2::uuid",
+            "SELECT files_dir FROM workspaces WHERE id = $1::uuid AND user_id = $2::uuid AND kind = 'personal'",
         )
         .bind(ws)
         .bind(s.user_id())

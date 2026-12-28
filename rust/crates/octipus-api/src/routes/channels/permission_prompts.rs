@@ -165,7 +165,20 @@ async fn forward(
     .fetch_optional(db)
     .await
     .map_err(e)?;
-    let Some((Some(kind), Some(chat), group, thread, is_room)) = row else {
+    let Some((kind, chat, group, thread, is_room)) = row else {
+        return Ok(());
+    };
+    // A routine's session has no chat of its own: while its user carries it
+    // on from one, they are asked there.
+    let (kind, chat) = match approvals::talking_from(session) {
+        Some((from, to))
+            if !kind.as_deref().is_some_and(|k| MESSAGING.contains(&k)) && group.is_none() =>
+        {
+            (Some(from), Some(to))
+        }
+        _ => (kind, chat),
+    };
+    let (Some(kind), Some(chat)) = (kind, chat) else {
         return Ok(());
     };
     // ponytail: a bridged room's request waits in the web app; Node asks in

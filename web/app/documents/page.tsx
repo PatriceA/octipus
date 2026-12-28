@@ -24,7 +24,7 @@ import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { Markdown } from '@/components/ui/markdown-renderer';
 import { Portal } from '@/components/ui/portal';
 import { api } from '@/lib/api';
-import { cn } from '@/lib/utils';
+import { cn, formatSize } from '@/lib/utils';
 import { useGatewayMessages } from '@/lib/gateway-context';
 import { useWorkspaceAccess, useWorkspaceId } from '@/lib/workspace-context';
 
@@ -73,13 +73,6 @@ function getCategoryColor(category: string): string {
 
 function getStatusColor(status: string): string {
   return STATUS_COLORS[status] || 'bg-surface-container-high text-on-surface-variant';
-}
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
 }
 
 function formatDate(dateStr: string): string {
