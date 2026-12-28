@@ -3,11 +3,11 @@
  *
  * Everywhere this is called, the thing being written is a secret or a private
  * working file: the CLI session bearer token, a spilled tool output, an editor
- * draft. The codebase
- * expressed that as `chmod 0600` — which on Windows sets nothing. Node's
- * `chmod` there toggles the read-only flag and nothing else, so `stat().mode`
- * comes back `0o666` no matter what was asked for, and every one of those files
- * was left with whatever the parent directory's ACL happened to be.
+ * draft. The codebase expressed that as `chmod 0600` — which on Windows sets
+ * nothing. Node's `chmod` there toggles the read-only flag and nothing else,
+ * so `stat().mode` comes back `0o666` no matter what was asked for, and every
+ * one of those files was left with whatever the parent directory's ACL happened
+ * to be.
  *
  * `icacls` is the Windows equivalent and the same tool OpenSSH tells people to
  * use on a private key: drop inherited entries, then grant full control to one

@@ -1423,3 +1423,15 @@ async fn once_more(state: &AppState, db: &PgPool, t: &Target) -> Result<(), Fail
     .await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod work_tests {
+    /// Work saved before the code index was removed still names `indexed`.
+    #[test]
+    #[allow(clippy::unwrap_used)] // test: a panic fails it
+    fn work_with_the_old_indexed_list_still_loads() {
+        let work: super::Work =
+            serde_json::from_str(r#"{"indexed": ["/repo"], "documents": ["/d"]}"#).unwrap();
+        assert_eq!(work.documents, [std::path::PathBuf::from("/d")]);
+    }
+}

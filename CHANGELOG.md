@@ -1105,6 +1105,8 @@ labels reflect blast radius, not contract guarantees.
   `cocoindex-code` MCP server are gone. Upgrading removes that server from the
   MCP server list; the `ccc` package and its index under
   `~/.octipus/cocoindex-code` are not touched and can be deleted by hand.
+  Deleting a workspace no longer removes its CocoIndex index folders, so
+  existing ones stay on disk until removed by hand.
   Repository maps and symbols (see [MULTI-REPO.md](docs/MULTI-REPO.md)) work
   as before.
 
