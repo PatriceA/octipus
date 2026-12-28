@@ -231,7 +231,8 @@ async fn owner_turn_writes_record_the_quoted_basis() {
     );
     sql(&pool, &format!(
         "UPDATE sessions SET metadata = jsonb_build_object('workPlan', jsonb_build_object(
-            'revision', 3, 'current', jsonb_build_object('title', 'Release notes'))) WHERE id = '{session}';
+            'revision', 3, 'current', jsonb_build_object('title', 'Release notes',
+              'updatedAt', '2026-01-01T00:00:00.000Z'))) WHERE id = '{session}';
          INSERT INTO messages (session_id, role, content)
            VALUES ('{CHAT}', 'user', 'Do not start the plan yet')"
     )).await;
@@ -263,6 +264,7 @@ async fn owner_turn_writes_record_the_quoted_basis() {
     .await
     .unwrap();
     assert_eq!((revision.as_str(), proof.as_str()), ("3", "Start the plan"));
+    plan_start_is_bound_to_the_owners_message(&state, &pool, &id, &session).await;
 
     // Continuing a paused session needs the owner's own message, not a goal quote.
     let paused = run(
@@ -364,6 +366,54 @@ async fn owner_turn_writes_record_the_quoted_basis() {
 
     pool.close().await;
     drop(pg);
+}
+
+/// A start covers the plan as it was when the owner asked.
+async fn plan_start_is_bound_to_the_owners_message(
+    state: &Arc<AppState>,
+    pool: &PgPool,
+    goal: &str,
+    session: &str,
+) {
+    let start = async |key: &str| {
+        run(
+            state,
+            CHAT,
+            "user",
+            "companion__message_session",
+            json!({ "id": goal,
+                "input": { "requestKey": key, "sessionId": session, "message": "Start the plan",
+                    "startPlanRevision": 3 },
+                "basis": { "source": "owner_message", "quote": "Start the plan" } }),
+        )
+        .await
+    };
+    let say = async |meta: Value| {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        sql(pool, &format!("INSERT INTO messages (session_id, role, content, metadata) VALUES ('{CHAT}', 'user', 'Start the plan', '{meta}')")).await;
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    let save_plan = async || {
+        sql(pool, &format!("UPDATE sessions SET metadata = jsonb_set(metadata, '{{workPlan,current,updatedAt}}',
+            to_jsonb(to_char(now() AT TIME ZONE 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))) WHERE id = '{session}'")).await;
+    };
+
+    // Saved after the owner wrote, before the model read it.
+    say(json!({})).await;
+    save_plan().await;
+    let late = start("babbbbbb-bbbb-4bbb-8bbb-000000000001").await;
+    let late = late.expect_err("a plan the owner has not seen does not start");
+    assert!(late.contains("changed after"), "{late}");
+    // A message that waited in a queue counts from when it was sent.
+    let sent = chrono::Utc::now() - chrono::Duration::seconds(60);
+    say(json!({ "sentAt": sent.to_rfc3339_opts(chrono::SecondsFormat::Millis, true) })).await;
+    let queued = start("babbbbbb-bbbb-4bbb-8bbb-000000000002").await;
+    let queued = queued.expect_err("sent before the plan was saved");
+    assert!(queued.contains("changed after"), "{queued}");
+
+    // Asked again with the plan on screen, it starts.
+    say(json!({})).await;
+    start("babbbbbb-bbbb-4bbb-8bbb-000000000004").await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

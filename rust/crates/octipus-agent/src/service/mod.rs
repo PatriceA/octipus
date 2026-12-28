@@ -503,6 +503,9 @@ pub struct MessageOptions {
     /// The workspace the message was sent from: a command in a chat without
     /// a workspace works there.
     pub workspace_id: Option<String>,
+    /// When the person sent the message, which may be long before its turn
+    /// runs; `None`: now. Companion's conversation records it.
+    pub sent_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 /// Runs after the turn's admission and before it starts; an `Err` ends the
@@ -1107,6 +1110,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         mut opts: MessageOptions,
     ) -> Result<MessageResult, TurnCancelled> {
         let reservation = opts.reservation.take();
+        opts.sent_at.get_or_insert_with(chrono::Utc::now);
         let spoken = opts.spoken || opts.channel.as_deref() == Some("mobile-voice");
         // Control commands reach the session at once, never behind the running turn.
         if reservation.is_none()
@@ -1671,6 +1675,14 @@ impl<F: RootAgentFactory> AgentService<F> {
         if !built.attachments.is_empty() {
             user_meta["attachments"] = json!(built.attachments);
         }
+        // What Companion's tools hold an instruction to.
+        if session
+            .context
+            .get("companionSupervisor")
+            .is_some_and(Value::is_object)
+        {
+            record_sent_at(&mut user_meta, opts.sent_at);
+        }
         let user_at = chrono::Utc::now();
         if let Some(c) = &built.composed {
             if !c.prompt_context().is_empty() {
@@ -2172,7 +2184,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         }
         // Files are read as the running turn takes them, or the message
         // runs as its own turn.
-        let (message, meta) = if from.files.is_empty() {
+        let (message, mut meta) = if from.files.is_empty() {
             (Message::user(content), json!({}))
         } else {
             let Some(reader) = steering.files() else {
@@ -2202,6 +2214,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         if !attempt.steered {
             return attempt;
         }
+        record_sent_at(&mut meta, from.sent_at);
         let stored = self
             .store
             .create_message(row(session_id, "user", content, None, meta), None)
@@ -2763,6 +2776,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             turn_id: row.turn_id.clone(),
             unread_steers: UnreadSteers::Requeued,
             workspace_id: row.workspace_id.clone(),
+            sent_at: Some(row.created_at),
             ..MessageOptions::default()
         };
         let ran = Box::pin(self.handle_message(sid, owner, &row.content, opts)).await;
@@ -3720,6 +3734,13 @@ fn hidden_meta(hidden: bool) -> Value {
     let mut m = json!({});
     hide(&mut m, hidden);
     m
+}
+
+/// A message that waited in the queue was sent before its row is stored.
+fn record_sent_at(meta: &mut Value, at: Option<chrono::DateTime<chrono::Utc>>) {
+    if let Some(at) = at {
+        meta["sentAt"] = json!(at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    }
 }
 
 fn row(

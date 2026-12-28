@@ -304,6 +304,7 @@ pub(crate) async fn route(state: Arc<AppState>, channel: Arc<dyn Channel>, msg: 
     let kind = channel.kind();
     // Taken before any await: what the user could see when they wrote.
     let arrived = Arrived {
+        at: chrono::Utc::now(),
         prompts: super::permission_prompts::waiting(&approval_reply(&msg, kind)),
     };
     let mut continued = Continued::default();
@@ -330,8 +331,9 @@ pub(crate) async fn route(state: Arc<AppState>, channel: Arc<dyn Channel>, msg: 
     }
 }
 
-/// The prompts that were waiting when a message came in.
+/// When a message came in, and the prompts that were waiting for it then.
 struct Arrived {
+    at: chrono::DateTime<chrono::Utc>,
     prompts: super::permission_prompts::Waiting,
 }
 
@@ -563,6 +565,7 @@ async fn answer(
                 channel: Some(kind.to_owned()),
                 attached_files: prepared.files,
                 closing,
+                sent_at: Some(arrived.at),
                 internal: octipus_agent::service::InternalTurn {
                     attendance,
                     prepare,

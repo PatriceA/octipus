@@ -925,6 +925,7 @@ impl Companion {
 
     /// Match an explicit start instruction against the entire verified owner
     /// turn. A quote alone might be an excerpt from a refusal or a question.
+    /// The plan must be the one saved when the owner wrote.
     async fn confirm_plan_start(
         &self,
         ctx: &ToolContext,
@@ -933,8 +934,10 @@ impl Companion {
         revision: i64,
     ) -> Result<(), ToolError> {
         let session = Self::uuid(input, "sessionId")?;
-        let current: Option<String> = sqlx::query_scalar(
-            "SELECT m.content
+        let current: Option<(String, Option<bool>)> = sqlx::query_as(
+            "SELECT m.content,
+                    (s.metadata#>>'{workPlan,current,updatedAt}')::timestamptz
+                      <= coalesce((m.metadata->>'sentAt')::timestamptz, m.created_at)
                FROM sessions s JOIN messages m ON m.session_id = $5::uuid AND m.id = $6::uuid
               WHERE s.id = $1::uuid AND s.user_id = $2::uuid AND s.workspace_id = $3::uuid
                 AND s.kind = 'chat' AND s.group_channel_id IS NULL
@@ -950,7 +953,7 @@ impl Companion {
         .fetch_optional(self.pool()?)
         .await
         .map_err(|error| failed(error.to_string()))?;
-        let Some(words) = current else {
+        let Some((words, saved_before)) = current else {
             return Err(ToolError::NotExecuted(
                 "The saved plan has changed or is no longer available. Read the current plan."
                     .into(),
@@ -959,6 +962,11 @@ impl Companion {
         if !owner_asks_to_start(&words, &session) {
             return Err(ToolError::NotExecuted(
                 "Starting a saved plan requires an explicit instruction such as \"Start the plan\" in the current owner message.".into(),
+            ));
+        }
+        if saved_before != Some(true) {
+            return Err(ToolError::NotExecuted(
+                "The saved plan changed after the owner's message. Show them the current plan and ask them to start it again.".into(),
             ));
         }
         Ok(())
