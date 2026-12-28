@@ -1043,8 +1043,33 @@ async fn supervisor_settings(
 /// the turn's model and folder.
 struct SteerFilesReader {
     state: std::sync::Weak<AppState>,
+    db: PgPool,
     scope: crate::chat_media::Scope,
     row: ModelConfigRow,
+}
+
+/// Protection for a steer's files (S4 step 5): what a turn checks before it
+/// picks its model, against the model already running. Unclassified files,
+/// or files at a level that would move a turn to a local model, are not
+/// read: the message runs as its own turn, which checks and moves.
+fn steer_protection(files: &[Value], local_from: i64) -> Result<(), String> {
+    #[allow(clippy::float_cmp)] // the four levels are exact integers
+    let level_of = |f: &Value| {
+        f.get("protectionLevel")
+            .and_then(Value::as_f64)
+            .and_then(|n| (1_i16..=4).find(|level| f64::from(*level) == n))
+    };
+    if files.iter().any(|f| level_of(f).is_none()) {
+        return Err(UNCLASSIFIED_ATTACHMENTS.into());
+    }
+    let highest = files.iter().filter_map(level_of).max().unwrap_or(4);
+    if i64::from(highest) >= local_from {
+        return Err(format!(
+            "These attachments are marked {}, which the model of the running turn may not read. The message runs as its own turn.",
+            crate::protection_policy::label(i64::from(highest))
+        ));
+    }
+    Ok(())
 }
 
 impl octipus_agent::SteerFiles for SteerFilesReader {
@@ -1058,6 +1083,17 @@ impl octipus_agent::SteerFiles for SteerFilesReader {
     > {
         Box::pin(async move {
             let state = self.state.upgrade().ok_or("The server is shutting down.")?;
+            let protection_on = AgentSettings::read(&state)
+                .await
+                .modules_on
+                .iter()
+                .any(|m| m == "protection");
+            if protection_on {
+                let policy = Policy::load(&state).await?;
+                steer_protection(files, policy.local_from(&self.row))?;
+            }
+            // As for a turn's own files: they raise the session's level.
+            prepare_attachments(&self.db, &self.scope.session, files, protection_on, None).await?;
             Box::pin(crate::chat_media::attach(
                 &state,
                 &self.scope,
@@ -1339,6 +1375,7 @@ async fn root_setup(
         .then(|| {
             Arc::new(SteerFilesReader {
                 state: Arc::downgrade(&state),
+                db: db.clone(),
                 scope: scope.clone(),
                 row: row.clone(),
             }) as Arc<dyn octipus_agent::SteerFiles>
@@ -2474,5 +2511,33 @@ mod tests {
         assert_eq!(derive_param_count("m:1.5b", &json!({})), Some(1.5e9));
         assert_eq!(derive_param_count("mixtral-8x7b", &json!({})), Some(56e9));
         assert_eq!(derive_param_count("fake-model", &json!({})), None);
+    }
+}
+
+#[cfg(test)]
+mod steer_protection_tests {
+    use super::{UNCLASSIFIED_ATTACHMENTS, steer_protection};
+    use crate::protection_policy::CONFIDENTIAL;
+    use serde_json::json;
+
+    #[test]
+    fn a_steer_reads_only_files_the_running_model_may() {
+        let file = |level: serde_json::Value| json!({ "path": "a.pdf", "protectionLevel": level });
+        // A cloud model takes Internal, not Confidential: that turn moves.
+        assert_eq!(steer_protection(&[file(json!(2))], CONFIDENTIAL), Ok(()));
+        let refused =
+            steer_protection(&[file(json!(2)), file(json!(3))], CONFIDENTIAL).unwrap_err();
+        assert!(refused.contains("may not read"), "{refused}");
+        // A local model takes them all.
+        assert_eq!(steer_protection(&[file(json!(4))], i64::MAX), Ok(()));
+        // Unclassified, or not one of the four levels: never read.
+        assert_eq!(
+            steer_protection(&[json!({ "path": "a.pdf" })], i64::MAX),
+            Err(UNCLASSIFIED_ATTACHMENTS.into())
+        );
+        assert_eq!(
+            steer_protection(&[file(json!(2.5))], i64::MAX),
+            Err(UNCLASSIFIED_ATTACHMENTS.into())
+        );
     }
 }

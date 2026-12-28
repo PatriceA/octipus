@@ -265,6 +265,19 @@ local stand-in for the model:
   why. Uploads not yet stored as files (`attachments`), `POST /api/chat` and
   the TUI (whose upload starts its own turn) still queue. Codex and ACP
   steers stay text only.
+  - Review findings (fixed): the reader skipped attachment protection. It
+    now refuses unclassified files when protection is on, and files at a
+    level that would move a turn to a local model (`Policy::local_from`
+    of the running row), so the message runs as its own turn, which
+    checks and moves; files it reads raise the session's level, as a
+    turn's own do. A Claude watcher aborted while it read a steer's
+    images dropped the steers it had taken; what it has not handed on
+    now goes back to the queue (`cli_host::Unsent`).
+  - Kept: a steer with files is read before it is queued, so a text steer
+    sent right after it can reach the model first; the live
+    `chat.message` echo of a steer carries no attachments (the stored row
+    does); the web queue card offers Steer for every row with files and
+    shows the server's refusal.
 
 Steps:
 1. Measure today's path on the pinned CLI, using recorded fixtures plus one

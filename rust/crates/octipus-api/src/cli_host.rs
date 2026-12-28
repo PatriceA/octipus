@@ -466,6 +466,21 @@ pub(crate) async fn provider_env(
     Ok(Vec::new())
 }
 
+/// Steers a CLI watcher took and has not handed on: back to the queue,
+/// under their tickets, when it is dropped.
+struct Unsent<'a> {
+    queue: &'a octipus_agent::Steering,
+    left: std::collections::VecDeque<(u64, octipus_models::Message)>,
+}
+
+impl Drop for Unsent<'_> {
+    fn drop(&mut self) {
+        for (ticket, m) in self.left.drain(..) {
+            self.queue.steer_again(ticket, m);
+        }
+    }
+}
+
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)] // the run's setup, in Node's order
 async fn agent_run(
     state: &Arc<AppState>,
@@ -706,9 +721,14 @@ async fn agent_run(
                     continue;
                 }
                 // Each under its ticket: a steer the CLI is never shown can
-                // be given back at the end (`give_back_steer`, S8).
-                let mut left = queue.drain_tickets().into_iter();
-                while let Some((ticket, m)) = left.next() {
+                // be given back at the end (`give_back_steer`, S8). What is
+                // not handed on goes back to the queue, also when the run
+                // ends while a steer's images are read (the task is aborted).
+                let mut unsent = Unsent {
+                    queue: &queue,
+                    left: queue.drain_tickets().into(),
+                };
+                while let Some((ticket, m)) = unsent.left.front().cloned() {
                     // A steer's images (S4 step 5), read as it goes in.
                     let (images, unsupplied) = match (&scope, files_state.upgrade()) {
                         (Some(scope), Some(state)) if !m.media.is_empty() => {
@@ -736,11 +756,11 @@ async fn agent_run(
                         images,
                     });
                     if !sent {
-                        queue.steer_again(ticket, m);
-                        left.for_each(|(t, m)| queue.steer_again(t, m));
                         break;
                     }
+                    unsent.left.pop_front();
                 }
+                drop(unsent);
             }
         })
     });
@@ -2049,5 +2069,29 @@ mod tests {
                 .unwrap()
                 .contains("read-only hook turn")
         );
+    }
+}
+
+#[cfg(test)]
+mod unsent_tests {
+    use super::Unsent;
+
+    #[test]
+    fn steers_not_handed_on_go_back_under_their_tickets() {
+        let queue = octipus_agent::Steering::default();
+        let a = queue.steer(octipus_models::Message::user("a")).unwrap();
+        let b = queue.steer(octipus_models::Message::user("b")).unwrap();
+        let mut unsent = Unsent {
+            queue: &queue,
+            left: queue.drain_tickets().into(),
+        };
+        // The first went to the CLI; the run ends before the second.
+        unsent.left.pop_front();
+        drop(unsent);
+        let back = queue.drain_tickets();
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0].0, b);
+        assert_ne!(back[0].0, a);
+        assert_eq!(back[0].1.content, "b");
     }
 }

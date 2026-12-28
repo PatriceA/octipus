@@ -527,4 +527,27 @@ mod tests {
         assert!(!text.contains("\n\nn2\n\n"), "{text}");
         assert!(text.contains("n3") && text.ends_with(&format!("n{}", MAX_NOTES + 2)));
     }
+
+    #[test]
+    fn a_steer_given_back_keeps_its_files() {
+        let steering = Steering::default();
+        steering.puts_back();
+        let mut message = Message::user("look");
+        message.media = vec![Media {
+            kind: octipus_models::MediaKind::Image,
+            mime_type: "image/png".into(),
+            path: Some("shot.png".into()),
+            data: None,
+            pages: None,
+        }];
+        let ticket = steering.steer(message).unwrap();
+        assert!(steering.label(ticket, label("m1")).is_none());
+        // A CLI's watcher took it and never showed it.
+        let taken = steering.drain_tickets();
+        assert_eq!(taken.len(), 1);
+        assert!(steering.give_back(ticket, "look".into()));
+        let back = steering.drain();
+        assert_eq!(back[0].media.len(), 1);
+        assert_eq!(back[0].media[0].path.as_deref(), Some("shot.png"));
+    }
 }
