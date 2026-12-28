@@ -122,8 +122,8 @@ async fn exported(app: &Router, pool: &PgPool) -> Value {
     sql(
         pool,
         &format!(
-            "INSERT INTO skills (id, name, category, description, content, user_id)
-               VALUES ('s-vat', 'VAT rules', 'general', 'How VAT works', 'Charge VAT.', '{ALICE}');
+            "INSERT INTO skills (id, name, category, description, content, user_id, example_prompt)
+               VALUES ('s-vat', 'VAT rules', 'general', 'How VAT works', 'Charge VAT.', '{ALICE}', 'Check the VAT.');
              INSERT INTO skill_topic_assignments (skill_id, topic) VALUES ('s-vat', 'bookkeeper');
              INSERT INTO hooks (id, user_id, name, trigger, trigger_config, action, action_config, is_enabled)
                VALUES ('33333333-3333-4333-8333-333333333333', '{ALICE}', 'Month end', 'schedule',
@@ -151,6 +151,7 @@ async fn exported(app: &Router, pool: &PgPool) -> Value {
     assert_eq!(kinds, [&json!("command")], "{answer}");
     let package = answer["package"].clone();
     assert_eq!(package["skills"][0]["roles"], json!(["bookkeeper"]));
+    assert_eq!(package["skills"][0]["examplePrompt"], "Check the VAT.");
     let schedule = &package["schedules"][0];
     assert_eq!(schedule["prompt"], "Close the month.");
     assert!(
@@ -186,6 +187,13 @@ async fn a_package_is_reviewed_then_installed_switched_off() {
     let installed = post(&app, "bob", "/api/agent-packages/install", ask.clone()).await;
     assert_eq!(installed["installed"]["skills"], json!(["VAT rules"]));
     assert_eq!(installed["installed"]["roles"], json!([]));
+    let example: Option<String> =
+        sqlx::query_scalar("SELECT example_prompt FROM skills WHERE user_id = $1::uuid")
+            .bind(BOB)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(example.as_deref(), Some("Check the VAT."));
     assert_eq!(installed["skipped"][0]["kind"], "role", "{installed}");
     let (enabled, later): (bool, bool) = sqlx::query_as(
         "SELECT is_enabled, next_run_at > now() FROM hooks WHERE user_id = $1::uuid",

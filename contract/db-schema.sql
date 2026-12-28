@@ -3513,7 +3513,8 @@ CREATE TABLE public.skills (
     usage_count integer DEFAULT 0 NOT NULL,
     archived_at timestamp with time zone,
     curation_notes text,
-    owner_edited_at timestamp with time zone
+    owner_edited_at timestamp with time zone,
+    example_prompt text
 );
 
 

@@ -9,6 +9,10 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **`octipus://` links.** `octipus://new?prompt=…` opens the desktop app on a
+  new chat with that text, not sent. Links, on the web too, can name a `role`
+  and a `workspace`, and a `SKILL.md` can declare an `example-prompt` for
+  **Try skill**. See [links](docs/CHAT-COMMANDS.md).
 - **Import from OpenClaw.** The import dialog also reads an OpenClaw setup on
   the Octipus machine or a pasted `openclaw.json`: MCP servers (switched off,
   without credentials) and the instruction and memory files of its agents.
