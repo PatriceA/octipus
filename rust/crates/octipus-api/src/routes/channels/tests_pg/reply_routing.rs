@@ -319,3 +319,30 @@ async fn approvals_are_never_mailed() {
     by_mail.abort();
     world.stop();
 }
+
+/// In observation mode Companion cannot act, so a reply goes to the session
+/// it answers. A new message is still Companion's.
+#[tokio::test]
+async fn an_observing_companion_takes_no_replies() {
+    let world = World::start("observe").await;
+    super::super::continues::remember(
+        &world.db,
+        "telegram",
+        USER,
+        "42",
+        &["900".into()],
+        &world.routine,
+    )
+    .await
+    .unwrap();
+    world
+        .say(world.rig.channel.clone(), "42", "Rerun it", Some("900"))
+        .await;
+    assert_eq!(world.asked(&world.routine).await, ["Rerun it"]);
+    assert!(world.asked(&world.supervisor).await.is_empty());
+    world
+        .say(world.rig.channel.clone(), "42", "What is open?", None)
+        .await;
+    assert_eq!(world.asked(&world.supervisor).await, ["What is open?"]);
+    world.stop();
+}

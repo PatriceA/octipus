@@ -2310,8 +2310,8 @@ async fn a_reply_to_a_routines_message_carries_its_conversation_on() {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO companion_settings (user_id, workspace_id, enabled, supervisor_session_id, model_name)
-         SELECT user_id, workspace_id, true, id, 'group-test' FROM sessions WHERE id = $1::uuid",
+        "INSERT INTO companion_settings (user_id, workspace_id, enabled, autonomy, supervisor_session_id, model_name)
+         SELECT user_id, workspace_id, true, 'coordinate', id, 'group-test' FROM sessions WHERE id = $1::uuid",
     )
     .bind(&supervisor)
     .execute(&db)
