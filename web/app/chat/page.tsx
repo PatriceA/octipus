@@ -2873,7 +2873,15 @@ export default function ChatPage() {
       <NewSessionDialog
         key={workspaceId}
         open={showNewSessionDialog && paneVisible && !switchingWorkspace && !remoteWorkspace}
-        onClose={() => setShowNewSessionDialog(false)}
+        onClose={() => {
+          setShowNewSessionDialog(false);
+          // A link whose chat was not made must not land in the next one opened.
+          if (linkPrompt !== null || linkSkill !== null || linkRole !== null) {
+            const next = new URLSearchParams(search);
+            for (const key of ['new', 'prompt', 'skill', 'role']) next.delete(key);
+            router.replace(next.size ? `/chat?${next}` : '/chat');
+          }
+        }}
         onCreate={handleCreateSession}
       />
 

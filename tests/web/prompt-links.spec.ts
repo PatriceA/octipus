@@ -68,3 +68,11 @@ test('a link names a role, and Try skill writes the skill\'s own example', async
   await expect(composer(page)).toHaveValue('Use the skill "Weekly review".\nPlan my week.');
   expect(sent).toEqual([]);
 });
+
+test('a link whose chat was not made is not added to the next one', async ({ authenticatedPage: page }) => {
+  const sent = await setup(page);
+  await page.goto('/chat?new=1&prompt=Forget%20me');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page).toHaveURL(/\/chat$/);
+  expect(sent).toEqual([]);
+});
