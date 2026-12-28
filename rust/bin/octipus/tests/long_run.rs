@@ -4,14 +4,11 @@
 #![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../../crates/octipus-api/tests/common/mod.rs"]
-mod common;
-#[path = "../../../crates/octipus-models/tests/common/fake_provider.rs"]
-mod fake_provider;
+use crate::common;
+use crate::fake_provider;
 #[path = "long_run/seen.rs"]
 mod seen;
-#[path = "server/mod.rs"]
-mod server;
+use crate::server;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

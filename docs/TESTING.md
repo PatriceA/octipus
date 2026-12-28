@@ -150,7 +150,7 @@ night, and for a day by hand before a release.
 
 ```bash
 cd rust
-LONG_RUN_MINUTES=10 cargo test -p octipus --test long_run -- --ignored --nocapture
+LONG_RUN_MINUTES=10 cargo test -p octipus --test it long_run:: -- --ignored --nocapture
 ```
 
 ## Model evaluations

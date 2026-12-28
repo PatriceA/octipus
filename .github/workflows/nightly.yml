@@ -66,7 +66,7 @@ jobs:
           targets: wasm32-wasip2
 
       - name: Long run
-        run: cargo test --locked -p octipus --test long_run -- --ignored --nocapture
+        run: cargo test --locked -p octipus --test it long_run:: -- --ignored --nocapture
 
   web-live:
     name: Web app on the real backend

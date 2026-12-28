@@ -29,7 +29,7 @@ priority = 50
 
 # It runs as long as LONG_RUN_MINUTES says, up to a day.
 [[profile.default.overrides]]
-filter = 'binary_id(octipus::long_run)'
+filter = 'binary_id(octipus::it) & test(/^long_run::/)'
 slow-timeout = "25h"
 
 [[profile.default.overrides]]
