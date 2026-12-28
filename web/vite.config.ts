@@ -62,7 +62,8 @@ return {
     proxy: isDesktop ? undefined : {
       '/api': { target: apiTarget, changeOrigin: false, ws: true },
       '/__artifacts__': { target: apiTarget, changeOrigin: false },
-      '/a': { target: apiTarget, changeOrigin: false },
+      // A key with `^` is a pattern. Plain `/a` would also take `/app/…`.
+      '^/a(/|\\?|$)': { target: apiTarget, changeOrigin: false },
     },
   },
   build: {
