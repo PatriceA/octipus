@@ -669,7 +669,8 @@ labels reflect blast radius, not contract guarantees.
 - When a topic's backup is the same model at another provider, a failed agent now
   goes on there. It ran on the provider that had failed once more.
 - Learning reviews and the reading of a chat for facts to remember appear in the
-  usage. They were not logged.
+  usage and count toward a user's spend budget. They were not logged, so a tight
+  budget can now be used up sooner.
 - After you create a scheduled task, the page shows the list it is in. It showed the
   empty list of hooks. The form says that a bare `*` minute means on the hour, and
   the buttons in the list name their task for screen readers.

@@ -70,7 +70,8 @@ The order for each agent:
 - Where no general `background` model is set, these jobs are off. A model of the
   workspace turns them on there: from then on they read each turn, and that costs
   tokens. Their usage is logged with the workspace, and as yours when the model is
-  your own.
+  your own. It counts toward a user's spend budget, but not
+  toward the budget of a workspace.
 - **A local model here is not a privacy boundary.** It chooses who does the work of
   this workspace, not who may read it. The learning check of any workspace is shown
   the names of your skills and your proposed skills from all workspaces, and
