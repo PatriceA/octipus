@@ -582,6 +582,7 @@ async fn documents_are_queued_and_their_results_come_back_to_the_chat() {
                 attachments: vec![file],
                 ..GroupInbound::default()
             },
+            may_steer: true,
             take: None,
         },
     )

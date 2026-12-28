@@ -881,6 +881,16 @@ For a message in a thread or room with a running turn, in this order:
   the room as before (so the room steers it, and the thread gets
   `Steered: …`); a linked member's other messages are notes for the room's
   running turn (`GroupDeps::bridged_note`), governed by the room's switch.
+- **S11b review findings (fixed):** an unread steer from a bound thread
+  was answered in the room but never relayed (steered posts now carry
+  `metadata.steered`, and the relay sends their answers); requeued steers
+  ran after other members' requests (`take_next` now takes them first) and
+  read the room only up to their post (they now read up to their run); a
+  plain mention in a bound chat without threads steered (only a reply to
+  the bot or `/steer` does, `Dispatch::may_steer`). Kept: the `Steered`
+  acknowledgement in a bound thread is public, like the post it answers;
+  an unaddressed message in an active thread is context while a turn runs,
+  as in S11a; a note accepted while a run fails is dropped with it.
 
 ### Limits
 

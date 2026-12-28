@@ -890,6 +890,31 @@ async fn a_bound_channel_posts_addressed_messages_to_the_room() {
     let c = f.calls();
     assert!(c.steers.is_empty() && c.notes.is_empty());
     assert_eq!(c.dispatched[0].text, "use the staging numbers");
+    assert!(c.dispatched[0].may_steer);
+}
+
+#[tokio::test]
+async fn in_a_bound_chat_without_threads_a_plain_mention_is_a_new_request() {
+    let f = Fake {
+        group: Some(group(Some("ws"))),
+        ..Fake::new()
+    };
+    // The room never steers it: it queues as its own turn.
+    assert_eq!(handle_message(inbound(), &f).await, Ok(Outcome::Dispatched));
+    let steer = GroupInbound {
+        text: "/steer the other file".into(),
+        ..inbound()
+    };
+    assert_eq!(handle_message(steer, &f).await, Ok(Outcome::Dispatched));
+    let reply = GroupInbound {
+        mentioned: false,
+        replied_to_bot: true,
+        ..inbound()
+    };
+    assert_eq!(handle_message(reply, &f).await, Ok(Outcome::Dispatched));
+    let c = f.calls();
+    let may: Vec<bool> = c.dispatched.iter().map(|d| d.may_steer).collect();
+    assert_eq!(may, [false, true, true]);
 }
 
 #[tokio::test]

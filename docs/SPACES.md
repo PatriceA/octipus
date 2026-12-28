@@ -1025,7 +1025,9 @@ and `replay` answer 404 for a room — its creator included.
   instructions; `delivery: "context"`). Another member's request still
   queues. Notes are not stored, at most 20 wait, and they are dropped when
   the turn ends; steers the turn ends without reading go back to the front
-  of the queue as the requester's requests, unless the turn was stopped.
+  of the queue as the requester's requests, unless the turn was stopped,
+  and run next, reading the room up to then (the answer they followed
+  included).
   The room's creator or a space owner can switch **listen in on running
   turns** off in the room's mode panel (`listenIn` on
   `PUT /api/spaces/{id}/rooms/{roomId}/mode`, default on): then other posts
@@ -1218,7 +1220,10 @@ one conversation.
   made in the web room, is posted in the channel's thread.
 - **Steering and listening in.** A member's addressed message in the thread
   is posted in its room, so while their own room turn runs it steers it
-  (the thread gets `Steered: …`); a message with files never steers. A
+  (the thread gets `Steered: …`, and if the turn ends without reading it,
+  its later answer is relayed there); a message with files never steers,
+  nor, in a chat without threads, a plain mention, which is a new request
+  there (a reply to the bot or `/steer` steers). A
   linked member's other messages in the thread reach the running room turn
   as context when the room listens in; unlinked people's messages and those
   of members who may not use the space do not. The room's switch governs,

@@ -104,6 +104,9 @@ pub(crate) enum Sorted {
     AsBefore(Option<String>),
     /// Steered, noted, or answered privately: nothing more to do.
     Done(Outcome),
+    /// A `/steer`, taken off: as before with this text, for a bound
+    /// channel's room to steer (S11b).
+    Steer(String),
 }
 
 /// Sort a message in a thread where turns may run (S11). Commands, approval
@@ -139,7 +142,7 @@ pub(crate) async fn sort<D: GroupDeps + ?Sized>(
     // running turn; the others are context if the room listens in.
     if group.workspace_id.is_some() {
         if addressed {
-            return Ok(Sorted::AsBefore(steer.map(str::to_owned)));
+            return Ok(steer.map_or(Sorted::AsBefore(None), |t| Sorted::Steer(t.to_owned())));
         }
         if (text.is_empty() && !msg.has_files) || !deps.is_group_active(group).await? {
             return Ok(Sorted::AsBefore(None));

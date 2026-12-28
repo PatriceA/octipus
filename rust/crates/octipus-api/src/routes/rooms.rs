@@ -235,6 +235,7 @@ pub(crate) async fn listen_turn(
         requester_name: name,
         message_id: question.to_owned(),
         enqueued_at: chrono::Utc::now(),
+        again: false,
     };
     Ok(queue::enqueue(state, room_id, req).ok())
 }
@@ -797,15 +798,26 @@ async fn post_and_queue(
     let room = &access.room.id;
     // While a turn runs (steering S11b): the requester's addressed post goes
     // into it; an answer to an interactive block is a request of its own.
-    let bridged_files = BRIDGED
-        .try_with(|b| b["hasFiles"] == Value::Bool(true))
+    // A bound channel's message with files, or a plain mention in a chat
+    // without threads (a new request there), is never steered.
+    let bridged_no_steer = BRIDGED
+        .try_with(|b| b["hasFiles"] == Value::Bool(true) || b["noSteer"] == Value::Bool(true))
         .unwrap_or(false);
     if addressed
         && inline.is_none()
-        && !bridged_files
+        && !bridged_no_steer
         && can(Some(&access.role), "run_agent")
         && queue::steer(room, actor, &message_id, content)
     {
+        // Its answer, if the turn ends without reading it and it runs again,
+        // is relayed to a bound thread like any other.
+        sqlx::query(
+            "UPDATE messages SET metadata = coalesce(metadata, '{}'::jsonb) || '{\"steered\": true}'::jsonb
+             WHERE id = $1::uuid",
+        )
+        .bind(&message_id)
+        .execute(sp.db)
+        .await?;
         body["delivery"] = json!("steered");
         return Ok(body);
     }

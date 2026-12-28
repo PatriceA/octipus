@@ -88,6 +88,10 @@ pub(crate) struct Dispatch {
     pub(crate) context: String,
     pub(crate) message: GroupInbound,
     pub(crate) take: Option<Take>,
+    /// It may steer the member's running room turn of a bound thread
+    /// (S11b): in a chat without threads only a reply to the bot or a
+    /// `/steer` may, a plain mention there is a new request.
+    pub(crate) may_steer: bool,
 }
 
 /// `GroupOutcome`.
@@ -491,10 +495,15 @@ pub(crate) async fn handle_message<D: GroupDeps + ?Sized>(
     deps.seen(&msg, &group);
     // While a turn runs in the thread (S11). `join`, `leave` and `take
     // this` keep their meaning.
+    let mut steer_cmd = false;
     if command.is_none() && parse_take(&msg.text).is_none() {
         match group_steer::sort(&msg, &group, &at, deps).await? {
             Sorted::Done(outcome) => return Ok(outcome),
             Sorted::AsBefore(Some(text)) => msg.text = text,
+            Sorted::Steer(text) => {
+                msg.text = text;
+                steer_cmd = true;
+            }
             Sorted::AsBefore(None) => {}
         }
     }
@@ -553,7 +562,8 @@ pub(crate) async fn handle_message<D: GroupDeps + ?Sized>(
     } else {
         Outcome::Dispatched
     };
-    dispatch_message(msg, member, group, take, deps).await;
+    let may_steer = steer_cmd || msg.replied_to_bot || msg.reply_thread != MAIN_THREAD;
+    dispatch_message(msg, member, group, take, may_steer, deps).await;
     Ok(outcome)
 }
 
@@ -563,6 +573,7 @@ async fn dispatch_message<D: GroupDeps + ?Sized>(
     member: Member,
     group: GroupChannel,
     take: Option<Take>,
+    may_steer: bool,
     deps: &D,
 ) {
     // Read even for a short "yes": the model needs the thread if it answers no prompt.
@@ -584,6 +595,7 @@ async fn dispatch_message<D: GroupDeps + ?Sized>(
         context,
         message: msg,
         take,
+        may_steer,
     })
     .await;
 }
@@ -716,6 +728,7 @@ pub(crate) async fn handle_reaction<D: GroupDeps + ?Sized>(
             ..GroupInbound::default()
         },
         take: Some(take),
+        may_steer: false,
     })
     .await;
     Ok(Outcome::Taken)
@@ -1089,8 +1102,9 @@ async fn bridged_reply(state: &Arc<AppState>, d: &Dispatch) -> Result<Option<Str
         d.text.as_str()
     };
     let body = serde_json::json!({ "content": content, "addressed": true }).to_string();
+    let no_steer = !d.may_steer;
     let bridged = serde_json::json!({ "channelType": d.group.channel_type,
-        "messageId": d.message.message, "hasFiles": d.message.has_files });
+        "messageId": d.message.message, "hasFiles": d.message.has_files, "noSteer": no_steer });
     let posted = crate::routes::rooms::BRIDGED
         .scope(
             bridged,

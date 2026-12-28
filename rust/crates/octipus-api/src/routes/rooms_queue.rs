@@ -47,6 +47,9 @@ pub(super) struct Request {
     pub(super) requester_name: String,
     pub(super) message_id: String,
     pub(super) enqueued_at: DateTime<Utc>,
+    /// A steer the previous turn never read (S11b): it runs first, and it
+    /// reads the room up to now, the answer it followed included.
+    pub(super) again: bool,
 }
 
 struct Running {
@@ -186,11 +189,7 @@ async fn drain(state: Arc<AppState>, room: String) {
             if s.waiting.is_empty() {
                 break;
             }
-            // `takeNext`: the oldest request of another member, else the oldest.
-            let at = last
-                .as_ref()
-                .and_then(|l| s.waiting.iter().position(|q| &q.requester_id != l))
-                .unwrap_or(0);
+            let at = take_next(&s.waiting, last.as_deref());
             let req = s.waiting.remove(at);
             let abort = CancellationToken::new();
             s.running = Some(Running {
@@ -322,6 +321,16 @@ pub(super) fn cancel_queued(
     true
 }
 
+/// `takeNext`: a steer the last turn never read, else the oldest request of
+/// another member than the one just answered, else the oldest.
+fn take_next(waiting: &[Request], last: Option<&str>) -> usize {
+    waiting
+        .iter()
+        .position(|q| q.again)
+        .or_else(|| last.and_then(|l| waiting.iter().position(|q| q.requester_id != l)))
+        .unwrap_or(0)
+}
+
 /// The steers a turn ended without reading, back at the front of the
 /// queue as their requester's requests.
 fn requeue(state: &AppState, room: &str, unread: &[UnreadSteer], req: &Request) {
@@ -332,6 +341,7 @@ fn requeue(state: &AppState, room: &str, unread: &[UnreadSteer], req: &Request) 
             requester_name: req.requester_name.clone(),
             message_id: u.label.message_id.clone(),
             enqueued_at: Utc::now(),
+            again: true,
         })
         .collect();
     if let Some(s) = rooms().get_mut(room) {
@@ -447,6 +457,7 @@ pub(super) async fn handle_room_message(
         requester_name: name,
         message_id: message_id.to_owned(),
         enqueued_at: Utc::now(),
+        again: false,
     };
     Ok(enqueue(state, room, req))
 }
@@ -612,12 +623,15 @@ async fn answer(
         "SELECT {} FROM messages m
           WHERE m.session_id = $1::uuid AND m.role IN ('user','assistant')
             AND m.created_at < $2::timestamptz AND ($3::timestamptz IS NULL OR m.created_at > $3::timestamptz)
+            AND m.id <> $4::uuid
           ORDER BY m.created_at, m.id",
         message_cols()
     )))
     .bind(room)
-    .bind(&posted_at)
+    // A steer that comes back reads what happened after it was posted.
+    .bind(if req.again { iso(Utc::now()) } else { posted_at.clone() })
     .bind(since.as_deref())
+    .bind(&req.message_id)
     .fetch_all(&mut *c)
     .await?;
     let lines: Vec<Line> = views(&mut c, rows)
@@ -1085,6 +1099,7 @@ mod tests {
             requester_name: who.into(),
             message_id: m.into(),
             enqueued_at: Utc::now(),
+            again: false,
         };
         {
             let mut map = rooms();
@@ -1109,6 +1124,7 @@ mod tests {
             requester_name: "Anna".into(),
             message_id: "m1".into(),
             enqueued_at: Utc::now(),
+            again: false,
         };
         let steering = Steering::default();
         {
@@ -1142,5 +1158,23 @@ mod tests {
         assert_eq!(queued[0]["messageId"], "m2");
         assert_eq!(queued[0]["requesterId"], "anna");
         assert_eq!(clear_queue(&state, &room), 1);
+    }
+
+    #[test]
+    fn a_steer_that_comes_back_runs_before_other_members() {
+        let r = |who: &str, again: bool| Request {
+            requester_id: who.into(),
+            requester_name: who.into(),
+            message_id: who.into(),
+            enqueued_at: Utc::now(),
+            again,
+        };
+        // Anna was just answered: Ben's request would come first...
+        let waiting = [r("anna", false), r("ben", false)];
+        assert_eq!(take_next(&waiting, Some("anna")), 1);
+        // ...but not before Anna's steer that the turn never read.
+        let waiting = [r("anna", true), r("ben", false)];
+        assert_eq!(take_next(&waiting, Some("anna")), 0);
+        assert_eq!(take_next(&[r("ben", false), r("anna", false)], None), 0);
     }
 }
