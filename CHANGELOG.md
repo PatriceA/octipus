@@ -190,6 +190,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
+- **Antigravity ACP by default on agy 1.6.4 and newer.** Steering reaches an
+  active turn, and the private MCP config allows tool calls over three minutes.
+  Older or unrecognized versions still default to stream-json, which operators
+  can also select explicitly.
+
 - **A pipeline that hits a usage limit resumes by itself.** It no longer asks
   whether to retry: it waits for the reset the provider reported, or an hour.
   It does not ask you to review the replay either, so work the interrupted

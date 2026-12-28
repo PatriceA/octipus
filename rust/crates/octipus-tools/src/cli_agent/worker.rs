@@ -923,6 +923,10 @@ pub trait WorkerHost: Send + Sync {
     fn cli_binary(&self, binary: &str) -> String {
         binary.to_owned()
     }
+    /// The version of the configured Antigravity executable, when known.
+    fn antigravity_version(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async { None })
+    }
     /// `codexRuntimeInfo(env, cwd)`: `{ model?, effort?, contextWindow? }`.
     fn codex_runtime_info(&self, _env: &Env, _cwd: &Path) -> BoxFuture<'_, Value> {
         Box::pin(async { json!({}) })
@@ -3014,6 +3018,14 @@ impl CliWorker {
             muse_env.clone().unwrap_or_default(),
             setup.home.clone(),
         );
+        let antigravity_version = if adapter == "Antigravity"
+            && setup.connection.is_some()
+            && get(&setup.process_env, "OCTIPUS_ANTIGRAVITY_TRANSPORT") != Some("stream-json")
+        {
+            self.host.antigravity_version().await
+        } else {
+            None
+        };
         let connection = setup.connection.clone().map(|mut c| {
             let iteration = self.lock().iteration;
             let max = self.lock().max_iterations;
@@ -3025,6 +3037,7 @@ impl CliWorker {
             c.max_iterations = Some(f64::from(max.saturating_sub(iteration).max(1)));
             c.space = setup.space.is_some();
             c.personal = owner.is_some();
+            c.antigravity_version = antigravity_version;
             c.muse.clone_from(&muse);
             c
         });
