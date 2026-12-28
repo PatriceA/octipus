@@ -53,11 +53,17 @@ pub fn fill(mut file: File, new: bool, path: &Path, bytes: &[u8]) -> Result<()> 
 #[cfg(target_os = "linux")]
 fn reserve(file: &File, len: usize) -> Result<()> {
     use rustix::fs::FallocateFlags;
-    use rustix::io::Errno;
     if len == 0 {
         return Ok(());
     }
-    match rustix::fs::fallocate(file, FallocateFlags::KEEP_SIZE, 0, len as u64) {
+    let answer = rustix::fs::fallocate(file, FallocateFlags::KEEP_SIZE, 0, len as u64);
+    reserved(file, answer)
+}
+
+#[cfg(target_os = "linux")]
+fn reserved(file: &File, answer: rustix::io::Result<()>) -> Result<()> {
+    use rustix::io::Errno;
+    match answer {
         Err(e @ (Errno::NOSPC | Errno::DQUOT)) => {
             // Some file systems keep what they could reserve; this gives it back.
             file.set_len(file.metadata()?.len())?;
@@ -98,6 +104,8 @@ pub async fn save_async(path: PathBuf, bytes: Vec<u8>) -> Result<()> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    #[cfg(target_os = "linux")]
+    use std::os::unix::fs::MetadataExt as _;
 
     #[test]
     fn replaces_the_content_and_keeps_the_file() {
@@ -113,7 +121,8 @@ mod tests {
         assert!(save(dir.path(), b"new").is_err());
     }
 
-    /// A size no disk has room for stands for the full disk.
+    /// The answer of a full disk is made up: asking for more than there is
+    /// takes all of it for a while, from every other program too.
     #[cfg(target_os = "linux")]
     #[test]
     fn no_space_changes_nothing() {
@@ -121,7 +130,12 @@ mod tests {
         let path = dir.path().join("a");
         std::fs::write(&path, "precious").unwrap();
         let (file, _) = open(&path).unwrap();
-        assert!(reserve(&file, 1 << 42).is_err_and(|e| e.kind() == ErrorKind::StorageFull));
+        let blocks = || file.metadata().unwrap().blocks();
+        let before = blocks();
+        reserve(&file, 1 << 20).unwrap();
+        let full = reserved(&file, Err(rustix::io::Errno::NOSPC));
+        assert!(full.is_err_and(|e| e.kind() == ErrorKind::StorageFull));
+        assert!(blocks() <= before.max(8), "kept what it reserved");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "precious");
     }
 }
