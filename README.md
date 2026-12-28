@@ -41,9 +41,12 @@ volumes, and deployment settings.
 
 ### Native install
 
-Install Git, Bash, curl, a C/C++ toolchain, and [Rust](https://rustup.rs). The
-installer builds `octipus` and `octipus-mcp` and puts the binaries and the
-`octi` launcher in `~/.local/bin`.
+Install Bash, curl and tar. The installer downloads the release archive for
+your platform from [GitHub Releases](https://github.com/PatriceA/octipus/releases),
+verifies its SHA-256, puts `octipus`, `octipus-mcp` and the `octi` launcher in
+`~/.local/bin` and the web app, migrations and docs in `~/.octipus/app`. It
+needs no compiler: about 170 MB of download, 330 MB on disk (before the data directory)
+and a few seconds plus the download before setup.
 
 This example uses a running Ollama with a model you have already downloaded.
 
@@ -52,15 +55,19 @@ curl -fsSL https://raw.githubusercontent.com/PatriceA/octipus/main/scripts/insta
   OCTIPUS_SETUP_PROVIDER=ollama OCTIPUS_SETUP_MODEL='your-installed-model' bash -s -- --quick
 ```
 
-Quick setup on Linux x86_64 uses bundled PostgreSQL with pgvector. Use WSL2 or
-Docker on Windows. The native installer also supports macOS and ARM Linux with
-an external PostgreSQL instance that has pgvector. Supply a built web bundle
-through `OCTIPUS_WEB_DIST` for the browser UI at
-[http://localhost:3005](http://localhost:3005). A fresh install without a web
-bundle serves the API.
+Release archives exist for Linux x86_64, and when their builds succeed for
+ARM Linux and Apple Silicon macOS. Quick setup on Linux x86_64 uses bundled
+PostgreSQL with pgvector; elsewhere use an external PostgreSQL instance that
+has pgvector. Use WSL2 or Docker on Windows. The browser UI is served at
+[http://localhost:3005](http://localhost:3005).
 
-See the [installation guide](docs/INSTALLATION.md) for building the browser
-bundle from source, external PostgreSQL, and headless setup.
+On a platform without an archive, with `--from-source`, or when
+`~/.octipus/app` is already a Git checkout, the installer builds from source
+instead: that needs Git, a C/C++ toolchain and [Rust](https://rustup.rs),
+about 5.5 GB of disk, up to 10 GB of RAM and roughly ten minutes on a fast
+machine, and installs no web UI unless `OCTIPUS_WEB_DIST` names a built bundle.
+See the [installation guide](docs/INSTALLATION.md) for building from source,
+external PostgreSQL, and headless setup.
 
 ### Clients and models
 
