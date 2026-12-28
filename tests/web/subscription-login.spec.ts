@@ -125,7 +125,7 @@ test('My models says what each CLI takes and accepts a Claude token', async ({ a
   await form.getByLabel('Provider').selectOption('cli');
   await expect(form).toContainText('can be Claude Code (cli/claude-code) or Codex (cli/codex)');
   await form.getByLabel('Model id').fill('cli/codex');
-  await expect(form).toContainText('A ChatGPT subscription cannot be added as a personal model.');
+  await expect(form).toContainText('Use an OpenAI API key or sign in with your own ChatGPT account.');
   await form.getByLabel('Model id').fill('cli/claude-code');
   await expect(form).toContainText('An API key avoids the question.');
   await form.getByLabel('Short name').fill('mine');

@@ -144,7 +144,7 @@ const DOMAIN_FAMILIES: [(&str, &str, &str); 11] = [
 pub(crate) fn app_exposition(uptime: std::time::Duration, db_up: u8, storage_up: u8) -> String {
     #[allow(clippy::cast_precision_loss)] // milliseconds since start
     let uptime = uptime.as_millis() as f64 / 1000.0;
-    let version = crate::routes::plugin_market::index::app_version()
+    let version = octipus_core::install::version()
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace('\n', "\\n");

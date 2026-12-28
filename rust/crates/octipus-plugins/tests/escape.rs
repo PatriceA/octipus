@@ -4,7 +4,7 @@
 //! host API scopes it was not granted. Every attempt must fail.
 #![allow(clippy::unwrap_used)] // test helpers outside #[test] fns
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::Duration;

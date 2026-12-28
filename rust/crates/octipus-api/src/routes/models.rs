@@ -7,6 +7,8 @@
 pub(crate) mod admin;
 #[path = "models_cli.rs"]
 pub(crate) mod cli;
+#[path = "models_codex_login.rs"]
+pub(crate) mod codex_login;
 #[path = "models_hwfit.rs"]
 mod hwfit;
 #[path = "models_me.rs"]
@@ -144,6 +146,18 @@ pub(crate) fn mount() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         ),
         (r("GET", "/api/me/models"), get(me::list)),
         (r("POST", "/api/me/models"), post(me::post)),
+        (
+            r("POST", "/api/me/models/codex/login"),
+            post(codex_login::start),
+        ),
+        (
+            r("GET", "/api/me/models/codex/login"),
+            get(codex_login::status),
+        ),
+        (
+            r("DELETE", "/api/me/models/codex/login"),
+            delete(codex_login::cancel),
+        ),
         (r("PATCH", "/api/me/models/{slug}"), patch(me::patch)),
         (r("DELETE", "/api/me/models/{slug}"), delete(me::delete)),
     ]
@@ -266,8 +280,11 @@ pub(crate) async fn usage(
     let user = p.user.as_ref().map(|u| u.id.as_str()).unwrap_or_default();
     let since = since(q.as_deref())?;
     let reg = ModelRegistry::new(state.db()?.clone());
-    let totals = reg.get_user_stats(user, since.as_deref()).await?;
-    let by_model = reg.get_user_stats_by_model(user, since.as_deref()).await?;
+    // Two full aggregates over cost_log, polled by the phone: run side by side.
+    let (totals, by_model) = tokio::try_join!(
+        reg.get_user_stats(user, since.as_deref()),
+        reg.get_user_stats_by_model(user, since.as_deref()),
+    )?;
     Ok(Reply::ok(
         json!({ "stats": to_json(&totals)?, "byModel": to_json(&by_model)? }),
     ))

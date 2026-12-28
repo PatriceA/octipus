@@ -13,7 +13,6 @@
     "cases",
     "channels",
     "chat",
-    "code-index",
     "companion",
     "contacts",
     "context-hooks",
@@ -2326,6 +2325,21 @@
       "group": "models"
     },
     {
+      "method": "POST",
+      "path": "/api/me/models/codex/login",
+      "group": "models"
+    },
+    {
+      "method": "GET",
+      "path": "/api/me/models/codex/login",
+      "group": "models"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/me/models/codex/login",
+      "group": "models"
+    },
+    {
       "method": "PATCH",
       "path": "/api/me/models/{slug}",
       "group": "models"
@@ -2824,26 +2838,6 @@
       "method": "DELETE",
       "path": "/api/email/uploads/{id}",
       "group": "email"
-    },
-    {
-      "method": "POST",
-      "path": "/api/code-index/cocoindex/{side}/embeddings",
-      "group": "code-index"
-    },
-    {
-      "method": "GET",
-      "path": "/api/code-index/cocoindex",
-      "group": "code-index"
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/code-index/cocoindex",
-      "group": "code-index"
-    },
-    {
-      "method": "POST",
-      "path": "/api/code-index/cocoindex/install",
-      "group": "code-index"
     },
     {
       "method": "POST",

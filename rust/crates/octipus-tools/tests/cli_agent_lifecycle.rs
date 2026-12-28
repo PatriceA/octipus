@@ -239,6 +239,16 @@ fn launch(
     settings: &CliSettings,
     var: &dyn Fn(&str) -> Option<String>,
 ) -> (Result<BuiltCommand, String>, String) {
+    launch_for_version(root, adapter, settings, var, None)
+}
+
+fn launch_for_version(
+    root: &std::path::Path,
+    adapter: &str,
+    settings: &CliSettings,
+    var: &dyn Fn(&str) -> Option<String>,
+    antigravity_version: Option<&str>,
+) -> (Result<BuiltCommand, String>, String) {
     let command = root.join("native bridge/octipus-mcp").display().to_string();
     let env = BuildEnv {
         tmp_dir: root.join("tmp"),
@@ -258,6 +268,7 @@ fn launch(
             name: "host tools".into(),
         }]),
         shell_guard: true,
+        antigravity_version: antigravity_version.map(str::to_owned),
         ..CliConnection::default()
     };
     let built = build(
@@ -392,7 +403,7 @@ fn codex_app_server_launch_carries_the_scope_into_the_thread() {
     let (built, command) = native_launch(root.path(), "Codex CLI");
     assert_eq!(built.args, ["app-server", "--strict-config"]);
     let launch = built.codex_app.unwrap();
-    assert_eq!(launch.thread["approvalPolicy"], "never");
+    assert_eq!(launch.thread["approvalPolicy"], "on-request");
     assert_eq!(launch.thread["ephemeral"], true);
     assert_eq!(launch.input[0]["text"], "QA launch config");
     let config = &launch.thread["config"];
@@ -414,6 +425,55 @@ fn codex_app_server_launch_carries_the_scope_into_the_thread() {
         config["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
         "octipus cli-shell-guard"
     );
+}
+
+#[tokio::test]
+async fn codex_app_server_relays_a_native_command_approval() {
+    use octipus_tools::cli_agent::PermissionFn;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    let root = tempfile::tempdir().unwrap();
+    let mut spec = spec(
+        root.path(),
+        r#"
+        IFS= read -r line
+        printf '%s\n' '{"id":1,"result":{}}'
+        IFS= read -r line
+        IFS= read -r line
+        printf '%s\n' '{"id":2,"result":{"thread":{"id":"th"}}}'
+        IFS= read -r line
+        IFS= read -r line
+        printf '%s\n' '{"id":3,"result":{"turn":{"id":"t"}}}'
+        printf '%s\n' '{"id":"permit","method":"item/commandExecution/requestApproval","params":{"threadId":"th","turnId":"t","command":"printf hello"}}'
+        IFS= read -r line
+        case "$line" in
+            *'"id":"permit"'*'"decision":"accept"'*) ;;
+            *) exit 11 ;;
+        esac
+        printf '%s\n' '{"method":"item/completed","params":{"threadId":"th","turnId":"t","item":{"type":"agentMessage","id":"a","text":"Approved"}}}'
+        printf '%s\n' '{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"t","status":"completed"}}}'
+    "#,
+    );
+    spec.adapter = "Codex CLI".into();
+    spec.timeout = Some(Duration::from_secs(3));
+    spec.built.codex_app = Some(CodexLaunch {
+        thread: serde_json::Map::from_iter([("approvalPolicy".into(), json!("on-request"))]),
+        ..CodexLaunch::default()
+    });
+    let approval: PermissionFn = Arc::new(|request| {
+        Box::pin(async move {
+            assert_eq!(request["codexNativeApproval"], true);
+            assert_eq!(request["request"]["tool_name"], "Bash");
+            assert_eq!(request["request"]["input"]["command"], "printf hello");
+            Ok(json!({ "response": { "response": { "behavior": "allow" } } }))
+        })
+    });
+    let mut parser = CliOutputParser::new(root.path());
+    let outcome = run_cli(&spec, &mut parser, Some(approval), |_| {})
+        .await
+        .unwrap();
+    assert_eq!(outcome.result, RunResult::Completed("Approved".into()));
 }
 
 #[tokio::test]
@@ -468,6 +528,91 @@ fn antigravity_agent_definition_launches_native_mcp_without_node_arguments() {
     assert_eq!(definition["mcpServers"][0]["command"], command);
     assert_eq!(definition["mcpServers"][0]["args"], serde_json::json!([]));
     assert_eq!(definition["tools"], serde_json::json!([]));
+}
+
+#[test]
+fn antigravity_acp_uses_only_the_private_bridge_with_the_long_timeout() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let original = root.path().join("home/.gemini/config");
+    std::fs::create_dir_all(&original).unwrap();
+    let inherited = br#"{"mcpServers":{"other":{"command":"irrelevant"}}}"#;
+    std::fs::write(original.join("mcp_config.json"), inherited).unwrap();
+    let (built, command) = launch_for_version(
+        root.path(),
+        "Antigravity",
+        &CliSettings::default(),
+        &|_| None,
+        Some("1.6.4\n"),
+    );
+    let built = built.unwrap();
+    let home = &built.cleanup_paths[0];
+    let path = home.join(".gemini/config/mcp_config.json");
+    let conf: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(conf["mcpServers"].as_object().unwrap().len(), 1);
+    let bridge = &conf["mcpServers"]["octipus"];
+    assert_eq!(bridge["command"], command);
+    assert_eq!(bridge["args"], serde_json::json!([]));
+    assert_eq!(bridge["timeoutSeconds"], 7200);
+    assert_eq!(bridge["env"]["OCTIPUS_AGENT_URL"], "http://127.0.0.1:1");
+    assert!(
+        bridge["env"]
+            .get("OCTIPUS_AGENT_CALL_LIMIT_SECONDS")
+            .is_none()
+    );
+    assert_eq!(
+        built.acp.unwrap().session["mcpServers"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        std::fs::read(original.join("mcp_config.json")).unwrap(),
+        inherited
+    );
+}
+
+#[test]
+fn antigravity_selects_acp_only_for_a_verified_version_or_an_explicit_opt_in() {
+    let root = tempfile::tempdir().unwrap();
+    for (version, mode, acp, managed) in [
+        (Some("1.6.4"), None, true, true),
+        (Some("1.10.0"), None, true, true),
+        (Some("1.6.3"), None, false, false),
+        (Some("1.6.4-beta"), None, false, false),
+        (None, None, false, false),
+        (Some("1.6.4"), Some("stream-json"), false, false),
+        (Some("1.6.4"), Some("acp"), true, true),
+        (Some("1.6.3"), Some("acp"), true, false),
+        (None, Some("acp"), true, false),
+    ] {
+        let var = |key: &str| {
+            if key == "OCTIPUS_ANTIGRAVITY_TRANSPORT" {
+                mode.map(str::to_owned)
+            } else {
+                None
+            }
+        };
+        let (built, _) = launch_for_version(
+            root.path(),
+            "Antigravity",
+            &CliSettings::default(),
+            &var,
+            version,
+        );
+        let built = built.unwrap();
+        assert_eq!(built.acp.is_some(), acp, "{version:?} {mode:?}");
+        assert_eq!(
+            built.cleanup_paths[0]
+                .join(".gemini/config/mcp_config.json")
+                .exists(),
+            managed,
+            "{version:?} {mode:?}"
+        );
+    }
 }
 
 /// Copilot gets a home that says who is signed in and nothing else of the

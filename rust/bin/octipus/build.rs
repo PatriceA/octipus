@@ -17,7 +17,9 @@
 //! A second, server-only bundle (`pg17-bundle.tar.gz`, Postgres 17 + the same
 //! pgvector) serves `import-pglite` alone: Octipus v0.1 and v0.2 shipped
 //! PGlite 0.3.x, whose clusters are Postgres 17 and which Postgres 18 cannot
-//! open. Client tools, headers and PL/Python are left out of it.
+//! open. Client tools, headers and PL/Python are left out of it. It is staged
+//! only with the `legacy-pglite-import` feature (29 MB per binary); without it
+//! the file is empty and such an import fails with a message.
 
 use std::env;
 use std::fs;
@@ -102,6 +104,10 @@ fn main() {
         &main,
         &target,
     );
+    if env::var_os("CARGO_FEATURE_LEGACY_PGLITE_IMPORT").is_none() {
+        write(&legacy_out, b"");
+        return;
+    }
     let legacy = Bundle {
         postgres: LEGACY_POSTGRES,
         postgres_sha256: pin.legacy_postgres_sha256,

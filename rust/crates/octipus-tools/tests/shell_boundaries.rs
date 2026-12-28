@@ -134,7 +134,7 @@ fn isolated_browser_cache_and_host_grants() {
         let output = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "isolated_browser_cache_and_host_grants",
+                "shell_boundaries::isolated_browser_cache_and_host_grants",
                 "--nocapture",
             ])
             .env_clear()

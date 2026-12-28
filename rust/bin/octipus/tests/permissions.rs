@@ -2,8 +2,7 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../../crates/octipus-api/tests/common/mod.rs"]
-mod common;
+use crate::common;
 #[path = "permissions/expected.rs"]
 mod expected;
 #[path = "permissions/found.rs"]
@@ -12,8 +11,7 @@ mod found;
 mod requests;
 #[path = "permissions/seed.rs"]
 mod seed;
-#[path = "server/mod.rs"]
-mod server;
+use crate::server;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -277,6 +275,9 @@ impl World {
             let on = format!("WS while alice calls {operation}");
             self.listen(&on, Duration::from_millis(5)).await;
         }
+        // Reading a skill counts the use in a write up to 5 s later. Let it
+        // land in this baseline, not in a stranger's call after it.
+        tokio::time::sleep(Duration::from_millis(5500)).await;
         self.before = alices_rows(&self.db, &self.rows).await;
     }
 

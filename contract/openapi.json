@@ -12321,374 +12321,6 @@
         "x-unvalidated": true
       }
     },
-    "/api/code-index/cocoindex": {
-      "delete": {
-        "operationId": "delete /api/code-index/cocoindex",
-        "responses": {
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Authentication required"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Admin access required (heuristic, see x-admin-check)"
-          },
-          "default": {
-            "description": "Response body not declared by the route; the conformance baseline records it."
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          },
-          {
-            "bearerToken": []
-          }
-        ],
-        "tags": [
-          "code-index"
-        ],
-        "x-admin-check": true,
-        "x-auth": "session",
-        "x-unvalidated": true
-      },
-      "get": {
-        "operationId": "get /api/code-index/cocoindex",
-        "responses": {
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Authentication required"
-          },
-          "default": {
-            "description": "Response body not declared by the route; the conformance baseline records it."
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          },
-          {
-            "bearerToken": []
-          }
-        ],
-        "tags": [
-          "code-index"
-        ],
-        "x-auth": "session",
-        "x-unvalidated": true
-      }
-    },
-    "/api/code-index/cocoindex/install": {
-      "post": {
-        "operationId": "post /api/code-index/cocoindex/install",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "properties": {
-                  "embeddingModel": {
-                    "maxLength": 200,
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "embeddingSource": {
-                    "anyOf": [
-                      {
-                        "const": "local",
-                        "type": "string"
-                      },
-                      {
-                        "const": "octipus",
-                        "type": "string"
-                      }
-                    ]
-                  },
-                  "workspacePath": {
-                    "maxLength": 4096,
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "workspacePath"
-                ],
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Authentication required"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Admin access required (heuristic, see x-admin-check)"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "const": "Invalid request data"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Validation failed"
-          },
-          "default": {
-            "description": "Response body not declared by the route; the conformance baseline records it."
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          },
-          {
-            "bearerToken": []
-          }
-        ],
-        "tags": [
-          "code-index"
-        ],
-        "x-admin-check": true,
-        "x-auth": "session",
-        "x-capabilities": [
-          "embedding"
-        ]
-      }
-    },
-    "/api/code-index/cocoindex/{side}/embeddings": {
-      "post": {
-        "operationId": "post /api/code-index/cocoindex/:side/embeddings",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "side",
-            "required": true,
-            "schema": {
-              "anyOf": [
-                {
-                  "const": "document",
-                  "type": "string"
-                },
-                {
-                  "const": "query",
-                  "type": "string"
-                }
-              ]
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "properties": {
-                  "encoding_format": {
-                    "type": "string"
-                  },
-                  "input": {
-                    "anyOf": [
-                      {
-                        "maxLength": 8000000,
-                        "type": "string"
-                      },
-                      {
-                        "items": {
-                          "maxLength": 8000000,
-                          "type": "string"
-                        },
-                        "maxItems": 64,
-                        "minItems": 1,
-                        "type": "array"
-                      }
-                    ]
-                  },
-                  "input_type": {
-                    "anyOf": [
-                      {
-                        "const": "document",
-                        "type": "string"
-                      },
-                      {
-                        "const": "query",
-                        "type": "string"
-                      }
-                    ]
-                  },
-                  "model": {
-                    "maxLength": 200,
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "model",
-                  "input"
-                ],
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Authentication required"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Admin access required (heuristic, see x-admin-check)"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "const": "Invalid request data"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Validation failed"
-          },
-          "default": {
-            "description": "Response body not declared by the route; the conformance baseline records it."
-          }
-        },
-        "security": [
-          {
-            "sessionCookie": []
-          },
-          {
-            "bearerToken": []
-          }
-        ],
-        "tags": [
-          "code-index"
-        ],
-        "x-admin-check": true,
-        "x-auth": "session",
-        "x-capabilities": [
-          "embedding"
-        ]
-      }
-    },
     "/api/companion/goals": {
       "get": {
         "operationId": "get /api/companion/goals",
@@ -29428,6 +29060,185 @@
           },
           "default": {
             "description": "Response body not declared by the route; the conformance baseline records it."
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "tags": [
+          "models"
+        ],
+        "x-auth": "session"
+      }
+    },
+    "/api/me/models/codex/login": {
+      "get": {
+        "operationId": "readPersonalCodexLogin",
+        "summary": "Read your personal Codex sign-in status",
+        "responses": {
+          "200": {
+            "description": "Personal sign-in status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "idle",
+                        "starting",
+                        "pending",
+                        "cancelling",
+                        "ready",
+                        "failed"
+                      ]
+                    },
+                    "verificationUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "userCode": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "tags": [
+          "models"
+        ],
+        "x-auth": "session"
+      },
+      "post": {
+        "operationId": "startPersonalCodexLogin",
+        "summary": "Start a personal Codex ChatGPT device sign-in",
+        "responses": {
+          "202": {
+            "description": "Starting sign-in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "idle",
+                        "starting",
+                        "pending",
+                        "cancelling",
+                        "ready",
+                        "failed"
+                      ]
+                    },
+                    "verificationUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "userCode": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "409": {
+            "description": "Sign-in already in progress"
+          },
+          "503": {
+            "description": "Too many sign-ins in progress"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "tags": [
+          "models"
+        ],
+        "x-auth": "session"
+      },
+      "delete": {
+        "operationId": "cancelPersonalCodexLogin",
+        "summary": "Cancel your pending Codex sign-in",
+        "responses": {
+          "200": {
+            "description": "Personal sign-in status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "idle",
+                        "starting",
+                        "pending",
+                        "cancelling",
+                        "ready",
+                        "failed"
+                      ]
+                    },
+                    "verificationUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "userCode": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
           }
         },
         "security": [

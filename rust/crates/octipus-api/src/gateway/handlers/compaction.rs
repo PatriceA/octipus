@@ -213,7 +213,13 @@ async fn compact_cli(
         Some(r) => crate::cli_host::credential_owner(state, r, Some(requester)).await?,
         None => None,
     };
-    if owner.as_ref().map(|o| o.user_id.as_str()) != record["credentialOwner"].as_str() {
+    if owner.as_ref().map(|o| o.user_id.as_str()) != record["credentialOwner"].as_str()
+        || owner
+            .as_ref()
+            .and_then(CredentialOwner::chatgpt_scope)
+            .as_deref()
+            != record["credentialScope"].as_str()
+    {
         return Err("CLI session credentials no longer match its model.".into());
     }
     let settings = row
@@ -229,7 +235,7 @@ async fn compact_cli(
     // The vendor's failure text can echo the credentials it ran with.
     let secrets: Vec<String> = owner
         .iter()
-        .map(|o| o.token.clone())
+        .filter_map(|o| o.token.clone())
         .chain(provider_env.iter().map(|(_, v)| v.clone()))
         .filter(|v| !v.is_empty())
         .chain(

@@ -508,6 +508,11 @@ async fn start_detached(ctx: &Ctx) -> std::io::Result<std::process::Child> {
     let mut backend = Command::new(&ctx.exe);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     ssh_agent::configure(&mut backend, ssh_agent::Host::current()).await;
+    // glibc's default of 8 arenas per core left ~170 MB of a 266 MB RSS in
+    // fragmented arenas; an explicit setting wins.
+    if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+        backend.env("MALLOC_ARENA_MAX", "2");
+    }
     let child = detached(
         backend
             .arg("serve")

@@ -35,6 +35,8 @@ COPY rust/rust-toolchain.toml rust/
 RUN cd rust && rustc --version
 # The crates include files from contract/ at compile time.
 COPY contract/ contract/
+# The version.
+COPY package.json ./
 # The workspace only: edits to rust/scripts or rust/docker keep this layer.
 COPY rust/Cargo.toml rust/Cargo.lock rust/
 COPY rust/crates/ rust/crates/
@@ -108,7 +110,8 @@ ENV NODE_ENV=production \
     WEB_DIST_DIR=/app/web/dist \
     WORKSPACE_PATH=/data/workspace \
     DOCUMENTS_PATH=/data/documents \
-    LOG_FORMAT=json
+    LOG_FORMAT=json \
+    MALLOC_ARENA_MAX=2
 
 # Same uid as the Node image's `node` user, so volumes written by a Node
 # install stay writable after the upgrade.

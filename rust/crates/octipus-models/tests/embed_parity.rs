@@ -6,10 +6,8 @@
 //! embeddings), a missing binding, a missing key and a protection refusal.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "common/fake_provider.rs"]
-mod fake_provider;
-#[path = "../../octipus-tools/tests/common/saved.rs"]
-mod saved;
+use crate::fake as fake_provider;
+use crate::saved;
 use fake_provider::FakeProvider;
 use std::sync::Mutex;
 use std::time::Duration;

@@ -230,19 +230,6 @@ pub fn is_credential_attempt(path: &str) -> bool {
     .any(|p| path.starts_with(p))
 }
 
-/// `apiRateWorkload`.
-#[must_use]
-pub fn rate_workload(path: &str, method: &Method) -> &'static str {
-    let indexing = method == Method::POST
-        && ["/api/code-index/cocoindex/", "/api/connectors/cocoindex/"]
-            .iter()
-            .any(|p| {
-                path.strip_prefix(p)
-                    .is_some_and(|r| r == "document/embeddings" || r == "query/embeddings")
-            });
-    if indexing { "indexing" } else { "api" }
-}
-
 /// `DESKTOP_ORIGINS` (src/api/desktop-origins.ts).
 const DESKTOP_ORIGINS: &[&str] = &[
     "tauri://localhost",
@@ -456,15 +443,6 @@ mod tests {
         assert!(is_credential_attempt("/api/auth/login"));
         assert!(is_credential_attempt("/api/invites/x/accept"));
         assert!(!is_credential_attempt("/api/notifications"));
-        assert_eq!(
-            rate_workload("/api/code-index/cocoindex/query/embeddings", &Method::POST),
-            "indexing"
-        );
-        assert_eq!(
-            rate_workload("/api/code-index/cocoindex/query/embeddings", &Method::GET),
-            "api"
-        );
-        assert_eq!(rate_workload("/api/notifications", &Method::POST), "api");
     }
 
     #[test]

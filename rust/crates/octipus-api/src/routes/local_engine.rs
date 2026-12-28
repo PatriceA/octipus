@@ -138,12 +138,10 @@ static ENGINE: OnceLock<Engine> = OnceLock::new();
 static SUPERVISOR: OnceLock<Arc<LocalEngine>> = OnceLock::new();
 
 /// One process shared by embedding requests, health checks and the installer.
-pub(crate) fn supervisor() -> Result<&'static Arc<LocalEngine>, Failure> {
-    if let Some(engine) = SUPERVISOR.get() {
-        return Ok(engine);
-    }
-    let paths = EnginePaths::from_env().map_err(Failure::internal)?;
-    Ok(SUPERVISOR.get_or_init(|| LocalEngine::new(paths, Some(Duration::from_mins(30)))))
+pub(crate) fn supervisor() -> Arc<LocalEngine> {
+    let engine = SUPERVISOR
+        .get_or_init(|| LocalEngine::new(EnginePaths::from_env(), Some(Duration::from_mins(30))));
+    Arc::clone(engine)
 }
 
 pub(crate) async fn stop() {
@@ -155,17 +153,16 @@ pub(crate) async fn stop() {
 /// The process's engine supervisor and install job (Node's module state).
 // ponytail: `localEngine.idleStopMinutes` read as its default 30; read the
 // setting once a deployment changes it.
-pub(crate) fn engine(db: &PgPool) -> Result<&'static Engine, Failure> {
-    if let Some(e) = ENGINE.get() {
-        return Ok(e);
-    }
-    let engine = Arc::clone(supervisor()?);
-    let installer = Installer::new(
-        Arc::clone(&engine),
-        Arc::new(PgEngineRows::new(db.clone())),
-        Sources::default(),
-    );
-    Ok(ENGINE.get_or_init(|| (engine, installer)))
+pub(crate) fn engine(db: &PgPool) -> &'static Engine {
+    ENGINE.get_or_init(|| {
+        let engine = supervisor();
+        let installer = Installer::new(
+            Arc::clone(&engine),
+            Arc::new(PgEngineRows::new(db.clone())),
+            Sources::default(),
+        );
+        (engine, installer)
+    })
 }
 
 fn denied(p: &Principal) -> Option<Reply> {
@@ -195,7 +192,7 @@ pub(crate) async fn status(
         return Ok(r);
     }
     let db = state.db()?;
-    let (engine, installer) = engine(db)?;
+    let (engine, installer) = engine(db);
     let embedding = ModelRegistry::new(db.clone())
         .get_model_for_topic("embedding")
         .await?;
@@ -271,7 +268,7 @@ pub(crate) async fn install(
         return Ok(r);
     }
     let (model, gpu) = install_body(&body)?;
-    let (_, installer) = engine(state.db()?)?;
+    let (_, installer) = engine(state.db()?);
     let owner = p.user.as_ref().map(|u| u.id.as_str()).unwrap_or_default();
     Ok(match installer.start(owner, model.as_deref(), None, gpu) {
         Ok(job) => Reply::status(StatusCode::ACCEPTED, json!({ "job": job })),
@@ -294,7 +291,7 @@ pub(crate) async fn remove(
     if let Some(r) = denied(&p) {
         return Ok(r);
     }
-    let (_, installer) = engine(state.db()?)?;
+    let (_, installer) = engine(state.db()?);
     match installer.remove().await {
         Ok(removed) => Ok(Reply::ok(json!({ "ok": true, "removedRows": removed }))),
         Err(LocalEngineError::Busy(e)) => {

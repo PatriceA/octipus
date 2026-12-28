@@ -25,7 +25,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
-use octipus_agent::agent_manager::{AgentHandle, AgentManager, AgentStatus, SpawnOptions};
+use octipus_agent::agent_manager::{
+    AgentHandle, AgentManager, AgentStatus, FINISHED_RETENTION, SpawnOptions,
+};
 use octipus_agent::hub::{DEFAULT_MAX_SESSIONS, Hub};
 use octipus_agent::permissions::{PermissionManager, bridge_permissions};
 use octipus_agent::persistence::AgentPersistence;
@@ -2067,6 +2069,14 @@ impl AgentHost {
             }
         });
         bridge_agent_events(&manager, &hub);
+        let of = Arc::downgrade(state);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_mins(5)).await;
+                let Some(state) = of.upgrade() else { return };
+                state.forget_finished_agents(FINISHED_RETENTION);
+            }
+        });
         close_tabs_when_agents_end(&manager);
         let persistence = AgentPersistence::attach(db.clone(), &manager);
         let of = Arc::downgrade(state);
@@ -2452,6 +2462,18 @@ impl AgentHost {
     /// Forget a removed agent's loop.
     pub(crate) fn forget(&self, agent_id: &str) {
         self.workers().remove(agent_id);
+    }
+
+    /// Forget the agents that ended more than `max_age` ago, the loops of all
+    /// that are gone, and the graphs of sessions without any. Answers how many
+    /// loops are left.
+    pub(crate) fn forget_finished(&self, max_age: chrono::TimeDelta) -> usize {
+        let manager = self.manager();
+        manager.cleanup(max_age, chrono::Utc::now());
+        self.swarm.forget_finished(manager);
+        let mut workers = self.workers();
+        workers.retain(|id, _| manager.get(id).is_some());
+        workers.len()
     }
 
     /// The steering queue of a worker that is not running yet (S11b).

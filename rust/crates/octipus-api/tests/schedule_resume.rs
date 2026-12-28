@@ -2,7 +2,7 @@
 //! missed while off does not fire at once. Needs Docker.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;

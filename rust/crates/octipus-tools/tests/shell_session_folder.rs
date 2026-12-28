@@ -4,8 +4,7 @@
 //! The approval test needs Docker.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../octipus-api/tests/common/mod.rs"]
-mod common;
+use crate::common;
 
 use std::path::Path;
 use std::sync::Arc;

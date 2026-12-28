@@ -4,8 +4,7 @@
 //! (that one needs Docker).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../octipus-db/tests/common/mod.rs"]
-mod common;
+use crate::common;
 
 use std::io::Write as _;
 use std::path::Path;

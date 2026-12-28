@@ -18,8 +18,7 @@
     clippy::zombie_processes
 )]
 
-#[path = "../../octipus-api/tests/common/mod.rs"]
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};

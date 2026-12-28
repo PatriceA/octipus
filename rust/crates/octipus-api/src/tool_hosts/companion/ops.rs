@@ -31,6 +31,28 @@ use crate::pipeline::workspace::is_uuid;
 use crate::routes::companion as routes;
 
 const BASIS_NOTE: &str = " basis: the owner's exact words asking for this ({source:\"owner_message\"} in an owner turn, or {source:\"goal\"} quoting the goal's ownerWords). The server checks the quote; it records why you acted and never widens permissions.";
+fn owner_asks_to_start(words: &str, session: &str) -> bool {
+    let words = words
+        .trim()
+        .trim_end_matches(['.', '!'])
+        .trim_end()
+        .to_lowercase();
+    let words = words.strip_prefix("yes, ").unwrap_or(&words);
+    let words = words.strip_prefix("please ").unwrap_or(words);
+    matches!(
+        words,
+        "start the plan"
+            | "start it"
+            | "start this plan"
+            | "start that plan"
+            | "execute the plan"
+            | "run the plan"
+            | "go ahead and start"
+            | "start implementation"
+            | "begin implementation"
+    ) || words == format!("start plan {session}")
+}
+
 const DELIVERY_NOTE: &str = "This is an instruction receipt, not proof that a session or pipeline resumed. Read current action delivery status and execution state before reporting that work started. Queued or waiting means not started.";
 const MAX_ACTIVE_INSTRUCTIONS: i64 = 50;
 
@@ -185,11 +207,12 @@ fn build() -> Vec<Handler> {
         ),
         h(
             "message_session",
-            note("message_session for an existing goal. Reuse the request key after a lost response. Starting work does not expand the user's original authorization."),
+            note("Send work to an existing goal. When the owner explicitly asks to start a saved work plan in this turn, pass startPlanRevision from read_session and quote the current owner message. Reuse the request key after a lost response."),
             json!({
                 "id": id(),
                 "input": { "type": "object", "properties": {
                     "requestKey": key(), "sessionId": session(),
+                    "startPlanRevision": { "type": "integer", "minimum": 1 },
                     "briefingId": uuid_prop("A completed briefing of this session"), "incidentId": uuid_prop("A prepared repair incident"),
                     "message": { "type": "string", "minLength": 1, "maxLength": 20000 },
                 }, "required": ["requestKey", "sessionId", "message"] },
@@ -567,7 +590,8 @@ impl Companion {
         let (user, ws) = (&ctx.user_id, ctx.workspace_id.as_deref());
         let found: Option<String> = sqlx::query_scalar(
             "SELECT jsonb_build_object('id', id, 'title', title, 'status', status, 'updatedAt', updated_at,
-               'level', coalesce(protection_level, 1), 'label', coalesce(flow_label, '{}'::jsonb), 'plan', metadata->'workPlan'->'current')::text
+               'level', coalesce(protection_level, 1), 'label', coalesce(flow_label, '{}'::jsonb), 'plan', metadata->'workPlan'->'current', 'planRevision', metadata->'workPlan'->'revision',
+               'planMode', (context->'planMode') = 'true'::jsonb)::text
              FROM sessions WHERE id = $1::uuid AND user_id = $2::uuid AND workspace_id = $3::uuid
                AND kind = 'chat' AND group_channel_id IS NULL",
         )
@@ -650,7 +674,7 @@ impl Companion {
             let steps = p["steps"].as_array().cloned().unwrap_or_default();
             let unfinished: Vec<&Value> = steps.iter().filter(|s| !matches!(s["status"].as_str(), Some("done" | "skipped"))).collect();
             json!({
-                "title": p.get("title"), "totalSteps": steps.len(), "remainingCount": unfinished.len(),
+                "title": p.get("title"), "revision": source["planRevision"], "planMode": source["planMode"] == true, "totalSteps": steps.len(), "remainingCount": unfinished.len(),
                 "remainingSteps": unfinished.iter().take(15).map(|s| {
                     let e = s["evidence"].as_str().unwrap_or_default();
                     json!({ "id": s["id"], "title": s["title"], "status": s["status"], "evidence": &e[..js::utf16_to_byte(e, 500)] })
@@ -899,6 +923,47 @@ impl Companion {
         .map_err(|e| failed(e.to_string()))
     }
 
+    /// Match an explicit start instruction against the entire verified owner
+    /// turn. A quote alone might be an excerpt from a refusal or a question.
+    async fn confirm_plan_start(
+        &self,
+        ctx: &ToolContext,
+        input: &Map<String, Value>,
+        basis: &BasisRecord,
+        revision: i64,
+    ) -> Result<(), ToolError> {
+        let session = Self::uuid(input, "sessionId")?;
+        let current: Option<String> = sqlx::query_scalar(
+            "SELECT m.content
+               FROM sessions s JOIN messages m ON m.session_id = $5::uuid AND m.id = $6::uuid
+              WHERE s.id = $1::uuid AND s.user_id = $2::uuid AND s.workspace_id = $3::uuid
+                AND s.kind = 'chat' AND s.group_channel_id IS NULL
+                AND s.metadata#>'{workPlan,revision}' = to_jsonb($4::bigint)
+                AND jsonb_typeof(s.metadata#>'{workPlan,current}') = 'object'",
+        )
+        .bind(&session)
+        .bind(&ctx.user_id)
+        .bind(ctx.workspace_id.as_deref())
+        .bind(revision)
+        .bind(&ctx.session_id)
+        .bind(basis.message_id.as_deref())
+        .fetch_optional(self.pool()?)
+        .await
+        .map_err(|error| failed(error.to_string()))?;
+        let Some(words) = current else {
+            return Err(ToolError::NotExecuted(
+                "The saved plan has changed or is no longer available. Read the current plan."
+                    .into(),
+            ));
+        };
+        if !owner_asks_to_start(&words, &session) {
+            return Err(ToolError::NotExecuted(
+                "Starting a saved plan requires an explicit instruction such as \"Start the plan\" in the current owner message.".into(),
+            ));
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_lines)] // one arm per tool, as Node's loop
     async fn goal_write(
         &self,
@@ -920,6 +985,16 @@ impl Companion {
             .and_then(Value::as_object)
             .cloned()
             .ok_or_else(|| failed("input: Invalid input: expected object"))?;
+        let start_plan = match input.shift_remove("startPlanRevision") {
+            Some(value) if name == "message_session" => Some(
+                value
+                    .as_i64()
+                    .filter(|n| *n > 0)
+                    .ok_or_else(|| failed("startPlanRevision must be a positive integer"))?,
+            ),
+            Some(_) => return Err(failed("Only message_session can start a saved plan")),
+            None => None,
+        };
         let mut basis = None;
         if name == "update" {
             let current = &goal["tokenBudget"];
@@ -945,7 +1020,7 @@ impl Companion {
             }
         } else {
             basis = Some(
-                self.basis(ctx, args.get("basis"), Some(goal), false)
+                self.basis(ctx, args.get("basis"), Some(goal), start_plan.is_some())
                     .await?,
             );
         }
@@ -1011,8 +1086,15 @@ impl Companion {
                     .map(str::to_owned)
             })
             .flatten();
+        let mut stamp = Self::stamp(basis.as_ref(), auth.as_ref());
+        if let (Some(revision), Some(basis)) = (start_plan, basis.as_ref()) {
+            self.confirm_plan_start(ctx, &input, basis, revision)
+                .await?;
+            let mut proof = serde_json::to_value(basis).map_err(|e| failed(e.to_string()))?;
+            proof["startPlanRevision"] = json!(revision);
+            stamp.basis = Some(proof.to_string());
+        }
         let (h, b) = json_body(input);
-        let stamp = Self::stamp(basis.as_ref(), auth.as_ref());
         let reply = match name {
             "update" => routes::update_goal(state(), Extension(p), Path(id.clone()), h, b).await,
             "adopt" => routes::adopt(state(), Extension(p), Path(id.clone()), h, b).await,

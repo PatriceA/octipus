@@ -105,7 +105,7 @@ fn in_private_network(name: &str) -> bool {
         .arg(r#"ip link set lo up && exec unshare --user --map-user="$1" --map-group="$2" -- "$3" --exact "$4" --nocapture"#)
         .args(["sh", &uid, &gid])
         .arg(std::env::current_exe().unwrap())
-        .arg(name)
+        .arg(format!("websearch_parity::{name}"))
         .env(NETNS_ENV, "1")
         .status()
         .expect("util-linux unshare and iproute2 ip are required");

@@ -11,7 +11,7 @@
 //!   ([`octipus_tools::cli_agent::complete`]); vendors with no tool-less mode
 //!   refuse it, as in Node.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -41,9 +41,65 @@ use octipus_tools::middleware::{ApprovalCall, Caller, Route, route_approval};
 use octipus_tools::permissions::{self, Rules, Scope};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
+use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
 
 use crate::AppState;
+
+/// A configured wrapper may leave subprocesses behind. The guard also
+/// covers a probe cancelled by its caller before the explicit reap.
+struct VersionProbeGroup(Option<rustix::process::Pid>);
+
+impl Drop for VersionProbeGroup {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0 {
+            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        }
+    }
+}
+
+async fn antigravity_version_probe(binary: &Path, deadline: Duration) -> Option<String> {
+    const OUTPUT_LIMIT: usize = 256;
+    let mut probe = tokio::process::Command::new(binary);
+    probe
+        .arg("--version")
+        .env_clear()
+        .env("AGY_CLI_DISABLE_AUTO_UPDATE", "1")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .process_group(0)
+        .kill_on_drop(true);
+    if let Some(path) = std::env::var_os("PATH") {
+        probe.env("PATH", path);
+    }
+    let mut child = probe.spawn().ok()?;
+    let group = VersionProbeGroup(
+        child
+            .id()
+            .and_then(|id| rustix::process::Pid::from_raw(id.cast_signed())),
+    );
+    let version = tokio::time::timeout(deadline, async {
+        let mut output = Vec::with_capacity(OUTPUT_LIMIT + 1);
+        child
+            .stdout
+            .take()?
+            .take((OUTPUT_LIMIT + 1) as u64)
+            .read_to_end(&mut output)
+            .await
+            .ok()?;
+        if output.len() > OUTPUT_LIMIT || !child.wait().await.ok()?.success() {
+            return None;
+        }
+        String::from_utf8(output).ok()
+    })
+    .await
+    .ok()
+    .flatten();
+    drop(group);
+    let _ = child.wait().await;
+    version
+}
 
 /// The permission tool id of a tool of the CLI itself (`cli-native:Bash`).
 const NATIVE: &str = "cli-native:";
@@ -158,11 +214,11 @@ fn native_cli_environment(path_dirs: &[String], host: &Env, vendor: Env) -> Env 
 }
 
 /// `cliCredentialOwnerFor`: `None` for an install row; a personal row's owner
-/// and their stored token. A personal row without a token fails loud, and
-/// runs only for its owner (`resolveModelKey`), never on the install's login.
+/// and their stored token or managed Codex login. A personal row runs only
+/// for its owner, using that owner's isolated CLI home.
 ///
 /// # Errors
-/// Another user's row, or a personal row with no token.
+/// Another user’s row, or a key-based personal row with no token.
 pub(crate) async fn credential_owner(
     state: &AppState,
     row: &ModelConfigRow,
@@ -171,6 +227,19 @@ pub(crate) async fn credential_owner(
     let Some(owner) = row.owner_user_id.clone() else {
         return Ok(None);
     };
+    if row.provider == "cli"
+        && row.api_key_ref.is_none()
+        && row.metadata.get("codexChatGpt").and_then(Value::as_bool) == Some(true)
+        && cli_tool_for(&row.model_id).is_some_and(|tool| tool.adapter == "Codex CLI")
+    {
+        if requester != Some(owner.as_str()) {
+            return Err("The personal Codex account belongs to another user".into());
+        }
+        return Ok(Some(CredentialOwner {
+            user_id: owner,
+            token: None,
+        }));
+    }
     let token = resolve_model_key(&Vault(state), row, requester, None)
         .await
         .map_err(|e| e.to_string())?
@@ -179,7 +248,7 @@ pub(crate) async fn credential_owner(
         })?;
     Ok(Some(CredentialOwner {
         user_id: owner,
-        token,
+        token: Some(token),
     }))
 }
 
@@ -1086,6 +1155,25 @@ impl Host {
                 &input,
             ));
         }
+        let codex_approval = raw["codexNativeApproval"] == true;
+        if codex_approval {
+            // An escalation bypasses the vendor sandbox under the server's
+            // OS account. Only an attended install administrator may decide.
+            let administrator: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM users WHERE id = $1::uuid AND is_admin AND is_active)",
+            )
+            .bind(&self.user)
+            .fetch_one(&self.db)
+            .await
+            .map_err(|error| error.to_string())?;
+            if !administrator || !self.root || self.attended == Some(false) || self.monitor {
+                return Ok(reply(
+                    false,
+                    "Native Codex approval needs an attended install administrator.",
+                    &input,
+                ));
+            }
+        }
         // A malformed question denies this one call; it must not end the run.
         let question = name == "AskUserQuestion";
         if question && !questions_ok(&raw["request"]["input"]) {
@@ -1153,7 +1241,7 @@ impl Host {
             }
         }
         // A stored ALLOW authorizes asking, but cannot invent the user's answers.
-        let level = if question && check.level != permissions::Level::Deny {
+        let level = if (question || codex_approval) && check.level != permissions::Level::Deny {
             permissions::Level::Ask
         } else {
             check.level
@@ -1171,7 +1259,7 @@ impl Host {
         let mut input = input;
         let mut resolution = None;
         let mut allowed = match routed.route {
-            Route::Execute => true,
+            Route::Execute => !codex_approval,
             Route::AskHuman => {
                 let id = octipus_tools::approval::request(
                     &self.db,
@@ -1223,7 +1311,7 @@ impl Host {
             )
             .await;
         }
-        if allowed && name == "Bash" && self.heavy_limited().await {
+        if allowed && !codex_approval && name == "Bash" && self.heavy_limited().await {
             octipus_tools::heavy::hold_slot(&mut input);
         }
         let why = routed
@@ -1551,6 +1639,12 @@ impl WorkerHost for Host {
     }
     fn cli_binary(&self, _binary: &str) -> String {
         self.binary.to_string_lossy().into_owned()
+    }
+    fn antigravity_version(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(antigravity_version_probe(
+            &self.binary,
+            Duration::from_secs(2),
+        ))
     }
     fn permission(&self) -> Option<PermissionFn> {
         let me = self.me.clone();
@@ -1943,6 +2037,63 @@ mod sign_in_tests;
 mod tests {
     use super::*;
     use octipus_models::Message;
+
+    fn version_wrapper(dir: &Path, script: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+
+        let wrapper = dir.join("agy");
+        std::fs::write(&wrapper, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).unwrap();
+        wrapper
+    }
+
+    #[tokio::test]
+    async fn antigravity_version_probe_accepts_a_version_and_bounds_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let wrapper = version_wrapper(dir.path(), "printf '1.6.4\\n'");
+        assert_eq!(
+            antigravity_version_probe(&wrapper, Duration::from_secs(2))
+                .await
+                .as_deref(),
+            Some("1.6.4\n")
+        );
+
+        let wrapper = version_wrapper(dir.path(), "while :; do printf '1.6.4\\n'; done");
+        assert_eq!(
+            tokio::time::timeout(
+                Duration::from_secs(2),
+                antigravity_version_probe(&wrapper, Duration::from_secs(30))
+            )
+            .await
+            .expect("oversized output is rejected before the probe deadline"),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn antigravity_version_probe_timeout_kills_wrapper_descendants() {
+        let dir = tempfile::tempdir().unwrap();
+        let wrapper = version_wrapper(
+            dir.path(),
+            r#"
+            (touch "$0.started"; sleep 1; touch "$0.survived") &
+            wait
+        "#,
+        );
+        assert_eq!(
+            antigravity_version_probe(&wrapper, Duration::from_millis(450)).await,
+            None
+        );
+        assert!(
+            dir.path().join("agy.started").exists(),
+            "descendant was started"
+        );
+        tokio::time::sleep(Duration::from_millis(650)).await;
+        assert!(
+            !dir.path().join("agy.survived").exists(),
+            "descendant survived probe cleanup"
+        );
+    }
 
     /// A CLI stage of a pipeline lane runs in the lane's worktree, a swarm
     /// child in its own, and any other run has none.

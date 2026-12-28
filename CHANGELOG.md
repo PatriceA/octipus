@@ -16,13 +16,20 @@ labels reflect blast radius, not contract guarantees.
   menu or on the Persona page. On Wayland it cannot stay on top or keep its
   place. Tried on Linux under a virtual display only. See
   [DESKTOP.md](docs/DESKTOP.md#desk-pet).
+- **Codex app-server controls.** Stop a running Codex turn, review eligible
+  native approvals, and use ChatGPT rate-limit reset times. Personal Codex
+  models can sign in through the ChatGPT device-code flow in My models.
 - **`octipus://` links.** `octipus://new?prompt=…` opens the desktop app on a
   new chat with that text, not sent. Links, on the web too, can name a `role`
   and a `workspace`, and a `SKILL.md` can declare an `example-prompt` for
   **Try skill**. See [links](docs/CHAT-COMMANDS.md).
-- **Reply to a routine from your phone.** In Telegram, Slack, Discord,
-  Mattermost or WhatsApp, replying to a routine's message carries that
-  routine's chat on. See [CHANNELS.md](docs/CHANNELS.md#replying-to-a-routine).
+- **Start a saved plan from Companion.** Say “Start the plan” in the Companion
+  conversation. Octipus checks your instruction and the saved plan revision
+  before starting the existing session.
+- **Reply to a routine from your phone.** Reply directly to a run result in
+  a linked private chat. Companion picks up the original session when enabled.
+  Otherwise, the reply goes straight to the run's session.
+  See [CHANNELS.md](docs/CHANNELS.md#replying-to-a-routine).
 - **Import from OpenClaw.** The import dialog also reads an OpenClaw setup on
   the Octipus machine or a pasted `openclaw.json`: MCP servers (switched off,
   without credentials) and the instruction and memory files of its agents.
@@ -192,6 +199,11 @@ labels reflect blast radius, not contract guarantees.
   `pathDirectories`. Update installs with several users.
 
 ### Changed
+
+- **Antigravity ACP by default on agy 1.6.4 and newer.** Steering reaches an
+  active turn, and the private MCP config allows tool calls over three minutes.
+  Older or unrecognized versions still default to stream-json, which operators
+  can also select explicitly.
 
 - **A pipeline that hits a usage limit resumes by itself.** It no longer asks
   whether to retry: it waits for the reset the provider reported, or an hour.
@@ -675,6 +687,20 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **Two messages sent quickly after each other run in the order you sent them.** On a busy
+  server the second could overtake the first and was answered before it.
+- A waiting message no longer disappears from the list above the composer while it still
+  waits. An older list could arrive after the newer one.
+- **The server no longer uses more memory with every run of an agent.** Finished runs
+  stayed in memory until a restart, and the list of agents became slower and slower. They
+  are forgotten after ten minutes, as intended; their history is in the database.
+- **Plugins from the store can be installed in the Docker image again.** It took itself
+  for version 0.0.0 and refused plugins that need a newer one. `/docs` finds the manual
+  there again, and problem reports, backups and `/version` in chat channels name the
+  right version.
+- The local engine and Whisper can be installed on a server without the source code. The
+  models are kept in `models` in the data directory, unless `OCTIPUS_MODELS_DIR` names
+  another place.
 - **An answer with a code block such as "```c#" or "```rust ignore" can be exported to
   Word and Excel.** The export never ended and kept a processor busy until a restart.
 - **Octipus starts again after a crash or power cut with the built-in database.** It
@@ -1095,6 +1121,18 @@ labels reflect blast radius, not contract guarantees.
 
 - **Files can be dropped on the chat in the desktop app.** The app's window kept
   every dropped file to itself, so the composer never saw it.
+
+### Removed
+
+- **CocoIndex Code.** The optional code index on the Knowledge page, its
+  `/api/code-index/cocoindex` routes and embedding proxy, and the managed
+  `cocoindex-code` MCP server are gone. Upgrading removes that server from the
+  MCP server list; the `ccc` package and its index under
+  `~/.octipus/cocoindex-code` are not touched and can be deleted by hand.
+  Deleting a workspace no longer removes its CocoIndex index folders, so
+  existing ones stay on disk until removed by hand.
+  Repository maps and symbols (see [MULTI-REPO.md](docs/MULTI-REPO.md)) work
+  as before.
 
 ### Rust port
 

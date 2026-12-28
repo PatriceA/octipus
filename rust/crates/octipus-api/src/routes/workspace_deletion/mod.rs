@@ -990,7 +990,6 @@ struct Work {
     /// Such as `attachments/<chat>`, in the `.octipus` of those folders.
     kept: HashSet<String>,
     trajectories: Vec<PathBuf>,
-    indexed: Vec<String>,
     worktrees: Vec<PathBuf>,
     going: Vec<(String, String)>,
 }
@@ -1054,12 +1053,7 @@ async fn drop_used(
     let in_trees =
         content::shared_folders(&mut *db.acquire().await?, &t.id, &trees, &others).await?;
     let kept: Vec<&str> = work.kept.iter().map(String::as_str).collect();
-    let paths: Vec<&str> = work
-        .documents
-        .iter()
-        .filter_map(|p| p.to_str())
-        .chain(work.indexed.iter().map(String::as_str))
-        .collect();
+    let paths: Vec<&str> = work.documents.iter().filter_map(|p| p.to_str()).collect();
     let used = purge::used_again(&mut *db.acquire().await?, t, &kept, &paths).await?;
     // Its owner was not told that it stays.
     let names: HashSet<String> = work
@@ -1106,7 +1100,6 @@ async fn drop_used(
         }
     }
     work.kept.retain(|k| !used.contains(k));
-    work.indexed.retain(|k| !used.contains(k));
     work.documents
         .retain(|d| !used.iter().any(|u| d == FsPath::new(u)));
     work.worktrees
@@ -1211,7 +1204,7 @@ fn remove_listed(work: &mut Work, missing: &[PathBuf], shared: &[PathBuf]) -> fi
         failed.extend(now);
         some
     };
-    let mut homes = files::both(&files::unlinked(&work.homes));
+    let homes = files::both(&files::unlinked(&work.homes));
     work.keep_too(&homes, shared);
     let mut again = HashSet::new();
     work.folders.retain(|folder| {
@@ -1232,13 +1225,6 @@ fn remove_listed(work: &mut Work, missing: &[PathBuf], shared: &[PathBuf]) -> fi
         some
     });
     work.kept = again;
-    let used = files::both(shared);
-    homes.extend(work.homes.iter().cloned());
-    for (of, index) in super::code_index::indexes_below(&homes) {
-        if !used.iter().any(|s| of.starts_with(s)) {
-            left(files::remove(&index, &[]));
-        }
-    }
     for home in &work.homes {
         if !is_away(home, false) && left(files::remove(home, &work.keep)) {
             work.there.insert(home.clone());
@@ -1276,10 +1262,6 @@ fn remove_listed(work: &mut Work, missing: &[PathBuf], shared: &[PathBuf]) -> fi
             work.bundles = PathBuf::new();
         }
     }
-    work.indexed.retain(|path| {
-        let index = super::code_index::index_dir(path);
-        is_away(&index, true) || left(files::remove(&index, &[]))
-    });
     work.trajectories.retain(|path| {
         if is_away(path, true) {
             return true;
@@ -1440,4 +1422,16 @@ async fn once_more(state: &AppState, db: &PgPool, t: &Target) -> Result<(), Fail
     .execute(db)
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod work_tests {
+    /// Work saved before the code index was removed still names `indexed`.
+    #[test]
+    #[allow(clippy::unwrap_used)] // test: a panic fails it
+    fn work_with_the_old_indexed_list_still_loads() {
+        let work: super::Work =
+            serde_json::from_str(r#"{"indexed": ["/repo"], "documents": ["/d"]}"#).unwrap();
+        assert_eq!(work.documents, [std::path::PathBuf::from("/d")]);
+    }
 }

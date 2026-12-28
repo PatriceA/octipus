@@ -7,8 +7,7 @@
 //! `fixtures/node-answers/qa-gate.json`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-#[path = "../../octipus-tools/tests/common/saved.rs"]
-mod saved;
+use crate::saved;
 
 use std::collections::HashMap;
 use std::path::PathBuf;

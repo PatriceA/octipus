@@ -5,8 +5,7 @@
 //! actual hash (consent.ts `installPreview`, `consentToInstalled`).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../octipus-db/tests/common/mod.rs"]
-mod common;
+use crate::db_common as common;
 
 use common::{Pg, repo_root};
 use octipus_plugins::declarations::SandboxHost;

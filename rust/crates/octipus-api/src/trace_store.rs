@@ -294,7 +294,7 @@ impl Rules {
             let mask = |s: &str| octipus_memory::pii::filter_pii(&secrets(s)).0;
             let bytes = trace.to_jsonl(
                 &job,
-                env!("CARGO_PKG_VERSION"),
+                octipus_core::install::version(),
                 adapter.as_ref(),
                 checks.as_ref(),
                 &mask,
