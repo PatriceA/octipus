@@ -27,7 +27,7 @@ User ─── Email ─────┤
 User ─── WebChat ───┘
 ```
 
-Channels are registered at startup in `rust/crates/octipus-api/src/routes/channels/registry.rs` and **hot-reload on save** — change a setting in the web UI and the channel picks it up without a full restart. If a channel doesn't reconnect after a token change, restart the backend.
+The bots (Telegram, Slack, Discord, Mattermost, Teams and WhatsApp) start when the server starts (`rust/crates/octipus-api/src/routes/channels.rs`). **After you save or change a bot's token, ids, server address or allowed users, restart the backend.** [Group channel](#group-channels) settings apply without a restart.
 
 ### Attachment Processing
 
@@ -177,7 +177,7 @@ Notifications, hook `notify` actions, hook results (`notifyOwner`) and approval 
 7. (Optional) Under **Slash Commands**, create `/link` (the Request URL field is ignored in Socket Mode — put any placeholder). Octipus also accepts the plain message `link`. Create `/steer` the same way to [steer a running turn](#steering-a-running-turn) from a DM. Requires the `commands` scope.
 8. **Install / Reinstall to Workspace.**
 
-> ⚠️ **The `xoxb-…` token is only valid after the app is installed to the workspace.** After installing, copy the **Bot User OAuth Token** from *OAuth & Permissions* and save it as the Slack Bot Token secret (system-scoped). If the bot fails every event with `invalid_auth` (Bolt authorizes each event via `auth.test`) and silently never replies, the loaded token is wrong/stale — re-copy and re-save. The save hot-reloads the token; if Slack still doesn't reconnect, restart the backend so it's re-read. Verify the value you save:
+> ⚠️ **The `xoxb-…` token is only valid after the app is installed to the workspace.** After installing, copy the **Bot User OAuth Token** from *OAuth & Permissions* and save it as the Slack Bot Token secret (system-scoped). If the bot fails every event with `invalid_auth` (Bolt authorizes each event via `auth.test`) and silently never replies, the loaded token is wrong/stale — re-copy and re-save. Restart the backend after saving, so the new token is read. Verify the value you save:
 > ```
 > curl -H "Authorization: Bearer xoxb-…" https://slack.com/api/auth.test   # expect "ok":true
 > ```

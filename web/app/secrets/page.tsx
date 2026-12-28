@@ -70,8 +70,8 @@ export default function SecretsPage() {
         <div className="mt-4"><OAuthCards statuses={statuses} onStatusChange={fetchAll} /></div>
       </details>
 
-      {/* Channel bot tokens — stored system-wide via the settings endpoint
-          (hot-reloaded). Admin-only; non-admins get "Admin access required". */}
+      {/* Channel bot tokens — stored system-wide via the settings endpoint.
+          The bots read them at server start. Admin-only; non-admins get "Admin access required". */}
       <section aria-label="Channel credentials" className="space-y-3">
         <h2 className="font-semibold">Chat channels</h2>
         <ProviderCards groups={CHANNEL_KEY_GROUPS} statuses={statuses} onStatusChange={fetchAll} />
