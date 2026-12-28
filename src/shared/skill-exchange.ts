@@ -20,6 +20,8 @@ export interface BundleSkill {
   bestPractices: string[];
   antiPatterns: string[];
   frameworks: string[];
+  /** A SKILL.md's `example-prompt`; only when it declares one. */
+  examplePrompt?: string;
 }
 
 export interface BundleSignature {

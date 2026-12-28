@@ -14016,3 +14016,105 @@ async fn pipeline_autonomy_never_answers_in_a_shared_workspace() {
     );
     pool.close().await;
 }
+
+/// A SKILL.md's `example-prompt` is kept by an import, shown in the list, and
+/// travels with an export; a skill without one has no such key.
+#[tokio::test]
+async fn a_skill_example_prompt_is_imported_listed_and_exported() {
+    let (_pg, pool) = start().await;
+    let w = World::new(pool, &[]);
+    seed(&w).await;
+    w.session("tok-alice", ALICE, 3_600_000, 0).await;
+    let headers = [("authorization", "Bearer tok-alice")];
+    for md in [
+        "---\nname: With example\ndescription: d\nexample-prompt: Plan my week.\n---\nbody",
+        "---\nname: Without example\ndescription: d\n---\nbody",
+    ] {
+        let mut skill = json!({ "skillMd": md });
+        let (status, preview, _) = w
+            .call_json("POST", "/api/skills/exchange/preview", &headers, &skill)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{preview}");
+        assert_eq!(preview["warnings"], json!([]), "a known key");
+        skill["contentHash"] = preview["contentHash"].clone();
+        let (status, installed, _) = w
+            .call_json("POST", "/api/skills/exchange/install", &headers, &skill)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{installed}");
+    }
+    let (status, listed, _, _) = w.call("GET", "/api/skills", &headers).await;
+    assert_eq!(status, StatusCode::OK);
+    let listed = listed["skills"].as_array().unwrap();
+    let skill = |name: &str| listed.iter().find(|s| s["name"] == name).unwrap();
+    assert_eq!(skill("With example")["examplePrompt"], "Plan my week.");
+    assert!(skill("Without example").get("examplePrompt").is_none());
+
+    let ids = format!(
+        "/api/skills/exchange/export?ids={},{}",
+        skill("With example")["id"].as_str().unwrap(),
+        skill("Without example")["id"].as_str().unwrap(),
+    );
+    let (status, export, _, _) = w.call("GET", &ids, &headers).await;
+    assert_eq!(status, StatusCode::OK, "{export}");
+    let bundle = &export["bundle"];
+    assert_eq!(bundle["skills"][0]["examplePrompt"], "Plan my week.");
+    assert!(bundle["skills"][1].get("examplePrompt").is_none());
+    // The bundle reads back with the hash it was written with.
+    let (status, preview, _) = w
+        .call_json(
+            "POST",
+            "/api/skills/exchange/preview",
+            &headers,
+            &json!({ "bundle": bundle.to_string() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(
+        preview["skills"][0]["skill"]["examplePrompt"],
+        "Plan my week."
+    );
+    assert_eq!(preview["contentHash"], bundle["contentHash"]);
+
+    // The older, per-skill exports carry it too, and their markdown reads back
+    // even when a value needs quoting.
+    w.exec(
+        "UPDATE skills SET description = 'Plan: the week --- ahead',
+                example_prompt = E'Plan my week.\\n- Keep \"Friday\" free' WHERE name = 'With example'",
+    )
+    .await;
+    let example = "Plan my week.\n- Keep \"Friday\" free";
+    let one = format!(
+        "/api/skills/{}/export",
+        skill("With example")["id"].as_str().unwrap()
+    );
+    let (status, export, _, _) = w.call("GET", &one, &headers).await;
+    assert_eq!(status, StatusCode::OK, "{export}");
+    assert_eq!(export["examplePrompt"], example);
+    let response = w
+        .app
+        .clone()
+        .oneshot(
+            Request::get(format!("{one}?format=markdown"))
+                .header(headers[0].0, headers[0].1)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let markdown = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let markdown = String::from_utf8(markdown.to_vec()).unwrap();
+    let (status, preview, _) = w
+        .call_json(
+            "POST",
+            "/api/skills/exchange/preview",
+            &headers,
+            &json!({ "skillMd": markdown }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview} from {markdown}");
+    let read = &preview["skills"][0]["skill"];
+    assert_eq!(read["description"], "Plan: the week --- ahead");
+    assert_eq!(read["examplePrompt"], example);
+}

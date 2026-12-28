@@ -32,6 +32,7 @@ interface PackageRole {
 }
 interface PackageSkill {
   name: string;
+  examplePrompt?: string;
   description: string;
   content: string;
   principles: string[];
@@ -120,6 +121,7 @@ const roleDetails = (role: PackageRole) => [
 ].filter(Boolean).join(' · ');
 
 const skillText = (skill: PackageSkill) => [
+  ...(skill.examplePrompt ? [`Try skill writes:\n${skill.examplePrompt}`] : []),
   skill.content,
   ...(['principles', 'bestPractices', 'antiPatterns', 'frameworks'] as const)
     .filter((key) => skill[key].length)

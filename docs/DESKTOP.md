@@ -266,6 +266,13 @@ Limits:
 
 ---
 
+## Links
+
+An `octipus://new?prompt=…` link, from a web page or a note, opens the app on a
+new chat with that text in the message field. Nothing is sent; see
+[links](CHAT-COMMANDS.md) for the other values. The installers register the
+address. An AppImage has no installer and registers it each time it starts.
+
 ## Architecture
 
 ```

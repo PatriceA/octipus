@@ -41,8 +41,9 @@ Not built: a hosted or default registry, ratings, and automatic updates.
 ```
 
 - **What it carries:** each skill's name, category, description, body and its
-  four lists. Every field is present. That is exactly what creating a skill on
-  the Skills page takes.
+  four lists, all always present, and `examplePrompt` when the skill declares
+  an `example-prompt`. An Octipus from before `examplePrompt` refuses a bundle
+  that has one.
 - **What it never carries:** ids, owners, organizations, `isSystem`,
   `alwaysInject`, discovery triggers, tool grants, usage counters, archive
   state, embeddings or timestamps. A bundle that names any of these is refused
@@ -360,7 +361,8 @@ builds.
 
 Import accepts an agentskills.io `SKILL.md` too, read by the same parser that
 mounts skill folders: `name` and
-`description` are required in the frontmatter; `category` is read; the body
+`description` are required in the frontmatter; `category` and `example-prompt`
+(what **Try skill** writes into a new chat) are read; the body
 becomes the skill's content. Other frontmatter (`allowed-tools`, `license`,
 `metadata`, …) is left out and named in the preview: an imported skill grants
 no tools. A nested frontmatter value (a list or a mapping) is never read, only
