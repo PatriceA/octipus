@@ -483,6 +483,7 @@ async fn background_jobs_run_on_the_background_model_of_the_workspace() {
         "UPDATE model_config SET topics = ARRAY['background'] WHERE name = 'chat-model'",
     )
     .await;
+    setting(&pool, "modules.enabled", r#"["recall"]"#, "json").await;
     let app = router(whole(&pool));
     let models = |fake: &Fake, part: &str| -> Vec<String> {
         let chats = fake.chats.lock().unwrap();
@@ -520,6 +521,21 @@ async fn background_jobs_run_on_the_background_model_of_the_workspace() {
     assert!(models(&fake, "CANDIDATE (").contains(&"jobs-model".to_owned()));
     // The chat itself is no background job.
     assert_eq!(asked(&fake, "TWO-RUN").await, "chat-model");
+
+    // The recall page misses a background model only where there is none.
+    exec(
+        &pool,
+        "UPDATE model_config SET topics = ARRAY['build'] WHERE name = 'chat-model'",
+    )
+    .await;
+    let missing = async || {
+        let (status, body) = request(&app, "GET", "/api/context-hooks/stats", Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body["memory"]["missing"].clone()
+    };
+    assert_eq!(missing().await, json!([]));
+    save(&app, WS_A, Vec::new()).await;
+    assert_eq!(missing().await, json!(["background_model"]));
     drop(fake);
     pool.close().await;
     drop(pg);
