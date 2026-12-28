@@ -208,7 +208,7 @@ const PATTERNS: [&str; 20] = [
     r"(?i)rate[\s._-]?limit|too[\s_-]?many[\s_-]?requests|tpm.exceeded|rpm.exceeded",
     r"(?i)unauthorized|invalid.api.key|authentication.failed|invalid.bearer|forbidden|api[\s_-]?key.*(invalid|not.*valid|missing|expired)",
     r"(?i)context.{0,15}(too|length|window).{0,15}(long|large|exceed)|maximum.context.length|tokens?.{0,10}(exceed|limit|maximum)|input.*too.*(long|large)|prompt.*(too.*long|exceeds)|token.*limit|reduce.*(input|messages)|number.*of.*tokens|this.*model.*maximum.*context",
-    r"(?i)quota.*(exhaust|exceed|reached)|resource.?exhausted|credit.*(exhaust|insufficient|depleted)|billing.*limit|limit.reached|capacity.*(exceed|reach)|no.*credits",
+    r"(?i)quota.*(exhaust|exceed|reached)|exceeded.{0,30}quota|insufficient[\s_-]?quota|resource.?exhausted|credit.*(exhaust|insufficient|depleted)|billing.*limit|limit.reached|capacity.*(exceed|reach)|no.*credits",
     r"(?i)(tool|function).call.*(invalid|malformed|schema|failed|failed to parse)|could not parse.*(tool|function)|arguments.*(invalid|malformed)|function.*arguments.*invalid",
     r"Value looks like object|find closing '\}' symbol|XML syntax error.*element|<parameter>.*</function>",
     r"(?i)abort(ed)?|cancel(l)?ed by user|user.aborted|operation.*(cancel|abort)",
