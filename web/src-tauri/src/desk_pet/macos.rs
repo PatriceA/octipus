@@ -1,17 +1,20 @@
-//! macOS: which window is full-screen, from the window list. Bounds, layers
-//! and owners need no permission from the user; window titles, which would,
-//! are not read.
+//! macOS: the windows on screen, and which are full-screen, from the window
+//! list. Bounds, layers and opacity need no permission from the user; window
+//! titles, which would, are not read.
+//!
+//! With the menu bar and the Dock both set to hide, a zoomed window has a
+//! full-screen window's bounds and counts as one.
 
 use objc2_core_foundation::{
     CFDictionary, CFNumber, CFRetained, CFString, CFType, CGPoint, CGRect, CGSize,
 };
 use objc2_core_graphics::{
-    kCGNullWindowID, kCGWindowBounds, kCGWindowLayer, CGDisplayBounds, CGError,
+    kCGNullWindowID, kCGWindowAlpha, kCGWindowBounds, kCGWindowLayer, CGDisplayBounds, CGError,
     CGGetActiveDisplayList, CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo,
     CGWindowListOption,
 };
 
-use super::{Limits, Rect};
+use super::{Limits, Rect, Shown};
 
 /// The window layer of the menu bar, and of ordinary windows.
 const MENU_BAR_LAYER: i64 = 24;
@@ -19,6 +22,8 @@ const APP_LAYER: i64 = 0;
 /// The most a full-screen window leaves free above it: the camera notch.
 const NOTCH: f64 = 50.0;
 const MAX_DISPLAYS: usize = 16;
+/// A window fainter than this is not seen.
+const FAINT: f64 = 0.01;
 
 pub fn limits() -> Limits {
     Limits {
@@ -47,7 +52,15 @@ fn windows() -> Vec<Listed> {
 
 fn listed(window: &CFDictionary<CFString, CFType>) -> Option<Listed> {
     // SAFETY: the system's constant keys, valid for the whole run.
-    let (layer_key, bounds_key) = unsafe { (kCGWindowLayer, kCGWindowBounds) };
+    let (layer_key, bounds_key, alpha_key) =
+        unsafe { (kCGWindowLayer, kCGWindowBounds, kCGWindowAlpha) };
+    let alpha = window
+        .get(alpha_key)?
+        .downcast_ref::<CFNumber>()?
+        .as_f64()?;
+    if alpha <= FAINT {
+        return None;
+    }
     let layer = window
         .get(layer_key)?
         .downcast_ref::<CFNumber>()?
@@ -109,20 +122,31 @@ impl Front {
         false
     }
 
-    pub fn fullscreen(&mut self) -> Option<Rect> {
+    /// The ordinary windows on screen, front first.
+    pub fn windows(&mut self) -> Vec<Shown> {
         let windows = windows();
-        let front = windows.iter().find(|w| w.layer == APP_LAYER)?.bounds;
-        displays().into_iter().find_map(|display| {
-            let menu_bar = windows
-                .iter()
-                .any(|w| w.layer == MENU_BAR_LAYER && starts_on(w.bounds, display));
-            fills(front, display, menu_bar).then_some(Rect {
-                x: front.origin.x.round() as i32,
-                y: front.origin.y.round() as i32,
-                width: front.size.width.round() as i32,
-                height: front.size.height.round() as i32,
+        let displays = displays();
+        windows
+            .iter()
+            .filter(|w| w.layer == APP_LAYER)
+            .map(|window| {
+                let fullscreen = displays.iter().any(|&display| {
+                    let menu_bar = windows
+                        .iter()
+                        .any(|w| w.layer == MENU_BAR_LAYER && starts_on(w.bounds, display));
+                    fills(window.bounds, display, menu_bar)
+                });
+                Shown {
+                    at: Rect {
+                        x: window.bounds.origin.x.round() as i32,
+                        y: window.bounds.origin.y.round() as i32,
+                        width: window.bounds.size.width.round() as i32,
+                        height: window.bounds.size.height.round() as i32,
+                    },
+                    fullscreen,
+                }
             })
-        })
+            .collect()
     }
 }
 

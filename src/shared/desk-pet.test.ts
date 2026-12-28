@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { deskPetBadge, deskPetLabel, isDrag } from './desk-pet';
+import { canHaveDeskPet, deskPetBadge, deskPetLabel, isDrag } from './desk-pet';
 
 describe('the desk pet', () => {
+  it('is offered on a computer, not in the phone app', () => {
+    expect(canHaveDeskPet('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Edg/120')).toBe(true);
+    expect(canHaveDeskPet('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15')).toBe(true);
+    expect(canHaveDeskPet('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)')).toBe(true);
+    expect(canHaveDeskPet('Mozilla/5.0 (Linux; Android 14; wv) Chrome/120 Mobile')).toBe(false);
+  });
+
   it('shows a badge only while something waits, and stays short', () => {
     expect([0, 1, 9, 10, 120].map(deskPetBadge)).toEqual([null, '1', '9', '9+', '9+']);
   });

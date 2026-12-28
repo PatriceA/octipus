@@ -11,6 +11,7 @@ import {
 } from '../../src/shared/companion-presence';
 import { api } from './api';
 import { type Held, type Hold, isLeft, summary, useAwayHold } from './away';
+import { canHaveDeskPet } from '../../src/shared/desk-pet';
 import { useAuth } from './auth-context';
 import { openBrief, useBriefClock } from './daily-brief';
 import { getCompanionPrefs, useCompanionPrefs } from './companion-prefs';
@@ -335,7 +336,7 @@ function useDeskPetLook(state: CompanionState, appearance: CompanionAppearance |
   const character = useDesktopCompanion(setting => setting.character);
   const motion = useDesktopCompanion(setting => setting.motion);
   useEffect(() => {
-    if (!isDesktop()) return;
+    if (!isDesktop() || !canHaveDeskPet(navigator.userAgent)) return;
     void updateDeskPet({ state, appearance: appearance ?? null, character, motion })
       .catch(err => console.warn('desk pet update failed', err));
   }, [state, appearance, character, motion]);

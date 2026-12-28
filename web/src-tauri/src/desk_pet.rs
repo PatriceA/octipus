@@ -8,16 +8,17 @@
 //! (`companion_requests`), and this side passes it on.
 //!
 //! The window exists only while the pet is on and no full-screen app is in
-//! front of it. One thread makes, moves and closes it: a window made from a
-//! menu or command handler deadlocks on Windows.
+//! front on its display. One thread makes, moves and closes it: a window made
+//! from a menu or command handler deadlocks on Windows.
 //!
-//! Each system says in its own way which window is full-screen
-//! (`desk_pet/linux.rs`, `desk_pet/windows.rs`, `desk_pet/macos.rs`).
+//! Each system lists the windows on screen in its own way and says which are
+//! full-screen (`desk_pet/linux.rs`, `desk_pet/windows.rs`,
+//! `desk_pet/macos.rs`).
 
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -38,6 +39,10 @@ mod platform;
 #[cfg(windows)]
 #[path = "desk_pet/windows.rs"]
 mod platform;
+// Windows' own rules, built for tests everywhere.
+#[cfg(any(windows, test))]
+#[path = "desk_pet/windows_rules.rs"]
+mod windows_rules;
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 mod platform {
     pub const PLACES_WINDOWS: bool = false;
@@ -46,8 +51,8 @@ mod platform {
         pub fn new() -> Self {
             Self
         }
-        pub fn fullscreen(&mut self) -> Option<super::Rect> {
-            None
+        pub fn windows(&mut self) -> Vec<super::Shown> {
+            Vec::new()
         }
         pub fn composited(&mut self) -> bool {
             false
@@ -77,6 +82,11 @@ const CHANGED_EVENT: &str = "desk-pet:changed";
 /// macOS gives window places in points; the others in physical pixels.
 const IN_POINTS: bool = cfg!(target_os = "macos");
 const MAX_LOOK_BYTES: usize = 4 * 1024;
+/// A drag that has not moved the window for this long is over.
+const DRAG_IDLE: Duration = Duration::from_secs(10);
+/// A dragged place is kept once it has held this long, by when a change of the
+/// displays that moved the window has been heard of.
+const SETTLE: Duration = Duration::from_secs(1);
 
 /// A rectangle on the desktop, in the units the system places windows in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +105,18 @@ impl Rect {
     fn centre(self) -> (i32, i32) {
         (self.x + self.width / 2, self.y + self.height / 2)
     }
+
+    fn area(self) -> i64 {
+        i64::from(self.width) * i64::from(self.height)
+    }
+}
+
+/// A program's window on screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub at: Rect,
+    /// Full-screen, as its system tells it.
+    pub fullscreen: bool,
 }
 
 /// A display, as far as the pet cares.
@@ -169,9 +191,23 @@ fn settle(screens: &[Screen], home: Option<(i32, i32)>) -> Option<(Screen, (i32,
     Some((screen, screen.keep_in(home)))
 }
 
-/// Whether the full-screen window in front is on the pet's display.
-fn covered(fullscreen: Option<Rect>, screen: &Screen) -> bool {
-    fullscreen.is_some_and(|window| screen.full.contains(window.centre()))
+/// Whether a full-screen app is in front on the pet's display, wherever the
+/// focus is. `windows` has the front one first. Looking down the display's own
+/// windows, a small one (a dialog, a palette) does not end the search; one
+/// over half the display or more does.
+fn covered(windows: &[Shown], screen: &Screen) -> bool {
+    for window in windows {
+        if !screen.full.contains(window.at.centre()) {
+            continue;
+        }
+        if window.fullscreen {
+            return true;
+        }
+        if window.at.area() * 2 >= screen.full.area() {
+            return false;
+        }
+    }
+    false
 }
 
 /// How the companion looks, from the main window.
@@ -241,9 +277,55 @@ struct Inner {
     first: Option<String>,
     /// Where the user left the pet.
     home: Option<(i32, i32)>,
-    /// The window is being moved by the user, not by this module.
-    dragged: bool,
+    /// When the user's drag began or last moved the window. A move outside one
+    /// is the system's (or this module's) and is not remembered.
+    drag: Option<Instant>,
+    /// Where the drag has the window and since when, until it is known that the
+    /// system did not move it there.
+    moved_to: Option<((i32, i32), Instant)>,
     view: Option<View>,
+}
+
+impl Inner {
+    /// The window moved. Whether it may be the user's doing.
+    fn note_move(&mut self, to: (i32, i32), now: Instant) -> bool {
+        let dragging = self
+            .drag
+            .is_some_and(|last| now.saturating_duration_since(last) <= DRAG_IDLE);
+        self.drag = dragging.then_some(now);
+        if dragging {
+            self.moved_to = Some((to, now));
+        }
+        dragging
+    }
+
+    /// Take the dragged place as home once it has held, and give it to be
+    /// stored. Not when the displays are no longer those the pet was placed
+    /// for: then the system moved it, as when a display is unplugged.
+    fn keep_move(
+        &mut self,
+        placed_for: Option<&[Screen]>,
+        displays: &[Screen],
+        now: Instant,
+    ) -> Option<(i32, i32)> {
+        let (to, since) = self.moved_to?;
+        if placed_for != Some(displays) {
+            self.end_drag();
+            return None;
+        }
+        if now.saturating_duration_since(since) < SETTLE {
+            return None;
+        }
+        self.moved_to = None;
+        self.home = Some(to);
+        Some(to)
+    }
+
+    /// The window is about to be moved or closed from here.
+    fn end_drag(&mut self) {
+        self.drag = None;
+        self.moved_to = None;
+    }
 }
 
 pub struct Pet {
@@ -298,9 +380,13 @@ pub fn setup(app: &AppHandle) {
         let mut keeper = Keeper::new();
         loop {
             keeper.look(&app);
-            let on = inner(&app.state::<Pet>()).on;
+            let (on, moving) = {
+                let pet = app.state::<Pet>();
+                let inner = inner(&pet);
+                (inner.on, inner.moved_to.is_some())
+            };
             let woken = if on {
-                receiver.recv_timeout(LOOK_EVERY)
+                receiver.recv_timeout(if moving { SETTLE } else { LOOK_EVERY })
             } else {
                 receiver.recv().map_err(|_| RecvTimeoutError::Disconnected)
             };
@@ -333,11 +419,12 @@ impl Keeper {
     /// Make, move, tell or close the window, as things stand.
     fn look(&mut self, app: &AppHandle) {
         let pet = app.state::<Pet>();
-        let (on, home) = {
+        let on = {
             let inner = inner(&pet);
-            (inner.on && !inner.closing, inner.home)
+            inner.on && !inner.closing
         };
         if !on {
+            inner(&pet).end_drag();
             discard(app);
             return;
         }
@@ -348,10 +435,20 @@ impl Keeper {
                 return;
             }
         };
+        let (dragged_to, home) = {
+            let mut inner = inner(&pet);
+            let placed_for = self.placed.as_ref().map(|(_, screens)| screens.as_slice());
+            let kept = inner.keep_move(placed_for, &screens, Instant::now());
+            (kept, inner.home)
+        };
+        if let Some(to) = dragged_to {
+            remember(app, to);
+        }
         let Some((screen, home)) = settle(&screens, home) else {
             return;
         };
-        if covered(self.front.fullscreen(), &screen) {
+        if covered(&self.front.windows(), &screen) {
+            inner(&pet).end_drag();
             discard(app);
             return;
         }
@@ -387,11 +484,13 @@ impl Keeper {
             } else {
                 home
             };
-            inner(&pet).dragged = false;
+            inner(&pet).end_drag();
             if let Err(e) = move_to(&window, target) {
                 log::warn!("could not place the desk pet: {e}");
             }
-            if self.placed.is_none() {
+            // On Windows it was made visible: showing it later would give it
+            // the keyboard (see `create`).
+            if self.placed.is_none() && !cfg!(windows) {
                 if let Err(e) = window.show() {
                     log::warn!("could not show the desk pet: {e}");
                 }
@@ -460,27 +559,33 @@ fn create(app: &AppHandle, solid: bool) -> tauri::Result<WebviewWindow> {
         .skip_taskbar(true)
         .maximizable(false)
         .minimizable(false)
-        .visible(false)
+        // Windows shows a window without giving it the keyboard only while it
+        // is being made; the other systems place it first.
+        .visible(cfg!(windows))
         .focused(false)
         .focusable(false)
         // On a Mac the first click on an inactive window is otherwise eaten.
-        .accept_first_mouse(true);
-    // GTK makes a window that cannot be resized at least 200 high; equal
-    // smallest and largest sizes hold it at the pet's size instead.
-    #[cfg(target_os = "linux")]
-    let builder = builder
-        .resizable(true)
+        .accept_first_mouse(true)
+        // Without its own smallest size Windows makes a window some 136 wide,
+        // and GTK one that cannot be resized at least 200 high.
         .min_inner_size(SIDE, SIDE)
-        .max_inner_size(SIDE, SIDE);
-    #[cfg(not(target_os = "linux"))]
-    let builder = builder.resizable(false);
+        .max_inner_size(SIDE, SIDE)
+        // GTK holds it at those sizes only while it counts as resizable.
+        .resizable(cfg!(target_os = "linux"));
     // A see-through window on a Mac needs a private API, which the app does
     // not use.
     #[cfg(not(target_os = "macos"))]
     let builder = builder.transparent(!solid);
     #[cfg(target_os = "macos")]
     let _ = solid;
-    builder.build()
+    let window = builder.build()?;
+    #[cfg(windows)]
+    {
+        // The system's smallest size applied while it was made.
+        window.set_size(tauri::LogicalSize::new(SIDE, SIDE))?;
+        platform::keep_out_of_switchers(&window)?;
+    }
+    Ok(window)
 }
 
 /// Close the pet's window, if there is one.
@@ -544,15 +649,15 @@ pub fn moved(window: &tauri::Window, to: PhysicalPosition<i32>) {
         (f64::from(to.x) / unit).round() as i32,
         (f64::from(to.y) / unit).round() as i32,
     );
-    {
-        let pet = app.state::<Pet>();
-        let mut inner = inner(&pet);
-        if !inner.dragged {
-            return;
-        }
-        inner.home = Some(to);
+    let pet = app.state::<Pet>();
+    if inner(&pet).note_move(to, Instant::now()) {
+        wake(&pet);
     }
-    // The store writes to disk on its own, shortly after the last change.
+}
+
+/// Keep the pet's place over a restart. The store writes to disk on its own,
+/// shortly after the last change.
+fn remember(app: &AppHandle, to: (i32, i32)) {
     match app.store(SETTINGS_STORE) {
         Ok(store) => store.set(HOME_KEY, serde_json::json!(to)),
         Err(e) => log::warn!("could not remember where the desk pet is: {e}"),
@@ -623,7 +728,7 @@ pub fn desk_pet_drag(window: WebviewWindow, pet: State<'_, Pet>) -> Result<(), S
     if window.label() != LABEL {
         return Err("only the desk pet is dragged this way".into());
     }
-    inner(&pet).dragged = true;
+    inner(&pet).drag = Some(Instant::now());
     window
         .start_dragging()
         .map_err(|e| format!("could not drag the desk pet: {e}"))
@@ -693,12 +798,88 @@ mod tests {
         assert_eq!(screen.corner((1500, 800)), (1812, 932));
     }
 
+    fn window(x: i32, width: i32, height: i32) -> Shown {
+        Shown {
+            at: rect(x, 0, width, height),
+            fullscreen: false,
+        }
+    }
+
+    fn full_screen(x: i32) -> Shown {
+        Shown {
+            fullscreen: true,
+            ..window(x, 1920, 1080)
+        }
+    }
+
     #[test]
     fn a_full_screen_app_hides_it_on_that_display_only() {
-        let game = Some(rect(0, 0, 1920, 1080));
-        assert!(covered(game, &screen(0)));
-        assert!(!covered(game, &screen(1920)));
-        assert!(!covered(None, &screen(0)));
+        let game = [full_screen(0)];
+        assert!(covered(&game, &screen(0)));
+        assert!(!covered(&game, &screen(1920)));
+        assert!(!covered(&[], &screen(0)));
+    }
+
+    #[test]
+    fn a_full_screen_app_counts_while_the_focus_is_on_another_display() {
+        // Front first: an editor on the second display, the film on the first.
+        let windows = [window(1920, 1920, 1040), full_screen(0)];
+        assert!(covered(&windows, &screen(0)));
+        assert!(!covered(&windows, &screen(1920)));
+    }
+
+    #[test]
+    fn only_a_large_window_in_front_uncovers_it() {
+        assert!(covered(
+            &[window(100, 600, 400), full_screen(0)],
+            &screen(0)
+        ));
+        assert!(!covered(
+            &[window(0, 1920, 1040), full_screen(0)],
+            &screen(0)
+        ));
+        assert!(!covered(
+            &[window(0, 960, 1080), full_screen(0)],
+            &screen(0)
+        ));
+    }
+
+    #[test]
+    fn a_drag_is_remembered_and_a_move_by_the_system_is_not() {
+        let screens = [screen(0), screen(1920)];
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let placed = Some(&screens[..]);
+        let mut pet = Inner::default();
+        // No drag: nothing to keep.
+        assert!(!pet.note_move((1, 1), at(0)));
+        assert_eq!(pet.keep_move(placed, &screens, at(5_000)), None);
+
+        pet.drag = Some(at(0));
+        assert!(pet.note_move((100, 200), at(1_000)));
+        // Not until it has held.
+        assert_eq!(pet.keep_move(placed, &screens, at(1_500)), None);
+        assert_eq!(pet.keep_move(placed, &screens, at(2_000)), Some((100, 200)));
+        // Later moves of the same drag, past the idle time from its start.
+        assert!(pet.note_move((110, 200), at(9_000)));
+        assert!(pet.note_move((120, 200), at(18_000)));
+        assert_eq!(
+            pet.keep_move(placed, &screens, at(19_000)),
+            Some((120, 200))
+        );
+
+        // A display is unplugged, and the system moves the window before that
+        // is heard of.
+        assert!(pet.note_move((900, 900), at(20_000)));
+        assert_eq!(pet.keep_move(placed, &screens, at(20_100)), None);
+        assert_eq!(pet.keep_move(placed, &screens[..1], at(21_100)), None);
+        assert!(!pet.note_move((901, 900), at(21_200)));
+        assert_eq!(pet.home, Some((120, 200)));
+
+        // Long after a drag went quiet.
+        pet.drag = Some(at(30_000));
+        assert!(!pet.note_move((5, 5), at(41_000)));
+        assert_eq!(pet.home, Some((120, 200)));
     }
 
     #[test]
@@ -744,8 +925,8 @@ mod tests {
     fn this_system_can_be_asked_about_its_front_window() {
         let mut front = platform::Front::new();
         println!(
-            "full-screen: {:?}, composited: {}, {:?}",
-            front.fullscreen(),
+            "windows: {:?}, composited: {}, {:?}",
+            front.windows(),
             front.composited(),
             platform::limits()
         );

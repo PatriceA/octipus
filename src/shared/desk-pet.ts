@@ -5,6 +5,11 @@
  * (`web/src-tauri/src/desk_pet.rs`).
  */
 
+/** The phone app is the same web app in a Tauri shell, with no pet to switch. */
+export function canHaveDeskPet(userAgent: string): boolean {
+  return !/Android|iPhone|iPad/.test(userAgent);
+}
+
 /** Pixels the pointer moves before a press on the pet is a drag. */
 const DRAG_PX = 4;
 
