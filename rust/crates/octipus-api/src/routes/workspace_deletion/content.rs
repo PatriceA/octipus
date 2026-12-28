@@ -173,13 +173,14 @@ impl Places {
         homes
     }
 
-    /// The folders that something of the workspace is below. While one of
-    /// them is not there its disk is not either.
+    /// The folders that something of the workspace is below, by each of their
+    /// names. While one of them is not there its disk is not either.
     fn roots(&self, documents: &[String]) -> Vec<PathBuf> {
+        // A link that leads nowhere says that the disk is away.
+        let known = |root: &Path| !files::is_missing(root).unwrap_or(false);
         let below = |root: &Path| {
-            [root.join(files::USERS), root.to_owned()]
-                .into_iter()
-                .find(|p| p.exists())
+            let users = Some(root.join(files::USERS)).filter(|p| p.exists());
+            users.or_else(|| known(root).then(|| root.to_owned()))
         };
         let mut roots = vec![below(&self.data).unwrap_or_else(|| self.data.clone())];
         roots.extend(below(&self.documents_root).or_else(|| {
@@ -188,8 +189,8 @@ impl Places {
                 .any(|d| Path::new(d).starts_with(&self.documents_root));
             stored.then(|| self.documents_root.clone())
         }));
-        roots.extend(self.bundles.exists().then(|| self.bundles.clone()));
-        roots
+        roots.extend(known(&self.bundles).then(|| self.bundles.clone()));
+        roots.iter().flat_map(|root| files::names(root)).collect()
     }
 
     /// Whether a chat with this environment and folder works on another
@@ -301,8 +302,9 @@ pub(super) async fn shared_folders(
 }
 
 /// Those of `paths` that are in one of `homes`, by any name, each as the
-/// outermost repository around it there, and none twice.
-fn whole(paths: &[PathBuf], homes: &[PathBuf]) -> Vec<PathBuf> {
+/// outermost repository around it there, and none twice. The way to one can
+/// lead through a link: then that is what stays.
+pub(super) fn whole(paths: &[PathBuf], homes: &[PathBuf]) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = files::both(paths)
         .into_iter()
         .filter_map(|p| {
@@ -310,7 +312,7 @@ fn whole(paths: &[PathBuf], homes: &[PathBuf]) -> Vec<PathBuf> {
             let root = p
                 .ancestors()
                 .take_while(|a| a.starts_with(home))
-                .filter(|a| files::is_repository(a).unwrap_or(true))
+                .filter(|a| a.is_symlink() || files::is_repository(a).unwrap_or(true))
                 .last();
             Some(root.map_or_else(|| p.clone(), Path::to_owned))
         })
@@ -321,8 +323,9 @@ fn whole(paths: &[PathBuf], homes: &[PathBuf]) -> Vec<PathBuf> {
     out
 }
 
-/// What stays in the folders that go: what something else uses, and the
-/// workspace's own repositories.
+/// What stays in the folders that go: what something else uses, and whatever
+/// the workspace lists as its repositories. Those are not looked at: their
+/// disk may be away.
 pub(super) async fn kept_folders(
     c: &mut PgConnection,
     ws: &str,
@@ -332,14 +335,7 @@ pub(super) async fn kept_folders(
     let worked = worked_folders(c, ws, places).await?;
     homes.extend(worked.iter().flat_map(|f| files::kept_areas(f)));
     let mut kept = shared_folders(c, ws, &homes, &places.other_roots).await?;
-    let own: Vec<PathBuf> = repositories(c, ws)
-        .await?
-        .into_iter()
-        .map(PathBuf::from)
-        .collect();
-    kept.extend(whole(&own, &files::both(&files::unlinked(&homes))));
-    kept.sort_unstable();
-    kept.dedup_by(|inner, outer| inner.starts_with(outer));
+    kept.extend(repositories(c, ws).await?.into_iter().map(PathBuf::from));
     Ok(kept)
 }
 

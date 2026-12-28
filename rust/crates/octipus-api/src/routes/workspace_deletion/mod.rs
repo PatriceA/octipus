@@ -352,7 +352,7 @@ async fn remove_own_worktree(path: &FsPath, branch: &str) -> bool {
 }
 
 async fn look(c: &mut PgConnection, t: &Target, places: &Places) -> Result<Preview, Failure> {
-    let tree = content::tree(c, t, places).await?;
+    let mut tree = content::tree(c, t, places).await?;
     let worktrees = content::worktrees(c, &t.id).await?;
     let mut worktrees: Vec<PathBuf> = worktrees.into_iter().map(PathBuf::from).collect();
     worktrees.sort_unstable();
@@ -360,17 +360,31 @@ async fn look(c: &mut PgConnection, t: &Target, places: &Places) -> Result<Previ
     let used =
         content::shared_folders(c, &t.id, &files::both(&worktrees), &places.other_roots).await?;
     let staying = unsaved(&worktrees, &used).await;
+    let mut roots = std::mem::take(&mut tree.roots);
+    for root in [
+        octipus_agent::swarm::worktrees_root(),
+        crate::agent_host::pipeline_effects::lanes_home(),
+    ] {
+        if worktrees.iter().any(|p| p.starts_with(&root))
+            && !files::is_missing(&root).unwrap_or(false)
+        {
+            roots.extend(files::names(&root));
+        }
+    }
+    let away = files::away(&roots);
+    let mut there = std::mem::take(&mut tree.there);
+    let hidden = worktrees.iter().filter(|p| files::is_away(&away, p));
+    there.extend(hidden.cloned());
     let going: Vec<PathBuf> = worktrees
         .into_iter()
         .filter(|p| own_worktree(p).is_some() && !staying.contains(p))
         .filter(|p| !files::is_missing(p).unwrap_or(false))
         .collect();
     let mut preview = content::preview(c, t, places, &tree, &staying, &going).await?;
-    let mut there = tree.there;
     there.extend(going);
     preview.work = Work {
         told: files::both(&[tree.kept, tree.repositories].concat()),
-        roots: tree.roots,
+        roots,
         there,
         staying,
         ..Work::default()
@@ -944,7 +958,7 @@ async fn remove_all(
 
 /// `workspace_deletions.work`: `roots`, `staying` and `told` are of the preview
 /// that was agreed to, [`purge`] adds the rest.
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 struct Work {
     /// What the files are below: while one is not there, what is below it is
@@ -1002,12 +1016,14 @@ async fn work(db: &PgPool, id: &str) -> Result<Work, Failure> {
 }
 
 /// Take out of `work` what something else uses by now. Answers the folders
-/// that are used.
+/// that are used, but for those in worktrees. `missing` are the roots that
+/// are not there.
 async fn drop_used(
     state: &AppState,
     db: &PgPool,
     t: &Target,
     work: &mut Work,
+    missing: &[PathBuf],
 ) -> Result<Vec<PathBuf>, Failure> {
     // Somebody may have started to use a folder since the last try.
     let others: Vec<String> = super::sessions::configured_environments(state)
@@ -1018,9 +1034,13 @@ async fn drop_used(
         .collect();
     let mut places = work.homes.clone();
     places.extend(work.folders.iter().flat_map(|f| files::kept_areas(f)));
-    places.extend(files::both(&work.worktrees));
     let shared =
         content::shared_folders(&mut *db.acquire().await?, &t.id, &places, &others).await?;
+    // Of one that was moved and is a link now, both places. It stays whole, so
+    // what is in it is not named.
+    let trees = files::both(&work.worktrees);
+    let in_trees =
+        content::shared_folders(&mut *db.acquire().await?, &t.id, &trees, &others).await?;
     let kept: Vec<&str> = work.kept.iter().map(String::as_str).collect();
     let paths: Vec<&str> = work
         .documents
@@ -1036,11 +1056,16 @@ async fn drop_used(
         .filter(|k| used.contains(k))
         .cloned()
         .collect();
+    // Its disk may have been away when that was written down.
+    let told = files::both(&work.told);
     let mut news: Vec<PathBuf> = shared
         .iter()
-        .filter(|s| !work.told.iter().any(|told| s.starts_with(told)))
+        .filter(|s| !told.iter().any(|told| s.starts_with(told)))
         .cloned()
         .collect();
+    let taken = work.worktrees.iter().filter(|p| has_one_of(p, &in_trees));
+    let taken: Vec<PathBuf> = taken.cloned().collect();
+    news.extend(taken.iter().cloned());
     for folder in &work.folders {
         // What cannot be looked at now is tried again, or named.
         news.extend(
@@ -1056,7 +1081,10 @@ async fn drop_used(
             .filter(|d| used.iter().any(|u| *d == FsPath::new(u)))
             .cloned(),
     );
-    news.retain(|p| !work.staying.iter().any(|s| p.starts_with(s)) && p.exists());
+    news.retain(|p| {
+        !work.staying.iter().any(|s| p.starts_with(s))
+            && (files::is_away(missing, p) || !files::is_missing(p).unwrap_or(false))
+    });
     // One by two names.
     for path in news {
         let real = |p: &PathBuf| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone());
@@ -1070,7 +1098,7 @@ async fn drop_used(
     work.documents
         .retain(|d| !used.iter().any(|u| d == FsPath::new(u)));
     work.worktrees
-        .retain(|path| !work.staying.contains(path) && !has_one_of(path, &shared));
+        .retain(|path| !work.staying.contains(path) && !taken.contains(path));
     Ok(shared)
 }
 
@@ -1083,34 +1111,23 @@ async fn remove_files(
     t: &Target,
     work: &mut Work,
 ) -> Result<files::Failed, Failure> {
-    // Everything on a disk that is not mounted looks as if it was gone.
-    let missing = files::away(&work.roots);
-    if !missing.is_empty() {
-        tracing::warn!(workspace = %t.id, ?missing, "What a deleted workspace has below these folders is not looked at: they are not there");
-    }
-    let shared = drop_used(state, db, t, work).await?;
-    let (mut worktrees, mut failed) = (Vec::new(), Vec::new());
-    for path in std::mem::take(&mut work.worktrees) {
-        let Some(branch) = own_worktree(&path) else {
-            continue;
-        };
-        if files::is_away(&missing, &path) {
-            worktrees.push(path);
-        } else if !remove_own_worktree(&path, &branch).await {
-            // One that got something only it has is tried again too: its owner
-            // can save that.
-            failed.push(path.clone());
-            worktrees.push(path);
+    // Everything on a disk that is not mounted looks as if it was gone. So one
+    // that is away at any time is left alone, and one that went meanwhile
+    // makes this start again without it.
+    let mut missing = files::away(&work.roots);
+    let (after, failed) = loop {
+        if !missing.is_empty() {
+            tracing::warn!(workspace = %t.id, ?missing, "What a deleted workspace has below these folders is not looked at: they are not there");
         }
-    }
-    work.worktrees = worktrees;
-    let mut todo = std::mem::take(work);
-    let (after, failed) = tokio::task::spawn_blocking(move || {
-        failed.extend(remove_listed(&mut todo, &missing, shared));
-        (todo, failed)
-    })
-    .await
-    .map_err(|e| Failure::internal(e.to_string()))?;
+        let mut after = work.clone();
+        let failed = remove_below(state, db, t, &mut after, &missing).await?;
+        let mut gone = files::away(&work.roots);
+        gone.retain(|root| !missing.contains(root));
+        if gone.is_empty() {
+            break (after, failed);
+        }
+        missing.extend(gone);
+    };
     *work = after;
     sqlx::query("UPDATE workspace_deletions SET work = $2::jsonb WHERE workspace_id = $1::uuid AND state = 'files'")
         .bind(&t.id)
@@ -1120,9 +1137,44 @@ async fn remove_files(
     Ok(failed)
 }
 
-/// What [`remove_files`] does off the async threads. `missing` are the roots
+/// Remove what is not below one of `missing`.
+async fn remove_below(
+    state: &AppState,
+    db: &PgPool,
+    t: &Target,
+    work: &mut Work,
+    missing: &[PathBuf],
+) -> Result<files::Failed, Failure> {
+    let shared = drop_used(state, db, t, work, missing).await?;
+    let (mut worktrees, mut failed) = (Vec::new(), Vec::new());
+    for path in std::mem::take(&mut work.worktrees) {
+        let Some(branch) = own_worktree(&path) else {
+            continue;
+        };
+        if files::is_away(missing, &path) {
+            worktrees.push(path);
+        } else if !remove_own_worktree(&path, &branch).await {
+            // One that got something only it has is tried again too: its owner
+            // can save that.
+            failed.push(path.clone());
+            worktrees.push(path);
+        }
+    }
+    work.worktrees = worktrees;
+    let (mut todo, missing) = (std::mem::take(work), missing.to_owned());
+    let (after, failed) = tokio::task::spawn_blocking(move || {
+        failed.extend(remove_listed(&mut todo, &missing, &shared));
+        (todo, failed)
+    })
+    .await
+    .map_err(|e| Failure::internal(e.to_string()))?;
+    *work = after;
+    Ok(failed)
+}
+
+/// What [`remove_below`] does off the async threads. `missing` are the roots
 /// that are not there.
-fn remove_listed(work: &mut Work, missing: &[PathBuf], shared: Vec<PathBuf>) -> files::Failed {
+fn remove_listed(work: &mut Work, missing: &[PathBuf], shared: &[PathBuf]) -> files::Failed {
     let mut failed = Vec::new();
     let sessions: HashSet<String> = work.of("session").into_iter().collect();
     // What is on a disk that is not there; of the folders, those that
@@ -1137,7 +1189,9 @@ fn remove_listed(work: &mut Work, missing: &[PathBuf], shared: Vec<PathBuf>) -> 
         is
     };
     for path in &work.worktrees {
-        is_away(path, false);
+        if !is_away(path, false) {
+            work.there.insert(path.clone());
+        }
     }
     // Whether something is left.
     let mut left = |now: files::Failed| {
@@ -1145,6 +1199,14 @@ fn remove_listed(work: &mut Work, missing: &[PathBuf], shared: Vec<PathBuf>) -> 
         failed.extend(now);
         some
     };
+    let mut homes = files::both(&files::unlinked(&work.homes));
+    let mut areas = homes.clone();
+    areas.extend(work.folders.iter().flat_map(|f| files::kept_areas(f)));
+    work.keep
+        .extend(content::whole(&work.keep, &files::both(&areas)));
+    work.keep.extend(shared.iter().cloned());
+    work.keep.sort_unstable();
+    work.keep.dedup();
     let mut again = HashSet::new();
     work.folders.retain(|folder| {
         let own = folder.join(".octipus");
@@ -1152,32 +1214,34 @@ fn remove_listed(work: &mut Work, missing: &[PathBuf], shared: Vec<PathBuf>) -> 
             again.extend(work.kept.iter().cloned());
             return true;
         }
+        if files::is_behind_link(folder, &work.homes) {
+            return false;
+        }
         let mut now = Vec::new();
-        again.extend(files::remove_kept(folder, &work.kept, &shared, &mut now));
+        again.extend(files::remove_kept(
+            folder, &work.kept, shared, &work.keep, &mut now,
+        ));
         let some = left(now);
         work.there.extend(some.then_some(own));
         some
     });
     work.kept = again;
-    let used = files::both(&shared);
-    let mut homes = files::both(&files::unlinked(&work.homes));
+    let used = files::both(shared);
     homes.extend(work.homes.iter().cloned());
     for (of, index) in super::code_index::indexes_below(&homes) {
         if !used.iter().any(|s| of.starts_with(s)) {
             left(files::remove(&index, &[]));
         }
     }
-    work.keep.extend(shared);
-    work.keep.sort_unstable();
-    work.keep.dedup();
     for home in &work.homes {
         if !is_away(home, false) && left(files::remove(home, &work.keep)) {
             work.there.insert(home.clone());
         }
     }
     let (root, keep) = (&work.documents_root, &work.keep);
+    let below = files::names(root);
     work.documents.retain(|path| {
-        if path.starts_with(root) && is_away(path, true) {
+        if below.iter().any(|root| path.starts_with(root)) && is_away(path, true) {
             return true;
         }
         match files::is_elsewhere(root, path) {

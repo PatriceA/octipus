@@ -567,6 +567,18 @@ impl World {
         super::sweep(&self.state).await;
     }
 
+    /// The try before may hold its lock a moment longer.
+    async fn sweep_until_done(&self) {
+        for _ in 0..100 {
+            self.sweep_later().await;
+            if self.preview().await["state"] == "done" {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("{}", self.preview().await);
+    }
+
     async fn texts(&self, sql: &str) -> Vec<String> {
         sqlx::query_scalar(AssertSqlSafe(sql.to_owned()))
             .fetch_all(&self.pool)
@@ -2429,14 +2441,7 @@ async fn a_disk_that_comes_back_is_cleaned() {
         "{shown}"
     );
     std::fs::rename(w.at("away"), w.at("data")).unwrap();
-    // The first try may hold its lock a moment longer.
-    for _ in 0..100 {
-        w.sweep_later().await;
-        if w.preview().await["state"] == "done" {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
+    w.sweep_until_done().await;
     assert!(!w.home(GOES).exists());
     std::fs::rename(w.at("data"), w.at("away")).unwrap();
     super::sweep(&w.state).await;
@@ -2447,6 +2452,142 @@ async fn a_disk_that_comes_back_is_cleaned() {
         "{shown}"
     );
     assert_eq!(w.texts(NOW).await, ["done0true"]);
+    w.end().await;
+}
+
+/// A disk that was away when a try began is not cleaned in it, also when it is
+/// back: what others use there was looked for without it.
+#[test]
+fn a_disk_that_comes_back_during_a_try_waits_for_the_next() {
+    let dir = tempfile::tempdir().unwrap();
+    let (users, bundles) = (dir.path().join("data/users"), dir.path().join("bundles"));
+    let (home, day) = (users.join("a/ws"), dir.path().join("data/day.jsonl"));
+    write(&home.join("work.rs"));
+    write(&day);
+    write(&bundles.join("one/a.html"));
+    let mut work: super::Work = serde_json::from_value(json!({
+        "there": [home], "homes": [home], "trajectories": [day],
+        "bundles": bundles, "going": [["artifact", "one"], ["session", "s"]],
+    }))
+    .unwrap();
+    let left = super::remove_listed(&mut work, &[users], &[]);
+    assert_eq!(left, [day.clone(), home.clone()]);
+    assert!(home.join("work.rs").exists() && !bundles.join("one").exists());
+    assert_eq!(std::fs::read_to_string(&day).unwrap(), "text");
+    assert!(work.there.contains(&home) && work.trajectories == [day]);
+}
+
+/// What was on a disk that went away during a try is not believed to be gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_disk_that_goes_during_a_try_is_told() {
+    let mut w = World::small().await;
+    // The home goes first, and here the root of the documents with it.
+    let root = w.home(GOES).join("files/disk");
+    let document = root.join("a.pdf");
+    let work = json!({
+        "roots": [root], "homes": [w.home(GOES)], "documentsRoot": root, "documents": [document],
+    });
+    at_its_files(&w, 0, &work).await;
+    write(&document);
+    w.restart();
+    super::sweep(&w.state).await;
+    let shown = w.preview().await;
+    assert_eq!(
+        (&shown["state"], &shown["left"]),
+        (&json!("cleaning"), &json!([document])),
+        "{shown}"
+    );
+    assert!(!w.home(GOES).exists());
+    w.end().await;
+}
+
+/// A link that is the workspace's folder and leads nowhere is named as well.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dangling_home_that_others_use_is_named() {
+    let mut w = World::small().await;
+    let home = w.home(GOES);
+    at_its_files(&w, 0, &json!({ "roots": [w.at("data")], "homes": [home] })).await;
+    std::fs::remove_dir_all(&home).unwrap();
+    std::os::unix::fs::symlink(w.at("nowhere"), &home).unwrap();
+    exec(
+        &w.pool,
+        &format!(
+            "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, context)
+           VALUES ('{}', '{BOB}', '{}', 'webchat', 'b', jsonb_build_object('projectPath', '{}'))",
+            BOBS.id("sessions"),
+            BOBS.ws(),
+            home.display()
+        ),
+    )
+    .await;
+    w.restart();
+    super::sweep(&w.state).await;
+    let shown = w.preview().await;
+    assert_eq!(
+        (&shown["state"], &shown["left"]),
+        (
+            &json!("done"),
+            &json!([format!("{} (something else uses it now)", home.display())])
+        ),
+        "{shown}"
+    );
+    assert!(home.is_symlink());
+    w.end().await;
+}
+
+/// A link in the workspace's folder that others work through stays, and only
+/// the link is named.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_link_in_the_home_that_others_work_through_stays() {
+    let w = World::small().await;
+    let files = w.home(GOES).join("files");
+    write(&w.at("disk/theirs/work.rs"));
+    write(&files.join("a.txt"));
+    for link in ["link", "own", "unused"] {
+        std::os::unix::fs::symlink(w.at("disk"), files.join(link)).unwrap();
+    }
+    exec(&w.pool, &format!(
+        "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, context)
+           VALUES ('{}', '{BOB}', '{}', 'webchat', 'b', jsonb_build_object('projectPath', '{}'));
+         INSERT INTO workspace_repos (user_id, workspace_id, name, root_path) VALUES ('{ALICE}', '{}', 'own', '{}');",
+        BOBS.id("sessions"), BOBS.ws(), files.join("link/theirs").display(),
+        GOES.ws(), files.join("own/mine").display())).await;
+    let shown = w.preview().await;
+    let told = json!({ "kind": "repository", "label": files.join("link") });
+    assert!(
+        shown["stays"].as_array().unwrap().contains(&told),
+        "{shown}"
+    );
+    assert!(!shown.to_string().contains("theirs"), "{shown}");
+    let shown = w.delete_now().await;
+    assert_eq!(
+        (&shown["state"], &shown["left"]),
+        (&json!("done"), &json!([])),
+        "{shown}"
+    );
+    assert!(files.join("link/theirs/work.rs").exists() && files.join("own").is_symlink());
+    assert!(!files.join("a.txt").exists() && !files.join("unused").is_symlink());
+    w.end().await;
+}
+
+/// That the workspace's folder is a link is seen once its disk is back: the
+/// uploads behind it stay, as ever.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn uploads_behind_a_link_stay_after_the_disk_was_away() {
+    let w = World::small().await;
+    let (home, chat) = (w.home(GOES), GOES.id("sessions"));
+    let upload = format!("files/.octipus/attachments/{chat}/a.png");
+    write(&w.at("target").join(&upload));
+    std::fs::create_dir_all(home.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(w.at("target"), &home).unwrap();
+    exec(&w.pool, &format!(
+        "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id) VALUES ('{chat}', '{ALICE}', '{}', 'webchat', 'c')",
+        GOES.ws())).await;
+    std::fs::rename(w.at("data"), w.at("away")).unwrap();
+    assert_eq!(w.delete_now().await["state"], "cleaning");
+    std::fs::rename(w.at("away"), w.at("data")).unwrap();
+    w.sweep_until_done().await;
+    assert!(!home.is_symlink() && w.at("target").join(&upload).exists());
     w.end().await;
 }
 
@@ -2729,29 +2870,40 @@ async fn what_stays_is_found_behind_a_linked_data_folder() {
     std::fs::rename(w.at("data"), w.at("disk")).unwrap();
     std::os::unix::fs::symlink(w.at("disk"), w.at("data")).unwrap();
     let files = w.home(GOES).join("files");
-    let stays = ["listed", "others", "others-real", "environment", "chat"];
+    let stays = [
+        "listed",
+        "listed-real",
+        "others",
+        "others-real",
+        "environment",
+        "chat",
+    ];
     for name in stays {
         write(&files.join(name).join("work.rs"));
     }
     write(&files.join("a.txt"));
-    let real = |name: &str| files.canonicalize().unwrap().join(name);
+    let disk = files.canonicalize().unwrap();
+    let real = |name: &str| disk.join(name);
     let chat = GOES.id("sessions");
     let upload = w.at("project").join(format!(".octipus/attachments/{chat}"));
     write(&upload.join("unpacked/.git/HEAD"));
     write(&upload.join("unpacked/work.rs"));
     write(&upload.join("a.png"));
+    write(&upload.join("listed/work.rs"));
     exec(&w.pool, &format!(
         "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, context) VALUES
            ('{chat}', '{ALICE}', '{goes}', 'webchat', 'c', jsonb_build_object('projectPath', '{project}')),
            ('{other}', '{ALICE}', '{home}', 'webchat', 'h', jsonb_build_object('projectPath', '{in_chat}'));
          INSERT INTO workspace_repos (user_id, workspace_id, name, root_path) VALUES
-           ('{ALICE}', '{goes}', 'listed', '{listed}'), ('{ALICE}', '{home}', 'others', '{others}'),
+           ('{ALICE}', '{goes}', 'listed', '{listed}'), ('{ALICE}', '{goes}', 'listed-real', '{listed_real}'),
+           ('{ALICE}', '{goes}', 'in-upload', '{in_upload}'), ('{ALICE}', '{home}', 'others', '{others}'),
            ('{ALICE}', NULL, 'others-real', '{others_real}');
          INSERT INTO settings (key, value, value_type, category) VALUES ('security.executionEnvironments', '{environments}', 'json', 'security');",
         goes = GOES.ws(), home = HOME.ws(), other = HOME.id("sessions"),
         project = w.at("project").display(), in_chat = files.join("chat").display(),
         listed = files.join("listed").display(), others = files.join("others").display(),
-        others_real = real("others-real").display(),
+        others_real = real("others-real").display(), listed_real = real("listed-real").display(),
+        in_upload = upload.join("listed").display(),
         environments = json!([{ "id": "e", "name": "e", "userId": BOB, "backend": "host", "enabled": true,
             "roots": [files.join("environment")] }]))).await;
     w.restart();
@@ -2766,11 +2918,32 @@ async fn what_stays_is_found_behind_a_linked_data_folder() {
         labels.iter().any(|l| l.ends_with("/unpacked")),
         "a repository in an upload is named: {labels:?}"
     );
-    assert_eq!(w.delete_now().await["state"], "done");
+    // Its disk is away while the owner agrees and the entries go.
+    std::fs::rename(w.at("disk"), w.at("unplugged")).unwrap();
+    let shown = w.delete_now().await;
+    assert_eq!(
+        (&shown["state"], &shown["left"]),
+        (
+            &json!("cleaning"),
+            &json!([w.home(GOES), real("listed-real/.octipus")])
+        ),
+        "{shown}"
+    );
+    std::fs::rename(w.at("unplugged"), w.at("disk")).unwrap();
+    w.sweep_until_done().await;
+    assert_eq!(
+        w.preview().await["left"],
+        json!([format!(
+            "{} (something else uses it now)",
+            real("others-real").display()
+        )]),
+        "nobody could tell its owner before"
+    );
     for name in stays {
         assert!(files.join(name).join("work.rs").exists(), "{name}");
     }
     assert!(!files.join("a.txt").exists());
+    assert!(upload.join("listed/work.rs").exists());
     assert!(upload.join("unpacked/work.rs").exists() && !upload.join("a.png").exists());
     w.end().await;
 }
@@ -2910,12 +3083,14 @@ async fn a_worktree_goes_unless_something_is_only_in_it() {
             GOES.id(id), GOES.ws(), tree.display())
     };
     let ids = [
-        "clean", "dirty", "nested", "modules", "relative", "used", "taken",
+        "clean", "dirty", "nested", "modules", "relative", "used", "taken", "moved",
     ];
     for id in ids {
         add(&trees.join(id), &format!("octipus/{id}"));
         exec(&w.pool, &record(id, &trees.join(id))).await;
     }
+    std::fs::rename(trees.join("moved"), w.at("moved")).unwrap();
+    std::os::unix::fs::symlink(w.at("moved"), trees.join("moved")).unwrap();
     let lane_ids = ["clean", "dirty", "locked", "later"];
     let lane = lane_ids.map(|id| lanes(&format!("{id}-0000-run")).path(&format!("{id}-0000-item")));
     for (id, tree) in lane_ids.iter().zip(&lane) {
@@ -2972,7 +3147,7 @@ async fn a_worktree_goes_unless_something_is_only_in_it() {
         let mut goes = counts.filter(|c| c["kind"] == "worktrees");
         goes.next().map_or(Value::Null, |c| c["count"].clone())
     };
-    assert_eq!(goes(&before), 6);
+    assert_eq!(goes(&before), 7);
     // Which of them go is agreed to as well.
     exec(&w.pool, "ALTER TABLE plan_items ADD COLUMN was jsonb").await;
     exec(
@@ -2987,7 +3162,7 @@ async fn a_worktree_goes_unless_something_is_only_in_it() {
     )
     .await;
     let fewer = w.preview().await;
-    assert_eq!(goes(&fewer), 5, "one that is not there does not go");
+    assert_eq!(goes(&fewer), 6, "one that is not there does not go");
     assert_ne!(fewer["digest"], before["digest"]);
     exec(&w.pool, "UPDATE plan_items SET lane = was").await;
     assert_eq!(w.preview().await["digest"], before["digest"]);
@@ -3019,13 +3194,15 @@ async fn a_worktree_goes_unless_something_is_only_in_it() {
         .unwrap_or_else(|_| panic!("it changed"));
     write(&lane[3].join("new.rs"));
     std::fs::remove_file(trees.join("dirty/new.rs")).unwrap();
-    // Another workspace begins to work in one that was to go.
+    // Another workspace begins to work in one that was to go, and in one that
+    // was moved.
     exec(
         &w.pool,
         &format!(
         "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, context) VALUES
-           ('{}', '{ALICE}', '{}', 'webchat', 't', jsonb_build_object('projectPath', '{}'))",
-        HOME.id("taken"), HOME.ws(), trees.join("taken").display()),
+           ('{0}', '{ALICE}', '{1}', 'webchat', 't', jsonb_build_object('projectPath', '{2}')),
+           ('{3}', '{ALICE}', '{1}', 'webchat', 'm', jsonb_build_object('projectPath', '{4}'))",
+        HOME.id("taken"), HOME.ws(), trees.join("taken").display(), HOME.id("moved"), w.at("moved/build").display()),
     )
     .await;
     super::agreed(&w.state, &t).await.unwrap();
@@ -3047,6 +3224,7 @@ async fn a_worktree_goes_unless_something_is_only_in_it() {
         (trees.join("nested"), "build/clone/unpushed.rs"),
         (trees.join("used"), "build/out.o"),
         (trees.join("taken"), "build/out.o"),
+        (trees.join("moved"), "build/out.o"),
         (lane[1].clone(), "new.rs"),
         (lane[2].clone(), "build/out.o"),
         (lane[3].clone(), "new.rs"),
@@ -3054,19 +3232,33 @@ async fn a_worktree_goes_unless_something_is_only_in_it() {
         assert!(stays.join(file).exists(), "{}", stays.display());
     }
 
+    // Those that failed are still known while their disk is away.
+    std::fs::rename(&lanes_home, w.at("lanes")).unwrap();
+    w.restart();
+    w.sweep_later().await;
+    let shown = w.preview().await;
+    let mut left = shown["left"].as_array().unwrap().clone();
+    left.sort_by_key(ToString::to_string);
+    assert_eq!(
+        (&shown["state"], left),
+        (&json!("cleaning"), sorted(&lane[2..])),
+        "{shown}"
+    );
+    std::fs::rename(w.at("lanes"), &lanes_home).unwrap();
+
     // Once nothing is in the way any more the rest goes too.
     git(&repo, &["worktree", "unlock", lane[2].to_str().unwrap()]);
     std::fs::remove_file(lane[3].join("new.rs")).unwrap();
     w.restart();
     w.sweep_later().await;
     let shown = w.preview().await;
-    let taken = format!(
-        "{} (something else uses it now)",
-        trees.join("taken").display()
-    );
+    let used = ["moved", "taken"].map(|id| {
+        let tree = trees.join(id);
+        format!("{} (something else uses it now)", tree.display())
+    });
     assert_eq!(
         (&shown["state"], &shown["left"]),
-        (&json!("done"), &json!([taken]))
+        (&json!("done"), &json!(used))
     );
     assert!(!lane[2].exists() && !lane[3].exists() && lane[1].exists());
     let branches = git(&repo, &["branch", "--list", "octipus*"]);

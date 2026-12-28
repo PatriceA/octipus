@@ -311,11 +311,13 @@ pub(super) fn kept_repository(folder: &Path) -> bool {
     !tree.complete || !tree.repositories.is_empty()
 }
 
-/// Remove those of `names` in `folder`, with the copies made of their images.
-/// Answers the names that could not be removed.
+/// Remove those of `names` in `folder`, with the copies made of their images,
+/// but nothing in `shared` and not what is in `keep`. Answers the names that
+/// could not be removed.
 pub(super) fn remove_kept(
     folder: &Path,
     names: &HashSet<String>,
+    shared: &[PathBuf],
     keep: &[PathBuf],
     failed: &mut Failed,
 ) -> Vec<String> {
@@ -326,19 +328,19 @@ pub(super) fn remove_kept(
             return names.iter().cloned().collect();
         }
     };
-    let (keep, mut again) = (both(keep), Vec::new());
+    let (shared, mut again) = (both(shared), Vec::new());
     for (name, path) in found {
         // In a folder that something else works in.
         if both(std::slice::from_ref(&path))
             .iter()
-            .any(|p| keep.iter().any(|k| p.starts_with(k)))
+            .any(|p| shared.iter().any(|s| p.starts_with(s)))
         {
             continue;
         }
         if is_repository(&path).is_ok_and(|is| !is) {
             remove_copies(folder, &path);
         }
-        let left = remove(&path, &keep);
+        let left = remove(&path, keep);
         if !left.is_empty() {
             again.push(name);
             failed.extend(left);
@@ -413,21 +415,47 @@ pub(super) fn unlinked(folders: &[PathBuf]) -> Vec<PathBuf> {
     real.cloned().collect()
 }
 
+/// `path` and what the links on the way lead to, also while nothing is there.
+pub(super) fn names(path: &Path) -> Vec<PathBuf> {
+    let mut names = vec![path.to_owned()];
+    // More links than this are a circle.
+    while names.len() < 40 {
+        let led = names.last().and_then(|now| {
+            now.ancestors().find_map(|link| {
+                let target = link.parent()?.join(std::fs::read_link(link).ok()?);
+                let mut led = PathBuf::new();
+                for part in target.join(now.strip_prefix(link).ok()?).components() {
+                    if part == Component::ParentDir {
+                        led.pop();
+                    } else {
+                        led.push(part);
+                    }
+                }
+                Some(led)
+            })
+        });
+        let Some(led) = led else { break };
+        names.push(led);
+    }
+    names
+}
+
 /// Those of `roots` that are not there: their disk is not mounted.
 pub(super) fn away(roots: &[PathBuf]) -> Vec<PathBuf> {
-    let away = |root: &&PathBuf| is_missing(root).unwrap_or(true);
+    // A link to it can be there all the same.
+    let away = |root: &&PathBuf| std::fs::metadata(root).is_err();
     roots.iter().filter(away).cloned().collect()
 }
 
 /// Whether `path` is on the disk of one of `away`, so that nobody can tell
-/// whether it is gone.
+/// whether it is gone. That disk can be back by now.
 pub(super) fn is_away(away: &[PathBuf], path: &Path) -> bool {
     let below = |root: &PathBuf| {
         // `users` is in the folder that is the root.
         let disk = root.parent().filter(|_| root.ends_with(USERS));
         path.starts_with(disk.unwrap_or(root))
     };
-    away.iter().any(below) && is_missing(path).unwrap_or(true)
+    away.iter().any(below)
 }
 
 /// Whether nothing is at `path`; an error when nobody can tell.
@@ -452,7 +480,7 @@ mod tests {
 
     fn kept_gone(folder: &Path, names: &HashSet<String>) -> bool {
         let mut failed = Vec::new();
-        remove_kept(folder, names, &[], &mut failed).is_empty() && failed.is_empty()
+        remove_kept(folder, names, &[], &[], &mut failed).is_empty() && failed.is_empty()
     }
 
     #[test]
@@ -619,12 +647,27 @@ mod tests {
         for (path, is) in [
             ("data/users/x", true),
             ("data/trajectories/x.jsonl", true),
-            ("data/a.txt", false),
+            ("data/a.txt", true),
             ("other/missing", false),
             ("database/x", false),
         ] {
             assert_eq!(is_away(&away, &dir.path().join(path)), is, "{path}");
         }
+    }
+
+    #[test]
+    fn a_folder_has_its_names_also_while_its_disk_is_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |path: &str| dir.path().join(path);
+        symlink("mnt/../two", at("one")).unwrap();
+        symlink(at("disk"), at("two")).unwrap();
+        assert_eq!(
+            names(&at("one/users")),
+            [at("one/users"), at("two/users"), at("disk/users")]
+        );
+        assert_eq!(away(&[at("one")]), [at("one")]);
+        symlink(at("circle"), at("circle")).unwrap();
+        assert_eq!(names(&at("circle")).len(), 40);
     }
 
     #[test]
@@ -672,7 +715,7 @@ mod tests {
         let names = HashSet::from(["attachments/mine".to_owned()]);
         let mut failed = Vec::new();
         assert_eq!(
-            remove_kept(&circle, &names, &[], &mut failed),
+            remove_kept(&circle, &names, &[], &[], &mut failed),
             ["attachments/mine"]
         );
         assert_eq!(failed, [circle.join(".octipus")]);
