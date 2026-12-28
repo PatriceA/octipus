@@ -2921,7 +2921,11 @@ async fn companion_dispatch_runs_delegated_turns_and_keeps_its_journal() {
         turn.contains("[From Companion, the owner's coordinator."),
         "{turn}"
     );
-    assert!(turn.contains("Companion goal: Tabs"), "{turn}");
+    assert!(
+        turn.contains("Continue that plan within its original scope."),
+        "{turn}"
+    );
+    assert!(!turn.contains("Companion goal: Tabs"), "{turn}");
     assert!(turn.contains("Start the tabs plan"), "{turn}");
     let mode: bool = sqlx::query_scalar(
         "SELECT context->'planMode' = 'true'::jsonb FROM sessions WHERE id = $1::uuid",
