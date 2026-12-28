@@ -165,10 +165,12 @@ pub(crate) async fn consolidate(state: &Arc<AppState>, user: &str) -> Result<Rep
                 continue;
             };
             let (target, absorbed) = if better_target(x, y) { (x, y) } else { (y, x) };
-            calls += 1;
             let allow_distinct = *similarity < duplicate;
-            match absorb(state, db, &absorbed.0, &target.0, allow_distinct).await? {
-                Absorbed::Distinct => {
+            let outcome = absorb(state, db, &absorbed.0, &target.0, allow_distinct).await?;
+            calls += usize::from(!matches!(outcome, Absorbed::Refused(_)));
+            match outcome {
+                // Left as they are; the other pairs go on.
+                Absorbed::Distinct | Absorbed::Refused(_) => {
                     distinct.insert((a.clone(), b.clone()));
                 }
                 Absorbed::NotOpen(_) => {
@@ -326,8 +328,11 @@ where
     Fut: std::future::Future<Output = Result<(), sqlx::Error>>,
 {
     let mut embedded = 0;
+    let mut refused: Vec<String> = Vec::new();
     for (i, (id, name, description, carries)) in rows.into_iter().enumerate() {
-        match crate::note_embed::embed_document(&format!("{name}\n{description}"), carries).await {
+        match crate::note_embed::embed_document(&format!("{name}\n{description}"), carries.clone())
+            .await
+        {
             Ok(v) => {
                 store(id, name, description, json!(v).to_string()).await?;
                 embedded += 1;
@@ -339,10 +344,16 @@ where
                 );
                 return Ok(0);
             }
-            Err(err) => {
-                tracing::error!(%err, id, name, component, "Embedding backfill: row failed (continuing)");
-            }
+            Err(err) => match crate::note_embed::refused(&carries).await {
+                Some(why) => refused.push(why),
+                None => {
+                    tracing::error!(%err, id, name, component, "Embedding backfill: row failed (continuing)");
+                }
+            },
         }
+    }
+    if let Some(why) = refused.first() {
+        tracing::info!(%why, rows = refused.len(), component, "Embedding backfill: rows left out for their protection level; dedup compares their names only");
     }
     Ok(embedded)
 }
@@ -395,8 +406,8 @@ pub(super) async fn ensure_proposal_embeddings(db: &PgPool, user: &str) -> Resul
     if !crate::routes::knowledge::embedding_on(db).await? {
         return Ok(0);
     }
-    let found: Vec<(String, String, String, String)> = sqlx::query_as(
-        "SELECT id::text, name, description, source_refs::text FROM skill_proposals
+    let found: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT id::text, name, description FROM skill_proposals
           WHERE user_id = $1::uuid AND kind <> 'patch' AND embedding IS NULL
             AND (status IN ('pending', 'candidate') OR (status = 'rejected' AND rejected_until > now()))
           ORDER BY created_at DESC",
@@ -405,12 +416,8 @@ pub(super) async fn ensure_proposal_embeddings(db: &PgPool, user: &str) -> Resul
     .fetch_all(db)
     .await?;
     let mut rows = Vec::with_capacity(found.len());
-    for (id, name, description, refs) in found {
-        let carries = super::refs_content(
-            db,
-            &serde_json::from_str::<Vec<String>>(&refs).unwrap_or_default(),
-        )
-        .await;
+    for (id, name, description) in found {
+        let carries = super::proposal_content(db, &id).await;
         rows.push((id, name, description, carries));
     }
     embed_rows(rows, "proposal-embeddings", |id, name, description, vector| async move {
@@ -648,6 +655,8 @@ fn better_lesson_target(p: &Value, q: &Value) -> bool {
 enum Decision {
     /// No model to ask in the notes' workspace: nothing was sent.
     NoModel,
+    /// No model may read this pair at its protection level.
+    Refused,
     Merged(String, String),
     Unchanged(Option<&'static str>),
     Distinct(Option<&'static str>),
@@ -727,8 +736,9 @@ async fn decide_lesson_merge(
             tracing::warn!(note_id = id, "Lesson note merge: no background model");
             return Ok(Decision::NoModel);
         }
-        // Logged with the reason.
+        // Logged with the reason, both.
         Call::Unusable(_) => return Ok(Decision::NoModel),
+        Call::Refused(_) => return Ok(Decision::Refused),
         Call::ModelError => Err(ModelReply::ModelError),
     };
     let failed = match reply {
@@ -820,6 +830,7 @@ async fn write_lesson_merge(
     target: &Value,
     merged: Option<(&str, &str)>,
     incoming: &Evidence,
+    carries: Content,
 ) -> Result<bool, Failure> {
     let (id, user) = (text(target, "id"), text(target, "userId"));
     let Some(current) = note_by_id(db, user, id).await? else {
@@ -858,8 +869,8 @@ async fn write_lesson_merge(
             defer_index: false,
             created_by_agent_id: None,
             refuse_markers: false,
-            // The target's own sessions are read from the note.
-            carries: Content::written_in(incoming.sessions.iter().cloned()),
+            // The target's own origins are in the note.
+            carries,
         },
     )
     .await?
@@ -905,6 +916,8 @@ async fn record_distinct(db: &PgPool, a: &Value, b: &Value) -> Result<(), Failur
 enum LessonOutcome {
     /// [`Decision::NoModel`].
     NoModel,
+    /// [`Decision::Refused`].
+    Refused,
     Distinct,
     NotLive,
     Deferred,
@@ -931,6 +944,7 @@ async fn absorb_lesson(
     };
     let merged = match &decision {
         Decision::NoModel => return Ok(LessonOutcome::NoModel),
+        Decision::Refused => return Ok(LessonOutcome::Refused),
         Decision::Distinct(reason) => {
             // The model's own verdict is kept; "could not judge" is asked again next run.
             if reason.is_none() {
@@ -975,7 +989,8 @@ async fn absorb_lesson(
         return Ok(LessonOutcome::NotLive);
     }
     let incoming = evidence_of(absorbed.get("frontmatter").unwrap_or(&Value::Null), "fact");
-    if !write_lesson_merge(db, target, merged, &incoming).await? {
+    let carries = note_content(db, absorbed).await;
+    if !write_lesson_merge(db, target, merged, &incoming, carries).await? {
         tracing::warn!(
             note_id = tid,
             absorbed = aid,
@@ -1132,12 +1147,14 @@ async fn consolidate_lessons(
             let allow_distinct =
                 *similarity < duplicate || !note_level_duplicate(*na, *ma, *nb, *mb);
             let outcome = absorb_lesson(state, db, absorbed, target, allow_distinct).await?;
-            calls += usize::from(asks && !matches!(outcome, LessonOutcome::NoModel));
+            calls += usize::from(
+                asks && !matches!(outcome, LessonOutcome::NoModel | LessonOutcome::Refused),
+            );
             match outcome {
                 LessonOutcome::NoModel => {
                     no_model.insert(workspace.to_owned());
                 }
-                LessonOutcome::Distinct | LessonOutcome::Deferred => {
+                LessonOutcome::Distinct | LessonOutcome::Deferred | LessonOutcome::Refused => {
                     skipped.insert(key);
                 }
                 LessonOutcome::NotLive => {

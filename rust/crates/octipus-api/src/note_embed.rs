@@ -49,6 +49,54 @@ async fn bound() -> Result<(InstallHost, ModelRow), String> {
     Ok((host, row))
 }
 
+/// The `metadata` of a row in `index_backlog` that waits for an embedding model
+/// that may read it, not for another attempt.
+pub(crate) const REFUSED: &str = r#"{"refused": true}"#;
+
+/// Why the bound embedding model may not read `content` at the level it has
+/// now; `None`: it may, or there is no model to ask.
+pub(crate) async fn refused(content: &Content) -> Option<String> {
+    let (host, row) = bound().await.ok()?;
+    host.may_embed(&row, content).await.err()
+}
+
+/// Records the document `id` for the catch-up indexing; `refused`: until an
+/// embedding model may read it, and why none may now.
+pub(crate) async fn document_later(
+    db: &PgPool,
+    id: &str,
+    (user, workspace): (&str, Option<&str>),
+    purpose: &str,
+    metadata: &Map<String, Value>,
+    refused: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    if let Some(why) = refused {
+        tracing::info!(%why, document_id = id, "Document not indexed: its protection level keeps it from the embedding model (indexed once a local one is bound)");
+    }
+    sqlx::query(
+        "INSERT INTO index_backlog (kind, source_id, owner_user_id, workspace_id, purpose, metadata, last_error)
+         VALUES ('document', $1, $2::uuid, $3::uuid, $4, $5::jsonb || $6::jsonb, $7)
+         ON CONFLICT (kind, source_id) DO UPDATE SET owner_user_id = EXCLUDED.owner_user_id,
+           workspace_id = EXCLUDED.workspace_id, purpose = EXCLUDED.purpose, metadata = EXCLUDED.metadata,
+           attempts = 0, last_error = EXCLUDED.last_error",
+    )
+    .bind(id)
+    .bind(user)
+    .bind(workspace)
+    .bind(purpose)
+    .bind(Value::Object(metadata.clone()).to_string())
+    .bind(if refused.is_some() { REFUSED } else { "{}" })
+    .bind(refused)
+    .execute(db)
+    .await
+    .map(drop)
+}
+
+/// Whether the bound embedding model may read content of every level.
+pub(crate) async fn reads_all() -> bool {
+    bound().await.is_ok() && refused(&Content::of_level(None)).await.is_none()
+}
+
 /// The state bound by [`bind`].
 pub(crate) fn bound_state() -> Option<Arc<AppState>> {
     STATE
@@ -247,7 +295,7 @@ pub(crate) async fn file_indexer(
 /// `indexChunks` after its `deleteChunks`: the note's non-empty body
 /// chunked and embedded under `purpose`, with `{ title }` on every chunk.
 /// The caller has removed the earlier chunks. `content`: what the note
-/// carries besides [`note_content`].
+/// carries ([`note_content`]).
 ///
 /// # Errors
 /// No install state or embedding row, or no chunk stored.
@@ -257,7 +305,6 @@ pub(crate) async fn index_note(
     purpose: &str,
     content: Content,
 ) -> Result<(), String> {
-    let content = content.and(note_content(db, note).await);
     let owner = KnowledgeOwner::User {
         owner_user_id: text(note, "userId").to_owned(),
         workspace_id: note
@@ -284,11 +331,13 @@ pub(crate) async fn index_note(
     .await
 }
 
-/// What a stored note carries: the conversations its text came from, by the
-/// agent that made it (unclear once that agent is no longer recorded), the
-/// sessions a lesson lists and the protected ones the saves kept. A note
+/// What a stored note carries: the conversations its text came from, as its
+/// saves recorded them, and the sessions a lesson lists. One an agent made
+/// before they were recorded is unclear once that agent is gone too. A note
 /// written by hand has none and no level.
 pub(crate) async fn note_content(db: &PgPool, note: &Value) -> Content {
+    // Origins, level, whether an agent made it, and that agent's conversation.
+    type Origin = (Vec<String>, Option<i16>, bool, Option<String>);
     let frontmatter = note.get("frontmatter").unwrap_or(&Value::Null);
     let listed = frontmatter["sessions"]
         .as_array()
@@ -297,26 +346,30 @@ pub(crate) async fn note_content(db: &PgPool, note: &Value) -> Content {
         .chain(frontmatter.get("sessionId"))
         .filter_map(Value::as_str)
         .map(str::to_owned);
-    let marked = frontmatter.get(crate::routes::notes_write::WRITTEN_IN);
-    let content = Content::written_in(listed)
-        .and(marked.map_or_else(Content::unprotected, crate::routes::notes_write::carried));
-    let agent = note.get("createdByAgentId").and_then(Value::as_str);
-    let Some(agent) = agent.filter(|a| !a.is_empty()) else {
-        return content;
-    };
-    let session: Result<Option<String>, _> =
-        sqlx::query_scalar("SELECT session_id::text FROM agents WHERE id = $1")
-            .bind(agent)
-            .fetch_optional(db)
-            .await;
-    content.and(match session {
-        Ok(Some(session)) => Content::written_in([session]),
-        Ok(None) => Content::of_level(None),
+    let content = Content::written_in(listed);
+    let stored: Result<Origin, _> = sqlx::query_as(
+        "SELECT n.written_in::text[], n.written_level, coalesce(n.created_by_agent_id, '') <> '',
+                (SELECT a.session_id::text FROM agents a WHERE a.id = n.created_by_agent_id)
+           FROM notes n WHERE n.id::text = $1",
+    )
+    .bind(text(note, "id"))
+    .fetch_one(db)
+    .await;
+    match stored {
+        Ok((ids, level, by_agent, session)) => {
+            match crate::protection_policy::written(ids, level) {
+                Some(written) => content.and(written),
+                None if !by_agent => content,
+                None => content.and(
+                    session.map_or_else(|| Content::of_level(None), |id| Content::written_in([id])),
+                ),
+            }
+        }
         Err(err) => {
-            tracing::warn!(%err, agent, "The conversation of a note's agent could not be read; the note counts as unclear");
+            tracing::warn!(%err, note_id = text(note, "id"), "Where a note comes from could not be read; it counts as unclear");
             Content::of_level(None)
         }
-    })
+    }
 }
 
 /// `EmbeddingService.indexText(owner, purpose, sourceId, content, metadata, documentId)`

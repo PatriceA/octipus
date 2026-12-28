@@ -888,110 +888,96 @@ pub(crate) async fn delete_chunks(db: &PgPool, note: &Value) -> Result<(), sqlx:
     Ok(())
 }
 
-/// The frontmatter key of the protected conversations a note's text came from,
-/// written by the saves alone: a later edit still knows them.
-pub(crate) const WRITTEN_IN: &str = "writtenIn";
-
-/// `frontmatter` as saved over `existing`, with what the text carries kept in
-/// [`WRITTEN_IN`] when that is protected; `None`: the stored one stays.
-async fn with_origins(
-    db: &PgPool,
-    frontmatter: Option<Map<String, Value>>,
-    existing: Option<&Value>,
-    carries: &Content,
-) -> Option<Map<String, Value>> {
-    let stored = existing.map_or(&Value::Null, |e| &e["frontmatter"]);
-    let mut kept = stored
-        .get(WRITTEN_IN)
-        .map_or_else(Content::unprotected, carried);
-    if crate::protection_policy::level_of(db, carries).await > 1 {
-        kept = kept.and(carries.clone());
-    }
-    let kept = carried_metadata(&kept);
-    let kept = Some(kept).filter(|k| k != &json!({}));
-    let mut next = match frontmatter {
-        Some(given) => given,
-        None if kept.as_ref() == stored.get(WRITTEN_IN) => return None,
-        None => stored.as_object().cloned().unwrap_or_default(),
+/// What an update of the note `n` adds to the origins its text has: the
+/// conversations `$ids` and the level `$level` (`protection_policy::origins_of`).
+/// They are never shown: a private chat's id is nobody else's to see.
+macro_rules! add_origins {
+    ($ids:literal, $level:literal) => {
+        concat!(
+            "written_in = ARRAY(SELECT DISTINCT o FROM unnest(n.written_in || ",
+            $ids,
+            "::uuid[]) o), written_level = greatest(n.written_level, ",
+            $level,
+            "::smallint)"
+        )
     };
-    next.remove(WRITTEN_IN);
-    next.extend(kept.map(|k| (WRITTEN_IN.to_owned(), k)));
-    Some(next)
 }
 
-/// What a text carries as stored beside it: in the `metadata` of a note
-/// waiting for the catch-up, and in [`WRITTEN_IN`]. [`carried`] reads it.
-fn carried_metadata(carries: &Content) -> Value {
-    let sessions: Vec<&String> = carries.sessions().iter().chain(carries.origins()).collect();
-    let mut out = json!({});
-    if !sessions.is_empty() {
-        out["sessions"] = json!(sessions);
-    }
-    if carries.level() > 1 {
-        out["protectionLevel"] = carries.level().into();
-    }
-    out
-}
-
-pub(crate) fn carried(metadata: &Value) -> Content {
-    let sessions = metadata["sessions"].as_array().into_iter().flatten();
-    Content::written_in(sessions.filter_map(Value::as_str).map(str::to_owned)).and(
-        metadata
-            .get("protectionLevel")
-            .map_or_else(Content::unprotected, |l| Content::of_level(l.as_i64())),
-    )
-}
+/// Why a note is not in the search index after a save, when its protection
+/// level is the reason.
+type NotIndexed = Option<String>;
 
 /// `reindex`: with an embedding model the note's chunks are replaced
 /// (`indexChunks`, false and logged on failure). Without one the earlier
 /// chunks go and a non-empty note is recorded for the catch-up
-/// (`recordSkipped`). `carries`: what was written into it, besides what
-/// [`crate::note_embed::note_content`] knows.
-async fn reindex(db: &PgPool, note: &Value, carries: Content) -> bool {
+/// (`recordSkipped`). One the embedding model may not read at its level keeps
+/// its earlier chunks and is recorded as well, with the reason.
+async fn reindex(db: &PgPool, note: &Value) -> (bool, NotIndexed) {
     let id = text(note, "id");
-    if embedding_on(db).await.unwrap_or(false) {
-        let indexed = match delete_chunks(db, note).await {
-            Err(err) => Err(err.to_string()),
-            Ok(()) if js_trim(text(note, "body")).is_empty() => Ok(()),
-            Ok(()) => {
-                let kind = note
-                    .get("noteKind")
-                    .and_then(Value::as_str)
-                    .unwrap_or("note");
-                crate::note_embed::index_note(db, note, purpose(kind), carries).await
-            }
-        };
-        return match indexed {
-            Ok(()) => true,
-            Err(err) => {
-                tracing::warn!(%err, component = "notes", note_id = id, "Note saved and linked, but re-index failed (no embedding model?) — note will not appear in semantic search until re-indexed");
-                false
-            }
-        };
+    let empty = js_trim(text(note, "body")).is_empty();
+    if !embedding_on(db).await.unwrap_or(false) {
+        if let Err(err) = delete_chunks(db, note).await {
+            tracing::warn!(%err, note_id = id, "Could not remove the earlier chunks of an edited note");
+        }
+        if !empty {
+            record_unindexed(db, note, None).await;
+        }
+        return (empty, None);
     }
-    if let Err(err) = delete_chunks(db, note).await {
-        tracing::warn!(%err, note_id = id, "Could not remove the earlier chunks of an edited note");
+    let content = crate::note_embed::note_content(db, note).await;
+    if !empty && let Some(why) = crate::note_embed::refused(&content).await {
+        return (false, Some(leave_out(db, note, why).await));
     }
-    if js_trim(text(note, "body")).is_empty() {
-        return true;
+    let indexed = match delete_chunks(db, note).await {
+        Err(err) => Err(err.to_string()),
+        Ok(()) if empty => Ok(()),
+        Ok(()) => {
+            let kind = note
+                .get("noteKind")
+                .and_then(Value::as_str)
+                .unwrap_or("note");
+            crate::note_embed::index_note(db, note, purpose(kind), content.clone()).await
+        }
+    };
+    let Err(err) = indexed else {
+        return (true, None);
+    };
+    // Its level can have risen since it was checked.
+    if let Some(why) = crate::note_embed::refused(&content).await {
+        return (false, Some(leave_out(db, note, why).await));
     }
+    tracing::warn!(%err, component = "notes", note_id = id, "Note saved and linked, but re-index failed (no embedding model?) — note will not appear in semantic search until re-indexed");
+    (false, None)
+}
+
+/// Records a note no embedding model in use may read; the reason.
+async fn leave_out(db: &PgPool, note: &Value, why: String) -> String {
+    tracing::info!(note_id = text(note, "id"), %why, "Note saved, but its protection level keeps it from the embedding model; it is indexed once a local one is bound");
+    record_unindexed(db, note, Some(&why)).await;
+    why
+}
+
+/// `recordSkipped`: `note` waits for the catch-up; `refused`: until a model may
+/// read it.
+async fn record_unindexed(db: &PgPool, note: &Value, refused: Option<&str>) {
+    let id = text(note, "id");
     let recorded = sqlx::query(
-        "INSERT INTO index_backlog (kind, source_id, owner_user_id, workspace_id, purpose, metadata)
-         VALUES ('note', $1, $2::uuid, $3::uuid, NULL, $4::jsonb)
+        "INSERT INTO index_backlog (kind, source_id, owner_user_id, workspace_id, purpose, metadata, last_error)
+         VALUES ('note', $1, $2::uuid, $3::uuid, NULL, $4::jsonb, $5)
          ON CONFLICT (kind, source_id) DO UPDATE SET owner_user_id = EXCLUDED.owner_user_id,
            workspace_id = EXCLUDED.workspace_id, purpose = NULL, metadata = EXCLUDED.metadata,
-           attempts = 0, last_error = NULL",
+           attempts = 0, last_error = EXCLUDED.last_error",
     )
     .bind(id)
     .bind(text(note, "userId"))
     .bind(note.get("workspaceId").and_then(Value::as_str))
-    .bind(carried_metadata(&carries).to_string())
+    .bind(if refused.is_some() { crate::note_embed::REFUSED } else { "{}" })
+    .bind(refused)
     .execute(db)
     .await;
     if let Err(err) = recorded {
         tracing::warn!(%err, note_id = id, "Could not record the note for catch-up indexing");
     }
-    false
 }
 
 /// `refreshSpaceNote`: a live space note's body-derived tags, edges and
@@ -1073,8 +1059,7 @@ pub(crate) async fn refresh_space_note(
             resolve_to(db, &ws, r, &target).await?;
         }
     }
-    // Typed in the live editor.
-    reindex(db, &current, Content::unprotected()).await;
+    reindex(db, &current).await;
     Ok(Some(body))
 }
 
@@ -1156,7 +1141,7 @@ impl Drop for Turn {
 /// earlier one stands down, so the catch-up order of the note's backlog row
 /// stays Node's (item df06c7a4). A write that leaves the body as it was
 /// (pin, move) does not re-arm it.
-fn schedule_reindex(db: &PgPool, note: &Value, carries: Content) {
+fn schedule_reindex(db: &PgPool, note: &Value) {
     let turn = Turn::take();
     let generation = turn.0;
     let (id, user) = (text(note, "id").to_owned(), text(note, "userId").to_owned());
@@ -1193,7 +1178,7 @@ fn schedule_reindex(db: &PgPool, note: &Value, carries: Content) {
         .await;
         match row.map(|r| r.map(|t| serde_json::from_str::<Value>(&t))) {
             Ok(Some(Ok(note))) if text(&note, "bodySha256") == sha => {
-                reindex(&db, &note, carries).await;
+                reindex(&db, &note).await;
             }
             Ok(Some(Ok(_))) => {
                 tracing::debug!(
@@ -1278,6 +1263,7 @@ pub(crate) struct Saved {
     pub(crate) note: Value,
     pub(crate) created: bool,
     pub(crate) indexed: bool,
+    pub(crate) not_indexed: NotIndexed,
     queued: bool,
     pub(crate) links: (usize, usize),
 }
@@ -1373,7 +1359,7 @@ pub(crate) async fn save_with(
             return Ok(Err(Refused::Stale(text(e, "bodySha256").to_owned())));
         }
     }
-    let frontmatter = with_origins(db, frontmatter, existing.as_ref(), &input.carries).await;
+    let (origins, origin_level) = crate::protection_policy::origins_of(&input.carries);
     if input.refuse_markers
         && (body.contains(MARKER)
             || existing
@@ -1421,11 +1407,12 @@ pub(crate) async fn save_with(
             }
             Value::Object(m).to_string()
         });
+        let origins_sql = add_origins!("$11", "$12");
         // `ifSha256` is the UPDATE's own condition too.
         let updated: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
             "UPDATE notes n SET title = $3, body = $4, body_sha256 = $5,
                frontmatter = coalesce($6::jsonb, n.frontmatter), tags = $7::text[], note_kind = $8,
-               note_date = coalesce($9::date, n.note_date),
+               note_date = coalesce($9::date, n.note_date), {origins_sql},
                updated_at = date_trunc('milliseconds', clock_timestamp())
              WHERE n.id = $2::uuid AND {OWNER} AND ($10::text IS NULL OR n.body_sha256 = $10)
              RETURNING {ROW_JSON}"
@@ -1440,6 +1427,8 @@ pub(crate) async fn save_with(
         .bind(kind)
         .bind(input.note_date)
         .bind(input.if_sha)
+        .bind(&origins)
+        .bind(origin_level)
         .fetch_optional(db)
         .await?;
         let Some(updated) = updated else {
@@ -1472,6 +1461,7 @@ pub(crate) async fn save_with(
                 note,
                 created: false,
                 indexed,
+                not_indexed: None,
                 queued: false,
                 links: (0, 0),
             }));
@@ -1480,8 +1470,9 @@ pub(crate) async fn save_with(
     } else {
         let inserted: Result<String, sqlx::Error> = sqlx::query_scalar(AssertSqlSafe(format!(
             "INSERT INTO notes AS n (user_id, workspace_id, slug, title, body, body_sha256, frontmatter,
-               tags, note_kind, note_date, created_by_agent_id)
-             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb, $8::text[], $9, $10::date, $11)
+               tags, note_kind, note_date, created_by_agent_id, written_in, written_level)
+             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb, $8::text[], $9, $10::date, $11,
+               ARRAY(SELECT unnest($12::uuid[]) UNION SELECT session_id FROM agents WHERE id = $11), $13::smallint)
              RETURNING {ROW_JSON}"
         )))
         .bind(s.user)
@@ -1495,6 +1486,8 @@ pub(crate) async fn save_with(
         .bind(input.note_kind.unwrap_or("note"))
         .bind(input.note_date)
         .bind(input.created_by_agent_id)
+        .bind(&origins)
+        .bind(origin_level)
         .fetch_one(db)
         .await;
         match inserted {
@@ -1531,21 +1524,23 @@ pub(crate) async fn save_with(
     )
     .await?;
     if input.defer_index {
-        schedule_reindex(db, &note, input.carries);
+        schedule_reindex(db, &note);
         return Ok(Ok(Saved {
             note,
             created,
             indexed: false,
+            not_indexed: None,
             queued: true,
             links: counts,
         }));
     }
     cancel_reindex(text(&note, "id"));
-    let indexed = reindex(db, &note, input.carries).await;
+    let (indexed, not_indexed) = reindex(db, &note).await;
     Ok(Ok(Saved {
         note,
         created,
         indexed,
+        not_indexed,
         queued: false,
         links: counts,
     }))
@@ -1593,9 +1588,7 @@ pub(crate) async fn create_in_space(
         return Ok(Err(Refused::Exists { id, slug }));
     }
     let sha = sha256_hex(&body);
-    let frontmatter = with_origins(db, Some(frontmatter.clone()), None, &carries)
-        .await
-        .unwrap_or_default();
+    let (origins, origin_level) = crate::protection_policy::origins_of(&carries);
     let p = patterns()?;
     let (links, parsed) = parse_links(p, strip_frontmatter(p, &body));
     let mut tags: Vec<String> = vec![];
@@ -1605,8 +1598,9 @@ pub(crate) async fn create_in_space(
         }
     }
     let inserted: Result<String, sqlx::Error> = sqlx::query_scalar(AssertSqlSafe(format!(
-        "INSERT INTO notes AS n (user_id, workspace_id, slug, title, body, body_sha256, frontmatter, tags, note_kind)
-         VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $8::jsonb, $7::text[], 'note')
+        "INSERT INTO notes AS n (user_id, workspace_id, slug, title, body, body_sha256, frontmatter, tags, note_kind,
+           written_in, written_level)
+         VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $8::jsonb, $7::text[], 'note', $9::uuid[], $10::smallint)
          RETURNING {ROW_JSON}"
     )))
     .bind(user)
@@ -1616,7 +1610,9 @@ pub(crate) async fn create_in_space(
     .bind(&body)
     .bind(&sha)
     .bind(&tags)
-    .bind(Value::Object(frontmatter).to_string())
+    .bind(Value::Object(frontmatter.clone()).to_string())
+    .bind(&origins)
+    .bind(origin_level)
     .fetch_one(db)
     .await;
     let note = match inserted {
@@ -1661,7 +1657,7 @@ pub(crate) async fn create_in_space(
             resolve_to(db, ws, r, &target).await?;
         }
     }
-    schedule_reindex(db, &note, carries);
+    schedule_reindex(db, &note);
     Ok(Ok(id))
 }
 
@@ -2650,7 +2646,7 @@ pub(crate) async fn save_space(
         };
         body = note_lines::normalize_markers(&body, &known);
     }
-    let frontmatter = with_origins(db, frontmatter, existing.as_ref(), &input.carries).await;
+    let (origins, origin_level) = crate::protection_policy::origins_of(&input.carries);
     let (mut merged, mut changed) = (false, false);
     if let Some(e) = &existing {
         if input.body.is_none() {
@@ -2669,6 +2665,17 @@ pub(crate) async fn save_space(
                 ))));
             };
             let id = text(e, "id");
+            // Before the text is there: the hub indexes on its own.
+            sqlx::query(concat!(
+                "UPDATE notes n SET ",
+                add_origins!("$2", "$3"),
+                " WHERE n.id = $1::uuid"
+            ))
+            .bind(id)
+            .bind(&origins)
+            .bind(origin_level)
+            .execute(db)
+            .await?;
             let origin = member_origin(s);
             match notes_space::write_text(state, s, id, (&base, base_body), &body, &origin).await? {
                 Ok(w) => (merged, changed) = (w.merged, w.changed),
@@ -2750,8 +2757,9 @@ pub(crate) async fn save_space(
         let sha = sha256_hex(&body);
         let inserted: Result<String, sqlx::Error> = sqlx::query_scalar(AssertSqlSafe(format!(
             "INSERT INTO notes AS n (user_id, workspace_id, slug, title, body, body_sha256, frontmatter,
-               tags, note_kind, note_date, created_by_agent_id)
-             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb, $8::text[], $9, $10::date, $11)
+               tags, note_kind, note_date, created_by_agent_id, written_in, written_level)
+             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb, $8::text[], $9, $10::date, $11,
+               ARRAY(SELECT unnest($12::uuid[]) UNION SELECT session_id FROM agents WHERE id = $11), $13::smallint)
              RETURNING {ROW_JSON}"
         )))
         .bind(&s.user)
@@ -2765,6 +2773,8 @@ pub(crate) async fn save_space(
         .bind(input.note_kind.unwrap_or("note"))
         .bind(input.note_date)
         .bind(input.created_by_agent_id)
+        .bind(&origins)
+        .bind(origin_level)
         .fetch_one(db)
         .await;
         let note = match inserted {
@@ -2805,7 +2815,7 @@ pub(crate) async fn save_space(
             resolve_to(db, &s.ws, r, text(&target, "id")).await?;
         }
     }
-    schedule_reindex(db, &note, input.carries);
+    schedule_reindex(db, &note);
     let mut note = note;
     notes_space::with_live(state, &mut note).await;
     Ok(SpaceSaved::Note(json!({

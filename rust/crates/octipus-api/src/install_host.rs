@@ -313,6 +313,11 @@ impl InstallHost {
         ))
     }
 
+    /// [`Self::may_leave`] for an embedding by `row`.
+    pub(crate) async fn may_embed(&self, row: &ModelRow, content: &Content) -> Result<(), String> {
+        self.may_leave(row, content, Some(&row.provider)).await
+    }
+
     /// [`Self::may_leave`] for a call the `LiteLLM` proxy makes: where the
     /// proxy sends it is not known, so only its own local rows stay in.
     pub(crate) async fn may_leave_via_proxy(

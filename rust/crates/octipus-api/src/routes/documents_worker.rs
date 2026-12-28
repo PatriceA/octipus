@@ -306,35 +306,26 @@ struct Doc {
     original_name: String,
     mime_type: String,
     storage_path: String,
-    /// `None`: nobody classified it.
-    protection_level: Option<i16>,
 }
 
-impl Doc {
-    fn content(&self) -> Content {
-        Content::of_level(self.protection_level.map(i64::from))
-    }
-}
-
-/// `(user, workspace, original name, mime type, storage path, level)`.
-type DocRow = (String, Option<String>, String, String, String, Option<i16>);
+/// `(user, workspace, original name, mime type, storage path)`.
+type DocRow = (String, Option<String>, String, String, String);
 
 async fn find_doc(db: &PgPool, id: &str) -> Result<Option<Doc>, sqlx::Error> {
     let row: Option<DocRow> = sqlx::query_as(
-        "SELECT user_id::text, workspace_id::text, original_name, mime_type, storage_path, protection_level
+        "SELECT user_id::text, workspace_id::text, original_name, mime_type, storage_path
            FROM documents WHERE id::text = $1",
     )
     .bind(id)
     .fetch_optional(db)
     .await?;
     Ok(row.map(
-        |(user_id, workspace_id, original_name, mime_type, storage_path, level)| Doc {
+        |(user_id, workspace_id, original_name, mime_type, storage_path)| Doc {
             user_id,
             workspace_id,
             original_name,
             mime_type,
             storage_path,
-            protection_level: level,
         },
     ))
 }
@@ -376,15 +367,18 @@ impl From<String> for Failed {
     }
 }
 
-/// Which models may read this document's content.
+/// Which models may read this document's content, by the level it has when they
+/// are asked.
 struct Gate {
-    /// Only models that run locally.
-    local_only: bool,
+    /// Protection is on.
+    on: bool,
+    db: PgPool,
+    content: Content,
     rows: Vec<ModelConfigRow>,
 }
 
 impl Gate {
-    async fn load(state: &AppState, db: &PgPool, level: i64) -> Self {
+    async fn load(state: &AppState, db: &PgPool, content: Content) -> Self {
         let settings = match state.native.as_ref() {
             Some(n) => n.settings().current().await,
             None => None,
@@ -401,7 +395,9 @@ impl Gate {
                 .sort(&mut rows);
         }
         Self {
-            local_only: on && level >= 2,
+            on,
+            db: db.clone(),
+            content,
             rows,
         }
     }
@@ -413,23 +409,61 @@ impl Gate {
             .await
             .map_err(|e| e.to_string())?;
         Ok(Self {
-            local_only: level.is_some_and(|l| l >= 2),
+            on: level.is_some(),
+            db: db.clone(),
+            content: Content::of_level(level),
             rows,
         })
     }
 
-    fn admits_name(&self, name: &str) -> bool {
-        !self.local_only
-            || self
-                .rows
-                .iter()
-                .any(|r| r.name == name && crate::routes::voice::speech::runs_locally(r))
+    /// Its level now.
+    async fn level(&self) -> i64 {
+        crate::protection_policy::level_of(&self.db, &self.content).await
+    }
+
+    /// Whether only models that run locally may read it.
+    async fn local_only(&self) -> bool {
+        self.on && self.level().await >= 2
+    }
+
+    async fn admits_name(&self, name: &str) -> bool {
+        self.rows
+            .iter()
+            .any(|r| r.name == name && crate::routes::voice::speech::runs_locally(r))
+            || !self.local_only().await
+    }
+
+    /// `row` when it may read the content.
+    async fn admitted(&self, row: Option<ModelRow>) -> Option<ModelRow> {
+        let row = row?;
+        self.admits_name(&row.name).await.then_some(row)
+    }
+
+    /// [`Self::text_row`] for the next call; `None`: the install has no model.
+    ///
+    /// # Errors
+    /// The document stays on local models, and none is set up.
+    async fn reader(
+        &self,
+        default: Option<ModelConfigRow>,
+    ) -> Result<Option<ModelConfigRow>, String> {
+        let bound = default.is_some();
+        let row = self.text_row(default).await;
+        let level = self.level().await;
+        if bound && row.is_none() && level >= crate::protection_policy::CONFIDENTIAL {
+            return Err(crate::protection_policy::refusal_for(
+                &self.content,
+                level,
+                "no local model is set up to sort and summarize it",
+            ));
+        }
+        Ok(row)
     }
 
     /// The text row: the default unless it must stay local.
-    fn text_row(&self, default: Option<ModelConfigRow>) -> Option<ModelConfigRow> {
+    async fn text_row(&self, default: Option<ModelConfigRow>) -> Option<ModelConfigRow> {
         let d = default?;
-        if self.admits_name(&d.name) {
+        if self.admits_name(&d.name).await {
             return Some(d);
         }
         self.rows
@@ -484,7 +518,8 @@ async fn process_doc(
     set_status(db, id, "processing", None).await.map_err(e)?;
     let strategy = classify(&doc.mime_type, &doc.original_name);
     tracing::info!(document_id = id, ?strategy, "Extraction strategy selected");
-    let gate = Gate::load(state, db, doc.content().level()).await;
+    let carries = Content::of_document(id);
+    let gate = Gate::load(state, db, carries.clone()).await;
     let path = FsPath::new(&doc.storage_path);
     let text = match strategy {
         Strategy::Structured => {
@@ -521,17 +556,7 @@ async fn process_doc(
         .await
         .ok()
         .flatten();
-    let bound = default.is_some();
-    let model = gate.text_row(default);
-    let carries = doc.content();
-    if bound && model.is_none() && carries.level() >= crate::protection_policy::CONFIDENTIAL {
-        return Err(crate::protection_policy::refusal_for(
-            &carries,
-            carries.level(),
-            "no local model is set up to sort and summarize it",
-        )
-        .into());
-    }
+    let model = gate.reader(default.clone()).await?;
     let category = categorize(
         state,
         model.as_ref(),
@@ -541,6 +566,7 @@ async fn process_doc(
         &carries,
     )
     .await;
+    let model = gate.reader(default).await?;
     let summary = summarize(
         state,
         model.as_ref(),
@@ -551,7 +577,6 @@ async fn process_doc(
     )
     .await;
     let image_derived = strategy == Strategy::Ocr && doc.mime_type != "application/pdf";
-    index(db, doc, id, &text, image_derived).await?;
     let new_path = move_to_category(path, &category).await;
     sqlx::query(
         "UPDATE documents SET category = $2, ocr_text = $3, summary = $4, status = 'completed',
@@ -565,6 +590,8 @@ async fn process_doc(
     .execute(db)
     .await
     .map_err(e)?;
+    // Last: whatever becomes of the index, the text is there.
+    index(db, doc, id, &text, image_derived, &carries).await?;
     tracing::info!(
         document_id = id,
         category,
@@ -1080,7 +1107,7 @@ async fn scanned_pdf(
             Err(_) => return Err(capability_off()),
         },
     };
-    if !gate.admits_name(&row.name) {
+    if !gate.admits_name(&row.name).await {
         return Err(capability_off());
     }
     if run_tool("pdftoppm", &["-v"], Duration::from_secs(3))
@@ -1089,7 +1116,7 @@ async fn scanned_pdf(
     {
         return Err("Scanned/image-only PDF detected, but pdftoppm is not installed. Install poppler (e.g. `choco install poppler` on Windows, `brew install poppler` on macOS, `apt-get install poppler-utils` on Linux) so pages can be rendered for OCR.".to_owned().into());
     }
-    ocr_pdf(host, &row, ocr, path, user)
+    ocr_pdf(host, gate, &row, ocr, path, user)
         .await
         .map_err(Failed::from)
 }
@@ -1104,6 +1131,7 @@ fn capability_off() -> Failed {
 /// `ocrPdfWithPdftoppm`.
 async fn ocr_pdf(
     host: &InstallHost,
+    gate: &Gate,
     row: &ModelRow,
     ocr: bool,
     path: &FsPath,
@@ -1158,7 +1186,7 @@ async fn ocr_pdf(
             let Ok(bytes) = tokio::fs::read(f).await else {
                 continue;
             };
-            match vision(host, row, prompt, &bytes, "image/png", user).await {
+            match vision(host, gate, row, prompt, &bytes, "image/png", user).await {
                 Ok(t) => {
                     let t = clean_ocr(&t);
                     if t.chars().count() > 5 {
@@ -1184,12 +1212,21 @@ async fn ocr_pdf(
 
 async fn vision(
     host: &InstallHost,
+    gate: &Gate,
     row: &ModelRow,
     prompt: &str,
     bytes: &[u8],
     mime: &str,
     user: &str,
 ) -> Result<String, String> {
+    // For each page: somebody can classify the document while it is read.
+    if !gate.admits_name(&row.name).await {
+        return Err(crate::protection_policy::refusal_for(
+            &gate.content,
+            gate.level().await,
+            &format!("{} is not a local model", row.model_id),
+        ));
+    }
     complete_vision(
         host,
         row,
@@ -1258,9 +1295,10 @@ async fn process_image(
     let mut ocr_yielded = false;
     let ocr_row = VisionHost::topic_row(host, "ocr")
         .await
-        .filter(|r| bound_to(r, "ocr") && gate.admits_name(&r.name));
+        .filter(|r| bound_to(r, "ocr"));
+    let ocr_row = gate.admitted(ocr_row).await;
     if let Some(row) = &ocr_row {
-        match vision(host, row, OCR_PROMPT, &bytes, &mime, user).await {
+        match vision(host, gate, row, OCR_PROMPT, &bytes, &mime, user).await {
             Ok(t) => {
                 let t = clean_ocr(&t);
                 if is_substantive(&t) {
@@ -1275,12 +1313,10 @@ async fn process_image(
     }
     let endpoint = host.setting("workspace.ocrEndpoint");
     let endpoint_model = host.setting("workspace.ocrModel");
-    let vision_row = resolve_see(host, None, Some(user))
-        .await
-        .ok()
-        .filter(|r| gate.admits_name(&r.name));
+    let vision_row = resolve_see(host, None, Some(user)).await.ok();
+    let vision_row = gate.admitted(vision_row).await;
     if let (Some(row), false) = (&vision_row, ocr_yielded) {
-        match vision(host, row, "Describe this image in detail. What does it show? Include all visible details, objects, text, colors, and layout.", &bytes, &mime, user).await {
+        match vision(host, gate, row, "Describe this image in detail. What does it show? Include all visible details, objects, text, colors, and layout.", &bytes, &mime, user).await {
             Ok(d) if !d.trim().is_empty() => parts.push(format!("[Image Description]\n{}", d.trim())),
             Ok(_) => {}
             Err(err) => tracing::warn!(%err, model = %row.model_id, "Vision analysis failed"),
@@ -1292,6 +1328,7 @@ async fn process_image(
     if let Some(row) = ocr_row.as_ref().or(vision_row.as_ref()) {
         return vision(
             host,
+            gate,
             row,
             "Describe this image and extract any text content.",
             &bytes,
@@ -1302,7 +1339,7 @@ async fn process_image(
         .map_err(Failed::from);
     }
     if let (Some(url), Some(model)) = (endpoint, endpoint_model) {
-        if gate.local_only {
+        if gate.local_only().await {
             return Err(capability_off());
         }
         tracing::warn!(
@@ -1553,6 +1590,7 @@ async fn index(
     id: &str,
     text: &str,
     image_derived: bool,
+    carries: &Content,
 ) -> Result<(), Failed> {
     if !crate::pipeline::workspace::is_uuid(&doc.user_id) {
         return Err(format!("Document {id} is owned by \"{}\", not a user — cannot index it into a personal knowledge base", doc.user_id).into());
@@ -1570,50 +1608,50 @@ async fn index(
     let mut metadata = Map::new();
     metadata.insert("filePath".into(), doc.original_name.clone().into());
     let e = |e: sqlx::Error| Failed::from(e.to_string());
+    let metadata = &metadata;
+    let on = crate::routes::knowledge::embedding_on(db)
+        .await
+        .map_err(e)?;
+    let whose = (doc.user_id.as_str(), doc.workspace_id.as_deref());
+    let later = |why: Option<String>| async move {
+        crate::note_embed::document_later(db, id, whose, purpose, metadata, why.as_deref())
+            .await
+            .map_err(e)
+    };
+    if on && let Some(why) = crate::note_embed::refused(carries).await {
+        return later(Some(why)).await;
+    }
     octipus_rag::delete_by_source(db, &owner, purpose, &source)
         .await
         .map_err(|e| Failed::from(e.to_string()))?;
-    if !crate::routes::knowledge::embedding_on(db)
-        .await
-        .map_err(e)?
-    {
-        sqlx::query(
-            "INSERT INTO index_backlog (kind, source_id, owner_user_id, workspace_id, purpose, metadata)
-             VALUES ('document', $1, $2::uuid, $3::uuid, $4, $5::jsonb)
-             ON CONFLICT (kind, source_id) DO UPDATE SET owner_user_id = EXCLUDED.owner_user_id,
-               workspace_id = EXCLUDED.workspace_id, purpose = EXCLUDED.purpose, metadata = EXCLUDED.metadata,
-               attempts = 0, last_error = NULL",
-        )
-        .bind(id)
-        .bind(&doc.user_id)
-        .bind(doc.workspace_id.as_deref())
-        .bind(purpose)
-        .bind(Value::Object(metadata).to_string())
-        .execute(db)
-        .await
-        .map_err(e)?;
+    if !on {
+        later(None).await?;
         tracing::info!(
             document_id = id,
             "Document not indexed: no embedding model configured (recorded for catch-up)"
         );
         return Ok(());
     }
-    let carries = doc.content();
     let indexed = crate::note_embed::index_source(
         db,
         &owner,
         purpose,
         &source,
         text,
-        &metadata,
+        metadata,
         Some(id),
-        carries,
-    );
-    indexed.await
-        .map_err(|err| {
-            tracing::error!(%err, document_id = id, "Knowledge indexing failed — document will be marked as failed");
-            Failed::from(err)
-        })
+        carries.clone(),
+    )
+    .await;
+    let Err(err) = indexed else {
+        return Ok(());
+    };
+    // Its level can have risen since it was checked.
+    if let Some(why) = crate::note_embed::refused(carries).await {
+        return later(Some(why)).await;
+    }
+    tracing::error!(%err, document_id = id, "Knowledge indexing failed — document will be marked as failed");
+    Err(Failed::from(err))
 }
 
 /// `moveToCategory`: `<dir of uncategorized>/<category>/<file>`, or the

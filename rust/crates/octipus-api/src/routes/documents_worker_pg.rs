@@ -314,14 +314,33 @@ async fn protected_documents_are_read_by_local_models_or_fail_with_the_reason() 
     assert_eq!(level_one.0, "completed", "{level_one:?}");
     assert_eq!(w.models.readers("DOC-PUBLIC"), ["embedder", "remote-chat"]);
 
-    // The embedder is remote: sorted here, but not searchable, and it says so.
+    // The embedder is remote: read and sorted here, and searchable once a local
+    // one is bound.
+    let waiting = async || {
+        sqlx::query_scalar::<_, String>(
+            "SELECT d.ocr_text || coalesce(d.summary, '-') || d.category || b.last_error
+               FROM index_backlog b JOIN documents d ON d.id::text = b.source_id WHERE b.attempts = 0",
+        )
+        .fetch_all(&w.db)
+        .await
+        .unwrap()
+    };
     let (status, why) = run("DOC-UNCLEAR", None).await;
-    assert_eq!(status, "failed");
-    assert!(why.unwrap_or_default().contains("protection level 4"));
+    assert_eq!((status.as_str(), why), ("completed", None));
     assert_eq!(w.models.readers("DOC-UNCLEAR"), ["local-chat"]);
+    let kept = waiting().await;
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].starts_with("DOC-UNCLEAR report."), "{kept:?}");
+    assert!(kept[0].contains("protection level 4"), "{kept:?}");
 
     w.exec("UPDATE model_config SET metadata = '{}' WHERE name = 'embedder'")
         .await;
+    let caught_up = crate::boot_workers::run_index_backlog(&w.db, 25)
+        .await
+        .unwrap();
+    assert_eq!(caught_up.indexed, 1);
+    assert_eq!(waiting().await, Vec::<String>::new());
+    assert_eq!(w.models.readers("DOC-UNCLEAR"), ["embedder", "local-chat"]);
     let done = run("DOC-LOCAL", Some(3)).await;
     assert_eq!(done.0, "completed", "{done:?}");
     assert_eq!(w.models.readers("DOC-LOCAL"), ["embedder", "local-chat"]);
@@ -334,4 +353,50 @@ async fn protected_documents_are_read_by_local_models_or_fail_with_the_reason() 
     assert!(why.contains("protection level 3"), "{why}");
     drain(&w.state, &w.db).await.unwrap();
     assert_eq!(w.models.readers("DOC-NOBODY"), Vec::<String>::new());
+}
+
+/// Somebody classifies a document while it is worked on: every call after that
+/// follows the new level, the pages of a scan included.
+#[tokio::test]
+async fn a_level_raised_during_the_work_counts_from_the_next_call() {
+    use crate::protection_policy::pg_tests::World;
+    let w = World::start().await;
+    // The first call is logged, and with that the document rises.
+    w.exec(&format!(
+        "DELETE FROM model_config WHERE name = 'decider';
+         INSERT INTO users (id, username) VALUES ('{USER}', 'd');
+         CREATE FUNCTION rise() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN UPDATE documents SET protection_level = 3; RETURN NEW; END $$;
+         CREATE TRIGGER rise AFTER INSERT ON cost_log FOR EACH ROW EXECUTE FUNCTION rise()"
+    ))
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("r.txt");
+    std::fs::write(
+        &file,
+        format!("DOC-RISES report. {}", "Some words. ".repeat(40)),
+    )
+    .unwrap();
+    let (id, _) = doc(&w.db, file.to_str().unwrap(), "text/plain", "r.txt").await;
+    w.exec("UPDATE documents SET protection_level = 1").await;
+    drain(&w.state, &w.db).await.unwrap();
+    assert_eq!(w.models.readers("DOC-RISES"), ["local-chat", "remote-chat"]);
+
+    // A page of a scan, before and after.
+    let host = crate::install_host::InstallHost::load(&w.state)
+        .await
+        .unwrap();
+    let row = octipus_models::image_lane::ModelRow {
+        name: "remote-chat".into(),
+        provider: "custom-openai".into(),
+        model_id: "remote-chat".into(),
+        ..Default::default()
+    };
+    w.exec("UPDATE documents SET protection_level = 1").await;
+    let gate = super::Gate::load(&w.state, &w.db, Content::of_document(&id)).await;
+    assert!(gate.admits_name("remote-chat").await);
+    w.exec("UPDATE documents SET protection_level = 3").await;
+    let page = super::vision(&host, &gate, &row, "Read", b"x", "image/png", USER).await;
+    let why = page.unwrap_err();
+    assert!(why.contains("protection level 3"), "{why}");
 }

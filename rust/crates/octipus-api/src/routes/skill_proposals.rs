@@ -357,28 +357,64 @@ pub(crate) async fn refs_content(db: &PgPool, refs: &[String]) -> Content {
     content
 }
 
+/// What the proposal `id` carries: the conversations recorded with it, or, for
+/// one from before they were, those its source refs name.
+pub(crate) async fn proposal_content(db: &PgPool, id: &str) -> Content {
+    let found: Result<Vec<Learned>, _> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{LEARNED_SQL} WHERE id::text = $1"
+    )))
+    .bind(id)
+    .fetch_all(db)
+    .await;
+    learned_content(db, found, id)
+        .await
+        .unwrap_or_else(|| Content::of_level(None))
+}
+
+/// `(written_in, written_level, source_refs)` of a proposal.
+type Learned = (Vec<String>, Option<i16>, String);
+const LEARNED_SQL: &str = "SELECT written_in::text[], written_level,
+    (CASE WHEN jsonb_array_length(source_refs) = 0 AND source_ref IS NOT NULL
+          THEN jsonb_build_array(source_ref) ELSE source_refs END)::text FROM skill_proposals";
+
+/// What the proposals `found` for `id` carry together; `None`: there are none.
+async fn learned_content(
+    db: &PgPool,
+    found: Result<Vec<Learned>, sqlx::Error>,
+    id: &str,
+) -> Option<Content> {
+    let found = match found {
+        Ok(found) => found,
+        Err(err) => {
+            tracing::warn!(%err, id, "The source of a skill could not be read; it counts as unclear");
+            return Some(Content::of_level(None));
+        }
+    };
+    let mut content: Option<Content> = None;
+    for (ids, level, refs) in found {
+        let one = if let Some(written) = crate::protection_policy::written(ids, level) {
+            written
+        } else {
+            let refs: Vec<String> = serde_json::from_str(&refs).unwrap_or_default();
+            refs_content(db, &refs).await
+        };
+        content = Some(content.map_or_else(|| one.clone(), |c| c.and(one.clone())));
+    }
+    content
+}
+
 /// What a live skill carries: what the proposals it came from do. One a person
 /// wrote or that ships with the install carries no level.
 async fn skill_content(db: &PgPool, skill: &str) -> Content {
-    let found: Result<Vec<String>, _> = sqlx::query_scalar(
-        "SELECT source_refs::text FROM skill_proposals WHERE promoted_skill_id = $1",
-    )
+    let found: Result<Vec<Learned>, _> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{LEARNED_SQL} WHERE promoted_skill_id = $1"
+    )))
     .bind(skill)
     .fetch_all(db)
     .await;
-    let proposals = match found {
-        Ok(proposals) => proposals,
-        Err(err) => {
-            tracing::warn!(%err, skill_id = skill, "The source of a skill could not be read; it counts as unclear");
-            return Content::of_level(None);
-        }
-    };
-    let mut content = Content::unprotected();
-    for refs in proposals {
-        let refs: Vec<String> = serde_json::from_str(&refs).unwrap_or_default();
-        content = content.and(refs_content(db, &refs).await);
-    }
-    content
+    learned_content(db, found, skill)
+        .await
+        .unwrap_or_else(Content::unprotected)
 }
 
 async fn flip(

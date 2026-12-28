@@ -14,6 +14,8 @@ pub struct Content {
     sessions: Vec<String>,
     /// Conversations that stored text was written in.
     origins: Vec<String>,
+    /// Documents, at the level each has when the call is made.
+    documents: Vec<String>,
 }
 
 impl Default for Content {
@@ -31,6 +33,17 @@ impl Content {
             level: 1,
             sessions: Vec::new(),
             origins: Vec::new(),
+            documents: Vec::new(),
+        }
+    }
+
+    /// The document `id`, at the level it has when the call is made; one nobody
+    /// classified is unclear.
+    #[must_use]
+    pub fn of_document(id: &str) -> Self {
+        Self {
+            documents: vec![id.to_owned()],
+            ..Self::unprotected()
         }
     }
 
@@ -63,7 +76,7 @@ impl Content {
     #[must_use]
     pub fn written_in(ids: impl IntoIterator<Item = String>) -> Self {
         Self {
-            origins: ids.into_iter().filter(|s| !s.is_empty()).collect(),
+            origins: joined(Vec::new(), ids.into_iter().filter(|s| !s.is_empty())),
             ..Self::unprotected()
         }
     }
@@ -72,12 +85,13 @@ impl Content {
     #[must_use]
     pub fn and(mut self, other: Self) -> Self {
         self.level = self.level.max(other.level);
-        self.sessions.extend(other.sessions);
-        self.origins.extend(other.origins);
+        self.sessions = joined(self.sessions, other.sessions);
+        self.origins = joined(self.origins, other.origins);
+        self.documents = joined(self.documents, other.documents);
         self
     }
 
-    /// The level known without looking at any conversation.
+    /// The level known without looking at any conversation or document.
     #[must_use]
     pub const fn level(&self) -> i64 {
         self.level
@@ -100,6 +114,22 @@ impl Content {
     pub fn origins(&self) -> &[String] {
         &self.origins
     }
+
+    /// The documents it holds.
+    #[must_use]
+    pub fn documents(&self) -> &[String] {
+        &self.documents
+    }
+}
+
+/// `all` with those of `more` it lacks, each once.
+fn joined(mut all: Vec<String>, more: impl IntoIterator<Item = String>) -> Vec<String> {
+    for id in more {
+        if !all.contains(&id) {
+            all.push(id);
+        }
+    }
+    all
 }
 
 #[cfg(test)]
@@ -119,5 +149,8 @@ mod tests {
         assert_eq!(mixed.session(), Some("a"));
         assert_eq!(mixed.origins(), ["b".to_owned()]);
         assert_eq!(Content::of_session(""), Content::unprotected());
+        // Saved again and again, a source counts once.
+        let again = mixed.clone().and(mixed.clone()).and(mixed.clone());
+        assert_eq!(again, mixed);
     }
 }

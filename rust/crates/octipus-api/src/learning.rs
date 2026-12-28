@@ -342,10 +342,10 @@ async fn previous_review_through(
 
 /// What the review is shown besides the evidence, and the refs it may extend.
 #[derive(Default)]
-struct Existing {
+pub(crate) struct Existing {
     value: Value,
     proposals: Vec<String>,
-    notes: Vec<String>,
+    pub(crate) notes: Vec<String>,
 }
 
 const EXISTING_EXCERPT_CHARS: usize = 600;
@@ -354,6 +354,9 @@ const MAX_EXISTING_CHARS: usize = 8_000;
 fn redact(text: &str, max: usize) -> String {
     filter_pii(&clip(text, max)).0
 }
+
+/// Open proposals and lesson notes a review is shown, at most.
+const MAX_LISTED: i64 = 10;
 
 /// Whether `content` is at most at `ceiling` (`None`: any level is).
 async fn fits(db: &PgPool, content: &Content, ceiling: Option<i64>) -> bool {
@@ -368,18 +371,21 @@ async fn fits(db: &PgPool, content: &Content, ceiling: Option<i64>) -> bool {
 /// `MAX_EXISTING_CHARS` (`boundExisting`). What was learned in a conversation
 /// above `ceiling` is left out: it would raise what the review carries.
 #[allow(clippy::too_many_lines)] // three lists, read, bounded and interleaved
-async fn gather_existing(
+pub(crate) async fn gather_existing(
     db: &PgPool,
     user: &str,
     workspace: &str,
     ceiling: Option<i64>,
 ) -> Result<Existing, sqlx::Error> {
-    let mut proposals: Vec<(String, String, String, String, String)> = sqlx::query_as(
-        "SELECT id::text, name, description, draft_prompt_template, source_refs::text FROM skill_proposals
+    // Enough of them that those left out for their level make room for others.
+    let read = if ceiling.is_some() { 200 } else { MAX_LISTED };
+    let mut proposals: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT id::text, name, description, draft_prompt_template FROM skill_proposals
           WHERE user_id = $1::uuid AND kind::text <> 'patch' AND status::text IN ('pending', 'candidate')
-          ORDER BY created_at DESC LIMIT 10",
+          ORDER BY created_at DESC LIMIT $2",
     )
     .bind(user)
+    .bind(read)
     .fetch_all(db)
     .await?;
     let skills: Vec<(String, String)> = sqlx::query_as(
@@ -391,28 +397,24 @@ async fn gather_existing(
     .await?;
     let mut notes: Vec<(String, String, String, String)> = sqlx::query_as(
         "SELECT n.id::text, n.title, n.body,
-                json_build_object('frontmatter', n.frontmatter, 'createdByAgentId', n.created_by_agent_id)::text
+                json_build_object('id', n.id, 'frontmatter', n.frontmatter)::text
            FROM notes n
           WHERE n.user_id::text = $1 AND n.workspace_id::text = $2 AND n.note_kind = 'lesson'
             AND n.archived_at IS NULL
             AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.id = n.workspace_id AND w.kind = 'shared')
-          ORDER BY n.updated_at DESC, n.id DESC LIMIT 10",
+          ORDER BY n.updated_at DESC, n.id DESC LIMIT $3",
     )
     .bind(user)
     .bind(workspace)
+    .bind(read)
     .fetch_all(db)
     .await?;
     if ceiling.is_some() {
+        let listed = usize::try_from(MAX_LISTED).unwrap_or(usize::MAX);
         let mut kept = Vec::new();
         for p in proposals {
-            let refs: Vec<String> = serde_json::from_str(&p.4).unwrap_or_default();
-            if fits(
-                db,
-                &crate::routes::skill_proposals::refs_content(db, &refs).await,
-                ceiling,
-            )
-            .await
-            {
+            let content = crate::routes::skill_proposals::proposal_content(db, &p.0).await;
+            if kept.len() < listed && fits(db, &content, ceiling).await {
                 kept.push(p);
             }
         }
@@ -420,13 +422,8 @@ async fn gather_existing(
         let mut kept = Vec::new();
         for n in notes {
             let source: Value = serde_json::from_str(&n.3).unwrap_or_default();
-            if fits(
-                db,
-                &crate::note_embed::note_content(db, &source).await,
-                ceiling,
-            )
-            .await
-            {
+            let content = crate::note_embed::note_content(db, &source).await;
+            if kept.len() < listed && fits(db, &content, ceiling).await {
                 kept.push(n);
             }
         }
@@ -435,7 +432,7 @@ async fn gather_existing(
     let items: [Vec<(&str, Value, String)>; 3] = [
         proposals
             .iter()
-            .map(|(id, name, desc, draft, _)| {
+            .map(|(id, name, desc, draft)| {
                 let r = format!("proposal:{id}");
                 (
                     "proposals",
@@ -794,6 +791,7 @@ fn skill_fingerprint(user: &str, name: &str) -> String {
 }
 
 /// `fileLessonNote` (see the module's ceilings).
+#[allow(clippy::too_many_lines)] // the note, its save and each outcome
 async fn file_lesson(
     db: &PgPool,
     item: &Lesson,
@@ -887,7 +885,11 @@ async fn file_lesson(
                     "knowledge",
                     "saved_unindexed",
                     Some(&id),
-                    Some("Note saved; embedding/indexing unavailable"),
+                    Some(
+                        s.not_indexed
+                            .as_deref()
+                            .unwrap_or("Note saved; embedding/indexing unavailable"),
+                    ),
                 )
             })
         }
@@ -907,9 +909,19 @@ async fn file_lesson(
 
 /// A lesson seen again: `sightings` + 1 and the session / job listed (at most
 /// `MAX_LESSON_REFS` = 20 each, newest last).
-async fn count_sighting(db: &PgPool, note: &str, session: &str, job: &str) -> Result<(), String> {
+pub(crate) async fn count_sighting(
+    db: &PgPool,
+    note: &str,
+    session: &str,
+    job: &str,
+) -> Result<(), String> {
+    // The list is capped, the origins are not.
+    let (origins, level) =
+        crate::protection_policy::origins_of(&Content::written_in([session.to_owned()]));
     sqlx::query(
-        "UPDATE notes SET frontmatter = jsonb_set(jsonb_set(jsonb_set(frontmatter,
+        "UPDATE notes SET written_in = ARRAY(SELECT DISTINCT o FROM unnest(written_in || $4::uuid[]) o),
+           written_level = greatest(written_level, $5::smallint),
+           frontmatter = jsonb_set(jsonb_set(jsonb_set(frontmatter,
              '{sightings}', to_jsonb(coalesce((frontmatter->>'sightings')::int, 1) + 1)),
              '{sessions}', (SELECT coalesce(jsonb_agg(v), '[]'::jsonb) FROM (
                 SELECT v FROM (SELECT DISTINCT ON (v) v, o FROM jsonb_array_elements_text(
@@ -924,6 +936,8 @@ async fn count_sighting(db: &PgPool, note: &str, session: &str, job: &str) -> Re
     .bind(note)
     .bind(session)
     .bind(job)
+    .bind(origins)
+    .bind(level)
     .execute(db)
     .await
     .map(drop)
@@ -1011,11 +1025,15 @@ async fn file_skill(
             status = "candidate";
         }
     }
+    let source = [source_ref.to_owned()];
+    let learned = crate::routes::skill_proposals::refs_content(db, &source).await;
+    let (origins, origin_level) = crate::protection_policy::origins_of(&learned);
     let id: String = sqlx::query_scalar(
         "INSERT INTO skill_proposals (user_id, fingerprint, name, description, draft_prompt_template,
-                kind, status, source_ref, source_refs, exemplar_count, signal, surfaced_at, last_exemplar_at)
+                kind, status, source_ref, source_refs, exemplar_count, signal, surfaced_at, last_exemplar_at,
+                written_in, written_level)
          VALUES ($1::uuid, $2, $3, $4, $5, 'skill', $6::skill_proposal_status, $7, jsonb_build_array($7::text), 1, $8,
-                 CASE WHEN $6 = 'pending' THEN now() END, now())
+                 CASE WHEN $6 = 'pending' THEN now() END, now(), $9::uuid[], $10)
          RETURNING id::text",
     )
     .bind(user)
@@ -1026,6 +1044,8 @@ async fn file_skill(
     .bind(status)
     .bind(source_ref)
     .bind(item.signal)
+    .bind(origins)
+    .bind(origin_level)
     .fetch_one(db)
     .await
     .map_err(e)?;

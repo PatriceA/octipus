@@ -161,9 +161,15 @@ OCR, category, summary and indexing follow the document's own level the same
 way: a document at 3-4 (an unclassified one included) is read by local
 models. A remote native-OCR endpoint is skipped for the vision path, and the
 default model is replaced by a local one for the category and the summary.
+The level is read again before each call, for each page of a scan too, so a
+document classified while it is processed follows its new level from there on.
 When a step finds no local model, the document is marked failed with the
-reason; it is not tried again until someone starts it anew. The passages that
-indexing summarizes and embeds follow the same level. Bind the `ocr`, `vision` and `embedding` topics to local models.
+reason; it is not tried again until someone starts it anew. The search index
+comes last and is the exception: when the embedding model may not read the
+document, its text, category and summary are kept, the document is completed,
+and it is indexed once a local embedding model is bound. The passages that
+indexing summarizes and embeds follow the same level. Bind the `ocr`, `vision`
+and `embedding` topics to local models.
 
 ### Notes, lessons and skills
 
@@ -172,16 +178,19 @@ follows that conversation's level: indexing a note, summarizing its passages,
 suggesting links for it, and comparing or merging lessons and proposed skills.
 The level is read when the work is done, so a conversation that rose later
 counts with its new level. When several texts go into one call, the highest
-level counts. A conversation that was deleted, or an agent that is no longer
-recorded, counts as unclear. A note keeps the protected conversations its text
-came from in its frontmatter (`writtenIn`), so a later edit by a person is
-indexed by the same rule.
+level counts. Notes, lessons and proposed skills keep a record of the
+conversations their text came from, whoever edits or moves them later; the
+record is not shown, because a note in a space may come from someone's private
+chat. A deleted conversation leaves its id and its level behind, so its notes
+and lessons keep that level. A source of which nothing is known counts as
+unclear.
 
-At 3-4 the texts are read by a local model. Without one, a note is kept but
-left out of the search index, a merge of two lessons or proposals is left
-undone, and a skill is not distilled; the reason is given. What a person types
-into a note, a skill that ships with the install and files of a repository
-carry no level.
+At 3-4 the texts are read by a local model. Without one, a note is saved but
+not indexed: its last indexed version stays in the search, the agent that wrote
+it is told why, and it is indexed once a local embedding model is bound. Two
+lessons or proposals that no model may compare both stay as they are, and a
+skill is not distilled; the reason is given. What a person types into a note, a
+skill that ships with the install and files of a repository carry no level.
 
 ## Pseudonymization (C6c)
 
@@ -303,4 +312,4 @@ or Internal before sending, after checking they contain no sensitive information
 Do not edit the database label: running processes and previous CLI contexts may
 still retain content from the original conversation.
 
-**Last updated 2026-12-24.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
+**Last updated 2026-12-28.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

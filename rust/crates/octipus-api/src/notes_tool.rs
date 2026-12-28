@@ -843,13 +843,19 @@ impl Notes {
             ))
         };
         match saved {
-            Ok(Ok(saved)) => Ok(json!({
-                "id": text(&saved.note, "id"),
-                "slug": text(&saved.note, "slug"),
-                "created": saved.created,
-                "indexed": saved.indexed,
-                "links": { "added": saved.links.0, "removed": saved.links.1 },
-            })),
+            Ok(Ok(saved)) => {
+                let mut out = json!({
+                    "id": text(&saved.note, "id"),
+                    "slug": text(&saved.note, "slug"),
+                    "created": saved.created,
+                    "indexed": saved.indexed,
+                    "links": { "added": saved.links.0, "removed": saved.links.1 },
+                });
+                if let Some(why) = saved.not_indexed {
+                    out["notIndexed"] = why.into();
+                }
+                Ok(out)
+            }
             Ok(Err(Refused::NotFound)) => Err(not_found()),
             Ok(Err(Refused::Credentials)) => Err(credentials_refused()),
             Ok(Err(Refused::Duplicate)) => Err(ToolError::Failed(
@@ -1210,6 +1216,9 @@ impl Notes {
             "indexed": saved.indexed,
             "attendees": recorded,
         });
+        if let Some(why) = saved.not_indexed {
+            out["notIndexed"] = why.into();
+        }
         if recorded.iter().any(|a| a["profileId"].is_null()) && module_on(&self.db, "people").await
         {
             out["hint"] = "Some attendees have no profile yet. Create one with profiles.create_profile and the meeting links to it automatically.".into();

@@ -114,6 +114,20 @@ impl SessionLevels {
             .bind(next)
             .execute(&db)
             .await;
+            // Deleted meanwhile: what was written in it still follows the level.
+            let done = match done {
+                Ok(done) if done.rows_affected() == 0 => {
+                    sqlx::query(
+                        "UPDATE deleted_session_levels SET protection_level = greatest(protection_level, $2::int2)
+                         WHERE session_id = $1::uuid",
+                    )
+                    .bind(&id)
+                    .bind(next)
+                    .execute(&db)
+                    .await
+                }
+                done => done,
+            };
             if let Err(err) = done {
                 tracing::error!(%err, session_id = id, "protection level: persisting the session level failed");
             }

@@ -81,8 +81,10 @@ labels reflect blast radius, not contract guarantees.
   They now follow the level of the chat or document: a local model does the work, or
   it is left out with the reason. Unclassified documents count as strictly
   confidential here too. At level 2, these calls and mail triage send placeholders
-  instead of names. Notes and skills indexed by a remote embedding model before the
-  update stay as they are. Update installs that use protection levels.
+  instead of names. A document or note that the embedding model may not read is
+  saved with everything else and indexed once a local embedding model is bound.
+  Notes, lessons and proposed skills remember which chats they came from, and a
+  deleted chat keeps its level for them. Update installs that use protection levels.
 
 - **`remember_this` says why a fact was not stored.** When protection levels kept a
   fact from the model that checks it, the agent was told it had been handled, and

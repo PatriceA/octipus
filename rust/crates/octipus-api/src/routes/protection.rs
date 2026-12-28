@@ -175,6 +175,12 @@ pub(crate) async fn set_level(
         // Gone meanwhile (a person's write has no raise-only condition).
         return Ok(error(StatusCode::NOT_FOUND, "Not found"));
     }
+    // What waited for a model that may read it may be readable now.
+    sqlx::query(
+        "UPDATE index_backlog SET metadata = metadata - 'refused' WHERE metadata ? 'refused'",
+    )
+    .execute(db)
+    .await?;
     Ok(Reply::ok(json!({
         "entity": entity,
         "id": id,

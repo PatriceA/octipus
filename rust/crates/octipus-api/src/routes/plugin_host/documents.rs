@@ -210,7 +210,6 @@ async fn index_document(
     path: &str,
     text: &str,
     replace: bool,
-    level: u8,
 ) {
     let owner = octipus_rag::KnowledgeOwner::User {
         owner_user_id: a.principal.user_id.clone(),
@@ -220,40 +219,42 @@ async fn index_document(
     let mut metadata = Map::new();
     metadata.insert("filePath".into(), path.into());
     let result: Result<(), String> = async {
-        let on = crate::routes::knowledge::embedding_on(db).await.map_err(|e| e.to_string())?;
-        if replace {
-            octipus_rag::delete_by_source(db, &owner, "document", &source)
-                .await
-                .map_err(|e| e.to_string())?;
+        let on = crate::routes::knowledge::embedding_on(db)
+            .await
+            .map_err(|e| e.to_string())?;
+        let carries = Content::of_document(id);
+        let whose = (
+            a.principal.user_id.as_str(),
+            Some(a.principal.workspace_id()),
+        );
+        let refused = if on {
+            crate::note_embed::refused(&carries).await
+        } else {
+            None
+        };
+        if refused.is_none() {
+            if replace {
+                octipus_rag::delete_by_source(db, &owner, "document", &source)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+            if on {
+                return crate::note_embed::index_source(
+                    db,
+                    &owner,
+                    "document",
+                    &source,
+                    text,
+                    &metadata,
+                    Some(id),
+                    carries,
+                )
+                .await;
+            }
         }
-        if on {
-            return crate::note_embed::index_source(
-                db,
-                &owner,
-                "document",
-                &source,
-                text,
-                &metadata,
-                Some(id),
-                Content::of_level(Some(i64::from(level))),
-            )
-            .await;
-        }
-        sqlx::query(
-            "INSERT INTO index_backlog (kind, source_id, owner_user_id, workspace_id, purpose, metadata)
-             VALUES ('document', $1, $2::uuid, $3::uuid, 'document', $4::jsonb)
-             ON CONFLICT (kind, source_id) DO UPDATE SET owner_user_id = EXCLUDED.owner_user_id,
-               workspace_id = EXCLUDED.workspace_id, purpose = EXCLUDED.purpose, metadata = EXCLUDED.metadata,
-               attempts = 0, last_error = NULL",
-        )
-        .bind(id)
-        .bind(&a.principal.user_id)
-        .bind(a.principal.workspace_id())
-        .bind(Value::Object(metadata.clone()).to_string())
-        .execute(db)
-        .await
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+        crate::note_embed::document_later(db, id, whose, "document", &metadata, refused.as_deref())
+            .await
+            .map_err(|e| e.to_string())
     }
     .await;
     if let Err(err) = result {
@@ -326,7 +327,7 @@ pub(crate) async fn documents_create(h: Host, bytes: Bytes) -> Response {
             // `void indexDocument(...)`: after the answer.
             let a2 = Authorized { grant: std::sync::Arc::clone(&a.grant), principal: a.principal.clone(), db: a.db.clone() };
             let (id, path_text) = (id.clone(), path_text.clone());
-            tokio::spawn(async move { index_document(&db, &a2, &id, &path_text, &content, false, level).await; });
+            tokio::spawn(async move { index_document(&db, &a2, &id, &path_text, &content, false).await; });
         }
         Ok(Out::ok(json!({ "id": id, "name": name, "protectionLevel": level, "size": size }))
             .detail("documentId", id.clone()))
@@ -425,7 +426,7 @@ pub(crate) async fn documents_update(h: Host, Path(id): Path<String>, bytes: Byt
                 };
                 let (doc_id, path) = (doc_id.clone(), path.clone());
                 tokio::spawn(async move {
-                    index_document(&db, &a2, &doc_id, &path, &content, true, level).await;
+                    index_document(&db, &a2, &doc_id, &path, &content, true).await;
                 });
             }
             Ok(with_id(Out::ok(json!({
