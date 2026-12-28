@@ -923,12 +923,12 @@ pub(crate) async fn count_sighting(
            written_level = greatest(written_level, $5::smallint),
            frontmatter = jsonb_set(jsonb_set(jsonb_set(frontmatter,
              '{sightings}', to_jsonb(coalesce((frontmatter->>'sightings')::int, 1) + 1)),
-             '{sessions}', (SELECT coalesce(jsonb_agg(v), '[]'::jsonb) FROM (
-                SELECT v FROM (SELECT DISTINCT ON (v) v, o FROM jsonb_array_elements_text(
+             '{sessions}', (SELECT coalesce(jsonb_agg(v ORDER BY o), '[]'::jsonb) FROM (
+                SELECT v, o FROM (SELECT DISTINCT ON (v) v, o FROM jsonb_array_elements_text(
                   coalesce(frontmatter->'sessions', '[]'::jsonb) || to_jsonb($2::text)) WITH ORDINALITY AS t(v, o)
                   ORDER BY v, o DESC) d ORDER BY o DESC LIMIT 20) x)),
-             '{learningJobIds}', (SELECT coalesce(jsonb_agg(v), '[]'::jsonb) FROM (
-                SELECT v FROM (SELECT DISTINCT ON (v) v, o FROM jsonb_array_elements_text(
+             '{learningJobIds}', (SELECT coalesce(jsonb_agg(v ORDER BY o), '[]'::jsonb) FROM (
+                SELECT v, o FROM (SELECT DISTINCT ON (v) v, o FROM jsonb_array_elements_text(
                   coalesce(frontmatter->'learningJobIds', '[]'::jsonb) || to_jsonb($3::text)) WITH ORDINALITY AS t(v, o)
                   ORDER BY v, o DESC) d ORDER BY o DESC LIMIT 20) x))
           WHERE id::text = $1",

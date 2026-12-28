@@ -299,6 +299,35 @@ async fn capped_references_keep_the_highest_level() {
     assert_eq!(level_of(&w.db, &content).await, 3);
 }
 
+/// A lesson lists the last 20 conversations it was seen in, newest last.
+#[tokio::test]
+async fn a_lesson_lists_its_last_sightings_in_order() {
+    let w = World::start().await;
+    let lesson = write(
+        &w,
+        "Lesson",
+        SaveInput {
+            body: Some("words"),
+            note_kind: Some("lesson"),
+            carries: Content::unprotected(),
+            ..SaveInput::default()
+        },
+    )
+    .await;
+    let id = text(&lesson.note, "id");
+    let seen: Vec<String> = (0..23)
+        .map(|i| format!("55555555-5555-4555-8555-{i:012}"))
+        .collect();
+    for session in &seen {
+        crate::learning::count_sighting(&w.db, id, session, "job")
+            .await
+            .unwrap();
+    }
+    let listed = one(&w, "SELECT frontmatter->>'sessions' FROM notes").await;
+    let listed: Vec<String> = serde_json::from_str(&listed).unwrap();
+    assert_eq!(listed, seen[3..]);
+}
+
 /// A review on a remote model is shown the ordinary lessons, however many
 /// protected ones are newer.
 #[tokio::test]
