@@ -4,7 +4,7 @@
 //! as `orphaned_stale` and its ledger reconciled, beside the stale-agent and
 //! old-event cleanup.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

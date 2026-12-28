@@ -1,6 +1,6 @@
 //! `native-routes.json` is generated from the native route table and must
 //! match what the router actually serves natively. Regenerate after changing
-//! the table: `UPDATE_NATIVE_ROUTES=1 cargo test -p octipus-api --test native_registry`.
+//! the table: `UPDATE_NATIVE_ROUTES=1 cargo test -p octipus-api --test it native_registry::`.
 
 use std::sync::Arc;
 

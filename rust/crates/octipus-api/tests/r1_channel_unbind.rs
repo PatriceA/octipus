@@ -5,7 +5,7 @@
 //! `URIError` for a bare `%`). Rust unbinds exactly the id the client sent.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-mod common;
+use crate::common;
 
 use std::net::SocketAddr;
 use std::sync::Arc;

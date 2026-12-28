@@ -12,12 +12,22 @@ use sqlx::PgPool;
 
 #[path = "../../../octipus-db/tests/common/reaper.rs"]
 mod reaper;
-use reaper::Reaper;
+pub use reaper::Reaper;
 
 pub const PASSWORD: &str = "test-only";
 
 pub fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
+}
+
+/// The libtest name of test `name` in `module` (its `module_path!()`), for a
+/// test that runs itself again in a child with `--exact`: a bare name matches
+/// no test in the one `it` binary, and a child that runs none passes.
+pub fn test_name(module: &str, name: &str) -> String {
+    let (_, module) = module
+        .split_once("::")
+        .unwrap_or_else(|| panic!("{module} is not a module of the `it` test binary"));
+    format!("{module}::{name}")
 }
 
 pub fn docker(args: &[&str]) -> String {

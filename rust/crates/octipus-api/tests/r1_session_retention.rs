@@ -6,7 +6,7 @@
 //! webchat auto-archive completes idle webchat chats and leaves pinned ones.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-mod common;
+use crate::common;
 
 use std::collections::HashMap;
 use std::sync::Arc;

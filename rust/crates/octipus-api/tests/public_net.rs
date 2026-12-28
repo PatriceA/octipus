@@ -1,7 +1,7 @@
 //! Cross-process ownership regression for 9d5f3d08. Needs host Docker.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
@@ -57,7 +57,7 @@ fn public_network_owners_are_isolated() {
         Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "public_network_owners_are_isolated",
+                &common::test_name(module_path!(), "public_network_owners_are_isolated"),
                 "--nocapture",
                 "--test-threads=1",
             ])

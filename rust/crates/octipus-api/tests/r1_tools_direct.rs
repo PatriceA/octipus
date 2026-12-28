@@ -5,7 +5,7 @@
 //! Answers are the ones recorded in the recording `26-mcp-tools`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-mod common;
+use crate::common;
 
 use std::net::SocketAddr;
 use std::sync::Arc;

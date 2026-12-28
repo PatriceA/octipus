@@ -10,7 +10,7 @@
 
 #[path = "agent_tools/aside.rs"]
 mod aside;
-mod common;
+use crate::common;
 #[path = "agent_tools/full_traces.rs"]
 mod full_traces;
 #[path = "agent_tools/project_folder.rs"]

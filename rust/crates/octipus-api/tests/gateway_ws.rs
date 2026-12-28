@@ -10,7 +10,7 @@
 //! - The frame cap, artifact viewers, and the browser bridge handshake.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-mod gateway_common;
+use crate::gateway_common;
 
 use std::net::SocketAddr;
 use std::sync::Arc;

@@ -23,9 +23,8 @@
     clippy::unused_async
 )]
 
-mod common;
-#[path = "../../octipus-tools/tests/common/saved.rs"]
-mod saved;
+use crate::common;
+use crate::saved;
 
 use std::net::{SocketAddr, TcpListener};
 use std::path::Path;
@@ -1097,7 +1096,11 @@ fn live_local_and_conversation_voice_answer_like_node() {
         path.push(std::env::var_os("PATH").unwrap_or_default());
         let base = format!("http://127.0.0.1:{port}");
         let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", TEST, "--nocapture"])
+            .args([
+                "--exact",
+                &common::test_name(module_path!(), TEST),
+                "--nocapture",
+            ])
             .env("PATH", path)
             .env("OCTIPUS_OPENAI_API_BASE", &base)
             .env("OCTIPUS_MISTRAL_API_BASE", &base)
