@@ -10,3 +10,4 @@ mod classification;
 mod config_edges;
 mod plugin_runtime_edges;
 mod plugin_runtime_parity;
+mod test_layout;
