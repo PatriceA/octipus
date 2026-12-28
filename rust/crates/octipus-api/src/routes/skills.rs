@@ -39,7 +39,7 @@ const TOPIC_JSON: &str = "json_build_object('id', t.id, 'skillId', t.skill_id, '
 const SKILL_JSON: &str = "json_build_object('name', s.name, 'category', s.category,
     'description', s.description, 'content', s.content, 'principles', s.principles,
     'bestPractices', s.best_practices, 'antiPatterns', s.anti_patterns,
-    'frameworks', s.frameworks)::text";
+    'frameworks', s.frameworks, 'examplePrompt', s.example_prompt)::text";
 
 /// `visibleTo($1)`: system, own and the user's orgs' skills.
 pub(crate) const VISIBLE: &str = "(s.is_system OR s.user_id = $1::uuid
@@ -76,6 +76,11 @@ fn portable(row: &Value) -> Value {
         && !js_trim(c).is_empty()
     {
         out.insert("content".into(), Value::String(c.clone()));
+    }
+    if let Some(Value::String(e)) = row.get("examplePrompt")
+        && !e.is_empty()
+    {
+        out.insert("examplePrompt".into(), Value::String(e.clone()));
     }
     // ponytail: only a non-empty array counts as set; Node would also keep a
     // non-empty string (`.length`), which only other code could store.
@@ -236,12 +241,37 @@ fn markdown_download(name: &str, content: String) -> Response {
         .into_response()
 }
 
+/// `value` as a frontmatter value the import reads back: as it is when that
+/// works, else quoted (a JSON string is a YAML one). A `---` would end the
+/// frontmatter, so it is never written as such.
+fn yaml_scalar(value: &str) -> std::borrow::Cow<'_, str> {
+    let plain = format!("---\nk: {value}\n---\n");
+    if !value.contains("---")
+        && !value.contains('\n')
+        && super::skill_registry::frontmatter_value(&plain, "k").as_deref() == Some(value)
+    {
+        return value.into();
+    }
+    Value::from(value)
+        .to_string()
+        .replace("--", "-\\x2d")
+        .into()
+}
+
 fn skill_markdown(skill: &Value) -> String {
     let name = skill["name"].as_str().unwrap_or_default();
     let category = skill["category"].as_str().unwrap_or("general");
     let description = skill["description"].as_str().unwrap_or_default();
-    let mut document =
-        format!("---\nname: {name}\ncategory: {category}\ndescription: {description}\n---\n");
+    let mut document = format!(
+        "---\nname: {}\ncategory: {}\ndescription: {}\n",
+        yaml_scalar(name),
+        yaml_scalar(category),
+        yaml_scalar(description)
+    );
+    if let Some(example) = skill["examplePrompt"].as_str().filter(|e| !e.is_empty()) {
+        document.extend(["example-prompt: ", &yaml_scalar(example), "\n"]);
+    }
+    document.push_str("---\n");
     if let Some(content) = skill["content"]
         .as_str()
         .map(js_trim)
@@ -333,7 +363,7 @@ pub(crate) async fn topic_update(
         "UPDATE skill_topic_assignments AS t
             SET is_active = COALESCE($2, t.is_active),
                 updated_at = date_trunc('milliseconds', clock_timestamp())
-          WHERE t.id = $1::uuid RETURNING {TOPIC_JSON}"
+          WHERE t.id::text = lower($1) RETURNING {TOPIC_JSON}"
     )))
     .bind(&id)
     .bind(active)
@@ -381,11 +411,12 @@ pub(crate) async fn topic_delete(
     DecodedParam(id): DecodedParam,
 ) -> Result<Reply, Failure> {
     admin_or_reply!(principal);
-    let deleted: Option<i32> =
-        sqlx::query_scalar("DELETE FROM skill_topic_assignments WHERE id = $1::uuid RETURNING 1")
-            .bind(&id)
-            .fetch_optional(state.db()?)
-            .await?;
+    let deleted: Option<i32> = sqlx::query_scalar(
+        "DELETE FROM skill_topic_assignments WHERE id::text = lower($1) RETURNING 1",
+    )
+    .bind(&id)
+    .fetch_optional(state.db()?)
+    .await?;
     Ok(Reply::ok(json!({ "deleted": deleted.is_some() })))
 }
 
@@ -396,6 +427,7 @@ const VIEW_JSON: &str = r#"json_build_object('id', s.id, 'name', s.name, 'catego
     'description', s.description, 'content', s.content, 'principles', s.principles,
     'bestPractices', s.best_practices, 'antiPatterns', s.anti_patterns, 'frameworks', s.frameworks,
     'isSystem', s.is_system, 'userId', s.user_id, 'orgId', s.org_id, 'triggers', s.triggers,
+    'examplePrompt', s.example_prompt,
     'descriptionHash', s.description_hash, 'alwaysInject', s.always_inject,
     'lastUsedAt', to_char(s.last_used_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
     'usageCount', s.usage_count,
@@ -404,6 +436,20 @@ const VIEW_JSON: &str = r#"json_build_object('id', s.id, 'name', s.name, 'catego
     'ownerEditedAt', to_char(s.owner_edited_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
     'createdAt', to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
     'updatedAt', to_char(s.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))::text"#;
+
+/// [`rows`] of [`VIEW_JSON`]: a skill that declares no example prompt has no
+/// key for it.
+fn view_rows(texts: &[String]) -> Result<Vec<Value>, Failure> {
+    let mut out = rows(texts)?;
+    for row in &mut out {
+        if row["examplePrompt"].is_null()
+            && let Some(row) = row.as_object_mut()
+        {
+            row.remove("examplePrompt");
+        }
+    }
+    Ok(out)
+}
 
 fn native(state: &AppState) -> Result<&Native, Failure> {
     state
@@ -476,7 +522,7 @@ pub(crate) async fn all_skills(
         }
     };
     let hidden = hidden_ids(state, owner).await?;
-    let mut skills = rows(&texts)?;
+    let mut skills = view_rows(&texts)?;
     skills.extend(snap.skills.iter().map(|s| snap.json(s)));
     Ok(not_hidden(snap, &hidden, skills))
 }
@@ -519,7 +565,7 @@ pub(crate) async fn get_by_ids(
         }
     };
     let hidden = hidden_ids(state, user).await?;
-    let mut skills = rows(&texts)?;
+    let mut skills = view_rows(&texts)?;
     skills.extend(
         wanted
             .iter()
@@ -554,7 +600,7 @@ pub(crate) async fn registry_get(
     .fetch_optional(state.db()?)
     .await?;
     Ok(text
-        .map(|t| rows(&[t]))
+        .map(|t| view_rows(&[t]))
         .transpose()?
         .and_then(|mut r| r.pop()))
 }
@@ -1019,9 +1065,11 @@ async fn write_selection(
 }
 
 /// The whole `skills` row as Drizzle's `.returning()` gives it: the view
-/// columns plus `descriptionEmbedding` (pgvector text is a JSON array).
+/// columns plus `descriptionEmbedding` (pgvector text is a JSON array), without
+/// `examplePrompt`, which only the list and get answers carry.
 pub(crate) fn row_json() -> String {
-    VIEW_JSON.replacen(
+    let view = VIEW_JSON.replacen("'examplePrompt', s.example_prompt,", "", 1);
+    view.replacen(
         "'descriptionHash'",
         "'descriptionEmbedding', s.description_embedding::text::json, 'descriptionHash'",
         1,
@@ -1372,6 +1420,28 @@ pub(crate) async fn assign_topic(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_markdown_export_reads_back_what_needs_quoting() {
+        for value in [
+            "Plain text",
+            "Plan: the week",
+            "# not a comment",
+            "a --- b ---- c",
+            "\"quoted\" and\nsecond line",
+            "123",
+            "[list]",
+        ] {
+            let document = super::skill_markdown(&serde_json::json!({
+                "name": value, "category": "general", "description": value, "content": "body",
+            }));
+            let read = crate::routes::skill_registry::parse_skill_md_keys(&document)
+                .unwrap_or_else(|| panic!("{value:?} does not read back from {document}"))
+                .0;
+            assert_eq!(read.description, value.trim(), "{document}");
+            assert_eq!(read.name, value.trim(), "{document}");
+        }
+    }
 
     #[test]
     fn portable_skill_drops_unset_members() {

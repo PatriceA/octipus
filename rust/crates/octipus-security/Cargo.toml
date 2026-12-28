@@ -27,5 +27,8 @@ sha2.workspace = true
 subtle.workspace = true
 thiserror.workspace = true
 
+[dev-dependencies]
+octipus-hostile.workspace = true
+
 [lints]
 workspace = true

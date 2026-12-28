@@ -14,7 +14,7 @@
 //! `fetch_page` runs the SSRF guard first and judges where the page was
 //! served from, as `browser__open` does.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use chromiumoxide::Page;
@@ -699,7 +699,7 @@ fn regex(pattern: &str, flags: &str) -> Option<regress::Regex> {
 }
 
 /// An interstitial signature in the first 2000 characters.
-fn bot_wall(text: &str) -> bool {
+pub(crate) fn bot_wall(text: &str) -> bool {
     let head = &text[..js::utf16_to_byte(text, 2000)];
     regex(
         r"enable javascript|verify (you'?re|that you'?re|you are).*(human|robot)|are you a robot|complete the captcha|access denied|just a moment",
@@ -710,7 +710,7 @@ fn bot_wall(text: &str) -> bool {
 
 /// `apiDocumentUrl`: only a literal schema reference a Swagger UI or `ReDoc`
 /// page publishes, resolved against the page's final URL.
-fn api_document_url(html: &str, page_url: &str) -> Option<String> {
+pub(crate) fn api_document_url(html: &str, page_url: &str) -> Option<String> {
     regex(r"SwaggerUIBundle|<redoc\b", "i")?.find(html)?;
     let m = regex(
         r#"\b(?:url\s*:\s*|spec-url\s*=\s*)["']([^"'<>\s]+\.(?:yaml|yml|json)(?:\?[^"'<>\s]*)?)["']"#,
@@ -726,12 +726,14 @@ fn api_document_url(html: &str, page_url: &str) -> Option<String> {
 }
 
 /// The schema check of `fetchApiDocument`.
-fn is_openapi(text: &str) -> bool {
-    regex(
-        r#"(?:"(?:openapi|swagger)"\s*:|^\s*(?:openapi|swagger)\s*:)"#,
-        "m",
-    )
-    .is_some_and(|r| r.find(text).is_some())
+pub(crate) fn is_openapi(text: &str) -> bool {
+    static NAMED: LazyLock<regex::Regex> = LazyLock::new(|| {
+        octipus_core::js_regex::linear(
+            r#""(?:openapi|swagger)"\s*:|(?:^|[\n\r\u{2028}\u{2029}])\s*(?:openapi|swagger)\s*:"#,
+            false,
+        )
+    });
+    NAMED.is_match(text)
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@
 //! parameter checks they report [`Collected::NeedsAgentRuntime`] and the
 //! caller hands the refresh to the process that has them.
 
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use octipus_models::js;
@@ -132,11 +133,6 @@ fn status_error(prefix: &str, res: &reqwest::Response) -> String {
     )
 }
 
-async fn text_of(res: reqwest::Response) -> Result<String, String> {
-    let bytes = res.bytes().await.map_err(|e| e.to_string())?;
-    Ok(ssrf::body_text(&bytes))
-}
-
 fn method(p: &Params) -> Result<String, String> {
     match p.get("method") {
         None | Some(Value::Null) => Ok("GET".into()),
@@ -160,7 +156,7 @@ async fn http_json(p: &Params, check: &HopCheck<'_>) -> Result<Value, String> {
         .get(CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|ct| ct.contains("application/json"));
-    let text = text_of(res).await?;
+    let text = ssrf::read_text(res).await?;
     let data = if json_type {
         // ponytail: serde's parse message; Node's is V8's SyntaxError text.
         js::normalize(serde_json::from_str::<Value>(&text).map_err(|e| e.to_string())?)
@@ -195,7 +191,9 @@ async fn http_text(p: &Params, check: &HopCheck<'_>) -> Result<Value, String> {
         .headers()
         .get(CONTENT_TYPE)
         .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned());
-    Ok(json!({ "body": text_of(res).await?, "status": status, "contentType": content_type }))
+    Ok(
+        json!({ "body": ssrf::read_text(res).await?, "status": status, "contentType": content_type }),
+    )
 }
 
 async fn rss(p: &Params, check: &HopCheck<'_>) -> Result<Value, String> {
@@ -212,7 +210,7 @@ async fn rss(p: &Params, check: &HopCheck<'_>) -> Result<Value, String> {
     if !res.status().is_success() {
         return Err(status_error("rss", &res));
     }
-    Ok(json!({ "items": crate::source::parse_rss(&text_of(res).await?) }))
+    Ok(json!({ "items": crate::source::parse_rss(&ssrf::read_text(res).await?) }))
 }
 
 // ── html_scrape ──────────────────────────────────────────────────────
@@ -240,7 +238,7 @@ async fn html_scrape(p: &Params, check: &HopCheck<'_>) -> Result<Value, String> 
     if !res.status().is_success() {
         return Err(status_error("html_scrape", &res));
     }
-    let html = text_of(res).await?;
+    let html = ssrf::read_text(res).await?;
     let row = parse_selector(&js_str(&p["row"])?)?;
     let fields = fields
         .iter()
@@ -267,7 +265,7 @@ fn scrape(html: &str, row: &Sel, fields: &[(String, Sel)], limit: f64) -> Value 
     for block in find_elements(html, row) {
         let mut item = Map::new();
         for (name, sel) in fields {
-            let value = match find_elements(&block.outer, sel).into_iter().next() {
+            let value = match find_elements(block.outer, sel).into_iter().next() {
                 None => String::new(),
                 Some(first) => match &sel.extract_attr {
                     Some(a) => first
@@ -276,7 +274,7 @@ fn scrape(html: &str, row: &Sel, fields: &[(String, Sel)], limit: f64) -> Value 
                         .find(|(k, _)| k == a)
                         .map(|(_, v)| v.clone())
                         .unwrap_or_default(),
-                    None => js::trim(&decode(&strip_tags(&first.inner))).to_owned(),
+                    None => js::trim(&decode(&strip_tags(first.inner))).to_owned(),
                 },
             };
             item.insert(name.clone(), Value::String(value));
@@ -319,7 +317,7 @@ static ATTRS: LazyLock<regress::Regex> = LazyLock::new(|| {
     )
 });
 static WS: LazyLock<regress::Regex> = LazyLock::new(|| crate::js_regex(r"\s+", false));
-static TAGS: LazyLock<regress::Regex> = LazyLock::new(|| crate::js_regex(r"<[^>]+>", false));
+static TAGS: LazyLock<regex::Regex> = LazyLock::new(|| crate::linear_regex(r"<[^>]+>", false));
 static DEC: LazyLock<regress::Regex> = LazyLock::new(|| crate::js_regex(r"&#(\d+);", false));
 static HEX: LazyLock<regress::Regex> =
     LazyLock::new(|| crate::js_regex(r"&#x([0-9a-fA-F]+);", false));
@@ -382,9 +380,9 @@ fn parse_selector(raw: &str) -> Result<Sel, String> {
     Ok(sel)
 }
 
-struct Element {
-    outer: String,
-    inner: String,
+struct Element<'a> {
+    outer: &'a str,
+    inner: &'a str,
     /// Lower-cased names in first-seen order; a repeated name's last value.
     attrs: Vec<(String, String)>,
 }
@@ -405,31 +403,33 @@ fn tag_pattern(tag: &str) -> String {
 }
 
 /// `findElements`.
-fn find_elements(html: &str, sel: &Sel) -> Vec<Element> {
+fn find_elements<'a>(html: &'a str, sel: &Sel) -> Vec<Element<'a>> {
     let tag = tag_pattern(&sel.tag);
     let (Ok(open), Ok(open_any), Ok(close)) = (
-        regress::Regex::new(&format!(r"<{tag}\b([^>]*)>")),
-        regress::Regex::new(&format!(r"<{tag}\b")),
-        regress::Regex::new(&format!(r"</{tag}\s*>")),
+        regex::Regex::new(&format!(r"<{tag}(?-u:\b)([^>]*)>")),
+        regex::Regex::new(&format!(r"<{tag}(?-u:\b)")),
+        regex::Regex::new(&format!(r"</{tag}[\s\x{{feff}}--\x{{85}}]*>")),
     ) else {
         return vec![];
     };
+    let from: Vec<usize> = open.find_iter(html).map(|m| m.end()).collect();
+    let ends = close_tags(html, &open_any, &close, &from);
     let mut out = vec![];
-    for m in open.find_iter(html) {
-        let attrs = parse_attrs(g(&m, html, 1).unwrap_or(""));
+    for (c, end) in open.captures_iter(html).zip(ends) {
+        let m = c.get_match();
+        let attrs = parse_attrs(&c[1]);
         if !matches_attrs(&attrs, sel) {
             continue;
         }
-        let Some(end) = find_close_tag(html, &open_any, &close, m.end()) else {
+        let Some(end) = end else {
             continue;
         };
         let close_len = format!("</{}>", sel.tag).len();
         out.push(Element {
             outer: html
                 .get(m.start()..end + close_len)
-                .unwrap_or(&html[m.start()..])
-                .to_owned(),
-            inner: html[m.end()..end].to_owned(),
+                .unwrap_or(&html[m.start()..]),
+            inner: &html[m.end()..end],
             attrs,
         });
     }
@@ -438,6 +438,7 @@ fn find_elements(html: &str, sel: &Sel) -> Vec<Element> {
 
 fn parse_attrs(raw: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = vec![];
+    let mut seen: HashMap<String, usize> = HashMap::new();
     for m in ATTRS.find_iter(raw) {
         let key = g(&m, raw, 1).unwrap_or_default().to_ascii_lowercase();
         let value = g(&m, raw, 2)
@@ -445,9 +446,11 @@ fn parse_attrs(raw: &str) -> Vec<(String, String)> {
             .or_else(|| g(&m, raw, 4))
             .unwrap_or("")
             .to_owned();
-        match out.iter_mut().find(|(k, _)| *k == key) {
-            Some(slot) => slot.1 = value,
-            None => out.push((key, value)),
+        if let Some(at) = seen.get(&key) {
+            out[*at].1 = value;
+        } else {
+            seen.insert(key.clone(), out.len());
+            out.push((key, value));
         }
     }
     out
@@ -485,75 +488,39 @@ fn split_ws(s: &str) -> Vec<&str> {
     out
 }
 
-/// A cursor over the matches of one pattern.
-struct Exec<'r> {
-    re: &'r regress::Regex,
-    last: usize,
-}
-
-impl Exec<'_> {
-    /// The next match at or after the cursor, which moves past it. Once a
-    /// search fails, every later one does.
-    fn exec(&mut self, s: &str) -> Option<(usize, usize)> {
-        let found = (self.last <= s.len())
-            .then(|| self.re.find_from(s, self.last).next())
-            .flatten()
-            .map(|m| (m.start(), m.end()));
-        self.last = found.map_or(usize::MAX, |(_, end)| end);
-        found
-    }
-}
-
-/// `findCloseTag`: the index of the `</tag>` closing the element opened
-/// before `from`, nested same-name elements counted.
+/// Where the `</tag>` begins that closes each tag ending at `from`, nested
+/// same-name elements counted. In one pass: a page may nest thousands deep.
 ///
 /// Deviation (known-issue candidate, docs/handoffs/5d1366fd.md): Node's
-/// global `RegExp`s reset `lastIndex` to 0 after a failed search, so its
-/// loop rescans from the document start and never ends once an element
-/// nests another of its tag (the refresh hangs). Here a failed search stays
-/// failed and the nesting is counted once.
-fn find_close_tag(
+/// `findCloseTag` rescans from the document start after a failed search and
+/// never ends once an element nests another of its tag (the refresh hangs).
+fn close_tags(
     html: &str,
-    open: &regress::Regex,
-    close: &regress::Regex,
-    from: usize,
-) -> Option<usize> {
-    let (mut o, mut c) = (
-        Exec {
-            re: open,
-            last: from,
-        },
-        Exec {
-            re: close,
-            last: from,
-        },
-    );
-    let mut depth = 1u32;
-    loop {
-        let om = o.exec(html);
-        let cm = c.exec(html);
-        let is_open = match (om, cm) {
-            (None, None) => return None,
-            (None, Some(_)) => false,
-            (Some(_), None) => true,
-            (Some((os, _)), Some((cs, _))) if os < cs => {
-                c.last = cs;
-                true
-            }
-            (Some((os, _)), Some(_)) => {
-                o.last = os;
-                false
-            }
-        };
-        if is_open {
-            depth += 1;
-        } else {
-            depth -= 1;
-            if depth == 0 {
-                return cm.map(|(cs, _)| cs);
+    open: &regex::Regex,
+    close: &regex::Regex,
+    from: &[usize],
+) -> Vec<Option<usize>> {
+    // One more level or one less, by position.
+    let mut steps: Vec<(usize, i64)> = open.find_iter(html).map(|m| (m.start(), 1)).collect();
+    steps.extend(close.find_iter(html).map(|m| (m.start(), -1)));
+    steps.sort_unstable();
+    let mut steps = steps.into_iter().peekable();
+    let mut out = vec![None; from.len()];
+    let mut depth = 0;
+    // Who waits for the level above theirs, the deepest last.
+    let mut waiting: Vec<(i64, usize)> = vec![];
+    for (i, end) in from.iter().map(Some).chain([None]).enumerate() {
+        while let Some((at, step)) = steps.next_if(|(at, _)| end.is_none_or(|end| at < end)) {
+            depth += step;
+            while let Some((_, i)) = waiting.pop_if(|(level, _)| *level > depth) {
+                out[i] = Some(at);
             }
         }
+        if end.is_some() {
+            waiting.push((depth, i));
+        }
     }
+    out
 }
 
 fn strip_tags(html: &str) -> String {
@@ -596,6 +563,16 @@ fn decode(s: &str) -> String {
         }
         .to_owned()
     })
+}
+
+/// For `crate::hostile`.
+#[cfg(test)]
+pub(super) fn hostile_input(html: &str) {
+    if let (Ok(row), Ok(field)) = (parse_selector("div"), parse_selector("p@class")) {
+        let fields = [("a".to_owned(), row.clone()), ("b".to_owned(), field)];
+        let _ = scrape(html, &row, &fields, 3.0);
+    }
+    let _ = parse_selector(html);
 }
 
 #[cfg(test)]

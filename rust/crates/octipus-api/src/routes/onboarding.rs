@@ -270,7 +270,13 @@ pub(crate) async fn standing_instructions(
         Some(Value::String(s)) if (1..=20_000).contains(&js::utf16_len(s)) => s,
         _ => return Err(invalid()),
     };
-    match write_standing(state.db()?, user, body).await {
+    let db = state.db()?;
+    let mut written = write_standing(db, user, body).await;
+    if written.is_err() {
+        // Two first saves at once: the other one made the note.
+        written = write_standing(db, user, body).await;
+    }
+    match written {
         Ok(v) => Ok(Reply::ok(v)),
         Err(err) => {
             tracing::error!(

@@ -7,6 +7,8 @@ mod away;
 #[cfg(desktop)]
 mod companion;
 #[cfg(desktop)]
+mod links;
+#[cfg(desktop)]
 mod quick_ask;
 
 /// Persisted-settings file (tauri-plugin-store) and the key holding the base
@@ -61,6 +63,27 @@ fn set_backend_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Hear `octipus://` links, the one that started the app included.
+#[cfg(desktop)]
+fn links_setup(app: &tauri::AppHandle) {
+    use tauri_plugin_deep_link::DeepLinkExt as _;
+    // Installers register the scheme; an AppImage or a dev build does it here.
+    #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
+    if cfg!(debug_assertions) || std::env::var_os("APPIMAGE").is_some() {
+        if let Err(e) = app.deep_link().register_all() {
+            log::warn!("could not register octipus:// links: {e}");
+        }
+    }
+    let handle = app.clone();
+    app.deep_link()
+        .on_open_url(move |event| links::open(&handle, &event.urls()));
+    match app.deep_link().get_current() {
+        Ok(Some(urls)) => links::open(app, &urls),
+        Ok(None) => {}
+        Err(e) => log::warn!("could not read the link the app was started with: {e}"),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -70,6 +93,9 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| companion::show_main(app)))
+        // A second launch by a link hands the link over to the first.
+        .plugin(tauri_plugin_deep_link::init())
+        .manage(links::Pending::default())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(quick_ask::Held::default())
         .plugin(tauri_plugin_autostart::init(
@@ -97,6 +123,7 @@ pub fn run() {
             companion::companion_notify,
             companion::companion_requests,
             away::companion_away,
+            links::take_link,
             quick_ask::quick_ask_held,
             quick_ask::quick_ask_hide,
             quick_ask::quick_ask_show,
@@ -129,6 +156,7 @@ pub fn run() {
             {
                 companion::setup(app.handle())?;
                 away::setup(app.handle());
+                links_setup(app.handle());
                 // Started at login: straight to the tray.
                 if std::env::args().any(|arg| arg == STARTED_AT_LOGIN_ARG) {
                     companion::hide_main(app.handle());

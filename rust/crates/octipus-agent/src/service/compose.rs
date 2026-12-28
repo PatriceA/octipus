@@ -1490,6 +1490,8 @@ pub struct RootModel<M> {
     /// The model id and `model_config.name` of its row.
     pub model: String,
     pub model_name: Option<String>,
+    /// [`crate::agent_manager::SpawnOptions::model_from_workspace`].
+    pub model_from_workspace: bool,
     /// The row's provider (prices the call).
     pub provider: String,
     /// The lite prompt tier (`resolvePromptTier`).
@@ -1817,6 +1819,7 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
             agent,
             model: m.model,
             model_name: m.model_name,
+            model_from_workspace: m.model_from_workspace,
             provider: m.provider,
             lite: m.lite,
             attachments: attached.stored,

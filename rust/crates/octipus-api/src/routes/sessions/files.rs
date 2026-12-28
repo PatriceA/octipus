@@ -668,8 +668,8 @@ pub(crate) async fn write_file(
             .map(FsPath::to_path_buf)
             .unwrap_or_default();
         std::fs::create_dir_all(&parent)
-            .and_then(|()| std::fs::write(&resolved, content.as_bytes()))
-            .map_err(|e| Failure::internal(e.to_string()))?;
+            .and_then(|()| octipus_tools::save::save(FsPath::new(&resolved), content.as_bytes()))
+            .map_err(Failure::from)?;
         let meta = std::fs::metadata(&resolved).map_err(|e| Failure::internal(e.to_string()))?;
         Ok(with_etag(json!({
             "path": resolved,
@@ -1197,18 +1197,13 @@ pub(crate) async fn attachments(
                 let target = fs
                     .resolve(&path)
                     .map_err(|_| invalid(&fs.refusal_message(&path)))?;
-                let write = || -> std::io::Result<()> {
-                    use std::io::Write;
+                let write = || {
                     if let Some(dir) = FsPath::new(&target).parent() {
                         std::fs::create_dir_all(dir)?;
                     }
-                    std::fs::OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(&target)?
-                        .write_all(data)
+                    octipus_tools::save::save(FsPath::new(&target), data)
                 };
-                write().map_err(|e| Failure::internal(e.to_string()))?;
+                write().map_err(Failure::from)?;
                 uploaded.push(
                     json!({ "path": path, "name": name, "mimeType": ctype, "size": data.len() }),
                 );

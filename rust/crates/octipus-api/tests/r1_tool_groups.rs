@@ -161,9 +161,8 @@ async fn remaining_node_groups_execute_natively() {
     )
     .await;
     assert_eq!(body["code"], "tool_execution_failed", "{body}");
-    // An uncertain call stops the next one in the same (empty) session,
-    // as Node's recovery journal does; start each check clean.
-    sql(&pool, "DELETE FROM tool_actions").await;
+    // A call that failed halfway does not stop the next ones, although no chat
+    // is there to ask about it.
     // The validation refusals and the handled record.
     let body = expect(
         &front,
@@ -225,7 +224,6 @@ async fn remaining_node_groups_execute_natively() {
         body,
         json!({ "result": { "entity": "case", "id": CASE, "from": 2, "level": 3, "effective": 3, "label": "Confidential" } })
     );
-    sql(&pool, "DELETE FROM tool_actions").await;
     let body = expect(
         &front,
         "protection__raise_protection_level",
@@ -237,7 +235,6 @@ async fn remaining_node_groups_execute_natively() {
         body,
         json!({ "code": "tool_execution_failed", "error": "Tool execution failed: Only a person can lower a protection level (it is 3)" })
     );
-    sql(&pool, "DELETE FROM tool_actions").await;
 
     // inline-ui: a direct call is no root turn that offered interactive answers.
     let body = expect(

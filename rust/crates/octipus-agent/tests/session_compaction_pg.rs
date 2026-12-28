@@ -79,6 +79,7 @@ impl RootAgentFactory for Factory {
             ),
             model: "fake-model".into(),
             model_name: None,
+            model_from_workspace: false,
             provider: "custom-openai".into(),
             lite: false,
             attachments: Vec::new(),

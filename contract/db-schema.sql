@@ -3514,7 +3514,8 @@ CREATE TABLE public.skills (
     usage_count integer DEFAULT 0 NOT NULL,
     archived_at timestamp with time zone,
     curation_notes text,
-    owner_edited_at timestamp with time zone
+    owner_edited_at timestamp with time zone,
+    example_prompt text
 );
 
 
@@ -3972,6 +3973,22 @@ CREATE TABLE public.workspace_members (
     CONSTRAINT workspace_members_remote_owner_chk CHECK (((role <> 'owner'::text) OR (NOT public.workspace_member_is_remote(user_id)))),
     CONSTRAINT workspace_members_role_check CHECK ((role = ANY (ARRAY['owner'::text, 'editor'::text, 'commenter'::text, 'viewer'::text, 'guest'::text]))),
     CONSTRAINT workspace_members_scope_chk CHECK (((role = 'guest'::text) = (scope IS NOT NULL)))
+);
+
+
+--
+-- Name: workspace_models; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.workspace_models (
+    workspace_id uuid NOT NULL,
+    scope text NOT NULL,
+    name text NOT NULL,
+    slot text NOT NULL,
+    model_name text NOT NULL,
+    CONSTRAINT workspace_models_role_chk CHECK (((scope = 'topic'::text) OR (slot = 'primary'::text))),
+    CONSTRAINT workspace_models_scope_chk CHECK ((scope = ANY (ARRAY['topic'::text, 'role'::text]))),
+    CONSTRAINT workspace_models_slot_chk CHECK ((slot = ANY (ARRAY['primary'::text, 'backup'::text, 'executor'::text])))
 );
 
 
@@ -5422,6 +5439,14 @@ ALTER TABLE ONLY public.workspace_invites
 
 ALTER TABLE ONLY public.workspace_members
     ADD CONSTRAINT workspace_members_pkey PRIMARY KEY (workspace_id, user_id);
+
+
+--
+-- Name: workspace_models workspace_models_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workspace_models
+    ADD CONSTRAINT workspace_models_pkey PRIMARY KEY (workspace_id, scope, name, slot);
 
 
 --
@@ -9766,6 +9791,14 @@ ALTER TABLE ONLY public.workspace_members
 
 ALTER TABLE ONLY public.workspace_members
     ADD CONSTRAINT workspace_members_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: workspace_models workspace_models_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workspace_models
+    ADD CONSTRAINT workspace_models_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
 
 
 --

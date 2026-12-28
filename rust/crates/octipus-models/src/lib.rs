@@ -21,6 +21,8 @@ mod cost;
 pub mod embed;
 mod failover;
 mod gemini_native;
+#[cfg(test)]
+mod hostile;
 pub mod image_lane;
 pub mod images;
 pub mod js;
@@ -39,6 +41,7 @@ mod transform;
 mod usage;
 pub mod vision;
 mod wire;
+pub mod workspace;
 
 pub use args::{parse_tool_call_arguments, repair_truncated_json};
 pub use body::{CustomAuth, CustomEndpoint, OllamaOptions};

@@ -632,6 +632,8 @@ fn better_lesson_target(p: &Value, q: &Value) -> bool {
 /// `LessonMergeDecision`; the reason is the degradation, when any.
 #[derive(Debug, PartialEq)]
 enum Decision {
+    /// No model to ask in the notes' workspace: nothing was sent.
+    NoModel,
     Merged(String, String),
     Unchanged(Option<&'static str>),
     Distinct(Option<&'static str>),
@@ -696,13 +698,19 @@ async fn decide_lesson_merge(
         LESSON_PROMPT,
         input,
         text(target, "userId"),
+        target.get("workspaceId").and_then(Value::as_str),
         "lesson-note-merge",
         id,
     )
     .await?;
     let reply = match call {
         Call::Reply(content, finish) => interpret_lesson(&content, &finish, allow_distinct),
-        Call::NoModel => Err(ModelReply::NoModel),
+        Call::NoModel => {
+            tracing::warn!(note_id = id, "Lesson note merge: no background model");
+            return Ok(Decision::NoModel);
+        }
+        // Logged with the reason.
+        Call::Unusable(_) => return Ok(Decision::NoModel),
         Call::ModelError => Err(ModelReply::ModelError),
     };
     let failed = match reply {
@@ -712,7 +720,6 @@ async fn decide_lesson_merge(
     let (reason, detail) = match failed {
         ModelReply::Truncated => ("truncated", ""),
         ModelReply::Malformed(d) => ("malformed", d),
-        ModelReply::NoModel => ("no_model", ""),
         _ => ("model_error", ""),
     };
     if allow_distinct {
@@ -876,6 +883,8 @@ async fn record_distinct(db: &PgPool, a: &Value, b: &Value) -> Result<(), Failur
 
 /// `AbsorbLessonResult`.
 enum LessonOutcome {
+    /// [`Decision::NoModel`].
+    NoModel,
     Distinct,
     NotLive,
     Deferred,
@@ -901,6 +910,7 @@ async fn absorb_lesson(
         decide_lesson_merge(state, db, target, absorbed, allow_distinct).await?
     };
     let merged = match &decision {
+        Decision::NoModel => return Ok(LessonOutcome::NoModel),
         Decision::Distinct(reason) => {
             // The model's own verdict is kept; "could not judge" is asked again next run.
             if reason.is_none() {
@@ -992,6 +1002,8 @@ async fn consolidate_lessons(
     let mut merged = 0;
     let mut calls = 0;
     let mut skipped: HashSet<(String, String)> = HashSet::new();
+    // Workspaces without a model to ask: no more pairs of theirs in this run.
+    let mut no_model: HashSet<String> = HashSet::new();
     let threshold = related.min(duplicate);
     let mut merged_this_round = true;
     while merged_this_round && merged < max_merges {
@@ -1092,13 +1104,19 @@ async fn consolidate_lessons(
                 continue;
             }
             let asks = !same_lesson_text(text(x, "body"), text(y, "body"));
-            if asks && calls >= MAX_LESSON_MERGE_CALLS {
+            // Both notes of a pair are in the same workspace.
+            let workspace = text(target, "workspaceId");
+            if asks && (calls >= MAX_LESSON_MERGE_CALLS || no_model.contains(workspace)) {
                 continue;
             }
-            calls += usize::from(asks);
             let allow_distinct =
                 *similarity < duplicate || !note_level_duplicate(*na, *ma, *nb, *mb);
-            match absorb_lesson(state, db, absorbed, target, allow_distinct).await? {
+            let outcome = absorb_lesson(state, db, absorbed, target, allow_distinct).await?;
+            calls += usize::from(asks && !matches!(outcome, LessonOutcome::NoModel));
+            match outcome {
+                LessonOutcome::NoModel => {
+                    no_model.insert(workspace.to_owned());
+                }
                 LessonOutcome::Distinct | LessonOutcome::Deferred => {
                     skipped.insert(key);
                 }

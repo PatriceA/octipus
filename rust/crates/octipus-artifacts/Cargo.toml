@@ -13,6 +13,7 @@ base64.workspace = true
 icu_collator = "2"
 # `Math.cos`/`Math.sin` as V8 computes them (fdlibm), for the pie chart.
 libm = "0.2"
+octipus-core.workspace = true
 octipus-models.workspace = true
 octipus-security.workspace = true
 # The JS bundler (esbuild's minified IIFE in Node): parse, minify, print.
@@ -27,6 +28,7 @@ oxc_semantic = "=0.152.0"
 oxc_span = "=0.152.0"
 # The template patterns are JavaScript RegExps; ECMAScript semantics (\s, \b, /i without u).
 regress = "0.12.0"
+regex = "1"
 # The toolbox collectors read guarded responses (`octipus_models::ssrf`).
 reqwest.workspace = true
 serde.workspace = true
@@ -39,10 +41,10 @@ tracing.workspace = true
 unicode-normalization = "0.1.26"
 
 [dev-dependencies]
+octipus-hostile.workspace = true
 octipus-db.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["process"] }
-regex = "1"
 # The bundler's output is run, not only compared.
 rquickjs = { version = "0.15.0", default-features = false, features = ["std"] }
 sha1.workspace = true

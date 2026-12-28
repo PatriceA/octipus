@@ -11,10 +11,10 @@ mod common;
 use common::{Pg, repo_root};
 use octipus_plugins::declarations::SandboxHost;
 use octipus_plugins::service::{
-    ConsentRequest, InstallOptions, NoHost, PluginConfig, PluginPackageError, PluginPackages,
-    PluginVault,
+    Change, ConsentRequest, InstallOptions, NoHost, PluginConfig, PluginPackageError,
+    PluginPackages, PluginVault,
 };
-use serde_json::{Map, json};
+use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 const ACTOR: &str = "11111111-1111-4111-8111-111111111111";
@@ -69,6 +69,7 @@ fn request(hash: &str, accepted: Vec<String>) -> ConsentRequest {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 #[tokio::test]
 async fn consent_refuses_another_hash_and_installs_the_one_shown() {
     let pg = Pg::start();
@@ -149,6 +150,67 @@ async fn consent_refuses_another_hash_and_installs_the_one_shown() {
     );
     let view = svc.consent_view("wasm-echo").await.unwrap();
     assert_eq!(view["contentHash"], json!(staged.content_hash));
+
+    // Killed during an upgrade: the new files are there, the row is not.
+    let target = svc.package_dir("wasm-echo");
+    let aside = target.with_file_name("wasm-echo.previous-1-a");
+    let unpacking = target.with_file_name(".installing-1-a");
+    let files = |dir: &std::path::Path| std::fs::read(dir.join("echo.wasm")).ok();
+    let good = files(&target);
+    std::fs::rename(&target, &aside).unwrap();
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("echo.wasm"), "newer").unwrap();
+    std::fs::create_dir(&unpacking).unwrap();
+    let note = |name: &str, what: &Value| {
+        let path = target.with_file_name(name);
+        std::fs::write(&path, what.to_string()).unwrap();
+        path
+    };
+    let was_on = note("wasm-echo.begun-1-a", &json!({"on": staged.content_hash}));
+    let began = note("half.begun-1-a", &json!({"new": true}));
+    sqlx::query(
+        "INSERT INTO plugin_packages (name, version, manifest, settings)
+         SELECT unnest(ARRAY['half', 'unpinned']), version, manifest, settings FROM plugin_packages",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    // An install that is still at work is left alone.
+    let working = std::fs::File::open(&began).unwrap();
+    working.lock().unwrap();
+    svc.repair_interrupted().await.unwrap();
+    assert!(began.exists());
+    assert_eq!(svc.installed().await.unwrap().len(), 3);
+    drop(working);
+    svc.repair_interrupted().await.unwrap();
+    assert_eq!((files(&target), aside.exists()), (good.clone(), false));
+    let rows = svc.installed().await.unwrap();
+    let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
+    // Without a note its files may only be on a disk that is not there today.
+    assert_eq!(names, ["unpinned", "wasm-echo"]);
+    assert!(rows[1].enabled && !was_on.exists() && !began.exists());
+    // What the admin decides later counts more than what a failure left.
+    let off = Change {
+        enabled: Some(false),
+        ..Default::default()
+    };
+    let was_on = note("wasm-echo.begun-1-b", &json!({"on": staged.content_hash}));
+    svc.configure("wasm-echo", &off, ACTOR).await.unwrap();
+    assert!(!was_on.exists());
+    // Killed after it: only the old files are left over.
+    std::fs::create_dir(&aside).unwrap();
+    std::fs::write(aside.join("echo.wasm"), "older").unwrap();
+    // One may still be unpacking elsewhere; a day later it is not.
+    assert!(unpacking.exists());
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_hours(48);
+    std::fs::File::open(&unpacking)
+        .unwrap()
+        .set_modified(long_ago)
+        .unwrap();
+    svc.repair_interrupted().await.unwrap();
+    assert_eq!((files(&target), aside.exists()), (good, false));
+    assert!(!unpacking.exists());
+
     let missing = svc.consent_view("nope").await.unwrap_err();
     assert_eq!(missing.message, "Plugin package not found: nope");
     pool.close().await;

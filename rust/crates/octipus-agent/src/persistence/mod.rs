@@ -119,6 +119,9 @@ impl AgentPersistence {
         if let Some(name) = &ctx.model_name {
             metadata.insert("modelName".into(), json!(name));
         }
+        if opts.model_from_workspace {
+            metadata.insert("modelSource".into(), json!("workspace"));
+        }
         if opts.companion_briefing {
             metadata.insert("companionBriefing".into(), json!(true));
         }

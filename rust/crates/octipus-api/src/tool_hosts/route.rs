@@ -172,6 +172,7 @@ pub(crate) fn value(r: Result<Reply, Failure>) -> Result<Value, ToolError> {
         Ok(reply) => Ok(reply.body().clone()),
         Err(Failure::Validation(_)) => Ok(json!({ "error": "Invalid request data" })),
         Err(Failure::Taken(_)) => Ok(json!({ "error": "That already exists" })),
+        Err(Failure::Full(_)) => Err(failed("The server's disk is full. Nothing was saved.")),
         Err(Failure::Internal(m)) => {
             tracing::error!(error = %m, "route-backed tool failed");
             Err(failed("The request failed."))

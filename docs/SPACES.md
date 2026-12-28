@@ -714,8 +714,10 @@ alike — then run on that model, on their key.
   set, named `u/<userId>/<slug>`. Ownership is the column; the name is never
   parsed. Bindings live in `user_model_bindings(user_id, topic, model_name)`,
   apart from the install's `topic_roles`. A personal row may bind text lanes
-  only; `background`, `decision`, `embedding`, `vision`, `ocr` and compaction
-  stay install-level.
+  only; `decision`, `embedding`, `vision`, `ocr` and compaction stay
+  install-level, and so does `background`, except in a personal workspace whose
+  setup names a model for it
+  ([Models of a workspace](MODEL-ROUTING.md#models-of-a-workspace)).
 - **Never anyone else's.** Every install-level registry query filters
   `owner_user_id IS NULL`: a personal row is never a default, a lane binding,
   a backup or a fallback for others, never enters a global cache, and never
@@ -723,8 +725,9 @@ alike — then run on that model, on their key.
   /api/models`, `/v1/models`). The admin model and topic routes refuse
   personal rows.
 - **Resolution.** The [model resolver](../rust/crates/octipus-models/src/resolve.rs) is the one
-  resolver: the user's binding, then the install binding, then (root agent
-  only) the default. An explicit model — `/model <name>`, `POST /api/agents`
+  resolver: in a personal workspace the model of its setup, then the user's
+  binding, then the install binding, then (root agent only) the default. An
+  explicit model — `/model <name>`, `POST /api/agents`
   `model`, `POST /api/agents/route` `preferredModel`, a pipeline stage model,
   a lane's executor model, the `/v1` passthrough, an evaluation run —
   resolves only to a row that user may see; another user's personal model is

@@ -1632,9 +1632,12 @@ fn resolve_compose_bind_paths(
 }
 
 /// js-yaml 5 `load`: `None` for invalid YAML, an empty stream (only blanks
-/// or comments) or several documents, else the document as JSON (merge keys
-/// applied).
+/// or comments), several documents or one that is too deep or large, else the
+/// document as JSON (merge keys applied).
 pub(crate) fn load_yaml(text: &str) -> Option<Value> {
+    if !crate::yaml::fits(text) {
+        return None;
+    }
     let docs = yaml_rust2::YamlLoader::load_from_str(text).ok()?;
     match docs.as_slice() {
         [doc] => Some(yaml_to_json(doc)),

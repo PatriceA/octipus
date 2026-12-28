@@ -31,7 +31,7 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 
 use crate::AppState;
-use crate::meta_tools::Models;
+use crate::meta_tools::{Models, log_job_usage};
 
 // ── audience ───────────────────────────────────────────────────────────────
 
@@ -1248,10 +1248,13 @@ async fn run(
         .map_err(e)?;
         return Ok(());
     }
-    let model = octipus_memory::background::model_for(db, "background")
-        .await
-        .map_err(e)?
-        .ok_or("No model bound to background; configure one on Topics")?;
+    // A chat without a workspace files its lessons in the default one, but is
+    // no work of it: the general model reads it, as it does for the facts.
+    let model =
+        octipus_memory::background::background_model(db, &job.user_id, job.workspace_id.as_deref())
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("No model bound to background; configure one on Topics")?;
     progress(
         db,
         &job.id,
@@ -1310,11 +1313,23 @@ async fn run(
         );
         let provider = crate::agent_host::KeyedProvider::new(state, model.clone())
             .in_session(session.to_owned());
+        let model = &model;
         async move {
-            provider
+            let done = provider
                 .complete(&call.request)
                 .await
-                .map_err(|e| e.message)
+                .map_err(|e| e.message)?;
+            let workspace = job.workspace_id.as_deref();
+            log_job_usage(
+                db,
+                model,
+                &done.usage,
+                &job.user_id,
+                workspace,
+                "learning_review",
+            )
+            .await;
+            Ok::<_, String>(done)
         }
     };
     let mut budget = initial;
@@ -1516,21 +1531,26 @@ async fn file_memory(
             )),
         ));
     }
+    let session = job.payload["sessionId"].as_str().unwrap_or_default();
     let outcomes = judge_and_apply(
         db,
-        &Models(Arc::clone(state)),
+        &Models {
+            state: Arc::clone(state),
+            session: session.to_owned(),
+            workspace: job.workspace_id.clone(),
+        },
         octipus_agent::prompt::SECURITY_PREAMBLE,
         accepted,
         &JudgeContext {
             fail_on_error: true,
             user_id: job.user_id.clone(),
             workspace_id: Some(workspace.to_owned()),
+            model_workspace_id: job.workspace_id.clone(),
             agent_scope: None,
         },
     )
     .await
     .map_err(|e| e.to_string())?;
-    let session = job.payload["sessionId"].as_str().unwrap_or_default();
     crate::self_changes::record_memory(db, &job.user_id, session, &outcomes).await;
     let [one] = outcomes.as_slice() else {
         return Err("Memory judge produced no write outcome".into());

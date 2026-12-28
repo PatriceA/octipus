@@ -23,6 +23,7 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use axum::routing::{MethodRouter, delete, get, post, put};
 use octipus_models::js;
+use octipus_models::workspace::ResolveError;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
@@ -231,6 +232,12 @@ impl MErr {
 impl From<Failure> for MErr {
     fn from(f: Failure) -> Self {
         Self::Other(f.to_string())
+    }
+}
+
+impl From<ResolveError> for MErr {
+    fn from(e: ResolveError) -> Self {
+        Self::Other(e.to_string())
     }
 }
 
@@ -804,6 +811,22 @@ pub(crate) async fn plugin_inbox(
         }
     };
     run.await.map_err(|e: MErr| e.msg().to_owned())
+}
+
+/// All readers of an address, a header or a batch answer, for `crate::hostile`.
+#[cfg(test)]
+pub(crate) fn hostile_input(text: &str) {
+    let _ = normalize::parse_address_list(Some(text));
+    let _ = normalize::decode_b64url(text);
+    let _ = mailbox::parse_gmail_batch("multipart/mixed; boundary=\"b\"", text);
+    let _ = send::parse_recipient_list(Some(text), "to");
+    super::channels::email::hostile_input(text);
+}
+
+#[cfg(test)]
+pub(crate) fn sanitize_mail(html: &str) -> String {
+    let _ = normalize::html_to_text(html);
+    sanitize::sanitize(html, sanitize::MAIL)
 }
 
 #[cfg(test)]

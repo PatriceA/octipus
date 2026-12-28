@@ -44,6 +44,11 @@ impl Drop for Pg {
 }
 
 pub async fn start_pg() -> (Pg, String, PgPool) {
+    start_pg_on("").await
+}
+
+/// On this port of the host, which it keeps when it restarts.
+pub async fn start_pg_on(port: &str) -> (Pg, String, PgPool) {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let name = format!(
         "octipus-rust-db-test-cron-{}-{}",
@@ -69,7 +74,7 @@ pub async fn start_pg() -> (Pg, String, PgPool) {
         "-e",
         "POSTGRES_DB=octipus",
         "-p",
-        "127.0.0.1::5432",
+        &format!("127.0.0.1:{port}:5432"),
         "pgvector/pgvector:pg18",
     ]);
     let pg = Pg(name, Some(reaper));

@@ -55,7 +55,7 @@ const REMOTE_FRAME_TYPES: &[&str] = &[
 ];
 
 /// The discriminator values of `ClientMessageSchema`, in its order.
-pub const CLIENT_MESSAGE_TYPES: [&str; 31] = [
+pub const CLIENT_MESSAGE_TYPES: [&str; 32] = [
     "auth",
     "chat.send",
     "chat.interject",
@@ -65,6 +65,7 @@ pub const CLIENT_MESSAGE_TYPES: [&str; 31] = [
     "chat.queue.cancel",
     "chat.queue.reorder",
     "chat.queue.promote",
+    "chat.steer.restart",
     "command",
     "subscribe",
     "unsubscribe",
@@ -391,6 +392,14 @@ fn schema(kind: &str) -> Option<Ty> {
             t(),
             req("sessionId", uuid()),
             req("ids", arr(uuid(), QUEUE_REORDER_MAX)),
+            opt("requestId", s_len(Some(1), Some(64))),
+        ]),
+        // Stop & send for a steer still unread (S4 step 4): `turnId` is the
+        // one its `chat.send` carried.
+        "chat.steer.restart" => obj(vec![
+            t(),
+            req("sessionId", uuid()),
+            req("turnId", s_len(Some(1), Some(64))),
             opt("requestId", s_len(Some(1), Some(64))),
         ]),
         "ping" => obj(vec![t(), opt("viewing", uuid())]),

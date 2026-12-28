@@ -23,57 +23,7 @@ pub(crate) fn compactor(state: &Arc<AppState>, db: sqlx::PgPool) -> SessionCompa
     SessionCompactor::new(db, Arc::new(Models(Arc::downgrade(state))))
 }
 
-/// `/ocr|embed|whisper|tts\b|-tts|kokoro|piper|transcribe/i` over a model id.
-fn media_model_id(id: &str) -> bool {
-    let id = id.to_lowercase();
-    let tts_word = id.match_indices("tts").any(|(i, _)| {
-        !id[i + 3..]
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-    });
-    tts_word
-        || [
-            "ocr",
-            "embed",
-            "whisper",
-            "-tts",
-            "kokoro",
-            "piper",
-            "transcribe",
-        ]
-        .iter()
-        .any(|m| id.contains(m))
-}
-
-/// `serves(row, 'text')`: enabled, not an embedding or media model, bound to
-/// no lane or to a text one (`canServeText`).
-pub(crate) fn serves_text(row: &ModelConfigRow) -> bool {
-    if !row.is_enabled || media_model_id(&row.model_id) {
-        return false;
-    }
-    let topics: Vec<String> = row
-        .topics
-        .iter()
-        .flatten()
-        .cloned()
-        .chain(
-            row.topic_roles
-                .as_object()
-                .into_iter()
-                .flat_map(|o| o.keys().cloned()),
-        )
-        .collect();
-    // ponytail: an unknown topic counts as a text lane (`topicKind`'s
-    // default); Node does not count it.
-    topics.is_empty()
-        || topics.iter().any(|t| {
-            matches!(
-                octipus_models::resolve::topic_kind(t),
-                "text" | "background"
-            )
-        })
-}
+pub(crate) use octipus_models::resolve::serves_text;
 
 /// `serves(row, 'tools')`: a text row that calls tools and is no reasoner.
 pub(crate) fn serves_tools(row: &ModelConfigRow) -> bool {
@@ -404,26 +354,4 @@ async fn compact_cli(
         ),
         None => format!("{adapter} conversation compacted. Continuing with the same CLI session."),
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn media_and_embedding_model_ids_do_not_serve_text() {
-        for id in ["llama3", "qwen2.5:7b", "ttsx-model"] {
-            assert!(!media_model_id(id), "{id}");
-        }
-        for id in [
-            "nomic-Embed-text",
-            "glm-ocr",
-            "piper",
-            "gpt-4o-mini-tts",
-            "tts",
-            "kokoro",
-        ] {
-            assert!(media_model_id(id), "{id}");
-        }
-    }
 }

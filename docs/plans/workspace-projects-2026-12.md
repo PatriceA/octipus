@@ -1,7 +1,7 @@
 # Workspaces as projects (2026-12)
 
 Date: 2026-12-23
-Status: phases 0, 1, 1b, 2 and 3a, M1, M2 and 3d built, the rest proposed. Checked by reading the code at `906f86c`; no
+Status: phases 0, 1, 1b, 2, 3a, 3b and 3d, M1 and M2 built, the rest proposed. Checked by reading the code at `906f86c`; no
 tests or app runs were done for this plan.
 
 ## Goal
@@ -23,9 +23,9 @@ two taps at most.
    actions, events, claims and budgets instead of adding a second supervisor.
 3. **Notes and to-dos stay separate per workspace.** This is an assumption, see
    [open questions](#open-questions).
-4. **Project features in shared spaces are out of scope.** Companion accepts
-   personal workspaces only (`assert_scope`, `routes/companion.rs`). The
-   switchers still list spaces.
+4. **Shared spaces become projects in [phase 6](#phase-6-shared-projects).** The
+   phases before it are for personal workspaces: Companion accepts nothing else
+   (`assert_scope`, `routes/companion.rs`). The switchers still list spaces.
 5. **The mobile app is part of the plan.** Flutter work happens in
    `PatriceA/mobile-octipus`; this repository supplies the API. The app gets the
    switcher first, then the project screens.
@@ -42,7 +42,7 @@ folder.
 |---|---|---|
 | Home | Project home (`web/components/dashboard/project-home.tsx`), fed by `GET /api/companion/threads` | – |
 | Threads | Goals, session links, queued actions (`routes/companion.rs`, `companion_dispatch.rs`) | A goal needs an outcome and criteria, and completes only with passed verification evidence |
-| Setup | Repo registry, Companion standing instructions, workspace instructions, a repo list per workspace | Model settings per workspace |
+| Setup | Repo registry, Companion standing instructions, workspace instructions, a repo list and model settings per workspace | Skills for one workspace |
 | Parallel work | Worktrees for lanes and swarm children (`octipus-agent/src/swarm/worktree.rs`), checkout claims | A worktree per session |
 | Schedules | `hooks.workspace_id` column | The create route never fills it; scheduled sessions use the default workspace |
 | Switching | Web picker in the header (`web/components/workspace-picker.tsx`) | A count of what needs you elsewhere, a shortcut, and links that open the right workspace |
@@ -213,7 +213,7 @@ duplicate, observe mode refuses the tool, and existing goal tests still pass.
 **Data.** Two tables, both deleted with their workspace:
 
 - `workspace_projects`: `workspace_id`, `instructions` (up to 16,000
-  characters), `model_overrides`, `revision`, `updated_at`.
+  characters), `revision`, `updated_at`.
 - `workspace_project_repos`: `workspace_id`, `root_path`, `base_branch`,
   `is_default`. It stores the path, so one repository can be in several
   projects.
@@ -240,9 +240,7 @@ needs it, so either honour it through the phase 0 resolver or refuse it.
 the project's list and names the repository when several exist. Paths are
 checked again at every start.
 
-**Model.** Reuse the per-session model controls: the workspace stores the same
-settings and a new session copies them. Topic routing remains the fallback, and
-no model name is written in source.
+**Model.** See [phase 3b](#phase-3b-model-settings).
 
 **Memory.** Recall with a workspace already returns that workspace's rows plus
 the global ones. Add a test that a fact saved in project A does not appear in
@@ -253,7 +251,6 @@ another workspace does not, and one repository works in two projects.
 
 **Built (3a), with these differences.**
 
-- `model_overrides` is not there yet; it comes with 3b.
 - The text a conversation began with is kept in its own table
   (`session_instructions`), because children and pipeline stages build their
   prompts later than the root. Companion's conversation never ends, so it reads
@@ -268,7 +265,7 @@ another workspace does not, and one repository works in two projects.
 
 ## Phase 3d: keep workspaces apart
 
-Comes right after 3a, before the model settings. Two pull requests.
+Two pull requests, right after 3a.
 
 **Reading (built).** An agent's note, knowledge and hook tools, the header search,
 the `/sessions` command, the pipeline list and the note graph show what belongs to
@@ -312,6 +309,30 @@ it has one. Skills of a workspace (3c) must be added there.
 **Done when** an agent in workspace B cannot list or read a note of A, a deleted
 workspace leaves no row, file or index entry of its own, everything of other
 workspaces is still there, and a delete without the current agreement is refused.
+
+## Phase 3b: model settings
+
+Status: built. See [Model routing](../MODEL-ROUTING.md#models-of-a-workspace).
+
+- A workspace can set its own primary, backup and executor model per topic, and a
+  model for a role. The topic `background` has a primary only: its jobs are single
+  calls. An empty field uses the general topic settings, which stay in effect.
+- Order: chat, workspace, the user's own bindings, general topic settings. In a
+  workspace the role's model comes before the topic's primary; backup and executor
+  stay the topic's.
+- Roles, their tools and their topic do not change. Agents, children, pipeline
+  stages, schedules and background jobs follow the workspace of their conversation.
+- A model the user may not use is refused when saving. One that was removed later
+  fails with its name; it is not replaced silently.
+- Nothing is copied into a session, as an earlier version of this plan proposed: a
+  change applies to the next turn of every conversation. The CLI model and effort
+  chosen in a conversation still apply on top.
+- A workspace has no CLI model or effort of its own. Those belong to a registered
+  model, so a second registration with other options does the same.
+
+**Done when** two workspaces run the same request on different models, a planned
+child uses the workspace's executor, a failed primary uses its backup, and an
+empty workspace behaves as today.
 
 ## Phase 3c: skills for one workspace
 
@@ -414,6 +435,79 @@ Webhooks can come later, since many installs have no public address.
 shows once per commit, the attempt limit holds across a restart, and polling
 stops after merge. Use a fake GitHub in tests.
 
+## Phase 6: shared projects
+
+A shared space can be a project too. A repository is optional: a project may collect
+data or configure a system.
+
+### 6a: project connections and proposed changes (first, can be tried alone)
+
+**Connections.**
+
+- An owner adds an MCP server to the space. It runs on, or is reached from, the
+  host install. The login is stored for the space, never for a member, and members
+  see neither the address nor the login.
+- The owner releases tools one by one: run directly, ask first, or blocked. New
+  tools start as blocked. The owner, not the server, says which tools only read.
+- Members who may read can use released reading tools at the same time.
+- Personal workspaces can have connections of their own in the same way.
+
+**Working and writing are separate.** By default the agent of the member who asked
+does the work on that member's model and prepares the exact calls.
+
+1. The server checks the tool and the arguments. Mistakes go back to the agent.
+2. The calls are stored as a proposal: tool, arguments, reason, requester, task and
+   what the entry looked like. No model can change it afterwards.
+3. Owners and editors approve, reject or return it with a comment. A changed
+   proposal is a new one and needs its own approval.
+4. The server makes exactly the approved calls, without a model, one at a time per
+   connection. The rights of requester and approver are checked again first.
+5. Where the owner named a reading tool for it, the server reads the entry again
+   and stops when it changed.
+6. Several calls can be one proposal. They run in order; the first failure stops
+   the rest and shows what was done. A call that needs an earlier result is a new
+   proposal.
+7. A lost answer is "unclear". It is never repeated by itself.
+8. The result goes to the requester's agent and to a log every member can read.
+   Agents see that log and the open proposals before they propose.
+
+Tools that run directly use the same queue and log. A proposal survives the end of
+the agent that made it and a restart, and expires after a time the owner sets.
+
+**Done when** two members on two models propose changes to one test server: nothing
+runs before approval, exactly the approved arguments arrive once, two changes to one
+entry do not overwrite each other, and a restart between approval and answer does not
+repeat a call. Tests use a fake MCP server in Rust.
+
+### 6b: team project home and shared threads
+
+Members see threads, who started them and what needs someone. An editor can take a
+thread over. Instructions, repositories, skills and model settings belong to the
+project; owners change them. Personal memory, mail and workspaces stay out.
+
+### 6c: shared coordinator
+
+- It turns requests into tasks, one agent per task, and hands them out.
+- Addressed by a member, it runs on that member's model. Alone, it needs an API model
+  an owner pays for, within the space's budget; without one it only acts when addressed.
+- An owner may choose that the coordinator does all the work on such a model.
+- A member's personal CLI login never serves other members.
+
+### 6d: schedules in shared projects
+
+A schedule belongs to the project and to the member who made it, and stops when that
+member may no longer write.
+
+### 6e: members on other installs
+
+Their agents reach released reading tools through the host. Whether they may also
+propose changes is decided after 6a has been used for a while.
+
+### Order
+
+6a needs only what spaces have today, so it comes right after 3b to be tried early.
+6b and 6c follow phase 4, 6d follows 5a, 6e comes last.
+
 ## Mobile app
 
 Three steps, each its own pull request in `PatriceA/mobile-octipus`.
@@ -509,11 +603,16 @@ stored per server and account so both can exist together.
 | 3a Instructions and repositories (built) | 0 | M |
 | 3d Keep workspaces apart: reading (built) | 3a | M |
 | 3d Keep workspaces apart: deleting (built) | 3a | L |
-| 3b Model settings | 3a | S |
+| 3b Model settings (built) | 3a | M |
+| 6a Project connections and proposed changes | 3b | L |
 | 3c Skills for one workspace | 3a | M |
 | 4 Worktree per thread | 0, 2, 3a | L |
 | 5a Schedules | 0, 2 | S |
 | 5b Pull requests | 4 | L |
+| 6b Team project home and shared threads | 4, 6a | L |
+| 6c Shared coordinator | 4, 6b | L |
+| 6d Schedules in shared projects | 5a, 6b | S |
+| 6e Members on other installs | 6a | M |
 | M3 Mobile setup, branches, pull requests | M2; each part follows its phase | M |
 
 Start with 0 and 1, which can run in parallel, then 1b and M1. Release server
@@ -538,8 +637,8 @@ COMPANION-SUPERVISION, MULTI-REPO, HOOKS and CONFIGURATION.
 
 ## Not in this plan
 
-Shared projects in spaces, coordinators messaging each other, moving a thread
-between workspaces, and worktrees in Docker or SSH environments.
+Coordinators messaging each other, moving a thread between workspaces, and
+worktrees in Docker or SSH environments.
 
 ## Open questions
 

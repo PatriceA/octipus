@@ -1148,13 +1148,17 @@ pub(crate) async fn spawn_agent(
         in_space: false,
         space_role: None,
         sponsor: None,
+        workspace: ws.as_deref(),
+        role: Some("general"),
     };
     let row = match config
         .get("agentModel")
         .and_then(Value::as_str)
         .filter(|m| !m.is_empty())
     {
-        Some(name) => resolve_by_name(&registry, &|_| false, who, &user, name).await,
+        Some(name) => resolve_by_name(&registry, &|_| false, who, &user, name)
+            .await
+            .map_err(octipus_models::workspace::ResolveError::from),
         None => resolve_by_topic(&registry, &|_| false, who, &topic, false, true).await,
     };
     let row = match row {

@@ -8,23 +8,22 @@ mod common;
 mod expected;
 #[path = "permissions/found.rs"]
 mod found;
-#[path = "permissions/gateway.rs"]
-mod gateway;
 #[path = "permissions/requests.rs"]
 mod requests;
 #[path = "permissions/seed.rs"]
 mod seed;
+#[path = "server/mod.rs"]
+mod server;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use found::Found;
-use gateway::Socket;
-use octipus_security::tokens::session_cache_key;
 use seed::{Ids, MARK, Owner, one_of_everything};
 use serde_json::{Map, Value, json};
+use server::Server;
+use server::gateway::Socket;
 use sqlx::{AssertSqlSafe, PgPool};
 
 const ALICE: &str = "a11ce000-0000-4000-8000-000000000001";
@@ -41,15 +40,6 @@ const PEOPLE: &[(&str, &str, bool)] = &[
     ("admin", "ad000000-0000-4000-8000-000000000004", true),
     ("nobody", "", false),
 ];
-
-struct Server(Child);
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
 
 async fn exec(db: &PgPool, sql: String) {
     sqlx::raw_sql(AssertSqlSafe(sql)).execute(db).await.unwrap();
@@ -94,23 +84,41 @@ async fn people(db: &PgPool) {
     exec(db, sql).await;
 }
 
-/// Everybody is signed in, whatever the call before did to their session.
+/// What the agents' tools ask about, by tool, is agreed to by everybody, so
+/// that a refusal comes from the owner's name on the thing.
+const AGREED: &[(&str, &str)] = &[
+    ("artifacts", "write"),
+    ("cases", "write"),
+    ("companion", "execute"),
+    ("companion", "write"),
+    ("filesystem", "delete"),
+    ("mail", "send"),
+    ("messaging", "send_message"),
+    ("messaging", "send_to_user"),
+    ("notes", "import_calendar_meetings"),
+    ("notes", "write_meeting_note"),
+    ("records", "write"),
+    ("scheduling", "write"),
+    ("tasks", "write"),
+];
+
+async fn agree(db: &PgPool) {
+    for (tool, action) in AGREED {
+        let sql = format!(
+            "INSERT INTO skill_permissions (user_id, skill_id, action, level)
+             SELECT id, '{tool}', '{action}', 'ALLOW' FROM users"
+        );
+        exec(db, sql).await;
+    }
+}
+
+/// Everybody is signed in, whatever the call before did to their session, and
+/// nobody has called too often.
 async fn sign_in(db: &PgPool) {
-    let now = chrono::Utc::now();
-    let iso =
-        |t: chrono::DateTime<chrono::Utc>| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let limits = "DELETE FROM kv_store WHERE key LIKE 'ratecount:%'";
+    exec(db, limits.to_owned()).await;
     for (name, id, admin) in PEOPLE.iter().filter(|p| !p.1.is_empty()) {
-        let value = json!({"userId": id, "username": name, "isAdmin": admin, "createdAt": iso(now),
-            "expiresAt": iso(now + chrono::Duration::hours(1)), "lastActivityAt": iso(now)});
-        sqlx::query(
-            "INSERT INTO kv_store (key, value, expires_at) VALUES ($1, $2, now() + interval '1 day')
-             ON CONFLICT (key) DO UPDATE SET value = $2, expires_at = now() + interval '1 day'",
-        )
-        .bind(session_cache_key(name))
-        .bind(value.to_string())
-        .execute(db)
-        .await
-        .unwrap();
+        server::sign_in(db, name, id, *admin).await;
     }
 }
 
@@ -168,62 +176,6 @@ async fn alices_rows(db: &PgPool, sql: &str) -> BTreeMap<String, String> {
         .into_iter()
         .map(|(t, v)| (t, v.unwrap_or_default()))
         .collect()
-}
-
-async fn start_server(url: &str, work: &std::path::Path) -> (Server, String) {
-    for _ in 0..5 {
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let log = std::fs::File::create(work.join("server.log")).unwrap();
-        let mut server = Server(
-            Command::new(env!("CARGO_BIN_EXE_octipus"))
-                .env_clear()
-                .current_dir(work)
-                .arg("serve")
-                .env("PATH", std::env::var_os("PATH").unwrap())
-                .env("HOME", work)
-                .env("NODE_ENV", "test")
-                .env("LOG_FORMAT", "json")
-                .env("STORAGE_MODE", "external")
-                .env("DATABASE_URL", url)
-                .env("DATA_DIR", work.join("data"))
-                .env("WORKSPACE_PATH", work.join("workspace"))
-                .env("DOCUMENTS_PATH", work.join("documents"))
-                .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-                .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-                .env("SESSION_SECRET", "test-only-session-secret-0123456789")
-                .env("OCTIPUS_CRON_OWNER", "off")
-                .env(
-                    "MODULES_ENABLED",
-                    "business,mail,scan-folders,protection,recall,inbox,artifacts,people,voice,channels",
-                )
-                .env("API_HOST", "127.0.0.1")
-                .env("API_PORT", port.to_string())
-                .env("API_RATE_LIMIT_PER_MINUTE", "0")
-                .env("RATE_LIMIT_MAX", "0")
-                .stdin(Stdio::null())
-                .stdout(log.try_clone().unwrap())
-                .stderr(log)
-                .spawn()
-                .unwrap(),
-        );
-        let base = format!("http://127.0.0.1:{port}");
-        let end = Instant::now() + Duration::from_mins(1);
-        while Instant::now() < end && server.0.try_wait().unwrap().is_none() {
-            let log = std::fs::read_to_string(work.join("server.log")).unwrap();
-            if log.contains("octipus front listening") {
-                return (server, base);
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    }
-    panic!(
-        "{}",
-        std::fs::read_to_string(work.join("server.log")).unwrap()
-    );
 }
 
 /// The status and what the first seconds of the answer held.
@@ -285,6 +237,30 @@ struct World {
 type Route = (String, &'static str, &'static str);
 
 impl World {
+    /// The agents' own tools, as routes: what `POST /api/tools/…/execute` runs
+    /// for the person who asks. Their arguments go into the contract.
+    async fn tools(&mut self) -> Vec<Route> {
+        sign_in(&self.db).await;
+        let list = ("GET".into(), "/api/tools/all".into(), None);
+        let (_, text) = call(&self.http, &self.base, "bob", None, &list).await;
+        let listed: Value = serde_json::from_str(&text).unwrap();
+        let mut routes = Vec::new();
+        for tool in listed["tools"].as_array().unwrap() {
+            let (group, name) = (tool["toolId"].as_str().unwrap(), &tool["name"]);
+            let name = name.as_str().unwrap();
+            let name = name.strip_prefix(&format!("{group}__")).unwrap_or(name);
+            let path = format!("/api/tools/{group}/tools/{name}/execute");
+            let (args, names) = requests::arguments(group, name, tool);
+            let body =
+                json!({"type": "object", "required": ["args"], "properties": {"args": args}});
+            self.contract["paths"][&path]["post"]["requestBody"]["content"] =
+                json!({"application/json": {"schema": body}});
+            let shown = if names { "{id}" } else { "" };
+            routes.push((format!("TOOL {group}/{name}{shown}"), "POST", &*path.leak()));
+        }
+        routes
+    }
+
     /// The owner calls these. The others listen.
     async fn alice(&mut self, routes: &[&Route]) {
         let said = ["own", "team"].map(|set| format!("{MARK} {set} said"));
@@ -407,8 +383,12 @@ fn read_json(path: &str) -> Value {
 }
 
 /// Takes its things away, so the owner does it last.
-fn removes((_, method, path): &Route) -> bool {
+fn removes((operation, method, path): &Route) -> bool {
     *method == "DELETE"
+        || operation.starts_with("TOOL ")
+            && ["/delete_", "/archive_", "/remove_", "/cancel", "/unlink_"]
+                .iter()
+                .any(|name| operation.contains(name))
         || ["/archive", "/leave", "/logout", "/stop"]
             .iter()
             .any(|e| path.ends_with(e))
@@ -419,7 +399,13 @@ async fn nobody_reaches_what_belongs_to_somebody_else() {
     let (_pg, url, db) = common::start_pg().await;
     people(&db).await;
     let mut sets = Vec::new();
-    for (workspace, set) in [(HOME, "own"), (TEAM, "team")] {
+    // The agents' tools have their own things, as they delete them too.
+    for (workspace, set) in [
+        (HOME, "own"),
+        (TEAM, "team"),
+        (HOME, "owntools"),
+        (TEAM, "teamtools"),
+    ] {
         let owner = Owner {
             user: ALICE,
             workspace,
@@ -428,19 +414,33 @@ async fn nobody_reaches_what_belongs_to_somebody_else() {
         };
         sets.push(one_of_everything(&db, &owner).await);
     }
+    agree(&db).await;
     let work = tempfile::tempdir().unwrap();
-    let (_server, base) = start_server(&url, work.path()).await;
+    let server = Server::start(
+        &url,
+        work.path(),
+        &[
+            ("OCTIPUS_CRON_OWNER", "off"),
+            (
+                "MODULES_ENABLED",
+                "business,mail,scan-folders,protection,recall,inbox,artifacts,people,voice,channels",
+            ),
+        ],
+    )
+    .await;
     let http = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
         .build()
         .unwrap();
     let messages = read_json("contract/ws-messages.schema.json");
+    let rows = snapshot_sql(&db, &sets).await;
+    let mut tool_sets = sets.split_off(2);
     let mut world = World {
-        rows: snapshot_sql(&db, &sets).await,
+        rows,
         db,
         http,
-        base,
+        base: server.base.clone(),
         contract: read_json("contract/openapi.json"),
         messages: messages["x-messages"]["clientToServer"]
             .as_object()
@@ -455,12 +455,20 @@ async fn nobody_reaches_what_belongs_to_somebody_else() {
         .iter()
         .map(|r| (format!("{} {}", r.method, r.path), r.method, r.path))
         .collect();
+    let tools = world.tools().await;
     let some =
         |keep: &dyn Fn(&Route) -> bool| routes.iter().filter(|r| keep(r)).collect::<Vec<_>>();
 
     world.alice(&some(&|r| r.1 == "GET")).await;
     let strangers = ["bob", "carol", "guest", "nobody"];
     world.others(&strangers, &some(&|_| true)).await;
+    std::mem::swap(&mut world.sets, &mut tool_sets);
+    let (last, first): (Vec<_>, Vec<_>) = tools.iter().partition(|r| removes(r));
+    world.others(&strangers[..3], &first).await;
+    world.others(&strangers[..3], &last).await;
+    world.alice(&first).await;
+    world.alice(&last).await;
+    std::mem::swap(&mut world.sets, &mut tool_sets);
     world.others_on_the_gateway(&strangers).await;
     world.subscribe().await;
     world.alice(&some(&|r| r.1 != "GET" && !removes(r))).await;

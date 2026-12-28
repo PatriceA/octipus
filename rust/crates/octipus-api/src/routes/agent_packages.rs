@@ -50,11 +50,12 @@ const ROLE_FIELDS: [&str; 12] = [
     "limits",
     "defaultTopic",
 ];
-const SKILL_FIELDS: [&str; 8] = [
+const SKILL_FIELDS: [&str; 9] = [
     "name",
     "category",
     "description",
     "content",
+    "examplePrompt",
     "principles",
     "bestPractices",
     "antiPatterns",

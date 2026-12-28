@@ -12,6 +12,7 @@ import { PageHeader } from '@/components/ui/page-header';
 import { projectPath, projectQuery, useWorkspaceProject } from '@/hooks/useWorkspaceProject';
 import { api, ApiError } from '@/lib/api';
 import { ThreadDialog } from './thread-dialogs';
+import { modelUse, WorkspaceModels } from './workspace-models';
 import { WorkspaceRepos } from './workspace-repos';
 import './project-home.css';
 
@@ -38,7 +39,7 @@ function useDraft() {
   return [readDraft(text), setDraft] as const;
 }
 
-/** The standing instructions and repositories of one of the user's own workspaces. */
+/** The standing instructions, repositories and models of one of the user's own workspaces. */
 export function WorkspaceSetup({ workspaceId, name }: { workspaceId: string; name: string }) {
   const cache = useQueryClient();
   const query = useWorkspaceProject(workspaceId);
@@ -59,6 +60,7 @@ export function WorkspaceSetup({ workspaceId, name }: { workspaceId: string; nam
   const conflict = !!project && !!unsaved && !saving && project.revision !== unsaved.revision;
   const instructions = unsaved?.instructions ?? project?.instructions ?? '';
   const repos = unsaved?.repos ?? project?.repos ?? [];
+  const models = unsaved?.models ?? project?.models ?? [];
   // As the server counts them.
   const { length } = instructions;
   const over = length - WORKSPACE_PROJECT_LIMITS.instructions;
@@ -89,6 +91,7 @@ export function WorkspaceSetup({ workspaceId, name }: { workspaceId: string; nam
       revision: now.revision,
       instructions: current.instructions === sent.instructions ? undefined : current.instructions,
       repos: JSON.stringify(current.repos) === JSON.stringify(sent.repos) ? undefined : current.repos,
+      models: JSON.stringify(current.models) === JSON.stringify(sent.models) ? undefined : current.models,
     }, now));
   }
 
@@ -121,7 +124,11 @@ export function WorkspaceSetup({ workspaceId, name }: { workspaceId: string; nam
     }
     flushSync(() => {
       setSave({ saving: false, error: problem });
-      if (!problem && !elsewhere) setNotice('Saved. New conversations use it.');
+      if (!problem && !elsewhere) setNotice([
+        'Saved.',
+        (sent.instructions !== undefined || sent.repos) && 'New conversations use it.',
+        sent.models && 'The models apply from the next message.',
+      ].filter(Boolean).join(' '));
     });
     focus(problem ? saveButton : elsewhere ? changed : status);
   }
@@ -140,7 +147,7 @@ export function WorkspaceSetup({ workspaceId, name }: { workspaceId: string; nam
   }
 
   return <div ref={root} className="project-home workspace-setup">
-    <PageHeader title="Workspace setup" description={`For ${name}. Changes apply to new conversations; those already started keep what they have.`}
+    <PageHeader title="Workspace setup" description={`For ${name}. Instructions and repositories apply to new conversations, models from the next message.`}
       actions={<Link className="desk-secondary" href="/?view=project"><ArrowLeft size={16} aria-hidden />Project home</Link>} />
     {!project && (query.isError
       ? <div role="alert" className="project-note"><strong>The setup could not be loaded.</strong><p>{query.error.message}</p>
@@ -155,6 +162,9 @@ export function WorkspaceSetup({ workspaceId, name }: { workspaceId: string; nam
           {unsaved.repos && <><h3>Repositories</h3>{project.repos.length
             ? <ul>{project.repos.map(repo => <li key={repo.rootPath}>{repo.rootPath}{repo.baseBranch && `, branch ${repo.baseBranch}`}{repo.isDefault && ', default'}</li>)}</ul>
             : <p>No repositories.</p>}</>}
+          {unsaved.models && <><h3>Models</h3>{project.models.length
+            ? <ul>{project.models.map(model => <li key={modelUse(model)}>{modelUse(model)}: {model.modelName}</li>)}</ul>
+            : <p>The general settings.</p>}</>}
         </details>
         <div className="project-actions">
           <button type="button" className="desk-secondary" onClick={loadNew}>Drop mine and load the other</button>
@@ -171,6 +181,7 @@ export function WorkspaceSetup({ workspaceId, name }: { workspaceId: string; nam
         {over > 0 && <p role="alert" className="project-error">Too long by {over === 1 ? '1 character' : `${count(over)} characters`}. Shorten it to save.</p>}
       </section>
       <WorkspaceRepos workspaceId={workspaceId} repos={repos} onChange={next => edit(project.revision, { repos: next })} />
+      <WorkspaceModels workspaceId={workspaceId} models={models} onChange={next => edit(project.revision, { models: next })} />
       <footer className="setup-save">
         {error && <p role="alert" className="project-error">{error}</p>}
         <p ref={status} role="status" tabIndex={-1} className="project-hint">{notice || (unsaved && !saving ? 'Unsaved changes. They are kept on this device until you save.' : '')}</p>

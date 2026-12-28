@@ -14,6 +14,9 @@ use axum::Extension;
 use axum::extract::{Path as AxPath, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue};
 use octipus_agent::handoff::strip_pipeline_control_blocks as strip;
+use octipus_models::registry::{ModelConfigRow, ModelRegistry};
+use octipus_models::resolve::{Requester, resolve_by_topic};
+use octipus_models::workspace::{ResolveError, Slot, workspace_setting, workspace_settings};
 use serde_json::{Map, Value, json};
 
 use crate::AppState;
@@ -1511,10 +1514,7 @@ async fn update_items(c: &Caller, state: &Arc<AppState>, args: &Value) -> Result
 /// model needs its binary.
 // ponytail: no provider circuit-breaker signal (no RouteHost here); an API
 // model reads as available. Wire the production RouteHost when it lands.
-async fn show(
-    state: &Arc<AppState>,
-    row: Option<&octipus_models::registry::ModelConfigRow>,
-) -> String {
+async fn show(state: &Arc<AppState>, row: Option<&ModelConfigRow>) -> String {
     let Some(r) = row else { return "none".into() };
     let label = octipus_agent::swarm::describe_model(&r.model_id, &r.name);
     if let Some(tool) =
@@ -1530,69 +1530,104 @@ async fn show(
             return format!("{label} — unavailable: CLI '{}' not installed", tool.name);
         }
     }
-    format!("{label} — available")
+    let set = if r.from_workspace {
+        " (set by this workspace)"
+    } else {
+        ""
+    };
+    format!("{label}{set} — available")
 }
 
 async fn lanes(c: &Caller, state: &Arc<AppState>) -> Result<String, String> {
-    use octipus_models::registry::ModelRegistry;
     let registry = ModelRegistry::new(c.db.clone());
     let space = matches!(
         principal(c).await.workspace,
         Some(crate::pipeline::Workspace::Shared { .. })
     );
-    let who = || octipus_models::resolve::Requester {
+    let who = Requester {
         user_id: Some(&c.user_id),
         in_space: space,
         space_role: None,
         sponsor: None,
+        workspace: c.workspace_id.as_deref(),
+        role: None,
     };
     let mut out = Vec::new();
     for lane in ["build", "verify", "everyday", "research"] {
-        let primary = octipus_models::resolve::resolve_by_topic(
-            &registry,
-            &|_| false,
-            who(),
-            lane,
-            false,
-            true,
-        )
-        .await
-        .ok()
-        .flatten();
-        let backup = octipus_models::resolve::resolve_by_topic(
-            &registry,
-            &|_| false,
-            who(),
-            lane,
-            true,
-            false,
-        )
-        .await
-        .ok()
-        .flatten();
-        let executor_name: Option<String> =
-            sqlx::query_scalar("SELECT executor_model FROM topics_config WHERE topic = $1")
-                .bind(lane)
-                .fetch_optional(&c.db)
-                .await
-                .map_err(|e| e.to_string())?
-                .flatten();
-        let executor = match &executor_name {
-            Some(n) => registry.get_model(n).await.ok().flatten(),
-            None => None,
-        };
-        let line = match (&executor_name, &executor) {
-            (None, _) => "none (primary runs planned children)".to_owned(),
-            (Some(n), None) => format!("{n} — not registered or not visible to you"),
-            (Some(_), Some(e)) => show(state, Some(e)).await,
-        };
+        let primary = resolve_by_topic(&registry, &|_| false, who, lane, false, true).await;
+        let backup = resolve_by_topic(&registry, &|_| false, who, lane, true, false).await;
         out.push(format!(
-            "{lane}:\n  primary: {}\n  backup: {}\n  executor (planned children): {line}",
-            show(state, primary.as_ref()).await,
-            show(state, backup.as_ref()).await,
+            "{lane}:\n  primary: {}\n  backup: {}\n  executor (planned children): {}",
+            shown(state, primary).await,
+            shown(state, backup).await,
+            executor(c, state, &registry, lane).await?,
+        ));
+    }
+    let mut roles = Vec::new();
+    for set in workspace_settings(&registry, c.workspace_id.as_deref(), Some(&c.user_id))
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        if let Some(role) = &set.role {
+            let model = set.model(&registry).await.map(Some);
+            roles.push(format!("  {role}: {}", shown(state, model).await));
+        }
+    }
+    if !roles.is_empty() {
+        out.push(format!(
+            "roles (a child with one of these roles runs on this model instead of its lane's primary; one with a plan runs on the lane's executor, where there is one):\n{}",
+            roles.join("\n")
         ));
     }
     Ok(out.join("\n"))
+}
+
+/// A lane's binding; a workspace setting that cannot be used says why.
+async fn shown(
+    state: &Arc<AppState>,
+    found: Result<Option<ModelConfigRow>, ResolveError>,
+) -> String {
+    match found {
+        Ok(row) => show(state, row.as_ref()).await,
+        Err(ResolveError::Workspace(why)) => why,
+        Err(_) => "none".into(),
+    }
+}
+
+/// What runs the planned children of `lane`.
+async fn executor(
+    c: &Caller,
+    state: &Arc<AppState>,
+    registry: &ModelRegistry,
+    lane: &str,
+) -> Result<String, String> {
+    let set = workspace_setting(
+        registry,
+        c.workspace_id.as_deref(),
+        Some(&c.user_id),
+        lane,
+        None,
+        Slot::Executor,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    if let Some(set) = set {
+        return Ok(shown(state, set.model(registry).await.map(Some)).await);
+    }
+    let name: Option<String> =
+        sqlx::query_scalar("SELECT executor_model FROM topics_config WHERE topic = $1")
+            .bind(lane)
+            .fetch_optional(&c.db)
+            .await
+            .map_err(|e| e.to_string())?
+            .flatten();
+    let Some(name) = name else {
+        return Ok("none (planned children run like the others)".to_owned());
+    };
+    Ok(match registry.get_model(&name).await.ok().flatten() {
+        Some(row) => show(state, Some(&row)).await,
+        None => format!("{name} — not registered or not visible to you"),
+    })
 }
 
 // ── entry ────────────────────────────────────────────────────────────────

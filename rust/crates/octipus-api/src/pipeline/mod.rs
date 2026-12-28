@@ -189,6 +189,9 @@ pub enum Failure {
     /// A name or id that must be unique is in use: 409 `That already exists`.
     #[error("{0}")]
     Taken(String),
+    /// No space left where the file goes: 507 `The server's disk is full`.
+    #[error("{0}")]
+    Full(String),
     /// Anything else: 500 `Internal server error`, logged.
     #[error("{0}")]
     Internal(String),
@@ -213,6 +216,23 @@ impl From<sqlx::Error> for Failure {
     }
 }
 
+impl From<std::io::Error> for Failure {
+    fn from(err: std::io::Error) -> Self {
+        use std::io::ErrorKind::{QuotaExceeded, StorageFull};
+        if matches!(err.kind(), StorageFull | QuotaExceeded) {
+            Self::Full(err.to_string())
+        } else {
+            Self::Internal(err.to_string())
+        }
+    }
+}
+
+impl From<octipus_models::workspace::ResolveError> for Failure {
+    fn from(err: octipus_models::workspace::ResolveError) -> Self {
+        Self::Internal(err.to_string())
+    }
+}
+
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
         // Node's error hook never sets `set.status`: the audit row says 200.
@@ -229,6 +249,13 @@ impl IntoResponse for Failure {
                 json_response(
                     StatusCode::CONFLICT,
                     &json!({ "error": "That already exists", "code": "already_exists" }),
+                )
+            }
+            Self::Full(detail) => {
+                tracing::error!(detail, "The disk is full");
+                json_response(
+                    StatusCode::INSUFFICIENT_STORAGE,
+                    &json!({ "error": "The server's disk is full. Nothing was saved.", "code": "disk_full" }),
                 )
             }
             Self::Internal(detail) => {

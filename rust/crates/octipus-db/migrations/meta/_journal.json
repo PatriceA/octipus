@@ -1618,6 +1618,20 @@
       "when": 1797812200000,
       "tag": "0230_workspace_deletions",
       "breakpoints": true
+    },
+    {
+      "idx": 231,
+      "version": "7",
+      "when": 1797898600000,
+      "tag": "0231_workspace_models",
+      "breakpoints": true
+    },
+    {
+      "idx": 232,
+      "version": "7",
+      "when": 1797898601000,
+      "tag": "0232_skill_example_prompt",
+      "breakpoints": true
     }
   ]
 }

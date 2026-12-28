@@ -39,6 +39,7 @@ sha2.workspace = true
 [dev-dependencies]
 futures-util.workspace = true
 chrono.workspace = true
+octipus-models.workspace = true
 octipus-security.workspace = true
 reqwest.workspace = true
 regex = "1"

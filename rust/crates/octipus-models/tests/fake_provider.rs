@@ -334,3 +334,17 @@ async fn ollama() {
 async fn ollama_native_with_pinned_context() {
     matrix_on("ollama", Dialect::Ollama, Dialect::Ollama).await;
 }
+
+/// A connection that breaks in the middle of the answer is worth another try,
+/// as one that is refused or reset is.
+#[tokio::test]
+async fn half_an_answer_is_retryable() {
+    let rules = json!([{ "match": {}, "reply": { "text": "one two three four", "half": "cut" } }]);
+    let fake = FakeProvider::start(json!({ "rules": rules })).await;
+    for stream in [false, true] {
+        let error = run(&fake.provider(), &request(vec![]), stream)
+            .await
+            .unwrap_err();
+        assert!(error.is_retryable(), "stream {stream}: {error:?}");
+    }
+}

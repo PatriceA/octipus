@@ -8,6 +8,7 @@
 //! schema mode still answers and a query answers [`NO_SCRATCH`].
 
 pub mod query;
+pub mod sheets;
 pub mod sql_guard;
 pub mod tabular;
 

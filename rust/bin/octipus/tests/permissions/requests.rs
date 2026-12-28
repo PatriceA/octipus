@@ -136,6 +136,68 @@ const FIELDS: &[(&str, &str)] = &[
     ("workspaceId", "workspaces"),
 ];
 
+/// The table of an argument of an agent's tool: group, start of its name (the
+/// longer first), argument. Or `=` and the value of an argument that says
+/// what an id means, or without which nothing happens.
+const ARGUMENTS: &[(&str, &str, &str, &str)] = &[
+    ("artifacts", "", "artifact_id", "artifacts"),
+    ("artifacts", "", "export_id", "artifact_exports"),
+    ("artifacts", "", "id", "artifacts"),
+    ("artifacts", "", "source_id", "artifact_data_sources"),
+    ("artifacts", "get_", "slug", "artifacts.slug"),
+    ("cases", "get_contact", "id", "contacts"),
+    ("cases", "update_contact", "id", "contacts"),
+    ("cases", "", "id", "cases"),
+    (
+        "companion",
+        "retire_instruction",
+        "id",
+        "companion_instructions",
+    ),
+    ("companion", "", "goalId", "companion_goals"),
+    ("companion", "", "id", "companion_goals"),
+    ("documents", "", "id", "documents"),
+    ("inline-ui", "", "id", "inline_ui_blocks"),
+    ("knowledge", "", "entity_id", "notes"),
+    ("knowledge", "", "entity_type", "=note"),
+    ("knowledge", "", "entry_id", "embeddings"),
+    ("knowledge", "", "from_id", "notes"),
+    ("knowledge", "", "from_type", "=note"),
+    ("knowledge", "", "id", "embeddings"),
+    ("knowledge", "", "to_id", "notes"),
+    ("knowledge", "", "to_type", "=note"),
+    ("mail", "", "account_id", "mail_accounts"),
+    ("mail", "", "id", "mail_messages"),
+    ("messaging", "", "user_id", "users"),
+    ("monitor", "", "id", "monitors"),
+    ("notes", "", "id", "notes"),
+    ("notes", "", "note_id", "notes"),
+    ("plan", "", "id", "plan_items"),
+    ("profiles", "", "id", "profiles"),
+    ("profiles", "update_profile", "name", "=New name"),
+    ("records", "", "id", "records"),
+    ("scheduling", "", "id", "hooks"),
+    ("task_state", "", "id", "task_state"),
+    ("tasks", "", "id", "tasks"),
+];
+
+/// The arguments of an agent's tool, and whether one names a thing.
+pub fn arguments(group: &str, name: &str, tool: &Value) -> (Value, bool) {
+    let mut schema = tool["parameters"].clone();
+    let mut names = false;
+    for (key, value) in schema["properties"].as_object_mut().into_iter().flatten() {
+        let table = ARGUMENTS
+            .iter()
+            .find(|(g, start, k, _)| *g == group && name.starts_with(start) && k == key);
+        if let Some((.., table)) = table {
+            value["table"] = json!(table);
+        }
+        names |=
+            table.is_some_and(|t| !t.3.starts_with('=')) || FIELDS.iter().any(|(f, _)| f == key);
+    }
+    (schema, names)
+}
+
 fn field(name: &str, ids: &Ids) -> Option<String> {
     let table = FIELDS.iter().find(|(f, _)| *f == name)?.1;
     ids.get(table).cloned()
@@ -272,6 +334,14 @@ pub fn subscriptions(ids: &Ids) -> Vec<Value> {
 
 /// A small valid value: what is required, and all that names something.
 fn example(schema: &Value, name: &str, ids: &Ids) -> Value {
+    if let Some(table) = schema["table"].as_str() {
+        if let Some(value) = table.strip_prefix('=') {
+            return json!(value);
+        }
+        if let Some(id) = ids.get(table) {
+            return json!(id);
+        }
+    }
     if let Some(v) = schema.get("const") {
         return v.clone();
     }
@@ -323,7 +393,8 @@ fn example(schema: &Value, name: &str, ids: &Ids) -> Value {
                 .collect();
             let mut out = Map::new();
             for (key, value) in schema["properties"].as_object().into_iter().flatten() {
-                if required.contains(&key.as_str()) || FIELDS.iter().any(|(f, _)| f == key) {
+                let names = value.get("table").is_some() || FIELDS.iter().any(|(f, _)| f == key);
+                if required.contains(&key.as_str()) || names {
                     out.insert(key.clone(), example(value, key, ids));
                 }
             }

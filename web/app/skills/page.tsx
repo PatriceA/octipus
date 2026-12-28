@@ -43,6 +43,8 @@ interface Skill {
   bestPractices: string[];
   antiPatterns: string[];
   frameworks: string[];
+  /** A SKILL.md's `example-prompt`. */
+  examplePrompt?: string;
   isSystem: boolean;
   mounted?: boolean;
   canEdit?: boolean;
@@ -883,7 +885,7 @@ function SkillCard({
               {skill.mounted ? 'mounted' : 'system'}
             </span>
           )}
-          <Link href={trySkillHref(skill.name)} onClick={e => e.stopPropagation()} className="text-xs text-primary underline">Try skill</Link>
+          <Link href={trySkillHref(skill.name, skill.examplePrompt)} onClick={e => e.stopPropagation()} className="text-xs text-primary underline">Try skill</Link>
           {(skill.canEdit ?? !skill.mounted) && <button
             onClick={(e) => {
               e.stopPropagation();

@@ -613,6 +613,22 @@ export const ChatQueuePromoteSchema = z.object({
   requestId: QueueRequestIdSchema.optional(),
 });
 
+/**
+ * `chat.steer.restart` — Stop & send for a steer the running turn has not
+ * read yet (steering v2, S4 step 4). The turn stops; its unread steers go
+ * back to the queue as at a turn's end, and this one (`turnId`, as its
+ * `chat.send` carried) runs first. Answered with `chat.queue.result` (`op`
+ * `chat.steer.restart`, `turnId`): `missing` when no turn runs, the agent
+ * read it already or a CLI has it, `refused` for another member's turn or
+ * one already stopping for another steer.
+ */
+export const ChatSteerRestartSchema = z.object({
+  type: z.literal('chat.steer.restart'),
+  sessionId: z.string().uuid(),
+  turnId: z.string().min(1).max(64),
+  requestId: QueueRequestIdSchema.optional(),
+});
+
 // ── Spaces and rooms (coworking §6.6) ──
 // Every frame below is access-checked when it arrives: membership read from
 // the database for subscribe, post, read and cancel (D5); the in-process
@@ -775,6 +791,7 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
   ChatQueueCancelSchema,
   ChatQueueReorderSchema,
   ChatQueuePromoteSchema,
+  ChatSteerRestartSchema,
   CommandSchema,
   SubscribeSchema,
   UnsubscribeSchema,
@@ -1017,6 +1034,8 @@ export interface ChatQueueResultMessage {
   op: string;
   sessionId: string;
   id?: string;
+  /** `chat.steer.restart`: the steer named. */
+  turnId?: string;
   result: 'done' | 'dispatched' | 'missing' | 'refused';
   reason?: string;
   requestId?: string;

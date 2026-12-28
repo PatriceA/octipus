@@ -20,7 +20,7 @@ export function json(route: Route, status: number, body: unknown): Promise<void>
 
 /** `GET /api/me/workspaces/{id}/project`, never saved unless said otherwise. */
 export function workspaceProject(workspaceId: string, more: Partial<WorkspaceProject> = {}): WorkspaceProject {
-  return { workspaceId, instructions: '', revision: 0, updatedAt: null, repos: [], ...more };
+  return { workspaceId, instructions: '', revision: 0, updatedAt: null, repos: [], models: [], ...more };
 }
 
 export function workspaceRepo(rootPath: string, more: Partial<WorkspaceRepo> = {}): WorkspaceRepo {
@@ -566,7 +566,8 @@ export async function stubAllDefaults(page: Page): Promise<void> {
     ...companionSettingsSchema.parse({}), settingsId: null, revision: 0, supervisorSessionId: null,
   }));
   await stubWorkspaces(page);
-  // A workspace without instructions or repositories.
+  await page.route('**/api/me/workspaces/*/model-options', route => json(route, 200, { topics: [], roles: [], models: [] }));
+  // A workspace without instructions, repositories or models.
   await page.route('**/api/me/workspaces/*/project', route => json(route, 200, workspaceProject(new URL(route.request().url()).pathname.split('/').at(-2) ?? '')));
   await stubHealth(page);
   await stubSessions(page);

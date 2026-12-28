@@ -397,6 +397,7 @@ export function ImportSkillsDialog({ isAdmin, onClose }: { isAdmin: boolean; onC
                       <summary className="text-xs text-primary cursor-pointer">Full content</summary>
                       <pre className="mt-2 text-xs text-on-surface-variant bg-surface-container-low rounded-lg p-3 whitespace-pre-wrap font-mono max-h-80 overflow-y-auto">
                         {[
+                          item.skill.examplePrompt && `Try skill writes:\n${item.skill.examplePrompt}`,
                           item.skill.content,
                           ...(['principles', 'bestPractices', 'antiPatterns', 'frameworks'] as const)
                             .filter((f) => item.skill[f].length > 0)

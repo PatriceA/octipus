@@ -61,6 +61,13 @@ pub(crate) fn bundle_skill(row: &Value) -> Value {
         let list = row.get(key).filter(|v| v.is_array()).cloned();
         out.insert(key.into(), list.unwrap_or_else(|| json!([])));
     }
+    // Only when declared, so other bundles keep their content hash.
+    if !text("examplePrompt").is_empty() {
+        out.insert(
+            "examplePrompt".into(),
+            Value::String(text("examplePrompt").to_owned()),
+        );
+    }
     Value::Object(out)
 }
 
@@ -154,7 +161,7 @@ pub(crate) async fn visible_skills(
     let columns = "json_build_object('id', s.id, 'name', s.name, 'category', s.category,
         'description', s.description, 'content', s.content, 'principles', s.principles,
         'bestPractices', s.best_practices, 'antiPatterns', s.anti_patterns,
-        'frameworks', s.frameworks)::text";
+        'frameworks', s.frameworks, 'examplePrompt', s.example_prompt)::text";
     let texts: Vec<String> = if user.is_admin {
         sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT {columns} FROM skills s WHERE s.id = ANY($1)"
@@ -196,10 +203,10 @@ pub(crate) async fn insert_skill(
     sqlx::query_scalar(
         "INSERT INTO skills (id, name, category, description, content, principles,
             best_practices, anti_patterns, frameworks, is_system, user_id, org_id,
-            owner_edited_at)
+            owner_edited_at, example_prompt)
          VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5::jsonb, $6::jsonb,
             $7::jsonb, $8::jsonb, false, $9::uuid, NULL,
-            CASE WHEN $10 THEN now() END)
+            CASE WHEN $10 THEN now() END, $11)
          RETURNING id",
     )
     .bind(name)
@@ -212,6 +219,7 @@ pub(crate) async fn insert_skill(
     .bind(s["frameworks"].to_string())
     .bind(owner)
     .bind(in_person)
+    .bind(s["examplePrompt"].as_str())
     .fetch_one(tx)
     .await
 }
@@ -326,6 +334,10 @@ fn content_schema(v: Option<&Value>) -> host_schema::Parsed {
     )
 }
 
+fn example_schema(v: Option<&Value>) -> host_schema::Parsed {
+    host_schema::string(v, &[S::Max(8000), S::Refine(text_control, TEXT_MESSAGE)])
+}
+
 fn list_item(v: Option<&Value>) -> host_schema::Parsed {
     host_schema::string(v, &[S::Max(2000), S::Refine(text_control, TEXT_MESSAGE)])
 }
@@ -374,6 +386,10 @@ fn strict_skill(parsed: super::skill_registry::Parsed, which: &str) -> Result<Va
         "antiPatterns": list(parsed.anti_patterns),
         "frameworks": list(parsed.frameworks),
     });
+    let mut input = input;
+    if let Some(example) = parsed.example_prompt {
+        input["examplePrompt"] = json!(example);
+    }
     validate_skill(&input, which)
 }
 
@@ -387,6 +403,7 @@ pub(crate) fn validate_skill(input: &Value, which: &str) -> Result<Value, Refusa
         ("bestPractices", Field::Required(list_schema)),
         ("antiPatterns", Field::Required(list_schema)),
         ("frameworks", Field::Required(list_schema)),
+        ("examplePrompt", Field::Optional(example_schema)),
     ];
     host_schema::object(Some(input), &shape, |_| vec![])
         .result()
@@ -451,7 +468,7 @@ fn parse_skill_md_import(md: &str) -> Result<Import, Refusal> {
             )));
         };
         for key in keys {
-            if !["name", "description", "category"].contains(&key.as_str())
+            if !["name", "description", "category", "example-prompt"].contains(&key.as_str())
                 && !ignored.contains(&key)
             {
                 ignored.push(key);
@@ -475,7 +492,7 @@ fn parse_skill_md_import(md: &str) -> Result<Import, Refusal> {
     } else {
         let listed: Vec<String> = ignored.iter().map(|k| format!("\"{k}\"")).collect();
         vec![format!(
-            "Frontmatter {} not imported: Octipus stores a skill's name, category, description and body only, and an imported skill grants no tools",
+            "Frontmatter {} not imported: Octipus stores a skill's name, category, description, example prompt and body only, and an imported skill grants no tools",
             listed.join(", ")
         )]
     };
@@ -985,6 +1002,7 @@ async fn install_import(
                     "UPDATE skills SET name = $2, category = $3, description = $4, content = $5,
                         principles = $6::jsonb, best_practices = $7::jsonb,
                         anti_patterns = $8::jsonb, frameworks = $9::jsonb,
+                        example_prompt = $11,
                         owner_edited_at = CASE WHEN $10 THEN now() ELSE owner_edited_at END,
                         description_embedding = CASE WHEN name IS DISTINCT FROM $2
                             OR description IS DISTINCT FROM $4 THEN NULL ELSE description_embedding END,
@@ -1003,6 +1021,7 @@ async fn install_import(
                 .bind(s["antiPatterns"].to_string())
                 .bind(s["frameworks"].to_string())
                 .bind(in_person && target.kind == "own")
+                .bind(s["examplePrompt"].as_str())
                 .execute(&mut *tx)
                 .await?
                 .rows_affected();
@@ -1082,6 +1101,12 @@ async fn install_import(
     })))
 }
 
+/// For `crate::hostile`.
+#[cfg(test)]
+pub(crate) fn hostile_input(text: &str) -> bool {
+    bundle::parse(text).is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1121,7 +1146,7 @@ mod tests {
         assert_eq!(
             i.warnings,
             vec![
-                "Frontmatter \"license\", \"allowed-tools\" not imported: Octipus stores a skill's name, category, description and body only, and an imported skill grants no tools"
+                "Frontmatter \"license\", \"allowed-tools\" not imported: Octipus stores a skill's name, category, description, example prompt and body only, and an imported skill grants no tools"
             ]
         );
         // A rule inside a body does not split.

@@ -175,8 +175,13 @@ A link can open a new web chat with a text already in the message field:
 ```text
 https://<your-octipus>/chat?new=1&prompt=Plan%20my%20week
 https://<your-octipus>/chat?new=1&skill=weekly-review&prompt=For%20this%20week
+octipus://new?prompt=Plan%20my%20week&role=researcher
 ```
 
+- `skill` and `role` add a line asking for that skill or role. `workspace` (its
+  id) opens the chat there.
+- `octipus://new?…` takes the same names and opens in the
+  [desktop app](DESKTOP.md#links). It can only open a new chat.
 - Nothing is sent. The text waits in the message field, with a note that it came
   from a link.
 - Hidden characters, such as zero-width and direction marks, are removed, and
@@ -184,7 +189,16 @@ https://<your-octipus>/chat?new=1&skill=weekly-review&prompt=For%20this%20week
 - A text you already typed stays; the link's text is added below it. Texts over
   8,000 characters are cut, and the note says so.
 
-**Try skill** on the Skills page uses such a link.
+**Try skill** on the Skills page uses such a link. A `SKILL.md` can declare
+what it writes:
+
+```yaml
+---
+name: weekly-review
+description: Plan the week from the open to-dos.
+example-prompt: Review my week and pick three things for the next one.
+---
+```
 
 ---
 

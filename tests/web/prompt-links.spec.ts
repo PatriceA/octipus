@@ -51,3 +51,28 @@ test('Try skill opens a chat that names the skill', async ({ authenticatedPage: 
   await expect(page).toHaveURL(/\/chat\?session=from-link$/);
   expect(sent).toEqual([]);
 });
+
+test('a link names a role, and Try skill writes the skill\'s own example', async ({ authenticatedPage: page }) => {
+  const sent = await setup(page);
+  await page.goto('/chat?new=1&role=researcher&prompt=Look%20it%20up');
+  await create(page);
+  await expect(composer(page)).toHaveValue('Delegate this to the "researcher" role.\nLook it up');
+  await expect(page).toHaveURL(/\/chat\?session=from-link$/);
+  await composer(page).fill('');
+  await page.route('**/api/skills**', route => json(route, 200, { skills: [
+    { id: 's1', name: 'Weekly review', category: 'coding', description: 'd', examplePrompt: 'Plan my week.', principles: [], bestPractices: [], antiPatterns: [], frameworks: [], isSystem: false },
+  ] }));
+  await page.goto('/skills');
+  await page.getByRole('link', { name: 'Try skill' }).click();
+  await create(page);
+  await expect(composer(page)).toHaveValue('Use the skill "Weekly review".\nPlan my week.');
+  expect(sent).toEqual([]);
+});
+
+test('a link whose chat was not made is not added to the next one', async ({ authenticatedPage: page }) => {
+  const sent = await setup(page);
+  await page.goto('/chat?new=1&prompt=Forget%20me');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page).toHaveURL(/\/chat$/);
+  expect(sent).toEqual([]);
+});

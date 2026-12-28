@@ -701,6 +701,8 @@ async fn run_agent(
         in_space: false,
         space_role: None,
         sponsor: None,
+        workspace: Some(&artifact.workspace_id),
+        role: Some(ROLE),
     };
     let model = resolve_by_topic(
         &ModelRegistry::new(db.clone()),
@@ -773,6 +775,7 @@ async fn run_agent(
             model: model.model_id.clone(),
             role: ROLE.into(),
             model_name: Some(model.name.clone()),
+            model_from_workspace: model.from_workspace,
             ..SpawnOptions::default()
         })
         .await

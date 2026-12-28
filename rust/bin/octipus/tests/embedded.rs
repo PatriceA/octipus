@@ -171,6 +171,47 @@ fn embedded_mode_starts_and_restarts_without_network() {
     assert!(!data.join("postgres.pwfile").exists());
 }
 
+/// A killed server leaves its Postgres running. The next start stops that one,
+/// and what the cluster holds survives a power cut too (`fsync`).
+#[test]
+fn a_killed_server_starts_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let _cluster = Cluster(data.clone());
+    ok(&octipus(&data, tmp.path()).arg("migrate").output().unwrap());
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut server = octipus(&data, tmp.path())
+        .arg("serve")
+        .env("API_HOST", "127.0.0.1")
+        .env("API_PORT", port.to_string())
+        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
+        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
+        .env("SESSION_SECRET", "test-only-session-secret-0123456789")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let info = data.join("postgres.json");
+    let end = std::time::Instant::now() + std::time::Duration::from_mins(1);
+    while !info.exists() && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    server.kill().unwrap();
+    server.wait().unwrap();
+    assert!(data.join("postgres/postmaster.pid").exists());
+
+    let log = ok(&octipus(&data, tmp.path()).arg("migrate").output().unwrap());
+    assert!(log.contains("left its Postgres running"), "{log}");
+    assert_eq!(applied(&log), 0);
+    let options = fs::read_to_string(data.join("postgres/postmaster.opts")).unwrap();
+    assert!(options.contains("fsync=on"), "{options}");
+    assert!(!data.join("postgres/postmaster.pid").exists());
+}
+
 /// Every embedded entry point (`migrate` here, as `octi update` and a
 /// re-run installer call it) imports a PGlite directory first; a failed
 /// import leaves it as it was and starts nothing.

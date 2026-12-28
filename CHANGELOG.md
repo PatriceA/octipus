@@ -9,6 +9,10 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **`octipus://` links.** `octipus://new?prompt=…` opens the desktop app on a
+  new chat with that text, not sent. Links, on the web too, can name a `role`
+  and a `workspace`, and a `SKILL.md` can declare an `example-prompt` for
+  **Try skill**. See [links](docs/CHAT-COMMANDS.md).
 - **Reply to a routine from your phone.** In Telegram, Slack, Discord,
   Mattermost or WhatsApp, replying to a routine's message carries that
   routine's chat on. See [CHANNELS.md](docs/CHANNELS.md#replying-to-a-routine).
@@ -17,6 +21,14 @@ labels reflect blast radius, not contract guarantees.
   without credentials) and the instruction and memory files of its agents.
   Skills in OpenClaw's two default skill folders now show on the Skills page.
   See [MCP-INTEGRATION.md](docs/MCP-INTEGRATION.md#import-from-claude-code-codex-cursor-or-openclaw).
+- **Models for one workspace.** In a workspace's setup you can choose its primary,
+  backup and executor model per topic, the model of its background jobs, and a model
+  for a role. What you leave empty uses the general settings of the Topics and
+  Models pages, which work as before, and `/model` in a chat still comes first. A
+  change applies to the next message. Where no general background model is set, one
+  of the workspace turns those jobs on there, which costs tokens. A chosen model
+  that is turned off or removed later fails with its name instead of being replaced.
+  See [MODEL-ROUTING.md](docs/MODEL-ROUTING.md#models-of-a-workspace).
 - **Calendar feed.** Settings → Calendar feed makes a secret link that a
   calendar app subscribes to, with your dated to-dos, goals and scheduled runs.
   Anyone who has the link can read their titles and times; it is shown once, and
@@ -29,6 +41,36 @@ labels reflect blast radius, not contract guarantees.
   [CHANNELS.md](docs/CHANNELS.md#mattermost).
 
 ### Security
+
+- **One mail to the email channel could stop the server,** again after each start.
+  An unusual space character in a header that everybody can write filled the memory.
+  Update installs that use the email channel.
+
+- **A sign-in answer with thousands of nested tags could end the server** when SAML
+  sign-in is set up. Anybody could send it. Update installs that use SAML.
+
+- **Small files and pages no longer use up the memory or a processor.** That goes for
+  a spreadsheet with one value in a far corner, a document with thousands of `#` in a
+  row, an answer exported to Word, mail, feeds and web pages with thousands of unclosed or nested tags, such code
+  and YAML in a repository or skill, a note with thousands of equal lines that two people
+  change, and a model provider that never ends a message. Very deeply nested mail shows
+  its text only. A spreadsheet is refused if it unpacks to more than 256 MB or makes tables of
+  more than 5 million cells or 128 MB of text, and so is a fetched page, feed or
+  data source of more than 25 MB.
+
+- **A pipeline started right after the server came up could be paused by itself** as
+  "Interrupted by a restart". The server now first closes what the last one left
+  open, then answers.
+
+- **A tool called through the API works again after a call that was cut off.** Every
+  later call of the same person that way failed until an admin cleaned the database.
+
+- **Facts of a protected chat stay on local models.** With protection levels on, the
+  automatic reading of a chat for facts to remember sent its text to the background
+  model at any level, also a remote one, and the found fact to the embedding model. At
+  a level that keeps the chat on local models, a remote model is now refused, as
+  [PROTECTION-LEVELS.md](docs/PROTECTION-LEVELS.md) says; at level 2 it gets
+  placeholders. Update installs that use protection levels.
 
 - **Signing out of the web app ends the session.** It only forgot the session in
   the page. The cookie stayed valid, so whoever opened the web app next in the
@@ -626,6 +668,22 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **An answer with a code block such as "```c#" or "```rust ignore" can be exported to
+  Word and Excel.** The export never ended and kept a processor busy until a restart.
+- **Octipus starts again after a crash or power cut with the built-in database.** It
+  answered "could not start server" until a file was deleted by hand. That database now
+  also waits for the disk when it saves, which it did not, and a second Octipus on the
+  same data directory is refused instead of harming the first.
+- **A full disk no longer costs the content of a file you save over.** The file editor,
+  agents and plugins emptied the old file before they wrote the new one. A failed upload
+  leaves nothing behind, and the web app says that the server's disk is full.
+- Commands and CLI agents that were running when the server was killed are stopped when
+  it starts again (on Linux). They went on beside a resumed run. Commands started in the
+  background stay.
+- A plugin whose upgrade was interrupted by a crash gets its previous version back. It
+  stayed broken.
+- An answer of a model that breaks off halfway is asked for again, as after a refused
+  connection. It ended the turn.
 - **The setup import no longer copies some secrets.** A key in the query of a
   web address given as a command argument, and passwords or keys written in
   `CLAUDE.md` or `AGENTS.md`, were taken over. Such lines are now left out and
@@ -649,6 +707,13 @@ labels reflect blast radius, not contract guarantees.
 - A chat message is no longer listed as waiting while it is being answered. When a
   waiting message goes while you change its text, the text comes back to the composer,
   and one deleted in another tab no longer looks like the end of the running answer.
+- A side question and the brief of `/intake` use the model chosen with `/model` in
+  that chat. They used the model of the topic.
+- When a topic's backup is the same model at another provider, a failed agent now
+  goes on there. It ran on the provider that had failed once more.
+- Learning reviews and the reading of a chat for facts to remember appear in the
+  usage and count toward a user's spend budget. They were not logged, so a tight
+  budget can now be used up sooner.
 - After you create a scheduled task, the page shows the list it is in. It showed the
   empty list of hooks. The form says that a bare `*` minute means on the hour, and
   the buttons in the list name their task for screen readers.

@@ -427,6 +427,7 @@ pub fn exec(command: &str, cwd: &str, options: &ExecOptions) -> Result<ShellExec
         s.attach(child.id(), true);
     }
     let _tracked = Tracked::new(pid);
+    let _noted = super::left_over::Note::new(pid);
     // Node keeps stdin open (a pipe nobody writes) unless there is input.
     let mut stdin = child.stdin.take();
     if let Some(input) = options.input.as_ref()
