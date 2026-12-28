@@ -566,6 +566,58 @@ impl From<FolderRow> for Folder {
 /// Folders scanned in this process right now.
 static RUNNING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
 
+/// The folders of `workspace` this process scans right now.
+///
+/// # Errors
+/// The query failed.
+pub(crate) async fn scanning(
+    c: &mut sqlx::PgConnection,
+    workspace: &str,
+) -> Result<i64, sqlx::Error> {
+    let running: Vec<String> = RUNNING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .cloned()
+        .collect();
+    sqlx::query_scalar(
+        "SELECT count(*) FROM scan_folders WHERE workspace_id = $1::uuid AND id::text = ANY($2)",
+    )
+    .bind(workspace)
+    .bind(running)
+    .fetch_one(c)
+    .await
+}
+
+const DELETING: &str = "The workspace of this folder is being deleted";
+
+/// Hold the folder's workspace: until the transaction ends nobody can agree to
+/// its deletion. An error when that has happened, or the folder is gone.
+async fn hold<'a>(db: &'a PgPool, folder: &Folder) -> Result<sqlx::PgTransaction<'a>, String> {
+    let e = |e: sqlx::Error| e.to_string();
+    let mut tx = db.begin().await.map_err(e)?;
+    let there: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT workspace_id::text FROM scan_folders WHERE id = $1::uuid FOR KEY SHARE",
+    )
+    .bind(&folder.id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(e)?;
+    let there = match there {
+        None => false,
+        Some(None) => true,
+        Some(Some(ws)) => sqlx::query_scalar::<_, String>(
+            "SELECT kind FROM workspaces WHERE id = $1::uuid FOR SHARE",
+        )
+        .bind(ws)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(e)?
+        .is_some_and(|kind| kind != "deleting"),
+    };
+    if there { Ok(tx) } else { Err(DELETING.into()) }
+}
+
 /// `scanFolderOnce`: `None` when a scan of the folder is running.
 async fn scan_once(state: &AppState, folder: &Folder) -> Result<Option<Value>, Failure> {
     let claimed = RUNNING
@@ -575,12 +627,20 @@ async fn scan_once(state: &AppState, folder: &Folder) -> Result<Option<Value>, F
     if !claimed {
         return Ok(None);
     }
-    let result = scan_folder(state, folder).await;
-    RUNNING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(&folder.id);
-    result.map(Some)
+    let _scanning = Scanning(&folder.id);
+    scan_folder(state, folder).await.map(Some)
+}
+
+/// A folder in [`RUNNING`], also until a scan that is cancelled ends.
+struct Scanning<'a>(&'a str);
+
+impl Drop for Scanning<'_> {
+    fn drop(&mut self) {
+        RUNNING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(self.0);
+    }
 }
 
 /// `isPending`: hidden, or still being written.
@@ -802,6 +862,7 @@ async fn scan_files(
             continue;
         }
         handled += 1;
+        drop(hold(db, folder).await?);
         let short = name[..js::utf16_to_byte(&name, 255)].to_owned();
         let mut claim = Claim::default();
         let ctx = Ctx {
@@ -1057,7 +1118,7 @@ async fn file_one(
             Ok(Some(doc_id)) => {
                 claim.row = Some(row);
                 claim.document = Some(doc_id);
-                remove_if_unchanged(path, dev, ino)?;
+                remove_source(c.db, c.folder, path, dev, ino).await?;
                 return Ok(true);
             }
             Ok(None) => claim.row = Some(row),
@@ -1105,8 +1166,22 @@ async fn file_one(
         filed = true;
     }
     // Filed now or before (its document recorded).
-    remove_if_unchanged(path, dev, ino)?;
+    remove_source(c.db, c.folder, path, dev, ino).await?;
     Ok(filed)
+}
+
+/// Removes the filed source, unless its document goes with a workspace that
+/// is being deleted.
+async fn remove_source(
+    db: &PgPool,
+    folder: &Folder,
+    path: &FsPath,
+    dev: u64,
+    ino: u64,
+) -> Result<(), String> {
+    let held = hold(db, folder).await?;
+    remove_if_unchanged(path, dev, ino)?;
+    held.commit().await.map_err(|e| e.to_string())
 }
 
 /// Removes the source if it still is the file read.
@@ -1139,6 +1214,59 @@ pub(crate) async fn sweep_due(state: &AppState) -> Result<i64, Failure> {
         }
     }
     Ok(filed)
+}
+
+/// The steps of a scan for the tests of deleting a workspace.
+#[cfg(test)]
+pub(crate) mod steps {
+    use super::{Folder, PgPool, RUNNING, read_regular, remove_source, scan_once};
+
+    fn running() -> std::sync::MutexGuard<'static, std::collections::HashSet<String>> {
+        RUNNING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn begin(folder: &str) {
+        running().insert(folder.to_owned());
+    }
+
+    pub(crate) fn end(folder: &str) {
+        running().remove(folder);
+    }
+
+    fn folder(id: &str, path: &std::path::Path) -> Folder {
+        Folder {
+            id: id.to_owned(),
+            user_id: String::new(),
+            workspace_id: None,
+            label: String::new(),
+            path: path.display().to_string(),
+            enabled: true,
+            default_protection_level: None,
+        }
+    }
+
+    /// A scan whose request goes away while it runs.
+    pub(crate) async fn cancelled(state: &crate::AppState, id: &str, path: &std::path::Path) {
+        let folder = folder(id, path);
+        let mut scan = Box::pin(scan_once(state, &folder));
+        assert!(futures_util::poll!(&mut scan).is_pending());
+        assert!(running().contains(id));
+        drop(scan);
+        assert!(!running().contains(id));
+    }
+
+    /// As after the document of `path` is stored.
+    pub(crate) async fn remove(
+        db: &PgPool,
+        id: &str,
+        path: &std::path::Path,
+    ) -> Result<(), String> {
+        let folder = folder(id, path);
+        let (_, dev, ino) = read_regular(path, 100)?;
+        remove_source(db, &folder, path, dev, ino).await
+    }
 }
 
 #[cfg(test)]

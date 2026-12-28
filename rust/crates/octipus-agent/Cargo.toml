@@ -16,6 +16,8 @@ octipus-db.workspace = true
 octipus-models.workspace = true
 # The trajectory recorder's PII sweep (`filterPII`).
 octipus-memory = { path = "../octipus-memory" }
+# A day of trajectories is gzipped once it is over.
+flate2 = "1"
 regex = "1"
 # Scorer `regex` gates are JavaScript RegExps (UTF-16 code units, ECMAScript syntax).
 regress = { version = "0.12.0", features = ["utf16"] }

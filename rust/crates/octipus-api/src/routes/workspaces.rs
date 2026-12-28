@@ -79,7 +79,7 @@ const NOT_FOUND: &str = "Workspace not found";
 pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
     match *method {
         Method::POST => rest.is_empty() || rest == "/" || rest.ends_with("/transfer"),
-        Method::PATCH => true,
+        Method::PATCH | Method::DELETE => true,
         Method::PUT => rest.ends_with("/project"),
         _ => false,
     }
@@ -107,6 +107,28 @@ fn user_id(p: &Principal) -> Result<&str, Reply> {
             json!({ "error": "Authentication required" }),
         )
     })
+}
+
+/// Changing a workspace is a write, so a token with scopes needs `api:write`.
+fn writer(p: &Principal) -> Result<&str, Reply> {
+    let user = user_id(p)?;
+    if super::sessions::has_scope(p, "api:write") {
+        Ok(user)
+    } else {
+        Err(status(
+            StatusCode::FORBIDDEN,
+            json!({ "error": "API token missing required scope \"api:write\"" }),
+        ))
+    }
+}
+
+macro_rules! writer_or_reply {
+    ($p:expr) => {
+        match writer(&$p) {
+            Ok(u) => u,
+            Err(reply) => return Ok(reply),
+        }
+    };
 }
 
 macro_rules! user_or_reply {
@@ -146,7 +168,7 @@ pub(crate) fn string<'a>(
 }
 
 /// `String.prototype.trim` (JS whitespace: no U+0085, plus U+FEFF).
-fn js_trim(s: &str) -> &str {
+pub(super) fn js_trim(s: &str) -> &str {
     s.trim_matches(|c: char| c == '\u{FEFF}' || (c.is_whitespace() && c != '\u{0085}'))
 }
 
@@ -179,35 +201,33 @@ fn parse(row: &str) -> Result<Value, Failure> {
     serde_json::from_str(row).map_err(|e| Failure::internal(e.to_string()))
 }
 
-fn native(state: &AppState) -> Result<&Native, Failure> {
+pub(super) fn native(state: &AppState) -> Result<&Native, Failure> {
     state
         .native
         .as_ref()
         .ok_or_else(|| Failure::internal("native route without a database"))
 }
 
-/// `findOwnedById` as JSON text with its kind, default flag and files dir.
+/// `findOwnedById` as JSON text with its default flag and files dir. One that
+/// is being deleted is not found.
 struct Owned {
     json: String,
-    kind: String,
     is_default: bool,
     files_dir: String,
     slug: String,
 }
 
 async fn find_owned(db: &PgPool, user: &str, id: &str) -> Result<Option<Owned>, Failure> {
-    let row: Option<(String, String, bool, String, String)> =
-        sqlx::query_as(AssertSqlSafe(format!(
-            "SELECT {ROW_JSON}, w.kind, w.is_default, w.files_dir, w.slug FROM workspaces w
-             WHERE w.id = $1::uuid AND w.user_id = $2::uuid LIMIT 1"
-        )))
-        .bind(id)
-        .bind(user)
-        .fetch_optional(db)
-        .await?;
-    Ok(row.map(|(json, kind, is_default, files_dir, slug)| Owned {
+    let row: Option<(String, bool, String, String)> = sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT {ROW_JSON}, w.is_default, w.files_dir, w.slug FROM workspaces w
+             WHERE w.id = $1::uuid AND w.user_id = $2::uuid AND w.kind = 'personal' LIMIT 1"
+    )))
+    .bind(id)
+    .bind(user)
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map(|(json, is_default, files_dir, slug)| Owned {
         json,
-        kind,
         is_default,
         files_dir,
         slug,
@@ -215,7 +235,7 @@ async fn find_owned(db: &PgPool, user: &str, id: &str) -> Result<Option<Owned>, 
 }
 
 /// `configuredDataRoot`: `path.resolve(workspace.rootPath || './workspace')`.
-async fn data_root(native: &Native) -> Result<PathBuf, Failure> {
+pub(super) async fn data_root(native: &Native) -> Result<PathBuf, Failure> {
     let snap = native
         .settings()
         .current()
@@ -240,7 +260,11 @@ async fn data_root(native: &Native) -> Result<PathBuf, Failure> {
 }
 
 /// `workspaceDir`: `<root>/users/<user>/workspaces/<filesDir>`.
-fn workspace_dir(root: &FsPath, user: &str, files_dir: &str) -> Result<PathBuf, Failure> {
+pub(super) fn workspace_dir(
+    root: &FsPath,
+    user: &str,
+    files_dir: &str,
+) -> Result<PathBuf, Failure> {
     let real_user = crate::pipeline::workspace::is_uuid(user);
     let dir_ok = !files_dir.is_empty()
         && files_dir
@@ -260,7 +284,8 @@ fn workspace_dir(root: &FsPath, user: &str, files_dir: &str) -> Result<PathBuf, 
 
 // ── routes ───────────────────────────────────────────────────────────────
 
-/// `GET /api/me/workspaces`: `{ workspaces }` (`listOwn`).
+/// `GET /api/me/workspaces`: `{ workspaces }` (`listOwn`), and `deletions`
+/// when some were deleted in the last 30 days.
 pub(crate) async fn list(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
@@ -268,7 +293,7 @@ pub(crate) async fn list(
     let user = user_or_reply!(p);
     // ponytail: `listOwn` has no ORDER BY either; both sides return heap order.
     let rows: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-        "SELECT {ROW_JSON} FROM workspaces w WHERE w.user_id = $1::uuid"
+        "SELECT {ROW_JSON} FROM workspaces w WHERE w.user_id = $1::uuid AND w.kind = 'personal'"
     )))
     .bind(user)
     .fetch_all(state.db()?)
@@ -277,7 +302,12 @@ pub(crate) async fn list(
         .iter()
         .map(|r| parse(r))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(Reply::ok(json!({ "workspaces": workspaces })))
+    let mut body = json!({ "workspaces": workspaces });
+    let deletions = super::workspace_deletion::recent(state.db()?, user).await?;
+    if !deletions.is_empty() {
+        body["deletions"] = deletions.into();
+    }
+    Ok(Reply::ok(body))
 }
 
 /// `POST /api/me/workspaces`: 201 with the new row (`createWorkspace`).
@@ -294,7 +324,7 @@ pub(crate) async fn create(
         Some(Value::Bool(v)) => *v,
         Some(_) => return Err(invalid()),
     };
-    let user = user_or_reply!(p);
+    let user = writer_or_reply!(p);
     if !slug_ok(slug) {
         return Ok(coded(
             StatusCode::BAD_REQUEST,
@@ -365,7 +395,7 @@ pub(crate) async fn update(
         Some(_) => return Err(invalid()),
     };
     let name = string(&b, "name", 1, 120, full_trace.is_none())?;
-    let user = user_or_reply!(p);
+    let user = writer_or_reply!(p);
     let name = match name.map(checked_name).transpose() {
         Ok(n) => n,
         Err(reply) => return Ok(reply),
@@ -385,7 +415,7 @@ pub(crate) async fn update(
            UPDATE workspaces SET name = coalesce($3, name), updated_at = now(),
              metadata = CASE WHEN $4::boolean IS NULL THEN metadata
                ELSE (metadata - 'traceFull') || jsonb_build_object('fullTrace', $4::boolean) END
-           WHERE id = $1::uuid AND user_id = $2::uuid RETURNING *)
+           WHERE id = $1::uuid AND user_id = $2::uuid AND kind = 'personal' RETURNING *)
          SELECT {ROW_JSON} FROM w"
     )))
     .bind(&id)
@@ -406,7 +436,7 @@ pub(crate) async fn set_default(
     Extension(p): Extension<Principal>,
     Path(id): Path<String>,
 ) -> Result<Reply, Failure> {
-    let user = user_or_reply!(p);
+    let user = writer_or_reply!(p);
     let db = state.db()?;
     let Some(target) = find_owned(db, user, &id).await? else {
         return Ok(not_found());
@@ -425,89 +455,19 @@ pub(crate) async fn set_default(
     let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "WITH w AS (
            UPDATE workspaces SET is_default = true, updated_at = now()
-           WHERE id = $1::uuid AND user_id = $2::uuid RETURNING *)
+           WHERE id = $1::uuid AND user_id = $2::uuid AND kind = 'personal' RETURNING *)
          SELECT {ROW_JSON} FROM w"
     )))
     .bind(&id)
     .bind(user)
     .fetch_optional(&mut *tx)
     .await?;
-    tx.commit().await?;
-    match row {
-        Some(r) => Ok(Reply::ok(parse(&r)?)),
-        None => Ok(not_found()),
-    }
-}
-
-/// `DELETE /api/me/workspaces/{id}`: `{ deleted: true }` (`delete`). Its
-/// rows become user-level (`ON DELETE SET NULL`); a note whose slug the user
-/// already has at user level gets the `-<id prefix>` suffix first. The
-/// files go once the row is gone.
-pub(crate) async fn delete(
-    State(state): State<Arc<AppState>>,
-    Extension(p): Extension<Principal>,
-    Path(id): Path<String>,
-) -> Result<Reply, Failure> {
-    let user = user_or_reply!(p);
-    let native = native(&state)?;
-    let db = &native.db;
-    let Some(existing) = find_owned(db, user, &id).await? else {
+    // Not there any more: the default stays what it was.
+    let Some(row) = row else {
         return Ok(not_found());
     };
-    if existing.kind != "personal" {
-        return Ok(coded(
-            StatusCode::NOT_FOUND,
-            "workspace not found or not owned by caller",
-            "workspace_not_found",
-        ));
-    }
-    if existing.is_default {
-        return Ok(coded(
-            StatusCode::BAD_REQUEST,
-            "cannot delete the default workspace; promote another one first",
-            "cannot_delete_default",
-        ));
-    }
-    let mut tx = db.begin().await?;
-    sqlx::query(
-        "UPDATE notes SET slug = notes.slug || '-' || left(notes.id::text, 8)
-         WHERE notes.workspace_id = $1::uuid
-           AND EXISTS (SELECT 1 FROM notes u WHERE u.user_id = notes.user_id AND u.workspace_id IS NULL AND u.slug = notes.slug)",
-    )
-    .bind(&id)
-    .execute(&mut *tx)
-    .await?;
-    // The links it leaves behind apply to everything: one that is there already stays.
-    sqlx::query(
-        "DELETE FROM knowledge_links k USING knowledge_links u
-         WHERE k.workspace_id = $1::uuid AND u.workspace_id IS NULL AND u.user_id = k.user_id
-           AND u.from_type = k.from_type AND u.from_id = k.from_id AND u.to_ref = k.to_ref AND u.link_type = k.link_type",
-    )
-    .bind(&id)
-    .execute(&mut *tx)
-    .await?;
-    let deleted = sqlx::query(
-        "DELETE FROM workspaces WHERE id = $1::uuid AND user_id = $2::uuid AND kind = 'personal'",
-    )
-    .bind(&id)
-    .bind(user)
-    .execute(&mut *tx)
-    .await?
-    .rows_affected()
-        > 0;
     tx.commit().await?;
-    if !deleted {
-        return Ok(not_found());
-    }
-    crate::trace_store::workspace_deleted(&state, &id).await;
-    // `removeWorkspaceFiles`: `rm -rf`, a missing directory is fine.
-    let dir = workspace_dir(&data_root(native).await?, user, &existing.files_dir)?;
-    match tokio::fs::remove_dir_all(&dir).await {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(Failure::internal(e.to_string())),
-    }
-    Ok(Reply::ok(json!({ "deleted": true })))
+    Ok(Reply::ok(parse(&row)?))
 }
 
 /// `POST /api/me/workspaces/{id}/transfer` (`transfer`): the moved row.
@@ -522,7 +482,7 @@ pub(crate) async fn transfer(
     let b = body(&bytes)?;
     let by_id = string(&b, "recipientUserId", 0, usize::MAX, false)?;
     let by_name = string(&b, "recipientUsername", 0, usize::MAX, false)?;
-    let actor = user_or_reply!(p);
+    let actor = writer_or_reply!(p);
     let native = native(&state)?;
     let db = &native.db;
     let mut recipient = by_id.filter(|s| !s.is_empty()).map(str::to_owned);
@@ -622,7 +582,7 @@ pub(crate) async fn transfer(
         "WITH w AS (
            UPDATE workspaces SET user_id = $3::uuid, slug = $4, is_default = false, files_dir = $1, updated_at = now(),
              metadata = metadata - ARRAY['fullTrace', 'traceFull']
-           WHERE id = $1::uuid AND user_id = $2::uuid RETURNING *)
+           WHERE id = $1::uuid AND user_id = $2::uuid AND kind = 'personal' RETURNING *)
          SELECT {ROW_JSON} FROM w"
     )))
     .bind(&id)

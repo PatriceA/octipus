@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore, type ReactNode, type SetStateAction } from 'react';
-import { keepChatDraft, savedChatDrafts } from '@/lib/chat-drafts';
+import { dropChatDrafts, isOfWorkspace, keepChatDraft, savedChatDrafts } from '@/lib/chat-drafts';
 import { useWorkspaceId } from '@/lib/workspace-context';
 
 /** The composer's text and unsaved workspace setup: kept on this device too, so they survive a reload. */
@@ -21,6 +21,12 @@ function createChatMemory(userId?: string) {
       if (Object.is(initial, next)) values.delete(key);
       else values.set(key, next);
       if (userId && typeof next === 'string' && isDraft(key)) keepChatDraft(userId, key, next);
+      listeners.forEach(notify => notify());
+    },
+    /** Drops what was kept for a workspace that was deleted. */
+    forget: (workspaceId: string) => {
+      for (const key of [...values.keys()]) if (isOfWorkspace(key, workspaceId)) values.delete(key);
+      if (userId) dropChatDrafts(userId, workspaceId);
       listeners.forEach(notify => notify());
     },
     subscribe: (notify: () => void) => {

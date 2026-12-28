@@ -570,9 +570,14 @@ pub(crate) async fn session_deleted(state: &AppState, session: &str) {
     owner_deleted(state, session, remove_sessions).await;
 }
 
-/// [`session_deleted`] for a workspace: its sessions stay, without one.
-pub(crate) async fn workspace_deleted(state: &AppState, workspace: &str) {
+/// [`session_deleted`] for a deleted workspace and its sessions.
+pub(crate) async fn workspace_deleted(state: &AppState, workspace: &str, sessions: &[String]) {
     owner_deleted(state, workspace, remove_workspaces).await;
+    let root = root(state).await;
+    let ids: HashSet<String> = sessions.iter().map(|s| s.to_lowercase()).collect();
+    if let Err(err) = tokio::task::spawn_blocking(move || remove_sessions(&root, &ids)).await {
+        tracing::error!(%err, workspace, "Traces of a deleted workspace not removed yet");
+    }
 }
 
 async fn owner_deleted(state: &AppState, id: &str, remove: fn(&Path, &HashSet<String>) -> usize) {

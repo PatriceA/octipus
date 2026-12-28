@@ -229,6 +229,30 @@ pub(crate) async fn deliver(
     id: &str,
     msg: &Outbound,
 ) -> Delivery {
+    send(db, user, kind, id, msg, None).await
+}
+
+/// [`deliver`] of what a run of `session` has to say: a reply to it in the
+/// chat carries that session on ([`super::continues`]).
+pub(crate) async fn deliver_from(
+    db: &PgPool,
+    user: &str,
+    kind: &str,
+    id: &str,
+    msg: &Outbound,
+    session: &str,
+) -> Delivery {
+    send(db, user, kind, id, msg, Some(session)).await
+}
+
+async fn send(
+    db: &PgPool,
+    user: &str,
+    kind: &str,
+    id: &str,
+    msg: &Outbound,
+    session: Option<&str>,
+) -> Delivery {
     let target = format!("{kind}:{id}");
     let ids = match allowed(db, user, kind, id).await {
         Ok(Ok(ids)) => ids,
@@ -239,8 +263,25 @@ pub(crate) async fn deliver(
         return Err((Reason::SendFailed, format!("Channel {kind} not registered")));
     };
     for id in ids {
-        if let Err(e) = channel.send(&id, msg).await {
-            return Err((Reason::SendFailed, e));
+        let Some(session) = session else {
+            if let Err(e) = channel.send(&id, msg).await {
+                return Err((Reason::SendFailed, e));
+            }
+            continue;
+        };
+        let sent = super::continues::send_parts(channel.as_ref(), &id, msg)
+            .await
+            .map_err(|e| (Reason::SendFailed, e))?;
+        // A group numbers its messages on its own (Telegram): keeping one
+        // could claim the same number in the user's chat with the bot.
+        let kept = async {
+            if owns_chat(db, user, kind, &id).await? {
+                super::continues::remember(db, kind, user, &sent, session).await?;
+            }
+            Ok::<_, sqlx::Error>(())
+        };
+        if let Err(err) = kept.await {
+            tracing::warn!(%err, kind, "A reply to this message will not continue its conversation");
         }
     }
     Ok(target)
@@ -474,7 +515,11 @@ async fn attempt(db: &PgPool, row: &Row) -> Result<Outcome, sqlx::Error> {
         reply_to: None,
         attachments: Vec::new(),
     };
-    let sent = deliver(db, &row.user_id, &row.channel_type, &row.channel_id, &msg).await;
+    let (user, kind, chat) = (&row.user_id, &row.channel_type, &row.channel_id);
+    let sent = match row.meta["session"].as_str() {
+        Some(session) => deliver_from(db, user, kind, chat, &msg, session).await,
+        None => deliver(db, user, kind, chat, &msg).await,
+    };
     if approval && sent.is_err() {
         super::approvals::unsent(&row.user_id, &row.channel_type, &row.channel_id, &row.meta);
     }

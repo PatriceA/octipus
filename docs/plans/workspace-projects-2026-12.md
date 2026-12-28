@@ -1,7 +1,7 @@
 # Workspaces as projects (2026-12)
 
 Date: 2026-12-23
-Status: phases 0, 1, 1b, 2 and 3a, M1, M2 and the reading part of 3d built, the rest proposed. Checked by reading the code at `906f86c`; no
+Status: phases 0, 1, 1b, 2 and 3a, M1, M2 and 3d built, the rest proposed. Checked by reading the code at `906f86c`; no
 tests or app runs were done for this plan.
 
 ## Goal
@@ -287,18 +287,27 @@ of them. An agent's page and its pipeline open from any workspace.
 - A wikilink that was bound across workspaces before shows as unresolved. Saving
   a note again binds it to the workspace's own note of that name.
 
-**Deleting.** Deleting a workspace deletes everything that belongs only to it,
+**Deleting (built).** Deleting a workspace deletes everything that belongs only to it,
 instead of turning it into entries of every workspace.
 
 - Before it, a page shows what will be deleted, with counts by kind (chats,
   notes, documents, tasks, memory facts, files, secrets and so on), what stays
-  (entries that apply to everything, repositories outside the workspace folder)
+  (entries that apply to everything, every Git repository)
   and what is still running. The owner agrees by typing the workspace's name.
 - The server requires that agreement too, and asks again when the content has
   changed since it was shown. Agents cannot delete a workspace.
 - Running work is stopped first. Rows, search index entries and files go
   together; a delete that was interrupted is finished later, never left half done.
 - The default workspace cannot be deleted.
+- Usage costs and the audit log stay, without content. Archiving a personal
+  workspace is not part of this: today only shared spaces can be archived.
+- No Git repository is deleted, also none in the workspace's own folder. The dialog
+  lists each by its path.
+
+Built as described in [the API reference](../API.md#deleting-a-workspace). Every new
+table needs a decision in
+`rust/crates/octipus-api/src/routes/workspace_deletion/purge.rs`; a test fails until
+it has one. Skills of a workspace (3c) must be added there.
 
 **Done when** an agent in workspace B cannot list or read a note of A, a deleted
 workspace leaves no row, file or index entry of its own, everything of other
@@ -499,7 +508,7 @@ stored per server and account so both can exist together.
 | M2 Mobile home and threads (built) | M1, 2 | M |
 | 3a Instructions and repositories (built) | 0 | M |
 | 3d Keep workspaces apart: reading (built) | 3a | M |
-| 3d Keep workspaces apart: deleting | 3a | L |
+| 3d Keep workspaces apart: deleting (built) | 3a | L |
 | 3b Model settings | 3a | S |
 | 3c Skills for one workspace | 3a | M |
 | 4 Worktree per thread | 0, 2, 3a | L |

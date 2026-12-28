@@ -211,6 +211,26 @@ fn chat_counts_what_it_cannot_use() {
     assert!(text.contains("skipped 1: unknown schemaVersion"), "{text}");
 }
 
+/// The line of a deleted workspace stays, empty: rows point at line numbers.
+#[test]
+fn chat_skips_what_was_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        &dir.path().join("2026-12-01.jsonl"),
+        &[
+            "{}".into(),
+            record("a", "2026-12-01T10:00:00.000Z", &json!({})),
+        ],
+    );
+    let (summary, lines) = run(dir.path(), &[]);
+    assert_eq!(ids(&lines), ["a"]);
+    assert_eq!(summary.malformed, 0);
+    assert_eq!(
+        summary.skipped,
+        BTreeMap::from([("deleted with its workspace", 1)])
+    );
+}
+
 #[test]
 fn a_day_with_its_compressed_copy_counts_once() {
     let dir = tempfile::tempdir().unwrap();

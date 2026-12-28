@@ -62,6 +62,8 @@ export const WORKSPACE_DENIED_EVENT = 'workspace:denied';
 export interface WorkspaceDeniedDetail {
   /** The workspace header the refused request carried. */
   workspaceId: string;
+  /** The user deleted it; `deleting`: it can still come back. */
+  deletion?: 'deleting' | 'deleted';
 }
 
 export class ApiError extends Error {
@@ -83,6 +85,8 @@ export class ApiError extends Error {
 export interface ReadOptions {
   /** Polling callers can surface the cooldown through their own status/retry UI. */
   retryRateLimit?: boolean;
+  /** Never send it again by itself: without an answer the caller has to ask what happened. */
+  once?: boolean;
 }
 
 class ApiClient {
@@ -165,12 +169,12 @@ class ApiClient {
     const workspace = this.workspaceHeader();
     const requestWorkspace = workspace ?? this.defaultWorkspaceId;
     const remoteSelection = this.remote ? this.workspaceId : null;
-    if (workspace) {
+    if (workspace && !headers['X-Octipus-Workspace']) {
       headers['X-Octipus-Workspace'] = workspace;
     }
 
     const apiUrl = getApiUrl();
-    const retryable = RETRYABLE_METHODS.has(method);
+    const retryable = !readOptions.once && RETRYABLE_METHODS.has(method);
     let rateRetries = 0;
     const readDeadline = Date.now() + 120_000;
 
@@ -266,8 +270,8 @@ class ApiClient {
   }
 
   /** `body`: for the few DELETE routes that take one (a reason for the audit log). */
-  delete<T>(path: string, body?: unknown): Promise<T> {
-    return this.request<T>('DELETE', path, body);
+  delete<T>(path: string, body?: unknown, options?: Pick<ReadOptions, 'once'>): Promise<T> {
+    return this.request<T>('DELETE', path, body, options);
   }
 
   /**
@@ -292,7 +296,10 @@ class ApiClient {
   private checkDenied(status: number, error: Record<string, unknown>, headers: Record<string, string>): void {
     if (status !== 404 || error.code !== 'workspace_denied' || !headers['X-Octipus-Workspace'] || typeof window === 'undefined') return;
     window.dispatchEvent(new CustomEvent<WorkspaceDeniedDetail>(WORKSPACE_DENIED_EVENT, {
-      detail: { workspaceId: headers['X-Octipus-Workspace'] },
+      detail: {
+        workspaceId: headers['X-Octipus-Workspace'],
+        deletion: error.deletion === 'deleting' || error.deletion === 'deleted' ? error.deletion : undefined,
+      },
     }));
   }
 

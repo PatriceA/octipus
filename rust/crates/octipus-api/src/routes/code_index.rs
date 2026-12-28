@@ -364,9 +364,32 @@ fn config_dir() -> PathBuf {
     home().join(".octipus").join("cocoindex-code")
 }
 
-fn index_dir(workspace: &str) -> PathBuf {
+/// Where the code index of the folder `workspace` is.
+pub(crate) fn index_dir(workspace: &str) -> PathBuf {
     let digest = hex(&Sha256::digest(workspace.as_bytes()));
     config_dir().join("indexes").join(&digest[..24])
+}
+
+/// The code indexes of the folders at and below `folders`: the path of each
+/// folder with where its index is.
+pub(crate) fn indexes_below(folders: &[PathBuf]) -> Vec<(PathBuf, PathBuf)> {
+    below(&config_dir().join("indexes"), folders)
+}
+
+fn below(indexes: &FsPath, folders: &[PathBuf]) -> Vec<(PathBuf, PathBuf)> {
+    let Ok(indexes) = std::fs::read_dir(indexes) else {
+        return Vec::new();
+    };
+    indexes
+        .flatten()
+        .filter_map(|index| {
+            let text = std::fs::read_to_string(index.path().join(INDEX_METADATA_FILE)).ok()?;
+            let meta: Value = serde_json::from_str(&text).ok()?;
+            let of = PathBuf::from(meta["workspacePath"].as_str()?);
+            let below = folders.iter().any(|f| of.starts_with(f));
+            below.then(|| (of, index.path()))
+        })
+        .collect()
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -1113,7 +1136,7 @@ async fn resolve_workspace(state: &AppState, input: &str, p: &Principal) -> Resu
             };
             let seg = match (state.db().ok(), id) {
                 (Some(db), Some(id)) => sqlx::query_scalar::<_, String>(
-                    "SELECT files_dir FROM workspaces WHERE id::text = $1 AND user_id::text = $2",
+                    "SELECT files_dir FROM workspaces WHERE id::text = $1 AND user_id::text = $2 AND kind = 'personal'",
                 )
                 .bind(&id)
                 .bind(&u.id)
@@ -1362,6 +1385,31 @@ mod tests {
         assert!(assert_model("a/b/c").is_err());
         assert!(assert_model("-a/b").is_err());
         assert!(assert_model(&format!("a/{}", "b".repeat(200))).is_err());
+    }
+
+    #[test]
+    fn the_indexes_below_a_folder_are_found_by_what_they_index() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, of) in [
+            ("a", "/w/one"),
+            ("b", "/w/one/files/repo"),
+            ("c", "/w/one-more"),
+        ] {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+            std::fs::write(
+                dir.path().join(name).join(INDEX_METADATA_FILE),
+                json!({ "workspacePath": of }).to_string(),
+            )
+            .unwrap();
+        }
+        std::fs::create_dir(dir.path().join("broken")).unwrap();
+        let mut found = below(dir.path(), &["/w/one".into()]);
+        found.sort();
+        assert_eq!(
+            found,
+            [("/w/one", "a"), ("/w/one/files/repo", "b")]
+                .map(|(of, at)| (PathBuf::from(of), dir.path().join(at)))
+        );
     }
 
     #[test]

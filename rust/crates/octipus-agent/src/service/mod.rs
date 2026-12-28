@@ -534,6 +534,8 @@ pub struct InternalTurn {
     /// Runs where `before_start` does, for a turn that stays its owner's: it
     /// readies the session at the head of its queue.
     pub prepare: Option<BeforeStart>,
+    /// The schedule the turn runs for; its agent keeps it in `origin`.
+    pub hook_id: Option<String>,
 }
 
 impl std::fmt::Debug for InternalTurn {
@@ -545,6 +547,7 @@ impl std::fmt::Debug for InternalTurn {
             .field("token_budget", &self.token_budget)
             .field("before_start", &self.before_start.is_some())
             .field("prepare", &self.prepare.is_some())
+            .field("hook_id", &self.hook_id)
             .finish()
     }
 }
@@ -1521,7 +1524,10 @@ impl<F: RootAgentFactory> AgentService<F> {
                 None,
                 trigger,
                 Some(channel),
-                &AmbientOrigin::default(),
+                &AmbientOrigin {
+                    hook_id: opts.internal.hook_id.clone(),
+                    ..AmbientOrigin::default()
+                },
             )),
             last_status,
             topic: built.composed.as_ref().map(|c| c.lane.to_owned()),

@@ -129,6 +129,12 @@ fn list(root: &FsPath) -> Vec<Value> {
     out
 }
 
+/// Whether there are backups or will be: they keep what is deleted elsewhere.
+pub(crate) async fn kept(state: &AppState) -> Result<bool, Failure> {
+    let (shown, settings) = config(state, native(state)?).await?;
+    Ok(crate::cron::truthy(Some(&shown["enabled"])) || !list(&settings.root).is_empty())
+}
+
 /// `lastRun`.
 fn last_run(root: &FsPath) -> Value {
     std::fs::read_to_string(root.join("last-run.json"))

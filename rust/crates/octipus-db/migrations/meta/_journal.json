@@ -1615,8 +1615,15 @@
     {
       "idx": 230,
       "version": "7",
-      "when": 1797726001000,
-      "tag": "0230_skill_example_prompt",
+      "when": 1797812200000,
+      "tag": "0230_workspace_deletions",
+      "breakpoints": true
+    },
+    {
+      "idx": 231,
+      "version": "7",
+      "when": 1797812201000,
+      "tag": "0231_skill_example_prompt",
       "breakpoints": true
     }
   ]

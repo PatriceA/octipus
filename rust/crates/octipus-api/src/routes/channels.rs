@@ -5,6 +5,7 @@
 //! [`registry`].
 
 pub(crate) mod approvals;
+pub(crate) mod continues;
 pub(crate) mod delivery;
 pub(crate) mod discord;
 pub(crate) mod email;

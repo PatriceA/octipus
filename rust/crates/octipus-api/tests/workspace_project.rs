@@ -467,8 +467,24 @@ async fn a_repository_belongs_to_as_many_workspaces_as_name_it() {
     }
     assert_eq!(w.folder(&w.thread(1, None).await).await, Some(api.clone()));
     let one = format!("/api/me/workspaces/{PROJECT}");
-    let (status, body) = w.send("DELETE", &one, "alice", HOME, None).await;
-    assert!(status.is_success(), "{body}");
+    let (_, shown) = w
+        .send("GET", &format!("{one}/deletion"), "alice", HOME, None)
+        .await;
+    let agreed = json!({"digest": shown["digest"], "name": shown["name"]});
+    let (status, body) = w.send("DELETE", &one, "alice", HOME, Some(agreed)).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let mut state = body;
+    for _ in 0..600 {
+        if state["state"] == "done" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        state = w
+            .send("GET", &format!("{one}/deletion"), "alice", HOME, None)
+            .await
+            .1;
+    }
+    assert_eq!(state["state"], "done", "{state}");
     assert_eq!(w.count("workspace_projects").await, 1);
     assert_eq!(w.count("workspace_project_repos").await, 1);
     let home = w.get(HOME).await;
