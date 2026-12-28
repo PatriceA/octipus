@@ -14,6 +14,7 @@ use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{RawQuery, State};
 use axum::http::StatusCode;
+use octipus_models::content::Content;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{AssertSqlSafe, PgPool};
@@ -24,7 +25,7 @@ use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply};
 
-mod consolidate;
+pub(crate) mod consolidate;
 pub(crate) mod distill;
 mod merge;
 pub(crate) use consolidate::{consolidate, consolidate_route};
@@ -314,7 +315,7 @@ async fn embed_skill(db: &PgPool, skill: &str) -> Result<(), String> {
     if is_external(skill) || (!missing && hash.as_deref() == Some(want.as_str())) {
         return Ok(());
     }
-    let vector = crate::note_embed::embed_document(&text).await?;
+    let vector = crate::note_embed::embed_document(&text, skill_content(db, skill).await).await?;
     sqlx::query(
         "UPDATE skills SET description_embedding = $2::vector, description_hash = $3, updated_at = now() WHERE id = $1",
     )
@@ -325,6 +326,59 @@ async fn embed_skill(db: &PgPool, skill: &str) -> Result<(), String> {
     .await
     .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// What a proposed skill carries, by its source refs: the conversations it was
+/// learned from. A ref that names none is unclear, and so is no ref at all.
+pub(crate) async fn refs_content(db: &PgPool, refs: &[String]) -> Content {
+    if refs.is_empty() {
+        return Content::of_level(None);
+    }
+    let mut content = Content::unprotected();
+    for r in refs {
+        let session = match r.strip_prefix("trajectory:") {
+            Some(run) => sqlx::query_scalar(
+                "SELECT root_session_id::text FROM trajectory_runs WHERE id::text = $1",
+            )
+            .bind(run)
+            .fetch_optional(db)
+            .await
+            .unwrap_or_else(|err| {
+                tracing::warn!(%err, run, "The conversation of a trajectory run could not be read; it counts as unclear");
+                None
+            }),
+            None => session_of_ref(r).map(str::to_owned),
+        };
+        content = content.and(match session {
+            Some(id) => Content::written_in([id]),
+            None => Content::of_level(None),
+        });
+    }
+    content
+}
+
+/// What a live skill carries: what the proposals it came from do. One a person
+/// wrote or that ships with the install carries no level.
+async fn skill_content(db: &PgPool, skill: &str) -> Content {
+    let found: Result<Vec<String>, _> = sqlx::query_scalar(
+        "SELECT source_refs::text FROM skill_proposals WHERE promoted_skill_id = $1",
+    )
+    .bind(skill)
+    .fetch_all(db)
+    .await;
+    let proposals = match found {
+        Ok(proposals) => proposals,
+        Err(err) => {
+            tracing::warn!(%err, skill_id = skill, "The source of a skill could not be read; it counts as unclear");
+            return Content::of_level(None);
+        }
+    };
+    let mut content = Content::unprotected();
+    for refs in proposals {
+        let refs: Vec<String> = serde_json::from_str(&refs).unwrap_or_default();
+        content = content.and(refs_content(db, &refs).await);
+    }
+    content
 }
 
 async fn flip(
@@ -598,21 +652,24 @@ type ViewRow = (
     Option<String>,
 );
 
-/// `sessionCountOf`: distinct sessions (`…session:<id>`) and other refs.
-fn session_count(refs: &Value) -> usize {
+/// The conversation a source ref names (`…session:<id>`).
+fn session_of_ref(r: &str) -> Option<&str> {
     // `/(?:^|:)session:(.+)$/`: the first `session:` at the start or after a
     // colon whose rest is one non-empty line.
-    let session = |r: &str| {
-        r.match_indices("session:")
-            .filter(|(i, _)| *i == 0 || r.as_bytes()[i - 1] == b':')
-            .map(|(i, m)| &r[i + m.len()..])
-            .find(|rest| !rest.is_empty() && !rest.contains(['\n', '\r', '\u{2028}', '\u{2029}']))
-            .map(str::to_owned)
-    };
+    r.match_indices("session:")
+        .filter(|(i, _)| *i == 0 || r.as_bytes()[i - 1] == b':')
+        .map(|(i, m)| &r[i + m.len()..])
+        .find(|rest| !rest.is_empty() && !rest.contains(['\n', '\r', '\u{2028}', '\u{2029}']))
+}
+
+/// `sessionCountOf`: distinct sessions and other refs.
+fn session_count(refs: &Value) -> usize {
     let mut seen = HashSet::new();
     for r in refs.as_array().into_iter().flatten() {
         let r = r.as_str().unwrap_or_default();
-        seen.insert(session(r).map_or_else(|| format!("ref:{r}"), |s| format!("session:{s}")));
+        seen.insert(
+            session_of_ref(r).map_or_else(|| format!("ref:{r}"), |s| format!("session:{s}")),
+        );
     }
     seen.len()
 }

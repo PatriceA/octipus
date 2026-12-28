@@ -9,6 +9,7 @@
 //! - A vendor CLI reads files and calls tools itself, so nothing can be
 //!   replaced on its way out: from level 3 a local model answers instead.
 
+use octipus_models::content::{Content, UNCLEAR};
 use octipus_models::registry::{ModelConfigRow, ModelRegistry};
 use serde_json::{Value, json};
 
@@ -26,6 +27,65 @@ pub(crate) const CONFIDENTIAL: i64 = 3;
 
 /// Where a local model is set up.
 pub(crate) const SET_UP: &str = "Set one up on the Models page: an Ollama model on this network, or a custom endpoint with \u{201c}Runs on this machine / network\u{201d} switched on. It needs tool calling. If there are several, Settings \u{2192} Modules \u{2192} Protection levels says which one is used.";
+
+/// The stored level of a conversation; `None`: there is none.
+async fn stored(db: &sqlx::PgPool, id: &str) -> Option<i64> {
+    if !crate::pipeline::workspace::is_uuid(id) {
+        return Some(UNCLEAR);
+    }
+    let found = sqlx::query_scalar::<_, Option<i16>>(
+        "SELECT protection_level FROM sessions WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await;
+    match found {
+        Ok(row) => row.map(|level| level.map_or(1, i64::from)),
+        Err(err) => {
+            tracing::warn!(%err, session_id = id, "The level of a conversation could not be read; it counts as 4");
+            Some(UNCLEAR)
+        }
+    }
+}
+
+/// The level of `content`: the highest of its own and its conversations'. A
+/// conversation counts with its stored level or one this process raised and has
+/// not written through yet; one that cannot be read, or that stored text was
+/// written in and that is gone, is unclear.
+pub(crate) async fn level_of(db: &sqlx::PgPool, content: &Content) -> i64 {
+    let mut level = content.level();
+    for id in content.sessions() {
+        let raised = octipus_tools::session_level::raised_level(id).unwrap_or(1);
+        // A conversation that is not stored yet holds nothing.
+        level = level.max(raised).max(stored(db, id).await.unwrap_or(1));
+    }
+    for id in content.origins() {
+        level = level.max(stored(db, id).await.unwrap_or(UNCLEAR));
+    }
+    level
+}
+
+/// The highest level another text may have to go into a call over `content` on
+/// `row` without raising what the call carries; `None`: any, because the row
+/// is local or protection is off.
+pub(crate) async fn ceiling(
+    state: &AppState,
+    db: &sqlx::PgPool,
+    row: &ModelConfigRow,
+    content: &Content,
+) -> Option<i64> {
+    if runs_locally(row) {
+        return None;
+    }
+    let native = state.native.as_ref()?;
+    if !crate::routes::tool_registry::enabled_modules(native)
+        .await
+        .contains(MODULE)
+    {
+        return None;
+    }
+    Some(level_of(db, content).await)
+}
 
 /// The settings that decide it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -172,6 +232,17 @@ pub(crate) fn refusal(level: i64, what: &str) -> String {
     )
 }
 
+/// [`refusal`] for `content`: only a call of a conversation names one.
+pub(crate) fn refusal_for(content: &Content, level: i64, what: &str) -> String {
+    if content.session().is_some() {
+        return refusal(level, what);
+    }
+    format!(
+        "This is {} content (protection level {level}), which stays on local models, and {what}. {SET_UP}",
+        label(level)
+    )
+}
+
 /// What the web says about protection (`GET /api/modules`): the local
 /// models to choose from, the one used, and why there is none.
 ///
@@ -266,3 +337,6 @@ mod tests {
         assert!(missing(&auto, &rows[3..]).unwrap().contains("picked"));
     }
 }
+
+#[cfg(test)]
+pub(crate) mod pg_tests;

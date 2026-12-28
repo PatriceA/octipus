@@ -19,6 +19,7 @@ use octipus_memory::judge::{JudgeAction, JudgeContext, JudgeModels, judge_and_ap
 use octipus_memory::owner_messages::{load_recent_owner_messages, verify_owner_quotes};
 use octipus_memory::quote_basis::{Verified, check_quote_basis};
 use octipus_memory::repository::ScoredMemory;
+use octipus_models::content::Content;
 use octipus_models::registry::{ModelConfigRow, ModelRegistry, UsageCall};
 use octipus_models::{Usage, UsageOptions};
 use serde_json::{Value, json};
@@ -107,7 +108,7 @@ pub(crate) struct Models {
 impl JudgeModels for Models {
     fn embed(&self, text: &str) -> impl Future<Output = Result<Vec<f64>, String>> + Send {
         let (text, session) = (text.to_owned(), self.session.clone());
-        async move { crate::note_embed::embed_in_session(&text, &session).await }
+        async move { crate::note_embed::embed_document(&text, Content::of_session(&session)).await }
     }
 
     // ponytail: no decision-model shortcut (`memory.judge` site); the LLM
@@ -130,8 +131,8 @@ impl JudgeModels for Models {
                 .await
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| format!("model {} not found", call.model_config_name))?;
-            let done = crate::agent_host::KeyedProvider::new(&state, row.clone())
-                .in_session(session)
+            let content = Content::of_session(&session);
+            let done = crate::agent_host::KeyedProvider::new(&state, row.clone(), content)
                 .complete(&call.request)
                 .await
                 .map_err(|e| e.message)?;
@@ -272,12 +273,15 @@ async fn remember(
 
 /// `retrieveForContext` + `renderMemoriesBlock`: the long-term memory block
 /// for a turn or a worker's brief; empty when there is none or retrieval
-/// failed (never fails the turn).
+/// failed (never fails the turn). `query` is content of `session`: where its
+/// level keeps it from the embedder, the facts are picked by access and
+/// recency.
 // The callers skip email, group and space/room sessions (`memoryOff`).
 pub(crate) async fn memory_block(
     db: &PgPool,
     user_id: &str,
     workspace_id: Option<&str>,
+    session: &str,
     agent_scope: Option<&str>,
     query: &str,
 ) -> String {
@@ -296,7 +300,9 @@ pub(crate) async fn memory_block(
         query: Some(query.to_owned()),
         token_budget: None,
     };
-    let embed = |q: String| async move { crate::note_embed::embed_document(&q).await };
+    let embed = |q: String| async move {
+        crate::note_embed::embed_document(&q, Content::of_session(session)).await
+    };
     match retrieve_for_context(db, &scope, Some(embed)).await {
         Ok(rows) => render_memories_block(&rows, DEFAULT_MEMORY_TOKEN_BUDGET),
         Err(err) => {

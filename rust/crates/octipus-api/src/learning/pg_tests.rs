@@ -338,3 +338,54 @@ async fn a_check_uses_the_model_of_the_chats_workspace_or_the_general_one() {
         assert_eq!(used, [row("learning_review"), row("memory_extraction")]);
     }
 }
+
+/// Lessons learned in a protected chat: a remote embedder does not get them, a
+/// local model merges two of them, and a review on a remote model is not shown
+/// what its own chat could not hold.
+#[tokio::test]
+async fn lessons_of_a_protected_chat_stay_off_remote_models() {
+    use crate::protection_policy::pg_tests::{OPEN, SHUT, USER, WS, World};
+    let w = World::start().await;
+    let file = async |text: &str, session: &str| {
+        let lesson = super::Lesson {
+            title: format!("{text} title"),
+            content: format!("{text} is how the door is locked"),
+            kind: "fact",
+            extends: None,
+        };
+        super::file_lesson(&w.db, &lesson, USER, WS, session, "job")
+            .await
+            .unwrap();
+    };
+    file("LESSON-OPEN", OPEN).await;
+    file("LESSON-ONE", SHUT).await;
+    file("LESSON-TWO", SHUT).await;
+    assert_eq!(w.models.readers("LESSON-OPEN"), ["embedder"]);
+    assert_eq!(w.models.readers("LESSON-ONE"), Vec::<String>::new());
+    let shown = async |ceiling| {
+        let existing = super::gather_existing(&w.db, USER, WS, ceiling)
+            .await
+            .unwrap();
+        ["LESSON-OPEN", "LESSON-ONE"].map(|m| existing.value.to_string().contains(m))
+    };
+    assert_eq!(shown(Some(1)).await, [true, false]);
+    assert_eq!(shown(None).await, [true, true]);
+
+    // Two of one subject, found alike by an earlier local embedder.
+    w.exec(
+        "DELETE FROM embeddings;
+         INSERT INTO embeddings (user_id, workspace_id, purpose, source_id, content, embedding, model, content_sha256, embedding_version)
+           SELECT user_id, workspace_id, 'lesson', 'note:' || id, body, '[0.1,0.2,0.3]', 'embedder', body_sha256, 'embedder'
+             FROM notes WHERE body LIKE 'LESSON-ONE%' OR body LIKE 'LESSON-TWO%'",
+    )
+    .await;
+    *w.models.answer.lock().unwrap() = serde_json::json!({"verdict": "merged", "title": "Doors",
+        "content": "LESSON-MERGED one way to lock"})
+    .to_string();
+    let merged = crate::routes::skill_proposals::consolidate::consolidate(&w.state, USER)
+        .await
+        .unwrap();
+    assert_eq!(merged.notes_merged, 1);
+    assert_eq!(w.models.readers("LESSON-ONE"), ["local-chat"]);
+    assert_eq!(w.models.readers("LESSON-MERGED"), Vec::<String>::new());
+}

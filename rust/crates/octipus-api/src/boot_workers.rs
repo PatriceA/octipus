@@ -27,6 +27,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
+use octipus_models::content::Content;
 use serde_json::{Map, Value};
 use sqlx::PgPool;
 use tokio::task::JoinHandle;
@@ -365,14 +366,15 @@ struct BacklogRow {
 
 /// `indexers.document`.
 async fn index_document(db: &PgPool, row: &BacklogRow) -> Result<bool, String> {
-    let doc: Option<(String, String, Option<String>, String)> = sqlx::query_as(
-        "SELECT id::text, status::text, ocr_text, original_name FROM documents WHERE id::text = $1",
+    type DocRow = (String, String, Option<String>, String, Option<i16>);
+    let doc: Option<DocRow> = sqlx::query_as(
+        "SELECT id::text, status::text, ocr_text, original_name, protection_level FROM documents WHERE id::text = $1",
     )
     .bind(&row.source_id)
     .fetch_optional(db)
     .await
     .map_err(|e| e.to_string())?;
-    let Some((id, status, text, original_name)) = doc else {
+    let Some((id, status, text, original_name, level)) = doc else {
         return Ok(false);
     };
     if status == "failed" {
@@ -400,8 +402,18 @@ async fn index_document(db: &PgPool, row: &BacklogRow) -> Result<bool, String> {
         .map_or(original_name, str::to_owned);
     let mut metadata = Map::new();
     metadata.insert("filePath".into(), Value::String(file_path));
-    crate::note_embed::index_source(db, &owner, purpose, &source, &text, &metadata, Some(&id))
-        .await?;
+    let carries = Content::of_level(level.map(i64::from));
+    crate::note_embed::index_source(
+        db,
+        &owner,
+        purpose,
+        &source,
+        &text,
+        &metadata,
+        Some(&id),
+        carries,
+    )
+    .await?;
     Ok(true)
 }
 
@@ -437,7 +449,8 @@ async fn index_note(db: &PgPool, row: &BacklogRow) -> Result<bool, String> {
         .get("noteKind")
         .and_then(Value::as_str)
         .unwrap_or("note");
-    crate::note_embed::index_note(db, &note, notes_write::purpose(kind)).await?;
+    let written = notes_write::carried(&row.metadata);
+    crate::note_embed::index_note(db, &note, notes_write::purpose(kind), written).await?;
     Ok(true)
 }
 

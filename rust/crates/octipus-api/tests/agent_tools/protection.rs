@@ -1,0 +1,283 @@
+//! The model and embedding calls beside a protected chat's own answer: each
+//! follows the chat's level, whoever starts it.
+use super::project_folder::Folders;
+use super::workspace_models::{add, asked, brief};
+use super::workspace_project::whole;
+use super::*;
+
+const LOCAL: &str = r#"UPDATE model_config SET metadata = metadata || '{"dataPolicy": {"hosting": "local"}}' WHERE name = 'local-model'"#;
+const REMOTE_EMBEDDER: &str = r#"UPDATE model_config SET metadata = metadata || '{"dataPolicy": {"hosting": "cloud"}}' WHERE name = 'embedder'"#;
+
+/// The remote `chat-model` for every topic and background job, and
+/// `local-model` for protected content, in a chat at `level`.
+async fn install(pool: &PgPool, fake: &Fake, level: u8) -> Folders {
+    let folders = Folders::new(pool, fake).await;
+    add(pool, &["local-model"]).await;
+    exec(pool, LOCAL).await;
+    exec(
+        pool,
+        &format!(
+            "UPDATE model_config SET topics = array_append(topics, 'background') WHERE name = 'chat-model';
+             UPDATE sessions SET protection_level = {level} WHERE id = '{CHAT}'"
+        ),
+    )
+    .await;
+    setting(
+        pool,
+        "modules.enabled",
+        &json!(["protection"]).to_string(),
+        "json",
+    )
+    .await;
+    folders
+}
+
+/// The models that were sent `marker`, each once: a chat model's id, or
+/// `embedder`.
+fn readers(fake: &Fake, marker: &str) -> Vec<String> {
+    let mut out: Vec<String> = fake
+        .chats
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|c| c["messages"].to_string().contains(marker))
+        .map(|c| c["model"].as_str().unwrap().to_owned())
+        .collect();
+    let embeds = fake.embeds.lock().unwrap();
+    if embeds.iter().any(|e| e.to_string().contains(marker)) {
+        out.push("embedder".into());
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// `/intake` writes its brief on the local model, and without one says why
+/// and keeps the answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_brief_of_a_protected_chat_is_written_by_a_local_model() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let _folders = install(&pool, &fake, 3).await;
+    let app = router(whole(&pool));
+    brief(&app, "BRIEF-ONE").await;
+    assert_eq!(asked(&fake, "BRIEF-ONE").await, "local-model");
+    exec(
+        &pool,
+        "UPDATE model_config SET is_enabled = false WHERE name = 'local-model'",
+    )
+    .await;
+    brief(&app, "BRIEF-TWO").await;
+    let kept: String = sqlx::query_scalar(
+        "SELECT string_agg(content, ' ') || (SELECT context::text FROM sessions WHERE id::text = $1) FROM messages",
+    )
+    .bind(CHAT)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(kept.contains("protection level 3"), "{kept}");
+    assert_eq!(readers(&fake, "BRIEF-ONE"), ["local-model"]);
+    assert_eq!(readers(&fake, "BRIEF-TWO"), Vec::<String>::new());
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// With more facts than fit, the message picks them through the embedder, and
+/// `list_tools` ranks by its query: neither reaches a remote one, and the turn
+/// and the tool answer all the same. At level 1 both do.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn recall_and_tool_search_of_a_protected_chat_do_not_reach_a_remote_embedder() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let ask_tools = |when: &str, query: &str| json!({"when": when, "content": "", "tool_calls": [call("lt", "list_tools", &json!({"query": query}))]});
+    let fake = Fake::start(vec![
+        ask_tools("RECALL-OPEN", "notes for QUERY-OPEN"),
+        ask_tools("RECALL-SHUT", "notes for QUERY-SHUT"),
+    ])
+    .await;
+    let _folders = install(&pool, &fake, 1).await;
+    exec(&pool, REMOTE_EMBEDDER).await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO memories (user_id, workspace_id, fact_type, content, embedding, embedding_version)
+             SELECT '{ALICE}', '{WS_A}', 'preference', 'FACT number ' || i, '[0.1,0.2,0.3]', 'nomic-embed-text' FROM generate_series(1, 30) i"
+        ),
+    )
+    .await;
+    setting(&pool, "agent.promptTier", "full", "string").await;
+    let app = router(whole(&pool));
+    let (status, body) = chat(&app, "RECALL-OPEN please").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    exec(
+        &pool,
+        &format!("UPDATE sessions SET protection_level = 3 WHERE id = '{CHAT}'"),
+    )
+    .await;
+    let (status, body) = chat(&app, "RECALL-SHUT please").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (facts, tools) = {
+        let chats = fake.chats.lock().unwrap();
+        let last = chats
+            .iter()
+            .rfind(|c| c["messages"].to_string().contains("QUERY-SHUT"))
+            .unwrap();
+        (
+            last["messages"].to_string().contains("FACT number"),
+            tool_results(last)["lt"].clone(),
+        )
+    };
+    let embedded = |marker: &str| readers(&fake, marker).contains(&"embedder".to_owned());
+    assert_eq!(
+        ["RECALL-OPEN", "QUERY-OPEN", "RECALL-SHUT", "QUERY-SHUT"].map(embedded),
+        [true, true, false, false]
+    );
+    assert!(facts, "facts are still handed over");
+    assert!(tools.contains("notes"), "{tools}");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// What an agent writes from a protected chat into a note is summarized and
+/// linked by the local model; a remote embedder gets neither the note, nor a
+/// search, nor the text links are suggested for. The note is saved in any
+/// case, and one a person typed is indexed as ever.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn notes_written_in_a_protected_chat_stay_off_remote_models() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let _folders = install(&pool, &fake, 3).await;
+    let state = state(&pool);
+    let app = router(Arc::clone(&state));
+    let run = executor(&state, turn()).await.unwrap();
+    let long = |marker: &str| {
+        format!(
+            "{marker} house rules. {}",
+            "Nobody runs inside. ".repeat(20)
+        )
+    };
+    let write = |title: &str, body: String| {
+        run("notes__write_note", json!({"title": title, "body": body})).unwrap()
+    };
+    write("House rules of the clinic", long("NOTE-LOCAL"))
+        .await
+        .unwrap();
+    write("Week", "Read [[LINK rules of the clinic]].".into())
+        .await
+        .unwrap();
+    assert_eq!(asked(&fake, "NOTE-LOCAL").await, "local-model");
+    assert_eq!(asked(&fake, "LINK TEXT").await, "local-model");
+    assert_eq!(readers(&fake, "NOTE-LOCAL"), ["embedder", "local-model"]);
+
+    exec(&pool, REMOTE_EMBEDDER).await;
+    let saved = write("Rules again", long("NOTE-SHUT")).await.unwrap();
+    let id = serde_json::from_str::<Value>(&saved).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    run(
+        "notes__capture_note",
+        json!({"text": "CAPTURE-SHUT call back"}),
+    )
+    .unwrap()
+    .await
+    .unwrap();
+    let _ = run("notes__search_notes", json!({"query": "SEARCH-SHUT"}))
+        .unwrap()
+        .await;
+    let _ = run("notes__suggest_links", json!({"note_id": id}))
+        .unwrap()
+        .await;
+    let typed = json!({"title": "Typed", "body": long("NOTE-TYPED")});
+    let (status, body) = request(&app, "POST", "/api/notes", typed).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for _ in 0..80 {
+        if readers(&fake, "NOTE-TYPED").contains(&"embedder".to_owned()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert_eq!(readers(&fake, "NOTE-TYPED"), ["chat-model", "embedder"]);
+    let seen = |marker: &str| {
+        let mut r = readers(&fake, marker);
+        r.retain(|m| m != "local-model");
+        r
+    };
+    assert_eq!(
+        ["NOTE-SHUT", "CAPTURE-SHUT", "SEARCH-SHUT"].map(seen),
+        [const { Vec::<String>::new() }; 3]
+    );
+    // The note remembers where it was written, whoever edits it next.
+    let edit = json!({"id": id, "title": "Rules again", "body": long("NOTE-SHUT edited")});
+    let (status, body) = request(&app, "POST", "/api/notes", edit).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    assert_eq!(seen("NOTE-SHUT edited"), Vec::<String>::new());
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// Distilling a skill from a protected chat, and merging it into the proposal
+/// it repeats, is the local model's work; a remote embedder gets no
+/// description of it. Without a local model the tool says why.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_skill_is_distilled_and_merged_by_a_local_model() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let skill = |marker: &str| {
+        let text = json!({"name": "answer-callers", "description": format!("{marker} answer callers"),
+            "content": format!("{marker} 1. Pick up. 2. Greet.")});
+        json!({"when": "DISTILL-MARK", "content": text.to_string()})
+    };
+    let merged =
+        json!({"verdict": "merged", "description": "MERGED callers", "content": "1. Pick up."});
+    let fake = Fake::start(vec![
+        skill("SKILL-ONE"),
+        skill("SKILL-TWO"),
+        json!({"when": "INCOMING", "content": merged.to_string()}),
+    ])
+    .await;
+    let _folders = install(&pool, &fake, 3).await;
+    exec(&pool, REMOTE_EMBEDDER).await;
+    exec(
+        &pool,
+        &format!("INSERT INTO messages (session_id, role, content) VALUES ('{CHAT}', 'user', 'DISTILL-MARK how we answer callers')"),
+    )
+    .await;
+    let state = whole(&pool);
+    // The router binds the install the proposals are embedded with.
+    let _app = router(Arc::clone(&state));
+    let run = executor(&state, turn()).await.unwrap();
+    let distill = || {
+        run(
+            "skill-distill__distill_skill",
+            json!({"source": "conversation"}),
+        )
+        .unwrap()
+    };
+    let first = distill().await.unwrap();
+    assert!(first.contains("answer-callers"), "{first}");
+    distill().await.unwrap();
+    assert_eq!(
+        ["DISTILL-MARK", "SKILL-ONE", "SKILL-TWO", "MERGED"].map(|m| readers(&fake, m)),
+        [
+            vec!["local-model".to_owned()],
+            vec!["local-model".to_owned()],
+            vec!["local-model".to_owned()],
+            vec![]
+        ]
+    );
+    let asked = fake.chats.lock().unwrap().len();
+    exec(
+        &pool,
+        "UPDATE model_config SET is_enabled = false WHERE name = 'local-model'",
+    )
+    .await;
+    let refused = format!("{:?}", distill().await);
+    assert!(refused.contains("protection level 3"), "{refused}");
+    assert_eq!(fake.chats.lock().unwrap().len(), asked);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}

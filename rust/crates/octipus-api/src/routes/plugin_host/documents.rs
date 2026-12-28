@@ -9,6 +9,7 @@ use axum::body::Bytes;
 use axum::extract::Path;
 use axum::http::StatusCode;
 use axum::response::Response;
+use octipus_models::content::Content;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
@@ -201,6 +202,7 @@ fn document_dir(root: &FsPath, a: &Authorized) -> PathBuf {
 
 /// `indexDocument`: fail-soft; without an embedding model the document is
 /// recorded for the catch-up (an update's earlier passages removed first).
+#[allow(clippy::too_many_arguments)] // the document's whole shape
 async fn index_document(
     db: &PgPool,
     a: &Authorized,
@@ -208,6 +210,7 @@ async fn index_document(
     path: &str,
     text: &str,
     replace: bool,
+    level: u8,
 ) {
     let owner = octipus_rag::KnowledgeOwner::User {
         owner_user_id: a.principal.user_id.clone(),
@@ -232,6 +235,7 @@ async fn index_document(
                 text,
                 &metadata,
                 Some(id),
+                Content::of_level(Some(i64::from(level))),
             )
             .await;
         }
@@ -322,7 +326,7 @@ pub(crate) async fn documents_create(h: Host, bytes: Bytes) -> Response {
             // `void indexDocument(...)`: after the answer.
             let a2 = Authorized { grant: std::sync::Arc::clone(&a.grant), principal: a.principal.clone(), db: a.db.clone() };
             let (id, path_text) = (id.clone(), path_text.clone());
-            tokio::spawn(async move { index_document(&db, &a2, &id, &path_text, &content, false).await; });
+            tokio::spawn(async move { index_document(&db, &a2, &id, &path_text, &content, false, level).await; });
         }
         Ok(Out::ok(json!({ "id": id, "name": name, "protectionLevel": level, "size": size }))
             .detail("documentId", id.clone()))
@@ -421,7 +425,7 @@ pub(crate) async fn documents_update(h: Host, Path(id): Path<String>, bytes: Byt
                 };
                 let (doc_id, path) = (doc_id.clone(), path.clone());
                 tokio::spawn(async move {
-                    index_document(&db, &a2, &doc_id, &path, &content, true).await;
+                    index_document(&db, &a2, &doc_id, &path, &content, true, level).await;
                 });
             }
             Ok(with_id(Out::ok(json!({

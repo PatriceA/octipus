@@ -92,6 +92,13 @@ impl VoiceHost for ApiVoice {
             }
             .into(),
         );
+        // Its level decides which models hear, word and speak the call.
+        if !request.session_id.is_empty() {
+            metadata.insert(
+                telephony::CALLER_SESSION.into(),
+                request.session_id.clone().into(),
+            );
+        }
         // For `create_call`, which the tool's CallSession cannot carry.
         metadata.insert("from".into(), from.into());
         metadata.insert("to".into(), to.into());

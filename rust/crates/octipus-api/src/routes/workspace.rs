@@ -15,6 +15,7 @@ use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{Method, StatusCode};
+use octipus_models::content::Content;
 use octipus_models::js;
 use octipus_tools::paths::resolve;
 use octipus_tools::repos::{
@@ -763,6 +764,8 @@ pub(crate) async fn index_repo_knowledge(
                     document_id: None,
                     repo_id: Some(id),
                 },
+                // Files of a registered repository carry no level.
+                Content::unprotected(),
             )
             .await?;
         }

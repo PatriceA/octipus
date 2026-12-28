@@ -12,6 +12,7 @@ use fake_provider::FakeProvider;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use octipus_models::content::Content;
 use octipus_models::embed::{EmbedContext, EmbedHost, EmbedUsage, NO_EMBEDDING_MODEL, embed};
 use octipus_models::image_lane::ModelRow;
 use octipus_models::vision::{LiteLlmProxy, default_base_url};
@@ -137,7 +138,7 @@ impl EmbedHost for Host {
     async fn assert_may_leave(
         &self,
         row: &ModelRow,
-        _session_id: Option<&str>,
+        _content: &Content,
         _via: &str,
     ) -> Result<(), String> {
         // The stand-in for protection routing: Ollama is local, the rest is not.

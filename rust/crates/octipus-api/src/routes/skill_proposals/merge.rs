@@ -16,6 +16,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use octipus_agent::ChatModel;
 use octipus_memory::background::background_model;
+use octipus_models::content::Content;
 use octipus_models::registry::ModelConfigRow;
 use octipus_models::workspace::ResolveError;
 use octipus_models::{Message, Request};
@@ -92,6 +93,18 @@ pub(super) fn row(t: RowTuple) -> Row {
         source_refs: serde_json::from_str(&t.8).unwrap_or_default(),
         source_ref: t.9,
         exemplar_count: t.10,
+    }
+}
+
+impl Row {
+    /// The conversations the proposal was learned from.
+    async fn content(&self, db: &PgPool) -> Content {
+        match &self.source_ref {
+            Some(single) if self.source_refs.is_empty() => {
+                super::refs_content(db, std::slice::from_ref(single)).await
+            }
+            _ => super::refs_content(db, &self.source_refs).await,
+        }
     }
 }
 
@@ -350,7 +363,9 @@ pub(super) async fn merge_into(
     refs: &[String],
     allow_distinct: bool,
 ) -> Result<Fold, Failure> {
-    let reply = ask_merge_model(state, db, target, incoming, allow_distinct).await?;
+    let carries = target.content(db).await.and(incoming.content(db).await);
+    let reply =
+        ask_merge_model(state, db, target, incoming, allow_distinct, carries.clone()).await?;
     if reply == ModelReply::Distinct {
         tracing::info!(proposal_id = %target.id, incoming = %incoming.name, "Skill proposal merge: the model says it is a different skill");
         return Ok(Fold::Distinct);
@@ -380,7 +395,7 @@ pub(super) async fn merge_into(
         _ => None,
     };
     let embedding = match &text {
-        Some((d, _)) => embedding_of(db, &target.name, d, &target.id).await,
+        Some((d, _)) => embedding_of(db, &target.name, d, &target.id, carries).await,
         None => None,
     };
     let mut tx = db.begin().await?;
@@ -463,14 +478,20 @@ fn append_source_refs(existing: &[String], added: &[String]) -> Vec<String> {
 
 /// `embeddingOf`: the merged text's embedding, `None` without the capability
 /// or when it cannot be computed (refilled by a later dedup).
-async fn embedding_of(db: &PgPool, name: &str, description: &str, id: &str) -> Option<Vec<f64>> {
+async fn embedding_of(
+    db: &PgPool,
+    name: &str,
+    description: &str,
+    id: &str,
+    carries: Content,
+) -> Option<Vec<f64>> {
     if !super::super::knowledge::embedding_on(db)
         .await
         .unwrap_or(false)
     {
         return None;
     }
-    match crate::note_embed::embed_document(&format!("{name}\n{description}")).await {
+    match crate::note_embed::embed_document(&format!("{name}\n{description}"), carries).await {
         Ok(v) => Some(v),
         Err(err) => {
             tracing::warn!(%err, proposal_id = id, "Skill proposal merge: could not embed the merged text; it is embedded on the next dedup");
@@ -498,6 +519,7 @@ async fn ask_merge_model(
     target: &Row,
     incoming: &Row,
     allow_distinct: bool,
+    carries: Content,
 ) -> Result<ModelReply, Failure> {
     let input = json!({
         "allowDistinct": allow_distinct,
@@ -515,6 +537,7 @@ async fn ask_merge_model(
         None,
         "skill-proposal-merge",
         &target.id,
+        carries,
     )
     .await?;
     Ok(match call {
@@ -528,7 +551,8 @@ async fn ask_merge_model(
 pub(super) enum Call {
     Reply(String, String),
     NoModel,
-    /// The workspace sets a model that cannot be used; why.
+    /// The workspace sets a model that cannot be used, or no model may read
+    /// the texts; why.
     Unusable(String),
     ModelError,
 }
@@ -545,6 +569,7 @@ pub(super) async fn call_merge_model(
     workspace: Option<&str>,
     request_type: &str,
     log_id: &str,
+    carries: Content,
 ) -> Result<Call, Failure> {
     let system = format!("{}\n\n{prompt}", octipus_agent::prompt::SECURITY_PREAMBLE);
     call_background(
@@ -557,12 +582,14 @@ pub(super) async fn call_merge_model(
         request_type,
         log_id,
         (0.0, None),
+        carries,
     )
     .await
 }
 
 /// One JSON-mode call on the `background` topic's model: `(temperature,
-/// output cap)` in `sampling`, the cap bounded by the row's own.
+/// output cap)` in `sampling`, the cap bounded by the row's own. A local model
+/// answers where the level of `carries` keeps the texts from the bound one.
 #[allow(clippy::too_many_arguments)] // one call's whole shape
 pub(super) async fn call_background(
     state: &Arc<AppState>,
@@ -574,6 +601,7 @@ pub(super) async fn call_background(
     request_type: &str,
     log_id: &str,
     sampling: (f64, Option<i64>),
+    carries: Content,
 ) -> Result<Call, Failure> {
     let model = match background_model(db, user, workspace).await {
         Ok(Some(model)) => model,
@@ -584,9 +612,16 @@ pub(super) async fn call_background(
         }
         Err(ResolveError::Db(err)) => return Err(err.into()),
     };
+    let (model, provider) = match KeyedProvider::for_job(state, model, carries, user).await {
+        Ok(job) => job,
+        Err(why) => {
+            tracing::warn!(%why, id = log_id, request_type, "Merge model call refused");
+            return Ok(Call::Unusable(why));
+        }
+    };
     Ok(
         match complete(
-            state,
+            &provider,
             db,
             &model,
             system,
@@ -610,7 +645,7 @@ pub(super) async fn call_background(
 /// `callMergeModel`: one JSON-mode call, its usage logged for `workspace`.
 #[allow(clippy::too_many_arguments)] // one call's whole shape
 async fn complete(
-    state: &Arc<AppState>,
+    provider: &KeyedProvider,
     db: &PgPool,
     row: &ModelConfigRow,
     system: String,
@@ -634,10 +669,7 @@ async fn complete(
         user_id: Some(user.to_owned()),
         ..Request::default()
     };
-    let done = KeyedProvider::new(state, row.clone())
-        .complete(&req)
-        .await
-        .map_err(|e| e.message)?;
+    let done = provider.complete(&req).await.map_err(|e| e.message)?;
     log_job_usage(db, row, &done.usage, user, workspace, request_type).await;
     Ok((done.content, done.finish_reason))
 }

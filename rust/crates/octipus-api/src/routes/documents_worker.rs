@@ -17,9 +17,10 @@
 //! - `docx` becomes plain paragraphs with `#` headings and `-` list items
 //!   rather than mammoth's full markdown.
 //! - A protected document (level ≥ 2, protection module on) is categorised
-//!   and summarised only by models that run locally; with none, it is filed
-//!   as `other` without a summary (the `documents.categorize` decision site
-//!   is asked first, under its own privacy gate, as in Node).
+//!   and summarised only by models that run locally. With none, one at level
+//!   3-4 fails with the reason and one at level 2 is filed as `other` without
+//!   a summary (the `documents.categorize` decision site is asked first, under
+//!   its own privacy gate, as in Node). One without a level counts as 4.
 //! - Provider-native OCR endpoints (`provider.ocr`) are not called; the OCR
 //!   lane runs through `completeVision`.
 
@@ -30,6 +31,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use octipus_agent::ChatModel;
+use octipus_models::content::Content;
 use octipus_models::image_lane::{ModelRow, bound_to};
 use octipus_models::registry::{ModelConfigRow, ModelRegistry};
 use octipus_models::vision::{VisionHost, VisionRequest, complete_vision, resolve_see};
@@ -304,7 +306,14 @@ struct Doc {
     original_name: String,
     mime_type: String,
     storage_path: String,
-    protection_level: i32,
+    /// `None`: nobody classified it.
+    protection_level: Option<i16>,
+}
+
+impl Doc {
+    fn content(&self) -> Content {
+        Content::of_level(self.protection_level.map(i64::from))
+    }
 }
 
 /// `(user, workspace, original name, mime type, storage path, level)`.
@@ -325,7 +334,7 @@ async fn find_doc(db: &PgPool, id: &str) -> Result<Option<Doc>, sqlx::Error> {
             original_name,
             mime_type,
             storage_path,
-            protection_level: i32::from(level.unwrap_or(0)),
+            protection_level: level,
         },
     ))
 }
@@ -375,7 +384,7 @@ struct Gate {
 }
 
 impl Gate {
-    async fn load(state: &AppState, db: &PgPool, level: i32) -> Self {
+    async fn load(state: &AppState, db: &PgPool, level: i64) -> Self {
         let settings = match state.native.as_ref() {
             Some(n) => n.settings().current().await,
             None => None,
@@ -475,7 +484,7 @@ async fn process_doc(
     set_status(db, id, "processing", None).await.map_err(e)?;
     let strategy = classify(&doc.mime_type, &doc.original_name);
     tracing::info!(document_id = id, ?strategy, "Extraction strategy selected");
-    let gate = Gate::load(state, db, doc.protection_level).await;
+    let gate = Gate::load(state, db, doc.content().level()).await;
     let path = FsPath::new(&doc.storage_path);
     let text = match strategy {
         Strategy::Structured => {
@@ -507,19 +516,29 @@ async fn process_doc(
         )
         .into());
     }
-    let model = gate.text_row(
-        ModelRegistry::new(db.clone())
-            .get_default_model()
-            .await
-            .ok()
-            .flatten(),
-    );
+    let default = ModelRegistry::new(db.clone())
+        .get_default_model()
+        .await
+        .ok()
+        .flatten();
+    let bound = default.is_some();
+    let model = gate.text_row(default);
+    let carries = doc.content();
+    if bound && model.is_none() && carries.level() >= crate::protection_policy::CONFIDENTIAL {
+        return Err(crate::protection_policy::refusal_for(
+            &carries,
+            carries.level(),
+            "no local model is set up to sort and summarize it",
+        )
+        .into());
+    }
     let category = categorize(
         state,
         model.as_ref(),
         &text,
         &doc.original_name,
         &doc.user_id,
+        &carries,
     )
     .await;
     let summary = summarize(
@@ -528,6 +547,7 @@ async fn process_doc(
         &text,
         &doc.original_name,
         &doc.user_id,
+        &carries,
     )
     .await;
     let image_derived = strategy == Strategy::Ocr && doc.mime_type != "application/pdf";
@@ -1321,6 +1341,7 @@ fn head(text: &str, n: usize) -> String {
     text.chars().take(n).collect()
 }
 
+#[allow(clippy::too_many_arguments)] // one call's whole shape
 async fn complete(
     state: &Arc<AppState>,
     row: &ModelConfigRow,
@@ -1329,6 +1350,7 @@ async fn complete(
     temperature: f64,
     max_tokens: u32,
     user: &str,
+    carries: &Content,
 ) -> Result<String, String> {
     let mut extra = Map::new();
     extra.insert("think".into(), false.into());
@@ -1341,7 +1363,7 @@ async fn complete(
         user_id: Some(user.to_owned()),
         ..Request::default()
     };
-    let done = KeyedProvider::new(state, row.clone())
+    let done = KeyedProvider::new(state, row.clone(), carries.clone())
         .complete(&req)
         .await
         .map_err(|e| e.message)?;
@@ -1422,7 +1444,12 @@ const CATEGORY_CRITERIA: [(&str, &str); 10] = [
 
 /// `decide(DOC_CATEGORY_SITE, …)` then `choiceOf(…, 'category')`: the
 /// decision model's label, `None` when it is unbound, unsure or blocked.
-async fn decided_category(state: &AppState, text: &str, filename: &str) -> Option<String> {
+async fn decided_category(
+    state: &AppState,
+    text: &str,
+    filename: &str,
+    carries: &Content,
+) -> Option<String> {
     let host = InstallHost::load(state).await.ok()?;
     let criteria: Map<String, Value> = CATEGORY_CRITERIA
         .iter()
@@ -1436,7 +1463,7 @@ async fn decided_category(state: &AppState, text: &str, filename: &str) -> Optio
     let answers = host
         .decide(
             crate::install_host::decision::DOC_CATEGORY,
-            None,
+            carries,
             json!({ "filename": filename, "content": head(text, 20_000) }),
             questions,
         )
@@ -1453,8 +1480,9 @@ async fn categorize(
     text: &str,
     filename: &str,
     user: &str,
+    carries: &Content,
 ) -> String {
-    if let Some(category) = decided_category(state, text, filename).await {
+    if let Some(category) = decided_category(state, text, filename, carries).await {
         return category;
     }
     let Some(row) = row else {
@@ -1475,6 +1503,7 @@ async fn categorize(
         0.1,
         20,
         user,
+        carries,
     )
     .await
     {
@@ -1492,6 +1521,7 @@ async fn summarize(
     text: &str,
     filename: &str,
     user: &str,
+    carries: &Content,
 ) -> String {
     let Some(row) = row else {
         return String::new();
@@ -1504,6 +1534,7 @@ async fn summarize(
         0.3,
         200,
         user,
+        carries,
     )
     .await
     {
@@ -1567,8 +1598,18 @@ async fn index(
         );
         return Ok(());
     }
-    crate::note_embed::index_source(db, &owner, purpose, &source, text, &metadata, Some(id))
-        .await
+    let carries = doc.content();
+    let indexed = crate::note_embed::index_source(
+        db,
+        &owner,
+        purpose,
+        &source,
+        text,
+        &metadata,
+        Some(id),
+        carries,
+    );
+    indexed.await
         .map_err(|err| {
             tracing::error!(%err, document_id = id, "Knowledge indexing failed — document will be marked as failed");
             Failed::from(err)

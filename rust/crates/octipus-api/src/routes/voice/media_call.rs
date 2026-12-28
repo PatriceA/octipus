@@ -96,16 +96,23 @@ trait Voice: Send + Sync {
     fn speak(&self, text: String) -> BoxFuture<'static, Result<(u32, Vec<u8>), String>>;
 }
 
-struct LiveVoice(Arc<AppState>);
+struct LiveVoice {
+    state: Arc<AppState>,
+    /// The conversation the call belongs to: its level decides which engines
+    /// may hear and speak it.
+    session: Option<String>,
+}
 
 impl Voice for LiveVoice {
     fn listen(&self, call_id: &str) -> BoxFuture<'static, Result<(), String>> {
-        let (state, call_id) = (Arc::clone(&self.0), call_id.to_owned());
+        let (state, call_id) = (Arc::clone(&self.state), call_id.to_owned());
+        let session = self.session.clone();
         Box::pin(async move {
             // ponytail: every engine transcribes each utterance whole; a
             // live (realtime) engine's continuous hearing is 3j-3b-7d's.
             let sp = Speech::new(&state).map_err(|e| e.to_string())?;
             let req = SpeechReq {
+                session: session.as_deref(),
                 allow_hosted: true,
                 ..SpeechReq::default()
             };
@@ -121,10 +128,12 @@ impl Voice for LiveVoice {
     }
 
     fn transcribe(&self, pcm: Vec<u8>) -> BoxFuture<'static, Result<String, String>> {
-        let state = Arc::clone(&self.0);
+        let state = Arc::clone(&self.state);
+        let session = self.session.clone();
         Box::pin(async move {
             let sp = Speech::new(&state).map_err(|e| e.to_string())?;
             let req = SpeechReq {
+                session: session.as_deref(),
                 allow_hosted: true,
                 ..SpeechReq::default()
             };
@@ -138,8 +147,9 @@ impl Voice for LiveVoice {
     }
 
     fn speak(&self, text: String) -> BoxFuture<'static, Result<(u32, Vec<u8>), String>> {
-        let state = Arc::clone(&self.0);
-        Box::pin(async move { speak(&state, &text).await })
+        let state = Arc::clone(&self.state);
+        let session = self.session.clone();
+        Box::pin(async move { speak(&state, &text, session.as_deref()).await })
     }
 }
 
@@ -810,8 +820,13 @@ impl MediaCall {
 // ponytail: an engine that streams PCM is read to its end before the first
 // frame leaves; feed the encoder chunk by chunk if a long sentence's first
 // audio comes too late.
-async fn speak(state: &Arc<AppState>, text: &str) -> Result<(u32, Vec<u8>), String> {
+async fn speak(
+    state: &Arc<AppState>,
+    text: &str,
+    session: Option<&str>,
+) -> Result<(u32, Vec<u8>), String> {
     let req = SpeechReq {
+        session,
         allow_hosted: true,
         ..SpeechReq::default()
     };
@@ -1025,7 +1040,10 @@ async fn start_call(
     };
     let media = MediaCall::new(
         Arc::clone(state),
-        Arc::new(LiveVoice(Arc::clone(state))),
+        Arc::new(LiveVoice {
+            state: Arc::clone(state),
+            session: telephony::session_of(&call.id),
+        }),
         call.id.clone(),
         silence_ms,
         barge_in,

@@ -449,3 +449,36 @@ async fn families_against_postgres() {
 
     let _ = std::fs::remove_dir_all(&docs);
 }
+
+/// A document a package saves is indexed at its level: a remote embedder gets
+/// a public one and not a confidential one, which is saved all the same.
+#[tokio::test]
+async fn a_packages_document_is_indexed_at_its_level() {
+    let (_pg, pool) = start_pg_as("plugin-host-levels").await;
+    seed(&pool).await;
+    let docs = tempfile::tempdir().unwrap();
+    seed_more(&pool, docs.path().to_str().unwrap()).await;
+    let models = crate::protection_policy::pg_tests::Models::install(&pool).await;
+    let state = std::sync::Arc::new(crate::AppState::new(None, None).unwrap().with_native(
+        crate::pipeline::Native::new(pool.clone(), octipus_core::config::Env::new()),
+    ));
+    crate::note_embed::bind(&state);
+    let app = app(pool.clone());
+    let key = EgressKey::register("host-demo");
+    let h = headers(key.key(), WS, 4);
+    for (marker, level) in [("PLUGIN-SHUT", 3), ("PLUGIN-OPEN", 1)] {
+        let body =
+            json!({"name": marker, "content": format!("{marker} text"), "protectionLevel": level});
+        let (s, b) = call(&app, &h, "POST", "/api/plugin-host/documents", Some(body)).await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+    }
+    for _ in 0..100 {
+        if !models.readers("PLUGIN-OPEN").is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let read = |marker: &str| models.readers(marker).contains(&"embedder".to_owned());
+    assert_eq!(["PLUGIN-OPEN", "PLUGIN-SHUT"].map(read), [true, false]);
+}

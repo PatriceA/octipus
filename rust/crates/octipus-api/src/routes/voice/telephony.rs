@@ -1450,7 +1450,12 @@ pub(crate) struct PhoneReply {
 /// What the flow asks of the install (`ctx.line`, `ctx.reply`).
 pub(crate) trait FlowHost: Send + Sync {
     /// `prepareSpokenLine(text, audioBase, stock)`.
-    fn line<'a>(&'a self, text: &'a str, stock: bool) -> futures_util::future::BoxFuture<'a, Line>;
+    fn line<'a>(
+        &'a self,
+        call_id: &'a str,
+        text: &'a str,
+        stock: bool,
+    ) -> futures_util::future::BoxFuture<'a, Line>;
     /// `generatePhoneReply(call, speech)`.
     fn reply<'a>(
         &'a self,
@@ -1558,6 +1563,22 @@ pub(crate) fn record_turn(call_id: &str, role: &str, text: &str) {
     }
 }
 
+/// What is said on the held call: the conversation the full assistant answers
+/// it in, or the one whose agent placed it.
+pub(crate) fn session_of(call_id: &str) -> Option<String> {
+    let all = calls();
+    let c = all.iter().find(|c| c.id == call_id)?;
+    c.metadata
+        .get("assistant")
+        .and_then(|a| a["sessionId"].as_str())
+        .or_else(|| c.metadata.get(CALLER_SESSION).and_then(Value::as_str))
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+/// The conversation whose agent placed the call, in its metadata.
+pub(crate) const CALLER_SESSION: &str = "callerSessionId";
+
 /// The held call's history and own prompt (`metadata.expertPrompt`).
 pub(crate) fn conversation(call_id: &str) -> (Vec<(String, String)>, Option<String>) {
     let all = calls();
@@ -1588,9 +1609,9 @@ pub(crate) fn conversation(call_id: &str) -> (Vec<(String, String)>, Option<Stri
 
 impl Flow<'_> {
     /// `ctx.line(text, stock)`: the host's, else the carrier's voice.
-    async fn say(&self, text: &str, stock: bool) -> Line {
+    async fn say(&self, call_id: &str, text: &str, stock: bool) -> Line {
         match self.host {
-            Some(h) => h.line(text, stock).await,
+            Some(h) => h.line(call_id, text, stock).await,
             None => Self::line(text),
         }
     }
@@ -1614,8 +1635,8 @@ impl Flow<'_> {
 
     async fn reprompt(&self) -> (Line, Line) {
         (
-            self.say(phrase("stillThere", self.lang()), true).await,
-            self.say(phrase("listening", self.lang()), true).await,
+            self.say("", phrase("stillThere", self.lang()), true).await,
+            self.say("", phrase("listening", self.lang()), true).await,
         )
     }
 
@@ -1690,7 +1711,9 @@ impl Flow<'_> {
                     Ok(r) => r,
                     Err(err) => {
                         tracing::error!(callId = %call.id, %err, "Phone reply failed");
-                        let say = self.say(phrase("trouble", self.lang()), true).await;
+                        let say = self
+                            .say(&call.id, phrase("trouble", self.lang()), true)
+                            .await;
                         return p
                             .instruct(
                                 &call.provider_call_id,
@@ -1706,7 +1729,7 @@ impl Flow<'_> {
                     let say = if reply.text.is_empty() {
                         None
                     } else {
-                        Some(self.say(&reply.text, false).await)
+                        Some(self.say(&call.id, &reply.text, false).await)
                     };
                     return p
                         .instruct(
@@ -1721,9 +1744,10 @@ impl Flow<'_> {
                         .await;
                 }
                 let say = if reply.text.is_empty() {
-                    self.say(phrase("didNotCatch", self.lang()), true).await
+                    self.say(&call.id, phrase("didNotCatch", self.lang()), true)
+                        .await
                 } else {
-                    self.say(&reply.text, false).await
+                    self.say(&call.id, &reply.text, false).await
                 };
                 p.instruct(
                     &call.provider_call_id,
@@ -1832,7 +1856,7 @@ impl Flow<'_> {
             None
         } else {
             let stock = pending == phrase("greeting", self.lang());
-            Some(self.say(&pending, stock).await)
+            Some(self.say(&call.id, &pending, stock).await)
         };
         if call.direction == "inbound"
             && conversation

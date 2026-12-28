@@ -13,6 +13,7 @@ use std::sync::{Arc, LazyLock};
 use axum::Extension;
 use axum::extract::State;
 use axum::http::StatusCode;
+use octipus_models::content::Content;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{AssertSqlSafe, PgPool};
@@ -22,6 +23,7 @@ use super::merge::{
     is_recurring, learning, promote_if_eligible, read_json, row,
 };
 use crate::AppState;
+use crate::note_embed::note_content;
 use crate::pipeline::{Failure, Principal, Reply, js_trim};
 use crate::routes::notes::{OWNER, ROW_JSON};
 use crate::routes::notes_write::{SaveInput, Scope, save};
@@ -315,7 +317,7 @@ fn better_target(p: &(Row, String), q: &(Row, String)) -> bool {
 // ponytail: one row at a time where Node embeds batches of 20 concurrently;
 // batch it if a large backfill gets slow.
 async fn embed_rows<F, Fut>(
-    rows: Vec<(String, String, String)>,
+    rows: Vec<(String, String, String, Content)>,
     component: &str,
     store: F,
 ) -> Result<usize, Failure>
@@ -324,8 +326,8 @@ where
     Fut: std::future::Future<Output = Result<(), sqlx::Error>>,
 {
     let mut embedded = 0;
-    for (i, (id, name, description)) in rows.into_iter().enumerate() {
-        match crate::note_embed::embed_document(&format!("{name}\n{description}")).await {
+    for (i, (id, name, description, carries)) in rows.into_iter().enumerate() {
+        match crate::note_embed::embed_document(&format!("{name}\n{description}"), carries).await {
             Ok(v) => {
                 store(id, name, description, json!(v).to_string()).await?;
                 embedded += 1;
@@ -356,15 +358,18 @@ pub(super) async fn ensure_skill_embeddings(db: &PgPool) -> Result<usize, Failur
     )
     .fetch_all(db)
     .await?;
-    let stale = all
-        .into_iter()
-        .filter(|(id, name, description, hash, missing)| {
-            !id.starts_with("external:")
-                && (*missing
-                    || hash.as_deref() != Some(description_hash(name, description).as_str()))
-        })
-        .map(|(id, name, description, ..)| (id, name, description))
-        .collect();
+    let mut stale = Vec::new();
+    for (id, name, description, ..) in
+        all.into_iter()
+            .filter(|(id, name, description, hash, missing)| {
+                !id.starts_with("external:")
+                    && (*missing
+                        || hash.as_deref() != Some(description_hash(name, description).as_str()))
+            })
+    {
+        let carries = super::skill_content(db, &id).await;
+        stale.push((id, name, description, carries));
+    }
     embed_rows(stale, "skill-embeddings", |id, name, description, vector| async move {
         sqlx::query(
             "UPDATE skills SET description_embedding = $2::vector, description_hash = $3, updated_at = now() WHERE id = $1",
@@ -390,8 +395,8 @@ pub(super) async fn ensure_proposal_embeddings(db: &PgPool, user: &str) -> Resul
     if !crate::routes::knowledge::embedding_on(db).await? {
         return Ok(0);
     }
-    let rows: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT id::text, name, description FROM skill_proposals
+    let found: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT id::text, name, description, source_refs::text FROM skill_proposals
           WHERE user_id = $1::uuid AND kind <> 'patch' AND embedding IS NULL
             AND (status IN ('pending', 'candidate') OR (status = 'rejected' AND rejected_until > now()))
           ORDER BY created_at DESC",
@@ -399,6 +404,15 @@ pub(super) async fn ensure_proposal_embeddings(db: &PgPool, user: &str) -> Resul
     .bind(user)
     .fetch_all(db)
     .await?;
+    let mut rows = Vec::with_capacity(found.len());
+    for (id, name, description, refs) in found {
+        let carries = super::refs_content(
+            db,
+            &serde_json::from_str::<Vec<String>>(&refs).unwrap_or_default(),
+        )
+        .await;
+        rows.push((id, name, description, carries));
+    }
     embed_rows(rows, "proposal-embeddings", |id, name, description, vector| async move {
         // Only while the text is the one embedded.
         sqlx::query(
@@ -692,6 +706,9 @@ async fn decide_lesson_merge(
     };
     let input = json!({ "allowDistinct": allow_distinct, "existing": side(target), "incoming": side(absorbed) }).to_string();
     let id = text(target, "id");
+    let carries = note_content(db, target)
+        .await
+        .and(note_content(db, absorbed).await);
     let call = call_merge_model(
         state,
         db,
@@ -701,6 +718,7 @@ async fn decide_lesson_merge(
         target.get("workspaceId").and_then(Value::as_str),
         "lesson-note-merge",
         id,
+        carries,
     )
     .await?;
     let reply = match call {
@@ -840,6 +858,8 @@ async fn write_lesson_merge(
             defer_index: false,
             created_by_agent_id: None,
             refuse_markers: false,
+            // The target's own sessions are read from the note.
+            carries: Content::written_in(incoming.sessions.iter().cloned()),
         },
     )
     .await?

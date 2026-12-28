@@ -25,6 +25,7 @@ use octipus_memory::judge::{JudgeAction, JudgeContext, judge_and_apply};
 use octipus_memory::owner_messages::verify_owner_quotes;
 use octipus_memory::pii::filter_pii;
 use octipus_memory::timezone::{date_only_to_end_of_day, owner_timezone};
+use octipus_models::content::Content;
 use octipus_models::estimate_tokens;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -354,16 +355,27 @@ fn redact(text: &str, max: usize) -> String {
     filter_pii(&clip(text, max)).0
 }
 
+/// Whether `content` is at most at `ceiling` (`None`: any level is).
+async fn fits(db: &PgPool, content: &Content, ceiling: Option<i64>) -> bool {
+    match ceiling {
+        Some(ceiling) => crate::protection_policy::level_of(db, content).await <= ceiling,
+        None => true,
+    }
+}
+
 /// `gatherReviewContext` without embeddings: the most recent open proposals,
 /// learned-skill names and lesson notes, nearest-first interleaved within
-/// `MAX_EXISTING_CHARS` (`boundExisting`).
+/// `MAX_EXISTING_CHARS` (`boundExisting`). What was learned in a conversation
+/// above `ceiling` is left out: it would raise what the review carries.
+#[allow(clippy::too_many_lines)] // three lists, read, bounded and interleaved
 async fn gather_existing(
     db: &PgPool,
     user: &str,
     workspace: &str,
+    ceiling: Option<i64>,
 ) -> Result<Existing, sqlx::Error> {
-    let proposals: Vec<(String, String, String, String)> = sqlx::query_as(
-        "SELECT id::text, name, description, draft_prompt_template FROM skill_proposals
+    let mut proposals: Vec<(String, String, String, String, String)> = sqlx::query_as(
+        "SELECT id::text, name, description, draft_prompt_template, source_refs::text FROM skill_proposals
           WHERE user_id = $1::uuid AND kind::text <> 'patch' AND status::text IN ('pending', 'candidate')
           ORDER BY created_at DESC LIMIT 10",
     )
@@ -377,8 +389,10 @@ async fn gather_existing(
     .bind(user)
     .fetch_all(db)
     .await?;
-    let notes: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT n.id::text, n.title, n.body FROM notes n
+    let mut notes: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT n.id::text, n.title, n.body,
+                json_build_object('frontmatter', n.frontmatter, 'createdByAgentId', n.created_by_agent_id)::text
+           FROM notes n
           WHERE n.user_id::text = $1 AND n.workspace_id::text = $2 AND n.note_kind = 'lesson'
             AND n.archived_at IS NULL
             AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.id = n.workspace_id AND w.kind = 'shared')
@@ -388,10 +402,40 @@ async fn gather_existing(
     .bind(workspace)
     .fetch_all(db)
     .await?;
+    if ceiling.is_some() {
+        let mut kept = Vec::new();
+        for p in proposals {
+            let refs: Vec<String> = serde_json::from_str(&p.4).unwrap_or_default();
+            if fits(
+                db,
+                &crate::routes::skill_proposals::refs_content(db, &refs).await,
+                ceiling,
+            )
+            .await
+            {
+                kept.push(p);
+            }
+        }
+        proposals = kept;
+        let mut kept = Vec::new();
+        for n in notes {
+            let source: Value = serde_json::from_str(&n.3).unwrap_or_default();
+            if fits(
+                db,
+                &crate::note_embed::note_content(db, &source).await,
+                ceiling,
+            )
+            .await
+            {
+                kept.push(n);
+            }
+        }
+        notes = kept;
+    }
     let items: [Vec<(&str, Value, String)>; 3] = [
         proposals
             .iter()
-            .map(|(id, name, desc, draft)| {
+            .map(|(id, name, desc, draft, _)| {
                 let r = format!("proposal:{id}");
                 (
                     "proposals",
@@ -410,7 +454,7 @@ async fn gather_existing(
             .collect(),
         notes
             .iter()
-            .map(|(id, title, body)| {
+            .map(|(id, title, body, _)| {
                 let r = format!("note:{id}");
                 (
                     "notes",
@@ -815,6 +859,7 @@ async fn file_lesson(
             tags: vec!["session-learning".into()],
             frontmatter: extended.is_none().then(|| fm(1)),
             create_only: extended.is_none(),
+            carries: Content::of_session(session),
             ..SaveInput::default()
         },
     )
@@ -1205,7 +1250,18 @@ async fn run(
             .await
             .map_err(e)?
     };
-    let existing = match gather_existing(db, &job.user_id, &workspace).await {
+    let reviewer =
+        octipus_memory::background::background_model(db, &job.user_id, job.workspace_id.as_deref())
+            .await
+            .ok()
+            .flatten();
+    let ceiling = match &reviewer {
+        Some(row) => {
+            crate::protection_policy::ceiling(state, db, row, &Content::of_session(session)).await
+        }
+        None => None,
+    };
+    let existing = match gather_existing(db, &job.user_id, &workspace, ceiling).await {
         Ok(x) => x,
         Err(err) => {
             tracing::warn!(%err, job_id = %job.id, "Learning check: could not read existing skills, proposals and lesson notes; reviewing without them");
@@ -1311,8 +1367,11 @@ async fn run(
             u32::try_from(tokens).unwrap_or(1024),
             &job.user_id,
         );
-        let provider = crate::agent_host::KeyedProvider::new(state, model.clone())
-            .in_session(session.to_owned());
+        let provider = crate::agent_host::KeyedProvider::new(
+            state,
+            model.clone(),
+            Content::of_session(session),
+        );
         let model = &model;
         async move {
             let done = provider

@@ -72,6 +72,18 @@ labels reflect blast radius, not contract guarantees.
 - **A tool called through the API works again after a call that was cut off.** Every
   later call of the same person that way failed until an admin cleaned the database.
 
+- **Background work on protected content stays on local models.** With protection
+  levels on, some calls beside the chat's own answer did not know the level of what
+  they sent: the `/intake` brief, distilling and merging skills and lessons, the
+  category, summary and search index of documents and notes, link suggestions, the
+  search for remembered facts and tools, screenshots and page checks of the browser,
+  phone calls placed from a chat, and agents started by a plugin or an artifact.
+  They now follow the level of the chat or document: a local model does the work, or
+  it is left out with the reason. Unclassified documents count as strictly
+  confidential here too. At level 2, these calls and mail triage send placeholders
+  instead of names. Notes and skills indexed by a remote embedding model before the
+  update stay as they are. Update installs that use protection levels.
+
 - **Facts of a protected chat stay on local models.** With protection levels on, the
   automatic reading of a chat for facts to remember sent its text to the background
   model at any level, also a remote one, and the found fact to the embedding model. At

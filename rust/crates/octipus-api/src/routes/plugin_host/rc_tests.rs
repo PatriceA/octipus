@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use axum::Router;
 use axum::http::{HeaderMap, StatusCode};
 use octipus_core::config::Env;
+use octipus_models::content::Content;
 use octipus_security::vault::VaultKeyRow;
 use octipus_tools::egress_proxy::{EgressKey, HOST_API_EGRESS_HEADER, HOST_API_EGRESS_KEY_HEADER};
 use serde_json::{Value, json};
@@ -555,7 +556,7 @@ async fn web_connections_and_model_budget_against_postgres() {
         (s, b),
         (
             StatusCode::CONFLICT,
-            json!({"error": crate::protection_policy::refusal(3, "remote is not a local model"), "code": "protection_level"})
+            json!({"error": crate::protection_policy::refusal_for(&Content::of_level(Some(3)), 3, "remote is not a local model"), "code": "protection_level"})
         )
     );
     let a = audit_of(&pool, "model.complete").await;

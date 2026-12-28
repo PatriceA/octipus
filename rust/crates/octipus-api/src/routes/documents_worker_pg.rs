@@ -10,6 +10,7 @@ mod common;
 use std::sync::Arc;
 
 use octipus_core::config::Env;
+use octipus_models::content::Content;
 use sqlx::PgPool;
 
 use super::drain;
@@ -167,8 +168,17 @@ async fn document_completion_records_model_id_and_provider_metadata() {
             .unwrap()
             .with_native(Native::new(db.clone(), Env::new())),
     );
-    let completed =
-        super::complete(&state, &row, "Classify", "fixture".into(), 0.1, 20, USER).await;
+    let completed = super::complete(
+        &state,
+        &row,
+        "Classify",
+        "fixture".into(),
+        0.1,
+        20,
+        USER,
+        &Content::unprotected(),
+    )
+    .await;
     server.abort();
     assert_eq!(completed.unwrap(), "other");
 
@@ -263,4 +273,65 @@ async fn the_decision_model_categorises_documents_first() {
     assert_eq!(category.as_deref(), Some("invoices"));
     assert!(dir.path().join("invoices").join("bill.txt").exists());
     drop(pg);
+}
+
+/// A document at 3-4, an unclassified one included, is sorted, summarized and
+/// indexed by local models. Without one it fails with the reason, once.
+#[tokio::test]
+async fn protected_documents_are_read_by_local_models_or_fail_with_the_reason() {
+    use crate::protection_policy::pg_tests::World;
+    let w = World::start().await;
+    w.exec(&format!(
+        "DELETE FROM model_config WHERE name = 'decider';
+         INSERT INTO users (id, username) VALUES ('{USER}', 'd')"
+    ))
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let run = async |marker: &str, level: Option<i16>| {
+        let file = dir.path().join(format!("{marker}.txt"));
+        std::fs::write(
+            &file,
+            format!("{marker} report. {}", "Some words. ".repeat(40)),
+        )
+        .unwrap();
+        let (id, _) = doc(&w.db, file.to_str().unwrap(), "text/plain", "r.txt").await;
+        sqlx::query("UPDATE documents SET protection_level = $2 WHERE id = $1::uuid")
+            .bind(&id)
+            .bind(level)
+            .execute(&w.db)
+            .await
+            .unwrap();
+        drain(&w.state, &w.db).await.unwrap();
+        sqlx::query_as::<_, (String, Option<String>)>(
+            "SELECT status::text, metadata->>'error' FROM documents WHERE id = $1::uuid",
+        )
+        .bind(&id)
+        .fetch_one(&w.db)
+        .await
+        .unwrap()
+    };
+    let level_one = run("DOC-PUBLIC", Some(1)).await;
+    assert_eq!(level_one.0, "completed", "{level_one:?}");
+    assert_eq!(w.models.readers("DOC-PUBLIC"), ["embedder", "remote-chat"]);
+
+    // The embedder is remote: sorted here, but not searchable, and it says so.
+    let (status, why) = run("DOC-UNCLEAR", None).await;
+    assert_eq!(status, "failed");
+    assert!(why.unwrap_or_default().contains("protection level 4"));
+    assert_eq!(w.models.readers("DOC-UNCLEAR"), ["local-chat"]);
+
+    w.exec("UPDATE model_config SET metadata = '{}' WHERE name = 'embedder'")
+        .await;
+    let done = run("DOC-LOCAL", Some(3)).await;
+    assert_eq!(done.0, "completed", "{done:?}");
+    assert_eq!(w.models.readers("DOC-LOCAL"), ["embedder", "local-chat"]);
+
+    w.exec("UPDATE model_config SET is_enabled = false WHERE name = 'local-chat'")
+        .await;
+    let (status, why) = run("DOC-NOBODY", Some(3)).await;
+    assert_eq!(status, "failed");
+    let why = why.unwrap_or_default();
+    assert!(why.contains("protection level 3"), "{why}");
+    drain(&w.state, &w.db).await.unwrap();
+    assert_eq!(w.models.readers("DOC-NOBODY"), Vec::<String>::new());
 }

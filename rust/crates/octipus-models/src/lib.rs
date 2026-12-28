@@ -17,6 +17,7 @@ mod body;
 mod breaker;
 mod capabilities;
 mod client;
+pub mod content;
 mod cost;
 pub mod embed;
 mod failover;

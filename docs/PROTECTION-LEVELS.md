@@ -110,7 +110,8 @@ models gets their own local ones only.
 | A file attached in the chat | the sensitivity selected by the user before sending (1–4); unclassified files ask for a choice before reading |
 | `raise_protection_level` | the new level |
 
-Notes, tasks and contacts carry no level yet and raise nothing. The level is
+Notes, tasks and contacts carry no level of their own yet and raise nothing
+when they are read. The level is
 recorded whether or not the module is on, so switching it on later applies
 to what a session already read. It is kept in `sessions.protection_level`.
 
@@ -139,9 +140,14 @@ as 4 if protection is enabled later.
   data out, and names where to set one up and which one would be used.
 - **CLI agents** are not started for such a session. One already running when
   the level rises gets its further tool results withheld.
-- **The turn's helpers** (session compaction, memory extraction) follow the
-  session too: compaction runs on a local model, and memory extraction on a
-  remote model is refused.
+- **The turn's helpers** follow the session too. Session compaction, side
+  questions, the `/intake` brief, distilling a skill and the replies on a
+  phone call run on a local model instead. Memory extraction, the learning
+  review and the decision models are refused on a remote model. A helper that
+  is refused says why in its own result or in the log; the turn goes on.
+- **Recall and tool search** use the user's message as their query. Where a
+  remote embedding model may not get it, the remembered facts are picked by
+  age and use and the tools by keyword.
 - **Every model call** is checked once more before it leaves: completions and
   streams, embeddings, image descriptions, OCR and decision models. An
   embedding model cannot be swapped for another (its vectors would not match
@@ -156,7 +162,26 @@ way: a document at 3-4 (an unclassified one included) is read by local
 models. A remote native-OCR endpoint is skipped for the vision path, and the
 default model is replaced by a local one for the category and the summary.
 When a step finds no local model, the document is marked failed with the
-reason. Bind the `ocr`, `vision` and `embedding` topics to local models.
+reason; it is not tried again until someone starts it anew. The passages that
+indexing summarizes and embeds follow the same level. Bind the `ocr`, `vision` and `embedding` topics to local models.
+
+### Notes, lessons and skills
+
+A note has no level of its own. What an agent writes from a conversation
+follows that conversation's level: indexing a note, summarizing its passages,
+suggesting links for it, and comparing or merging lessons and proposed skills.
+The level is read when the work is done, so a conversation that rose later
+counts with its new level. When several texts go into one call, the highest
+level counts. A conversation that was deleted, or an agent that is no longer
+recorded, counts as unclear. A note keeps the protected conversations its text
+came from in its frontmatter (`writtenIn`), so a later edit by a person is
+indexed by the same rule.
+
+At 3-4 the texts are read by a local model. Without one, a note is kept but
+left out of the search index, a merge of two lessons or proposals is left
+undone, and a skill is not distilled; the reason is given. What a person types
+into a note, a skill that ships with the install and files of a repository
+carry no level.
 
 ## Pseudonymization (C6c)
 
@@ -254,7 +279,7 @@ Operator-configured MCP servers are not plugin packages and are not gated.
 
 ## Not yet
 
-- Memories and notes carry no level: a fact remembered from a level 4
+- Reading a memory or a note raises nothing: a fact remembered from a level 4
   conversation (extracted by a local model) can surface in a later
   conversation without raising it. Reading a document's file through the
   filesystem tools raises nothing either.

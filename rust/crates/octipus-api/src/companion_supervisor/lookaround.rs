@@ -7,6 +7,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use octipus_agent::ChatModel as _;
+use octipus_models::content::Content;
 use octipus_models::registry::{ModelRegistry, UsageCall};
 use octipus_models::{Funding, Message, Request, UsageOptions};
 use serde_json::{Map, Value, json};
@@ -368,7 +369,9 @@ async fn ask_model(
         user_id: Some(scope.user_id.clone()),
         ..Request::default()
     };
-    let done = crate::agent_host::KeyedProvider::new(state, row.clone())
+    // [`gather`] leaves out whatever carries a level.
+    let content = Content::unprotected();
+    let done = crate::agent_host::KeyedProvider::new(state, row.clone(), content)
         .complete(&request)
         .await
         .map_err(|err| err.message)?;
