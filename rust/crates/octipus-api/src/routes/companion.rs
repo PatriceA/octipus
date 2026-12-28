@@ -2798,6 +2798,11 @@ async fn queue_message(
     let data = message_schema(b).map_err(|i| zod(&i))?;
     no_templates(&data)?;
     let target = st(&data, "sessionId").to_owned();
+    let proof: Value = stamp
+        .basis
+        .as_deref()
+        .and_then(|b| serde_json::from_str(b).ok())
+        .unwrap_or_default();
     let incident_in = data.get("incidentId").and_then(Value::as_str);
     let mut tx = begin(state, &s).await?;
     let g = goal(&mut tx, &s, id, true).await?;
@@ -2813,6 +2818,7 @@ async fn queue_message(
         if !matches!(st(&a, "kind"), "message_session" | "steer_session")
             || st(&a, "sessionId") != target
             || a["message"] != data["message"]
+            || a["basis"]["startPlanRevision"] != proof["startPlanRevision"]
             || incident_in.is_some_and(|i| a["incidentId"].as_str() != Some(i))
         {
             return Err(fail(
@@ -2840,6 +2846,25 @@ async fn queue_message(
     let mut sources = vec![];
     for sid in &ids {
         sources.push(session(&mut tx, &s, sid).await?);
+    }
+    if proof["startPlanRevision"].is_number() {
+        let used: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM companion_actions a
+               JOIN companion_goals g ON g.id = a.goal_id
+              WHERE g.user_id = $1::uuid AND g.workspace_id = $2::uuid
+                AND a.basis->>'messageId' = $3 AND a.basis ? 'startPlanRevision')",
+        )
+        .bind(&s.user)
+        .bind(&s.ws)
+        .bind(proof["messageId"].as_str())
+        .fetch_one(&mut *tx)
+        .await?;
+        if used {
+            return Err(fail(
+                "conflict",
+                "This owner message already authorized a plan start",
+            ));
+        }
     }
     let Some(tgt) = sources.iter().find(|x| st(x, "id") == target).cloned() else {
         return Err(fail(

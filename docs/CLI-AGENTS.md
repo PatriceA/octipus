@@ -1068,19 +1068,17 @@ is not used here.
 
 #### Live messages for Antigravity (ACP)
 
-By default a message to a running Antigravity agent waits for its next Octipus
-tool result. Set the environment variable `OCTIPUS_ANTIGRAVITY_TRANSPORT=acp` and
-restart to run `agy acp` instead (Antigravity 1.5 or newer, tested with 1.6.3;
-an older one that reports its version ends the run at start and says so).
-A message then joins the running turn, and the model reads it with its next
-request. Conversations continue across both settings.
+Octipus defaults to `agy acp` when the configured executable reports a stable
+version of 1.6.4 or newer. A message joins the running turn, and the model reads
+it on its next request. The run's private Antigravity configuration gives the
+scoped MCP server a 7,200-second timeout.
 
-It is off by default because Antigravity ends every tool call after 3 minutes in
-this mode, and has no setting for that. For a longer call Octipus answers after
-150 seconds that the tool is still running, and gives the model a tool
-`wait_for_tool` to collect the result. The call itself is not repeated. Each
-extra wait costs one model request and counts as a turn, so runs that wait long
-for child agents or builds are better off with the default.
+Older or unrecognized versions default to stream-json. Set
+`OCTIPUS_ANTIGRAVITY_TRANSPORT=stream-json` and restart to force that transport
+on any version. Explicit `OCTIPUS_ANTIGRAVITY_TRANSPORT=acp` on an older version
+keeps the existing ACP mode, where long calls hand off to `wait_for_tool`
+after 150 seconds. Below 1.5, an ACP run that reports its version ends at start
+and says so. Conversations continue across both transports.
 
 The same private home, settings and `octipus-managed` agent apply. Over ACP
 Antigravity does not report which agent it loaded, so Octipus refuses every

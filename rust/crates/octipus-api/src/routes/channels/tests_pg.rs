@@ -2198,6 +2198,9 @@ async fn a_reply_to_a_routines_message_carries_its_conversation_on() {
         .execute(&db)
         .await
         .unwrap();
+    crate::pipeline::workspace::ensure_personal_default(&db, USER)
+        .await
+        .unwrap();
     let hook: String = sqlx::query_scalar(
         "INSERT INTO hooks (user_id, name, trigger, trigger_config, action, action_config)
          VALUES ($1::uuid, 'Morning brief', 'schedule', '{}', 'spawn_agent',
@@ -2222,7 +2225,14 @@ async fn a_reply_to_a_routines_message_carries_its_conversation_on() {
             .position(|(_, b)| b["text"].as_str().is_some_and(|t| t.contains(needle)))
             .map(|i| (1001 + i).to_string())
     };
-    let result = number("Public answer").expect("the result was sent");
+    let result =
+        number("Reply to this message to continue").expect("the result explains how to reply");
+    assert_eq!(
+        super::continues::session(&db, "telegram", USER, "other-chat", &result)
+            .await
+            .unwrap(),
+        None
+    );
     let say = |text: &str, id: &str, in_reply_to: Option<String>| {
         super::inbound::route(
             Arc::clone(&rig.state),
@@ -2286,6 +2296,60 @@ async fn a_reply_to_a_routines_message_carries_its_conversation_on() {
 
     routine_messages_the_user_itself(&db, &rig, &routine).await;
     routine_asks_where_the_user_talks_from(&db, &rig, &routine).await;
+
+    let supervisor: String = sqlx::query_scalar(
+        "INSERT INTO sessions (user_id, workspace_id, title, channel_type, channel_id, context)
+         SELECT user_id, workspace_id, 'Companion', 'webchat', 'test-controller',
+                '{\"companionSupervisor\": {\"modelName\": \"group-test\"}}'
+           FROM sessions WHERE id = $1::uuid RETURNING id::text",
+    )
+    .bind(&routine)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO companion_settings (user_id, workspace_id, enabled, supervisor_session_id, model_name)
+         SELECT user_id, workspace_id, true, id, 'group-test' FROM sessions WHERE id = $1::uuid",
+    )
+    .bind(&supervisor)
+    .execute(&db)
+    .await
+    .unwrap();
+    say("What work do I have?", "51", None).await;
+    assert_eq!(asked(supervisor.clone()).await, ["What work do I have?"]);
+    let result = number("Reply to this message to continue").unwrap();
+    say("Continue this report", "52", Some(result)).await;
+    assert_eq!(
+        asked(supervisor).await.last().unwrap(),
+        "Continue this report"
+    );
+    assert_eq!(
+        asked(routine.clone()).await.last().unwrap(),
+        "And tomorrow?"
+    );
+    let request = rig.requested.lock().unwrap().last().unwrap().to_string();
+    assert!(
+        request.contains(&format!(
+            "direct reply to a notification from session {routine}"
+        )),
+        "{request}"
+    );
+
+    sqlx::query("UPDATE sessions SET protection_level = 3 WHERE id = $1::uuid")
+        .bind(&routine)
+        .execute(&db)
+        .await
+        .unwrap();
+    say(
+        "Use the protected session",
+        "53",
+        number("Reply to this message to continue"),
+    )
+    .await;
+    assert_eq!(
+        asked(routine.clone()).await.last().unwrap(),
+        "Use the protected session"
+    );
 
     registry::unregister("telegram");
     rig.serving.abort();
@@ -2379,10 +2443,13 @@ async fn routine_messages_the_user_itself(db: &PgPool, rig: &Rig, routine: &str)
             .unwrap();
         // The fake Bot API numbers a message by how many calls it has had.
         let id = (1000 + rig.sent.lock().unwrap().len()).to_string();
-        let known = super::continues::session(db, "telegram", USER, &id)
+        let known = super::continues::session(db, "telegram", USER, "42", &id)
             .await
             .unwrap();
-        assert_eq!(known.as_deref(), continues);
+        assert_eq!(
+            known,
+            continues.map(|session| super::continues::ReplyTarget::Active(session.to_owned()))
+        );
     }
     // A group an admin approved numbers its messages on its own: one of them
     // must not claim that number in the user's chat with the bot.
@@ -2403,7 +2470,7 @@ async fn routine_messages_the_user_itself(db: &PgPool, rig: &Rig, routine: &str)
     .await
     .unwrap();
     let id = (1000 + rig.sent.lock().unwrap().len()).to_string();
-    let known = super::continues::session(db, "telegram", USER, &id)
+    let known = super::continues::session(db, "telegram", USER, "42", &id)
         .await
         .unwrap();
     assert_eq!(known, None);
