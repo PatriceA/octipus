@@ -9,6 +9,9 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Reply to a routine from your phone.** In Telegram, Slack, Discord,
+  Mattermost or WhatsApp, replying to a routine's message carries that
+  routine's chat on. See [CHANNELS.md](docs/CHANNELS.md#replying-to-a-routine).
 - **Calendar feed.** Settings → Calendar feed makes a secret link that a
   calendar app subscribes to, with your dated to-dos, goals and scheduled runs.
   Anyone who has the link can read their titles and times; it is shown once, and

@@ -292,6 +292,9 @@ pub(crate) struct Inbound {
     pub(crate) user: String,
     pub(crate) text: String,
     pub(crate) message_id: Option<String>,
+    /// The message this one is a direct reply to (in Slack and Mattermost,
+    /// the thread it is written in).
+    pub(crate) in_reply_to: Option<String>,
     /// The photo, document or voice note it carries.
     pub(crate) attachments: Vec<super::media::Attachment>,
 }
@@ -313,14 +316,34 @@ pub(crate) async fn route(state: Arc<AppState>, channel: Arc<dyn Channel>, msg: 
         Ok(false) => {}
         Err(error) => tracing::warn!(%error, kind, "Could not read an approval reply"),
     }
+    // The session this turn's answer continues, and the thread it goes into.
+    let mut answers: Option<String> = None;
+    let mut thread: Option<String> = None;
     let result: Result<Option<Outbound>, String> = async {
         let Some(host) = state.agents.get() else {
             return Err("the agent runtime is not running in this process".into());
         };
         let db = state.db().map_err(|e| e.to_string())?;
-        let session = resolve_session(db, &msg.user, kind, &msg.chat).await?;
+        // A reply to a routine's message carries that routine's session on.
+        let continued = match msg.in_reply_to.as_deref() {
+            Some(message) => super::continues::session(db, kind, &msg.user, message)
+                .await
+                .map_err(|e| e.to_string())?,
+            None => None,
+        };
+        // Where a reply is a thread, the answer goes into it.
+        if continued.is_some() && matches!(kind, "slack" | "mattermost") {
+            thread.clone_from(&msg.in_reply_to);
+        }
+        let session = match &continued {
+            Some(session) => session.clone(),
+            None => resolve_session(db, &msg.user, kind, &msg.chat).await?,
+        };
         // The user is in this chat now: approvals the turn raises are posted here.
-        let _attending = super::approvals::attend_chat(&session);
+        let _attending = match &continued {
+            Some(_) => super::approvals::attend_chat_from(&session, kind, &msg.chat),
+            None => super::approvals::attend_chat(&session),
+        };
         channel.typing(&msg.chat).await;
         // A voice note gets a spoken reply.
         let voice_in = msg.attachments.iter().any(super::media::is_audio);
@@ -331,13 +354,21 @@ pub(crate) async fn route(state: Arc<AppState>, channel: Arc<dyn Channel>, msg: 
             chat: &msg.chat,
             session: &session,
             reply_to: reply_to.as_deref(),
-            thread: None,
+            thread: thread.as_deref(),
         };
         // `/steer <text>` (S9): into the running turn, or it runs as its own.
         let text = match steer_first(host, &channel, &msg, &session, reply_to.as_deref()).await {
             Ok(text) => text,
-            Err(answer) => return Ok(answer),
+            Err(answer) => {
+                return Ok(answer.map(|a| Outbound {
+                    thread_id: thread.clone(),
+                    ..a
+                }));
+            }
         };
+        if continued.is_some() {
+            answers.clone_from(&continued);
+        }
         let Some(prepared) = super::media::prepare(&ctx, text, msg.attachments.clone()).await
         else {
             return Ok(None);
@@ -361,7 +392,7 @@ pub(crate) async fn route(state: Arc<AppState>, channel: Arc<dyn Channel>, msg: 
                 let media = super::media::turn_media(&r.media).await;
                 Some(Outbound {
                     content: for_channel(&r.response),
-                    thread_id: None,
+                    thread_id: thread.clone(),
                     reply_to: reply_to.clone(),
                     attachments: super::media::with_spoken_reply(
                         &ctx,
@@ -376,6 +407,7 @@ pub(crate) async fn route(state: Arc<AppState>, channel: Arc<dyn Channel>, msg: 
                 content:
                     "Not run: /stop dropped this message while it waited for the previous one."
                         .into(),
+                thread_id: thread.clone(),
                 reply_to: reply_to.clone(),
                 ..Outbound::default()
             }),
@@ -384,19 +416,41 @@ pub(crate) async fn route(state: Arc<AppState>, channel: Arc<dyn Channel>, msg: 
     .await;
     match result {
         Ok(Some(out)) => {
-            if let Err(err) = channel.send(&msg.chat, &out).await {
+            if let Err(err) = send_answer(&state, &channel, &msg, &out, answers.as_deref()).await {
                 tracing::error!(%err, kind, "Failed to process channel message");
             }
         }
         Ok(None) => {}
         Err(err) => {
             tracing::error!(%err, kind, "Failed to process channel message");
-            let sorry = Outbound::text(
-                "Sorry, I encountered an error processing your message. Please try again later.",
-            );
+            let sorry = Outbound {
+                thread_id: thread,
+                ..Outbound::text(
+                    "Sorry, I encountered an error processing your message. Please try again later.",
+                )
+            };
             let _ = channel.send(&msg.chat, &sorry).await;
         }
     }
+}
+
+/// Sends a turn's answer. One that carried a routine's session on can be
+/// replied to as well.
+async fn send_answer(
+    state: &AppState,
+    channel: &Arc<dyn Channel>,
+    msg: &Inbound,
+    out: &Outbound,
+    session: Option<&str>,
+) -> Result<(), String> {
+    let Some(session) = session else {
+        return channel.send(&msg.chat, out).await.map(drop);
+    };
+    let sent = super::continues::send_parts(channel.as_ref(), &msg.chat, out).await?;
+    let db = state.db().map_err(|e| e.to_string())?;
+    super::continues::remember(db, channel.kind(), &msg.user, &sent, session)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// The answer to a `/steer` with nothing after it.

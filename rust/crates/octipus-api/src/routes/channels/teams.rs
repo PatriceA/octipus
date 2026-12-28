@@ -652,6 +652,8 @@ impl Teams {
             user,
             text,
             message_id: s("/id").map(str::to_owned),
+            // Not read: not checked how a quoted reply arrives in a 1:1 chat.
+            in_reply_to: None,
             // ponytail: Teams files stay out of the turn (KI #68 covers
             // Telegram, WhatsApp and Slack); add with the Teams media download.
             attachments: Vec::new(),

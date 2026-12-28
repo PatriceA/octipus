@@ -1261,6 +1261,7 @@ async fn chat_approvals_are_answered_by_typed_replies_and_queued_prompts_follow_
                 user: USER.into(),
                 text: text.into(),
                 message_id: None,
+                in_reply_to: None,
                 attachments: Vec::new(),
             },
         )
@@ -1502,6 +1503,7 @@ async fn permission_prompts_are_answered_by_typed_replies_issue68() {
                 user: USER.into(),
                 text: text.into(),
                 message_id: None,
+                in_reply_to: None,
                 attachments: Vec::new(),
             },
         )
@@ -2132,4 +2134,252 @@ async fn forwarded_approvals_keep_their_bucket_at_the_reply_cutoff_issue68() {
     rig.serving.abort();
     rig.bot.abort();
     drop(pg);
+}
+
+/// Runs `hook` as its schedule would, and waits until `count` messages of the
+/// Bot API have gone out.
+async fn run_routine(db: &PgPool, rig: &Rig, hook: &str, count: usize) {
+    let fire = crate::schedule_fire::Fire {
+        trigger_type: "schedule",
+        manual_test: true,
+    };
+    let ran = crate::schedule_fire::trigger_by_id(
+        db,
+        &Env::new(),
+        hook,
+        fire,
+        Some(hook),
+        &json!({ "schedule": {} }),
+        chrono::Utc::now(),
+    )
+    .await
+    .unwrap();
+    let (_, result) = ran.expect("the routine ran");
+    assert!(result.success, "{:?}", result.error);
+    // The message goes out on its own task, and its id is stored after that.
+    for _ in 0..200 {
+        let kept: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM kv_store WHERE key LIKE 'chat:continues:%'")
+                .fetch_one(db)
+                .await
+                .unwrap();
+        if sent_messages(rig).len() >= count && kept >= i64::try_from(count).unwrap() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("fewer than {count} messages: {:?}", sent_messages(rig));
+}
+
+/// The `sendMessage` bodies so far.
+fn sent_messages(rig: &Rig) -> Vec<Value> {
+    rig.sent
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(method, _)| method == "sendMessage")
+        .map(|(_, body)| body.clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_reply_to_a_routines_message_carries_its_conversation_on() {
+    let (pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('modules.enabled', '[\"channels\"]', 'json', 'test')")
+        .execute(&db)
+        .await
+        .unwrap();
+    let rig = rig(&db).await;
+    registry::register(Arc::clone(&rig.channel));
+    sqlx::query("DELETE FROM channel_identities WHERE external_id = '77'")
+        .execute(&db)
+        .await
+        .unwrap();
+    let hook: String = sqlx::query_scalar(
+        "INSERT INTO hooks (user_id, name, trigger, trigger_config, action, action_config)
+         VALUES ($1::uuid, 'Morning brief', 'schedule', '{}', 'spawn_agent',
+                 '{\"agentPrompt\": \"Write the morning brief\", \"notifyOwner\": true, \"orchestrated\": true}')
+         RETURNING id::text",
+    )
+    .bind(USER)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    run_routine(&db, &rig, &hook, 1).await;
+    let routine: String =
+        sqlx::query_scalar("SELECT id::text FROM sessions WHERE channel_type = 'hook'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    // The fake Bot API numbers a message by how many calls it has had.
+    let number = |needle: &str| {
+        let calls = rig.sent.lock().unwrap();
+        calls
+            .iter()
+            .position(|(_, b)| b["text"].as_str().is_some_and(|t| t.contains(needle)))
+            .map(|i| (1001 + i).to_string())
+    };
+    let result = number("Public answer").expect("the result was sent");
+    let say = |text: &str, id: &str, in_reply_to: Option<String>| {
+        super::inbound::route(
+            Arc::clone(&rig.state),
+            Arc::clone(&rig.channel),
+            super::inbound::Inbound {
+                chat: "42".into(),
+                user: USER.into(),
+                text: text.into(),
+                message_id: Some(id.into()),
+                in_reply_to,
+                attachments: Vec::new(),
+            },
+        )
+    };
+    let asked = |session: String| {
+        let db = db.clone();
+        async move {
+            sqlx::query_scalar::<_, String>(
+                "SELECT content FROM messages WHERE session_id = $1::uuid AND role = 'user'
+                  ORDER BY created_at",
+            )
+            .bind(session)
+            .fetch_all(&db)
+            .await
+            .unwrap()
+        }
+    };
+
+    say("And the weather?", "5", Some(result)).await;
+    let questions = asked(routine.clone()).await;
+    assert_eq!(
+        questions.last().unwrap(),
+        "And the weather?",
+        "{questions:?}"
+    );
+    // The model saw the routine's own question before it.
+    let last = rig.requested.lock().unwrap().last().unwrap().to_string();
+    assert!(last.contains("Write the morning brief"), "{last}");
+    let answer = sent_messages(&rig).last().unwrap().clone();
+    assert_eq!(answer["reply_to_message_id"], 5, "{answer}");
+
+    // A reply to that answer stays in the routine's conversation.
+    let calls = rig.sent.lock().unwrap().len();
+    say("And tomorrow?", "6", Some((1000 + calls).to_string())).await;
+    assert_eq!(
+        asked(routine.clone()).await.last().unwrap(),
+        "And tomorrow?"
+    );
+
+    // A message that is no reply, and a reply to an unknown one, are the chat's own.
+    say("Hello", "7", None).await;
+    say("Hello again", "8", Some("999999".into())).await;
+    assert_eq!(
+        asked(routine.clone()).await.last().unwrap(),
+        "And tomorrow?"
+    );
+    let chat = super::inbound::resolve_session(&db, USER, "telegram", "42")
+        .await
+        .unwrap();
+    assert_eq!(asked(chat).await, ["Hello", "Hello again"]);
+
+    routine_messages_the_user_itself(&db, &rig, &routine).await;
+    routine_asks_where_the_user_talks_from(&db, &rig, &routine).await;
+
+    registry::unregister("telegram");
+    rig.serving.abort();
+    rig.bot.abort();
+    drop(pg);
+}
+
+/// A routine's session has no chat: a permission it asks for while the user
+/// carries it on from one is asked there, and a typed "yes" grants it.
+async fn routine_asks_where_the_user_talks_from(db: &PgPool, rig: &Rig, routine: &str) {
+    use octipus_agent::permissions::{ApprovalRequest, PermissionManager};
+
+    super::permission_prompts::forget_all();
+    let pm = rig.state.gateway_handler().map_or_else(
+        || {
+            let pm = PermissionManager::new(db.clone());
+            super::permission_prompts::listen(&rig.state, &pm);
+            pm
+        },
+        |d| Arc::clone(d.permissions()),
+    );
+    let ask = |command: &str| {
+        pm.request_approval(ApprovalRequest {
+            user_id: USER.into(),
+            agent_id: "agent-routine".into(),
+            tool_id: "shell".into(),
+            action: "execute".into(),
+            tool_name: Some("shell".into()),
+            args: json!({ "command": command }),
+            session_id: Some(routine.to_owned()),
+            ..ApprovalRequest::default()
+        })
+    };
+    let prompted = |needle: &str| {
+        sent_messages(rig)
+            .iter()
+            .any(|m| m["text"].as_str().is_some_and(|t| t.contains(needle)))
+    };
+    // On its own, a routine's session reaches no chat.
+    ask("echo alone").await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!prompted("echo alone"));
+
+    let attending = super::approvals::attend_chat_from(routine, "telegram", "42");
+    ask("echo together").await.unwrap();
+    for _ in 0..200 {
+        if prompted("echo together") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(prompted("echo together"), "{:?}", sent_messages(rig));
+    let turns = rig.requested.lock().unwrap().len();
+    super::inbound::route(
+        Arc::clone(&rig.state),
+        Arc::clone(&rig.channel),
+        super::inbound::Inbound {
+            chat: "42".into(),
+            user: USER.into(),
+            text: "yes".into(),
+            message_id: Some("9".into()),
+            in_reply_to: None,
+            attachments: Vec::new(),
+        },
+    )
+    .await;
+    assert_eq!(
+        rig.requested.lock().unwrap().len(),
+        turns,
+        "the answer started no turn"
+    );
+    drop(attending);
+    assert_eq!(super::approvals::talking_from(routine), None);
+}
+
+/// What a routine sends with `send_to_user` can be replied to as well; what
+/// an ordinary chat sends cannot.
+async fn routine_messages_the_user_itself(db: &PgPool, rig: &Rig, routine: &str) {
+    use octipus_tools::messaging::MessagingHost as _;
+
+    let host = crate::turn_tools::ApiMessaging {
+        state: Arc::downgrade(&rig.state),
+        db: db.clone(),
+    };
+    let chat = super::inbound::resolve_session(db, USER, "telegram", "42")
+        .await
+        .unwrap();
+    for (session, continues) in [(routine, Some(routine)), (chat.as_str(), None)] {
+        host.send(USER, "telegram", "42", "Disk is nearly full", Some(session))
+            .await
+            .unwrap();
+        // The fake Bot API numbers a message by how many calls it has had.
+        let id = (1000 + rig.sent.lock().unwrap().len()).to_string();
+        let known = super::continues::session(db, "telegram", USER, &id)
+            .await
+            .unwrap();
+        assert_eq!(known.as_deref(), continues);
+    }
 }

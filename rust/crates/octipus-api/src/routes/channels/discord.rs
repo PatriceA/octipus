@@ -424,6 +424,9 @@ impl Discord {
                 user: linked,
                 text,
                 message_id: Some(str_of(&msg, "id").to_owned()),
+                in_reply_to: msg["message_reference"]["message_id"]
+                    .as_str()
+                    .map(str::to_owned),
                 attachments,
             },
         )

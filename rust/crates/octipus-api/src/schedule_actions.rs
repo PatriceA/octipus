@@ -262,7 +262,12 @@ async fn deliver_durably(
         }
         return send_in_app(user, content).map_or_else(Sent::Failed, |()| Sent::Ok);
     }
-    let error = match delivery::deliver(db, user, kind, id, &Outbound::text(content)).await {
+    let msg = Outbound::text(content);
+    let sent = match meta["session"].as_str() {
+        Some(session) => delivery::deliver_from(db, user, kind, id, &msg, session).await,
+        None => delivery::deliver(db, user, kind, id, &msg).await,
+    };
+    let error = match sent {
         Ok(_) => return Sent::Ok,
         Err((Reason::NotAllowed, e)) => return Sent::NotAllowed(e),
         Err((Reason::Unresolved, e)) => return Sent::Failed(e),
@@ -413,7 +418,9 @@ async fn failing(db: &PgPool, hook: &str) -> bool {
 
 /// `notifyOwnerWithResult`, not awaited by its caller.
 // ponytail: no inline-UI fallback text (comes with the inline-ui item).
-async fn notify_owner_with_result(db: PgPool, user: String, result: String) {
+async fn notify_owner_with_result(db: PgPool, user: String, session: String, result: String) {
+    // Which session a reply to the message carries on.
+    let meta = json!({ "session": session });
     let targets = match owner_targets(&db, &user).await {
         Ok(t) => t,
         Err(err) => return tracing::error!(%err, "Failed to notify owner with orchestrated result"),
@@ -427,7 +434,7 @@ async fn notify_owner_with_result(db: PgPool, user: String, result: String) {
         result
     };
     for (kind, id, _) in targets {
-        match deliver_durably(&db, &user, &kind, &id, &text, "hook_result", &json!({})).await {
+        match deliver_durably(&db, &user, &kind, &id, &text, "hook_result", &meta).await {
             Sent::Ok | Sent::Queued(_) => {}
             Sent::NotAllowed(e) | Sent::Failed(e) => {
                 tracing::warn!(error = %e, channel = %kind, "Failed to notify owner channel");
@@ -931,6 +938,7 @@ pub(crate) async fn spawn_agent(
             tokio::spawn(notify_owner_with_result(
                 db.clone(),
                 user.clone(),
+                session.clone(),
                 answer.to_owned(),
             ));
         }
@@ -1106,7 +1114,7 @@ pub(crate) async fn spawn_agent(
                     tracing::warn!(%err, session_id = %session, "Could not store a hook run's result");
                 }
                 if notify {
-                    notify_owner_with_result(db, user, result).await;
+                    notify_owner_with_result(db, user, session, result).await;
                 }
             }
         });

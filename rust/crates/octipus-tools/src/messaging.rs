@@ -68,12 +68,14 @@ pub trait MessagingHost: Send + Sync + 'static {
         target: &str,
     ) -> impl Future<Output = Result<Result<(), String>, String>> + Send;
     /// `sendResolved`/`deliver` of an allowed target: the failure message.
+    /// `session` is the sending run's, when it writes to its own user.
     fn send(
         &self,
         user: &str,
         kind: &str,
         target: &str,
         text: &str,
+        session: Option<&str>,
     ) -> impl Future<Output = Result<(), String>> + Send;
     /// `ownerTargets(loadNotifyScope(user))`: `(channel type, chat id)`.
     fn owner_targets(
@@ -313,7 +315,17 @@ impl<H: MessagingHost> Messaging<H> {
         if recently_sent(&key) {
             return json!({ "success": true, "deduped": true, "channel": channel, "target": target, "note": "Identical message already sent to this target moments ago — suppressed to avoid duplicate notifications." });
         }
-        if let Err(error) = self.host.send(&ctx.user_id, channel, target, message).await {
+        if let Err(error) = self
+            .host
+            .send(
+                &ctx.user_id,
+                channel,
+                target,
+                message,
+                Some(&ctx.session_id),
+            )
+            .await
+        {
             return json!({ "success": false, "error": error });
         }
         if !files.is_empty() {
@@ -392,7 +404,11 @@ impl<H: MessagingHost> Messaging<H> {
                 );
                 continue;
             }
-            let row = match self.host.send(user, &kind, &id, message).await {
+            let row = match self
+                .host
+                .send(user, &kind, &id, message, Some(&ctx.session_id))
+                .await
+            {
                 Ok(()) if files.is_empty() => json!({ "channel": kind, "success": true }),
                 Ok(()) => {
                     json!({ "channel": kind, "success": false, "error": format!("sent without {}", undelivered(&files)) })
@@ -575,7 +591,14 @@ mod tests {
                 Err(format!("{kind}:{target} is not linked to you"))
             })
         }
-        async fn send(&self, _: &str, _: &str, target: &str, _: &str) -> Result<(), String> {
+        async fn send(
+            &self,
+            _: &str,
+            _: &str,
+            target: &str,
+            _: &str,
+            _: Option<&str>,
+        ) -> Result<(), String> {
             if target == "offline" {
                 Err("No open chat page for user: offline".into())
             } else {

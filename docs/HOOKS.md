@@ -351,8 +351,10 @@ the chat icon on the routine's row, or from the chat list, and reply there: the
 reply continues from what the runs asked and answered. A routine with a thread
 key has one chat per thread; those are only in the chat list.
 
-A reply in a linked channel such as Telegram goes to that channel's own
-conversation, not to the run's chat.
+You can also reply from a linked channel: answer the routine's message with the
+app's reply or thread function. See
+[Replying to a routine](CHANNELS.md#replying-to-a-routine). A message that is no
+reply goes to that channel's own conversation.
 
 ### A failed run tells you
 

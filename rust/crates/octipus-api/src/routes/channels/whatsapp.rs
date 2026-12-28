@@ -367,6 +367,7 @@ impl WhatsApp {
                 user,
                 text: content,
                 message_id: s("/id"),
+                in_reply_to: s("/context/id"),
                 attachments,
             },
         )
