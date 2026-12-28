@@ -21,6 +21,8 @@ mod questions;
 mod steering;
 #[path = "agent_tools/unattended.rs"]
 mod unattended;
+#[path = "agent_tools/workspace_deletion.rs"]
+mod workspace_deletion;
 #[path = "agent_tools/workspace_project.rs"]
 mod workspace_project;
 #[path = "agent_tools/workspace_reading.rs"]
@@ -412,6 +414,32 @@ async fn request_in(
     let status = res.status();
     let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
     (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+/// Deletes Alice's workspace `id` as she agrees to it, with `selected` as the
+/// workspace of the requests.
+async fn delete_workspace(app: &Router, selected: &str, id: &str) {
+    let path = format!("/api/me/workspaces/{id}");
+    let preview = format!("{path}/deletion");
+    let (_, shown) = request_in(app, selected, "GET", &preview, Value::Null).await;
+    let agreed = json!({"digest": shown["digest"], "name": shown["name"]});
+    let (status, body) = request_in(app, selected, "DELETE", &path, agreed).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    deleted(app, selected, id).await;
+}
+
+/// Wait until the deletion that was agreed to is done.
+async fn deleted(app: &Router, selected: &str, id: &str) {
+    let path = format!("/api/me/workspaces/{id}/deletion");
+    for _ in 0..600 {
+        let (_, body) = request_in(app, selected, "GET", &path, Value::Null).await;
+        assert_eq!(body["left"], json!([]), "{body}");
+        if body["state"] == "done" {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("{id} is still being deleted");
 }
 
 fn call(id: &str, name: &str, args: &Value) -> Value {

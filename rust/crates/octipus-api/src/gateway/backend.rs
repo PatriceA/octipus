@@ -204,9 +204,9 @@ impl GatewayBackend for PgBackend {
                     .map_err(|e| e.to_string());
             };
             let sql = if uuid_like(hint) {
-                "SELECT id::text FROM workspaces WHERE id = $2::uuid AND user_id = $1::uuid LIMIT 1"
+                "SELECT id::text FROM workspaces WHERE id = $2::uuid AND user_id = $1::uuid AND kind = 'personal' LIMIT 1"
             } else {
-                "SELECT id::text FROM workspaces WHERE user_id = $1::uuid AND slug = $2 LIMIT 1"
+                "SELECT id::text FROM workspaces WHERE user_id = $1::uuid AND slug = $2 AND kind = 'personal' LIMIT 1"
             };
             sqlx::query_scalar::<_, String>(sql)
                 .bind(user_id)

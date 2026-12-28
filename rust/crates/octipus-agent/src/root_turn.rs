@@ -835,6 +835,7 @@ mod tests {
             companion_briefing: false,
             execution_environment_id: None,
             pipeline_owned: false,
+            hook_id: None,
             status: crate::agent_manager::AgentStatus::Running,
             created_at: now,
             updated_at: now,

@@ -636,6 +636,10 @@ fn export_record(
         summary.malformed(path, number);
         return Ok(());
     };
+    if value.as_object().is_some_and(serde_json::Map::is_empty) {
+        summary.skip("deleted with its workspace");
+        return Ok(());
+    }
     if value.get("schemaVersion").is_some_and(|v| *v != 1) {
         summary.skip("unknown schemaVersion");
         return Ok(());

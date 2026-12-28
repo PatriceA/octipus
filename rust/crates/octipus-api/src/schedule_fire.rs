@@ -871,7 +871,7 @@ where
         return Ok(None);
     };
     let (result, halt) =
-        schedule_actions::scoped(hook, fire.trigger_type, Box::pin(action())).await;
+        schedule_actions::scoped(db, hook, fire.trigger_type, Box::pin(action())).await;
     // Refused before any work started, or dropped by `/stop`: the
     // reservation is handed back, so a retry is not skipped by a cooldown or
     // max executions this run never used.

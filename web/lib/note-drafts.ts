@@ -28,6 +28,9 @@ const PREFIX = 'octipus.note-draft';
 /** Workspaces that went away, and where their drafts are now: a page still closing writes there too. */
 const moved = new Map<string, string>();
 
+/** Deleted workspaces: a page still closing keeps no draft of them. */
+const dropped = new Set<string>();
+
 /**
  * The storage key of a draft in a workspace: `local` is the note's id, or
  * `new-<random>` for a note not created yet (each new note its own key).
@@ -75,6 +78,12 @@ export function moveNoteDrafts(from: string, to: string): void {
   moved.set(from, to);
 }
 
+/** The drafts of a workspace the user deleted, with everything else in it. */
+export function dropNoteDrafts(workspaceId: string): void {
+  dropped.add(workspaceId);
+  for (const key of storageKeys().filter((k) => k.startsWith(`${PREFIX}.${workspaceId}.`))) removeNoteDraft(key);
+}
+
 /** The workspace is there again (`undefined`: another account is), so its drafts are its own. */
 export function endDraftMoves(workspaceId?: string): void {
   if (workspaceId) moved.delete(workspaceId);
@@ -106,6 +115,7 @@ export function readNoteDraft(key: string): NoteDraftBackup | null {
 }
 
 export function writeNoteDraft(key: string, draft: NoteDraftBackup): void {
+  if ([...dropped].some((id) => key.startsWith(`${PREFIX}.${id}.`))) return;
   try {
     localStorage.setItem(key, JSON.stringify(draft));
   } catch (err) {

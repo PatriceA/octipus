@@ -14,8 +14,10 @@
 //! `readOnly` turn runs under `octipus_tools::read_only_turn`. A direct spawn runs outside the session's turn queue.
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, PoisonError, RwLock, Weak};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -27,6 +29,7 @@ use octipus_models::registry::ModelRegistry;
 use octipus_models::resolve::{Requester, resolve_by_name, resolve_by_topic};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
+use tokio_util::sync::CancellationToken;
 
 use crate::AppState;
 use crate::cron::{DueHook, truthy};
@@ -61,7 +64,65 @@ pub(crate) enum Halt {
     DroppedByStop,
 }
 
+/// The runs under way in this process: the schedule of each, and what to
+/// cancel when it has to stop.
+type Runs = HashMap<uuid::Uuid, (String, Vec<CancellationToken>)>;
+static RUNS: LazyLock<Mutex<Runs>> = LazyLock::new(Mutex::default);
+
+fn runs() -> MutexGuard<'static, Runs> {
+    RUNS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A run in [`RUNS`], until it ends however it does.
+struct UnderWay(uuid::Uuid);
+
+impl Drop for UnderWay {
+    fn drop(&mut self) {
+        runs().remove(&self.0);
+    }
+}
+
+/// Which schedules run in this process, once for each run. An agent can work
+/// on after the run that started it; its `origin` names the schedule.
+pub(crate) fn under_way() -> Vec<String> {
+    runs().values().map(|(hook, _)| hook.clone()).collect()
+}
+
+/// Ask the runs of these schedules to stop: one that waits for its chat does
+/// not start any more.
+pub(crate) fn stop_runs(hooks: &[String]) {
+    for (hook, tokens) in runs().values() {
+        if hooks.contains(hook) {
+            for token in tokens {
+                token.cancel();
+            }
+        }
+    }
+}
+
+/// Cancel `token` too when the current run has to stop.
+pub(crate) fn stops(token: &CancellationToken) {
+    let _ = RUN.try_with(|r| {
+        if r.stop.is_cancelled() {
+            token.cancel();
+        }
+        if let Some((_, tokens)) = runs().get_mut(&r.id.0) {
+            tokens.push(token.clone());
+        }
+    });
+}
+
+/// The origin of an agent started now: the schedule it works for, if any.
+pub(crate) fn origin() -> octipus_agent::persistence::AmbientOrigin {
+    octipus_agent::persistence::AmbientOrigin {
+        hook_id: current().map(|(hook, _)| hook.id),
+        ..Default::default()
+    }
+}
+
 struct Run {
+    id: UnderWay,
+    stop: CancellationToken,
     hook: DueHook,
     trigger: String,
     halt: Cell<Halt>,
@@ -71,17 +132,46 @@ tokio::task_local! {
     static RUN: Run;
 }
 
+/// Whether the schedule may run: not one that is gone, or whose workspace is
+/// being deleted.
+async fn there(db: &PgPool, hook: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT EXISTS (SELECT 1 FROM hooks WHERE id = $1::uuid AND {})",
+        crate::cron::NOT_DELETING
+    )))
+    .bind(hook)
+    .fetch_one(db)
+    .await
+}
+
 /// Run `action` for `hook` (fired as `trigger`) with the run's task-local.
+/// Everything a schedule does goes through here, also a run its owner asks
+/// for and the commands that decide whether it runs.
 pub(crate) async fn scoped<F: Future<Output = ActionResult>>(
+    db: &PgPool,
     hook: &DueHook,
     trigger: &str,
     action: F,
 ) -> (ActionResult, Halt) {
+    let (id, stop) = (uuid::Uuid::new_v4(), CancellationToken::new());
+    runs().insert(id, (hook.id.clone(), vec![stop.clone()]));
     let run = Run {
+        id: UnderWay(id),
+        stop,
         hook: hook.clone(),
         trigger: trigger.to_owned(),
         halt: Cell::new(Halt::Ran),
     };
+    // After it is in `RUNS`: a deletion that began earlier is seen here, and
+    // one that begins later finds the run there and stops it.
+    match there(db, &hook.id).await {
+        Ok(true) => {}
+        Ok(false) => {
+            let why = "The schedule or its workspace was deleted before its run started";
+            return (failed(why), Halt::NotStarted);
+        }
+        Err(e) => return (failed(e.to_string()), Halt::NotStarted),
+    }
     RUN.scope(run, async {
         let r = action.await;
         (r, RUN.with(|r| r.halt.get()))
@@ -145,6 +235,7 @@ pub(crate) async fn module_off(db: &PgPool, env: &Env, config: &Value) -> Option
 
 // ── notify ──────────────────────────────────────────────────────────────
 
+const STOPPED: &str = "The schedule was stopped";
 const NOT_ALLOWED: &str = "not linked to you and not an approved shared destination; ask an admin to add it under Admin → Notification destinations";
 /// `IN_APP_CHANNELS`.
 const IN_APP: [&str; 2] = ["webchat", "api"];
@@ -448,20 +539,30 @@ async fn notify_owner_with_result(db: PgPool, user: String, session: String, res
 /// `resolveSession(id, user, 'hook')` for a fresh uuid: a `hook` session in
 /// the user's default workspace, named after the routine so it can be found
 /// and answered there.
+///
+/// # Errors
+/// The database error, or `RowNotFound` when the hook was deleted meanwhile,
+/// alone or with its workspace: it must not go on in another one.
 async fn create_hook_session(db: &PgPool, id: &str, hook: &DueHook) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, title, status)
-         VALUES ($1::uuid, $2::uuid,
-                 (SELECT id FROM workspaces WHERE user_id = $2::uuid AND is_default = true LIMIT 1),
-                 'hook', $1, left('Routine: ' || $3, 200), 'active')
-         ON CONFLICT (id) DO NOTHING",
+    let lives: Option<i32> = sqlx::query_scalar(
+        "WITH h AS (
+           SELECT 1 FROM hooks h LEFT JOIN workspaces w ON w.id = h.workspace_id
+            WHERE h.id = $4::uuid AND w.kind IS DISTINCT FROM 'deleting' FOR KEY SHARE OF h),
+         made AS (
+           INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, title, status)
+           SELECT $1::uuid, $2::uuid,
+                  (SELECT id FROM workspaces WHERE user_id = $2::uuid AND is_default = true LIMIT 1),
+                  'hook', $1, left('Routine: ' || $3, 200), 'active' FROM h
+           ON CONFLICT (id) DO NOTHING)
+         SELECT 1 FROM h",
     )
     .bind(id)
     .bind(&hook.user_id)
     .bind(&hook.name)
-    .execute(db)
-    .await
-    .map(drop)
+    .bind(&hook.id)
+    .fetch_optional(db)
+    .await?;
+    lives.map(drop).ok_or(sqlx::Error::RowNotFound)
 }
 
 /// Whether `session` is a personal session `user` owns (`canActInSession`
@@ -524,14 +625,21 @@ async fn hook_session(db: &PgPool, hook: &DueHook) -> Result<Option<String>, sql
 }
 
 /// `resolveAgentScope`: the session's workspace, else the user's default.
+///
+/// # Errors
+/// The database error, or `RowNotFound` for a session that was deleted
+/// meanwhile, alone or with its workspace: its work must not go on elsewhere.
 async fn workspace(
     db: &PgPool,
     session: Option<&str>,
     user: &str,
 ) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT coalesce((SELECT workspace_id FROM sessions WHERE id = $1::uuid),
-                         (SELECT id FROM workspaces WHERE user_id = $2::uuid AND is_default = true LIMIT 1))::text",
+        "SELECT coalesce(s.workspace_id,
+                         (SELECT id FROM workspaces WHERE user_id = $2::uuid AND is_default = true LIMIT 1))::text
+           FROM (SELECT 1) one LEFT JOIN sessions s ON s.id = $1::uuid
+          WHERE $1::uuid IS NULL OR (s.id IS NOT NULL AND NOT EXISTS
+                (SELECT 1 FROM workspaces w WHERE w.id = s.workspace_id AND w.kind = 'deleting'))",
     )
     .bind(session)
     .bind(user)
@@ -810,6 +918,7 @@ pub(crate) async fn spawn_agent(
     };
     let thread_data = thread.as_ref().map(Thread::data);
     let user = hook.user_id.clone();
+    let stop = RUN.try_with(|r| r.stop.clone()).unwrap_or_default();
     // Owner configuration, not a template: used as written.
     let folder = match config.get("projectPath") {
         None | Some(Value::Null) => None,
@@ -868,11 +977,19 @@ pub(crate) async fn spawn_agent(
     if orchestrated {
         // Why the folder was not selected.
         let refused = Arc::new(std::sync::OnceLock::<NotAssigned>::new());
-        let prepare = assign.map(|assign| -> octipus_agent::service::BeforeStart {
-            let refused = Arc::clone(&refused);
+        // The chat's running turn is this one.
+        let begun = Arc::new(AtomicBool::new(false));
+        let prepare: octipus_agent::service::BeforeStart = {
+            let (refused, begun, stop) = (Arc::clone(&refused), Arc::clone(&begun), stop.clone());
             Arc::new(move || {
-                let (run, refused) = (assign(), Arc::clone(&refused));
+                begun.store(true, Ordering::SeqCst);
+                let (run, refused) = (assign.as_ref().map(|a| a()), Arc::clone(&refused));
+                let stop = stop.clone();
                 Box::pin(async move {
+                    if stop.is_cancelled() {
+                        return Err(STOPPED.into());
+                    }
+                    let Some(run) = run else { return Ok(()) };
                     run.await.map_err(|why| {
                         let message = why.message().to_owned();
                         refused.get_or_init(|| why);
@@ -880,26 +997,37 @@ pub(crate) async fn spawn_agent(
                     })
                 })
             })
-        });
-        let turn = host
-            .service
-            .handle_message(
-                &session,
-                &user,
-                &message,
-                MessageOptions {
-                    channel: Some("hook".into()),
-                    read_only,
-                    unattended: true,
-                    internal: octipus_agent::service::InternalTurn {
-                        prepare,
-                        ..octipus_agent::service::InternalTurn::default()
-                    },
-                    closing: scheduled.then(|| schedule_guard::instructions(quiet)),
-                    ..MessageOptions::default()
+        };
+        let turn = host.service.handle_message(
+            &session,
+            &user,
+            &message,
+            MessageOptions {
+                channel: Some("hook".into()),
+                read_only,
+                unattended: true,
+                internal: octipus_agent::service::InternalTurn {
+                    prepare: Some(prepare),
+                    hook_id: Some(hook.id.clone()),
+                    ..octipus_agent::service::InternalTurn::default()
                 },
-            )
-            .await;
+                closing: scheduled.then(|| schedule_guard::instructions(quiet)),
+                ..MessageOptions::default()
+            },
+        );
+        // Waiting in the chat's queue it just leaves; once it runs, the mark
+        // also reaches an agent that is only being started.
+        let stopped = async {
+            stop.cancelled().await;
+            if begun.load(Ordering::SeqCst) {
+                drop(host.service.turns.stop_running(&user, Some(&session)));
+                std::future::pending::<()>().await;
+            }
+        };
+        let turn = tokio::select! {
+            turn = turn => turn,
+            () = stopped => return dropped(&hook.id, &session, STOPPED.into()),
+        };
         if let Some(why) = refused.get() {
             return not_assigned(why);
         }
@@ -992,8 +1120,12 @@ pub(crate) async fn spawn_agent(
             ..octipus_agent::service::TurnOptions::default()
         };
         let mut reserved = host.service.turns.reserve(&session, owner);
-        if let Err(cancelled) = reserved.ready().await {
-            return dropped(&hook.id, &session, cancelled.reason);
+        let ready = tokio::select! {
+            ready = reserved.ready() => ready.map_err(|cancelled| cancelled.reason),
+            () = stop.cancelled() => Err(STOPPED.into()),
+        };
+        if let Err(reason) = ready {
+            return dropped(&hook.id, &session, reason);
         }
         if let Err(why) = assign().await {
             return not_assigned(&why);
@@ -1084,6 +1216,9 @@ pub(crate) async fn spawn_agent(
         row,
         system_prompt: Some(prompt),
     };
+    if stop.is_cancelled() {
+        return dropped(&hook.id, &session, STOPPED.into());
+    }
     let handle = match host.spawn_worker(spec).await {
         Ok(h) => h,
         Err(e) => {
@@ -1239,7 +1374,13 @@ pub(crate) async fn execute_tool(
             Ok(false) => None,
             Err(e) => return failed(e.to_string()),
         },
-        Ok(_) => None,
+        Ok(Some(None)) => None,
+        Ok(None) => {
+            return failed(format!(
+                "Hook {} was deleted before its run started",
+                hook.id
+            ));
+        }
         Err(e) => return failed(e.to_string()),
     };
     let ws = match workspace(db, own.as_deref(), &hook.user_id).await {

@@ -166,6 +166,24 @@ labels reflect blast radius, not contract guarantees.
   and create it if there is none. A daily note that applies to everything stays in
   the note list and is no longer added to from a workspace. A `[[link]]` opens the
   workspace's own note when both have the name.
+- **Deleting a workspace deletes what is in it.** Its chats, notes, documents,
+  to-dos, memory facts, schedules, secrets, files and everything else that belongs
+  only to it are deleted for good. Before, most of that turned into entries of all
+  your workspaces. "delete …" in the workspace list first shows what goes, what
+  stays and what is still running, and asks for the name of the workspace. Running
+  work is stopped, also what its schedules started in other chats. No Git
+  repository is deleted, also none in the workspace's folder. A worktree with
+  uncommitted changes stays; the others go, with the files in them that Git ignores.
+  Entries that apply to everything, the usage costs and the audit log (without
+  content) stay too. So does what earlier deletions turned into entries for
+  everything, because it cannot be told apart from your other entries: delete it by
+  hand if you do not want it.
+- **`DELETE /api/me/workspaces/:id` needs the owner's agreement.** It takes the
+  `digest` of `GET /api/me/workspaces/:id/deletion` and the workspace's name, and
+  answers `202`; the same `GET` then says how far it is. A request without them gets
+  `400` and deletes nothing. API tokens and agents cannot delete a workspace. To
+  create, change or give one away, an API token with scopes now needs `api:write`.
+  See [Deleting a workspace](docs/API.md#deleting-a-workspace).
 
 - **`projectPath` of a chat message counts.** `POST /api/chat` and the gateway's
   `chat.send` ignored it. A new conversation now works in that folder. A folder

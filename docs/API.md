@@ -794,7 +794,9 @@ for someone else.
 | POST | `/api/me/workspaces` | Create one: `{slug, name, isDefault?}` (201) |
 | PATCH | `/api/me/workspaces/:id` | Rename: `{name}`; turn [full traces](OBSERVABILITY.md#full-traces) on or off for a personal workspace of mine: `{fullTrace}` (either or both). Without a [shell sandbox](OBSERVABILITY.md#full-traces) on the server, agents of other users can read the traces |
 | POST | `/api/me/workspaces/:id/default` | Make it my default workspace |
-| DELETE | `/api/me/workspaces/:id` | Delete one of my workspaces |
+| GET | `/api/me/workspaces/:id/deletion` | What deleting it does, or how far that is: see [below](#deleting-a-workspace) |
+| POST | `/api/me/workspaces/:id/deletion/stop` | Stop the work in it without deleting it |
+| DELETE | `/api/me/workspaces/:id` | Delete one of my personal workspaces and everything in it: `{digest, name}`, see [below](#deleting-a-workspace) |
 | POST | `/api/me/workspaces/:id/transfer` | Give it to another user: `{recipientUserId}` or `{recipientUsername}`; its content moves with it, except its [instructions and repositories](#workspace-project), which are deleted |
 | GET, PUT | `/api/me/workspaces/:id/project` | Instructions and repositories of a personal workspace of mine: see [below](#workspace-project) |
 | GET | `/api/me/orgs` | My organization memberships |
@@ -835,6 +837,73 @@ repeated request is safe. What breaks a rule gets `400` with a sentence and a
 
 [Multi-repo workflows](MULTI-REPO.md#instructions-and-repositories-of-a-workspace)
 says which conversations use them.
+
+#### Deleting a workspace
+
+Deleting a personal workspace deletes everything that belongs only to it. The
+owner sees what that is and agrees to it first. The default workspace cannot be
+deleted. Shared spaces have their [own rules](SPACES.md).
+
+`GET /api/me/workspaces/:id/deletion` answers
+`{ workspaceId, name, digest, counts, files, stays, running }`:
+
+| Field | Meaning |
+|---|---|
+| `counts` | What is deleted, as `{ kind, count }` without zeros: `chats`, `runs` (sessions of schedules and other automatic work), `notes`, `documents`, `tasks`, `taskLists`, `memoryFacts`, `artifacts`, `schedules`, `pipelines`, `secrets`, `mailAccounts`, `mailMessages`, `contacts`, `cases`, `records`, `recordsElsewhere` (records of its types that are filed in another workspace), `recordTypes`, `repositories`, `environments`, `companionGoals`, `channelLinks`, `shareLinks`, `worktrees` (of its agents and pipelines, with the files in them that Git ignores) |
+| `files` | `{ count, bytes, complete }` of the workspace's folder and documents, without what stays. `complete` is `false` when there are more than were counted, some could not be read, or the data folder is not there. Then `stays` may lack a repository; it stays all the same |
+| `stays` | What is not deleted, as `{ kind, label?, count? }`: `global_entries` (they apply to every workspace), `repository` (every Git repository, also one in the workspace's folder or an upload, and folders in them that something else uses, or the link there that leads to one), `scan_folder`, `shared_folder` (the folder `default`, which work without a workspace uses too), `worktree` (it holds changes nobody committed or a repository of its own, or something else works in it; it stays also when that changes later), `linked_folder` (the workspace's folder is a link to it; the uploads and tool results of its chats there stay too. The link goes, unless something else works in a folder by its path), `documents_elsewhere` (`count` documents in a folder outside the current documents folder), `branches` (made for its worktrees), `remote_files` (on the machine of an SSH environment), `learned` (profile facts and proposed skills), `global_schedule` (goes on in a new chat of the default workspace), `usage_history` and `audit_history` (without content), `vendor_history` (what command-line agents keep), `backups` |
+| `running` | `{ chats, agents, pipelines, jobs, scans, companion }`: what is stopped first. `agents` and `pipelines` include what its schedules started in chats of other workspaces, and a schedule's run that waits for such a chat; other work of those chats goes on. `scans` are scans of its folders, which end at their next file |
+| `digest` | Stands for the name, the entries, when they were changed, the number and size of your files, and the worktrees that go and those that stay. A new message, arriving mail, an automatic run and running work do not change it: what arrives until the end is deleted too |
+
+`DELETE /api/me/workspaces/:id` takes `{ digest, name }`, `name` being the
+workspace's name as the owner typed it. It answers `202` with
+`{ workspaceId, name, state, left, failing }` as soon as the agreement is stored, and the
+server goes on by itself. From then on `GET .../deletion` answers the same shape:
+
+| `state` | Meaning |
+|---|---|
+| `stopping` | Running work is being stopped, which can take 25 seconds. If it does not stop, or the server is restarted, nothing is deleted: the workspace is as before, without the work that did stop, and `GET` shows what a deletion does again |
+| `deleting` | The entries are being deleted. There is no way back |
+| `cleaning` | The entries are gone and files are being removed, also after a restart. `left` has the paths of what could not be removed yet, up to 20 and then how many more. `Settings: execution environments` in it stands for the workspace's environments. A worktree that got uncommitted changes after you agreed is there too, until you commit or remove them. While a disk is not there, `left` has the folders and documents of the workspace on it |
+| `done` | Finished. Files that cannot be removed in 7 days and at least nine tries are given up and stay in `left`. `left` also names what stays because something else began to use it after you agreed, with `(something else uses it now)`, again up to 20 and then how many more. A file that running work wrote at the last moment is removed a minute later; if that fails the state is `cleaning` again. When even looking for late entries and files fails, `left` says so |
+
+A step that fails is tried again by itself, 2, 4, 8 minutes and so on after the last
+try, and every six hours in the end. The files have their own count, from when they
+begin to go.
+What is on a disk that is not there is tried again too; everything else is removed.
+`failing` is `true` after three tries, and when something was given
+up. A schedule of the workspace does not start any more, also when its owner runs it. The server log says why.
+
+A repeated `DELETE` changes nothing and answers the state, `200` once it is `done`.
+Without an answer ask `GET` what happened. The server keeps the state for 30 days,
+and `GET /api/me/workspaces` lists it in `deletions` if there is any.
+
+`POST /api/me/workspaces/:id/deletion/stop` stops the running work, waits up to 10
+seconds and answers what `GET` does. Nothing is deleted and new work can start.
+What was stopped says that the owner stopped it. Use
+it when agents keep changing the content while you read what is deleted.
+
+| Status | `code` | When |
+|---|---|---|
+| `400` | `cannot_delete_default` | It is the default workspace |
+| `400` | `confirmation_required` | `digest` or `name` is missing |
+| `400` | `name_mismatch` | Compared exactly, without the spaces around it |
+| `403` | `in_person_required` | An API token, an agent, the MCP server or an admin acting as the user asks. This holds for all three routes |
+| `404` | `workspace_not_found` | Not a personal workspace of the caller |
+| `409` | `content_changed` | Something was added or changed since. `preview` has what `GET` answers now |
+
+A request with `X-Octipus-Workspace` naming the workspace gets
+`404 workspace_denied`. For its owner the answer also has `deletion`: `deleting`
+while it can still come back, then `deleted`. The deletion routes answer whichever
+workspace is named.
+
+Files in `.octipus` of a repository go when Octipus made them for one of its chats:
+uploads, long tool results, generated images and speech. One stays when a chat, note,
+artifact, to-do, comment, remembered fact, record or schedule names it that is not
+deleted, or when a chat of another workspace works in it.
+
+An API token with scopes needs `api:write` to create, change or give away a
+workspace, and to make one the default.
 
 #### Workspace overview
 

@@ -245,7 +245,8 @@ impl ChatStore for PgChatStore {
             let row = sqlx::query(
                 "SELECT id::text, user_id::text, workspace_id::text, kind, title, token_count::int8,
                         coalesce(context, '{}'::jsonb)::text, coalesce(metadata, '{}'::jsonb)::text
-                   FROM sessions WHERE id = $1::uuid",
+                   FROM sessions s WHERE id = $1::uuid
+                    AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.id = s.workspace_id AND w.kind = 'deleting')",
             )
             .bind(id)
             .fetch_optional(&self.0)

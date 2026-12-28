@@ -70,12 +70,17 @@ pub fn is_one_shot(trigger_config: &Value) -> bool {
     truthy(trigger_config.get("scheduledAt")) && !truthy(trigger_config.get("cronExpression"))
 }
 
+/// Neither the workspace of a row of `hooks` nor that of its chat is being
+/// deleted.
+pub(crate) const NOT_DELETING: &str = "NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.kind = 'deleting' AND
+    (w.id = hooks.workspace_id OR w.id = (SELECT s.workspace_id FROM sessions s WHERE s.id = hooks.session_id)))";
+
 /// The enabled `schedule` hooks whose `next_run_at` is at or before `now`.
 ///
 /// # Errors
 /// The database error, or a stored `trigger_config` that is not JSON.
 pub async fn due_hooks(db: &PgPool, now: DateTime<Utc>) -> Result<Vec<DueHook>, sqlx::Error> {
-    let rows: Vec<DueRow> = sqlx::query_as(
+    let rows: Vec<DueRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT id::text, user_id::text, name, action::text, trigger_config::text,
                 action_config::text, coalesce(conditions, '[]')::text, cooldown_ms,
                 max_executions, execution_count,
@@ -83,8 +88,9 @@ pub async fn due_hooks(db: &PgPool, now: DateTime<Utc>) -> Result<Vec<DueHook>, 
                 floor(extract(epoch FROM next_run_at) * 1000)::bigint
            FROM hooks
           WHERE trigger = 'schedule' AND is_enabled AND next_run_at IS NOT NULL
-            AND next_run_at <= timestamptz 'epoch' + $1::bigint * interval '1 millisecond'",
-    )
+            AND next_run_at <= timestamptz 'epoch' + $1::bigint * interval '1 millisecond'
+            AND {NOT_DELETING}"
+    )))
     .bind(now.timestamp_millis())
     .fetch_all(db)
     .await?;
@@ -258,6 +264,8 @@ pub async fn state_tick(state: &Arc<crate::AppState>) {
         crate::plugin_ticks::maybe_run_update_check(&market, now).await;
         crate::plugin_ticks::maybe_run_revocation_tick(&market, now).await;
     });
+    let deletions = Arc::clone(state);
+    tokio::spawn(async move { crate::routes::workspace_deletion::sweep(&deletions).await });
     let listen = Arc::clone(state);
     tokio::spawn(async move {
         crate::listen_tick::run_channel_listen_tick(&listen, now).await;

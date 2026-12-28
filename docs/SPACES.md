@@ -182,8 +182,9 @@ for that request.
   answers 404 on every `/api` and `/v1` route, except
   `/api/auth/*`, `/api/health`, `/api/me/workspaces` and the reads that answer
   about every workspace (`/api/spaces`, `/api/remote-spaces`, `/api/me/orgs`,
-  `/api/me/workspaces/overview`, `/api/me/needs-you`, `/api/me/sessions/*`),
-  so the client can recover. The body is
+  `/api/me/workspaces/overview`, `/api/me/needs-you`, `/api/me/sessions/*`)
+  and the [deletion of a workspace](API.md#deleting-a-workspace), so the client
+  can recover. The body is
   `{"error": "Workspace not found", "code": "workspace_denied"}`; the code tells
   a client its selected workspace went away, not a missing resource. Nothing
   falls back to the default workspace; leave the header out, or send

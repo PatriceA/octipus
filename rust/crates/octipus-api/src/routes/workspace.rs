@@ -109,7 +109,7 @@ async fn files_root(
 ) -> Result<String, Failure> {
     let segment = match &p.workspace {
         Some(Workspace::Personal { id }) => sqlx::query_scalar::<_, String>(
-            "SELECT files_dir FROM workspaces WHERE id = $1::uuid AND user_id = $2::uuid",
+            "SELECT files_dir FROM workspaces WHERE id = $1::uuid AND user_id = $2::uuid AND kind = 'personal'",
         )
         .bind(id)
         .bind(user)

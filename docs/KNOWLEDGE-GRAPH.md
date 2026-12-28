@@ -224,8 +224,8 @@ workspace NOT NULL). A single unique index over `(user, workspace, slug)`
 would let duplicate user-level slugs through, because Postgres treats NULL
 workspace values as distinct.
 
-`workspace_id` references `workspaces(id) ON DELETE SET NULL` (migration
-`0127_workspace_integrity`): deleting a workspace leaves its notes user-level.
+Deleting a workspace deletes its notes, their revisions, links and index entries.
+A link to them from elsewhere becomes unresolved.
 The note routes apply the personal workspace rule — the request's workspace
 plus user-level notes (`workspace_id IS NULL`) — and a slug lookup in a
 workspace prefers that workspace's note, then falls back to a user-level one.
