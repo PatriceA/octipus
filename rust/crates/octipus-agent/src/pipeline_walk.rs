@@ -989,6 +989,33 @@ async fn update_pipeline_row(db: &PgPool, id: &str, u: PipelineUpdate<'_>) -> Re
     Ok(())
 }
 
+/// What a run's pending plan items wait on.
+struct ItemsWait {
+    /// One of them needs a person.
+    person: bool,
+    /// The first time one of them waits for a usage limit until.
+    limit: Option<String>,
+}
+
+/// Read from the items' own blocks: `quota_paused` marks a limit with `until`,
+/// and a lane's block is dropped when the lane is picked up again.
+async fn items_wait(db: &PgPool, pipeline_id: &str) -> Result<ItemsWait> {
+    let (person, limit): (bool, Option<String>) = sqlx::query_as(
+        "SELECT COALESCE(bool_or(lane->'block'->>'kind' = ANY($2::text[])
+                    OR (lane->'block'->>'kind' = 'paused' AND lane->'block'->>'until' IS NULL)), false),
+                min(lane->'block'->>'until') FILTER (WHERE lane->'block'->>'kind' = 'paused')
+           FROM plan_items WHERE pipeline_id = $1::uuid AND status = 'pending'",
+    )
+    .bind(pipeline_id)
+    .bind(vec![
+        crate::pipeline_sched::DECISION,
+        crate::pipeline_sched::QA_PARKED,
+    ])
+    .fetch_one(db)
+    .await?;
+    Ok(ItemsWait { person, limit })
+}
+
 /// The `metadata.quotaApproved` key of one stage for one plan item.
 fn approval_key(node: &NodeRow, item_id: Option<&str>) -> String {
     format!("{}/{}", node.node_key, item_id.unwrap_or_default())
@@ -4922,13 +4949,16 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let until = quota_resume_at(resets_at.as_deref(), chrono::Utc::now());
         // A person's pause, asked for while the stage ran, outlasts the limit.
         let held = !lane && metadata.get("pauseRequested").is_some_and(truthy);
-        let wake = (!lane && !held)
+        // Nor does it wake a run in which another item waits for one.
+        let needed = !lane && items_wait(db, &run.id).await?.person;
+        let wake = (!lane && !held && !needed)
             .then(|| quota_wake(metadata, &until))
             .flatten();
         let next = match &wake {
             _ if lane => String::new(),
             Some(_) => format!("{} ", resumes_at(&until)),
             None if held => "You paused it: resume it when the limit is over. ".to_owned(),
+            None if needed => "Another plan item waits for you: resume it to go on. ".to_owned(),
             None => format!("{WAITED_TOO_OFTEN} "),
         };
         let summary = format!(
@@ -5950,8 +5980,6 @@ impl<E: PipelineEffects> PipelineManager<E> {
         let mut rechecked: HashMap<String, String> = HashMap::new();
         let mut out = Drained::default();
         let mut last_budget = Value::Null;
-        // Blocked items that only wait for a usage limit, and until when.
-        let mut limited: HashMap<String, String> = HashMap::new();
         let started = std::time::Instant::now();
         let spent_at_start = spent_tokens(db, id).await?;
         let max_items = run
@@ -6225,12 +6253,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     // or items stuck on decisions get here.
                     // Only a usage limit stands in the way: the run wakes by
                     // itself. Anything that needs a person waits for them.
-                    let limit_until = (!budget_blocked
-                        && !blocked.is_empty()
-                        && blocked.keys().all(|item| limited.contains_key(item)))
-                    .then(|| limited.values().min())
-                    .flatten();
-                    let wake = match limit_until {
+                    let waits = items_wait(db, id).await?;
+                    let limit_until = waits.limit.filter(|_| !budget_blocked && !waits.person);
+                    let wake = match limit_until.as_deref() {
                         Some(until) => {
                             let p = get_pipeline(db, id).await?;
                             let meta = p.as_ref().map_or(&Value::Null, |p| &p.metadata);
@@ -6238,7 +6263,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         }
                         None => None,
                     };
-                    let summary = if let Some(until) = limit_until {
+                    let summary = if let Some(until) = limit_until.as_deref() {
                         let next = match wake {
                             Some(_) => resumes_at(until),
                             None => WAITED_TOO_OFTEN.to_owned(),
@@ -6339,18 +6364,15 @@ impl<E: PipelineEffects> PipelineManager<E> {
                                 // deferral or a new dependency releases itself.
                                 let block = lane_of(db, &item.id).await?["block"].take();
                                 let kind = block["kind"].as_str().map(str::to_owned);
-                                let limit = block["until"]
-                                    .as_str()
-                                    .filter(|_| kind.as_deref() == Some("paused"));
+                                let limited =
+                                    kind.as_deref() == Some("paused") && block["until"].is_string();
                                 // #43 #46: waiting on another item: released when it merges.
                                 let waiting = !crate::pipeline_sched::Plan::load(db, id).await?
                                     .open_prerequisites(&item.id).is_empty();
                                 let own = waiting || matches!(kind.as_deref(), Some(crate::pipeline_sched::DECISION
                                     | crate::pipeline_sched::DEFERRED | crate::pipeline_sched::QA_PARKED));
                                 let mut patch = json!({ "state": "blocked", "queueReason": null });
-                                if let Some(until) = limit {
-                                    limited.insert(item.id.clone(), until.to_owned());
-                                } else if !own {
+                                if !own && !limited {
                                     patch["block"] = json!({ "kind": "paused", "reason": why, "at": now_iso() });
                                 }
                                 save_lane(db, &item.id, patch).await?;

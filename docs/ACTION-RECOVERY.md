@@ -88,8 +88,10 @@ Missing records do not establish that no action happened: the replay prompt
 explicitly warns about that uncertainty. A pipeline paused before any stage
 ran does not need this replay review.
 
-A run that waited for a provider's usage limit goes on without this review,
-whether it resumes by itself or you resume it: it continues the same work.
+A run that only a provider's usage limit stopped goes on without this review,
+when it resumes by itself and when you press Resume while it waits for that:
+it continues the same work. Where it does not resume by itself (you paused it,
+it also needs you elsewhere, it stopped retrying), Resume asks as usual.
 The stage the limit interrupted runs again, so its actions can happen twice.
 A call with an unknown outcome is still held by the check above, before a call
 that could collide with it (the same tool, an MCP call, or another tool that
