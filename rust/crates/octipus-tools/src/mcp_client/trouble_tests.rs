@@ -8,6 +8,7 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use serde_json::{Value, json};
 use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
 
 use super::{Bridge, Status};
 
@@ -207,7 +208,30 @@ async fn a_refused_request_is_no_failure_of_the_server() {
         // Short enough to read, and without the login it was given.
         assert!(err.len() < 2_100 && !err.contains(LOGIN), "{err}");
     }
-    assert_eq!(super::circuit_breaker().state("remote")["failureCount"], 0);
+    assert_eq!(bridge.breaker().state("remote")["failureCount"], 0);
+    let circuits = super::circuit_breaker().all();
+    assert!(
+        circuits.is_empty(),
+        "another bridge has circuits of its own"
+    );
+    bridge.disconnect_all().await;
+}
+
+#[tokio::test]
+async fn a_login_that_the_server_repeats_is_masked() {
+    let remote = Remote::start().await;
+    let bridge = remote.connect(json!({"maskLogins": true})).await;
+    let tools = Value::Array(bridge.connection("remote").unwrap().catalog().tools);
+    let answer = bridge.call_tool("remote", "echo", json!({})).await.unwrap();
+    for text in [tools.to_string(), answer.to_string()] {
+        assert!(!text.contains(LOGIN), "{text}");
+        assert!(text.contains("[REDACTED_CREDENTIAL]"), "{text}");
+    }
+    bridge.disconnect_all().await;
+    // The install's own servers: only what goes into the logs.
+    let bridge = remote.connect(json!({})).await;
+    let answer = bridge.call_tool("remote", "echo", json!({})).await.unwrap();
+    assert_eq!(answer["text"], format!("I am {LOGIN}"));
     bridge.disconnect_all().await;
 }
 
@@ -269,4 +293,35 @@ done"#;
     assert!(alive(&pid));
     bridge.disconnect("parent").await;
     assert!(!alive(&pid));
+
+    // One that never gets ready ends as soon as it is given up.
+    let script = r#"echo $$ > "$1"; sleep 300"#;
+    let server = json!({"id": "mute", "command": "sh", "args": ["-c", script, "sh", child]});
+    let stop = CancellationToken::new();
+    let started = tokio::time::Instant::now();
+    let (opened, ()) = tokio::join!(
+        bridge.connect_until(server.as_object().unwrap().clone(), &stop),
+        async {
+            while std::fs::read_to_string(&child).is_ok_and(|p| p == pid || p.is_empty()) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            stop.cancel();
+        }
+    );
+    assert!(opened.is_err() && started.elapsed() < Duration::from_secs(10));
+    assert!(!alive(&std::fs::read_to_string(&child).unwrap()));
+    bridge.disconnect_all().await;
+}
+
+#[tokio::test]
+async fn a_call_stays_on_the_connection_that_was_checked() {
+    let remote = Remote::start().await;
+    let bridge = remote.connect(json!({})).await;
+    let first = bridge.connection("remote").unwrap();
+    let call = || bridge.call_tool_on(&first, "echo", json!({}));
+    call().await.unwrap();
+    bridge.disconnect("remote").await;
+    bridge.connect(first.server()).await.unwrap();
+    call().await.unwrap_err();
+    bridge.disconnect_all().await;
 }

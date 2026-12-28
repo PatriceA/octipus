@@ -22,8 +22,10 @@ interface Connection {
 
 interface Definition {
   name: string;
+  title?: string;
   description?: string;
   inputSchema?: unknown;
+  outputSchema?: unknown;
   annotations?: { readOnlyHint?: boolean };
 }
 
@@ -213,6 +215,7 @@ function ToolRow({ tool, path, onChanged }: { tool: Tool; path: string; onChange
       </div>
       {tool.definition && (
         <>
+          {tool.definition.title && <p className="break-words text-[12px] text-on-surface">{tool.definition.title}</p>}
           {tool.definition.description && <p className="whitespace-pre-wrap text-[12px] text-on-surface">{tool.definition.description}</p>}
           <p className="text-[12px] text-on-surface-variant">
             {readOnly ? 'The server says it only reads.' : 'The server does not say that it only reads.'}

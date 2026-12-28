@@ -280,18 +280,18 @@ impl ProjectConnections {
         }
         self.fits(&row, ctx).await?;
         // Before the call: also an error can carry what the server knows.
-        let raise = |row: &Row| {
-            self.levels
-                .raise(&ctx.session_id, Some(i64::from(row.protection_level)));
-        };
-        raise(&row);
+        let raise = |level: i16| self.levels.raise(&ctx.session_id, Some(i64::from(level)));
+        raise(row.protection_level);
         let answer = space_bridge::read(&self.front.state, &row.id, tool, arguments).await;
-        // The level may have been set higher while the server was asked.
-        if let Ok((now, _)) = &answer {
-            raise(now);
-        }
+        // The level may have been set higher while the server was asked. An
+        // answer whose level is no longer known goes nowhere.
+        let now = space_bridge::row(self.db()?, &row.id)
+            .await
+            .map_err(|e| failed(e.to_string()))?
+            .ok_or_else(|| failed(unknown(name)))?;
+        raise(now.protection_level);
         self.levels.settle().await;
-        let (_, result) = answer
+        let result = answer
             .map_err(|trouble| failed(wrap_untrusted("project connection", &trouble.message)))?;
         let text = wrap_untrusted("project connection", &text_of(&result));
         if result["isError"] == true {

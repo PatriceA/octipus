@@ -13,7 +13,7 @@ const SPACE_ID = '0b9d3c55-5f2c-4c37-9a3e-6d1f00000002';
 const BASE = `/api/spaces/${SPACE_ID}/connections`;
 
 const definition = (name: string, readOnlyHint: boolean, description = `Tool ${name}`) => ({
-  name, description, inputSchema: { type: 'object', properties: { id: { type: 'string' } } }, annotations: { readOnlyHint },
+  name, title: `Title of ${name}`, description, inputSchema: { type: 'object', properties: { id: { type: 'string' } } }, annotations: { readOnlyHint },
 });
 const plants = (over: Record<string, unknown> = {}) => ({
   id: 'c1', name: 'Plants', transport: 'stdio', protectionLevel: 1, callTimeoutSeconds: 60, state: 'active', tools: [] as string[], ...over,
@@ -131,6 +131,7 @@ test('an owner releases and blocks tools, and sees what a server changed', async
   const tool = (name: string) => section.getByRole('listitem', { name });
   await expect(tool('list_entries')).toContainText('blocked');
   await expect(tool('list_entries')).toContainText('The server says it only reads.');
+  await expect(tool('list_entries')).toContainText('Title of list_entries');
   await tool('list_entries').getByRole('button', { name: 'Release for reading' }).click();
   await expect(tool('list_entries')).toContainText('agents can read with it');
   await expect(section).toContainText('Agents read with: list_entries');

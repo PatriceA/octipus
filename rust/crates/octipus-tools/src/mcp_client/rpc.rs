@@ -14,7 +14,7 @@ use tokio::sync::{mpsc, oneshot};
 use super::config::Server;
 use super::login;
 use super::transport::Transport;
-use crate::credential_redaction::mask_credentials;
+use crate::credential_redaction::{mask_credential_data, mask_credentials};
 
 /// `MCP_PROTOCOL_VERSION`.
 pub const PROTOCOL_VERSION: &str = "2024-11-05";
@@ -40,8 +40,10 @@ pub struct Rpc {
     next_id: AtomicU64,
     pending: Mutex<Pending>,
     timeout_ms: AtomicU64,
-    /// The server's logins, to mask in its errors.
+    /// The server's logins, to mask where it repeats them.
     logins: Vec<String>,
+    /// In everything it sends, else only in its errors.
+    mask_all: bool,
     /// Requests and notifications from the server (`emit('request')`).
     inbound: mpsc::UnboundedSender<Value>,
 }
@@ -56,6 +58,7 @@ impl Rpc {
                 pending: Mutex::new(HashMap::new()),
                 timeout_ms: AtomicU64::new(DEFAULT_TIMEOUT_MS),
                 logins: login::variants(server),
+                mask_all: server.get("maskLogins") == Some(&Value::Bool(true)),
                 inbound: tx,
             },
             rx,
@@ -90,7 +93,7 @@ impl Rpc {
 
     /// `parseMessage` + `handleMessage` for one line from the transport.
     pub fn handle(&self, line: &str) {
-        let message = match serde_json::from_str::<Value>(line) {
+        let mut message = match serde_json::from_str::<Value>(line) {
             Ok(m) if m.get("jsonrpc").and_then(Value::as_str) == Some("2.0") => js::normalize(m),
             Ok(_) => {
                 tracing::error!(
@@ -104,6 +107,13 @@ impl Rpc {
                 return;
             }
         };
+        if self.mask_all && !self.logins.is_empty() {
+            for part in ["result", "error", "params"] {
+                if let Some(value) = message.get_mut(part) {
+                    *value = mask_credential_data(value, &self.logins);
+                }
+            }
+        }
         let answered =
             message.get("result").is_some() || message.get("error").is_some_and(js::truthy);
         if answered

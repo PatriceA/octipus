@@ -294,6 +294,7 @@ pub struct Bridge {
     initial: Mutex<Option<(Instant, watch::Receiver<()>)>>,
     shutdown: CancellationToken,
     connector: OnceLock<Arc<dyn TrustedConnector>>,
+    breaker: Breaker,
 }
 
 /// `getMCPBridge()`.
@@ -302,10 +303,10 @@ pub fn bridge() -> &'static Arc<Bridge> {
     BRIDGE.get_or_init(|| Arc::new(Bridge::default()))
 }
 
-/// `getMcpCircuitBreaker()`.
+/// `getMcpCircuitBreaker()`: the circuits of the install's own servers.
+#[must_use]
 pub fn circuit_breaker() -> &'static Breaker {
-    static BREAKER: OnceLock<Breaker> = OnceLock::new();
-    BREAKER.get_or_init(Breaker::default)
+    bridge().breaker()
 }
 
 impl Bridge {
@@ -318,6 +319,12 @@ impl Bridge {
         connector: Arc<dyn TrustedConnector>,
     ) -> Result<(), Arc<dyn TrustedConnector>> {
         self.connector.set(connector)
+    }
+
+    /// The circuits of this bridge's servers.
+    #[must_use]
+    pub fn breaker(&self) -> &Breaker {
+        &self.breaker
     }
 
     fn inner(&self) -> MutexGuard<'_, Inner> {
@@ -777,6 +784,19 @@ impl Bridge {
     /// # Errors
     /// Why the server could not be started or initialized.
     pub async fn connect(self: &Arc<Self>, server: Server) -> Result<Arc<Connection>, String> {
+        self.connect_until(server, &CancellationToken::new()).await
+    }
+
+    /// [`Self::connect`], given up once `stop` is cancelled. A program it
+    /// started has ended on return.
+    ///
+    /// # Errors
+    /// Why the server could not be started or initialized.
+    pub async fn connect_until(
+        self: &Arc<Self>,
+        server: Server,
+        stop: &CancellationToken,
+    ) -> Result<Arc<Connection>, String> {
         let id = server
             .get("id")
             .and_then(Value::as_str)
@@ -794,7 +814,7 @@ impl Bridge {
         if let Some(existing) = self.inner().connection(&id) {
             return Ok(existing);
         }
-        self.start_connection(&id, server).await
+        self.start_connection(&id, server, stop).await
     }
 
     /// `startConnection`, under the server's lock.
@@ -802,6 +822,7 @@ impl Bridge {
         self: &Arc<Self>,
         id: &str,
         server: Server,
+        stop: &CancellationToken,
     ) -> Result<Arc<Connection>, String> {
         if self.shutdown.is_cancelled() {
             return Err("MCP bridge is shutting down".into());
@@ -868,6 +889,7 @@ impl Bridge {
         let initialized = tokio::select! {
             biased;
             () = self.shutdown.cancelled() => Err("MCP bridge is shutting down".into()),
+            () = stop.cancelled() => Err("The connection was given up".into()),
             result = initialize(&conn, timeout) => result,
         };
         match initialized {
@@ -1028,7 +1050,8 @@ impl Bridge {
         if self.inner().intentional.contains(id) {
             return Err(format!("MCP server {id} was disconnected while restarting"));
         }
-        self.start_connection(id, server).await
+        self.start_connection(id, server, &CancellationToken::new())
+            .await
     }
 
     /// `retire`: unregister and close, waiting for the process (server lock held).
@@ -1090,7 +1113,7 @@ impl Bridge {
             }
         };
         match self.restart(id, server).await {
-            Ok(_) => circuit_breaker().reset(id),
+            Ok(_) => self.breaker.reset(id),
             Err(err) => tracing::warn!(server_id = id, err, "On-demand MCP reconnect failed"),
         }
     }
@@ -1222,24 +1245,13 @@ impl Bridge {
         if let Some(refusal) = crate::middleware::credential_refusal("mcp", tool, &wrapped) {
             return Err(ToolError::NotExecuted(refusal));
         }
-        let hidden = || {
-            ToolError::NotExecuted(format!(
-                "MCP tool '{tool}' on server '{id}' is hidden by the server's exposure setting."
-            ))
-        };
         if resolve_tool_exposure(&self.config_of(id), tool) == "hidden" {
-            return Err(hidden());
+            return Err(hidden(id, tool));
         }
         self.check_access(id, context).await?;
         self.ensure_connected(id).await;
-        let breaker = circuit_breaker();
-        if !breaker.can_call(id) {
-            let st = breaker.state(id);
-            return Err(ToolError::NotExecuted(format!(
-                "MCP server circuit open: {id} (cooldown {}ms remaining)",
-                st["cooldownRemainingMs"]
-            )));
-        }
+        let breaker = &self.breaker;
+        self.circuit_closed(id)?;
         let Some(conn) = self
             .connection(id)
             .filter(|c| c.status() == Status::Connected)
@@ -1249,14 +1261,59 @@ impl Bridge {
                 "MCP server not connected: {id}"
             )));
         };
-        self.check_current(&conn, context).await?;
+        self.call_on(&conn, tool, args, context, from_app).await
+    }
+
+    /// Calls a tool on `conn` and no other connection of its server: for a
+    /// caller that has checked what this one offers.
+    ///
+    /// # Errors
+    /// The request was refused or failed, or `conn` is no longer open.
+    pub async fn call_tool_on(
+        &self,
+        conn: &Arc<Connection>,
+        tool: &str,
+        args: Value,
+    ) -> Result<Value, String> {
+        let wrapped = serde_json::Map::from_iter([("arguments".to_owned(), args.clone())]);
+        if let Some(refusal) = crate::middleware::credential_refusal("mcp", tool, &wrapped) {
+            return Err(refusal);
+        }
+        self.circuit_closed(&conn.id).map_err(|e| e.to_string())?;
+        self.call_on(conn, tool, args, None, false)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    fn circuit_closed(&self, id: &str) -> Result<(), crate::ToolError> {
+        if self.breaker.can_call(id) {
+            return Ok(());
+        }
+        Err(crate::ToolError::NotExecuted(format!(
+            "MCP server circuit open: {id} (cooldown {}ms remaining)",
+            self.breaker.state(id)["cooldownRemainingMs"]
+        )))
+    }
+
+    async fn call_on(
+        &self,
+        conn: &Arc<Connection>,
+        tool: &str,
+        args: Value,
+        context: Option<&crate::ToolContext>,
+        from_app: bool,
+    ) -> Result<Value, crate::ToolError> {
+        use crate::ToolError;
+
+        self.check_current(conn, context).await?;
+        let (id, breaker) = (&conn.id, &self.breaker);
         let other_audience = if from_app {
             !conn.app_may_call(tool)
         } else {
             conn.app_only(tool)
         };
         if resolve_tool_exposure(&conn.server(), tool) == "hidden" || other_audience {
-            return Err(hidden());
+            return Err(hidden(id, tool));
         }
         match conn
             .request(
@@ -1316,6 +1373,12 @@ impl Bridge {
         }
         Ok(())
     }
+}
+
+fn hidden(id: &str, tool: &str) -> crate::ToolError {
+    crate::ToolError::NotExecuted(format!(
+        "MCP tool '{tool}' on server '{id}' is hidden by the server's exposure setting."
+    ))
 }
 
 /// The handshake and the catalog (`startConnection`'s try block).

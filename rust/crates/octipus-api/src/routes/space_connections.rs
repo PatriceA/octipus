@@ -360,6 +360,11 @@ pub(crate) async fn create(
             let user = installer(&sp, &p, &headers, &id).await?;
             let sealed = seal(&sp, &user, &id, &endpoint).await?;
             let mut tx = sp.db.begin().await?;
+            // Two at once are counted one after the other.
+            sqlx::query("SELECT 1 FROM workspaces WHERE id = $1::uuid FOR NO KEY UPDATE")
+                .bind(&id)
+                .execute(&mut *tx)
+                .await?;
             let count: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM space_connections WHERE workspace_id = $1::uuid",
             )
@@ -523,8 +528,8 @@ pub(crate) async fn remove(
     )
 }
 
-/// The server cannot be used now. Who may set the address reads what went
-/// wrong with it.
+/// The server cannot be used now. Who may set the address reads what kind of
+/// trouble it is, with the host at most.
 fn unavailable<T>(p: &Principal, trouble: Trouble) -> Out<T> {
     let mut message = trouble.message;
     if let Some(detail) = trouble.detail.filter(|_| p.is_admin()) {
@@ -546,7 +551,7 @@ pub(crate) async fn tools(
             let sp = Sp::new(&state).await?;
             require_member(&sp, &user, &id, "manage_space").await?;
             let row = find(&sp, &id, &connection).await?;
-            let (_, offered) = match space_bridge::offered(&state, &row.id).await {
+            let offered = match space_bridge::offered(&state, &row.id).await {
                 Ok(offered) => offered,
                 Err(trouble) => return unavailable(&p, trouble),
             };
@@ -624,7 +629,7 @@ pub(crate) async fn release(
                 tx.commit().await?;
                 return answer(&sp, &id, &row.id).await;
             }
-            let (_, offered) = match space_bridge::offered(&state, &row.id).await {
+            let offered = match space_bridge::offered(&state, &row.id).await {
                 Ok(offered) => offered,
                 Err(trouble) => return unavailable(&p, trouble),
             };

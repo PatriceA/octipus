@@ -7,27 +7,54 @@
 //!
 //! A connection is opened when it is first needed and only while it is usable
 //! ([`Row::state`]). The row is read again for every use, so a pause, a new
-//! address or a lost right counts at once; [`watch`] closes what nobody uses.
+//! address or a lost right counts at once. Once open it stays open for the
+//! whole space; [`close`] and [`watch`] end it when its row no longer allows it.
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
 use octipus_security::vault::{VaultCiphertext, VaultKeyRow};
-use octipus_tools::mcp_client::{Bridge, Connection, Status, circuit_breaker};
+use octipus_tools::mcp_client::rpc::is_answer;
+use octipus_tools::mcp_client::{Bridge, Connection, Status};
 use serde_json::{Map, Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
+use tokio_util::sync::CancellationToken;
 
 use crate::AppState;
 
 static BRIDGE: LazyLock<Arc<Bridge>> = LazyLock::new(|| Arc::new(Bridge::default()));
 
-/// One open or close per connection at a time.
-static GATES: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
-    LazyLock::new(Mutex::default);
+#[derive(Default)]
+struct Gate {
+    /// One open or close per connection at a time.
+    one: tokio::sync::Mutex<()>,
+    /// Ends every use that began before the last [`close`].
+    stop: Mutex<CancellationToken>,
+}
+
+impl Gate {
+    fn stop(&self) -> CancellationToken {
+        let stop = self.stop.lock().unwrap_or_else(PoisonError::into_inner);
+        stop.child_token()
+    }
+
+    fn end_uses(&self) {
+        let mut stop = self.stop.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut *stop).cancel();
+    }
+}
+
+static GATES: LazyLock<Mutex<HashMap<String, Arc<Gate>>>> = LazyLock::new(Mutex::default);
+
+/// For opening a connection and listing its tools, together.
+const READY: Duration = Duration::from_secs(if cfg!(test) { 10 } else { 60 });
+
+/// Of one message. An answer is cut to a fraction of it for the model.
+const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
 
 /// How often an open connection is checked against its row.
-const WATCH: Duration = Duration::from_secs(30);
+const WATCH: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 
 /// Whether the connection `c` of the workspace `w` may be used. Whoever set it
 /// up must still be an administrator and an owner of the space: a program does
@@ -76,7 +103,8 @@ impl Row {
 }
 
 /// Why something could not be done: `message` is for everyone in the space,
-/// `detail` can name the address and is for whoever may set it.
+/// `detail` says what kind of trouble it is and can name the host, for whoever
+/// may set it.
 #[derive(Debug)]
 pub(crate) struct Trouble {
     pub(crate) message: String,
@@ -96,11 +124,15 @@ impl Trouble {
         Self::new("The connection cannot be used because of a problem in this Octipus.")
     }
 
-    /// What the bridge reported. Only the server's own answer and a timeout
-    /// are free of the address.
-    fn server(row: &Row, err: String) -> Self {
+    fn changed() -> Self {
+        Self::new("The connection was paused, changed or removed meanwhile.")
+    }
+
+    /// What the bridge reported about `row`, open or opened with `config`.
+    /// Its text is only passed on where it is the server's own answer.
+    fn server(row: &Row, config: &Map<String, Value>, err: &str) -> Self {
         let name = &row.name;
-        if err.starts_with("MCP Error ") {
+        if is_answer(err) {
             return Self::new(format!("\"{name}\" answered: {err}"));
         }
         if err.starts_with("MCP request timeout") {
@@ -108,8 +140,43 @@ impl Trouble {
         }
         Self {
             message: format!("\"{name}\" cannot be reached."),
-            detail: Some(err),
+            detail: Some(class(config, err)),
         }
+    }
+}
+
+/// What kind of error `err` is, with the host at most: the rest of an address,
+/// a program and its arguments can hold a login.
+fn class(config: &Map<String, Value>, err: &str) -> String {
+    if err.contains(" bytes in one message") {
+        return "An answer was too large.".to_owned();
+    }
+    if err.starts_with("MCP server circuit open") {
+        return "It failed several times in a row, so it is left alone for a minute.".to_owned();
+    }
+    let host = config
+        .get("sseUrl")
+        .and_then(Value::as_str)
+        .and_then(|address| url::Url::parse(address).ok())
+        .and_then(|address| address.host_str().map(str::to_owned));
+    let Some(host) = host else {
+        return if err.ends_with(" ENOENT") {
+            "The program was not found on the Octipus machine."
+        } else if err.ends_with(" EACCES") {
+            "Octipus may not run the program."
+        } else {
+            "The program could not be started, or it ended."
+        }
+        .to_owned();
+    };
+    let status = err
+        .split_once(" failed (")
+        .and_then(|(_, rest)| rest.split_once(')'))
+        .and_then(|(status, _)| status.parse::<u16>().ok());
+    match status {
+        Some(status @ (401 | 403)) => format!("{host} refused the login (HTTP {status})."),
+        Some(status) => format!("{host} answered with HTTP {status}."),
+        None => format!("There is no connection to {host}."),
     }
 }
 
@@ -203,9 +270,13 @@ fn server(row: &Row, endpoint: Map<String, Value>) -> Map<String, Value> {
         ("requestTimeoutMs", json!(row.call_timeout_seconds * 1000)),
         ("revision", json!(row.revision)),
         // The program does not get this server's environment, and what it logs
-        // is no answer.
+        // is no answer. It does not start where this server's files are.
         ("isolatedEnv", json!(true)),
         ("stderrAsError", json!(false)),
+        ("cwd", json!("/")),
+        // Nobody in the space gets to see its login, also not from the server.
+        ("maskLogins", json!(true)),
+        ("maxMessageBytes", json!(MAX_MESSAGE_BYTES)),
     ] {
         server.insert(key.to_owned(), value);
     }
@@ -216,24 +287,45 @@ fn bridge_id(id: &str) -> String {
     format!("space:{id}")
 }
 
-fn gate(id: &str) -> Arc<tokio::sync::Mutex<()>> {
+fn gate(id: &str) -> Arc<Gate> {
     let mut gates = GATES.lock().unwrap_or_else(PoisonError::into_inner);
     Arc::clone(gates.entry(id.to_owned()).or_default())
 }
 
-/// The connection `id` as its row says now, opened if it is not open. In a
-/// task of its own: a caller that goes away must not leave a program half
-/// started.
-async fn connect(state: &Arc<AppState>, id: &str) -> Result<(Row, Arc<Connection>), Trouble> {
-    let (state, id) = (Arc::clone(state), id.to_owned());
-    tokio::spawn(async move { connect_now(&state, &id).await })
+/// `work`, unless the connection is closed meanwhile: then its caller does not
+/// wait for the server.
+async fn unless_closed<T>(
+    stop: &CancellationToken,
+    work: impl Future<Output = Result<T, Trouble>>,
+) -> Result<T, Trouble> {
+    tokio::select! {
+        biased;
+        () = stop.cancelled() => Err(Trouble::changed()),
+        done = work => done,
+    }
+}
+
+/// The connection `id` as its row says now, opened if it is not open, unless
+/// `stop` ends that. In a task of its own: a caller that goes away must not
+/// leave a program half started.
+async fn connect(
+    state: &Arc<AppState>,
+    id: &str,
+    stop: &CancellationToken,
+) -> Result<(Row, Arc<Connection>), Trouble> {
+    let (state, id, stop) = (Arc::clone(state), id.to_owned(), stop.clone());
+    tokio::spawn(async move { connect_now(&state, &id, &stop).await })
         .await
         .map_err(|e| Trouble::internal("open the connection", &e))?
 }
 
-async fn connect_now(state: &AppState, id: &str) -> Result<(Row, Arc<Connection>), Trouble> {
+async fn connect_now(
+    state: &AppState,
+    id: &str,
+    stop: &CancellationToken,
+) -> Result<(Row, Arc<Connection>), Trouble> {
     let gate = gate(id);
-    let _one = gate.lock().await;
+    let _one = unless_closed(stop, async { Ok(gate.one.lock().await) }).await?;
     let failed = |err: &dyn std::fmt::Display| Trouble::internal("open the connection", err);
     let db = state.db().map_err(|e| failed(&e))?;
     let row = row(db, id)
@@ -246,21 +338,24 @@ async fn connect_now(state: &AppState, id: &str) -> Result<(Row, Arc<Connection>
         return Err(Trouble::new(why));
     }
     if let Some(open) = BRIDGE.connection(&key) {
-        if open.catalog().status == Status::Connected
-            && open.server().get("revision") == Some(&json!(row.revision))
-        {
+        if open.catalog().status == Status::Connected && is_current(&open, &row) {
             return Ok((row, open));
         }
         BRIDGE.disconnect(&key).await;
     }
     let config = server(&row, endpoint(state, &row).await?);
     let open = BRIDGE
-        .connect(config)
+        .connect_until(config.clone(), stop)
         .await
-        .map_err(|e| Trouble::server(&row, e))?;
-    circuit_breaker().reset(&key);
+        .map_err(|e| Trouble::server(&row, &config, &e))?;
+    BRIDGE.breaker().reset(&key);
     tokio::spawn(watch(db.clone(), id.to_owned(), Arc::clone(&open)));
     Ok((row, open))
+}
+
+/// Whether `open` was opened with what `row` says.
+fn is_current(open: &Connection, row: &Row) -> bool {
+    open.server().get("revision") == Some(&json!(row.revision))
 }
 
 /// Closes `open` once its row no longer allows it.
@@ -273,10 +368,10 @@ async fn watch(db: PgPool, id: String, open: Arc<Connection>) {
     while current(&open) {
         tokio::time::sleep(WATCH).await;
         match row(&db, &id).await {
-            Ok(Some(row)) if row.active() => {}
+            Ok(Some(row)) if row.active() && is_current(&open, &row) => {}
             Ok(_) => {
                 let gate = gate(&id);
-                let _one = gate.lock().await;
+                let _one = gate.one.lock().await;
                 if current(&open) {
                     BRIDGE.disconnect(&bridge_id(&id)).await;
                 }
@@ -288,12 +383,14 @@ async fn watch(db: PgPool, id: String, open: Arc<Connection>) {
     }
 }
 
-/// Closes the connection `id`; its program has ended on return.
+/// Closes the connection `id` and ends what waits for it; its program has ended
+/// on return.
 pub(crate) async fn close(id: &str) {
     let id = id.to_owned();
     let closed = tokio::spawn(async move {
         let gate = gate(&id);
-        let _one = gate.lock().await;
+        gate.end_uses();
+        let _one = gate.one.lock().await;
         BRIDGE.disconnect(&bridge_id(&id)).await;
     });
     if let Err(err) = closed.await {
@@ -306,10 +403,20 @@ pub(crate) async fn stop() {
     BRIDGE.disconnect_all().await;
 }
 
+/// What a server says about a tool, as far as an owner sees and releases it.
+const SHOWN: [&str; 6] = [
+    "name",
+    "title",
+    "description",
+    "inputSchema",
+    "outputSchema",
+    "annotations",
+];
+
 /// One tool as the server describes it now.
 pub(crate) struct Offered {
     pub(crate) name: String,
-    /// What an owner releases: name, description, input schema, annotations.
+    /// What an owner releases: all of [`SHOWN`] that the server gives.
     pub(crate) definition: Value,
     pub(crate) hash: String,
 }
@@ -317,7 +424,7 @@ pub(crate) struct Offered {
 impl Offered {
     fn new(tool: &Value) -> Option<Self> {
         let name = tool.get("name")?.as_str()?.to_owned();
-        let definition: Map<String, Value> = ["name", "description", "inputSchema", "annotations"]
+        let definition: Map<String, Value> = SHOWN
             .into_iter()
             .filter_map(|k| Some((k.to_owned(), tool.get(k)?.clone())))
             .collect();
@@ -329,31 +436,40 @@ impl Offered {
     }
 }
 
-/// The connection and what its server offers now, asked anew: not every server
-/// announces a changed list.
-pub(crate) async fn offered(
+/// What the server of the connection `id` offers now.
+pub(crate) async fn offered(state: &Arc<AppState>, id: &str) -> Result<Vec<Offered>, Trouble> {
+    let stop = gate(id).stop();
+    let _ends = stop.clone().drop_guard();
+    let (_, tools) = unless_closed(&stop, listed(state, id, &stop)).await?;
+    Ok(tools)
+}
+
+/// The connection `id` and what its server offers, asked anew: not every server
+/// announces a changed list. Within [`READY`], however many pages it sends.
+async fn listed(
     state: &Arc<AppState>,
     id: &str,
-) -> Result<(Row, Vec<Offered>), Trouble> {
-    let (mut row, mut open) = connect(state, id).await?;
-    if let Err(err) = open.reload_tools().await {
-        // An idle session may have ended without a sign. Listing changes
-        // nothing, so it is asked once more over a new connection.
-        if open.catalog().status == Status::Connected {
-            return Err(Trouble::server(&row, err));
+    stop: &CancellationToken,
+) -> Result<(Arc<Connection>, Vec<Offered>), Trouble> {
+    let list = async {
+        let (mut row, mut open) = connect(state, id, stop).await?;
+        if let Err(err) = open.reload_tools().await {
+            // An idle session may have ended without a sign. Listing changes
+            // nothing, so it is asked once more over a new connection.
+            if open.catalog().status == Status::Connected {
+                return Err(Trouble::server(&row, &open.server(), &err));
+            }
+            (row, open) = connect(state, id, stop).await?;
+            open.reload_tools()
+                .await
+                .map_err(|e| Trouble::server(&row, &open.server(), &e))?;
         }
-        (row, open) = connect(state, id).await?;
-        open.reload_tools()
-            .await
-            .map_err(|e| Trouble::server(&row, e))?;
-    }
-    let tools = open
-        .catalog()
-        .tools
-        .iter()
-        .filter_map(Offered::new)
-        .collect();
-    Ok((row, tools))
+        let tools = open.catalog().tools;
+        Ok((open, tools.iter().filter_map(Offered::new).collect()))
+    };
+    tokio::time::timeout(READY, list)
+        .await
+        .map_err(|_| Trouble::new("The connection was not ready in time."))?
 }
 
 /// The hash an owner released `tool` with.
@@ -374,21 +490,47 @@ pub(crate) async fn read(
     id: &str,
     tool: &str,
     arguments: Value,
-) -> Result<(Row, Value), Trouble> {
+) -> Result<Value, Trouble> {
+    let stop = gate(id).stop();
+    let _ends = stop.clone().drop_guard();
+    unless_closed(&stop, read_now(state, id, tool, arguments, &stop)).await
+}
+
+async fn read_now(
+    state: &Arc<AppState>,
+    id: &str,
+    tool: &str,
+    arguments: Value,
+    stop: &CancellationToken,
+) -> Result<Value, Trouble> {
+    let failed = |err: &dyn std::fmt::Display| Trouble::internal("read the release", err);
     let blocked = || {
         Trouble::new(format!(
             "The tool \"{tool}\" is not released for reading. An owner of this space can release it in the space's settings."
         ))
     };
-    let db = state
-        .db()
-        .map_err(|e| Trouble::internal("read the release", &e))?;
+    let db = state.db().map_err(|e| failed(&e))?;
     // Before connecting: a blocked tool starts nothing.
+    released(db, id, tool)
+        .await
+        .map_err(|e| failed(&e))?
+        .ok_or_else(blocked)?;
+    let (open, tools) = listed(state, id, stop).await?;
+    // The server can take its time to list: what holds is what is stored now.
+    let row = row(db, id)
+        .await
+        .map_err(|e| failed(&e))?
+        .ok_or_else(Trouble::changed)?;
+    if let Some(why) = row.unusable() {
+        return Err(Trouble::new(why));
+    }
+    if !is_current(&open, &row) {
+        return Err(Trouble::changed());
+    }
     let hash = released(db, id, tool)
         .await
-        .map_err(|e| Trouble::internal("read the release", &e))?
+        .map_err(|e| failed(&e))?
         .ok_or_else(blocked)?;
-    let (row, tools) = offered(state, id).await?;
     match tools.iter().find(|t| t.name == tool) {
         Some(now) if now.hash == hash => {}
         Some(_) => {
@@ -403,10 +545,10 @@ pub(crate) async fn read(
             )));
         }
     }
-    match BRIDGE.call_tool(&bridge_id(id), tool, arguments).await {
-        Ok(result) => Ok((row, result)),
-        Err(err) => Err(Trouble::server(&row, err)),
-    }
+    BRIDGE
+        .call_tool_on(&open, tool, arguments)
+        .await
+        .map_err(|e| Trouble::server(&row, &open.server(), &e))
 }
 
 #[cfg(test)]
@@ -427,12 +569,47 @@ mod tests {
     }
 
     #[test]
-    fn only_the_detail_names_the_address() {
-        let err = "MCP POST to http://10.0.0.5/mcp?key=s3cret failed (401): no";
-        let t = Trouble::server(&row(), err.into());
-        assert_eq!(t.message, "\"Plants\" cannot be reached.");
-        assert_eq!(t.detail.as_deref(), Some(err));
-        let t = Trouble::server(&row(), "MCP Error -32602: id is missing".into());
+    fn trouble_names_the_kind_and_at_most_the_host() {
+        let remote = json!({"sseUrl": "https://ann:pa55word@tracker.example/mcp?key=s3cret"});
+        let program = json!({"command": "/opt/s3cret/run"});
+        for (config, err, detail) in [
+            (
+                &remote,
+                "MCP POST to https://tracker.example failed (401): Unauthorized",
+                "tracker.example refused the login (HTTP 401).",
+            ),
+            (
+                &remote,
+                "MCP POST to https://tracker.example failed (500): s3cret",
+                "tracker.example answered with HTTP 500.",
+            ),
+            (
+                &remote,
+                "s3cret",
+                "There is no connection to tracker.example.",
+            ),
+            (
+                &remote,
+                "The MCP server sent more than 9 bytes in one message",
+                "An answer was too large.",
+            ),
+            (
+                &program,
+                "spawn /opt/s3cret/run ENOENT",
+                "The program was not found on the Octipus machine.",
+            ),
+            (
+                &program,
+                "s3cret",
+                "The program could not be started, or it ended.",
+            ),
+        ] {
+            let t = Trouble::server(&row(), config.as_object().unwrap(), err);
+            assert_eq!(t.message, "\"Plants\" cannot be reached.");
+            assert_eq!(t.detail.as_deref(), Some(detail));
+        }
+        let config = remote.as_object().unwrap();
+        let t = Trouble::server(&row(), config, "MCP Error -32602: id is missing");
         assert!(t.message.ends_with("id is missing") && t.detail.is_none());
     }
 
@@ -474,11 +651,14 @@ mod tests {
 
     #[test]
     fn a_release_covers_everything_an_owner_sees() {
-        let tool = json!({"name": "a", "description": "b", "inputSchema": {"x": 1, "y": 2},
+        let tool = json!({"name": "a", "title": "t", "description": "b", "inputSchema": {"x": 1, "y": 2},
+            "outputSchema": {"o": 1},
             "annotations": {"readOnlyHint": true}, "_meta": {"n": 1}});
         let hash = |t: &Value| Offered::new(t).unwrap().hash;
         for (key, value) in [
             ("name", json!("z")),
+            ("title", json!("z")),
+            ("outputSchema", json!({"o": 2})),
             ("description", json!("z")),
             ("inputSchema", json!({"x": 1})),
             ("annotations", json!({"readOnlyHint": false})),
