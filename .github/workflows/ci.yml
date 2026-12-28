@@ -73,13 +73,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # The test programs fill the disk. Nothing here uses the Android tools
-      # the machine comes with, some 10 GB.
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/local/lib/android
-          df -h /
-
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@1.101.0
         with:
@@ -120,10 +113,6 @@ jobs:
           PROPTEST_RNG_SEED: '1'
         run: scripts/without-node.sh cargo nextest run --workspace --no-fail-fast --partition slice:${{ matrix.shard }}/4
         working-directory: rust
-
-      - name: Disk space left
-        if: always()
-        run: df -h /
 
   # Builds rust/Dockerfile and starts it on empty volumes: migrate, seed,
   # health, web, a native route group, and no node/npm in the image.
