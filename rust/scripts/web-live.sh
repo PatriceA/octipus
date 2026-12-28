@@ -18,7 +18,7 @@
 #
 # OCTIPUS_SKIP_BUILD=1 reuses the image as built (see install-lib.sh).
 # OCTIPUS_LIVE_BIN=<octipus> with OCTIPUS_LIVE_WEB=<web dist> tests that program
-# and bundle instead of an image; build the bundle with
+# and bundle instead of an image, with the octipus-mcp beside it; build the bundle with
 # NEXT_PUBLIC_API_PORT=3005, the port the web app expects the server on.
 set -euo pipefail
 live_port=${OCTIPUS_API_PORT:-3005}
@@ -81,7 +81,7 @@ if [[ -n "${OCTIPUS_LIVE_BIN:-}" ]]; then
   compose_up octipus-db
   mkdir -p "$work/home" "$work/workspace" "$work/documents" "$work/data"
   live_env=(
-    PATH="$PATH" HOME="$work/home" ENV_FILE=/dev/null NODE_ENV=production LOG_FORMAT=json
+    PATH="$(dirname "$OCTIPUS_LIVE_BIN"):$PATH" HOME="$work/home" ENV_FILE=/dev/null NODE_ENV=production LOG_FORMAT=json
     STORAGE_MODE=external DATA_DIR="$work/data" WORKSPACE_PATH="$work/workspace" DOCUMENTS_PATH="$work/documents"
     DATABASE_URL="postgresql://octipus:$POSTGRES_PASSWORD@127.0.0.1:$(host_port octipus-db 5432)/octipus"
     MASTER_KEY="$MASTER_KEY" JWT_SECRET="$JWT_SECRET" SESSION_SECRET="$SESSION_SECRET"
