@@ -2,6 +2,7 @@
 //! child agents, a background thread and a vendor CLI run on, and how a
 //! conversation shows it.
 use super::project_folder::{FakeClaude, Folders};
+use super::steering::Live;
 use super::workspace_project::whole;
 use super::*;
 
@@ -313,6 +314,56 @@ async fn the_conversations_cli_settings_stay_on_top() {
     assert!(!started[0].contains("--model opus"), "{}", started[0]);
     assert!(started[1].contains("--model opus"), "{}", started[1]);
     assert!(fake.chats.lock().unwrap().is_empty());
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// What the chat is told about the topics names the workspace's models, and a
+/// question beside its turn is answered by its model.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_lane_list_and_a_side_question_know_the_models() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(vec![
+        json!({"when": "LANES-RUN", "content": "", "tool_calls": [
+            call("ll", "list_lanes", &json!({})),
+        ]}),
+    ])
+    .await;
+    let _folders = Folders::new(&pool, &fake).await;
+    add(&pool, &["ws-model", "exec-model", "off-model"]).await;
+    let state = whole(&pool);
+    let app = router(Arc::clone(&state));
+    let mut set = everywhere("ws-model");
+    set.push(topic("build", "executor", "exec-model"));
+    set.push(topic("build", "backup", "off-model"));
+    save(&app, WS_A, set).await;
+    exec(
+        &pool,
+        "UPDATE model_config SET is_enabled = false WHERE name = 'off-model'",
+    )
+    .await;
+    chat(&app, "LANES-RUN").await;
+    let told = fake
+        .chats
+        .lock()
+        .unwrap()
+        .iter()
+        .find_map(|c| tool_results(c).remove("ll"))
+        .expect("the list");
+    for line in [
+        "primary: ws-model (set by this workspace)",
+        "backup: This workspace uses the model 'off-model' for the backup of the topic 'build', but it is turned off.",
+        "executor (planned children): exec-model (set by this workspace)",
+    ] {
+        assert!(told.contains(line), "{line}: {told}");
+    }
+
+    let mut live = Live::serve(&state).await;
+    live.send(json!({"type": "chat.interject", "sessionId": CHAT, "content": "SIDE-RUN?"}))
+        .await;
+    assert_eq!(asked(&fake, "SIDE-RUN").await, "ws-model");
+    drop(live);
     drop(fake);
     pool.close().await;
     drop(pg);

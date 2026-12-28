@@ -229,6 +229,51 @@ async fn disabled_backup_never_resolves_or_runs_after_provider_quota() {
     assert_eq!(charged(&root), (19, 0));
 }
 
+/// A workspace's backup that nobody can use.
+struct Unusable;
+
+impl BackupResolver for Unusable {
+    fn backup_for<'a>(
+        &'a self,
+        _lane: &'a str,
+    ) -> BoxFuture<'a, Result<Option<ModelChoice>, octipus_models::workspace::ResolveError>> {
+        async {
+            Err(octipus_models::workspace::ResolveError::Workspace(
+                "the backup 'gone' was removed".to_owned(),
+            ))
+        }
+        .boxed()
+    }
+}
+
+/// The parent reads why the failed child was not tried on the backup.
+#[tokio::test]
+async fn an_unusable_workspace_backup_is_named_in_the_result() {
+    let root = SwarmNode::root("root", "general", &LevelDefaults::default());
+    let none = Backup(None, AtomicUsize::new(0));
+    let log = Arc::new(Mutex::new(Log::default()));
+    let mut plan = routing(&none, &[], 0);
+    plan.backup = Some(&Unusable);
+    let r = spawn_child_routed(
+        &root,
+        req(),
+        &SpawnBrief::default(),
+        &LevelDefaults::default(),
+        SpawnPolicy::default(),
+        plan,
+        fake(vec![Turn::Fail(provider_quota, 1)], Arc::clone(&log), None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.status, ChildStatus::ProviderError);
+    assert_eq!(log.lock().unwrap().runs.len(), 1);
+    let notes = r.notes.unwrap();
+    assert!(
+        notes.ends_with("No backup attempt: the backup 'gone' was removed"),
+        "{notes}"
+    );
+}
+
 #[tokio::test]
 async fn backup_gate_retry_stays_on_backup_and_charges_all_three_attempts() {
     let root = SwarmNode::root("root", "general", &LevelDefaults::default());
