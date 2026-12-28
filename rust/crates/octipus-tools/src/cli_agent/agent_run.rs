@@ -1947,8 +1947,8 @@ mod tests {
         assert_eq!(quiet.2.lock().unwrap().len(), 1);
     }
 
-    /// A steer the root holds for a Stop & send never reaches the CLI; the
-    /// rest does, known as handed first (S4 step 4).
+    /// A steer the root holds for a Stop & send never reaches the CLI and
+    /// leaves the worker; the rest does, known as handed first (S4 step 4).
     #[tokio::test]
     async fn a_held_steer_stays_with_the_worker() {
         let quiet = Arc::new(Quiet::default());
@@ -1972,13 +1972,9 @@ mod tests {
             .into_iter()
             .map(|m| m.content)
             .collect();
-        assert_eq!(left, ["held"]);
-        // Unshown: it goes back at the end.
-        run.give_back_unshown();
-        assert_eq!(
-            *quiet.2.lock().unwrap(),
-            [("1".to_owned(), "held".to_owned())]
-        );
+        // The root has it back: nothing waits here the CLI may not have.
+        assert!(left.is_empty());
+        assert_eq!(run.pending_guidance_count(), 0);
     }
 
     #[test]

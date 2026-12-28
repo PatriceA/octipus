@@ -1206,8 +1206,14 @@ export default function ChatPage() {
       noteInChat(sessionId, 'Not connected. Nothing was stopped.');
     }
   };
-  /** The turn ended and a Stop & send's steer did not come back (`returned` goes first): say so, offer it no more. */
-  const settleRestarts = (sessionId: string) => {
+  /**
+   * The running turn ended and a Stop & send's steer did not come back (`returned` goes first): say so, offer it no more.
+   * Not on a command's answer, nor on the end of a queued message (`turnId`): those end no running turn.
+   */
+  const settleRestarts = (sessionId: string, payload: Record<string, unknown>) => {
+    if (payload.control === true) return;
+    const ended = typeof payload.turnId === 'string' ? payload.turnId : undefined;
+    if (ended && (keptTurnsRef.current.has(ended) || queues[sessionId]?.some(item => item.turnId === ended))) return;
     const stuck = (sessionStates.get(sessionId)?.messages ?? [])
       .filter(m => m.role === 'user' && m.steerTurn && restartingRef.current.has(m.steerTurn))
       .map(m => m.steerTurn!);
@@ -1644,7 +1650,7 @@ export default function ChatPage() {
         // The turn ended: what it took as steers was handled by it, or is
         // run next by the server; none waits to be read any more.
         if (sid && (!payload.turnId || !keptTurnsRef.current.has(payload.turnId))) {
-          settleRestarts(sid);
+          settleRestarts(sid, payload);
           setSteerState(sid, receiptsOf(sid).drain(), 'read');
         }
         // Answered without replacing anything (a spent budget): the reply says why.
@@ -1713,7 +1719,7 @@ export default function ChatPage() {
           }
         }
         const goesOn = keptOnly && !!sid && !!queues[sid]?.some(item => item.status === 'dispatching');
-        if (sid && !keptOnly) settleRestarts(sid);
+        if (sid && !keptOnly) settleRestarts(sid, payload);
         // A resend that was still in the queue: what ran before it goes on.
         const settled = settleResend(payload.turnId, String(payload.error ?? 'The turn failed.'));
         if (!settled && !goesOn && concernsThisTab(eventSessionId)) turnOver();
@@ -1804,10 +1810,12 @@ export default function ChatPage() {
             if (own && m.turnId === turnId) return [{ ...m, steer: undefined, steerTurn: undefined }];
             return messageId && m.id === messageId ? [] : [m];
           }) }));
-          if (turnId) restartingRef.current.delete(turnId);
+          const restarted = !!turnId && restartingRef.current.delete(turnId);
           if (own) noteInChat(sid, payload.first === true
             ? 'Stopped the running turn: your message runs next.'
-            : 'The turn ended before reading your steer: it is back in the queue and runs on its own.');
+            : restarted
+              ? 'Stopped the running turn: your message is back in the queue.'
+              : 'The turn ended before reading your steer: it is back in the queue and runs on its own.');
         }
         break;
       }

@@ -281,8 +281,11 @@ impl Steering {
         {
             return Err(SendFirst::Handed);
         }
-        if s.first.is_some() {
-            return Err(SendFirst::Stopping);
+        match s.first {
+            // The same click again: it stands.
+            Some(t) if t == ticket => return Ok(ticket),
+            Some(_) => return Err(SendFirst::Stopping),
+            None => {}
         }
         s.first = Some(ticket);
         Ok(ticket)
@@ -291,14 +294,19 @@ impl Steering {
     /// A CLI is about to have these steers: written to its input or shown
     /// in its context. It may read them then, so a Stop & send never takes
     /// them back (S4 step 4): that could run a message twice. Returns those
-    /// it must not have: the steer a Stop & send holds back. One lock, so
-    /// either the mark or the hand-over comes first.
+    /// it must not have: the steer a Stop & send holds back, which is back
+    /// in this queue (and no reader takes it). One lock, so either the mark
+    /// or the hand-over comes first.
     #[must_use = "the held steers must not reach the CLI"]
     pub fn hand(&self, tickets: &[u64]) -> Vec<u64> {
         let mut s = self.state();
         let mut held = Vec::new();
         for &t in tickets {
             if s.first == Some(t) {
+                if let Some(m) = s.out.remove(&t) {
+                    s.queue.push((t, m));
+                    s.queue.sort_by_key(|(t, _)| *t);
+                }
                 held.push(t);
             } else {
                 s.out.remove(&t);
@@ -726,9 +734,13 @@ mod tests {
         // The watcher takes both; the person stops the run for the first.
         assert_eq!(steering.drain_tickets().len(), 2);
         assert_eq!(steering.send_first("u", "t1"), Ok(a));
-        // The CLI may not have it; the other one it may.
+        assert_eq!(steering.send_first("u", "t1"), Ok(a));
+        // The CLI may not have it: it is back here, held from every reader.
         assert_eq!(steering.hand(&[a]), [a]);
-        // The stop drops the run: neither went back, and both are unread.
+        assert!(!steering.pending());
+        assert!(steering.drain_tickets().is_empty());
+        // The same click again stands; the stop drops the run with the
+        // other one still out: both are unread.
         let unread = steering.take_unread(false);
         let got: Vec<_> = unread
             .iter()

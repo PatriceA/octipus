@@ -267,8 +267,9 @@ local stand-in for the model:
     Before either, the worker asks the root queue (`WorkerHost::hand_steers`
     → `Steering::hand`), under one lock with the mark. Either the steer is
     handed first, and a click is answered `missing`, "The agent has this
-    message already", and nothing stops. Or it is marked first, and the
-    worker keeps it back. The web client does not offer the button for a
+    message already", and nothing stops. Or it is marked first: it goes
+    back to the root queue, where no reader takes it, and the worker drops
+    it, so nothing waits there that the CLI may not have. The web client does not offer the button for a
     steer in a `submitted` batch.
   - The root queue remembers each steer a CLI's watcher took
     (`drain_tickets`) until the CLI has it or gives it back. At the end such

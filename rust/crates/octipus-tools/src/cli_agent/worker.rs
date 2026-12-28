@@ -940,8 +940,9 @@ pub trait WorkerHost: Send + Sync {
     /// The CLI is about to have these steers (their root queue ids):
     /// written to its input or shown in its context. It may read them then,
     /// so a Stop & send never takes them back (S4 step 4). Returns those it
-    /// must not have yet: the steer a Stop & send holds back. Called under
-    /// the worker's lock: it must not call back into the worker.
+    /// must not have: the steer a Stop & send holds back, which the root
+    /// has back, so the worker drops it. Called under the worker's lock: it
+    /// must not call back into the worker.
     fn hand_steers(&self, _ids: &[String]) -> Vec<String> {
         Vec::new()
     }
@@ -1424,24 +1425,29 @@ impl Shared {
         self.emit("thought", json!({ "type": "steering_submitted", "delivery": "CLI input stream", "id": uuid, "count": count }));
     }
 
-    /// The steers of `messages` the host holds back (S4 step 4); the others
-    /// it now knows the CLI has.
-    fn held_back(&self, messages: &[Message]) -> HashSet<String> {
-        let ids: Vec<String> = messages.iter().filter_map(|m| m.id.clone()).collect();
-        match &self.hand.0 {
+    /// Ask the host about the queued steers (S4 step 4): the ones it holds
+    /// back are its again and leave this queue, so nothing waits here that
+    /// the CLI may not have; the others it now knows the CLI has.
+    fn hand_over_queue(&mut self) {
+        let ids: Vec<String> = self
+            .steering_queue
+            .iter()
+            .filter_map(|m| m.id.clone())
+            .collect();
+        let held: HashSet<String> = match &self.hand.0 {
             Some(host) if !ids.is_empty() => host.hand_steers(&ids).into_iter().collect(),
-            _ => HashSet::new(),
+            _ => return,
+        };
+        if !held.is_empty() {
+            self.steering_queue
+                .retain(|m| !m.id.as_ref().is_some_and(|id| held.contains(id)));
         }
     }
 
-    /// Take the queued guidance the CLI may have now; a held steer stays.
+    /// Take the queued guidance the CLI may have now.
     fn take_handable(&mut self) -> Vec<Message> {
-        let held = self.held_back(&self.steering_queue);
-        let (kept, taken) = std::mem::take(&mut self.steering_queue)
-            .into_iter()
-            .partition(|m| m.id.as_ref().is_some_and(|id| held.contains(id)));
-        self.steering_queue = kept;
-        taken
+        self.hand_over_queue();
+        std::mem::take(&mut self.steering_queue)
     }
 
     /// `stop()` from inside the run (turn limit, budget).
@@ -2353,12 +2359,8 @@ impl CliWorker {
             let shown: Vec<Message> = if sh.native_steering {
                 Vec::new()
             } else {
-                let held = sh.held_back(&sh.steering_queue);
-                sh.steering_queue
-                    .iter()
-                    .filter(|m| !m.id.as_ref().is_some_and(|id| held.contains(id)))
-                    .cloned()
-                    .collect()
+                sh.hand_over_queue();
+                sh.steering_queue.clone()
             };
             let ids: Vec<String> = shown.iter().filter_map(|m| m.id.clone()).collect();
             sh.shown.extend(ids);
