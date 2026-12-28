@@ -8,6 +8,7 @@
 //! (`tests/artifacts_parity.rs`).
 
 use std::fmt::Write as _;
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use octipus_models::js;
@@ -20,20 +21,24 @@ fn re(pattern: &str, flags: &str) -> Regex {
     crate::js_regex(pattern, flags == "i")
 }
 
+fn linear(pattern: &str, flags: &str) -> regex::Regex {
+    crate::linear_regex(pattern, flags == "i")
+}
+
 /// A `<script>` element through `</script`+space+`>` or end of input.
-static SCRIPT_BLOCK_RE: LazyLock<Regex> =
-    LazyLock::new(|| re(r"<script\b[\s\S]*?(?:<\/script\s*>|$)", "i"));
+static SCRIPT_BLOCK_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| linear(r"<script\b[\s\S]*?(?:<\/script\s*>|$)", "i"));
 /// An `on<event>=` attribute after whitespace, `/` or a closing quote.
-static SANITIZE_HANDLER_RE: LazyLock<Regex> = LazyLock::new(|| {
-    re(
+static SANITIZE_HANDLER_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    linear(
         r#"([\s/"'])on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>"'=<`]*)"#,
         "i",
     )
 });
-static SCRIPT_RE: LazyLock<Regex> =
-    LazyLock::new(|| re(r"<script\b([^>]*)>([\s\S]*?)(?:<\/script>|$)", "i"));
-static HANDLER_ATTR_RE: LazyLock<Regex> = LazyLock::new(|| {
-    re(
+static SCRIPT_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| linear(r"<script\b([^>]*)>([\s\S]*?)(?:<\/script>|$)", "i"));
+static HANDLER_ATTR_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    linear(
         r#"[\s/]on([a-z]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#,
         "i",
     )
@@ -47,30 +52,56 @@ static JS_TYPE_RE: LazyLock<Regex> = LazyLock::new(|| {
 static TYPE_ATTR_RE: LazyLock<Regex> =
     LazyLock::new(|| re(r#"\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#, "i"));
 static SRC_ATTR_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\bsrc\s*=", "i"));
-static EXPR_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\{\{\s*([^#/][^}]*?)\s*\}\}", ""));
-static EACH_RE: LazyLock<Regex> =
-    LazyLock::new(|| re(r"\{\{#each\s+([^}]+?)\s*\}\}([\s\S]*?)\{\{\/each\}\}", ""));
+static EXPR_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| linear(r"\{\{\s*([^#/][^}]*?)\s*\}\}", ""));
+static EACH_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| linear(r"\{\{#each\s+([^}]+?)\s*\}\}([\s\S]*?)\{\{\/each\}\}", ""));
 
 const BIND_HELPER: &str = "function __octiBind(id, ev, fn) {
   var els = document.querySelectorAll('[data-octi-h=\"' + id + '\"]');
   for (var i = 0; i < els.length; i++) els[i].addEventListener(ev, fn);
 }";
 
+/// Gets the range of a match and its groups.
+type Matched<'f, 's> = dyn FnMut(Range<usize>, &[Option<&'s str>]) + 'f;
+
+/// Either kind of pattern, for [`replace_all`].
+pub(crate) trait Pattern {
+    /// Every match in order: its range and its groups.
+    fn each<'s>(&self, s: &'s str, f: &mut Matched<'_, 's>);
+}
+
+impl Pattern for LazyLock<Regex> {
+    fn each<'s>(&self, s: &'s str, f: &mut Matched<'_, 's>) {
+        for m in self.find_iter(s) {
+            let groups: Vec<_> = m.groups().skip(1).map(|g| g.map(|r| &s[r])).collect();
+            f(m.range(), &groups);
+        }
+    }
+}
+
+impl Pattern for LazyLock<regex::Regex> {
+    fn each<'s>(&self, s: &'s str, f: &mut Matched<'_, 's>) {
+        for c in self.captures_iter(s) {
+            let groups: Vec<_> = c.iter().skip(1).map(|g| g.map(|g| g.as_str())).collect();
+            f(c.get_match().range(), &groups);
+        }
+    }
+}
+
 /// `s.replace(re /g, fn)`: `f` gets the match and its capture groups.
 pub(crate) fn replace_all(
-    re: &Regex,
+    re: &impl Pattern,
     s: &str,
     mut f: impl FnMut(&str, &[Option<&str>]) -> String,
 ) -> String {
     let mut out = String::with_capacity(s.len());
     let mut last = 0;
-    for m in re.find_iter(s) {
-        let range = m.range();
+    re.each(s, &mut |range, groups| {
         out.push_str(&s[last..range.start]);
-        let groups: Vec<Option<&str>> = m.groups().skip(1).map(|g| g.map(|r| &s[r])).collect();
-        out.push_str(&f(&s[range.clone()], &groups));
+        out.push_str(&f(&s[range.clone()], groups));
         last = range.end;
-    }
+    });
     out.push_str(&s[last..]);
     out
 }
@@ -149,12 +180,12 @@ pub fn escape_template_value(value: Option<&Value>) -> Result<String> {
 }
 
 /// `sanitizeTemplate`: strip `<script>` blocks and `on*=` handlers until the
-/// string stops changing (a removal can reassemble a match; every pass only
-/// deletes, so it terminates).
+/// string stops changing (a removal can reassemble a match). Nothing is left of
+/// one that hides more in itself than anybody writes: each level is a pass.
 #[must_use]
 pub fn sanitize_template(html: &str) -> String {
     let mut out = html.to_owned();
-    loop {
+    for _ in 0..100 {
         let stripped = replace_all(&SCRIPT_BLOCK_RE, &out, |_, _| String::new());
         // A whitespace separator goes with the attribute; a quote or `/` stays.
         let next = replace_all(&SANITIZE_HANDLER_RE, &stripped, |_, g| {
@@ -170,6 +201,7 @@ pub fn sanitize_template(html: &str) -> String {
         }
         out = next;
     }
+    String::new()
 }
 
 /// `extractInteractiveScript`'s result.
@@ -461,14 +493,14 @@ mod tests {
 
     #[test]
     fn patterns_compile() {
+        for r in [&JS_TYPE_RE, &TYPE_ATTR_RE, &SRC_ATTR_RE] {
+            LazyLock::force(r);
+        }
         for r in [
             &SCRIPT_BLOCK_RE,
             &SANITIZE_HANDLER_RE,
             &SCRIPT_RE,
             &HANDLER_ATTR_RE,
-            &JS_TYPE_RE,
-            &TYPE_ATTR_RE,
-            &SRC_ATTR_RE,
             &EXPR_RE,
             &EACH_RE,
         ] {
@@ -482,6 +514,14 @@ mod tests {
             sanitize_template("<p>a<script>x</script >b<script>y"),
             "<p>ab"
         );
+        let hidden = |n: usize| {
+            let (open, close) = ("<scr".repeat(n), "ipt></script>".repeat(n));
+            format!("a{open}<script></script>{close}")
+        };
+        assert_eq!(sanitize_template(&hidden(50)), "a");
+        assert_eq!(sanitize_template(&hidden(5_000)), "");
+        // A space for one regex engine and none for the other.
+        assert_eq!(sanitize_template("<script>\u{85}a()</script>b"), "b");
         assert_eq!(
             sanitize_template(r#"<img src="x"onerror=go()>"#),
             r#"<img src="x">"#

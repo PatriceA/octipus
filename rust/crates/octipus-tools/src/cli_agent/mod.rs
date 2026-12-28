@@ -26,7 +26,7 @@ pub mod parser;
 pub mod run;
 pub mod session_store;
 pub mod shell_guard;
-mod toml_js;
+pub(crate) mod toml_js;
 pub mod vendors;
 pub mod worker;
 

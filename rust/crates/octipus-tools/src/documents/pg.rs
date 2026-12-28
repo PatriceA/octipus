@@ -316,7 +316,7 @@ impl DocumentsHost for PgDocuments {
         tokio::fs::create_dir_all(&dir)
             .await
             .map_err(|e| e.to_string())?;
-        tokio::fs::write(&path, &content)
+        crate::save::save_async(path.clone(), content.clone())
             .await
             .map_err(|e| e.to_string())?;
 

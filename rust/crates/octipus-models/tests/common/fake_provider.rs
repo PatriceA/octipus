@@ -8,7 +8,9 @@
 //! - `match`: `api`, `model`, `lastUser`, `system`, `anyText` (regular
 //!   expressions, `.` matches newlines), `tool` (offered), `afterTool`,
 //!   `lastCall`. All given conditions must hold; the first matching rule wins.
-//! - `reply`: `text`, `toolCalls`, or `status` with `error`; `delayMs`.
+//! - `reply`: `text`, `toolCalls`, or `status` with `error`; `delayMs`. It
+//!   may stop after its first half: `"half": "cut"` breaks the connection
+//!   there, `"half": "silent"` sends nothing more.
 //! - `times`: how often the rule may be used.
 //!
 //! A chat no rule matches gets a 500 and is reported in `unmatched`, so an
@@ -18,7 +20,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::BTreeSet;
-use std::convert::Infallible;
 use std::fmt::Write;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -28,6 +29,7 @@ use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode, header};
 use axum::response::Response;
+use futures_util::StreamExt as _;
 use octipus_models::{Dialect, Provider};
 use regex::{Regex, RegexBuilder};
 use serde_json::{Map, Value, json};
@@ -565,14 +567,37 @@ fn send(status: u16, body: &Value) -> Response {
         .unwrap()
 }
 
-fn stream(content_type: &str, parts: Vec<String>) -> Response {
-    let parts = parts
-        .into_iter()
-        .map(|p| Ok::<_, Infallible>(Bytes::from(p)));
+/// A reply that is not streamed.
+fn whole(body: &Value, half: Option<&str>) -> Response {
+    if half.is_none() {
+        return send(200, body);
+    }
+    let text = body.to_string();
+    let (a, b) = halves(&text);
+    stream("application/json", vec![a.to_owned(), b.to_owned()], half)
+}
+
+fn stream(content_type: &str, mut parts: Vec<String>, half: Option<&str>) -> Response {
+    if half.is_some() {
+        parts.truncate(parts.len() / 2);
+    }
+    let parts = futures_util::stream::iter(parts).map(|p| Ok(Bytes::from(p)));
+    let body = match half {
+        None => Body::from_stream(parts),
+        Some("silent") => Body::from_stream(parts.chain(futures_util::stream::pending())),
+        Some(_) => {
+            // Time for the parts to leave before the connection breaks.
+            let broken = futures_util::stream::once(async {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                Err(std::io::Error::other("cut"))
+            });
+            Body::from_stream(parts.chain(broken))
+        }
+    };
     Response::builder()
         .header(header::CONTENT_TYPE, content_type)
         .header(header::CACHE_CONTROL, "no-cache")
-        .body(Body::from_stream(futures_util::stream::iter(parts)))
+        .body(body)
         .unwrap()
 }
 
@@ -735,17 +760,20 @@ impl Shared {
             );
         }
         let text = reply["text"].as_str().unwrap_or_default();
+        let half = reply["half"].as_str();
         match (chat.api, chat.stream) {
             (Api::OllamaGenerate, _) if !chat.calls(reply).is_empty() => send(
                 400,
                 &json!({ "error": "fake provider: /api/generate cannot return tool calls" }),
             ),
-            (Api::OpenAi, false) => send(200, &openai(chat, reply)),
-            (Api::OpenAi, true) => stream("text/event-stream", openai_stream(chat, reply)),
-            (Api::Anthropic, false) => send(200, &anthropic(chat, reply)),
-            (Api::Anthropic, true) => stream("text/event-stream", anthropic_stream(chat, reply)),
-            (_, false) => send(200, &ollama(chat, reply, text)),
-            (_, true) => stream("application/x-ndjson", ollama_stream(chat, reply)),
+            (Api::OpenAi, false) => whole(&openai(chat, reply), half),
+            (Api::OpenAi, true) => stream("text/event-stream", openai_stream(chat, reply), half),
+            (Api::Anthropic, false) => whole(&anthropic(chat, reply), half),
+            (Api::Anthropic, true) => {
+                stream("text/event-stream", anthropic_stream(chat, reply), half)
+            }
+            (_, false) => whole(&ollama(chat, reply, text), half),
+            (_, true) => stream("application/x-ndjson", ollama_stream(chat, reply), half),
         }
     }
 }

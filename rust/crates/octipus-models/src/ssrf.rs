@@ -243,6 +243,31 @@ pub fn body_text(bytes: &[u8]) -> String {
     text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned()
 }
 
+/// The most of a page, feed or data source that is read into memory.
+pub const BODY_MAX: usize = 25 << 20;
+
+/// The whole body as text, which may be endless: refused past [`BODY_MAX`].
+///
+/// # Errors
+/// It is larger, or the network failed.
+pub async fn read_text(res: reqwest::Response) -> Result<String, String> {
+    read_body(res, |e| e.to_string()).await
+}
+
+async fn read_body(
+    mut res: reqwest::Response,
+    failed: impl Fn(reqwest::Error) -> String,
+) -> Result<String, String> {
+    let mut all = Vec::new();
+    while let Some(chunk) = res.chunk().await.map_err(&failed)? {
+        if all.len() + chunk.len() > BODY_MAX {
+            return Err(format!("The answer is larger than {} MB", BODY_MAX >> 20));
+        }
+        all.extend_from_slice(&chunk);
+    }
+    Ok(body_text(&all))
+}
+
 fn header_map(headers: &[(String, String)]) -> Result<HeaderMap, String> {
     let mut joined: Vec<(String, String)> = Vec::new();
     for (name, value) in headers {
@@ -359,14 +384,8 @@ where
         })
         .await?;
     let status = res.status().as_u16();
-    let bytes = res
-        .bytes()
-        .await
-        .map_err(|e| network_error(&parsed, pin, e))?;
-    Ok(Response {
-        status,
-        body: body_text(&bytes),
-    })
+    let body = read_body(res, |e| network_error(&parsed, pin, e)).await?;
+    Ok(Response { status, body })
 }
 
 /// [`fetch_guarded`] with the final response left unread, for a caller that

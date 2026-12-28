@@ -1101,6 +1101,12 @@ async fn install_import(
     })))
 }
 
+/// For `crate::hostile`.
+#[cfg(test)]
+pub(crate) fn hostile_input(text: &str) -> bool {
+    bundle::parse(text).is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

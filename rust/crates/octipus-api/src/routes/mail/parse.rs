@@ -12,19 +12,16 @@
 //! `presentational` and `blockRemoteImages`), on html5ever where Node uses
 //! htmlparser2 (see `routes/plugin_host/web.rs` on how the trees differ).
 
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::rc::Rc;
 use std::sync::LazyLock;
 
-use html5ever::interface::{Attribute, ElementFlags, NodeOrText, QualName, QuirksMode, TreeSink};
-use html5ever::tendril::{StrTendril, TendrilSink};
 use mail_parser::{Address, HeaderValue, MessageParser, MimeHeaders, PartType};
-use markup5ever_rcdom::{Handle, NodeData, RcDom};
+use markup5ever_rcdom::{Handle, NodeData};
 use octipus_models::js;
 use regex::Regex;
 use serde_json::{Value, json};
+
+use crate::html_tree::parse;
 
 /// Longest plain-text body stored; the raw message keeps the rest.
 pub(crate) const BODY_TEXT_MAX: usize = 200_000;
@@ -514,7 +511,7 @@ fn attr(h: &Handle, key: &str) -> Option<String> {
 }
 
 /// `sanitizeHtmlFragment(html, { presentational: true, blockRemoteImages: true })`.
-/// `None` for HTML nested past [`MAX_DEPTH`].
+/// `None` for HTML nested past [`crate::html_tree::MAX_DEPTH`].
 pub(crate) fn sanitize_email_html(html: &str) -> Option<String> {
     enum Step {
         Enter(Handle),
@@ -591,137 +588,6 @@ pub(crate) fn sanitize_email_html(html: &str) -> Option<String> {
         stack.extend(n.children.borrow().iter().rev().cloned().map(Step::Enter));
     }
     Some(js::trim(&out).to_owned())
-}
-
-// ── Parsing, bounded (as routes/plugin_host/web.rs) ─────────────────────
-
-// ponytail: a copy of web.rs's bounded sink; one shared module when a third user appears.
-const MAX_DEPTH: u32 = 1024;
-const CHUNK: usize = 16 * 1024;
-
-type NodePtr = *const markup5ever_rcdom::Node;
-
-#[derive(Default)]
-struct Bounded {
-    dom: RcDom,
-    depth: RefCell<HashMap<NodePtr, u32>>,
-    deep: Cell<bool>,
-}
-
-impl Bounded {
-    fn depth_of(&self, h: &Handle) -> u32 {
-        self.depth
-            .borrow()
-            .get(&Rc::as_ptr(h))
-            .copied()
-            .unwrap_or(0)
-    }
-
-    fn place(&self, child: &NodeOrText<Handle>, depth: u32) {
-        if let NodeOrText::AppendNode(n) = child {
-            self.depth.borrow_mut().insert(Rc::as_ptr(n), depth);
-            if depth > MAX_DEPTH {
-                self.deep.set(true);
-            }
-        }
-    }
-}
-
-impl TreeSink for Bounded {
-    type Handle = Handle;
-    type Output = Self;
-    type ElemName<'a> = <RcDom as TreeSink>::ElemName<'a>;
-
-    fn finish(self) -> Self {
-        self
-    }
-    fn parse_error(&self, msg: std::borrow::Cow<'static, str>) {
-        self.dom.parse_error(msg);
-    }
-    fn get_document(&self) -> Handle {
-        self.dom.get_document()
-    }
-    fn elem_name<'a>(&'a self, target: &'a Handle) -> Self::ElemName<'a> {
-        self.dom.elem_name(target)
-    }
-    fn create_element(&self, name: QualName, attrs: Vec<Attribute>, flags: ElementFlags) -> Handle {
-        self.dom.create_element(name, attrs, flags)
-    }
-    fn create_comment(&self, text: StrTendril) -> Handle {
-        self.dom.create_comment(text)
-    }
-    fn create_pi(&self, target: StrTendril, data: StrTendril) -> Handle {
-        self.dom.create_pi(target, data)
-    }
-    fn append(&self, parent: &Handle, child: NodeOrText<Handle>) {
-        self.place(&child, self.depth_of(parent) + 1);
-        self.dom.append(parent, child);
-    }
-    fn append_based_on_parent_node(
-        &self,
-        element: &Handle,
-        prev: &Handle,
-        child: NodeOrText<Handle>,
-    ) {
-        self.place(&child, self.depth_of(element).max(self.depth_of(prev) + 1));
-        self.dom.append_based_on_parent_node(element, prev, child);
-    }
-    fn append_doctype_to_document(
-        &self,
-        name: StrTendril,
-        public_id: StrTendril,
-        system_id: StrTendril,
-    ) {
-        self.dom
-            .append_doctype_to_document(name, public_id, system_id);
-    }
-    fn get_template_contents(&self, target: &Handle) -> Handle {
-        let contents = self.dom.get_template_contents(target);
-        let d = self.depth_of(target) + 1;
-        self.depth.borrow_mut().insert(Rc::as_ptr(&contents), d);
-        contents
-    }
-    fn same_node(&self, x: &Handle, y: &Handle) -> bool {
-        self.dom.same_node(x, y)
-    }
-    fn set_quirks_mode(&self, mode: QuirksMode) {
-        self.dom.set_quirks_mode(mode);
-    }
-    fn append_before_sibling(&self, sibling: &Handle, new_node: NodeOrText<Handle>) {
-        self.place(&new_node, self.depth_of(sibling));
-        self.dom.append_before_sibling(sibling, new_node);
-    }
-    fn add_attrs_if_missing(&self, target: &Handle, attrs: Vec<Attribute>) {
-        self.dom.add_attrs_if_missing(target, attrs);
-    }
-    fn remove_from_parent(&self, target: &Handle) {
-        self.dom.remove_from_parent(target);
-    }
-    fn reparent_children(&self, node: &Handle, new_parent: &Handle) {
-        let d = self.depth_of(new_parent) + 1;
-        for c in node.children.borrow().iter() {
-            self.place(&NodeOrText::AppendNode(Rc::clone(c)), d);
-        }
-        self.dom.reparent_children(node, new_parent);
-    }
-}
-
-fn parse(html: &str) -> Option<RcDom> {
-    let mut parser = html5ever::parse_document(Bounded::default(), html5ever::ParseOpts::default());
-    let mut rest = html;
-    while !rest.is_empty() {
-        let mut cut = rest.len().min(CHUNK);
-        while !rest.is_char_boundary(cut) {
-            cut += 1;
-        }
-        parser.process(StrTendril::from_slice(&rest[..cut]));
-        rest = &rest[cut..];
-        if parser.tokenizer.sink.sink.deep.get() {
-            return None;
-        }
-    }
-    let done = parser.finish();
-    (!done.deep.get()).then_some(done.dom)
 }
 
 #[cfg(test)]

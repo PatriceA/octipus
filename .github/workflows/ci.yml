@@ -108,6 +108,9 @@ jobs:
         env:
           CARGO_PROFILE_DEV_DEBUG: '0'
           CARGO_PROFILE_TEST_DEBUG: '0'
+          # The same random input each time: a pull request fails for its own
+          # change. The nightly run looks for new input.
+          PROPTEST_RNG_SEED: '1'
         run: scripts/without-node.sh cargo nextest run --workspace --no-fail-fast --partition slice:${{ matrix.shard }}/4
         working-directory: rust
 

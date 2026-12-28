@@ -18,6 +18,8 @@ pub mod authoring;
 pub mod build;
 pub mod contributions;
 pub mod declarations;
+#[cfg(test)]
+mod hostile;
 pub mod in_process;
 pub mod integrity;
 pub mod manifest;

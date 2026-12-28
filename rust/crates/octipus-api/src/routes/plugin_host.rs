@@ -758,6 +758,12 @@ pub(crate) fn mount() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     ]
 }
 
+/// For `crate::hostile`.
+#[cfg(test)]
+pub(crate) fn hostile_page(html: &str) {
+    web::hostile_input(html);
+}
+
 #[cfg(test)]
 mod collector_tests;
 #[cfg(test)]

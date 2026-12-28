@@ -1307,6 +1307,13 @@ pub(crate) async fn tick(state: &Arc<AppState>) {
     }
 }
 
+/// For `crate::hostile`.
+#[cfg(test)]
+pub(crate) fn hostile_input(text: &str) {
+    let _ = headers::parse_authentication_results(text);
+    let _ = parsed_from(text.as_bytes());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

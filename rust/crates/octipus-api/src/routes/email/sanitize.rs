@@ -9,8 +9,7 @@
 use std::fmt::Write as _;
 use std::rc::Rc;
 
-use html5ever::tendril::TendrilSink;
-use markup5ever_rcdom::{Handle, NodeData, RcDom};
+use markup5ever_rcdom::{Handle, NodeData};
 use octipus_models::js;
 
 /// Subtrees removed before serialization (`STRIP_TAGS`).
@@ -361,14 +360,14 @@ fn serialize(root: &Handle, o: Opts) -> String {
 }
 
 /// `sanitizeHtmlFragment(html, opts)` with the email tag set.
-// ponytail: html5ever's tree builder is quadratic on absurd nesting; mail
-// bodies are the provider's (bounded) answer. Cap depth if one shows up.
+/// Too deeply nested for the parser: only the text stays.
 pub(crate) fn sanitize(html: &str, o: Opts) -> String {
     if html.is_empty() {
         return String::new();
     }
-    let dom =
-        html5ever::parse_document(RcDom::default(), html5ever::ParseOpts::default()).one(html);
+    let Some(dom) = crate::html_tree::parse(html) else {
+        return escape_text(&crate::routes::mail::parse::html_to_text(html));
+    };
     strip(&dom.document);
     js::trim(&serialize(&dom.document, o)).to_owned()
 }
@@ -376,6 +375,12 @@ pub(crate) fn sanitize(html: &str, o: Opts) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn very_deep_nesting_leaves_the_text() {
+        let html = format!("{}a &lt; b", "<div>".repeat(100_000));
+        assert_eq!(sanitize(&html, MAIL), "a &lt; b");
+    }
 
     #[test]
     fn keeps_the_allowlist_and_drops_the_rest() {

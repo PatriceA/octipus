@@ -340,8 +340,8 @@ fn span(v: Option<&Value>) -> f64 {
     if n == 0.0 || n.is_nan() { 1.0 } else { n }
 }
 
-static X_WIDGET: LazyLock<regress::Regex> = LazyLock::new(|| {
-    crate::js_regex(
+static X_WIDGET: LazyLock<regex::Regex> = LazyLock::new(|| {
+    crate::linear_regex(
         r#"<x-widget\s+id=["']([a-zA-Z0-9_-]+)["']\s*(?:\/|><\/x-widget)>"#,
         false,
     )

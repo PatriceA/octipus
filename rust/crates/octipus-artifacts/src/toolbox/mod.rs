@@ -337,6 +337,13 @@ pub(crate) fn num(n: f64) -> String {
     js::number_to_string(n)
 }
 
+/// For `crate::hostile`.
+#[cfg(test)]
+pub(crate) fn hostile_input(text: &str) {
+    collectors::hostile_input(text);
+    widgets::hostile_input(text);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

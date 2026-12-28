@@ -76,7 +76,8 @@ with punctuation ignored at the first level, so text sorts like the
 while running, `postgres.json` (0600: port, URLs, binary directory). The
 backend connects as `octipus`, a non-superuser without `BYPASSRLS` that owns
 the `octipus` database, so row-level security applies. A backend killed with SIGKILL leaves
-the server running; stop it with `pg_ctl stop -D DATA_DIR/postgres`.
+the server running; the next start stops it first. `octipus.lock` keeps two
+processes from using one `DATA_DIR`.
 
 The bundle is built into the binary by `bin/octipus/build.rs`: the
 `theseus-rs` PostgreSQL archive for the target plus pgvector from the PGDG

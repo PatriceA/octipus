@@ -42,6 +42,29 @@ labels reflect blast radius, not contract guarantees.
 
 ### Security
 
+- **One mail to the email channel could stop the server,** again after each start.
+  An unusual space character in a header that everybody can write filled the memory.
+  Update installs that use the email channel.
+
+- **A sign-in answer with thousands of nested tags could end the server** when SAML
+  sign-in is set up. Anybody could send it. Update installs that use SAML.
+
+- **Small files and pages no longer use up the memory or a processor.** That goes for
+  a spreadsheet with one value in a far corner, a document with thousands of `#` in a
+  row, an answer exported to Word, mail, feeds and web pages with thousands of unclosed or nested tags, such code
+  and YAML in a repository or skill, a note with thousands of equal lines that two people
+  change, and a model provider that never ends a message. Very deeply nested mail shows
+  its text only. A spreadsheet is refused if it unpacks to more than 256 MB or makes tables of
+  more than 5 million cells or 128 MB of text, and so is a fetched page, feed or
+  data source of more than 25 MB.
+
+- **A pipeline started right after the server came up could be paused by itself** as
+  "Interrupted by a restart". The server now first closes what the last one left
+  open, then answers.
+
+- **A tool called through the API works again after a call that was cut off.** Every
+  later call of the same person that way failed until an admin cleaned the database.
+
 - **Facts of a protected chat stay on local models.** With protection levels on, the
   automatic reading of a chat for facts to remember sent its text to the background
   model at any level, also a remote one, and the found fact to the embedding model. At
@@ -645,6 +668,22 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **An answer with a code block such as "```c#" or "```rust ignore" can be exported to
+  Word and Excel.** The export never ended and kept a processor busy until a restart.
+- **Octipus starts again after a crash or power cut with the built-in database.** It
+  answered "could not start server" until a file was deleted by hand. That database now
+  also waits for the disk when it saves, which it did not, and a second Octipus on the
+  same data directory is refused instead of harming the first.
+- **A full disk no longer costs the content of a file you save over.** The file editor,
+  agents and plugins emptied the old file before they wrote the new one. A failed upload
+  leaves nothing behind, and the web app says that the server's disk is full.
+- Commands and CLI agents that were running when the server was killed are stopped when
+  it starts again (on Linux). They went on beside a resumed run. Commands started in the
+  background stay.
+- A plugin whose upgrade was interrupted by a crash gets its previous version back. It
+  stayed broken.
+- An answer of a model that breaks off halfway is asked for again, as after a refused
+  connection. It ended the turn.
 - **The setup import no longer copies some secrets.** A key in the query of a
   web address given as a command argument, and passwords or keys written in
   `CLAUDE.md` or `AGENTS.md`, were taken over. Such lines are now left out and

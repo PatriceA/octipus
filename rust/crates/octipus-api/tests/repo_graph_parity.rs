@@ -290,7 +290,7 @@ async fn rust(env: &Env, additional: &[String]) -> Vec<Value> {
                     "edges": g.edges.iter().map(|e| json!({ "from": e.from, "to": e.to, "via": e.via, "version": e.version })).collect::<Vec<_>>(),
                     "ambiguousPackages": g.ambiguous_packages,
                 }),
-                Err(Failure::Internal(message) | Failure::Taken(message) | Failure::Validation(message)) => {
+                Err(Failure::Internal(message) | Failure::Full(message) | Failure::Taken(message) | Failure::Validation(message)) => {
                     json!({ "error": message })
                 }
             },

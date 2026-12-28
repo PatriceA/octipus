@@ -1066,6 +1066,15 @@ pub(crate) async fn my_work(
     Ok(Reply::ok(json!({ "groups": groups })))
 }
 
+/// For `crate::hostile`.
+#[cfg(test)]
+pub(crate) fn hostile_input(text: &str) {
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 28).unwrap_or_default();
+    // The route takes no more.
+    let text: String = text.chars().take(500).collect();
+    let _ = quick_add::parse(&text, today, 600, &["home".to_owned()]);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

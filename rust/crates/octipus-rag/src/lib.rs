@@ -14,6 +14,8 @@
 //! chunk boundaries and stored rows (`tests/rag_index_parity.rs`).
 
 mod chunker;
+#[cfg(test)]
+mod hostile;
 mod index;
 mod scope;
 mod search;

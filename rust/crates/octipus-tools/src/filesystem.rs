@@ -11,7 +11,7 @@
 
 use std::fmt::Write as _;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
@@ -440,8 +440,9 @@ fn read_utf8(path: &str) -> Result<String, ToolError> {
 
 /// `writeFile(path, content, 'utf-8')`.
 fn write_utf8(path: &str, content: &str) -> Result<(), ToolError> {
-    let mut f = fs::File::create(path).map_err(|e| fs_error(&e, "open", path, None))?;
-    f.write_all(content.as_bytes())
+    let at = Path::new(path);
+    let (file, new) = crate::save::open(at).map_err(|e| fs_error(&e, "open", path, None))?;
+    crate::save::fill(file, new, at, content.as_bytes())
         .map_err(|e| fs_error(&e, "write", path, None))
 }
 

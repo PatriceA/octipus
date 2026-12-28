@@ -242,7 +242,7 @@ struct Flags {
     bs: bool,
 }
 
-struct AuthenticatorData {
+pub(crate) struct AuthenticatorData {
     rp_id_hash: Vec<u8>,
     flags: Flags,
     counter: u32,
@@ -263,7 +263,7 @@ const BAD_EDDSA_CBOR: [u8; 17] = [
 
 /// `parseAuthenticatorData`: 37 fixed bytes, optional attested credential
 /// data and extensions (one CBOR item each), no leftover bytes.
-fn parse_authenticator_data(data: &[u8]) -> PResult<AuthenticatorData> {
+pub(crate) fn parse_authenticator_data(data: &[u8]) -> PResult<AuthenticatorData> {
     if data.len() < 37 {
         return fail(format!(
             "Authenticator data was {} bytes, expected at least 37 bytes",
@@ -507,7 +507,7 @@ fn is_cose_alg(alg: i64) -> bool {
 
 /// `unwrapEC2Signature`: DER `SEQUENCE { r INTEGER, s INTEGER }` to the
 /// fixed-width `r || s` that `WebCrypto` verifies.
-fn unwrap_ec2_signature(der: &[u8], len: usize) -> PResult<Vec<u8>> {
+pub(crate) fn unwrap_ec2_signature(der: &[u8], len: usize) -> PResult<Vec<u8>> {
     let bad = || PasskeyError("Invalid EC2 signature encoding".into());
     let body = der_take(der, 0x30).ok_or_else(bad)?.0;
     let (r, rest) = der_take(body, 0x02).ok_or_else(bad)?;

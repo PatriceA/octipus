@@ -11,7 +11,8 @@
 
 use std::sync::LazyLock;
 
-use regress::Regex;
+use octipus_core::js_regex::linear;
+use regex::Regex;
 
 use crate::scope::is_js_whitespace;
 
@@ -35,16 +36,15 @@ pub struct StructuralChunk {
     pub parent_index: Option<usize>,
 }
 
-#[allow(clippy::expect_used)] // fixed patterns, checked by the tests
-fn re(pattern: &str, flags: &str) -> Regex {
-    Regex::with_flags(pattern, flags).expect("chunker pattern")
-}
-
-static HEADING: LazyLock<Regex> = LazyLock::new(|| re(r"^(#{1,6})\s+(.+?)\s*#*\s*$", ""));
-static MARKDOWN_PATH: LazyLock<Regex> = LazyLock::new(|| re(r"\.(md|markdown|mdx)$", "i"));
-static ATX_HEADING: LazyLock<Regex> = LazyLock::new(|| re(r"(^|\n)#{1,6}\s+\S", ""));
-static TABLE_ROW: LazyLock<Regex> = LazyLock::new(|| re(r"^\|.*\|\s*$", ""));
-static TABLE_SEPARATOR: LazyLock<Regex> = LazyLock::new(|| re(r"^\|(\s*:?-{3,}:?\s*\|)+\s*$", ""));
+// JavaScript's `.` ends at four kinds of line break.
+static HEADING: LazyLock<Regex> =
+    LazyLock::new(|| linear(r"^(#{1,6})\s+([^\n\r\u{2028}\u{2029}]+?)\s*#*\s*$", false));
+static MARKDOWN_PATH: LazyLock<Regex> = LazyLock::new(|| linear(r"\.(md|markdown|mdx)$", true));
+static ATX_HEADING: LazyLock<Regex> = LazyLock::new(|| linear(r"(^|\n)#{1,6}\s+\S", false));
+static TABLE_ROW: LazyLock<Regex> =
+    LazyLock::new(|| linear(r"^\|[^\n\r\u{2028}\u{2029}]*\|\s*$", false));
+static TABLE_SEPARATOR: LazyLock<Regex> =
+    LazyLock::new(|| linear(r"^\|(\s*:?-{3,}:?\s*\|)+\s*$", false));
 
 /// JavaScript's `.length`.
 pub(crate) fn js_len(s: &str) -> usize {
@@ -179,15 +179,15 @@ pub fn chunk_markdown(markdown: &str) -> Vec<StructuralChunk> {
             }
             continue;
         }
-        if let Some(m) = HEADING.find(line) {
+        if let Some(m) = HEADING.captures(line) {
             flush(&mut chunks, &mut stack, &mut body);
             i += 1;
-            let (Some(hashes), Some(title)) = (m.group(1), m.group(2)) else {
+            let (Some(hashes), Some(title)) = (m.get(1), m.get(2)) else {
                 continue;
             };
             // 1..=6 by the pattern.
             let level = u8::try_from(hashes.len()).unwrap_or(6);
-            let title = js_trim(&line[title]).to_owned();
+            let title = js_trim(title.as_str()).to_owned();
             while stack.last().is_some_and(|o| o.level >= level) {
                 stack.pop();
             }
@@ -273,8 +273,8 @@ pub fn split_paragraphs(text: &str, max: usize, first_max: usize) -> Vec<String>
 fn is_markdown_table(para: &str) -> bool {
     let lines: Vec<&str> = js_trim(para).split('\n').collect();
     lines.len() >= 3
-        && lines.iter().all(|l| TABLE_ROW.find(l).is_some())
-        && TABLE_SEPARATOR.find(lines[1]).is_some()
+        && lines.iter().all(|l| TABLE_ROW.is_match(l))
+        && TABLE_SEPARATOR.is_match(lines[1])
 }
 
 /// A table longer than `max` in pieces of whole rows, each opening with the
@@ -371,8 +371,8 @@ fn split_long(para: &str, max: usize, first_max: usize) -> Vec<String> {
 /// `looksLikeMarkdown`: a Markdown file extension, or an ATX heading on its own line.
 #[must_use]
 pub fn looks_like_markdown(text: &str, file_path: Option<&str>) -> bool {
-    file_path.is_some_and(|p| !p.is_empty() && MARKDOWN_PATH.find(p).is_some())
-        || ATX_HEADING.find(text).is_some()
+    file_path.is_some_and(|p| !p.is_empty() && MARKDOWN_PATH.is_match(p))
+        || ATX_HEADING.is_match(text)
 }
 
 /// Programming-language source extensions (without the dot).

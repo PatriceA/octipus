@@ -27,6 +27,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_mins(2);
 const CUSTOM_REQUEST_TIMEOUT: Duration = Duration::from_mins(30);
 /// The default of `ollama.requestTimeout`.
 const OLLAMA_REQUEST_TIMEOUT: Duration = Duration::from_mins(5);
+/// The largest event read: a provider that never ends one fills the memory.
+const EVENT_MAX_BYTES: usize = 64 * 1024 * 1024;
 const IDLE_TIMEOUT: Duration = Duration::from_mins(3);
 /// Node keeps the first 500 characters of an error body.
 const ERROR_BODY_CHARS: usize = 500;
@@ -803,6 +805,7 @@ impl Provider {
             response: Some(response),
             idle: self.idle_timeout,
             buf: Vec::new(),
+            scanned: 0,
             pending: VecDeque::new(),
             ended: false,
             meter: None,
@@ -899,8 +902,13 @@ fn transport(err: reqwest::Error, provider: &str) -> ClassifiedError {
                     "ECONNRESET"
                 }
                 std::io::ErrorKind::TimedOut => "ETIMEDOUT",
+                // Closed in the middle of the answer.
+                std::io::ErrorKind::UnexpectedEof => "UND_ERR_SOCKET",
                 _ => code,
             };
+        }
+        if code.is_empty() && text.contains("connection closed before message completed") {
+            code = "UND_ERR_SOCKET";
         }
         if code.is_empty() && text.contains("dns error") {
             code = if text.contains("Temporary failure") {
@@ -937,6 +945,8 @@ pub struct ChunkStream {
     response: Option<reqwest::Response>,
     idle: Duration,
     buf: Vec<u8>,
+    /// How much of `buf` is known to hold no whole event.
+    scanned: usize,
     pending: VecDeque<StreamChunk>,
     ended: bool,
     /// The router's accounting, settled when the stream ends, fails or is dropped.
@@ -960,6 +970,7 @@ impl ChunkStream {
             response: None,
             idle: IDLE_TIMEOUT,
             buf: Vec::new(),
+            scanned: 0,
             pending: chunks.into(),
             ended: true,
             meter: None,
@@ -1035,7 +1046,16 @@ impl ChunkStream {
                 continue;
             };
             match tokio::time::timeout(self.idle, response.chunk()).await {
-                Ok(Ok(Some(bytes))) => self.buf.extend(bytes.iter().filter(|&&b| b != b'\r')),
+                Ok(Ok(Some(bytes))) => {
+                    self.buf.extend(bytes.iter().filter(|&&b| b != b'\r'));
+                    if self.buf.len() > EVENT_MAX_BYTES {
+                        let e = fail(
+                            format!("Stream event larger than {} MB", EVENT_MAX_BYTES >> 20),
+                            &self.provider,
+                        );
+                        return Some(Err(self.end_with(e)));
+                    }
+                }
                 Ok(Ok(None)) => {
                     let rest = String::from_utf8_lossy(&std::mem::take(&mut self.buf)).into_owned();
                     if let Err(e) = self.decode(&rest) {
@@ -1069,7 +1089,13 @@ impl ChunkStream {
     /// The next complete SSE event or NDJSON line in the buffer.
     fn take_frame(&mut self) -> Option<String> {
         let sep: &[u8] = if self.sse { b"\n\n" } else { b"\n" };
-        let at = self.buf.windows(sep.len()).position(|w| w == sep)?;
+        let from = self.scanned;
+        let found = self.buf[from..].windows(sep.len()).position(|w| w == sep);
+        let Some(at) = found.map(|at| from + at) else {
+            self.scanned = (self.buf.len() + 1).saturating_sub(sep.len()).max(from);
+            return None;
+        };
+        self.scanned = 0;
         let frame: Vec<u8> = self.buf.drain(..at + sep.len()).take(at).collect();
         Some(String::from_utf8_lossy(&frame).into_owned())
     }
@@ -1256,6 +1282,21 @@ mod tests {
                 super::Provider::new(name, super::Dialect::OpenAi, "http://x", None).unwrap();
             assert_eq!(provider.request_timeout.as_secs(), minutes * 60, "{name}");
         }
+    }
+
+    #[test]
+    fn an_event_may_arrive_in_pieces() {
+        let mut s = super::ChunkStream::replay("x", vec![]);
+        s.sse = true;
+        let mut frames = vec![];
+        for piece in ["", "da", "ta: 1\n", "\ndata: 2\n\ndata: 3", "\n\n", "\n\nz"] {
+            s.buf.extend(piece.bytes());
+            while let Some(f) = s.take_frame() {
+                frames.push(f);
+            }
+        }
+        assert_eq!(frames, ["data: 1", "data: 2", "data: 3", ""]);
+        assert_eq!(s.buf, b"z");
     }
 
     #[tokio::test]

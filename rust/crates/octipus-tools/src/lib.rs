@@ -33,6 +33,8 @@ pub mod git;
 pub mod github;
 pub mod google_workspace;
 pub mod heavy;
+#[cfg(test)]
+mod hostile;
 pub mod imagegen;
 mod js_regex;
 pub mod knowledge;
@@ -54,6 +56,7 @@ pub mod remote_fs;
 pub mod repos;
 pub mod run_grants;
 pub mod run_profile;
+pub mod save;
 pub mod scheduling;
 pub mod scorers;
 pub mod session_level;
@@ -69,6 +72,7 @@ pub mod voice;
 pub mod websearch;
 pub mod workspace_fs;
 pub mod workspace_snapshot;
+pub mod yaml;
 
 use serde_json::{Map, Value};
 

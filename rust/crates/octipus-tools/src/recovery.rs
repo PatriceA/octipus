@@ -223,9 +223,6 @@ fn recovery_action_ids(action: &str, has_session: bool, context: &Value) -> Vec<
     out
 }
 
-/// Drizzle's text of the `reconcileApproved` lookup.
-const APPROVED_SQL: &str = "select \"id\", \"user_id\", \"agent_id\", \"session_id\", \"workspace_id\", \"skill_id\", \"action\", \"context\", \"status\", \"resolved_by\", \"resolved_at\", \"resolution\", \"expires_at\", \"created_at\" from \"permission_requests\" where (\"permission_requests\".\"user_id\" = $1 and \"permission_requests\".\"session_id\" = $2 and \"permission_requests\".\"skill_id\" = $3 and \"permission_requests\".\"status\" = $4) order by \"permission_requests\".\"resolved_at\"";
-
 /// `reconcileApproved`: approvals answered after their waiter went away.
 async fn reconcile_approved(
     db: &PgPool,
@@ -325,6 +322,11 @@ async fn review_pending(
     next_tool: &str,
 ) -> Result<(), DispatchError> {
     let (user, session) = (&caller.user_id, &caller.session_id);
+    // Only a chat can ask its person to look. Who calls the API has the error.
+    // (Node failed every later call of that person.)
+    if !is_uuid(session) {
+        return Ok(());
+    }
     loop {
         let unresolved: Vec<Pending> = pending(db, user, session)
             .await
@@ -333,14 +335,6 @@ async fn review_pending(
             .filter(|r| !active(|a| a.contains(&r.id)))
             .collect();
         if !unresolved.is_empty() {
-            if !is_uuid(session) {
-                // Node binds the session to a uuid column and throws Drizzle's
-                // error: an API call (session '') with unreviewed actions
-                // never runs (known-issue candidate in the 3e-3b handoff).
-                return Err(DispatchError::Failed(format!(
-                    "Failed query: {APPROVED_SQL}\nparams: {user},{session},action_recovery,approved"
-                )));
-            }
             let ids: Vec<String> = unresolved.iter().map(|r| r.id.clone()).collect();
             if reconcile_approved(db, user, session, &ids)
                 .await

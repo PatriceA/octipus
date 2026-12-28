@@ -997,11 +997,14 @@ impl MarkedEventReceiver for TopScalars {
 }
 
 /// The top-level scalars of one YAML document as strings; `None` when the
-/// document does not parse (or there are several, which js-yaml refuses).
+/// document does not parse or is too deep (or there are several, which js-yaml refuses).
 // ponytail: plain timestamps stay text (js-yaml makes a `Date` and prints
 // `String(date)`), and `<<` merge keys are not applied; a SKILL.md name,
 // category or description in either form reads differently from Node.
 fn top_scalars(src: &str) -> Option<(HashMap<String, String>, Vec<String>)> {
+    if !octipus_tools::yaml::fits(src) {
+        return None;
+    }
     let mut r = TopScalars::default();
     Parser::new_from_str(src).load(&mut r, true).ok()?;
     if r.error || r.docs > 1 {

@@ -2696,6 +2696,7 @@ dependencies = [
  "octipus-cli",
  "octipus-core",
  "octipus-db",
+ "octipus-models",
  "octipus-plugins",
  "octipus-security",
  "octipus-tools",
@@ -2775,6 +2776,7 @@ dependencies = [
  "octipus-collab",
  "octipus-core",
  "octipus-db",
+ "octipus-hostile",
  "octipus-memory",
  "octipus-models",
  "octipus-plugins",
@@ -2828,7 +2830,9 @@ dependencies = [
  "base64 0.22.1",
  "icu_collator",
  "libm",
+ "octipus-core",
  "octipus-db",
+ "octipus-hostile",
  "octipus-models",
  "octipus-security",
  "oxc_allocator",
@@ -2893,6 +2897,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "indexmap",
+ "octipus-hostile",
  "regex",
  "serde",
  "serde_json",
@@ -2934,6 +2939,14 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "octipus-hostile"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde_json",
 ]
 
 [[package]]
@@ -2986,6 +2999,7 @@ dependencies = [
  "image",
  "octipus-core",
  "octipus-db",
+ "octipus-hostile",
  "regex",
  "reqwest 0.12.28",
  "ryu",
@@ -3068,6 +3082,7 @@ dependencies = [
  "hyper",
  "octipus-core",
  "octipus-db",
+ "octipus-hostile",
  "octipus-models",
  "octipus-tools",
  "regex",
@@ -3096,9 +3111,10 @@ name = "octipus-rag"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "octipus-core",
  "octipus-db",
+ "octipus-hostile",
  "regex",
- "regress",
  "serde",
  "serde_json",
  "sha1",
@@ -3121,6 +3137,7 @@ dependencies = [
  "getrandom 0.3.4",
  "hkdf 0.12.4",
  "hmac 0.12.1",
+ "octipus-hostile",
  "pbkdf2",
  "quick-xml 0.41.0",
  "ring",
@@ -3140,6 +3157,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "calamine",
+ "cfb",
  "chromiumoxide",
  "chrono",
  "fancy-regex 0.20.2",
@@ -3152,7 +3170,9 @@ dependencies = [
  "libc",
  "octipus-agent",
  "octipus-artifacts",
+ "octipus-core",
  "octipus-db",
+ "octipus-hostile",
  "octipus-models",
  "octipus-rag",
  "octipus-security",
@@ -3174,6 +3194,7 @@ dependencies = [
  "sqlx",
  "subtle",
  "tempfile",
+ "thiserror",
  "tokio",
  "tokio-rustls",
  "tokio-util",
@@ -3190,6 +3211,7 @@ dependencies = [
  "uuid",
  "whoami",
  "yaml-rust2",
+ "zip",
 ]
 
 [[package]]

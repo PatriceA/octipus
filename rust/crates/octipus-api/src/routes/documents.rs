@@ -315,9 +315,12 @@ pub(crate) async fn ingest(
     let ext = &ext[..js::utf16_to_byte(ext, 20)];
     let unique = format!("{}{ext}", uuid::Uuid::new_v4());
     let path = dir.join(&unique);
-    let io = |e: std::io::Error| Refusal::Fail(Failure::internal(e.to_string()));
-    tokio::fs::create_dir_all(&dir).await.map_err(io)?;
-    tokio::fs::write(&path, input.bytes).await.map_err(io)?;
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(Failure::from)?;
+    octipus_tools::save::save_async(path.clone(), input.bytes.to_vec())
+        .await
+        .map_err(Failure::from)?;
     let path_text = path.to_string_lossy().into_owned();
     let mime = if input.mime_type.is_empty() {
         "application/octet-stream"
@@ -325,7 +328,7 @@ pub(crate) async fn ingest(
         input.mime_type
     };
     // `writeWorkspace()`: the space, or the personal workspace (or none).
-    let (id, workspace): (String, Option<String>) = sqlx::query_as(
+    let stored: Result<(String, Option<String>), _> = sqlx::query_as(
         "INSERT INTO documents (user_id, filename, original_name, mime_type, size, storage_path,
            status, protection_level, metadata, workspace_id)
          VALUES ($1, $2, $3, $4, $5, $6, 'queued', $7::smallint, COALESCE($8::jsonb, '{}'::jsonb), $9::uuid)
@@ -341,7 +344,12 @@ pub(crate) async fn ingest(
     .bind(input.metadata.as_ref().map(Value::to_string))
     .bind(ws)
     .fetch_one(db)
-    .await?;
+    .await;
+    if stored.is_err() {
+        // Nobody would ever see it.
+        let _ = tokio::fs::remove_file(&path).await;
+    }
+    let (id, workspace) = stored?;
     let queued = sqlx::query(
         "INSERT INTO background_jobs (kind, status, user_id, workspace_id, title, payload)
          VALUES ('document', 'queued', $1::uuid, $2::uuid, $3, jsonb_build_object('documentId', $4::text))",

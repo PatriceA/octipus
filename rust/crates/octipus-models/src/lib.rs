@@ -21,6 +21,8 @@ mod cost;
 pub mod embed;
 mod failover;
 mod gemini_native;
+#[cfg(test)]
+mod hostile;
 pub mod image_lane;
 pub mod images;
 pub mod js;

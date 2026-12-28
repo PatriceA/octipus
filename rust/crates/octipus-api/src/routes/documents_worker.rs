@@ -23,6 +23,7 @@
 //! - Provider-native OCR endpoints (`provider.ocr`) are not called; the OCR
 //!   lane runs through `completeVision`.
 
+use std::collections::BTreeMap;
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
@@ -910,46 +911,52 @@ fn render_cell(c: &calamine::Data) -> String {
 
 /// xlsx/xls: one markdown table per sheet (`extractExcel`).
 fn sheet_text(bytes: Vec<u8>) -> Result<String, String> {
-    use calamine::Reader;
-    let mut book = calamine::open_workbook_auto_from_rs(std::io::Cursor::new(bytes))
-        .map_err(|e| e.to_string())?;
+    use octipus_tools::data::sheets::{Book, SheetError};
+    let mut book = Book::open(bytes).map_err(|e| e.to_string())?;
     let mut sections: Vec<String> = Vec::new();
-    for name in book.sheet_names() {
-        let Ok(range) = book.worksheet_range(&name) else {
+    for name in book.names() {
+        let mut rows: Vec<BTreeMap<u32, String>> = match book.rows(&name) {
+            Ok(rows) => rows
+                .into_values()
+                .map(|row| {
+                    row.iter()
+                        .map(|(at, cell)| (*at, render_cell(cell)))
+                        .collect()
+                })
+                .collect(),
+            Err(SheetError::Unreadable(_)) => continue,
+            Err(e) => return Err(e.to_string()),
+        };
+        for row in &mut rows {
+            row.retain(|_, text| !text.is_empty());
+        }
+        rows.retain(|row| !row.is_empty());
+        let first = rows.iter().filter_map(|r| r.keys().next()).min().copied();
+        let last = rows
+            .iter()
+            .filter_map(|r| r.keys().next_back())
+            .max()
+            .copied();
+        let (Some(first), Some(last)) = (first, last) else {
             continue;
         };
-        let rows: Vec<Vec<String>> = range
-            .rows()
-            .map(|r| r.iter().map(render_cell).collect::<Vec<_>>())
-            .filter(|r| r.iter().any(|c| !c.is_empty()))
-            .map(|mut r| {
-                while r.last().is_some_and(String::is_empty) {
-                    r.pop();
-                }
-                r
-            })
-            .collect();
-        let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
-        if rows.is_empty() || cols == 0 {
-            continue;
-        }
         sections.push(format!("## Sheet: {name}"));
         sections.push(String::new());
-        let cell = |r: &[String], i: usize| r.get(i).cloned().unwrap_or_default();
-        let header: Vec<String> = (0..cols)
-            .map(|i| {
-                Some(cell(&rows[0], i))
-                    .filter(|c| !c.is_empty())
-                    .unwrap_or_else(|| format!("Col{}", i + 1))
+        let header: Vec<String> = (first..=last)
+            .map(|at| {
+                rows[0]
+                    .get(&at)
+                    .cloned()
+                    .unwrap_or_else(|| format!("Col{}", at - first + 1))
             })
             .collect();
         sections.push(format!("| {} |", header.join(" | ")));
-        sections.push(format!("| {} |", vec!["---"; cols].join(" | ")));
+        sections.push(format!("| {} |", vec!["---"; header.len()].join(" | ")));
         for r in &rows[1..] {
             sections.push(format!(
                 "| {} |",
-                (0..cols)
-                    .map(|i| cell(r, i))
+                (first..=last)
+                    .map(|at| r.get(&at).map_or("", String::as_str))
                     .collect::<Vec<_>>()
                     .join(" | ")
             ));
@@ -957,6 +964,15 @@ fn sheet_text(bytes: Vec<u8>) -> Result<String, String> {
         sections.push(String::new());
     }
     Ok(sections.join("\n"))
+}
+
+/// What each reader makes of one Office file, for `crate::hostile`.
+#[cfg(test)]
+pub(crate) fn office_texts(bytes: &[u8]) -> [Result<String, String>; 3] {
+    let docx = docx_text(bytes);
+    let pptx = pptx_text(bytes);
+    let some = |t: Result<String, String>| t.and_then(|t| non_empty(&t, "empty"));
+    [some(docx), some(pptx), some(sheet_text(bytes.to_vec()))]
 }
 
 // ── PDF and images ───────────────────────────────────────────────────────

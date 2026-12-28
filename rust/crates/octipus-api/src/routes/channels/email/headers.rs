@@ -311,6 +311,10 @@ fn tokenize(value: &str) -> Option<Vec<Token>> {
             text.push(v[i]);
             i += 1;
         }
+        // Another kind of space, which the grammar does not have.
+        if text.is_empty() {
+            return None;
+        }
         tokens.push(Token::Atom {
             text,
             joined: !spaced,

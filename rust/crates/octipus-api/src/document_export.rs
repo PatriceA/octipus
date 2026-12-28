@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 
 use octipus_models::js;
 use octipus_tools::documents::{ExportRequest, RenderError};
-use regress::Regex;
+use regex::Regex;
 
 #[derive(Clone, Default, PartialEq, Debug)]
 struct Run {
@@ -43,28 +43,130 @@ enum Block {
 }
 
 fn re(p: &str) -> Regex {
-    #[allow(clippy::expect_used)] // every pattern is a literal below
-    Regex::new(p).expect("static pattern")
+    octipus_core::js_regex::linear(p, false)
 }
 
 static LINK: LazyLock<Regex> = LazyLock::new(|| re(r#"\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)"#));
-static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"(`+)([\s\S]*?)\1|\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|\*([^*\n]+?)\*|_([^_\n]+?)_")
-});
 static DELIMITER_ROW: LazyLock<Regex> =
     LazyLock::new(|| re(r"^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$"));
-static FENCE: LazyLock<Regex> = LazyLock::new(|| re(r"^\s*(```+|~~~+)\s*([A-Za-z0-9_+-]*)\s*$"));
-static RULE: LazyLock<Regex> = LazyLock::new(|| re(r"^\s*([-*_])\s*\1\s*\1[\s\-*_]*$"));
-static HEADING: LazyLock<Regex> = LazyLock::new(|| re(r"^(#{1,6})\s+(.*)$"));
+// What follows is a language and more, as in "c#" or "rust ignore".
+static FENCE: LazyLock<Regex> = LazyLock::new(|| re(r"^\s*(```+|~~~+)[^`]*$"));
+// The lines hold no `\n` or `\r`, which JavaScript's `.` leaves out too.
+static HEADING: LazyLock<Regex> = LazyLock::new(|| re(r"^(#{1,6})\s+([^\u{2028}\u{2029}]*)$"));
 static HEADING_TAIL: LazyLock<Regex> = LazyLock::new(|| re(r"\s+#+\s*$"));
-static BULLET: LazyLock<Regex> = LazyLock::new(|| re(r"^(\s*)([-*+]|\d+[.)])\s+(.*)$"));
+static BULLET: LazyLock<Regex> =
+    LazyLock::new(|| re(r"^(\s*)([-*+]|[0-9]+[.)])\s+([^\u{2028}\u{2029}]*)$"));
 static QUOTE: LazyLock<Regex> = LazyLock::new(|| re(r"^\s*>\s?"));
 static ANY_FENCE: LazyLock<Regex> = LazyLock::new(|| re(r"^\s*(```+|~~~+)"));
-static NUMBER: LazyLock<Regex> = LazyLock::new(|| re(r"^[+-]?(\d+(\.\d+)?|\.\d+)$"));
-static LEADING_ZERO: LazyLock<Regex> = LazyLock::new(|| re(r"^[+-]?0\d"));
+static NUMBER: LazyLock<Regex> = LazyLock::new(|| re(r"^[+-]?([0-9]+(\.[0-9]+)?|\.[0-9]+)$"));
+static LEADING_ZERO: LazyLock<Regex> = LazyLock::new(|| re(r"^[+-]?0[0-9]"));
 
-fn group<'a>(m: &regress::Match, i: usize, s: &'a str) -> Option<&'a str> {
-    m.group(i).map(|r| &s[r])
+/// `/^\s*([-*_])\s*\1\s*\1[\s\-*_]*$/`.
+fn is_rule(line: &str) -> bool {
+    let mut marks = line.chars().filter(|c| !js::js_space(*c));
+    let first = marks.next();
+    matches!(first, Some('-' | '*' | '_'))
+        && marks.next() == first
+        && marks.next() == first
+        && marks.all(|c| matches!(c, '-' | '*' | '_'))
+}
+
+/// A styled part of a line.
+struct Token {
+    start: usize,
+    end: usize,
+    text: std::ops::Range<usize>,
+    style: (bool, bool, bool),
+}
+
+/// The next part from `at` that
+/// ``/(`+)([\s\S]*?)\1|\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|\*([^*\n]+?)\*|_([^_\n]+?)_/``
+/// finds, without looking at the same text again and again: `ends` says which
+/// of `**` and `__` comes no more, and `ticks` where the backticks are.
+fn next_token(s: &str, mut at: usize, ends: &mut [bool; 2], ticks: &[Ticks]) -> Option<Token> {
+    loop {
+        at += s[at..].find(['`', '*', '_'])?;
+        let mark = &s[at..=at];
+        if mark == "`" {
+            let next = ticks.partition_point(|t| t.end <= at);
+            let here = ticks[next].end - at;
+            let later = ticks.get(next + 1).map_or(0, |t| t.longest);
+            // As many as open it close it, or the run is both.
+            let count = here.min(later).max(here / 2);
+            if count > 0 {
+                let close = if count <= here / 2 {
+                    at + count
+                } else {
+                    let closing = ticks[next + 1..].iter().find(|t| t.end - t.start >= count);
+                    closing.map_or(at, |t| t.start)
+                };
+                return Some(Token {
+                    start: at,
+                    end: close + count,
+                    text: at + count..close,
+                    style: (false, false, true),
+                });
+            }
+        } else {
+            let ended = &mut ends[usize::from(mark == "_")];
+            let double = if mark == "*" { "**" } else { "__" };
+            if !*ended && s[at..].starts_with(double) {
+                let first = s[at + 2..].chars().next().map_or(0, char::len_utf8);
+                let from = at + 2 + first;
+                if let Some(close) = s[from..].find(double).filter(|_| first > 0) {
+                    return Some(Token {
+                        start: at,
+                        end: from + close + 2,
+                        text: at + 2..from + close,
+                        style: (true, false, false),
+                    });
+                }
+                *ended = true;
+            }
+            let rest = &s[at + 1..];
+            let close = rest.find([if mark == "*" { '*' } else { '_' }, '\n']);
+            if let Some(close) = close.filter(|c| *c > 0 && rest[*c..].starts_with(mark)) {
+                return Some(Token {
+                    start: at,
+                    end: at + close + 2,
+                    text: at + 1..at + 1 + close,
+                    style: (false, true, false),
+                });
+            }
+        }
+        at += 1;
+    }
+}
+
+/// Backticks in a row, and the longest such row from here on.
+struct Ticks {
+    start: usize,
+    end: usize,
+    longest: usize,
+}
+
+fn ticks(s: &str) -> Vec<Ticks> {
+    let mut out: Vec<Ticks> = Vec::new();
+    for (at, _) in s.match_indices('`') {
+        match out.last_mut() {
+            Some(last) if last.end == at => last.end += 1,
+            _ => out.push(Ticks {
+                start: at,
+                end: at + 1,
+                longest: 0,
+            }),
+        }
+    }
+    let mut longest = 0;
+    for t in out.iter_mut().rev() {
+        longest = longest.max(t.end - t.start);
+        t.longest = longest;
+    }
+    out
+}
+
+fn group<'a>(m: &regex::Captures<'a>, i: usize) -> Option<&'a str> {
+    m.get(i).map(|r| r.as_str())
 }
 
 /// `replace(re, '')`: the first match removed.
@@ -98,10 +200,11 @@ fn push(runs: &mut Runs, text: &str, style: (bool, bool, bool)) {
 fn parse_inline(line: &str) -> Runs {
     let mut flat = String::new();
     let mut at = 0;
-    for m in LINK.find_iter(line) {
-        flat.push_str(&line[at..m.start()]);
-        let label = js::trim(group(&m, 1, line).unwrap_or_default());
-        let url = group(&m, 2, line).unwrap_or_default();
+    for m in LINK.captures_iter(line) {
+        let whole = m.get_match();
+        flat.push_str(&line[at..whole.start()]);
+        let label = js::trim(group(&m, 1).unwrap_or_default());
+        let url = group(&m, 2).unwrap_or_default();
         if label.is_empty() {
             flat.push_str(url);
         } else if label == url {
@@ -109,23 +212,18 @@ fn parse_inline(line: &str) -> Runs {
         } else {
             flat.push_str(&format!("{label} ({url})"));
         }
-        at = m.end();
+        at = whole.end();
     }
     flat.push_str(&line[at..]);
 
     let mut runs = Runs::new();
     let mut index = 0;
-    for m in TOKEN.find_iter(&flat) {
-        push(&mut runs, &flat[index..m.start()], (false, false, false));
-        let style = |i: usize| group(&m, i, &flat);
-        if let Some(t) = style(2) {
-            push(&mut runs, t, (false, false, true));
-        } else if let Some(t) = style(3).or_else(|| style(4)) {
-            push(&mut runs, t, (true, false, false));
-        } else if let Some(t) = style(5).or_else(|| style(6)) {
-            push(&mut runs, t, (false, true, false));
-        }
-        index = m.end();
+    let ticks = ticks(&flat);
+    let mut ends = [false; 2];
+    while let Some(token) = next_token(&flat, index, &mut ends, &ticks) {
+        push(&mut runs, &flat[index..token.start], (false, false, false));
+        push(&mut runs, &flat[token.text], token.style);
+        index = token.end;
     }
     push(&mut runs, &flat[index..], (false, false, false));
     if runs.is_empty() {
@@ -160,11 +258,16 @@ fn is_table_start(lines: &[&str], i: usize) -> bool {
     lines[i].contains('|')
         && lines
             .get(i + 1)
-            .is_some_and(|n| n.contains('-') && DELIMITER_ROW.find(n).is_some())
+            .is_some_and(|n| n.contains('-') && DELIMITER_ROW.is_match(n))
 }
 
 fn is_list_item(l: &str) -> bool {
-    BULLET.find(l).is_some()
+    BULLET.is_match(l)
+}
+
+#[cfg(test)]
+pub(crate) fn hostile_input(markdown: &str) {
+    let _ = markdown_to_docx(markdown, "A");
 }
 
 #[allow(clippy::too_many_lines)] // one branch per block kind, as the Node parser
@@ -180,8 +283,8 @@ fn parse_markdown(markdown: &str) -> Vec<Block> {
             i += 1;
             continue;
         }
-        if let Some(f) = FENCE.find(line) {
-            let marker = group(&f, 1, line)
+        if let Some(f) = FENCE.captures(line) {
+            let marker = group(&f, 1)
                 .unwrap_or("```")
                 .chars()
                 .next()
@@ -202,16 +305,16 @@ fn parse_markdown(markdown: &str) -> Vec<Block> {
             blocks.push(Block::Code(body.join("\n")));
             continue;
         }
-        if RULE.find(line).is_some() {
+        if is_rule(line) {
             blocks.push(Block::Rule);
             i += 1;
             continue;
         }
-        if let Some(h) = HEADING.find(line) {
-            let level = group(&h, 1, line).map_or(1, str::len);
+        if let Some(h) = HEADING.captures(line) {
+            let level = group(&h, 1).map_or(1, str::len);
             let text = js::trim(&remove_first(
                 &HEADING_TAIL,
-                group(&h, 2, line).unwrap_or_default(),
+                group(&h, 2).unwrap_or_default(),
             ))
             .to_owned();
             blocks.push(Block::Heading(level, parse_inline(&text)));
@@ -243,32 +346,30 @@ fn parse_markdown(markdown: &str) -> Vec<Block> {
             });
             continue;
         }
-        if let Some(b) = BULLET.find(line) {
-            let ordered = group(&b, 2, line).is_some_and(|m| m.chars().any(|c| c.is_ascii_digit()));
+        if let Some(b) = BULLET.captures(line) {
+            let ordered = group(&b, 2).is_some_and(|m| m.chars().any(|c| c.is_ascii_digit()));
             let mut items = Vec::new();
             while i < lines.len() {
-                let Some(item) = BULLET.find(lines[i]) else {
+                let Some(item) = BULLET.captures(lines[i]) else {
                     break;
                 };
-                let l = lines[i];
-                if group(&item, 2, l).is_some_and(|m| m.chars().any(|c| c.is_ascii_digit()))
-                    != ordered
+                if group(&item, 2).is_some_and(|m| m.chars().any(|c| c.is_ascii_digit())) != ordered
                 {
                     break;
                 }
-                let indent = group(&item, 1, l).unwrap_or_default().replace('\t', "  ");
+                let indent = group(&item, 1).unwrap_or_default().replace('\t', "  ");
                 items.push((
                     (js::utf16_len(&indent) / 2).min(4),
-                    parse_inline(group(&item, 3, l).unwrap_or_default()),
+                    parse_inline(group(&item, 3).unwrap_or_default()),
                 ));
                 i += 1;
             }
             blocks.push(Block::List { ordered, items });
             continue;
         }
-        if QUOTE.find(line).is_some() {
+        if QUOTE.is_match(line) {
             let mut parts = Vec::new();
-            while i < lines.len() && QUOTE.find(lines[i]).is_some() {
+            while i < lines.len() && QUOTE.is_match(lines[i]) {
                 parts.push(remove_first(&QUOTE, lines[i]));
                 i += 1;
             }
@@ -278,12 +379,13 @@ fn parse_markdown(markdown: &str) -> Vec<Block> {
         let mut parts = Vec::new();
         while i < lines.len() && !js::trim(lines[i]).is_empty() {
             let l = lines[i];
-            if HEADING.find(l).is_some()
+            let begins = HEADING.is_match(l)
                 || is_list_item(l)
-                || QUOTE.find(l).is_some()
-                || ANY_FENCE.find(l).is_some()
-                || is_table_start(&lines, i)
-            {
+                || QUOTE.is_match(l)
+                || ANY_FENCE.is_match(l)
+                || is_table_start(&lines, i);
+            // The first line began nothing else above, so it is text.
+            if begins && !parts.is_empty() {
                 break;
             }
             parts.push(js::trim(l));
@@ -610,7 +712,7 @@ fn sheet_name(raw: &str, taken: &mut HashSet<String>) -> String {
 /// with a leading zero stays text).
 fn cell_value(text: &str) -> Cell {
     let t = js::trim(text);
-    if t.is_empty() || NUMBER.find(t).is_none() || LEADING_ZERO.find(t).is_some() {
+    if t.is_empty() || !NUMBER.is_match(t) || LEADING_ZERO.is_match(t) {
         return Cell::Text(if t.is_empty() {
             String::new()
         } else {
@@ -759,6 +861,53 @@ mod tests {
 
     /// Both writers read the same blocks: a docx gets the title heading and
     /// styled runs, an xlsx a sheet named after the heading with numbers as numbers.
+    #[test]
+    fn each_code_block_ends() {
+        let kinds = |text: &str| {
+            let blocks = parse_markdown(text).into_iter().map(|b| match b {
+                Block::Code(text) => format!("code {text}"),
+                Block::Paragraph(runs) => runs_to_text(&runs),
+                _ => "other".to_owned(),
+            });
+            blocks.collect::<Vec<_>>()
+        };
+        for language in ["", "c#", "rust ignore", "js title=\"a.js\""] {
+            let text = format!("One\n```{language}\nlet a;\n```\nTwo");
+            assert_eq!(kinds(&text), ["One", "code let a;", "Two"], "{language}");
+        }
+        assert_eq!(kinds("One\n```a``b\nTwo").len(), 2);
+    }
+
+    #[test]
+    fn the_styles_of_a_line() {
+        let shown = |line: &str| {
+            let runs = parse_inline(line).into_iter().map(|r| {
+                let style = [(r.bold, 'b'), (r.italic, 'i'), (r.code, 'c')];
+                let style: String = style.iter().filter(|s| s.0).map(|s| s.1).collect();
+                format!("{style}:{}", r.text)
+            });
+            runs.collect::<Vec<_>>().join("|")
+        };
+        // As the pattern above finds them.
+        for (line, runs) in [
+            (
+                "a `b` **c** *d* _e_ __f__",
+                ":a |c:b|: |b:c|: |i:d|: |i:e|: |b:f",
+            ),
+            ("```a``b", "c:`a|:b"),
+            ("``a", ":a"),
+            ("`a", ":`a"),
+            ("**a*b*", ":*|i:a|:b*"),
+            ("***a**", "b:*a"),
+            ("** a", ":** a"),
+            ("a_b", ":a_b"),
+            ("`**a**`", "c:**a**"),
+            ("``a`b``", "c:a`b"),
+        ] {
+            assert_eq!(shown(line), runs, "{line}");
+        }
+    }
+
     #[test]
     fn docx_and_xlsx_share_the_parser() {
         assert_eq!(xml("a\u{0}b\u{8}c\u{B}\u{1F}d\u{FFFE}e&"), "abcde&amp;");
