@@ -1570,12 +1570,12 @@ impl WorkerHost for Host {
     }
     /// The agent manager's `bridgeEventsToGateway` for this run: streamed text,
     /// tool events and status reach the client like a native turn's.
-    fn steers_read(&self, ids: &[String]) {
+    fn steers_handed(&self, ids: &[String]) {
         let tickets: Vec<u64> = ids.iter().filter_map(|id| id.parse().ok()).collect();
         if let Some(state) = self.state.upgrade()
             && let Some(q) = crate::swarm_host::steering_of(&state, &self.agent_id)
         {
-            q.read(&tickets);
+            q.handed(&tickets);
         }
     }
     fn emit(&self, kind: &str, mut data: Value) {
@@ -1853,16 +1853,6 @@ impl RunHost for Host {
         };
         crate::swarm_host::steering_of(&state, &self.agent_id)
             .is_some_and(|q| q.give_back(ticket, content.to_owned()))
-    }
-    fn give_back_unconfirmed_steer(&self, id: &str, content: &str) -> bool {
-        let Ok(ticket) = id.parse::<u64>() else {
-            return false;
-        };
-        let Some(state) = self.state.upgrade() else {
-            return false;
-        };
-        crate::swarm_host::steering_of(&state, &self.agent_id)
-            .is_some_and(|q| q.give_back_unconfirmed(ticket, content.to_owned()))
     }
     fn detached_count(&self) -> usize {
         self.children().map_or(0, |c| c.count())

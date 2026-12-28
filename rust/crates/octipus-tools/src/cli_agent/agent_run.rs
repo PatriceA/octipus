@@ -326,12 +326,6 @@ pub trait RunHost: WorkerHost {
     fn give_back_steer(&self, _id: &str, _content: &str) -> bool {
         false
     }
-    /// The same for a steer the CLI took as input and never acknowledged,
-    /// when the person stopped the run to send it (S4 step 4). False
-    /// otherwise: S8 leaves what the CLI was shown with it.
-    fn give_back_unconfirmed_steer(&self, _id: &str, _content: &str) -> bool {
-        false
-    }
     // The detached-child manager.
     fn detached_count(&self) -> usize;
     fn detached_list(&self) -> Vec<PendingDetached>;
@@ -517,24 +511,13 @@ impl CliAgentRun {
     /// go back to their root, to run as their own messages (S8). What the
     /// host does not take stays queued, and noted as unhandled.
     fn give_back_unshown(&self) {
-        let mut returned: Vec<String> = self
+        let returned: Vec<String> = self
             .worker
             .unshown_steers()
             .into_iter()
             .filter(|(id, content)| self.host.give_back_steer(id, content))
             .map(|(id, _)| id)
             .collect();
-        // A stopped run: what its input never confirmed goes back too, if
-        // the root asked for it (Stop & send).
-        if self.aborted() {
-            returned.extend(
-                self.worker
-                    .unacknowledged_steers()
-                    .into_iter()
-                    .filter(|(id, content)| self.host.give_back_unconfirmed_steer(id, content))
-                    .map(|(id, _)| id),
-            );
-        }
         if !returned.is_empty() {
             self.worker.drop_steers(&returned);
             self.emit(
@@ -1662,6 +1645,8 @@ mod tests {
         Mutex<Vec<bool>>,
         Mutex<Vec<String>>,
         Mutex<Vec<(String, String)>>,
+        /// Steers reported as handed to the CLI (S4 step 4).
+        Mutex<Vec<String>>,
     );
 
     impl RunBridge for Arc<Quiet> {
@@ -1687,6 +1672,9 @@ mod tests {
     }
 
     impl WorkerHost for Quiet {
+        fn steers_handed(&self, ids: &[String]) {
+            self.3.lock().unwrap().extend(ids.iter().cloned());
+        }
         fn cli_settings(&self) -> Answer<'_, ResolvedSettings> {
             unreachable!()
         }
@@ -1927,6 +1915,8 @@ mod tests {
         assert!(run.worker.steer(steer("seen", Some("1"))));
         // A context read shows it to the CLI (and takes it from the queue).
         assert_eq!(run.worker.present_guidance().0.len(), 1);
+        // Its root hears that the CLI has it: no Stop & send takes it back.
+        assert_eq!(*quiet.3.lock().unwrap(), ["1".to_owned()]);
         assert!(run.worker.steer(steer("unseen", Some("2"))));
         assert!(run.worker.steer(steer("refused", Some("keep"))));
         run.worker
@@ -1937,6 +1927,7 @@ mod tests {
             *quiet.2.lock().unwrap(),
             [("2".to_owned(), "unseen".to_owned())]
         );
+        assert_eq!(quiet.3.lock().unwrap().len(), 1);
         let left: Vec<String> = run
             .worker
             .snapshot()

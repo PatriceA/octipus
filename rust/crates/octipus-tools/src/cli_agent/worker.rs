@@ -937,9 +937,10 @@ pub trait WorkerHost: Send + Sync {
     fn prompt_dump(&self, _file_name: &str, _body: &str) {}
     /// An agent event (`emit(type, data)`).
     fn emit(&self, kind: &str, data: Value);
-    /// The CLI has these steers for sure (their root queue ids): a Stop &
-    /// send can no longer claim them unread (S4 step 4).
-    fn steers_read(&self, _ids: &[String]) {}
+    /// The CLI has these steers (their root queue ids): written to its
+    /// input or shown in its context. It may have read them, so a Stop &
+    /// send never takes them back (S4 step 4).
+    fn steers_handed(&self, _ids: &[String]) {}
 }
 
 /// The fixed part of a worker.
@@ -1093,11 +1094,8 @@ struct Shared {
     /// The ids of steers the CLI was shown (a tool response, live input):
     /// never given back, even if they are queued again (S8).
     shown: HashSet<String>,
-    /// The ids of steers written to the CLI's input that came back with
-    /// its close unacknowledged: it never read them (S4 step 4).
-    unacknowledged: HashSet<String>,
-    /// Steers read since the last flush, for [`WorkerHost::steers_read`].
-    read_out: Vec<String>,
+    /// Steers shown since the last flush, for [`WorkerHost::steers_handed`].
+    handed_out: Vec<String>,
     live_guidance: Vec<(String, Vec<Message>)>,
     /// The CLI takes messages into the running turn (Codex over its
     /// app-server, an ACP agent): no interrupt, no waiting for a tool boundary.
@@ -1353,24 +1351,6 @@ impl Shared {
         self.submit(io);
     }
 
-    /// The CLI closed: the input it never acknowledged goes back to the
-    /// queue, noted as never read (S4 step 4).
-    fn return_live_input(&mut self) {
-        let returned: Vec<Message> = self.live_guidance.drain(..).flat_map(|(_, g)| g).collect();
-        let ids: Vec<String> = returned.iter().filter_map(|m| m.id.clone()).collect();
-        self.unacknowledged.extend(ids);
-        self.steering_queue.splice(0..0, returned);
-    }
-
-    fn unacknowledged_steers(&self) -> Vec<(String, String)> {
-        self.steering_queue
-            .iter()
-            .filter_map(|m| m.id.as_ref().map(|id| (id, &m.content)))
-            .filter(|(id, _)| self.unacknowledged.contains(*id))
-            .map(|(id, c)| (id.clone(), c.clone()))
-            .collect()
-    }
-
     /// `submitLiveGuidance`: one user turn per queued batch.
     fn submit(&mut self, io: &mut RunIo) {
         if !self.accepts_live_guidance
@@ -1381,8 +1361,9 @@ impl Shared {
             return;
         }
         let guidance: Vec<Message> = std::mem::take(&mut self.steering_queue);
-        self.shown
-            .extend(guidance.iter().filter_map(|m| m.id.clone()));
+        let ids: Vec<String> = guidance.iter().filter_map(|m| m.id.clone()).collect();
+        self.shown.extend(ids.iter().cloned());
+        self.handed_out.extend(ids);
         let uuid = uuid::Uuid::new_v4().to_string();
         let content: Vec<&str> = guidance.iter().map(|m| m.content.as_str()).collect();
         if self.native_steering {
@@ -1540,18 +1521,20 @@ impl Invocation {
     }
 
     fn flush(&self) {
-        let (out, read) = {
+        let (out, handed) = {
             let mut sh = self.lock();
             (
                 std::mem::take(&mut sh.outbox),
-                std::mem::take(&mut sh.read_out),
+                std::mem::take(&mut sh.handed_out),
             )
         };
+        // Known before its receipt is published: a Stop & send that sees
+        // `submitted` cannot take the steer back.
+        if !handed.is_empty() {
+            self.host.steers_handed(&handed);
+        }
         for (kind, data) in out {
             self.host.emit(kind, data);
-        }
-        if !read.is_empty() {
-            self.host.steers_read(&read);
         }
     }
 
@@ -1870,8 +1853,6 @@ impl RunHooks for Invocation {
                 .position(|(u, _)| event["id"] == **u)
             {
                 let (id, guidance) = sh.live_guidance.remove(at);
-                let read: Vec<String> = guidance.iter().filter_map(|m| m.id.clone()).collect();
-                sh.read_out.extend(read);
                 sh.turn.messages.extend(guidance);
                 sh.emit("thought", json!({ "type": "steering_delivered", "delivery": format!("{} read the message", self.tool.name.trim_end_matches(" CLI")), "id": id }));
             }
@@ -1939,8 +1920,6 @@ impl RunHooks for Invocation {
             && let Some(at) = sh.live_guidance.iter().position(|(u, _)| u == uuid)
         {
             let (_, guidance) = sh.live_guidance.remove(at);
-            let read: Vec<String> = guidance.iter().filter_map(|m| m.id.clone()).collect();
-            sh.read_out.extend(read);
             sh.turn.messages.extend(guidance);
             sh.emit("thought", json!({ "type": "steering_delivered", "delivery": "CLI acknowledged input", "id": uuid }));
             sh.wake_pending = true;
@@ -2323,14 +2302,6 @@ impl CliWorker {
             .collect()
     }
 
-    /// The person's steers the CLI took as input and closed without
-    /// acknowledging (S4 step 4): `(id, content)`, oldest first. Not those
-    /// shown in another way (a tool response, live input it confirmed).
-    #[must_use]
-    pub fn unacknowledged_steers(&self) -> Vec<(String, String)> {
-        self.lock().unacknowledged_steers()
-    }
-
     /// Take these steers out of the queue: they went back to their root.
     pub fn drop_steers(&self, ids: &[String]) {
         self.lock()
@@ -2358,18 +2329,19 @@ impl CliWorker {
                 sh.steering_queue.clone()
             };
             let ids: Vec<String> = shown.iter().filter_map(|m| m.id.clone()).collect();
-            for id in &ids {
-                sh.unacknowledged.remove(id);
+            sh.shown.extend(ids.iter().cloned());
+            drop(sh);
+            if !ids.is_empty() {
+                self.host.steers_handed(&ids);
             }
-            sh.shown.extend(ids);
             return (shown, true);
         }
         let presented: Vec<Message> = std::mem::take(&mut sh.steering_queue);
         sh.turn.messages.extend(presented.iter().cloned());
         drop(sh);
-        let read: Vec<String> = presented.iter().filter_map(|m| m.id.clone()).collect();
-        if !read.is_empty() {
-            self.host.steers_read(&read);
+        let ids: Vec<String> = presented.iter().filter_map(|m| m.id.clone()).collect();
+        if !ids.is_empty() {
+            self.host.steers_handed(&ids);
         }
         (presented, false)
     }
@@ -2407,18 +2379,20 @@ impl CliWorker {
     }
 
     fn flush(&self) {
-        let (out, read) = {
+        let (out, handed) = {
             let mut sh = self.lock();
             (
                 std::mem::take(&mut sh.outbox),
-                std::mem::take(&mut sh.read_out),
+                std::mem::take(&mut sh.handed_out),
             )
         };
+        // Known before its receipt is published: a Stop & send that sees
+        // `submitted` cannot take the steer back.
+        if !handed.is_empty() {
+            self.host.steers_handed(&handed);
+        }
         for (kind, data) in out {
             self.host.emit(kind, data);
-        }
-        if !read.is_empty() {
-            self.host.steers_read(&read);
         }
     }
 
@@ -3392,7 +3366,8 @@ impl CliWorker {
             sh.live_turn_active = false;
             sh.live_results_pending = 0;
             sh.live_input = false;
-            sh.return_live_input();
+            let returned: Vec<Message> = sh.live_guidance.drain(..).flat_map(|(_, g)| g).collect();
+            sh.steering_queue.splice(0..0, returned);
             if let Some(e) = outcome.run_error.clone() {
                 sh.run_error.get_or_insert(e);
             }
@@ -3702,30 +3677,6 @@ impl Drop for MuseGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Stop & send (S4 step 4): input the CLI closed on without
-    /// acknowledging is known as never read; what it confirmed is not, nor
-    /// a steer that was only queued.
-    #[test]
-    fn input_closed_unacknowledged_is_known_as_unread() {
-        let steer = |id: &str, text: &str| Message {
-            id: Some(id.into()),
-            ..Message::user(text)
-        };
-        let mut sh = Shared::default();
-        sh.live_guidance
-            .push(("u1".into(), vec![steer("1", "never read")]));
-        sh.live_guidance
-            .push(("u2".into(), vec![steer("2", "read")]));
-        sh.steering_queue.push(steer("3", "queued"));
-        // The CLI confirmed the second batch.
-        sh.live_guidance.retain(|(u, _)| u != "u2");
-        sh.return_live_input();
-        assert_eq!(
-            sh.unacknowledged_steers(),
-            [("1".to_owned(), "never read".to_owned())]
-        );
-    }
 
     /// As Codex 0.180.0 writes it when its session file is gone.
     #[test]

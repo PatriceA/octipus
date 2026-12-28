@@ -3031,17 +3031,34 @@ impl<F: RootAgentFactory> AgentService<F> {
                 "The running turn is another member's; this message waits its turn.",
             ));
         };
-        if steering.send_first(owner, turn_id).is_none() {
-            return Err((
-                "missing",
-                "The agent has read this message already, or it is not in the running turn.",
-            ));
+        let id = agent.id();
+        let stops = || {
+            self.send_stops
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
+        // Known before the mark: a turn that ends in between still puts
+        // its unread steers back, the marked one first.
+        stops().insert(id.clone());
+        match steering.send_first(owner, turn_id) {
+            Ok(_) | Err(crate::steering::SendFirst::Stopping) => {}
+            Err(why) => {
+                stops().remove(&id);
+                return Err((
+                    "missing",
+                    if why == crate::steering::SendFirst::Handed {
+                        "The agent has this message already; it reads it when its current step ends."
+                    } else {
+                        "The agent has read this message already, or it is not in the running turn."
+                    },
+                ));
+            }
         }
-        self.send_stops
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(agent.id());
-        self.interrupt(sid, owner);
+        // This turn only: one that ended meanwhile is not stopped, nor the
+        // next one.
+        if agent.status() == AgentStatus::Running {
+            self.runner.manager.stop(&id, true, Some(owner));
+        }
         Ok(())
     }
 

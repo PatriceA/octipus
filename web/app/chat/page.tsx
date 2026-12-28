@@ -539,6 +539,12 @@ export default function ChatPage() {
     updateSessionState(sessionId, prev => ({ ...prev, messages: prev.messages.map(message =>
       message.role === 'user' && message.steerTurn && turnIds.includes(message.steerTurn) ? { ...message, steer: state } : message) }));
   }, [updateSessionState]);
+  /** Stop & send (S4 step 4) per steer: a CLI took it (`handed`), or a stop for it is asked (`stopping`). */
+  const markSteers = useCallback((sessionId: string, turnIds: string[], patch: Pick<ChatMessageData, 'steerHanded' | 'steerStopping'>) => {
+    if (!turnIds.length) return;
+    updateSessionState(sessionId, prev => ({ ...prev, messages: prev.messages.map(message =>
+      message.role === 'user' && message.steerTurn && turnIds.includes(message.steerTurn) ? { ...message, ...patch } : message) }));
+  }, [updateSessionState]);
 
   /** Says in a chat why something asked for there did not happen. */
   const noteInChat = useCallback((sessionId: string, content: string) => {
@@ -1054,6 +1060,7 @@ export default function ChatPage() {
         updateSessionState(message.sessionId, prev => ({ ...prev, messages: prev.messages.map(m =>
           m.role === 'user' && m.turnId === turnId ? { ...m, steer: 'waiting' as const, steerTurn: turnId, steerSince: Date.now() } : m) }));
         setSteerState(message.sessionId, receiptsOf(message.sessionId).steered(turnId), 'read');
+        if (receiptsOf(message.sessionId).isHanded(turnId)) markSteers(message.sessionId, [turnId], { steerHanded: true });
       }
       if (message.outcome === 'queued' && message.followupId) {
         if (message.turnId) keptTurnsRef.current.add(message.turnId);
@@ -1103,6 +1110,8 @@ export default function ChatPage() {
       // Done: the turn stops and the steer comes back as the queue's first.
       const turnId = message.turnId;
       if (message.result !== 'done' && turnId && restartingRef.current.delete(turnId)) {
+        // Refused: not offered again for this steer.
+        markSteers(sessionId, [turnId], { steerStopping: false, steerHanded: true });
         noteInChat(sessionId, `Nothing was stopped: ${message.reason ?? 'the steer is not waiting any more.'}`);
       }
       return;
@@ -1124,6 +1133,7 @@ export default function ChatPage() {
         return { ...prev, messages: [...prev.messages.filter(m => m !== moved), { ...moved, steer: 'waiting', steerTurn: turnId, steerSince: Date.now() }] };
       });
       setSteerState(sessionId, receiptsOf(sessionId).steered(turnId), 'read');
+      if (receiptsOf(sessionId).isHanded(turnId)) markSteers(sessionId, [turnId], { steerHanded: true });
       return;
     }
     if (id) promotedRef.current.delete(id);
@@ -1764,7 +1774,7 @@ export default function ChatPage() {
         const receipts = receiptsOf(sid);
         const id = typeof payload.id === 'string' ? payload.id : undefined;
         const count = typeof payload.count === 'number' ? payload.count : undefined;
-        if (payload.stage === 'submitted' && id) receipts.submitted(id, count ?? 1);
+        if (payload.stage === 'submitted' && id) markSteers(sid, receipts.submitted(id, count ?? 1), { steerHanded: true });
         if (payload.stage === 'read') setSteerState(sid, receipts.read({ id, count }), 'read');
         if (payload.stage === 'returned') {
           // The turn ended without reading it (S8): it waits in the queue as
@@ -1780,8 +1790,8 @@ export default function ChatPage() {
             if (own && m.turnId === turnId) return [{ ...m, steer: undefined, steerTurn: undefined }];
             return messageId && m.id === messageId ? [] : [m];
           }) }));
-          const restarted = !!turnId && restartingRef.current.delete(turnId);
-          if (own) noteInChat(sid, restarted || payload.first === true
+          if (turnId) restartingRef.current.delete(turnId);
+          if (own) noteInChat(sid, payload.first === true
             ? 'Stopped the running turn: your message runs next.'
             : 'The turn ended before reading your steer: it is back in the queue and runs on its own.');
         }
@@ -2324,8 +2334,10 @@ export default function ChatPage() {
     const turnId = message.steerTurn;
     if (!sessionId || !turnId) return;
     restartingRef.current.add(turnId);
+    markSteers(sessionId, [turnId], { steerStopping: true });
     if (!gateway.send({ type: 'chat.steer.restart', sessionId, turnId })) {
       restartingRef.current.delete(turnId);
+      markSteers(sessionId, [turnId], { steerStopping: false });
       noteInChat(sessionId, 'Not connected. Nothing was stopped.');
     }
   };

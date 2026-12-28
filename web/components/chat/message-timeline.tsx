@@ -108,6 +108,10 @@ export interface ChatMessageData {
   steerTurn?: string;
   /** When this tab's steer started waiting to be read (ms): Stop & send after a while (S4 step 4). */
   steerSince?: number;
+  /** No Stop & send: a CLI took the steer (it may have read it), or one was refused. */
+  steerHanded?: boolean;
+  /** A Stop & send for it was asked and not yet answered. */
+  steerStopping?: boolean;
 }
 
 /** Stop the running turn so a steer that has waited too long runs now. */
@@ -357,9 +361,8 @@ function InlineUiActionValues({ context, align = 'end' }: { context: JsonObject;
  * Stop & send under a steer still unread after {@link STOP_AND_SEND_AFTER_MS}
  * (S4 step 4): the agent is busy, usually with a tool. Only when asked.
  */
-function SteerStopAndSend({ since, onClick }: { since: number; onClick: () => void }) {
+function SteerStopAndSend({ since, stopping, onClick }: { since: number; stopping: boolean; onClick: () => void }) {
   const [due, setDue] = useState(() => Date.now() - since >= STOP_AND_SEND_AFTER_MS);
-  const [asked, setAsked] = useState(false);
   useEffect(() => {
     if (due) return;
     const timer = setTimeout(() => setDue(true), Math.max(0, since + STOP_AND_SEND_AFTER_MS - Date.now()));
@@ -367,11 +370,11 @@ function SteerStopAndSend({ since, onClick }: { since: number; onClick: () => vo
   }, [due, since]);
   if (!due) return null;
   return (
-    <button type="button" data-testid="steer-stop-and-send" disabled={asked}
+    <button type="button" data-testid="steer-stop-and-send" disabled={stopping}
       title="The agent has not read this yet. Stop the running turn and send this message now."
-      onClick={() => { setAsked(true); onClick(); }}
+      onClick={onClick}
       className="px-1 text-[11px] font-medium text-primary transition-colors hover:text-on-surface disabled:opacity-60">
-      {asked ? 'Stopping…' : 'Stop & send'}
+      {stopping ? 'Stopping…' : 'Stop & send'}
     </button>
   );
 }
@@ -506,8 +509,8 @@ function MessageBubble({ message, retry, sessionId, untrusted, onOpenFile, onRes
               {STEER_BADGE[message.steer]}
             </span>
           )}
-          {message.steer === 'waiting' && message.steerSince !== undefined && onStopAndSend && (
-            <SteerStopAndSend since={message.steerSince} onClick={() => onStopAndSend(message)} />
+          {message.steer === 'waiting' && !message.steerHanded && message.steerSince !== undefined && onStopAndSend && (
+            <SteerStopAndSend since={message.steerSince} stopping={!!message.steerStopping} onClick={() => onStopAndSend(message)} />
           )}
           {!editing && <div className={cn('flex items-center gap-2 px-1 transition-opacity', !retryButton && 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100')}>
             <span className="text-[10px] text-on-surface-variant/60">{timeStr}</span>
