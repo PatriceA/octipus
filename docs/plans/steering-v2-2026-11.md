@@ -859,6 +859,18 @@ For a message in a thread or room with a running turn, in this order:
   Migration 0228 adds `group_channels.listen_in`; both PATCH routes take
   `listenIn` and the mode form has the checkbox. Slack's `/steer` slash
   command in a channel now points to a mention in the thread.
+- **Found by the independent review, all fixed:** a mention with only a
+  file got the `/steer` usage and was dropped (it runs with the file again);
+  in a chat without threads every mention of the requester steered, so no
+  new request could be queued (only a reply to the bot or `/steer` steers
+  there now); a display name could look like the requester's marker (the
+  role now comes before the quoted name); a CLI root reported notes as
+  taken (`Steering::note` is refused until a native run opens it); a bare
+  Telegram `/steer` was taken as addressed to this bot; `/steer` alone in a
+  group explained the direct-chat rules; the switch showed for bound
+  channels. Kept as designed and documented: a note that arrives during the
+  final model call is not read by that turn, only by the next one through
+  the transcript.
 - **S11b next.**
 
 ### Limits

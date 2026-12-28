@@ -1929,8 +1929,8 @@ impl<F: RootAgentFactory> AgentService<F> {
 
     /// Context for the session's running root turn (S11): what others post
     /// in its group thread or room meanwhile. Not stored, not guidance; it
-    /// reaches the model at its next call; a CLI root never reads it. False:
-    /// no root runs or it is finishing.
+    /// reaches the model at its next call. False: no root runs, it is
+    /// finishing, or it is a CLI, which never reads notes.
     #[must_use = "false: nobody read the note"]
     pub fn note_root(&self, session_id: &str, text: String) -> bool {
         let steering = self

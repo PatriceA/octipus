@@ -95,6 +95,8 @@ export function GroupChannelModeForm({ group, endpoint, onSaved }: { group: Grou
           <span className="text-xs text-on-surface-variant">min apart</span>
         </>
       )}
+      {/* A channel bound to a space runs in its rooms, which listen in on their own (S11b). */}
+      {!group.workspaceId && (
       <label
         className="flex items-center gap-1 text-xs text-on-surface-variant"
         title="While a turn runs in a thread, the other messages posted there reach it as context. Only the member who asked steers it, by mentioning the bot."
@@ -102,6 +104,7 @@ export function GroupChannelModeForm({ group, endpoint, onSaved }: { group: Grou
         <input type="checkbox" checked={draft.listenIn} onChange={(e) => setDraft({ ...draft, listenIn: e.target.checked })} />
         listen in on running turns
       </label>
+      )}
       {dirty && (
         <button type="submit" disabled={!!invalid || save.isPending} className="px-2 py-1 rounded-xs bg-primary text-on-primary text-xs cursor-pointer disabled:opacity-50">
           Save

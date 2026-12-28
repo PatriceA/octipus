@@ -76,6 +76,8 @@ struct State {
     notes: VecDeque<String>,
     /// Notes dropped because too many waited.
     dropped: usize,
+    /// A native run reads notes ([`Self::open`]); a CLI's watcher never does.
+    reads_notes: bool,
 }
 
 /// How many notes wait at most; older ones are dropped and counted.
@@ -108,11 +110,11 @@ impl Steering {
     }
 
     /// Context for the next model call (S11). False: the run is finishing
-    /// and takes no more.
+    /// and takes no more, or it never reads notes (a CLI).
     #[must_use = "false: the note was not taken"]
     pub fn note(&self, text: String) -> bool {
         let mut s = self.state();
-        if s.closed {
+        if s.closed || !s.reads_notes {
             return false;
         }
         s.notes.push_back(text);
@@ -254,6 +256,7 @@ impl Steering {
     pub(crate) fn open(&self) {
         let mut s = self.state();
         s.closed = false;
+        s.reads_notes = true;
         s.notes.clear();
         s.dropped = 0;
     }
@@ -427,6 +430,8 @@ mod tests {
     #[test]
     fn a_note_rides_along_without_waking_or_keeping_the_run() {
         let s = Steering::default();
+        assert!(!s.note("x".to_owned()), "no native run reads it yet");
+        s.open();
         assert!(s.note("Dana: the logs are in /var/log".to_owned()));
         assert!(!s.pending(), "a note is not guidance");
         assert_eq!(s.take_grants(), 0, "a note grants no iteration");
@@ -446,6 +451,7 @@ mod tests {
     #[test]
     fn too_many_notes_keep_the_newest_and_count_the_rest() {
         let s = Steering::default();
+        s.open();
         for i in 0..MAX_NOTES + 3 {
             assert!(s.note(format!("n{i}")));
         }

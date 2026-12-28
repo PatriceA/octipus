@@ -10,17 +10,21 @@ use regex::Regex;
 
 use octipus_agent::service::{SteerAttempt, is_session_control_message};
 
+use super::MAIN_THREAD;
 use super::group::{
     GroupDeps, GroupInbound, HintTarget, Outcome, bare_reply, fence_tag, flatten_line, utf16_prefix,
 };
 use super::group_store::GroupChannel;
-use super::inbound::{STEER_USAGE, steer_answer, steer_text};
+use super::inbound::{steer_answer, steer_text};
 
 /// A plan's "go" (`plan_to_run`): it may start the plan, so it is never context.
 static PLAN_GO: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^(go|start|execute|run|do it|let'?s ?go)$")
         .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
 });
+
+/// `/steer` alone in a group thread.
+pub(crate) const GROUP_STEER_USAGE: &str = "Usage: /steer <message> sends the message into your turn that runs in this thread. A mention or a reply to me there does the same; other messages in the thread reach the turn as context.";
 
 /// The longest text a note carries, in UTF-16 units.
 const NOTE_MAX_CHARS: usize = 1_000;
@@ -116,7 +120,11 @@ pub(crate) async fn sort<D: GroupDeps + ?Sized>(
         return Ok(Sorted::AsBefore(None));
     }
     let text = msg.text.trim();
-    let steer = steer_text(text).map(str::trim);
+    // A bare `/steer` in a Telegram group is for every bot there: only
+    // `/steer@thisbot` (which counts as a mention) is ours.
+    let steer = steer_text(text)
+        .map(str::trim)
+        .filter(|_| msg.mentioned || deps.kind() != "telegram");
     if steer.is_none()
         && (text.starts_with('/')
             || bare_reply(text).is_some()
@@ -125,16 +133,27 @@ pub(crate) async fn sort<D: GroupDeps + ?Sized>(
     {
         return Ok(Sorted::AsBefore(None));
     }
-    let explicit = msg.mentioned || msg.replied_to_bot || steer.is_some();
-    if !explicit && !group.listen_in {
+    let addressed = msg.mentioned || msg.replied_to_bot || steer.is_some();
+    if steer == Some("") {
+        deps.post_private(&msg.user, GROUP_STEER_USAGE, at).await;
+        return Ok(Sorted::Done(Outcome::Hint));
+    }
+    if !addressed && !group.listen_in {
         return Ok(Sorted::AsBefore(None));
     }
     let turns = deps.running_turns(&group.id, &msg.reply_thread);
     if turns.is_empty() || !deps.is_group_active(group).await? {
         return Ok(Sorted::AsBefore(steer.map(str::to_owned)));
     }
-    let member = deps.find_member(&msg.user).await?.filter(|m| m.is_active);
-    if explicit {
+    if addressed {
+        // A chat without threads (a Telegram group, a Teams group chat) is
+        // one conversation: a plain mention there may be a new request, so
+        // only a reply to the bot or `/steer` steers.
+        let threadless = msg.reply_thread == MAIN_THREAD;
+        if threadless && steer.is_none() && !msg.replied_to_bot {
+            return Ok(Sorted::AsBefore(None));
+        }
+        let member = deps.find_member(&msg.user).await?.filter(|m| m.is_active);
         let own = member
             .as_ref()
             .and_then(|m| turns.iter().find(|t| t.member == m.id));
@@ -143,15 +162,14 @@ pub(crate) async fn sort<D: GroupDeps + ?Sized>(
             return Ok(Sorted::AsBefore(steer.map(str::to_owned)));
         };
         let content = steer.unwrap_or(text);
-        if content.is_empty() {
-            deps.post_private(&msg.user, STEER_USAGE, at).await;
-            return Ok(Sorted::Done(Outcome::Hint));
-        }
         if content.starts_with('/') || is_session_control_message(content) {
             return Ok(Sorted::AsBefore(Some(content.to_owned())));
         }
+        // Files first: a mention with only a file runs with it, as before.
         let attempt = if msg.has_files {
             SteerAttempt::no(true, "A message with files is never steered.")
+        } else if content.is_empty() {
+            return Ok(Sorted::AsBefore(None));
         } else {
             deps.steer(&own.session, &member.id, content).await
         };
@@ -165,6 +183,7 @@ pub(crate) async fn sort<D: GroupDeps + ?Sized>(
             Sorted::Done(Outcome::Steered)
         });
     }
+    let member = deps.find_member(&msg.user).await?.filter(|m| m.is_active);
     if text.is_empty() && !msg.has_files {
         return Ok(Sorted::AsBefore(None));
     }
@@ -191,14 +210,15 @@ pub(crate) fn render_note(
     has_files: bool,
     tag: &str,
 ) -> String {
+    // The role comes first, outside the name: a display name cannot claim it.
     let who = format!(
-        "member \"{}\"{}",
-        utf16_prefix(&flatten_line(name).replace('"', "'"), 200),
+        "{} \"{}\"",
         if requester {
-            " (the member you work for)"
+            "the member you work for,"
         } else {
-            ""
-        }
+            "another member,"
+        },
+        utf16_prefix(&flatten_line(name).replace('"', "'"), 200),
     );
     let flat = flatten_line(text);
     let mut line = if flat.encode_utf16().count() > NOTE_MAX_CHARS {

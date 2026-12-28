@@ -315,7 +315,11 @@ there are sorted:
   platform delivers it. The message goes into the running turn at its next
   step, and the member gets a private `Steered: …` (as with `/steer` in a
   direct chat). A message with files, or one the turn can no longer take,
-  gets `Not steered: …` and runs as their next turn.
+  gets `Not steered: …` and runs as their next turn. In a chat without
+  threads (a Telegram group without topics, a Teams group chat) the whole
+  chat is one conversation, so a plain mention there is a new request and
+  waits for the turn; only a reply to the bot's message or `/steer` steers.
+  In a Telegram group, `/steer` must be `/steer@yourbot`.
 - **Everyone else's messages are context (listening in).** Other messages
   posted in the thread while the turn runs, the requester's own included
   when they do not address the bot ("@Dana can you check?"), reach the turn
@@ -332,7 +336,12 @@ there are sorted:
 
 Notes are not stored and are not guidance: they ride along with the turn's
 next model call, at most 20 wait (older ones are dropped and counted), and
-they are dropped when the turn ends. The next turn reads the thread afresh.
+they are dropped when the turn ends. A note that arrives while the turn
+writes its final answer is therefore not read by it; the next turn reads the
+thread afresh, that message included. So mention the bot when the running
+turn must act on what you write. A file shared without a mention is named
+in the note, not read. Turns are found in the server process that runs
+them: run Octipus as one process (the default) for group channels.
 A turn on a CLI agent (Claude, Codex, ACP agents) does not receive notes.
 Teams without resource-specific consent and Telegram with privacy mode on
 deliver only messages addressed to the bot, so there notes are rare.
