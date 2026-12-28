@@ -317,6 +317,14 @@ impl AppState {
             .or_else(|| self.agents.get().map(|a| Arc::clone(&a.permissions)))
     }
 
+    /// Forget the agents that ended more than `max_age` ago; their history is
+    /// in the database. The agent host asks for it every few minutes. Answers
+    /// how many loops of agents started by themselves it still holds.
+    #[doc(hidden)]
+    pub fn forget_finished_agents(&self, max_age: chrono::TimeDelta) -> usize {
+        self.agents.get().map_or(0, |a| a.forget_finished(max_age))
+    }
+
     pub(crate) fn federation_visitor(self: &Arc<Self>) -> &Arc<federation::Visitor> {
         self.federation_visitor
             .get_or_init(|| federation::Visitor::new(Arc::downgrade(self)))

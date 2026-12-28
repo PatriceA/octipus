@@ -27,6 +27,11 @@ priority = 50
 filter = 'binary_id(octipus::permissions)'
 priority = 50
 
+# It runs as long as LONG_RUN_MINUTES says, up to a day.
+[[profile.default.overrides]]
+filter = 'binary_id(octipus::long_run)'
+slow-timeout = "25h"
+
 [[profile.default.overrides]]
 filter = 'package(octipus-tools) & binary_id(octipus-tools::browser_parity)'
 test-group = 'serial-browser'

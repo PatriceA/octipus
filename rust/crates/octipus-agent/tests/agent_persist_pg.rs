@@ -437,6 +437,11 @@ async fn stops_zombies_and_cascades_over_swarm_nodes() {
            VALUES ('{U1}', 'zombie', '{S}', 'shell', 'execute', '{{}}');"
     )).await;
     manager.stop("zombie", false, None);
+    // One that ended keeps its end.
+    exec(&pool, &format!(
+        "INSERT INTO agents (id, session_id, user_id, status) VALUES ('ended', '{S}', '{U1}', 'completed');"
+    )).await;
+    manager.stop("ended", false, None);
 
     // root → child (in memory) → grandchild (a row only, another process's).
     let root = manager
@@ -490,6 +495,7 @@ async fn stops_zombies_and_cascades_over_swarm_nodes() {
             true
         )
     );
+    assert_eq!(agent("ended").await, ("completed".into(), None, false));
     // The stop releases the request in a task of its own, which `flush` does not wait for.
     let mut request = String::new();
     for _ in 0..200 {

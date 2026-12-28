@@ -166,12 +166,7 @@ impl Settings {
             file_roots,
             data_dir: path(get("DATA_DIR").unwrap_or_else(|| "~/.octipus/data".into())),
             storage_mode: if embedded { "embedded" } else { "external" },
-            // Node reads `package.json` of the working directory.
-            version: std::fs::read_to_string("package.json")
-                .ok()
-                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-                .and_then(|v| v["version"].as_str().map(str::to_owned))
-                .unwrap_or_else(|| "unknown".into()),
+            version: octipus_core::install::version().to_owned(),
         }
     }
 }

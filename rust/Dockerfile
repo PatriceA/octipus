@@ -35,6 +35,8 @@ COPY rust/rust-toolchain.toml rust/
 RUN cd rust && rustc --version
 # The crates include files from contract/ at compile time.
 COPY contract/ contract/
+# The version.
+COPY package.json ./
 # The workspace only: edits to rust/scripts or rust/docker keep this layer.
 COPY rust/Cargo.toml rust/Cargo.lock rust/
 COPY rust/crates/ rust/crates/

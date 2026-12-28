@@ -668,6 +668,16 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **The server no longer uses more memory with every run of an agent.** Finished runs
+  stayed in memory until a restart, and the list of agents became slower and slower. They
+  are forgotten after ten minutes, as intended; their history is in the database.
+- **Plugins from the store can be installed in the Docker image again.** It took itself
+  for version 0.0.0 and refused plugins that need a newer one. `/docs` finds the manual
+  there again, and problem reports, backups and `/version` in chat channels name the
+  right version.
+- The local engine and Whisper can be installed on a server without the source code. The
+  models are kept in `models` in the data directory, unless `OCTIPUS_MODELS_DIR` names
+  another place.
 - **An answer with a code block such as "```c#" or "```rust ignore" can be exported to
   Word and Excel.** The export never ended and kept a processor busy until a restart.
 - **Octipus starts again after a crash or power cut with the built-in database.** It

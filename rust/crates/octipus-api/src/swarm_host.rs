@@ -523,6 +523,12 @@ impl Swarm {
         }))
     }
 
+    /// Drop the graphs of the sessions that have no agent any more.
+    pub(crate) fn forget_finished(&self, manager: &octipus_agent::agent_manager::AgentManager) {
+        self.graphs
+            .release_unused(|| manager.list().into_iter().map(|a| a.session_id).collect());
+    }
+
     /// Drop the parents whose agent is gone or finished.
     // ponytail: swept on each spawn; a timer if idle installs ever matter.
     fn sweep(&self, state: &AppState) {
