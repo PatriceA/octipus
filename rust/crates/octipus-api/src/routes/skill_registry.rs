@@ -353,6 +353,12 @@ fn default_locations(cwd: &str, home: &str) -> Vec<Location> {
         loc("claude-user", join(&[home, ".claude", "skills"]), true),
         loc("codex-user", join(&[home, ".codex", "skills"]), true),
         loc("codex-project", join(&[cwd, ".codex", "skills"]), true),
+        loc("openclaw-user", join(&[home, ".openclaw", "skills"]), false),
+        loc(
+            "openclaw-workspace",
+            join(&[home, ".openclaw", "workspace", "skills"]),
+            false,
+        ),
     ]
 }
 

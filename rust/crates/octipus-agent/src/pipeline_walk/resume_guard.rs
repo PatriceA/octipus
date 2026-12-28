@@ -188,11 +188,17 @@ impl<E: PipelineEffects> PipelineManager<E> {
     /// `allowCheckpointReplay` (all actions completed) review them without
     /// asking; otherwise the owner is asked once. A refusal keeps the
     /// checkpoints and starts no stage.
+    ///
+    /// `after_limit`: a usage limit cut the run off and it goes on with the
+    /// same work, so nobody is asked. An action whose outcome is unknown
+    /// stays unreviewed: the journal still holds the next change until it is
+    /// checked. Remote runs are asked as before.
     pub(super) async fn review_replay(
         &self,
         run: &Run<'_>,
         p: &PipelineRow,
         mut prior_visits: bool,
+        after_limit: bool,
     ) -> Result<()> {
         let db = &self.db;
         let (user, session, id) = (&run.cfg.user_id, &run.cfg.session_id, run.id.as_str());
@@ -229,7 +235,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 rows.into_iter().partition(|r| r.tool_id == "plan");
             self.acknowledge(run, &bookkeeping, "local-plan-bookkeeping")
                 .await?;
-            if rows.is_empty() && !prior_visits {
+            if (rows.is_empty() && !prior_visits) || (after_limit && !run.cfg.remote) {
                 return Ok(());
             }
             let automatic: Option<bool> = sqlx::query_scalar(

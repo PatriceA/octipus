@@ -14,6 +14,8 @@
 //! can go on (`pipeline_sched`, known issues #3, #7 and #43). The saved
 //! `decision_declined_resume` also still records its question after the resumed
 //! stage finished without asking; the run drops it now (known issue #91).
+//! The two `quota_` answers are Rust's own too: Node asked whether to retry;
+//! here the run pauses and is due to resume by itself (`resumeAfter`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
@@ -333,10 +335,8 @@ fn check_scenarios() -> Vec<Value> {
         json!({ "name": "worker_interrupted", "template": "walk-loop", "failKind": { "Implement": "interrupted" },
                 "fail": { "Implement": { "0": "Worker interrupted (shutdown); actor: system. Resume from the saved checkpoint." } },
                 "replies": { "QA": [QA_PASS] }, "answers": [], "resumes": 1 }),
-        json!({ "name": "quota_approved", "template": "walk-loop", "failKind": { "Implement": "quota" }, "fail": { "Implement": { "0": QUOTA } },
-                "replies": { "QA": [QA_PASS] }, "answers": [{ "approved": true, "response": "Approve" }] }),
         json!({ "name": "quota_paused_resume", "template": "walk-loop", "failKind": { "Implement": "quota" }, "fail": { "Implement": { "0": QUOTA } },
-                "replies": { "QA": [QA_PASS] }, "answers": [{ "approved": true, "response": "Pause" }], "resumes": 1 }),
+                "replies": { "QA": [QA_PASS] }, "answers": [], "resumes": 1 }),
         json!({ "name": "quota_unattended", "template": "walk-loop", "failKind": { "Implement": "quota" }, "fail": { "Implement": { "0": QUOTA } },
                 "attended": false, "replies": { "QA": [QA_PASS] }, "answers": [] }),
         // A read-only QA stage that wrote a file: its verdict is kept for
@@ -881,7 +881,6 @@ impl PipelineEffects for Fx {
                 Ask::Human { .. } | Ask::Decision { .. } => "human",
                 Ask::QaEscalation { .. } => "qa_escalation",
                 Ask::Budget { .. } => "budget",
-                Ask::Provider { .. } => "quota",
                 Ask::Replay { .. } => "replay",
                 Ask::Profile { .. } => "profile",
             }
@@ -1317,6 +1316,24 @@ async fn trace(pool: &PgPool, run: &Value) -> Value {
     t
 }
 
+/// The reported reset (2099) is too far off to believe, so a quota pause is
+/// due an hour from the run's own clock.
+fn mask_resume_time(got: &mut Value) {
+    if let Some(at) = got["stops"]["resumeAfter"].as_str() {
+        let wait = chrono::DateTime::parse_from_rfc3339(at)
+            .unwrap()
+            .signed_duration_since(chrono::Utc::now());
+        assert!((55..=62).contains(&wait.num_minutes()), "{at}");
+        got["stops"]["resumeAfter"] = json!("<in an hour>");
+    }
+    let time = regex::Regex::new(r"by itself at \d{4}-\d\d-\d\d \d\d:\d\d UTC").unwrap();
+    let text = time
+        .replace_all(&got.to_string(), "by itself at <time> UTC")
+        .into_owned();
+    *got = serde_json::from_str(&text).unwrap();
+    println!("QUOTA {got}");
+}
+
 #[tokio::test]
 async fn walker_matches_node() {
     let (_pg, pool) = migrated().await;
@@ -1332,7 +1349,10 @@ async fn walker_matches_node() {
     for scenario in &scenarios() {
         let name = scenario["name"].as_str().unwrap();
         let rust = rust_run(&manager, scenario).await;
-        let got = trace(&pool, &rust).await;
+        let mut got = trace(&pool, &rust).await;
+        if name.starts_with("quota_") {
+            mask_resume_time(&mut got);
+        }
         let mut expected = saved::saved("pipeline-walk", name);
         if name == "decision_declined_resume" {
             expected["stops"]["pendingDecision"] = Value::Null;
@@ -2051,9 +2071,17 @@ async fn walker_matches_node() {
         t("worker_interrupted")["interruption"]["checkpoint"],
         json!({ "nodeKey": "n1", "itemId": "item one", "attemptId": true })
     );
-    assert_eq!(t("quota_approved")["status"], "completed");
-    assert_eq!(t("quota_approved")["asks"], json!(["quota"]));
-    assert_eq!(t("quota_paused_resume")["asks"], json!(["quota"]));
+    // A usage limit asks nobody: the run waits and is due to resume.
+    assert!(
+        t("quota_paused_resume")["asks"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        t("quota_unattended")["stops"]["resumeAfter"],
+        "<in an hour>"
+    );
     assert_eq!(
         t("quota_paused_resume")["stops"]["providerBlock"]["resetsAt"],
         "2099-01-01T00:00:00.000Z"

@@ -360,7 +360,7 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
         </div>
         {state.isAdmin && (
           <p className="text-sm text-on-surface-variant">
-            Already using Claude Code, Codex or Cursor?{' '}
+            Already using Claude Code, Codex, Cursor or OpenClaw?{' '}
             <button type="button" onClick={() => setImporting(true)} className="text-primary underline">Import your setup</button>
           </p>
         )}

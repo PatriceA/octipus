@@ -871,7 +871,26 @@ For a message in a thread or room with a running turn, in this order:
   channels. Kept as designed and documented: a note that arrives during the
   final model call is not read by that turn, only by the next one through
   the transcript.
-- **S11b next.**
+- **S11b built.** The room queue keeps the running worker's steering
+  (`AgentHost::worker_steering`, taken before the worker runs);
+  `rooms_queue::steer` labels the requester's addressed post, and the
+  steers the turn ends without reading go back to the front of the queue
+  unless the turn was stopped. `post_and_queue` steers or notes; the answer
+  carries `delivery`. Migration 0229 adds `room_modes.listen_in`, on the
+  room mode routes and panel. Bound channels: an addressed message goes to
+  the room as before (so the room steers it, and the thread gets
+  `Steered: …`); a linked member's other messages are notes for the room's
+  running turn (`GroupDeps::bridged_note`), governed by the room's switch.
+- **S11b review findings (fixed):** an unread steer from a bound thread
+  was answered in the room but never relayed (steered posts now carry
+  `metadata.steered`, and the relay sends their answers); requeued steers
+  ran after other members' requests (`take_next` now takes them first) and
+  read the room only up to their post (they now read up to their run); a
+  plain mention in a bound chat without threads steered (only a reply to
+  the bot or `/steer` does, `Dispatch::may_steer`). Kept: the `Steered`
+  acknowledgement in a bound thread is public, like the post it answers;
+  an unaddressed message in an active thread is context while a turn runs,
+  as in S11a; a note accepted while a run fails is dropped with it.
 
 ### Limits
 

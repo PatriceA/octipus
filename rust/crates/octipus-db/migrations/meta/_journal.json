@@ -1608,8 +1608,15 @@
     {
       "idx": 229,
       "version": "7",
+      "when": 1797726000000,
+      "tag": "0229_room_listen_in",
+      "breakpoints": true
+    },
+    {
+      "idx": 230,
+      "version": "7",
       "when": 1797812200000,
-      "tag": "0229_workspace_deletions",
+      "tag": "0230_workspace_deletions",
       "breakpoints": true
     }
   ]

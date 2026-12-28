@@ -138,5 +138,7 @@ export interface RoomModeView {
   maxUnpromptedPerDay: number;
   minMinutesBetween: number;
   lastUnpromptedAt: string | null;
+  /** While a turn runs, the room's other posts reach it as context (steering S11b). */
+  listenIn: boolean;
   feedback: { up: number; down: number };
 }

@@ -60949,6 +60949,9 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "listenIn": {
+                    "type": "boolean"
+                  },
                   "maxUnpromptedPerDay": {
                     "maximum": 100,
                     "minimum": 1,

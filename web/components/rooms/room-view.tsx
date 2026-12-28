@@ -215,7 +215,7 @@ export function RoomView({ source, spaceId, room, myId, access, canManage, onRem
     inflightRef.current = inflightRef.current.filter((x) => x !== id);
   }, []);
 
-  const handlePosted = useCallback((outcome: { messageId?: string; clientId?: string; notQueued?: string; commandResult?: string }) => {
+  const handlePosted = useCallback((outcome: { messageId?: string; clientId?: string; notQueued?: string; commandResult?: string; delivery?: 'steered' | 'context' }) => {
     inflightRef.current = inflightRef.current.filter((x) => x !== outcome.clientId);
     if (outcome.clientId) actionPostsRef.current.delete(outcome.clientId);
     if (outcome.commandResult !== undefined) {
@@ -223,6 +223,7 @@ export function RoomView({ source, spaceId, room, myId, access, canManage, onRem
       notify(outcome.commandResult);
     }
     if (outcome.notQueued) notify(`Octipus was not asked: ${outcome.notQueued}`);
+    if (outcome.delivery === 'steered') notify('Steered: your running turn reads it at its next step.');
   }, [dropPending, notify]);
 
   /** A member's post answered a view (another member, or my other tab): the block shows that answer. */

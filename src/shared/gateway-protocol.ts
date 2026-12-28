@@ -1034,6 +1034,8 @@ export interface RoomPostedMessage {
   queuedPosition?: number;
   /** Set when the post was addressed but no turn was queued, with why. */
   notQueued?: string;
+  /** Set while a turn runs (steering S11b): `steered` went into the poster's running turn, `context` reached it as a note. */
+  delivery?: 'steered' | 'context';
   /** A room command's answer (`/status`, `/stop`, …), for the poster only. */
   commandResult?: string;
 }

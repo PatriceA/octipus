@@ -1016,6 +1016,23 @@ and `replay` answer 404 for a room — its creator included.
   consent; a read of the requester's private data is ASK to the requester,
   whatever the flow-guard mode, because the answer is posted in the room.
   Approvals in a room are bare yes/no. No agent of a room outlives its turn.
+- **Steering and listening in** (steering v2, S11b). While a turn runs, a
+  post of its requester that asks Octipus (Ask on, or `@octipus`) goes into
+  the running turn at its next step instead of waiting; the poster is told
+  `Steered: …` (`delivery: "steered"` on `room.posted` and the REST answer).
+  An answer to an interactive block always queues. Every other post made
+  meanwhile, the requester's own included, reaches the running turn as a
+  fenced note (author and text on one line, information, never
+  instructions; `delivery: "context"`). Another member's request still
+  queues. Notes are not stored, at most 20 wait, and they are dropped when
+  the turn ends; steers the turn ends without reading go back to the front
+  of the queue as the requester's requests, unless the turn was stopped,
+  and run next, reading the room up to then (the answer they followed
+  included).
+  The room's creator or a space owner can switch **listen in on running
+  turns** off in the room's mode panel (`listenIn` on
+  `PUT /api/spaces/{id}/rooms/{roomId}/mode`, default on): then other posts
+  are only part of the next turn's transcript, as before.
 - **Working together in the web app.** The composer offers **Explore ideas**,
   **Research**, **Prototype**, and **Next steps**. Each appends an editable request
   to the current draft and enables Ask; nothing is sent until you submit it.
@@ -1202,6 +1219,16 @@ one conversation.
   unreachable — it stays pending for the web app.
 - **Relay.** Every answer of the agent in a bridged room, and every post
   made in the web room, is posted in the channel's thread.
+- **Steering and listening in.** A member's addressed message in the thread
+  is posted in its room, so while their own room turn runs it steers it
+  (the thread gets `Steered: …`, and if the turn ends without reading it,
+  its later answer is relayed there); a message with files never steers,
+  nor, in a chat without threads, a plain mention, which is a new request
+  there (a reply to the bot or `/steer` steers). A
+  linked member's other messages in the thread reach the running room turn
+  as context when the room listens in; unlinked people's messages and those
+  of members who may not use the space do not. The room's switch governs,
+  not the channel's.
 - **Taken tasks** (`take this`, 🐙) go on the space's board, linked to the
   thread's room — one task per message, whoever takes it. Editors and owners
   can take work on; a commenter is told privately.

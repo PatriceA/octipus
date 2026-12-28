@@ -9,6 +9,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Import from OpenClaw.** The import dialog also reads an OpenClaw setup on
+  the Octipus machine or a pasted `openclaw.json`: MCP servers (switched off,
+  without credentials) and the instruction and memory files of its agents.
+  Skills in OpenClaw's two default skill folders now show on the Skills page.
+  See [MCP-INTEGRATION.md](docs/MCP-INTEGRATION.md#import-from-claude-code-codex-cursor-or-openclaw).
 - **Calendar feed.** Settings → Calendar feed makes a secret link that a
   calendar app subscribes to, with your dated to-dos, goals and scheduled runs.
   Anyone who has the link can read their titles and times; it is shown once, and
@@ -135,6 +140,12 @@ labels reflect blast radius, not contract guarantees.
   `pathDirectories`. Update installs with several users.
 
 ### Changed
+
+- **A pipeline that hits a usage limit resumes by itself.** It no longer asks
+  whether to retry: it waits for the reset the provider reported, or an hour.
+  It does not ask you to review the replay either, so work the interrupted
+  stage did before the limit can happen twice. Stop the run to keep it from
+  resuming; a run that also needs a decision from you waits for you.
 
 - **A workspace shows only its own things.** Chats, pipeline runs, notes, note
   links and hooks of your other workspaces no longer appear in the header search,
@@ -480,7 +491,7 @@ labels reflect blast radius, not contract guarantees.
   programs have on the Octipus machine, or in a pasted configuration, and take
   over the ones ticked. Keys and passwords are not copied, and imported servers
   stay switched off until you review them. See
-  [MCP](docs/MCP-INTEGRATION.md#import-from-claude-code-codex-or-cursor).
+  [MCP](docs/MCP-INTEGRATION.md#import-from-claude-code-codex-cursor-or-openclaw).
 
 - **Trajectory records list the turn's steps, tokens and models.** They were
   empty before. Each step has the model or tool, tokens, duration and outcome,
@@ -612,6 +623,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **The setup import no longer copies some secrets.** A key in the query of a
+  web address given as a command argument, and passwords or keys written in
+  `CLAUDE.md` or `AGENTS.md`, were taken over. Such lines are now left out and
+  reported, and a link from an instruction file to another kind of file is not
+  followed. Check notes and MCP servers you imported before.
 - **Slack direct messages count as yours.** A permission request from a
   conversation in a Slack DM was not posted there (it waited in the web app),
   approvals came without their details, and replies from background runs and

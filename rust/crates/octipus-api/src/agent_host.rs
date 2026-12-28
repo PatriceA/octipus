@@ -2331,6 +2331,12 @@ impl AgentHost {
     pub(crate) fn forget(&self, agent_id: &str) {
         self.workers().remove(agent_id);
     }
+
+    /// The steering queue of a worker that is not running yet (S11b).
+    pub(crate) fn worker_steering(&self, agent_id: &str) -> Option<octipus_agent::Steering> {
+        let worker = self.workers().get(agent_id).cloned()?;
+        worker.try_lock().ok().map(|agent| agent.steering())
+    }
 }
 
 #[cfg(test)]
