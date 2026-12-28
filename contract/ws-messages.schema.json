@@ -149,6 +149,11 @@
           ],
           "type": "string"
         },
+        "parked": {
+          "const": true,
+          "description": "Set for `queued` (`auto`) while the sender's own turn is still starting: the kept message joins that turn as a steer once it runs (an `injected` `chat.message` with `promoted: true`), or runs as its own turn if it ends first.",
+          "type": "boolean"
+        },
         "reason": {
           "description": "Why a `refused` was refused, or why `auto`/`restart` queued instead.",
           "type": "string"

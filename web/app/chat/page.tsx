@@ -1066,7 +1066,8 @@ export default function ChatPage() {
         if (message.turnId) keptTurnsRef.current.add(message.turnId);
         // Asked to steer, but the running turn takes none: Stop & send is offered.
         const why = message.reason;
-        if (why && message.mode !== 'queue') {
+        // Parked for this tab's starting turn: it joins it, no Stop & send to offer.
+        if (why && message.mode !== 'queue' && !message.parked) {
           const id = message.followupId;
           setCannotSteer(prev => ({ ...prev, [message.sessionId]: { ...prev[message.sessionId], [id]: why } }));
         }
@@ -1123,17 +1124,9 @@ export default function ChatPage() {
       return;
     }
     if (message.op === 'chat.queue.promote' && message.result === 'done' && id && promotedRef.current.has(id)) {
-      // Steered now: it joins the running turn, at the end of the transcript.
       const turnId = promotedRef.current.get(id)!;
       promotedRef.current.delete(id);
-      keptTurnsRef.current.delete(turnId);
-      updateSessionState(sessionId, prev => {
-        const moved = prev.messages.find(m => m.role === 'user' && m.turnId === turnId);
-        if (!moved) return prev;
-        return { ...prev, messages: [...prev.messages.filter(m => m !== moved), { ...moved, steer: 'waiting', steerTurn: turnId, steerSince: Date.now() }] };
-      });
-      setSteerState(sessionId, receiptsOf(sessionId).steered(turnId), 'read');
-      if (receiptsOf(sessionId).isHanded(turnId)) markSteers(sessionId, [turnId], { steerHanded: true });
+      joinRunningTurn(sessionId, turnId);
       return;
     }
     if (id) promotedRef.current.delete(id);
@@ -1144,6 +1137,18 @@ export default function ChatPage() {
       composerRef.current?.appendText(saved);
       noteInChat(sessionId, 'That message had already started, so the edit was not applied. The edited text is back in the composer.');
     } else if (message.result === 'dispatched') noteInChat(sessionId, 'That message had already started; nothing was changed.');
+  };
+
+  /** A kept message of this tab was steered (promoted): it joins the running turn, at the end of the transcript. */
+  const joinRunningTurn = (sessionId: string, turnId: string) => {
+    if (!keptTurnsRef.current.delete(turnId)) return;
+    updateSessionState(sessionId, prev => {
+      const moved = prev.messages.find(m => m.role === 'user' && m.turnId === turnId);
+      if (!moved) return prev;
+      return { ...prev, messages: [...prev.messages.filter(m => m !== moved), { ...moved, steer: 'waiting', steerTurn: turnId, steerSince: Date.now() }] };
+    });
+    setSteerState(sessionId, receiptsOf(sessionId).steered(turnId), 'read');
+    if (receiptsOf(sessionId).isHanded(turnId)) markSteers(sessionId, [turnId], { steerHanded: true });
   };
 
   /** Send a `chat.queue.*` frame for the open session. */
@@ -1746,6 +1751,8 @@ export default function ChatPage() {
           // already on screen and joined a run — it doesn't start one.
           if (event.source === `steer:${gateway.getConnectionId()}`) {
             if (concernsThisTab(eventSessionId)) setIsLoading(loadingBeforeSendRef.current);
+            // Promoted by the server (a message parked for a starting turn, S5 point 5).
+            if (payload.promoted === true && sid && typeof payload.turnId === 'string') joinRunningTurn(sid, payload.turnId);
             break;
           }
         }

@@ -143,6 +143,29 @@ test('a turn that takes no steer offers Stop & send', async ({ authenticatedPage
   await expect.poll(() => gateway.sent.find(m => m.type === 'chat.queue.promote')).toMatchObject({ id, restart: true, sessionId: SESSION });
 });
 
+test('a message kept for the starting turn joins it once it runs (S5 point 5)', async ({ authenticatedPage: page }) => {
+  const { gateway, input } = await startTurn(page);
+  await input.fill('Use the staging database');
+  await input.press('Enter');
+  await expect.poll(() => sends(gateway).length).toBe(2);
+  const frame = sends(gateway)[1];
+  const id = '00000000-0000-4000-8000-0000000000c5';
+  const reason = 'The turn is still starting: your message joins it once it runs.';
+  gateway.send({ type: 'chat.delivery', sessionId: SESSION, mode: 'auto', outcome: 'queued', ahead: 1, reason, parked: true, turnId: frame.turnId, followupId: id });
+  gateway.event('chat.queue.updated', { sessionId: SESSION, items: [{ id, content: frame.content, status: 'pending', position: 0, mode: 'auto', hasFiles: false, createdAt: new Date().toISOString(), turnId: frame.turnId }] }, SESSION);
+  const card = page.getByRole('region', { name: 'Queued messages' }).getByRole('listitem');
+  await expect(card).toHaveCount(1);
+  // It is going to join this turn: nothing to stop for.
+  await expect(card.getByRole('button', { name: 'Stop & send' })).toHaveCount(0);
+  // The turn runs and the server steers it in.
+  gateway.event('chat.queue.updated', { sessionId: SESSION, items: [] }, SESSION);
+  gateway.event('chat.message', { role: 'user', content: frame.content, injected: true, promoted: true, messageId: 'm-5', turnId: frame.turnId }, SESSION, { source: 'steer:conn-1' });
+  const timeline = page.getByTestId('chat-timeline');
+  await expect(timeline.getByTestId('steer-badge')).toHaveText('Steer · waiting to be read');
+  await expect(timeline.getByText('Use the staging database')).toHaveCount(1);
+  await expect(page.getByRole('region', { name: 'Queued messages' })).toHaveCount(0);
+});
+
 test('Stop puts what the agent had not read back in the composer', async ({ authenticatedPage: page }) => {
   const { gateway, input } = await startTurn(page);
   await input.fill('Prefer the smaller fix');

@@ -2674,6 +2674,128 @@ async fn stop_and_send_runs_the_unread_steer_next() {
     assert_eq!(idle["result"], "missing");
 }
 
+/// S5 point 5: a message sent while its sender's turn is reserved but its
+/// agent has not started is kept, and joins that turn once it runs. A
+/// `steer` is refused meanwhile, saying why.
+#[tokio::test]
+async fn a_message_for_a_turn_still_starting_joins_it_once_it_runs() {
+    let gate = Arc::new(Notify::new());
+    let model = Scripted {
+        replies: Arc::new(Mutex::new(VecDeque::from([
+            "Working.".to_owned(),
+            "Using staging.".to_owned(),
+        ]))),
+        gate: Some(Arc::clone(&gate)),
+        ..Scripted::default()
+    };
+    let rig = Kept::new(ScriptedFactory(model.clone()));
+    // The turn's user row is being stored: no agent runs yet.
+    let stall = Arc::new(Notify::new());
+    *rig.store.stall_writes.lock().unwrap() = Some(Arc::clone(&stall));
+    let first = rig.spawn_send(
+        json!({"type": "chat.send", "sessionId": SESSION, "content": "Start the work.", "turnId": "t1"}),
+    );
+    rig.until("the stalled user row", |_| Arc::strong_count(&stall) >= 3)
+        .await;
+    let delivery = |rig: &Kept<ScriptedFactory>, turn: &str| {
+        rig.replies
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|v| v["type"] == "chat.delivery" && v["turnId"] == turn)
+            .cloned()
+    };
+    rig.spawn_send(json!({"type": "chat.send", "sessionId": SESSION, "content": "Only steer.", "turnId": "t2", "mode": "steer"}))
+        .await
+        .unwrap();
+    let refused = delivery(&rig, "t2").expect("an answer");
+    assert_eq!(refused["outcome"], "refused");
+    assert_eq!(
+        refused["reason"],
+        "The running turn is still starting and cannot take messages yet."
+    );
+    let parked = rig.spawn_send(
+        json!({"type": "chat.send", "sessionId": SESSION, "content": "Use staging.", "turnId": "t3"}),
+    );
+    rig.until("the parked delivery", |r| delivery(r, "t3").is_some())
+        .await;
+    let kept = delivery(&rig, "t3").unwrap();
+    assert_eq!(kept["outcome"], "queued", "{kept}");
+    assert_eq!(kept["parked"], true);
+    assert!(kept["followupId"].is_string());
+    // The turn starts; its first model call waits while the kept message
+    // joins it.
+    *rig.store.stall_writes.lock().unwrap() = None;
+    stall.notify_waiters();
+    rig.until("the promoted message", |r| {
+        r.published("chat.message")
+            .iter()
+            .any(|p| p["promoted"] == true && p["turnId"] == "t3")
+    })
+    .await;
+    gate.notify_one();
+    first.await.unwrap();
+    parked.await.unwrap();
+    // One turn read both; the kept message ran once, in it.
+    let seen = model.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert!(format!("{:?}", seen[1]).contains("Use staging."));
+    let started: Vec<_> = rig
+        .published("chat.sent")
+        .iter()
+        .map(|p| p["turnId"].clone())
+        .collect();
+    assert_eq!(started, [json!("t1")]);
+    assert!(
+        rig.queue
+            .rows()
+            .iter()
+            .all(|r| r.status == FollowupStatus::Dispatched),
+        "{:?}",
+        statuses(&rig.queue)
+    );
+    assert_eq!(rig.user_rows(), ["Start the work.", "Use staging."]);
+}
+
+/// A message kept for a starting turn that ends before its agent runs runs
+/// as its own turn, once (S5 point 5).
+#[tokio::test]
+async fn a_message_kept_for_a_turn_that_never_ran_runs_on_its_own() {
+    let rig = Kept::new(ScriptedFactory(answers(2)));
+    // The owner's turn is reserved by hand and given up without an agent.
+    let turn = rig.service.turns.reserve(
+        SESSION,
+        TurnOptions {
+            owner: Some(USER.to_owned()),
+            ..TurnOptions::default()
+        },
+    );
+    let kept = rig.spawn_send(
+        json!({"type": "chat.send", "sessionId": SESSION, "content": "Use staging.", "turnId": "t2"}),
+    );
+    rig.until("the parked delivery", |r| {
+        r.replies
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|v| v["parked"] == true)
+    })
+    .await;
+    drop(turn);
+    kept.await.unwrap();
+    let started: Vec<_> = rig
+        .published("chat.sent")
+        .iter()
+        .map(|p| p["turnId"].clone())
+        .collect();
+    assert_eq!(started, [json!("t2")]);
+    assert!(
+        rig.published("chat.message")
+            .iter()
+            .all(|p| p["promoted"] != true)
+    );
+}
+
 #[tokio::test]
 async fn a_steer_the_turn_ended_on_while_it_was_stored_is_queued_instead() {
     let gate = Arc::new(Notify::new());

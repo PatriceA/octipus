@@ -56,7 +56,7 @@ Gaps:
 | G6 | No per-message actions: edit, cancel, reorder, promote to steer. | — | All four (reorder: Orca, OpenBot; API-only at T3) |
 | G7 | Web composer always sends `auto`; no choice, no queued cards, no delivery badge. `steering_*` events are not shown; the activity strip says only "Queued · N ahead". | `web/app/chat/page.tsx:1736-1745`, `web/components/chat/activity-state.ts` | Enter = default, Mod+Enter = other, Mod+Shift+Enter = steer the first queued message; "Steer · waiting to be read" badge |
 | G8 | Messages with files are never steered. Fixed for the native loop and Claude Code (S4 step 5). | `service/mod.rs:1702-1706` | Claude accepts images in a steer (OpenMausBot); T3 restarts the turn |
-| G9 | No steer before the vendor turn exists; no steer to buffered CLIs (Vibe) or ACP agents; Antigravity has no live input. A steer sent before the CLI takes input waits in the root queue (the CLI watcher polls every 500 ms), untested. | `octipus-api/src/cli_host.rs:596-626`, `agent_run.rs:497,540`, `args.rs:1023` | T3 and OpenBot park the steer until the turn starts; ACP strategies per agent |
+| G9 | (Turn still starting: fixed by S5 point 5.) No steer before the vendor turn exists; no steer to buffered CLIs (Vibe) or ACP agents; Antigravity has no live input. A steer sent before the CLI takes input waits in the root queue (the CLI watcher polls every 500 ms), untested. | `octipus-api/src/cli_host.rs:596-626`, `agent_run.rs:497,540`, `args.rs:1023` | T3 and OpenBot park the steer until the turn starts; ACP strategies per agent |
 
 ## Principles
 
@@ -357,8 +357,32 @@ Change:
 
 Effort: medium.
 
-**Built on 2026-12-25** (points 1 to 4). Point 5 is not built: a steer that
-finds no vendor turn id is still refused or queued as in S1.
+**Built on 2026-12-25** (points 1 to 4). **Point 5 built on 2026-12-28.**
+
+- **Where the gap was.** Once a root agent runs, a steer already waits in its
+  `Steering` queue until the vendor can take it: the CLI watcher hands it to
+  the worker at once, Codex's app-server holds it until the turn has an id
+  (`codex_app.rs`), ACP until the session is open (`acp.rs`), and a Claude
+  without `init` yet takes it through an interrupt. The gap was earlier: the
+  session's turn was reserved, but its root agent was not `Running` yet. A
+  `steer` there was refused with "No turn is running", and an `auto` message
+  was queued as its own turn.
+- **Now.** `SessionTurns` records which reservation runs (`running_turn`).
+  An `auto` message whose sender owns that starting turn is kept on its row
+  as before and answered `queued` with `parked: true`. Next to its place,
+  `chat_send` waits (50 ms steps, at most 2 min) until the owner's root of
+  that same turn runs. It then claims the row and steers it as
+  `chat.queue.promote` does (`promote_when_started`). The echo carries
+  `promoted: true`, so the sender's tab moves the card into the turn as a
+  waiting steer.
+- **It runs as its own turn instead** if the turn ends first, another turn
+  runs, it takes longer, or the person edits, deletes or `/stop`s it (the
+  claim fails). A crash leaves a pending row, restored as in point 3.
+- **`steer` mode** is still refused there, now with "The running turn is
+  still starting and cannot take messages yet."
+- **Not covered.** Channel `/steer` and REST `steer_from` keep their answer
+  (refused, still starting). The TUI shows the promoted message as another
+  client's promote.
 
 - Migration `0220_session_followups` adds the table. It also has `turn_id`,
   `spoken`, `output_mode`, `has_files` and `file_refs`, so a restored message

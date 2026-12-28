@@ -1007,6 +1007,12 @@ export interface ChatDeliveryMessage {
   control?: boolean;
   /** Set for `queued` when the server keeps it: its id for `chat.queue.*`. */
   followupId?: string;
+  /**
+   * Set for `queued` (`auto`) while the sender's own turn is still starting:
+   * the kept message joins that turn as a steer once it runs (an `injected`
+   * `chat.message` with `promoted: true`), or runs as its own turn if it ends first.
+   */
+  parked?: boolean;
 }
 
 /** A message waiting for its session's turn, as `chat.queue.*` lists it. */

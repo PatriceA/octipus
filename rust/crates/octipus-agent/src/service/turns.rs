@@ -60,6 +60,8 @@ struct Waiter {
 #[derive(Debug, Default)]
 struct Lane {
     running: bool,
+    /// The reservation that runs: a steer parked for it joins no other.
+    running_id: u64,
     running_owner: Option<String>,
     running_private: bool,
     /// The running turn was stopped, perhaps before it had an agent.
@@ -106,6 +108,7 @@ impl SessionTurns {
         let lane = st.lanes.entry(session_id.to_owned()).or_default();
         let place = if !lane.running && lane.waiters.is_empty() {
             lane.running = true;
+            lane.running_id = id;
             lane.running_owner = opts.owner;
             lane.running_private = opts.private;
             Place::Running
@@ -146,10 +149,13 @@ impl SessionTurns {
         if st.lanes.contains_key(session_id) {
             return None;
         }
+        st.next_id += 1;
+        let id = st.next_id;
         st.lanes.insert(
             session_id.to_owned(),
             Lane {
                 running: true,
+                running_id: id,
                 running_owner: opts.owner,
                 running_private: opts.private,
                 ..Lane::default()
@@ -174,6 +180,7 @@ impl SessionTurns {
             // A receiver dropped between its own cleanup and this handover is
             // gone: pass the lane on to the one after it.
             if next.tx.send(Ok(())).is_ok() {
+                lane.running_id = next.id;
                 lane.running_owner = next.owner;
                 lane.running_private = next.private;
                 lane.stopped = false;
@@ -242,6 +249,16 @@ impl SessionTurns {
             .lanes
             .get(session_id)
             .is_some_and(|l| l.stopped)
+    }
+
+    /// The running turn of this session: its reservation and owner.
+    #[must_use]
+    pub fn running_turn(&self, session_id: &str) -> Option<(u64, Option<String>)> {
+        self.state()
+            .lanes
+            .get(session_id)
+            .filter(|l| l.running)
+            .map(|l| (l.running_id, l.running_owner.clone()))
     }
 
     /// Is a turn of this session running (holding the lock)?
