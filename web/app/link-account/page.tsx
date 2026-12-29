@@ -72,6 +72,21 @@ export default function LinkAccountPage() {
     },
   });
 
+  const relayTelegram = useQuery({
+    queryKey: ['relay-telegram-link'],
+    queryFn: () => api.get<{ active: boolean }>('/me/relay/telegram-link'),
+    enabled: isAuthenticated,
+  });
+  const [botLink, setBotLink] = useState<{ url: string; qr: string } | null>(null);
+  const botLinkMutation = useMutation({
+    mutationFn: async () => {
+      const { url } = await api.post<{ url: string }>('/me/relay/telegram-link', {});
+      const QRCode = (await import('qrcode')).default;
+      return { url, qr: await QRCode.toDataURL(url, { width: 220, margin: 2 }) };
+    },
+    onSuccess: setBotLink,
+  });
+
   const unbindMutation = useMutation({
     mutationFn: ({ channelType, externalId }: { channelType: string; externalId: string }) =>
       api.delete(`/auth/channel-bindings/${channelType}/${encodeURIComponent(externalId)}`),
@@ -140,6 +155,30 @@ export default function LinkAccountPage() {
           </div>
         )}
       </div>
+
+      {relayTelegram.data?.active && (
+        <div className="bg-surface-container rounded-2xl p-5 space-y-3">
+          <h2 className="section-label">telegram</h2>
+          <p className="text-xs text-on-surface-variant">
+            Open the link on the device with Telegram, or scan the code, and press Start. The link works once, for 15 minutes.
+          </p>
+          <button
+            type="button"
+            onClick={() => botLinkMutation.mutate()}
+            disabled={botLinkMutation.isPending}
+            className="px-4 py-2 bg-primary text-on-primary rounded-lg font-medium hover:bg-primary-dim disabled:opacity-50 cursor-pointer"
+          >
+            {botLinkMutation.isPending ? 'Creating link…' : 'Link with the Octipus bot'}
+          </button>
+          {botLinkMutation.error && <p role="alert" className="text-sm text-error">{botLinkMutation.error.message}</p>}
+          {botLink && (
+            <div className="space-y-2">
+              <a href={botLink.url} target="_blank" rel="noreferrer" className="text-sm text-primary hover:underline break-all">{botLink.url}</a>
+              <img src={botLink.qr} alt="QR code of the Telegram link" width={220} height={220} className="rounded-lg bg-white" />
+            </div>
+          )}
+        </div>
+      )}
 
       {data && data.bindings.length > 0 && (
         <div className="bg-surface-container rounded-2xl p-5 space-y-3">

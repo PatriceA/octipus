@@ -3052,6 +3052,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/me/relay/telegram-link",
+      "group": "channels"
+    },
+    {
+      "method": "POST",
+      "path": "/api/me/relay/telegram-link",
+      "group": "channels"
+    },
+    {
+      "method": "GET",
       "path": "/api/remote-spaces",
       "group": "spaces"
     },

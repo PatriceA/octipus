@@ -84,7 +84,7 @@ Octipus again ([SPACES.md → Rooms](SPACES.md#rooms)).
 All external channels (Telegram, Slack, Discord, Mattermost, Teams, WhatsApp, Email) use the same account linking flow (on [Email](#email): a mail with the subject `link`):
 
 1. Send `/link` in the channel (in Discord and Mattermost: `link`)
-2. You receive a 6-character code (valid for 5 minutes)
+2. You receive a 6-character code (valid for 15 minutes)
 3. Enter the code in the web UI at **Settings > Channels**
 
 Once linked, your channel identity is bound to your web account. This enables shared sessions, unified permissions, and consistent agent access across all channels.
@@ -174,6 +174,33 @@ Notifications, hook `notify` actions, hook results (`notifyOwner`) and approval 
 - Automatic message chunking (4096 char limit)
 - Markdown formatting in responses
 - Allowed-users whitelist
+
+### Telegram through the hosted relay
+
+An install enrolled with the [hosted relay](RELAY.md) can use the relay's
+shared Octipus bot instead of creating its own bot in BotFather. An
+administrator turns on **Shared Telegram bot** (`relay.telegram`) on the Relay
+settings page and restarts Octipus. The setting has no effect while an own
+bot token (`telegram.botToken` or `TELEGRAM_BOT_TOKEN`) is set: an own bot and
+the shared bot are mutually exclusive, and the own bot wins.
+
+Each user links their own chat. On **Link account**, select **Link with the
+Octipus bot**. Octipus shows a `t.me` link and a QR code. Open it in Telegram
+and press **Start**. The link works once, for 15 minutes. From then on the
+relay forwards that chat to this install, and the chat is bound to the user
+who created the link. Send `/unlink` in the chat to disconnect it. The
+`/link` code flow above keeps working in a linked chat.
+
+The relay forwards only chats linked to this install, so
+`telegram.allowedUsers` does not apply. A chat that is not linked to any
+install gets a single line pointing to the Octipus settings. Group chats are
+not forwarded through the relay.
+
+All installs on the relay share the bot's Telegram limits: about 30 messages
+a second for the bot in total and one message a second per chat. The relay
+allows each install 20 messages a minute by default and answers with
+Telegram's own "Too Many Requests" error past that; the adapter retries
+later.
 
 ---
 

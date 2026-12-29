@@ -4547,7 +4547,7 @@
       "category": "relay",
       "valueType": "boolean",
       "defaultValue": false,
-      "description": "Use the relay's shared Telegram bot instead of an own bot (coming).",
+      "description": "Use the relay's shared Telegram bot. Ignored while an own bot token is set; takes effect after a restart.",
       "isSecret": false,
       "check": {
         "kind": "plain"

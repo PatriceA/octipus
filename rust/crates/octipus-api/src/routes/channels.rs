@@ -140,6 +140,19 @@ pub(crate) async fn start(state: Arc<AppState>) {
         registry::register(t.clone());
         tokio::spawn(t.poll());
         started.push("telegram");
+    } else if let Some((token, base)) = crate::hosted_relay::telegram(&state).await {
+        // The relay's shared bot: the relay forwards only chats linked to this
+        // install, so no allow-list; an unbound user gets the link help.
+        let t = telegram::Telegram::new(
+            token,
+            std::collections::HashSet::default(),
+            Some(base),
+            weak.clone(),
+        );
+        registry::register(t.clone());
+        tokio::spawn(t.poll());
+        crate::hosted_relay::TELEGRAM_ACTIVE.store(true, std::sync::atomic::Ordering::Release);
+        started.push("telegram (relay)");
     }
     if let Some(bot) = credential(
         &state,
@@ -292,6 +305,7 @@ async fn start_teams(state: &AppState, db: &PgPool, weak: std::sync::Weak<AppSta
 /// Shutdown: every outside adapter disconnects.
 pub(crate) fn stop() {
     crate::hosted_relay::stop();
+    crate::hosted_relay::TELEGRAM_ACTIVE.store(false, std::sync::atomic::Ordering::Release);
     for kind in delivery::EXTERNAL {
         registry::unregister(kind);
     }

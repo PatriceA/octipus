@@ -18,7 +18,7 @@ relay, and Octipus fetches them with a long-running HTTPS request.
 | Feature | Setting | State |
 |---|---|---|
 | Enrollment and the message queue | Settings → Connections → Relay | available |
-| Shared Telegram bot, no BotFather setup | `relay.telegram` | coming |
+| Shared Telegram bot, no BotFather setup | `relay.telegram` | available |
 | Pushes to the official mobile app without your own Firebase project | `relay.push` | available |
 | A public address for webhooks (GitHub, WhatsApp, Teams, …) without a tunnel | `relay.ingress` | coming |
 
@@ -59,6 +59,42 @@ The relay address must start with `https://`, because Octipus sends its
 token there; plain `http://` is accepted only for `localhost`, or for any
 address when the server runs with `OCTIPUS_RELAY_ALLOW_HTTP=1` (for testing a
 relay on your own network).
+
+## Telegram
+
+The relay runs one official bot. Users link their own chats from Octipus
+(Link account → Link with the Octipus bot), and the relay then forwards each
+linked chat to the install it is linked to. See
+[CHANNELS.md → Telegram through the hosted relay](CHANNELS.md#telegram-through-the-hosted-relay)
+for the user's side.
+
+- **Exclusive with an own bot.** `relay.telegram` is ignored while
+  `telegram.botToken` is set. The switch takes effect after a restart.
+- **Same adapter.** Octipus runs its normal Telegram adapter against the
+  relay's address with its relay token in place of a bot token. The relay
+  answers the few Bot API methods that adapter uses (`getMe`, `getUpdates`,
+  `getFile`, file downloads, `sendMessage`, `sendChatAction` and the five
+  media uploads). Every other method answers Telegram's own 404 error.
+- **Isolation.** A send to a chat that is not linked to the calling install
+  is refused with Telegram's 403 error, only the parameters the adapter uses
+  are passed on, and a file can be downloaded only by the install whose
+  `getFile` returned it.
+- **Limits.** Telegram allows about 30 messages a second per bot and one a
+  second per chat, shared by every install on the relay. Each install may
+  send 20 messages a minute by default; beyond that the relay answers 429
+  with `retry_after`, like Telegram.
+- **Unlinking.** `/unlink` in the chat removes the link at the relay and the
+  binding in Octipus.
+
+Telegram updates and the relay's own messages share the install's queue.
+The adapter's `getUpdates` reads only Telegram rows and acknowledges them
+through its `offset` (the update id is the row's number); the install's
+poll of `/v1/poll` skips Telegram rows and never acknowledges them. Neither
+consumer waits behind the other's rows.
+
+Relay operators set the bot token in `TELEGRAM_BOT_TOKEN` or in a file named
+by `TELEGRAM_BOT_TOKEN_FILE`. Without it, the Telegram routes answer 404.
+Only one relay may poll a bot at a time.
 
 ## Enroll
 

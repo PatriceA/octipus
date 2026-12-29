@@ -65,7 +65,23 @@ fn env(name: &str) -> Option<String> {
 async fn relay() -> anyhow::Result<Relay> {
     let url = env("DATABASE_URL").context("DATABASE_URL is not set")?;
     let public = env("RELAY_PUBLIC_URL").unwrap_or_else(|| "https://relay.octipus.cc".into());
-    Relay::connect(&url, public).await
+    let relay = Relay::connect(&url, public).await?;
+    Ok(match telegram_token()? {
+        Some(token) => relay.with_telegram(token, "https://api.telegram.org"),
+        None => relay,
+    })
+}
+
+/// `TELEGRAM_BOT_TOKEN`, or the file `TELEGRAM_BOT_TOKEN_FILE` names.
+fn telegram_token() -> anyhow::Result<Option<String>> {
+    if let Some(t) = env("TELEGRAM_BOT_TOKEN") {
+        return Ok(Some(t.trim().to_owned()));
+    }
+    let Some(path) = env("TELEGRAM_BOT_TOKEN_FILE") else {
+        return Ok(None);
+    };
+    let t = std::fs::read_to_string(&path).with_context(|| format!("cannot read {path}"))?;
+    Ok(Some(t.trim().to_owned()).filter(|t| !t.is_empty()))
 }
 
 async fn shutdown() {
@@ -120,7 +136,7 @@ async fn main() -> anyhow::Result<()> {
             let listener = tokio::net::TcpListener::bind(&listen)
                 .await
                 .with_context(|| format!("cannot listen on {listen}"))?;
-            tracing::info!(%listen, public_url = %relay.public_url, push = relay.push.is_some(), "relay listening");
+            tracing::info!(%listen, public_url = %relay.public_url, push = relay.push.is_some(), telegram = relay.telegram.is_some(), "relay listening");
             octipus_relay::serve(relay, listener, shutdown()).await?;
         }
         Cmd::Invite { expires } => {
