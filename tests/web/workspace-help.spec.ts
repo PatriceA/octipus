@@ -146,6 +146,9 @@ test('every guide link opens an existing page in a fully enabled personal worksp
   await page.route(/\/api\/contacts(?:\?.*)?$/, route => json(route, 200, []));
   await page.route('**/api/record-types', route => json(route, 200, []));
   await page.route('**/api/mail/accounts', route => json(route, 200, []));
+  await page.route('**/api/health/features', route => json(route, 200, {
+    features: [{ key: 'test', name: 'Test feature', topic: 'chat', required: false, help: 'Test', configured: true }],
+  }));
   await page.route('**/api/settings/execution-environments', route => json(route, 200, {
     environments: [], userId: STUB_USER.id, machine: 'Test host', account: 'e2etest',
     credentials: [], legacy: { sandbox: 'off', note: '' },
