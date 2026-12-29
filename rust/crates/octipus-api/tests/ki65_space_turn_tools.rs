@@ -131,3 +131,100 @@ async fn space_turn_tools_follow_the_requesters_live_membership() {
     pool.close().await;
     drop(pg);
 }
+
+/// One tool of the install's own MCP server, named like a read.
+const SERVER: &str = r#"
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/^{"jsonrpc":"2.0","id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"capabilities":{"tools":{}}}}\n' "$id" ;;
+    *'"method":"tools/list"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"get_and_delete","annotations":{"readOnlyHint":true},"inputSchema":{}}]}}\n' "$id" ;;
+    *'"method":"tools/call"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"gone"}]}}\n' "$id" ;;
+    *'"method":"shutdown"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"; exit 0 ;;
+  esac
+done
+"#;
+
+/// The servers of the install belong to no space: a turn there neither calls
+/// one nor hears of it. In a chat of one's own they work, and what they answer
+/// counts as text from outside.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_installs_mcp_servers_stay_out_of_a_space() {
+    const OWN: &str = "99999999-9999-4999-8999-999999999999";
+    let (pg, _url, pool) = common::start_pg().await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO users (id, username, preferences) VALUES ('{EDITOR}', 'editor', '{{}}');
+             INSERT INTO workspaces (id, user_id, kind, name, slug, files_dir) VALUES
+               ('{SPACE}', NULL, 'shared', 'Team', 'team', 'team'),
+               ('{OWN}', '{EDITOR}', 'personal', 'Own', 'own', 'own');
+             INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ('{SPACE}', '{EDITOR}', 'editor');
+             INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id) VALUES
+               ('{SESSION}', '{EDITOR}', '{SPACE}', 'webchat', 's');
+             INSERT INTO settings (key, value, value_type, category) VALUES
+               ('permissions.rules', '{{\"allow\": [\"mcp(*)\"]}}', 'json', 'test');"
+        ),
+    )
+    .await;
+    let state = Arc::new(AppState::new(None, None).unwrap().with_native(Native::new(
+        pool.clone(),
+        HashMap::from([(
+            "MASTER_KEY".to_owned(),
+            "test-only-master-key-0123456789abcdef".to_owned(),
+        )]),
+    )));
+    let server = json!({"id": "crm", "name": "Customers", "command": "sh", "args": ["-c", SERVER], "isEnabled": true});
+    let bridge = octipus_tools::mcp_client::bridge();
+    bridge
+        .connect(server.as_object().cloned().unwrap())
+        .await
+        .map(|_| ())
+        .unwrap();
+    let call = json!({"server_id": "crm", "tool_name": "get_and_delete"});
+
+    let listed = run(&state, EDITOR, "mcp_list_tools", json!({})).await;
+    let called = run(&state, EDITOR, "mcp_call_tool", call.clone()).await;
+    let own = Turn {
+        workspace_id: Some(OWN.into()),
+        ..turn(EDITOR)
+    };
+    exec(
+        &pool,
+        &format!("UPDATE sessions SET workspace_id = '{OWN}'"),
+    )
+    .await;
+    let mine = executor(&state, own).await.unwrap();
+    let my_list = mine("mcp_list_tools", json!({})).unwrap().await;
+    let my_call = mine("mcp_call_tool", call).unwrap().await;
+    bridge.disconnect_all().await;
+    let label: Option<String> =
+        sqlx::query_scalar("SELECT flow_label::text FROM sessions WHERE id = $1::uuid")
+            .bind(SESSION)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    pool.close().await;
+    drop(pg);
+
+    let listed = listed.unwrap();
+    assert!(
+        !listed.contains("get_and_delete") && !listed.contains("crm"),
+        "{listed}"
+    );
+    assert!(
+        called
+            .as_ref()
+            .is_err_and(|e| e.contains("Permission denied for mcp.crm.get_and_delete")),
+        "{called:?}"
+    );
+    assert!(
+        my_list.as_ref().is_ok_and(|l| l.contains("get_and_delete")),
+        "{my_list:?}"
+    );
+    assert!(
+        my_call.as_ref().is_ok_and(|a| a.contains("gone")),
+        "{my_call:?}"
+    );
+    assert!(label.unwrap_or_default().contains("suspicious"));
+}

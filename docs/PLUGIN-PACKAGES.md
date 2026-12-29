@@ -203,7 +203,8 @@ breaker all apply. Nothing a contribution does waves a call through.
 A call by an agent takes every check of that turn's other tools as well: the
 [flow guard](FLOW-GUARD.md), the execution environment, a read-only turn, and in
 a shared space the membership. A `write` or `external` tool asks the person of
-an attended chat.
+an attended chat. In a [shared space](SPACES.md) no agent is offered a package's
+tools and each call is refused.
 
 ```json
 {

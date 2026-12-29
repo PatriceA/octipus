@@ -313,6 +313,18 @@ fn optional_arguments(args: &Map<String, Value>) -> Result<Option<&Map<String, V
         .transpose()
 }
 
+/// Whether the caller may call none of the install's servers, so that their
+/// names are not shown either: a turn of a shared space.
+fn withheld(context: &ToolContext) -> bool {
+    context.in_space
+        && octipus_agent::swarm::personal_only_reason(&octipus_agent::swarm::SpaceToolCall {
+            tool_id: "mcp",
+            action: "mcp_call_tool",
+            tool_name: Some("mcp_call_tool"),
+        })
+        .is_some()
+}
+
 fn visible_server(server: &config::Server) -> bool {
     server.get("exposure").and_then(Value::as_str) != Some("hidden")
 }
@@ -383,6 +395,9 @@ impl Bridge {
     /// Dynamic descriptions visible in this turn, after the connector's
     /// access policy has been checked for the caller.
     pub async fn visible_routed_tools(&self, context: &ToolContext) -> (bool, Vec<RoutedTool>) {
+        if withheld(context) {
+            return (false, Vec::new());
+        }
         self.when_initially_connected().await;
         let mut visible = std::collections::HashSet::new();
         for connection in self.connections() {
@@ -541,18 +556,20 @@ impl Bridge {
         context: &ToolContext,
         codemode: bool,
     ) -> Result<Value, ToolError> {
-        let id = args
-            .get("server_id")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty());
-        let exact = args
-            .get("tool_name")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty());
+        let given = |key: &str| {
+            let value = args.get(key).and_then(Value::as_str);
+            value.filter(|s| !s.is_empty())
+        };
+        let (id, exact) = (given("server_id"), given("tool_name"));
         if exact.is_some() && id.is_none() {
             return Err(ToolError::NotExecuted(
                 "server_id is required for an exact tool schema".into(),
             ));
+        }
+        // Before the access check: its refusal would tell a server that
+        // exists from one that does not.
+        if withheld(context) {
+            return Ok(empty_tool_catalog(id));
         }
         if let Some(id) = id {
             self.check_access(id, Some(context)).await?;
@@ -640,6 +657,9 @@ impl Bridge {
     }
 
     async fn discover_resources(&self, args: &Map<String, Value>, context: &ToolContext) -> Value {
+        if withheld(context) {
+            return json!({"items": [], "nextOffset": null, "total": 0});
+        }
         let id = args
             .get("server_id")
             .and_then(Value::as_str)

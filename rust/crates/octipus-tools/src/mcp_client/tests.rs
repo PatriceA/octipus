@@ -180,6 +180,49 @@ async fn stderr_during_initialize_fails_the_connect() {
     assert!(bridge.connection("noisy").is_none());
 }
 
+/// A turn of a shared space may call no server of the install, so none is
+/// named to it, not even by the refusal of one it asks for.
+#[tokio::test]
+async fn a_space_turn_is_told_of_no_server() {
+    let bridge = Arc::new(Bridge::default());
+    let server = json!({"id": "fake", "name": "Fake", "command": "sh", "args": ["-c", SERVER], "isEnabled": true, "exposure": "direct"});
+    bridge
+        .connect(server.as_object().cloned().unwrap())
+        .await
+        .map(|_| ())
+        .unwrap();
+    let policy = Policy::default();
+    let mut seen = Vec::new();
+    for in_space in [false, true] {
+        let context = crate::ToolContext {
+            user_id: "u".into(),
+            agent_id: "a".into(),
+            in_space,
+            ..crate::ToolContext::default()
+        };
+        let mut said = format!("{:?}", bridge.visible_routed_tools(&context).await);
+        for (name, args) in [
+            ("mcp_list_tools", json!({})),
+            ("mcp_list_tools", json!({"server_id": "fake"})),
+            ("mcp_list_resources", json!({})),
+        ] {
+            let answer = bridge
+                .dispatch(name, args.as_object().unwrap(), &context, &policy, false)
+                .await
+                .unwrap();
+            said.push_str(&answer.to_string());
+        }
+        seen.push(said);
+    }
+    bridge.disconnect_all().await;
+    assert!(seen[0].contains("[MCP:Fake] A"), "{}", seen[0]);
+    assert!(seen[0].contains(r#""server_name":"Fake""#), "{}", seen[0]);
+    assert!(!seen[1].contains("Fake"), "{}", seen[1]);
+    // The id it asked for itself, and nothing about whether it exists.
+    assert_eq!(seen[1].matches("fake").count(), 1, "{}", seen[1]);
+    assert!(seen[1].contains("MCP server 'fake' not found or not connected."));
+}
+
 #[derive(Default)]
 struct FakeConnector {
     methods: Arc<Mutex<Vec<String>>>,

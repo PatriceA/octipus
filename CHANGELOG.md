@@ -337,6 +337,9 @@ native installer no longer has to build from source.
   refused there now. Commenters, guests and viewers could not call them before
   either. See [SPACES.md](docs/SPACES.md).
 
+- **A shared space does not show the install's MCP servers.** Its agents could list
+  the names of servers, tools and plugin tools they may not call.
+
 - **Background work on protected content stays on local models.** With protection levels
   on, some calls beside the chat's own answer did not know the level of what they sent:
   the `/intake` brief, distilling and merging skills and lessons, the category, summary

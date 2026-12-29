@@ -665,7 +665,7 @@ A member's private chat in a space runs the agent in the space.
   servers and plugin packages have no reads here: neither a tool's name nor the
   server's `readOnlyHint` proves that it only reads, so each of their tools
   counts as a write and is refused, for every role and whatever a permission
-  rule allows. A coding agent's
+  rule allows. A turn in a space is not told their names either. A coding agent's
   configuration under the space's files (`.claude/`, `.codex/`, `.gemini/`,
   `.agents/`, `.vibe/`, `.mcp.json`) is never written, by the file tools or a
   CLI model's native writes: a CLI model run in the space would read it.

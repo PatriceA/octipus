@@ -171,3 +171,51 @@ async fn a_packages_tool_takes_the_checks_of_the_turn() {
         assert!(space.contains("Permission denied"), "{change}: {space}");
     }
 }
+
+/// A direct server of the install is offered in a chat of one's own, and not
+/// in a space, where it could not be called.
+#[tokio::test]
+async fn a_space_is_offered_no_server_of_the_install() {
+    let (_pg, pool) = start_pg_as("space-specs").await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO users (id, username) VALUES ('{USER}', 'member');
+             INSERT INTO workspaces (id, user_id, slug, name, files_dir, is_default, kind) VALUES
+               ('{OWN}', '{USER}', 'default', 'Default', 'default', true, 'personal'),
+               ('{SPACE}', NULL, 'team', 'Team', 'team', false, 'shared');"
+        ),
+    )
+    .await;
+    let state = AppState::new(None, None)
+        .unwrap()
+        .with_native(Native::new(pool.clone(), HashMap::new()));
+    let server = json!({"id": "crm", "name": "CRM", "command": "sh", "isEnabled": true, "exposure": "direct",
+        "args": ["-c", r#"while IFS= read -r line; do
+          id=$(printf '%s' "$line" | sed -n 's/^{"jsonrpc":"2.0","id":\([0-9]*\).*/\1/p')
+          case "$line" in
+            *'"method":"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"capabilities":{"tools":{}}}}\n' "$id" ;;
+            *'"method":"tools/list"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"get_customer","inputSchema":{"type":"object"}}]}}\n' "$id" ;;
+            *'"method":"shutdown"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"; exit 0 ;;
+          esac
+        done"#]});
+    let bridge = octipus_tools::mcp_client::bridge();
+    bridge
+        .connect(server.as_object().cloned().unwrap())
+        .await
+        .map(|_| ())
+        .unwrap();
+    let mut offered = Vec::new();
+    for workspace in [OWN, SPACE] {
+        let specs = crate::turn_tools::mcp_specs(
+            &state,
+            USER.into(),
+            SESSION.into(),
+            Some(workspace.into()),
+        )
+        .await;
+        offered.push(specs.iter().any(|s| s.name.contains("get_customer")));
+    }
+    bridge.disconnect_all().await;
+    assert_eq!(offered, [true, false]);
+}

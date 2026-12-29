@@ -2275,22 +2275,29 @@ impl AgentHost {
                 if remote {
                     crate::federation::remote_spaces::agent::specs()
                 } else {
-                    let mut specs =
-                        crate::turn_tools::mcp_specs(user.clone(), session, workspace.clone())
-                            .await;
-                    if let Some(state) = front.upgrade() {
-                        if by_person {
-                            specs.extend(
-                                crate::turn_tools::project_connection_specs(
-                                    &state,
-                                    &user,
-                                    workspace.as_deref(),
-                                )
-                                .await,
-                            );
-                        }
-                        specs.extend(crate::turn_tools::plugin_specs(&state).await);
+                    let Some(state) = front.upgrade() else {
+                        return Vec::new();
+                    };
+                    let mut specs = crate::turn_tools::mcp_specs(
+                        &state,
+                        user.clone(),
+                        session,
+                        workspace.clone(),
+                    )
+                    .await;
+                    if by_person {
+                        specs.extend(
+                            crate::turn_tools::project_connection_specs(
+                                &state,
+                                &user,
+                                workspace.as_deref(),
+                            )
+                            .await,
+                        );
                     }
+                    specs.extend(
+                        crate::turn_tools::plugin_specs(&state, workspace.as_deref()).await,
+                    );
                     specs
                 }
             })
@@ -2455,13 +2462,14 @@ impl AgentHost {
         .await;
         specs.extend(
             crate::turn_tools::mcp_specs(
+                &state,
                 spec.user_id.clone(),
                 spec.session_id.clone(),
                 spec.workspace_id.clone(),
             )
             .await,
         );
-        specs.extend(crate::turn_tools::plugin_specs(&state).await);
+        specs.extend(crate::turn_tools::plugin_specs(&state, spec.workspace_id.as_deref()).await);
         if spec.by_person {
             specs.extend(
                 crate::turn_tools::project_connection_specs(

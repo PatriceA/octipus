@@ -1767,10 +1767,34 @@ fn plugin_tool_name(t: &octipus_plugins::registry::PluginTool) -> String {
     name
 }
 
+/// Whether `workspace` is a shared space, whose turns may call no server of the
+/// install and so are not told of any. Unreadable: as if it were.
+async fn shared(state: &AppState, workspace: Option<&str>) -> bool {
+    let Some(workspace) = workspace else {
+        return false;
+    };
+    let Ok(db) = state.db() else {
+        return true;
+    };
+    sqlx::query_scalar::<_, bool>("SELECT kind = 'shared' FROM workspaces WHERE id::text = $1")
+        .bind(workspace)
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(true)
+}
+
 /// The tools of the running plugin packages, for an agent turn (Node lists
 /// them with the bridge's other MCP servers). A runtime that cannot start
-/// lists none.
-pub(crate) async fn plugin_specs(state: &Arc<AppState>) -> Vec<octipus_models::ToolSpec> {
+/// lists none, and a turn of a shared space may call none.
+pub(crate) async fn plugin_specs(
+    state: &Arc<AppState>,
+    workspace: Option<&str>,
+) -> Vec<octipus_models::ToolSpec> {
+    if shared(state, workspace).await {
+        return Vec::new();
+    }
     let Ok(rt) = state.plugins().await else {
         return Vec::new();
     };
@@ -1805,11 +1829,13 @@ pub(crate) async fn project_connection_specs(
 /// The visible MCP descriptors for one turn, with the same server access
 /// check discovery and dispatch use. Credential-bound tools stay deferred.
 pub(crate) async fn mcp_specs(
+    state: &AppState,
     user: String,
     session: String,
     workspace: Option<String>,
 ) -> Vec<octipus_models::ToolSpec> {
     let context = ToolContext {
+        in_space: shared(state, workspace.as_deref()).await,
         user_id: user,
         session_id: session,
         workspace_id: workspace,
