@@ -62,6 +62,8 @@ fn summary(c: &Change, names: &HashMap<String, String>) -> Value {
         "connection": { "id": c.connection_id, "name": c.connection_name },
         "state": c.state,
         "stateReason": c.state_reason,
+        "callsDone": c.made,
+        "callsTotal": c.planned,
         "requester": person(names, c.requester_id.as_ref()),
         "createdAt": c.created_at,
         "expiresAt": c.expires_at,

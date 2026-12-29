@@ -362,6 +362,8 @@ async fn insert(
         resolution_note: None,
         expired: false,
         late: false,
+        made: 0,
+        planned: i32::try_from(calls.len()).unwrap_or(i32::MAX),
     };
     change.digest = digest(&change, calls);
     sqlx::query(

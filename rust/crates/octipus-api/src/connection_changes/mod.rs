@@ -62,6 +62,9 @@ pub(crate) struct Change {
     pub(crate) expired: bool,
     /// It was approved too long ago ([`LATE`]).
     pub(crate) late: bool,
+    /// How many of its calls are done, and how many it has.
+    pub(crate) made: i32,
+    pub(crate) planned: i32,
 }
 
 #[derive(Clone, sqlx::FromRow)]
@@ -153,7 +156,7 @@ pub(crate) async fn select<'e>(
                 {} AS expires_at, {} AS created_at, state, state_reason, decided_by::text,
                 {} AS decided_at, comment, {} AS finished_at, resolved_by::text,
                 {} AS resolved_at, happened, resolution_note, expires_at <= now() AS expired,
-                {LATE} AS late
+                {LATE} AS late, {MADE} AS made, {PLANNED} AS planned
            FROM space_changes WHERE ($1::text || $2::text) IS NOT NULL AND {filter}",
         iso("expires_at"),
         iso("created_at"),
@@ -182,6 +185,30 @@ pub(crate) async fn calls<'e>(
     .bind(change)
     .fetch_all(db)
     .await
+}
+
+const MADE: &str = "(SELECT count(*)::int FROM space_change_calls k WHERE k.change_id = space_changes.id AND k.state = 'done')";
+const PLANNED: &str =
+    "(SELECT count(*)::int FROM space_change_calls k WHERE k.change_id = space_changes.id)";
+
+/// " after 1 of 2 calls" for a change whose row the caller has locked, if some
+/// of its calls are done. Read by itself: what [`select`] counted while it
+/// waited for the lock can be old.
+async fn progress(c: &mut PgConnection, id: &str) -> Result<String, sqlx::Error> {
+    let (made, planned): (i32, i32) = sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT {MADE}, {PLANNED} FROM space_changes WHERE id = $1::uuid"
+    )))
+    .bind(id)
+    .fetch_one(c)
+    .await?;
+    Ok(after(made, planned))
+}
+
+fn after(made: i32, planned: i32) -> String {
+    if made == 0 {
+        return String::new();
+    }
+    format!(" after {made} of {planned} calls")
 }
 
 /// The change `id` with its row locked, after its connection's.
@@ -337,11 +364,14 @@ async fn settle(
     .await?;
     let n = change.number;
     let name = &change.connection_name;
+    let after = progress(c, &change.id).await?;
     let title = match state {
         "done" => format!("Change #{n} is done"),
-        "failed" => format!("Change #{n} failed"),
-        "unclear" => format!("Change #{n}: unclear whether it was done"),
-        "stopped" => format!("Change #{n} was stopped"),
+        "failed" => format!("Change #{n} failed{after}"),
+        "unclear" if after.is_empty() => format!("Change #{n}: unclear whether it was done"),
+        "unclear" => format!("Change #{n}: unclear{after}"),
+        "stopped" if after.is_empty() => format!("Change #{n} was stopped, nothing was done"),
+        "stopped" => format!("Change #{n} was stopped{after}"),
         "rejected" => format!("Change #{n} was rejected"),
         "returned" => format!("Change #{n} was returned with a comment"),
         "expired" => format!("Change #{n} expired without an answer"),
@@ -520,7 +550,7 @@ pub(crate) async fn decide(
 }
 
 /// Takes back a waiting change (its requester), or stops an approved one that
-/// has not started (its requester, an owner or an editor).
+/// does not run now (its requester, an owner or an editor).
 pub(crate) async fn withdraw(db: &PgPool, user: &str, (ws, id): (&str, &str)) -> Out<()> {
     let mut tx = db.begin().await?;
     let change = open(&mut tx, ws, id).await?;
@@ -531,10 +561,13 @@ pub(crate) async fn withdraw(db: &PgPool, user: &str, (ws, id): (&str, &str)) ->
         "approved" if own || may_decide(&role) => {
             let name = display_names(&mut tx, &[user.to_owned()]).await?.pop();
             let name = name.map_or_else(|| "a member".to_owned(), |(_, name)| name);
-            (
-                "stopped",
-                Some(format!("Stopped by {name} before it started.")),
-            )
+            let after = progress(&mut tx, &change.id).await?;
+            let when = if after.is_empty() {
+                " before it started"
+            } else {
+                &after
+            };
+            ("stopped", Some(format!("Stopped by {name}{when}.")))
         }
         "waiting" => {
             return refuse(
@@ -627,6 +660,16 @@ async fn audit(c: &mut PgConnection, user: &str, change: &Change, done: &str) ->
     .await
 }
 
+/// How a change ended, for the agent that proposed it: what was made stays
+/// made, also if the rest was not.
+fn ending(state: &str, made: i32, planned: i32) -> String {
+    match state {
+        "stopped" if made == 0 => "stopped, nothing was done".to_owned(),
+        "stopped" | "failed" | "unclear" => format!("{state}{}", after(made, planned)),
+        _ => word(state).to_owned(),
+    }
+}
+
 /// A state as a sentence has it.
 fn word(state: &str) -> &str {
     match state {
@@ -642,11 +685,11 @@ fn word(state: &str) -> &str {
 /// since the last turn, once. Numbers and states only: what a server or
 /// another member wrote is read with the tool, which marks it.
 pub(crate) async fn news(db: &PgPool, user: &str, session: &str) -> String {
-    let told: Result<Vec<(i32, String, String)>, sqlx::Error> = sqlx::query_as(
+    let told: Result<Vec<(i32, String, String, i32, i32)>, sqlx::Error> = sqlx::query_as(AssertSqlSafe(format!(
         "UPDATE space_changes SET told_at = now()
           WHERE session_id::text = $1 AND requester_id::text = $2 AND finished_at IS NOT NULL AND told_at IS NULL
-          RETURNING number, connection_name, state",
-    )
+          RETURNING number, connection_name, state, {MADE}, {PLANNED}"
+    )))
     .bind(session)
     .bind(user)
     .fetch_all(db)
@@ -656,7 +699,12 @@ pub(crate) async fn news(db: &PgPool, user: &str, session: &str) -> String {
             told.sort();
             let lines: Vec<String> = told
                 .iter()
-                .map(|(number, name, state)| format!("- #{number} in \"{name}\": {}", word(state)))
+                .map(|(number, name, state, made, planned)| {
+                    format!(
+                        "- #{number} in \"{name}\": {}",
+                        ending(state, *made, *planned)
+                    )
+                })
                 .collect();
             format!(
                 "\n\n## Changes you proposed\nSince the last message these changes that you proposed here have ended. Tell the person. project_connections__changes shows what was answered.\n{}\n",
@@ -718,6 +766,8 @@ mod tests {
             resolution_note: None,
             expired: false,
             late: false,
+            made: 0,
+            planned: 1,
         }
     }
 

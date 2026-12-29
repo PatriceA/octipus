@@ -766,6 +766,58 @@ async fn a_run_that_was_cut_off_goes_on_or_is_unclear() {
     w.end().await;
 }
 
+/// The connection is paused between two calls: the change waits, and goes on
+/// where it was or is stopped there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_that_is_made_in_part_goes_on_or_says_so() {
+    let w = World::new().await;
+    let fake = Fake::start().await;
+    let plants = w.plants(&fake).await;
+    let in_part = async |first: i64| {
+        let change = w
+            .propose("cora", &[(first, "wet"), (first + 1, "wet")])
+            .await;
+        let answering = fake.calling.open.write().await;
+        w.approve(&change).await;
+        fake.calling.reached.notified().await;
+        let listing = fake.listing.open.write().await;
+        let _ = tokio::time::timeout(Duration::ZERO, fake.listing.reached.notified()).await;
+        drop(answering);
+        fake.listing.reached.notified().await;
+        w.pause(&plants, true).await;
+        let waits = w.until(&change, "approved").await;
+        drop(listing);
+        assert_eq!(
+            (&waits["callsDone"], &waits["callsTotal"]),
+            (&json!(1), &json!(2))
+        );
+        change
+    };
+    let change = in_part(1).await;
+    w.pause(&plants, false).await;
+    w.until(&change, "done").await;
+    let both = [(1, "wet".to_owned()), (2, "wet".to_owned())];
+    assert_eq!(fake.updates(), both);
+
+    let change = in_part(3).await;
+    let stopped = w
+        .ok("ed", "POST", &format!("{change}/withdraw"), None)
+        .await;
+    assert_eq!(stopped["stateReason"], "Stopped by ed after 1 of 2 calls.");
+    assert_eq!(fake.updates().len(), 3);
+    let told = w.told("cora").await;
+    assert!(
+        told.contains(&"Change #2 was stopped after 1 of 2 calls".to_owned()),
+        "{told:?}"
+    );
+    let news = news(&w.db, id_of("cora"), &session_of("cora")).await;
+    assert!(
+        news.contains("#2 in \"Plants\": stopped after 1 of 2 calls"),
+        "{news}"
+    );
+    w.end().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_approval_counts_for_an_hour_whatever_happened() {
     let w = World::new().await;

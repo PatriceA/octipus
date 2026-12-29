@@ -19,7 +19,7 @@ const call = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 const change = (over: Record<string, unknown> = {}) => ({
-  id: 'x1', number: 7, connection: { id: 'c1', name: 'Plants' }, state: 'waiting', stateReason: null as string | null,
+  id: 'x1', number: 7, connection: { id: 'c1', name: 'Plants' }, state: 'waiting', stateReason: null as string | null, callsDone: 0, callsTotal: 1,
   requester: { id: 'u2', name: 'cora' }, createdAt: '2026-12-28T10:00:00.000Z', expiresAt: '2027-01-04T10:00:00.000Z',
   decidedBy: null as unknown, decidedAt: null as string | null, finishedAt: null, resolvedAt: null as string | null,
   reason: 'The basil was watered today.', digest: DIGEST, protectionLevel: 1, replaces: null as number | null, comment: null as string | null,
@@ -177,6 +177,21 @@ test('who may not decide sees the change without buttons, and one that can no lo
   await page.getByRole('button', { name: 'Withdraw' }).click();
   await expect(page.getByRole('heading', { name: /: withdrawn$/ })).toBeVisible({ timeout: 10_000 });
   expect(state.calls.map(c => c.path)).toEqual(['/x1/withdraw']);
+});
+
+test('a change that was made in part says how far it got', async ({ authenticatedPage: page }) => {
+  const part = { callsDone: 1, callsTotal: 2, canDecide: false, calls: [call({ state: 'done', result: 'Saved' }), call()] };
+  const state = await open(page, '?view=log', change({ ...part, state: 'stopped' }), [
+    change({ ...part, id: 'x2', number: 6, state: 'failed' }), change({ id: 'x3', number: 5, state: 'stopped' }),
+  ]);
+  const log = page.getByRole('list', { name: 'Ended changes' }).getByRole('listitem');
+  await expect(log.nth(0)).toContainText('stopped after 1 of 2 calls');
+  await expect(log.nth(1)).toContainText('failed after 1 of 2 calls');
+  await expect(log.nth(2)).toContainText('stopped, not done');
+  Object.assign(state.one, { state: 'approved', canWithdraw: true });
+  await page.goto(`/spaces/${SPACE_ID}/changes?change=x1`);
+  await expect(page.getByRole('heading', { name: '#7 in Plants: approved, goes on after 1 of 2 calls' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Stop the other calls' })).toBeVisible();
 });
 
 test('a list that fails to load is an error, not an empty list', async ({ authenticatedPage: page }) => {

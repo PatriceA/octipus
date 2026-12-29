@@ -438,7 +438,7 @@ impl ProjectConnections {
                 .map(|c| {
                     json!({
                         "number": c.number, "connection": c.connection_name, "state": c.state,
-                        "proposedAt": c.created_at,
+                        "callsDone": c.made, "callsInAll": c.planned, "proposedAt": c.created_at,
                         "byThisPerson": c.requester_id.as_deref() == Some(ctx.user_id.as_str()),
                     })
                 })

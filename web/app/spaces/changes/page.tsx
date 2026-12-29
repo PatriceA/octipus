@@ -20,6 +20,8 @@ interface Summary {
   connection: { id: string; name: string };
   state: State;
   stateReason: string | null;
+  callsDone: number;
+  callsTotal: number;
   requester: Person | null;
   createdAt: string;
   expiresAt: string;
@@ -85,6 +87,13 @@ const CALL_STATES: Record<Call['state'], string> = {
   unclear: 'sent, no answer',
 };
 
+/** The state as it is: calls that were made stay made, also if the rest is not. */
+function stateOf({ state, callsDone, callsTotal }: Summary): string {
+  if (!callsDone || !['approved', 'failed', 'unclear', 'stopped'].includes(state)) return STATES[state];
+  const made = `${callsDone} of ${callsTotal} calls`;
+  return state === 'approved' ? `approved, goes on after ${made}` : `${state} after ${made}`;
+}
+
 const when = (iso: string) => new Date(iso).toLocaleString();
 const nameOf = (p: Person | null) => p?.name ?? 'a former member';
 
@@ -125,7 +134,7 @@ function Row({ change }: { change: Summary }) {
       <Link href={`?change=${change.id}`} className="font-semibold text-primary hover:underline">
         #{change.number} in {change.connection.name}
       </Link>
-      <p className="text-[12px] text-on-surface">{STATES[change.state]}{change.resolvedAt && ', cleared up'}</p>
+      <p className="text-[12px] text-on-surface">{stateOf(change)}{change.resolvedAt && ', cleared up'}</p>
       <p className="break-words text-[12px] text-on-surface-variant">
         {nameOf(change.requester)}, {when(change.createdAt)}
         {change.state === 'waiting' && <> · expires {when(change.expiresAt)}</>}
@@ -294,7 +303,7 @@ function ChangeView({ spaceId, changeId }: { spaceId: string; changeId: string }
       {change && (
         <>
           <h2 ref={heading} tabIndex={-1} className="break-words text-[15px] font-semibold text-on-surface focus:outline-none">
-            #{change.number} in {change.connection.name}: <span aria-live="polite">{STATES[change.state]}</span>
+            #{change.number} in {change.connection.name}: <span aria-live="polite">{stateOf(change)}</span>
           </h2>
           <p className="break-words text-[12px] text-on-surface-variant">
             Proposed for {nameOf(change.requester)} by their agent, {when(change.createdAt)}
@@ -331,7 +340,7 @@ function ChangeView({ spaceId, changeId }: { spaceId: string; changeId: string }
           {change.canResolve && <Resolve change={change} act={act} busy={run.isPending} />}
           {change.canWithdraw && (
             <button type="button" className={buttonClass} disabled={run.isPending} onClick={() => act('withdraw')}>
-              {open ? 'Withdraw' : 'Stop before it starts'}
+              {open ? 'Withdraw' : change.callsDone ? 'Stop the other calls' : 'Stop before it starts'}
             </button>
           )}
           {run.error && <p role="alert" className="text-[12px] text-error">! {run.error.message}</p>}
