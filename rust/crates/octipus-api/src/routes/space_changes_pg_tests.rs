@@ -652,8 +652,33 @@ async fn what_the_system_refuses_ends_the_change_there() {
         assert_eq!(states, ["done", "failed", "pending"]);
         let said = failed["calls"][1]["result"].as_str().unwrap();
         assert!(said.contains(answered), "{said}");
+        // Whoever decides about the same once more is told.
+        let again = w.propose("ed", &[(2, text)]).await;
+        let first = w.change(&change).await["number"].clone();
+        assert_eq!(w.change(&again).await["madeBefore"], json!([first]));
     }
     assert!(fake.entry(3).is_none());
+    w.end().await;
+}
+
+/// The call has arrived and changed the entry, but the answer does not say so.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_error_on_the_way_back_is_unclear() {
+    let w = World::new().await;
+    let fake = Fake::start().await;
+    w.plants(&fake).await;
+    for (id, text) in (1..).zip(["gateway", "internal", "down", "cut"]) {
+        let change = w.propose("cora", &[(id, text), (id + 10, "next")]).await;
+        w.approve(&change).await;
+        let unclear = w.until(&change, "unclear").await;
+        assert_eq!(unclear["calls"][0]["state"], "unclear", "{text}");
+        assert_eq!(unclear["calls"][1]["state"], "pending", "{text}");
+        assert_eq!(fake.entry(id).as_deref(), Some(text));
+        assert_eq!(fake.updates().len(), usize::try_from(id).unwrap(), "{text}");
+        let seen = Some(json!({"happened": true}));
+        w.ok("olga", "POST", &format!("{change}/resolve"), seen)
+            .await;
+    }
     w.end().await;
 }
 

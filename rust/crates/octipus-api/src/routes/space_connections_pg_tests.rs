@@ -339,6 +339,7 @@ impl Drop for Fake {
 }
 
 impl Fake {
+    #[allow(clippy::too_many_lines)] // One server with all its answers.
     async fn start() -> Self {
         let names = [
             "get", "both", "wrong", "delete", "echo", "fail", "entry", "update",
@@ -415,12 +416,27 @@ impl Fake {
                             entries.lock().unwrap().insert(id, text.to_owned());
                         }
                         calling.pass().await;
-                        if text == "refused" {
+                        let code = match text {
+                            "refused" => Some(-32602),
+                            "internal" => Some(-32603),
+                            "gateway" => Some(-32001),
+                            _ => None,
+                        };
+                        if let Some(code) = code {
                             return axum::Json(json!({"jsonrpc": "2.0", "id": msg["id"],
-                                "error": {"code": -32602, "message": "no such entry"}}))
+                                "error": {"code": code, "message": "no such entry"}}))
                             .into_response();
                         }
-                        if name == "fail" {
+                        if text == "cut" {
+                            // The connection breaks in the middle of the answer.
+                            let broken = futures_util::stream::iter([
+                                Ok(r#"{"jsonrpc":"#),
+                                Err(std::io::Error::other("cut")),
+                            ]);
+                            let json = [("content-type", "application/json")];
+                            return (json, Body::from_stream(broken)).into_response();
+                        }
+                        if name == "fail" || text == "down" {
                             return StatusCode::BAD_GATEWAY.into_response();
                         }
                         let name = if name == "echo" { LOGIN } else { name };

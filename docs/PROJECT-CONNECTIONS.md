@@ -120,6 +120,9 @@ use the connection for about a minute. The agent then says so.
 
 **Unclear.** If a call was sent and no answer came (it took too long, the
 connection was paused, Octipus was restarted), nobody knows whether it was done.
+The same holds for an error that does not come from the tool itself, such as one of
+a gateway in front of the server. Only an error that says that the request was not
+understood counts as failed, and an answer of the tool that says so.
 Octipus never sends it again by itself. The change is marked as unclear and the
 other changes of that connection wait. An owner or editor looks in the system
 itself and notes on the page whether it was done.

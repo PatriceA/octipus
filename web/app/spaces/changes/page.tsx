@@ -326,7 +326,7 @@ function ChangeView({ spaceId, changeId }: { spaceId: string; changeId: string }
           )}
           {change.obstacle && <p role="alert" className={warningClass}>This can no longer run. {change.obstacle}</p>}
           {change.madeBefore.length > 0 && (
-            <p className={warningClass}>The same call was made before, in {change.madeBefore.map(n => `#${n}`).join(', ')}.</p>
+            <p className={warningClass}>The same call was sent before, in {change.madeBefore.map(n => `#${n}`).join(', ')}.</p>
           )}
           <ol className="space-y-4">
             {change.calls.map((call, i) => <CallView key={i} call={call} index={i} open={open} />)}

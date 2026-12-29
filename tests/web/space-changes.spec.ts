@@ -141,7 +141,7 @@ for (const [name, width, height] of [['desktop', 1280, 900], ['phone', 360, 780]
 test('a change is returned only with a comment, and one that somebody else decided shows who', async ({ authenticatedPage: page }) => {
   const state = await open(page, '?change=x1', change({ own: true, madeBefore: [3] }));
   await expect(page.getByText('You proposed this yourself.')).toBeVisible();
-  await expect(page.getByText('The same call was made before, in #3.')).toBeVisible();
+  await expect(page.getByText('The same call was sent before, in #3.')).toBeVisible();
   await page.getByRole('button', { name: 'Return with comment' }).click();
   await expect(page.getByRole('alert')).toContainText('Say what should be different');
   await expect(page.getByLabel('Comment for cora')).toBeFocused();

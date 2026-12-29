@@ -166,7 +166,7 @@ async fn a_change_runs_once_a_second_account_has_approved_it() {
     member.open(&changes).await;
     member.click("a", "#2 in Plants").await;
     member
-        .wait("p", "The same call was made before, in #1.")
+        .wait("p", "The same call was sent before, in #1.")
         .await;
     member
         .wait("pre[aria-label^='Entry before']", "Watered today")

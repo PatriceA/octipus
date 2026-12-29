@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use octipus_security::vault::{VaultCiphertext, VaultKeyRow};
 use octipus_tools::ToolError;
-use octipus_tools::mcp_client::rpc::is_answer;
+use octipus_tools::mcp_client::rpc::{is_answer, is_refusal};
 use octipus_tools::mcp_client::{Bridge, Connection, Status};
 use octipus_tools::middleware::CREDENTIAL_REFUSAL;
 use serde_json::{Map, Value, json};
@@ -667,7 +667,7 @@ pub(crate) struct Order {
 pub(crate) enum Sent {
     /// The server answered; the answer can be an error of the tool.
     Answer(Value),
-    /// The server refused the request.
+    /// The server refused the request without doing anything.
     Refused(String),
     /// Nothing was sent.
     Held(String),
@@ -734,7 +734,7 @@ pub(crate) async fn send(
             let message = ready.trouble(&err).message;
             match err {
                 ToolError::NotExecuted(_) => Sent::Held(message),
-                ToolError::Failed(err) if is_answer(&err) => Sent::Refused(message),
+                ToolError::Failed(err) if is_refusal(&err) => Sent::Refused(message),
                 ToolError::Failed(_) => Sent::Lost(message),
             }
         }

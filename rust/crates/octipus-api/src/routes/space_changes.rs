@@ -114,13 +114,14 @@ async fn detail(sp: &Sp<'_>, user: &str, role: &str, change: &Change) -> Out<Rep
     } else {
         None
     };
-    // The same call in an earlier change that was, or may have been, made.
+    // The same call in an earlier change that was sent, whatever came of it.
+    // One that failed in a stopped change was held back in the last moment.
     let before: Vec<i32> = if open {
         sqlx::query_scalar(
             "SELECT DISTINCT o.number FROM space_change_calls mine
                JOIN space_change_calls other ON other.tool = mine.tool AND other.arguments = mine.arguments
-                AND other.change_id <> mine.change_id AND other.state IN ('done', 'started', 'unclear')
-               JOIN space_changes o ON o.id = other.change_id
+                AND other.change_id <> mine.change_id AND other.state <> 'pending'
+               JOIN space_changes o ON o.id = other.change_id AND NOT (other.state = 'failed' AND o.state = 'stopped')
               WHERE mine.change_id = $1::uuid AND o.connection_id = $2::uuid ORDER BY o.number",
         )
         .bind(&change.id)

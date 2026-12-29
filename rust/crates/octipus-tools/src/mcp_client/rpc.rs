@@ -34,6 +34,18 @@ pub fn is_answer(error: &str) -> bool {
     error.starts_with(ANSWERED)
 }
 
+/// Whether `error` says that the server did not even begin the request: it is
+/// not valid JSON-RPC, or its method or parameters are wrong. Any other code,
+/// such as that of a gateway in front of the server, leaves that open.
+#[must_use]
+pub fn is_refusal(error: &str) -> bool {
+    let code = error
+        .strip_prefix(ANSWERED)
+        .and_then(|rest| rest.split_once(':'))
+        .and_then(|(code, _)| code.parse::<i64>().ok());
+    matches!(code, Some(-32700 | -32602..=-32600))
+}
+
 type Pending = HashMap<u64, oneshot::Sender<Result<Value, String>>>;
 
 pub struct Rpc {
@@ -259,5 +271,22 @@ fn js_text(v: &Value) -> String {
         Value::Null => "null".into(),
         Value::Bool(b) => b.to_string(),
         Value::Array(_) | Value::Object(_) => "[object Object]".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_refusal;
+
+    #[test]
+    fn only_a_request_that_was_not_understood_is_refused() {
+        for code in ["-32700", "-32600", "-32601", "-32602"] {
+            assert!(is_refusal(&format!("MCP Error {code}: no")), "{code}");
+        }
+        for code in ["-32603", "-32001", "-32000", "-32599", "1", "undefined"] {
+            assert!(!is_refusal(&format!("MCP Error {code}: no")), "{code}");
+        }
+        assert!(!is_refusal("MCP request timeout: tools/call"));
+        assert!(!is_refusal("-32602: no"));
     }
 }
