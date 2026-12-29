@@ -480,8 +480,30 @@ pub(crate) async fn try_resolve_prompt_reply(
     r: &Reply<'_>,
 ) -> Result<bool, String> {
     // Both chosen as of now, before any await (KI #68).
-    let permission = newest(r);
-    let seen = approvals::seen();
+    resolve_waiting(state, r, waiting(r)).await
+}
+
+/// What a reply could answer when it came in.
+pub(crate) struct Waiting {
+    permission: Option<Pending>,
+    seen: u64,
+}
+
+/// [`Waiting`] for `r`, taken now. A caller that awaits before it resolves
+/// takes this first, so that a prompt posted meanwhile is never answered.
+pub(crate) fn waiting(r: &Reply<'_>) -> Waiting {
+    Waiting {
+        permission: newest(r),
+        seen: approvals::seen(),
+    }
+}
+
+/// [`try_resolve_prompt_reply`] among what was waiting at [`waiting`].
+pub(crate) async fn resolve_waiting(
+    state: &AppState,
+    r: &Reply<'_>,
+    Waiting { permission, seen }: Waiting,
+) -> Result<bool, String> {
     let approval = approvals::newest_shown(state, r, seen).await?;
     let approval_first = approval.as_ref().map_or(0, approvals::Shown::at)
         > permission.as_ref().map_or(0, |p| p.posted_at);

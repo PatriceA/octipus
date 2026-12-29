@@ -229,12 +229,17 @@ async fn owner_turn_writes_record_the_quoted_basis() {
             .expect_err("starting a plan needs current owner words")
             .contains("current message")
     );
-    sql(&pool, &format!(
-        "UPDATE sessions SET metadata = jsonb_build_object('workPlan', jsonb_build_object(
-            'revision', 3, 'current', jsonb_build_object('title', 'Release notes'))) WHERE id = '{session}';
+    sql(
+        &pool,
+        &format!(
+            "UPDATE sessions SET metadata = jsonb_build_object('workPlan', jsonb_build_object(
+            'revision', 3, 'current', jsonb_build_object('title', 'Release notes',
+              'updatedAt', '2026-01-01T00:00:00.000Z'))) WHERE id = '{session}';
          INSERT INTO messages (session_id, role, content)
            VALUES ('{CHAT}', 'user', 'Do not start the plan yet')"
-    )).await;
+        ),
+    )
+    .await;
     let refusal = run(
         &state,
         CHAT,
@@ -263,6 +268,8 @@ async fn owner_turn_writes_record_the_quoted_basis() {
     .await
     .unwrap();
     assert_eq!((revision.as_str(), proof.as_str()), ("3", "Start the plan"));
+    plan_start_is_bound_to_the_owners_message(&state, &pool, &id, &session).await;
+    only_the_turns_own_reply_names_a_chat(&state, &pool, &id, &session).await;
 
     // Continuing a paused session needs the owner's own message, not a goal quote.
     let paused = run(
@@ -364,6 +371,129 @@ async fn owner_turn_writes_record_the_quoted_basis() {
 
     pool.close().await;
     drop(pg);
+}
+
+/// A start covers the plan as it was when the owner asked, and a reply to a
+/// session's notification starts that session's plan only.
+async fn plan_start_is_bound_to_the_owners_message(
+    state: &Arc<AppState>,
+    pool: &PgPool,
+    goal: &str,
+    session: &str,
+) {
+    let start = async |key: &str| {
+        run(
+            state,
+            CHAT,
+            "user",
+            "companion__message_session",
+            json!({ "id": goal,
+                "input": { "requestKey": key, "sessionId": session, "message": "Start the plan",
+                    "startPlanRevision": 3 },
+                "basis": { "source": "owner_message", "quote": "Start the plan" } }),
+        )
+        .await
+    };
+    let say = async |meta: Value| {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        sql(pool, &format!("INSERT INTO messages (session_id, role, content, agent_id, metadata) VALUES ('{CHAT}', 'user', 'Start the plan', 'agent-1', '{meta}')")).await;
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    let save_plan = async || {
+        sql(pool, &format!("UPDATE sessions SET metadata = jsonb_set(metadata, '{{workPlan,current,updatedAt}}',
+            to_jsonb(to_char(now() AT TIME ZONE 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))) WHERE id = '{session}'")).await;
+    };
+
+    // Saved after the owner wrote, before the model read it.
+    say(json!({})).await;
+    save_plan().await;
+    let late = start("babbbbbb-bbbb-4bbb-8bbb-000000000001").await;
+    let late = late.expect_err("a plan the owner has not seen does not start");
+    assert!(late.contains("changed after"), "{late}");
+    // A message that waited in a queue counts from when it was sent.
+    let sent = chrono::Utc::now() - chrono::Duration::seconds(60);
+    say(json!({ "sentAt": sent.to_rfc3339_opts(chrono::SecondsFormat::Millis, true) })).await;
+    let queued = start("babbbbbb-bbbb-4bbb-8bbb-000000000002").await;
+    let queued = queued.expect_err("sent before the plan was saved");
+    assert!(queued.contains("changed after"), "{queued}");
+
+    // A reply to another session's notification.
+    say(json!({ "replyTo": { "session": OTHER, "channel": "telegram", "chat": "42" } })).await;
+    let elsewhere = start("babbbbbb-bbbb-4bbb-8bbb-000000000003").await;
+    let elsewhere = elsewhere.expect_err("the reply is about another session");
+    assert!(elsewhere.contains("another session"), "{elsewhere}");
+
+    // A reply to this session's notification: it starts, and the action
+    // keeps where the answer goes.
+    let from = json!({ "session": session, "channel": "telegram", "chat": "42" });
+    say(json!({ "replyTo": from })).await;
+    let own = start("babbbbbb-bbbb-4bbb-8bbb-000000000004").await.unwrap();
+    let kept: String = sqlx::query_scalar(
+        "SELECT (basis->'replyTo')::text FROM companion_actions WHERE id = $1::uuid",
+    )
+    .bind(own["id"].as_str().unwrap_or_else(|| panic!("{own}")))
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&kept).unwrap(), from);
+}
+
+/// Queued work answers into a chat when this turn was started by a reply,
+/// whatever words it quotes: not for a reply saved with a goal or quoted
+/// again by a later turn.
+async fn only_the_turns_own_reply_names_a_chat(
+    state: &Arc<AppState>,
+    pool: &PgPool,
+    goal: &str,
+    session: &str,
+) {
+    let kept = async |key: &str, basis: Value| -> Option<String> {
+        let action = run(
+            state,
+            CHAT,
+            "user",
+            "companion__message_session",
+            json!({ "id": goal,
+                "input": { "requestKey": key, "sessionId": session, "message": "Carry on" },
+                "basis": basis }),
+        )
+        .await
+        .unwrap();
+        sqlx::query_scalar(
+            "SELECT (basis->'replyTo')::text FROM companion_actions WHERE id = $1::uuid",
+        )
+        .bind(action["id"].as_str().unwrap_or_else(|| panic!("{action}")))
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    };
+    let reply = json!({ "replyTo": { "session": session, "channel": "telegram", "chat": "42" } });
+    let turn = async |agent: &str, content: &str, meta: &Value| {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        sql(pool, &format!("INSERT INTO messages (session_id, role, content, agent_id, metadata) VALUES ('{CHAT}', 'user', '{content}', '{agent}', '{meta}')")).await;
+    };
+    let goal_words = json!({ "source": "goal", "quote": "ship the release notes tonight" });
+    let older_words = json!({ "source": "owner_message", "quote": "Rerun the brief please" });
+
+    // Earlier turns were replies; this one is from the web.
+    sql(pool, &format!("UPDATE messages SET agent_id = 'agent-0', metadata = '{reply}' WHERE session_id = '{CHAT}' AND content = '{ASKED}'")).await;
+    turn("agent-0", "Rerun the brief please", &reply).await;
+    turn("agent-1", "Thanks, carry on", &json!({})).await;
+    let saved = kept("cabbbbbb-bbbb-4bbb-8bbb-000000000001", goal_words.clone()).await;
+    assert_eq!(saved, None, "words saved with a goal");
+    let older = kept("cabbbbbb-bbbb-4bbb-8bbb-000000000002", older_words.clone()).await;
+    assert_eq!(older, None, "a reply an earlier turn was started with");
+
+    // A one-word reply cannot be quoted, so the basis is something else.
+    turn("agent-1", "yes", &reply).await;
+    for (key, basis) in [
+        ("cabbbbbb-bbbb-4bbb-8bbb-000000000003", goal_words),
+        ("cabbbbbb-bbbb-4bbb-8bbb-000000000004", older_words),
+    ] {
+        let kept = kept(key, basis.clone()).await;
+        let kept = kept.map(|k| serde_json::from_str::<Value>(&k).unwrap());
+        assert_eq!(kept.as_ref(), Some(&reply["replyTo"]), "{basis}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
