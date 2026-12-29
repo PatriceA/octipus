@@ -351,6 +351,7 @@ export function OnboardingGuide({ variant, onDismissed }: { variant: 'home' | 'p
           <p className="mt-1 text-sm text-on-surface-variant">You only need one AI model to chat and ask for help. Mail, project folders and background work can wait.</p>
           <button type="button" onClick={() => start(true)} className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-on-primary hover:bg-primary-dim focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">Start with the basics <ArrowRight className="h-4 w-4" /></button>
         </div>}
+        {!personal && <Link href="/onboarding?view=examples" className="inline-block text-sm font-semibold text-primary underline">Try a sample task in finance, office work or another area</Link>}
         {!personal && <div><h3 className="text-sm font-semibold text-on-surface">Or tailor Octipus to your work</h3><p className="mt-1 text-sm text-on-surface-variant">Optional. Pick what fits; you can add more later.</p></div>}
         <div className="grid gap-3 @lg:grid-cols-2">
           {USE_CASES.map((u) => {
