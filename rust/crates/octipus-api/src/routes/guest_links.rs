@@ -886,13 +886,20 @@ pub(crate) async fn leave(
             &format!("A name has at most {MAX_NAME} characters"),
         )));
     }
-    // The link's row is held while counting, so two guests posting at once
-    // cannot both pass the limit.
+    // One guest's message at a time per chat, so that two posting at once
+    // cannot both pass the limit, nor both be the first of a batch.
     let mut tx = db.begin().await?;
-    sqlx::query("SELECT 1 FROM session_guest_links WHERE id = $1::uuid FOR UPDATE")
-        .bind(&link)
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('guest-messages:' || $1, 0))")
+        .bind(&sid)
         .execute(&mut *tx)
         .await?;
+    let first: bool = sqlx::query_scalar(
+        "SELECT NOT EXISTS (SELECT 1 FROM session_guest_messages
+          WHERE session_id = $1::uuid AND status = 'waiting')",
+    )
+    .bind(&sid)
+    .fetch_one(&mut *tx)
+    .await?;
     let count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM session_guest_messages WHERE link_id = $1::uuid AND status = 'waiting'",
     )
@@ -922,7 +929,30 @@ pub(crate) async fn leave(
             "Enough messages are waiting for the owner; try again once they have read them",
         )));
     };
+    // One notification for a batch, not one for each message of it.
+    if first {
+        notify_owner(db, &sid).await;
+    }
     Ok(private(Reply::ok(json!({ "id": id, "status": "waiting" }))))
+}
+
+/// Tells the owner that a guest's message waits. The message is kept either
+/// way, so a failure is logged and not answered to the guest.
+async fn notify_owner(db: &PgPool, sid: &str) {
+    let told = sqlx::query(
+        "INSERT INTO notifications (user_id, workspace_id, type, title, body, metadata)
+         SELECT user_id, workspace_id, 'guest_message', 'A guest left a message',
+                'In \"' || coalesce(title, 'Untitled conversation')
+                    || '\". Open it to send or dismiss the message.',
+                jsonb_build_object('sessionId', id)
+           FROM sessions WHERE id = $1::uuid",
+    )
+    .bind(sid)
+    .execute(db)
+    .await;
+    if let Err(err) = told {
+        tracing::error!(%err, session_id = sid, "Could not notify the owner of a guest message");
+    }
 }
 
 /// `text` with every line ending as `\n`: CR LF, a lone CR, NEL and the

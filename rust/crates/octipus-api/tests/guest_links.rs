@@ -1032,3 +1032,39 @@ async fn a_page_goes_on_after_its_last_message_was_removed() {
     let read = words(&app, &format!("{guest}?after={last}")).await;
     assert_eq!(read, [BEFORE[0], "A better draft."]);
 }
+
+#[tokio::test]
+async fn the_owner_hears_once_of_each_batch_of_guest_messages() {
+    let (_pg, pool, app) = setup().await;
+    let (_, first) = link(&app, Value::Null).await;
+    let (_, second) = link(&app, Value::Null).await;
+    let told = || async {
+        sqlx::query_as::<_, (String, String, String, String)>(
+            "SELECT user_id::text, type, title, metadata->>'sessionId' FROM notifications",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    for guest in [&first, &first, &second] {
+        let (status, body, _) = send(&app, "POST", guest, None, json!({ "content": "hi" })).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let one = (
+        ALICE.to_owned(),
+        "guest_message".to_owned(),
+        "A guest left a message".to_owned(),
+        CHAT.to_owned(),
+    );
+    assert_eq!(told().await, std::slice::from_ref(&one));
+
+    // Once the owner has decided them all, the next one starts a new batch.
+    exec(
+        &pool,
+        "UPDATE session_guest_messages SET status = 'dismissed'",
+    )
+    .await;
+    let (status, body, _) = send(&app, "POST", &second, None, json!({ "content": "again" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(told().await, [one.clone(), one]);
+}

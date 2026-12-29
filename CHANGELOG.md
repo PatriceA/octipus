@@ -12,7 +12,8 @@ labels reflect blast radius, not contract guarantees.
 - **Guest links.** Share one of your personal chats read-only with someone
   without an account, for up to 24 hours (Session tools → Guest links). The
   guest sees the chat's words, never its tools or files, and can leave you a
-  message that waits until you send it on or dismiss it. A message you send
+  message that waits until you send it on or dismiss it; you are notified
+  when a batch of them arrives. A message you send
   runs on the server, marked to the model and in the chat as the guest's, and
   waits again if the turn never stored it. Off with the
   `sessions.guestLinks` setting, which a policy can lock. Monitor output,

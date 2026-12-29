@@ -58,7 +58,8 @@ tags) are taken out of the name and the message, so you see all that the agent
 would read; this also splits emoji joined with a zero-width joiner. A link
 holds at most 20 messages waiting for you.
 
-When one arrives, the chat's header shows **1 guest message**. The button opens
+You get one notification when the first message of a batch arrives, with a
+link to the chat. The chat's header shows **1 guest message**. The button opens
 **Guest links**, where each message offers:
 
 - **Send**: the server sends it to the agent as a turn of yours, after whatever
