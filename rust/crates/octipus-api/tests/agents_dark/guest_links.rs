@@ -747,3 +747,87 @@ async fn what_a_channel_added_to_a_message_stays_from_a_guest() {
     let (title, _) = shown_of(&described[..80], &[]).await;
     assert_eq!(title, Value::Null);
 }
+
+/// Chats other people read or write, and the Companion's own, get no link; a
+/// link made before the chat became one shows nothing.
+#[tokio::test]
+async fn only_an_ordinary_chat_can_be_shared() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO group_channels (id, channel_type, channel_id, owner_user_id)
+             VALUES ('eeeeeeee-0000-4000-8000-000000000001', 'slack', 'C1', '{ALICE}')"
+        ),
+    )
+    .await;
+    let app = app(&pool, &["sessions"]);
+    let (_, token) = new_link(&app, CHAT).await;
+    let cases = [
+        (
+            "UPDATE sessions SET group_channel_id = 'eeeeeeee-0000-4000-8000-000000000001'"
+                .to_owned(),
+            "UPDATE sessions SET group_channel_id = NULL",
+        ),
+        (
+            r#"UPDATE sessions SET context = '{"remoteRoom": {}}'"#.to_owned(),
+            "UPDATE sessions SET context = '{}'",
+        ),
+        (
+            format!(
+                "INSERT INTO companion_settings (user_id, workspace_id, supervisor_session_id)
+                 VALUES ('{ALICE}', '{WS_A}', '{CHAT}')"
+            ),
+            "DELETE FROM companion_settings",
+        ),
+        (
+            "UPDATE sessions SET kind = 'room', room_visibility = 'private'".to_owned(),
+            "UPDATE sessions SET kind = 'chat', room_visibility = NULL",
+        ),
+    ];
+    for (becomes, back) in cases {
+        exec(&pool, &becomes).await;
+        assert_eq!(
+            read(&app, &token).await.0,
+            StatusCode::NOT_FOUND,
+            "{becomes}"
+        );
+        let (status, body) = send(&app, "POST", &links_of(CHAT), "alice", json!({})).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{becomes}: {body}");
+        assert!(
+            body["error"].as_str().unwrap().contains("your own chats"),
+            "{becomes}: {body}"
+        );
+        exec(&pool, back).await;
+        assert_eq!(read(&app, &token).await.0, StatusCode::OK, "{back}");
+    }
+}
+
+/// A turn that read protected content raises the chat's level in the running
+/// process; that counts even while the stored row does not say so.
+#[tokio::test]
+async fn a_level_raised_in_this_process_ends_the_link() {
+    // The raised level is kept per chat id for the whole process: its own chat.
+    const RAISED: &str = "dddddddd-0000-4000-8000-0000000000aa";
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, kind)
+             VALUES ('{RAISED}', '{ALICE}', '{WS_A}', 'webchat', 'raised', 'chat')"
+        ),
+    )
+    .await;
+    let app = app(&pool, &["sessions"]);
+    let (_, token) = new_link(&app, RAISED).await;
+    let levels = octipus_tools::session_level::SessionLevels::new(pool.clone(), true);
+    levels.raise(RAISED, Some(3));
+    levels.settle().await;
+    exec(&pool, "UPDATE sessions SET protection_level = NULL").await;
+    assert_eq!(read(&app, &token).await.0, StatusCode::NOT_FOUND);
+    let (status, body) = send(&app, "POST", &links_of(RAISED), "alice", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("protected"));
+}
