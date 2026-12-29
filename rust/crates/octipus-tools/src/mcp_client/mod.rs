@@ -1384,6 +1384,10 @@ fn hidden(id: &str, tool: &str) -> crate::ToolError {
 /// The handshake and the catalog (`startConnection`'s try block).
 async fn initialize(conn: &Connection, timeout: Option<Value>) -> Result<(), String> {
     conn.assert_initializing()?;
+    // Whoever gives the whole start a limit does not want a shorter one here.
+    if let Some(ms) = conn.server().get("startTimeoutMs") {
+        conn.rpc.set_timeout(ms)?;
+    }
     let init = conn
         .request(
             "initialize",

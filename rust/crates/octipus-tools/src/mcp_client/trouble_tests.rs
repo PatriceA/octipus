@@ -314,6 +314,14 @@ done"#;
 }
 
 #[tokio::test]
+async fn the_start_has_the_limit_that_is_set_for_it() {
+    let server = json!({"id": "mute", "command": "sleep", "args": ["300"], "startTimeoutMs": 200});
+    let opened = tokio::time::timeout(Duration::from_secs(15), bridge_of(&server)).await;
+    let err = opened.expect("not the usual 30 seconds").err().unwrap();
+    assert_eq!(err, "MCP request timeout: initialize");
+}
+
+#[tokio::test]
 async fn a_call_stays_on_the_connection_that_was_checked() {
     let remote = Remote::start().await;
     let bridge = remote.connect(json!({})).await;
