@@ -299,6 +299,8 @@ fn server(row: &Row, endpoint: Map<String, Value>) -> Map<String, Value> {
         ("cwd", json!("/")),
         // Nobody in the space gets to see its login, also not from the server.
         ("maskLogins", json!(true)),
+        // What was approved is what is sent, also 9007199254740993 and 1.0.
+        ("exactNumbers", json!(true)),
         ("maxMessageBytes", json!(MAX_MESSAGE_BYTES)),
     ] {
         server.insert(key.to_owned(), value);

@@ -1023,6 +1023,55 @@ async fn a_room_knows_whether_a_member_asked() {
     w.end().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn numbers_are_sent_and_compared_as_they_were_approved() {
+    let w = World::new().await;
+    let fake = Fake::start().await;
+    w.plants(&fake).await;
+    let propose = async |id: u64| {
+        let args = json!({"connection": "plants", "reason": "r", "calls": [{"tool": "update",
+            "arguments": {"id": id, "text": "wet", "most": u64::MAX, "part": 1.0}}]});
+        let said = w.tool_call(turn("cora", "user"), "propose", args).await;
+        said.unwrap();
+        let id: String =
+            sqlx::query_scalar("SELECT id::text FROM space_changes ORDER BY number DESC LIMIT 1")
+                .fetch_one(&w.db)
+                .await
+                .unwrap();
+        format!("{SPACE}/changes/{id}")
+    };
+    let exact = r#""arguments":{"id":9007199254740993,"most":18446744073709551615,"part":1.0,"text":"wet"}"#;
+    let change = propose(9_007_199_254_740_993).await;
+    let shown = w.change(&change).await;
+    let shown = shown["calls"][0]["arguments"].as_str().unwrap();
+    assert_eq!(
+        format!("\"arguments\":{}", shown.replace([' ', '\n'], "")),
+        exact
+    );
+    w.approve(&change).await;
+    w.until(&change, "done").await;
+    let raw = fake.raw.lock().unwrap().clone();
+    assert!(raw.last().unwrap().contains(exact), "{raw:?}");
+    // The check asked for the same entry, before and after the approval.
+    for read in &raw[..2] {
+        assert!(
+            read.contains(r#""arguments":{"id":9007199254740993}"#),
+            "{read}"
+        );
+    }
+
+    // An entry whose number changed by one has changed.
+    let entry = |n: &str| fake.entries.lock().unwrap().insert(5, n.to_owned());
+    entry("9007199254740992");
+    let change = propose(5).await;
+    entry("9007199254740993");
+    w.approve(&change).await;
+    let stopped = w.until(&change, "stopped").await;
+    let why = stopped["stateReason"].as_str().unwrap();
+    assert!(why.contains("was changed after"), "{why}");
+    w.end().await;
+}
+
 /// Without the module levels are only noted: a change keeps that of the
 /// conversation it was prepared in, for whoever switches the module on.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

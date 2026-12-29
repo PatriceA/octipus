@@ -306,6 +306,8 @@ struct Fake {
     url: String,
     tools: Arc<Mutex<Value>>,
     calls: Arc<Mutex<Vec<Value>>>,
+    /// The bodies of those calls, as they arrived.
+    raw: Arc<Mutex<Vec<String>>>,
     /// What `entry` reads and `update` writes.
     entries: Arc<Mutex<HashMap<i64, String>>>,
     /// Holds back its answers to `tools/list` or `tools/call`.
@@ -359,9 +361,16 @@ impl Fake {
         let (listing, calling) = (Arc::<Hold>::default(), Arc::<Hold>::default());
         let holds = (Arc::clone(&listing), Arc::clone(&calling));
         let entries: Arc<Mutex<HashMap<i64, String>>> = Arc::default();
-        let shared = (Arc::clone(&tools), Arc::clone(&calls), Arc::clone(&entries));
-        let answer = move |headers: HeaderMap, axum::Json(msg): axum::Json<Value>| {
-            let (tools, calls, entries) = shared.clone();
+        let raw: Arc<Mutex<Vec<String>>> = Arc::default();
+        let shared = (
+            Arc::clone(&tools),
+            Arc::clone(&calls),
+            Arc::clone(&entries),
+            Arc::clone(&raw),
+        );
+        let answer = move |headers: HeaderMap, body: String| {
+            let (tools, calls, entries, raw) = shared.clone();
+            let msg: Value = serde_json::from_str(&body).unwrap();
             let pair = Arc::clone(&pair);
             let (listing, calling) = holds.clone();
             async move {
@@ -380,6 +389,7 @@ impl Fake {
                     }
                     Some("tools/call") => {
                         calls.lock().unwrap().push(msg["params"].clone());
+                        raw.lock().unwrap().push(body);
                         let name = msg["params"]["name"].as_str().unwrap();
                         if name == "both" {
                             pair.wait().await;
@@ -390,6 +400,12 @@ impl Fake {
                         if name == "entry" {
                             let text = entries.lock().unwrap().get(&id).cloned();
                             let text = text.unwrap_or_else(|| "empty".to_owned());
+                            if let Ok(n) = text.parse::<u64>() {
+                                return answer(
+                                    &msg,
+                                    &json!({"content": [{"type": "text", "text": "a number"}], "structuredContent": {"n": n}}),
+                                );
+                            }
                             return answer(
                                 &msg,
                                 &json!({"content": [{"type": "text", "text": text}]}),
@@ -423,6 +439,7 @@ impl Fake {
             url: format!("http://{addr}/mcp"),
             tools,
             calls,
+            raw,
             entries,
             listing,
             calling,

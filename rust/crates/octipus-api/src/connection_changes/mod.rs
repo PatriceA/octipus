@@ -126,10 +126,10 @@ pub(crate) fn digest(change: &Change, calls: &[Call]) -> String {
     octipus_tools::recovery::argument_hash(&content)
 }
 
-/// SHA-256 of what a server answered about an entry.
+/// SHA-256 of what a server answered about an entry, with its numbers as they
+/// are: two that JavaScript cannot tell apart are two entries.
 pub(crate) fn answer_hash(answer: &Value) -> String {
-    let answer = Map::from_iter([("answer".to_owned(), answer.clone())]);
-    octipus_tools::recovery::argument_hash(&answer)
+    octipus_security::crypto::sha256_hex(canonical(answer).as_bytes())
 }
 
 // ── reading ──────────────────────────────────────────────────────────────
@@ -788,6 +788,8 @@ mod tests {
         assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), a);
         let other: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(canonical(&other), text);
+        let answer = |n: u64| answer_hash(&json!({"structuredContent": {"n": n}}));
+        assert_ne!(answer(9_007_199_254_740_993), answer(9_007_199_254_740_992));
     }
 
     #[test]

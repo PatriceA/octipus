@@ -44,6 +44,9 @@ pub struct Rpc {
     logins: Vec<String>,
     /// In everything it sends, else only in its errors.
     mask_all: bool,
+    /// Tool calls go out with exactly the numbers they were given, and their
+    /// results come back so; else both are rounded as JavaScript does it.
+    exact: bool,
     /// Requests and notifications from the server (`emit('request')`).
     inbound: mpsc::UnboundedSender<Value>,
 }
@@ -59,6 +62,7 @@ impl Rpc {
                 timeout_ms: AtomicU64::new(DEFAULT_TIMEOUT_MS),
                 logins: login::variants(server),
                 mask_all: server.get("maskLogins") == Some(&Value::Bool(true)),
+                exact: server.get("exactNumbers") == Some(&Value::Bool(true)),
                 inbound: tx,
             },
             rx,
@@ -106,7 +110,7 @@ impl Rpc {
     /// `parseMessage` + `handleMessage` for one line from the transport.
     pub fn handle(&self, line: &str) {
         let mut message = match serde_json::from_str::<Value>(line) {
-            Ok(m) if m.get("jsonrpc").and_then(Value::as_str) == Some("2.0") => js::normalize(m),
+            Ok(m) if m.get("jsonrpc").and_then(Value::as_str) == Some("2.0") => self.rounded(m),
             Ok(_) => {
                 tracing::error!(
                     bytes = line.len(),
@@ -148,6 +152,20 @@ impl Rpc {
         }
     }
 
+    /// `message` with its numbers as JavaScript has them, but for the result of
+    /// a server whose numbers stay as they are: that is up to [`Self::request`].
+    fn rounded(&self, mut message: Value) -> Value {
+        let result = message
+            .as_object_mut()
+            .filter(|_| self.exact)
+            .and_then(|m| m.remove("result"));
+        let mut message = js::normalize(message);
+        if let Some(result) = result {
+            message["result"] = result;
+        }
+        message
+    }
+
     /// `sendRequest`.
     ///
     /// # Errors
@@ -158,6 +176,7 @@ impl Rpc {
         method: &str,
         params: Option<Value>,
     ) -> Result<Value, String> {
+        let exact = self.exact && method == "tools/call";
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let mut msg = Map::new();
         msg.insert("jsonrpc".into(), "2.0".into());
@@ -169,9 +188,15 @@ impl Rpc {
         let (tx, rx) = oneshot::channel();
         self.pending().insert(id, tx);
         let _pending = PendingRequest { rpc: self, id };
-        transport.send(js::stringify(&Value::Object(msg)))?;
+        let msg = Value::Object(msg);
+        transport.send(if exact {
+            msg.to_string()
+        } else {
+            js::stringify(&msg)
+        })?;
         let wait = Duration::from_millis(self.timeout_ms.load(Ordering::Relaxed));
         match tokio::time::timeout(wait, rx).await {
+            Ok(Ok(Ok(result))) if self.exact && !exact => Ok(js::normalize(result)),
             Ok(Ok(outcome)) => outcome,
             Ok(Err(_)) => Err("MCP connection closed".into()),
             Err(_) => Err(format!("MCP request timeout: {method}")),
