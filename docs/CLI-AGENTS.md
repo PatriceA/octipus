@@ -67,6 +67,8 @@ leave Copilot's default or enter the name of a model your plan offers. Octipus r
 [Agent Client Protocol](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server)
 server of GitHub Copilot CLI, which GitHub calls a public preview. Tested with
 1.0.129 against a local model provider, not yet with a Copilot subscription.
+Octipus needs 1.0.129 or later: an older Copilot that reports its version ends
+the run at start and says so.
 
 **Sign-in.** Run `copilot login` on the machine as the user Octipus runs as.
 `COPILOT_GITHUB_TOKEN` of the server is passed only for a model with
@@ -1079,7 +1081,8 @@ Older or unrecognized versions default to stream-json. Set
 `OCTIPUS_ANTIGRAVITY_TRANSPORT=stream-json` and restart to force that transport
 on any version. Explicit `OCTIPUS_ANTIGRAVITY_TRANSPORT=acp` on an older version
 keeps the existing ACP mode, where long calls hand off to `wait_for_tool`
-after 150 seconds. Conversations continue across both transports.
+after 150 seconds. Below 1.5, an ACP run that reports its version ends at start
+and says so. Conversations continue across both transports.
 
 The same private home, settings and `octipus-managed` agent apply. Over ACP
 Antigravity does not report which agent it loaded, so Octipus refuses every

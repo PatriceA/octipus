@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-desk-pet-update"
+description = "Enables the desk_pet_update command without any pre-configured scope."
+commands.allow = ["desk_pet_update"]
+
+[[permission]]
+identifier = "deny-desk-pet-update"
+description = "Denies the desk_pet_update command without any pre-configured scope."
+commands.deny = ["desk_pet_update"]
