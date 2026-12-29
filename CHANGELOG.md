@@ -23,6 +23,17 @@ labels reflect blast radius, not contract guarantees.
 - On the desktop, **Start a chat** opens a general draft directly. **Development options** keeps the project picker available. A **Needs you** count links to Today.
 - Run history now distinguishes queued notifications from sent messages and links to the agent that started. Failed history loads and unconfirmed automation changes show an error.
 
+### Setup
+
+- The setup guide reports blocked work and who can resolve it, checks server
+  state before saving completion, and reports chat assignment, connection
+  tests, document search and background prerequisites separately.
+- Setup retries preserve logins already created in the guide, require a
+  matching saved Ollama connection before reuse, and reopen the home guide
+  after an incomplete repeat setup.
+- The guide checks saved model identities before reuse and leaves custom
+  connections untested when its probe cannot check them.
+
 ## v0.9.0 — The Rust backend (2026-12-29)
 
 **0.9.0 is the first release with the Rust backend.** The API, gateway,

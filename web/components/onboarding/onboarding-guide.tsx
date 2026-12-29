@@ -12,9 +12,9 @@ import type { CompanionAppearance } from '../../../src/shared/companion';
 import { firstTasks } from '../../../src/shared/onboarding/first-tasks';
 import { buildPlan, defaultModulesFor, MODULES_PICKED, requiredModulesFor } from '../../../src/shared/onboarding/plan';
 import { initialAnswers, KEY_PROVIDERS, modelSetupProblem, sectionsFor, storableAnswers, USE_CASES, visibleQuestions } from '../../../src/shared/onboarding/use-cases';
-import type { Answers, AnswerValue, OnboardingProgress, OnboardingState, PlanStep, Question, Section, UseCaseId } from '../../../src/shared/onboarding/types';
+import type { Answers, AnswerValue, OnboardingProgress, OnboardingState, PlanStep, Question, UseCaseId } from '../../../src/shared/onboarding/types';
 import { GuideCompanion } from './guide-companion';
-import { PlanRunner, type StepStatus } from './plan-runner';
+import { BlockedAction, PlanRunner, type StepResult, type StepStatus, type VerifiedSetup } from './plan-runner';
 import { QuestionField } from './question-field';
 
 type Phase = 'choose' | 'questions' | 'review' | 'run' | 'done';
@@ -38,14 +38,6 @@ const SECTION_LINES: Record<string, string> = {
   product: 'A few things about your product work.',
   mailbox: 'Which account are your mail and meetings in?',
   research: 'Shall I dig into questions for you?',
-};
-
-/** What the companion is ready for once a use case is set up ("I'm ready to …"). */
-const READY: Record<UseCaseId, string> = {
-  development: 'build software with you',
-  company: 'help run your company',
-  product: 'help with your product',
-  research: 'dig into questions for you',
 };
 
 /** How long a cheer (or a wince) lasts before the companion settles back. */
@@ -122,20 +114,19 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
   const [formProblem, setFormProblem] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>('choose');
   const [sectionIndex, setSectionIndex] = useState(0);
+  const [validatedSections, setValidatedSections] = useState<string[]>([]);
   const [useCases, setUseCases] = useState<UseCaseId[]>([]);
   const [importing, setImporting] = useState(false);
   const [answers, setAnswers] = useState<Answers>({});
   const [plan, setPlan] = useState<PlanStep[]>([]);
-  const [outcome, setOutcome] = useState<Record<string, { status: StepStatus; message?: string }>>({});
+  const [outcome, setOutcome] = useState<Record<string, StepResult>>({});
+  const [verified, setVerified] = useState<VerifiedSetup | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [running, setRunning] = useState<{ title: string; waiting: boolean; done: number } | null>(null);
   const [flash, setFlash] = useState<CompanionState | null>(null);
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loaded = useRef(false);
-  /**
-   * The steps done in an earlier run of this visit ("Try again"): not every
-   * one shows up in the state (a stored key, a new login), and doing it twice
-   * would make a second one, so they stay done whenever the plan is made again.
-   */
+  /** Receipts for successful writes the summary cannot confirm by name or content. */
   const doneBefore = useRef<Set<string>>(new Set());
   /** The state the plan was last made against (a fresh read after "Try again"). */
   const planState = useRef<OnboardingState | null>(null);
@@ -163,7 +154,7 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
 
   // Save the answers as they go (secrets stay in this page only).
   useEffect(() => {
-    if (!loaded.current || phase === 'choose') return;
+    if (!loaded.current || phase === 'choose' || phase === 'run' || phase === 'done') return;
     const t = setTimeout(() => {
       void api.put('/onboarding/progress', { useCases, answers: storableAnswers(answers) }).then(() => setNotice(null)).catch((err: Error) => setNotice(`Your choices could not be saved: ${err.message}. Keep this page open and try again.`));
     }, 800);
@@ -178,7 +169,7 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
     else if (status === 'waiting') setRunning({ title: step.title, waiting: true, done });
     else {
       setRunning((prev) => ({ title: prev?.title ?? step.title, waiting: false, done }));
-      if (status === 'done' && step.kind !== 'done') react('done');
+      if (status === 'done' && step.kind !== 'done' && step.kind !== 'verify') react('done');
       if (status === 'failed') react('interrupted');
     }
   }, [react]);
@@ -190,7 +181,7 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
       </p>
     );
   }
-  if (error) return variant === 'page' ? <p className="text-sm text-error">{(error as Error).message}</p> : null;
+  if (error && !state) return variant === 'page' ? <p className="text-sm text-error">{(error as Error).message}</p> : null;
   if (!state) return variant === 'page' ? <p role="status" className="text-sm text-on-surface-variant">Checking what is already set up…</p> : null;
 
   const dismiss = async () => {
@@ -217,12 +208,14 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
     if (basics) setUseCases([]);
     setFormProblem(null);
     setSectionIndex(0);
+    setValidatedSections([]);
     setPhase('questions');
   };
 
   const answer = (q: Question, v: AnswerValue | undefined) => {
     if (isAddition(q, answers[q.id], v)) react('done');
     setFormProblem(null);
+    setValidatedSections([]);
     invalidateReceipts();
     setAnswers((prev) => ({ ...prev, [q.id]: v, ...(q.id === 'models.provider' ? { 'models.key': '', 'models.modelId': KEY_PROVIDERS.find((p) => p.id === v)?.model ?? '', 'models.verifyModelId': '' } : {}),
       // A key typed for one provider is never stored as another's.
@@ -231,7 +224,7 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
 
   const replan = (a: Answers, s: OnboardingState) => {
     planState.current = s;
-    setPlan(buildPlan(useCases, a, s, { newPassword }).map((st): PlanStep => (st.kind !== 'done' && doneBefore.current.has(st.id)
+    setPlan(buildPlan(useCases, a, s, { newPassword }).map((st): PlanStep => (st.kind === 'api' && doneBefore.current.has(st.id)
       ? { kind: 'done', id: st.id, title: st.title, detail: st.detail }
       : st)));
   };
@@ -253,30 +246,43 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
     setPhase('review');
   };
 
-  /**
-   * Plan again with the same answers against a fresh read. What got done last
-   * run stays done: not every step shows up in the state (a stored key, a new
-   * login), and doing it twice would make a second one.
-   */
+  const begin = () => {
+    setOutcome({});
+    setVerified(null);
+    setRunning(null);
+    setPhase('run');
+  };
+
+  /** Plan again from current server state and the writes that cannot be confirmed there. */
   const tryAgain = async () => {
+    setRefreshing(true);
     let fresh: OnboardingState;
     try {
-      fresh = await queryClient.fetchQuery({ queryKey: ['onboarding'], queryFn: () => api.get<OnboardingState>('/onboarding') });
+      fresh = await api.get<OnboardingState>('/onboarding');
+      await queryClient.cancelQueries({ queryKey: ['onboarding'], exact: true });
+      queryClient.setQueryData(['onboarding'], fresh);
     } catch (err) { setNotice(`Could not check the current setup: ${(err as Error).message}. Try again when the server is reachable.`); return; }
-    for (const [id, r] of Object.entries(outcome)) if (r.status === 'done') doneBefore.current.add(id);
+    finally { setRefreshing(false); }
     replan(answers, { ...fresh, progress: fresh.progress ?? {} });
     setOutcome({});
     setPhase('review');
   };
 
-  const finished = async (results: Record<string, { status: StepStatus; message?: string }>) => {
+  const isComplete = (results: Record<string, StepResult>) => plan.every((step) => results[step.id]?.status === 'done');
+
+  const finished = async (results: Record<string, StepResult>) => {
+    for (const step of plan) {
+      // Remember writes the setup summary cannot confirm before offering any retry path.
+      if (step.kind === 'api' && results[step.id]?.status === 'done'
+        && (step.id.startsWith('login:') || step.id === 'standing-instructions')) doneBefore.current.add(step.id);
+    }
     setOutcome(results);
     setRunning(null);
     setPhase('done');
-    react(Object.values(results).some((r) => r.status === 'failed') ? 'interrupted' : 'done');
+    const completed = isComplete(results);
+    react(completed ? 'done' : 'interrupted');
     // Secrets are spent: clear them from the page.
     setAnswers((prev) => storableAnswers(prev));
-    const completed = Object.values(results).every((result) => result.status === 'done');
     try {
       await api.put('/onboarding/progress', { useCases, answers: storableAnswers(answers), completed });
       setNotice(null);
@@ -286,7 +292,7 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
 
   const retrySaving = async () => {
     try {
-      await api.put('/onboarding/progress', { useCases, answers: storableAnswers(answers), ...(phase === 'done' ? { completed: Object.values(outcome).every((result) => result.status === 'done') } : {}) });
+      await api.put('/onboarding/progress', { useCases, answers: storableAnswers(answers), ...(phase === 'done' ? { completed: isComplete(outcome) } : {}) });
       setNotice(null);
       await queryClient.invalidateQueries({ queryKey: ['onboarding', 'progress'] });
     } catch (err) { setNotice(`Your choices could not be saved: ${(err as Error).message}. Keep this page open and try again.`); }
@@ -375,11 +381,6 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
   }
 
   if (phase === 'questions') {
-    // Every question of the section answered by what is already there.
-    const sectionSetUp = (sec: Section) => {
-      const qs = visibleQuestions(sec, answers, state);
-      return qs.length > 0 && qs.every((q) => Boolean(q.alreadyDone?.(state, answers)));
-    };
     // One section at a time; a section with nothing to ask (an admin-only one
     // for someone else, with no note) is left out.
     const shown = sections.filter((sec) => visibleQuestions(sec, answers, state).length > 0 || (sec.adminOnly && !state.isAdmin && sec.nonAdminNote));
@@ -387,9 +388,9 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
     const section = shown[i];
     const last = i >= shown.length - 1;
     const line = !section ? 'Nothing to ask here.'
-      : section.adminOnly && !state.isAdmin ? `${SECTION_LINES[section.id] ?? section.intro} Your admin looks after this part.`
-        : sectionSetUp(section) ? 'I found this part already set up, so I left your choices as they are. Change anything you like.'
-          : SECTION_LINES[section.id] ?? section.intro;
+      : section.adminOnly && !state.isAdmin ? section.nonAdminNote ?? section.intro
+        : SECTION_LINES[section.id] ?? section.intro;
+    const reviewed = shown.filter((sec) => validatedSections.includes(sec.id)).length;
     return shell(
       'listening',
       section?.title ?? 'A few questions',
@@ -402,17 +403,16 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
               type="button"
               onClick={() => setSectionIndex(n)}
               aria-current={n === i ? 'step' : undefined}
-              className={`rounded-full px-3 py-1 text-xs border ${n === i ? 'border-primary bg-primary/10 text-on-surface' : n < i ? 'border-tertiary/40 text-on-surface-variant' : 'border-outline-variant/40 text-on-surface-variant'}`}
+              className={`rounded-full px-3 py-1 text-xs border ${n === i ? 'border-primary bg-primary/10 text-on-surface' : validatedSections.includes(sec.id) ? 'border-tertiary/40 text-on-surface-variant' : 'border-outline-variant/40 text-on-surface-variant'}`}
             >
-              {n < i || sectionSetUp(sec) ? '✓ ' : ''}{sec.title}{sectionSetUp(sec) && n >= i ? ' · set up' : ''}
+              {sec.title}{validatedSections.includes(sec.id) && <><span aria-hidden> ✓</span><span className="sr-only"> reviewed</span></>}
             </button>
           ))}
         </nav>
         {section && (
           <fieldset key={section.id} aria-label={section.title} className="rounded-xl border border-outline-variant/30 p-4 space-y-5" data-section={section.id}>
-            {section.adminOnly && !state.isAdmin
-              ? <p className="text-xs text-on-surface-variant">{section.nonAdminNote}</p>
-              : visibleQuestions(section, answers, state).map((q) => (
+            {section.id === 'models' && <Readiness state={state} />}
+            {visibleQuestions(section, answers, state).map((q) => (
                 <QuestionField key={q.id} q={q} value={answers[q.id]} answers={answers} state={state} onChange={(v) => answer(q, v)} />
               ))}
           </fieldset>
@@ -421,21 +421,29 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
           <button type="button" onClick={() => (i === 0 ? setPhase('choose') : setSectionIndex(i - 1))} className="inline-flex items-center gap-1.5 text-sm text-on-surface-variant hover:text-on-surface">
             <ArrowLeft className="w-4 h-4" /> Back
           </button>
-          <button type="button" onClick={() => { const problem = section?.id === 'models' ? modelSetupProblem(answers, state) : null; if (problem) { setFormProblem(problem); return; } setFormProblem(null); if (last) review(); else setSectionIndex(i + 1); }} className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-on-primary">
+          <button type="button" onClick={() => {
+            const problem = section?.id === 'models' ? modelSetupProblem(answers, state) : null;
+            if (problem) { setFormProblem(problem); return; }
+            setFormProblem(null);
+            if (section && (!section.adminOnly || state.isAdmin)) setValidatedSections((old) => [...new Set([...old, section.id])]);
+            if (last) review(); else setSectionIndex(i + 1);
+          }} className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-on-primary">
             {last ? 'See my plan' : 'Next'} <ArrowRight className="w-4 h-4" />
           </button>
         </div>
       </>,
-      { at: i + 1, of: shown.length, label: `Step ${i + 1} of ${shown.length}` },
+      { at: reviewed, of: shown.length, label: `Step ${i + 1} of ${shown.length} · ${plural(reviewed, 'section')} reviewed` },
     );
   }
 
   if (phase === 'review') {
-    const todo = plan.filter((st) => st.kind !== 'done');
+    const blocked = plan.filter((st) => st.kind === 'blocked');
+    const todo = plan.filter((st) => st.kind !== 'done' && st.kind !== 'blocked' && st.kind !== 'verify'
+      && (st.id !== 'setup-complete' || blocked.length === 0));
     const found = plan.filter((st) => st.kind === 'done');
-    const needsYou = todo.filter((st) => st.kind !== 'api').length;
+    const needsYou = todo.filter((st) => st.kind === 'connect' || st.kind === 'code').length;
     const line = todo.length === 0
-      ? 'Everything you asked for is already in place. Nothing for me to do!'
+      ? 'Review the current setup and any actions still needed.'
       : `Here's my plan: ${plural(todo.length, 'thing')} to do${found.length ? `, and ${plural(found.length, 'thing')} I found already in place` : ''}.` +
         `${needsYou ? ` ${needsYou === 1 ? 'One step needs' : `${needsYou} steps need`} you; I'll say when.` : ''} Nothing changes until you say go.`;
     return shell(
@@ -443,6 +451,15 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
       'My plan',
       line,
       <>
+        {blocked.length > 0 && (
+          <ul className="space-y-2 text-sm" aria-label="Needs action">
+            {blocked.map((st) => <li key={st.id} data-plan-step={st.id}>
+              <span className="font-medium">{st.title}</span>
+              <BlockedAction step={st} />
+              {st.detail && <p className="text-xs text-on-surface-variant">{st.detail}</p>}
+            </li>)}
+          </ul>
+        )}
         {todo.length > 0 && (
           <ol className="space-y-1.5 list-decimal pl-5 text-sm" aria-label="What the guide will do">
             {todo.map((st) => (
@@ -480,8 +497,8 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
           <button type="button" onClick={() => setPhase('questions')} className="inline-flex items-center gap-1.5 text-sm text-on-surface-variant hover:text-on-surface">
             <ArrowLeft className="w-4 h-4" /> Change answers
           </button>
-          <button type="button" onClick={() => (todo.length ? setPhase('run') : finished(Object.fromEntries(found.map((st) => [st.id, { status: 'done' as StepStatus, message: 'Already set up.' }]))))} className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-on-primary">
-            {todo.length ? 'Go, set it up' : 'Finish'} <ArrowRight className="w-4 h-4" />
+          <button type="button" onClick={begin} className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-on-primary">
+            {todo.length ? 'Go, set it up' : 'Recheck setup'} <ArrowRight className="w-4 h-4" />
           </button>
         </div>
       </>,
@@ -495,26 +512,33 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
       running?.waiting ? 'waiting' : 'working',
       'Setting things up',
       line,
-      <PlanRunner steps={plan} onFinished={finished} onStep={onStep} />,
+      <PlanRunner steps={plan} onFinished={finished} onStep={onStep} onVerified={setVerified} />,
       { at: running?.done ?? 0, of: plan.length, label: `${running?.done ?? 0} of ${plan.length} done` },
     );
   }
 
   const failed = Object.values(outcome).filter((r) => r.status === 'failed').length;
   const later = Object.values(outcome).filter((r) => r.status === 'skipped').length;
+  const blocked = Object.values(outcome).filter((r) => r.status === 'blocked').length;
   const revealed = plan.filter((s) => s.kind === 'api' && s.reveal && outcome[s.id]?.status === 'done');
-  const ready = USE_CASES.filter((u) => useCases.includes(u.id)).map((u) => READY[u.id]);
-  // From the state read again after the run, so a task only shows once what it needs is there.
-  const tasks = firstTasks(state, useCases);
-  const line = failed === 0 && later === 0
-    ? `All set! I'm ready to ${ready.length ? ready.join(' and ') : 'help'}. Say hi in the chat whenever you like.`
-    : `Mostly done${failed ? `: ${plural(failed, 'step')} didn't work` : ''}${later ? `${failed ? ' and' : ':'} ${later} left for later` : ''}. Run me again any time to finish ${failed + later === 1 ? 'it' : 'them'}.`;
+  const testStatus = outcome['test:main']?.status;
+  let connection = 'Chat connection untested in this run.';
+  if (testStatus === 'failed') connection = 'Model connection check failed.';
+  if (testStatus === 'done') connection = 'The selected model answered its connection test.';
+  if (verified?.chatConnectionChanged) connection = 'The assigned connection changed during setup.';
+  const chatAvailable = verified?.state.models.chatAssigned === true && !verified.chatConnectionChanged && !['failed', 'skipped'].includes(testStatus ?? '');
+  const tasks = chatAvailable && verified ? firstTasks(verified.state, useCases) : [];
+  const incomplete = failed + later + blocked > 0;
+  const remaining = [failed ? plural(failed, 'failed step') : '', later ? plural(later, 'skipped step') : '', blocked ? plural(blocked, 'blocked step') : ''].filter(Boolean).join(', ');
+  const line = incomplete ? `Setup needs attention. ${remaining}. Review the steps below and recheck when you’re ready.`
+    : 'Your requested setup steps are complete. Check the status below to see what’s available.';
   return shell(
-    failed ? 'interrupted' : 'done',
-    failed || later ? 'Nearly there' : 'Done',
+    incomplete ? 'interrupted' : 'done',
+    incomplete ? 'Nearly there' : 'Done',
     line,
     <>
-      <ul className="space-y-1 text-sm" aria-label="What was done">
+      {verified && <Readiness state={verified.state} connection={connection} searchReady={verified.searchReady} />}
+      <ul className="space-y-1 text-sm" aria-label="Setup results">
         {plan.map((step) => {
           const r = outcome[step.id];
           const status = r?.status ?? 'skipped';
@@ -525,6 +549,7 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
               <span aria-hidden className={`w-4 shrink-0 text-center ${status === 'done' ? 'text-tertiary' : status === 'failed' ? 'text-error' : 'text-on-surface-variant'}`}>{mark}</span>
               <span className="min-w-0">
                 <span className={before ? 'text-on-surface-variant' : 'text-on-surface'}>{step.title}</span>
+                {step.kind === 'blocked' && <><BlockedAction step={step} /><span className="block text-xs text-on-surface-variant">{step.detail}</span></>}
                 {r?.message && !before && !(step.kind === 'api' && step.reveal) && <span className="block text-xs text-on-surface-variant">{r.message}</span>}
               </span>
             </li>
@@ -553,18 +578,28 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
           </ul>
         </div>
       )}
-      <p className="text-sm text-on-surface-variant">For files and installed programs, choose what Octipus may access in <Link href="/settings?tab=environments" className="text-primary underline">Environments &amp; Access</Link>. Your optional <Link href="/companion" className="text-secondary underline">Companion</Link> can coordinate projects once you choose its model. Background work and permissions stay in <Link href="/settings" className="text-primary underline">Settings</Link>.</p>
-      {answers['models.embedding'] === 'skip' && <p className="text-sm text-on-surface-variant">Document search is left off for now. Add a search model in <Link href="/models" className="text-primary underline">Models</Link> when you need it.</p>}
       <div className="flex flex-wrap gap-3 text-sm">
-        <Link href="/chat?new=1" className="rounded-full bg-primary px-4 py-2 font-semibold text-on-primary">{tasks.length > 0 ? 'Ask something else' : 'Try your first chat'}</Link>
-        {failed + later > 0 && <button type="button" onClick={() => { setFormProblem(null); setPhase('questions'); setSectionIndex(0); }} className="rounded-full border border-outline-variant px-4 py-2">Change answers</button>}
-        {failed + later > 0 && (
-          <button type="button" onClick={() => void tryAgain()} className="rounded-full border border-primary/50 px-4 py-2 text-on-surface">Finish the rest</button>
+        {chatAvailable && <Link href="/chat?new=1" className="rounded-full bg-primary px-4 py-2 font-semibold text-on-primary">{tasks.length > 0 ? 'Ask something else' : 'Try your first chat'}</Link>}
+        {incomplete && <button type="button" disabled={refreshing} onClick={() => { setFormProblem(null); setPhase('questions'); setSectionIndex(0); }} className="rounded-full border border-outline-variant px-4 py-2 disabled:opacity-50">Change answers</button>}
+        {incomplete && (
+          <button type="button" disabled={refreshing} onClick={() => void tryAgain()} className="rounded-full border border-primary/50 px-4 py-2 text-on-surface disabled:opacity-50">{refreshing ? 'Checking setup…' : 'Finish the rest'}</button>
         )}
-        <button type="button" onClick={() => { setEngaged(true); setPhase('choose'); setPlan([]); setUseCases([]); doneBefore.current = new Set(); planState.current = null; }} className="rounded-full border border-outline-variant px-4 py-2 text-on-surface">Set up something else</button>
+        <button type="button" disabled={refreshing} onClick={() => { setEngaged(true); setPhase('choose'); setPlan([]); setUseCases([]); doneBefore.current = new Set(); planState.current = null; }} className="rounded-full border border-outline-variant px-4 py-2 text-on-surface disabled:opacity-50">Set up something else</button>
         {variant === 'home' && <button type="button" onClick={dismiss} className="text-on-surface-variant underline">Close the guide</button>}
       </div>
     </>,
+  );
+}
+
+function Readiness({ state, connection = 'Chat connection untested in this guide.', searchReady }: { state: OnboardingState; connection?: string; searchReady?: boolean }) {
+  const { models, heartbeat } = state;
+  return (
+    <dl className="grid gap-2 text-xs text-on-surface-variant @lg:grid-cols-2" aria-label="Current readiness">
+      <div><dt className="font-semibold text-on-surface">Chat</dt><dd>{models.chatAssigned ? 'Model assigned.' : 'A model is needed.'} {connection}</dd></div>
+      {state.isAdmin && <div><dt className="font-semibold text-on-surface">Text lanes</dt><dd>{models.textReady ? 'All five have a primary model.' : 'Some lanes lack a primary model.'} <Link href="/topics" className="underline">Topic assignments</Link></dd></div>}
+      <div><dt className="font-semibold text-on-surface">Document search</dt><dd>{searchReady === true ? 'Ready. The self-check passed.' : !models.embeddingReady ? 'Off. An embedding model is needed.' : searchReady === false ? 'Embedding model assigned. The self-check did not pass.' : 'Embedding model assigned. Readiness untested in this guide.'}</dd></div>
+      <div><dt className="font-semibold text-on-surface">Background work</dt><dd>{models.backgroundAssigned ? 'Background lane assigned.' : 'Background lane unassigned.'} {heartbeat.serverEnabled ? 'Server heartbeat on.' : 'Server heartbeat off.'}</dd></div>
+    </dl>
   );
 }
 
@@ -591,14 +626,16 @@ function ModulePicker({ modules, enabled, required, picked, onPick }: {
           const on = enabled.includes(m.id);
           const needed = !on && required.includes(m.id);
           const blocked = !on && m.blocked !== undefined;
+          const selected = picked.includes(m.id);
+          const disabled = on || needed || (blocked && !selected);
           return (
             <li key={m.id}>
-              <label className={on || needed || blocked ? 'flex gap-2 text-on-surface-variant' : 'flex gap-2 cursor-pointer'} title={m.description}>
+              <label className={disabled ? 'flex gap-2 text-on-surface-variant' : 'flex gap-2 cursor-pointer'} title={m.description}>
                 <input
                   type="checkbox"
                   className="mt-0.5 accent-primary"
-                  checked={on || needed || (!blocked && picked.includes(m.id))}
-                  disabled={on || needed || blocked}
+                  checked={on || needed || selected}
+                  disabled={disabled}
                   onChange={(e) => onPick(m.id, e.target.checked)}
                   aria-label={m.title}
                 />

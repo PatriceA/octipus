@@ -11,9 +11,11 @@ It also opens on its own page at `/onboarding`, for setting up more later.
 
 After installation, sign in at `http://localhost:3007` with the account you
 created in the terminal. Choose **Start with the basics** in the setup guide.
-It asks only about the AI model, checks the connection, and offers a
-[first task](#what-it-asks). If the terminal already configured the model, keep it: the guide
-checks the existing connection without changing its topic assignments.
+It focuses on the AI model and offers a [first task](#what-it-asks) when chat
+has a model assigned. An administrator can test a supported shared model in
+the guide. Choose **Keep the current assignments** to check an existing
+connection and preserve the topic assignments. A member can use an assigned
+shared or personal model and sees whether the connection was tested.
 
 You do not need a mailbox, an embedding model, a project folder, a second AI
 model, background agents or Companion supervision to start chatting. Those
@@ -53,9 +55,9 @@ everyone; the others come with a use case:
 | Mailbox and calendar | Run my company, Product management | Google or Microsoft |
 | Research | Research and knowledge | research agent |
 
-When something is already set up, the question says so ("Every kind of work
-already has a model") and starts from the current value. A section where
-everything is already in place is marked "set up" in the row of sections.
+When a question can use an existing setting, it starts from the current
+value. A check beside a section means you advanced after reviewing it.
+Jumping ahead in the row leaves other sections unmarked.
 
 **3. Review.** A numbered list of everything the guide will do; steps that
 need you are marked "needs you". Below it, **Already set up, left as it is**
@@ -63,23 +65,38 @@ lists what the guide found in place and will not touch, such as a connected
 mailbox, a linked chat, an agent that is already on, or a permission that is
 already Allow. Setup done by hand before the guide counts.
 
+**Needs action** lists blocked steps, the reason and who can resolve them.
+For example, an administrator must enable an install-wide module. The guide
+links to the relevant setting when you can make the change. A step that
+depends on a blocked step waits for the prerequisite before it can run.
+
 A step that depends on something already in place runs straight away. For
 example, the inbox watch needs a connected mailbox, and an already connected
 mailbox counts.
 
 **4. Set it up.** The steps run one at a time:
-- An API/local model must pass its connection check before it is assigned to
-  all work. A CLI check confirms the executable is available; the first chat
-  also checks its authentication.
+- A model must pass its connection check before it is assigned to the five
+  text lanes. The guide sends a short test message through the selected API,
+  local model or coding CLI. Provider usage charges may apply.
+- The guide reuses an enabled Ollama model only when its saved model ID and
+  server address match. Resolve a name conflict in **Models**, then retry.
+- The guide checks a saved model's provider and model ID before reusing its
+  name. A custom endpoint or credential override that the guide cannot probe
+  stays untested when you keep that connection.
 - Partial setting-write errors count as failures even when the HTTP request
-  returned 200. Failed or skipped required steps prevent marking the install
-  complete; an incomplete run is not recorded as finished onboarding.
+  returned 200. The guide reads server state again to confirm chat and model
+  assignments, requested modules, and background permissions when selected.
+  Failed, skipped and blocked steps cannot count as completed steps.
 - Save errors stay visible. A failed refresh does not retry against an old
   snapshot.
 - A failed step stops only the steps that depend on it.
-- A step that needs you waits for you: a sign-in in a popup, a chat link code
-  you type in, or something on another page. You can skip it.
-- The last screen lists what was done, what failed and what was left for later.
+- A popup sign-in or chat link code waits for you. You can skip it.
+  For work on another page, follow the link and use **Finish the rest** to
+  rebuild the plan from a fresh read.
+- The results report assignments separately from tests. For example, an
+  everyday model gives chat an assignment even when other text lanes are
+  empty. Document search requires its own self-check when selected. The
+  background status shows the model and server heartbeat prerequisites.
 
 **5. Your first task.** Below that list are up to four requests that this
 installation can do now. Each opens a chat with the text filled in; you can
@@ -87,16 +104,16 @@ change it, and nothing runs until you send it.
 
 | Request | Offered when |
 |---|---|
-| Brief me on today | your mailbox is connected |
+| Brief me on today | your mailbox is connected and the inbox module is enabled |
 | Explain one of my projects | a workspace folder is set (admins) |
 | Fix one open issue | a workspace folder is set and you picked **Build software** |
 | Research a question | you picked **Research and knowledge** |
 | Turn an idea into a spec | you picked **Product management** |
-| Plan my week, See what you can do here | always, once a chat model works |
+| Plan my week, See what you can do here | a chat model is assigned and the guide has no failed or skipped chat connection check |
 
 Run the guide again at any time: what is already in place is listed as done
-and left alone. **Finish the rest** plans again from the same answers; what the
-last run did counts as done.
+and left alone. **Finish the rest** plans again from the same answers and the
+current server state. Previously created logins are retained during a retry.
 
 ## How it works
 
@@ -139,14 +156,18 @@ last run did counts as done.
   `modules.picked` answer; picking other use cases starts it again.
 - **`GET /api/onboarding`** reports what is already set up
   (`rust/crates/octipus-api/src/routes/onboarding_state.rs`). Install-wide facts (model rows, provider
-  keys, MCP servers, CLI tools on the host) are only read for admins. Every
-  source fails soft to "not set up".
+  key availability, MCP servers, CLI tools on the host) are shown to admins.
+  The caller's chat assignment follows ordinary personal chat routing. A
+  failure reading model assignments surfaces as an error so the guide cannot
+  finish against an unavailable model registry.
 - **`GET /api/onboarding/progress`** returns only the saved progress. The home
   page reads it first, and reads the full state only when the guide is shown.
 - **`PUT /api/onboarding/progress`** saves your choices in
   `users.preferences.onboarding`, minus every secret. Secrets go straight to
   the call that stores them (settings, vault) and are cleared from the page
   once the run ends.
+  An incomplete run clears the previous completion marker so the guide can
+  appear on the home page again.
 - **`PUT /api/onboarding/standing-instructions`** writes the heartbeat's
   standing-instructions note at user level and pins it. If you already have
   one, the guide appends to it under a dated heading.

@@ -11,10 +11,10 @@ const MAX_TASKS = 4;
  * Without a chat model there is nothing to offer.
  */
 export function firstTasks(state: OnboardingState, useCases: UseCaseId[]): FirstTask[] {
-  if (!state.models.textReady) return [];
+  if (!state.models.chatAssigned) return [];
   const picked = (id: UseCaseId) => useCases.includes(id);
   const tasks: Array<FirstTask | false> = [
-    Boolean(state.mailbox) && {
+    Boolean(state.mailbox && state.modules?.enabled.includes('inbox')) && {
       id: 'brief', title: 'Brief me on today',
       prompt: 'Brief me on today: my meetings, the mail that needs an answer from me, and what is due. Only read; do not send or change anything.',
     },

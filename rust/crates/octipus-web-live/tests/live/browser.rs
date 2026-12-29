@@ -443,6 +443,6 @@ pub async fn sign_in(tab: &Tab) {
     tab.fill_labelled("Ollama model", "fake-model").await;
     tab.click(&button, "See my plan").await;
     tab.click(&button, "Go, set it up").await;
-    tab.wait(&guide("[aria-label='What was done']"), "").await;
+    tab.wait(&guide("[aria-label='Setup results']"), "").await;
     tab.wait(&guide("a"), "").await;
 }

@@ -150,9 +150,14 @@ fn progress_patch(bytes: &Bytes) -> Result<Result<Map<String, Value>, Reply>, Fa
     if let Some(a) = answers {
         patch.insert("answers".into(), Value::Object(a));
     }
-    if completed == Some(true) {
-        let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ");
-        patch.insert("completedAt".into(), json!(now.to_string()));
+    if let Some(completed) = completed {
+        let value = if completed {
+            let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ");
+            json!(now.to_string())
+        } else {
+            Value::Null
+        };
+        patch.insert("completedAt".into(), value);
     }
     Ok(Ok(patch))
 }
@@ -171,13 +176,19 @@ pub(crate) async fn write_progress(
         Ok(p) => p,
         Err(r) => return Ok(r),
     };
+    let clear: &[&str] = if patch.get("completedAt").is_some_and(Value::is_null) {
+        &["completedAt"]
+    } else {
+        &[]
+    };
     let saved: Option<Option<String>> = sqlx::query_scalar(
         "UPDATE users SET preferences = coalesce(preferences, '{}'::jsonb) || jsonb_build_object('onboarding',
-           coalesce(preferences->'onboarding', '{}'::jsonb) || $2::jsonb), updated_at = now()
+           (coalesce(preferences->'onboarding', '{}'::jsonb) || $2::jsonb) - $3::text[]), updated_at = now()
          WHERE id::text = $1 RETURNING (preferences->'onboarding')::text",
     )
     .bind(user)
     .bind(js::stringify(&Value::Object(patch)))
+    .bind(clear)
     .fetch_optional(state.db()?)
     .await?;
     Ok(Reply::ok(
@@ -312,7 +323,7 @@ mod tests {
         );
         assert_eq!(
             Value::Object(p),
-            json!({"dismissed":true,"useCases":["company"],"answers":{"a":1}})
+            json!({"dismissed":true,"useCases":["company"],"answers":{"a":1},"completedAt":null})
         );
         assert!(patch(r#"{"completed":true}"#)["completedAt"].is_string());
         assert!(progress_patch(&Bytes::from_static(br#"{"dismissed":1}"#)).is_err());
