@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pause, Pencil, Play, Plug, Trash2, Wrench } from 'lucide-react';
+import Link from 'next/link';
 import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api } from '@/lib/api';
 import type { SpaceRole } from '@/lib/workspace-context';
@@ -18,6 +19,15 @@ interface Connection {
   state: 'active' | 'paused' | 'archived' | 'orphaned';
   /** Names of the tools released for reading. */
   tools: string[];
+  /** Names of the tools released for proposing changes. */
+  proposeTools: string[];
+  changeTtlHours: number;
+}
+
+/** A tool that reads the entry a change is about; its arguments, each with the argument of the change that has the value. */
+interface Check {
+  tool: string;
+  arguments: Record<string, string>;
 }
 
 interface Definition {
@@ -31,11 +41,12 @@ interface Definition {
 
 interface Tool {
   name: string;
-  state: 'blocked' | 'read' | 'changed' | 'gone';
+  state: 'blocked' | 'read' | 'propose' | 'changed' | 'gone';
   hash: string | null;
   definition: Definition | null;
   /** What an owner released, where the server says something else now. */
   releasedDefinition: Definition | null;
+  check: Check | null;
 }
 
 const buttonClass = 'inline-flex items-center gap-1.5 px-2.5 py-1 text-[12px] rounded-xs border border-outline-variant/60 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high disabled:opacity-50 cursor-pointer';
@@ -52,6 +63,7 @@ const STATES: Record<Connection['state'], string> = {
 const TOOL_STATES: Record<Tool['state'], string> = {
   blocked: 'blocked',
   read: 'agents can read with it',
+  propose: 'agents can propose changes with it',
   changed: 'blocked: the server changed it',
   gone: 'no longer offered',
 };
@@ -149,6 +161,11 @@ function CommonFields({ connection }: { connection?: Connection }) {
       <Field label="Seconds to wait for an answer">
         {p => <input {...p} name="callTimeoutSeconds" type="number" min={5} max={600} required defaultValue={connection?.callTimeoutSeconds ?? 60} className={inputClass} />}
       </Field>
+      {connection && (
+        <Field label="Hours a proposed change waits for approval">
+          {p => <input {...p} name="changeTtlHours" type="number" min={1} max={720} required defaultValue={connection.changeTtlHours} className={inputClass} />}
+        </Field>
+      )}
     </>
   );
 }
@@ -185,16 +202,69 @@ function Form({ label, action, children, onSave, onClose }: {
   );
 }
 
-function ToolRow({ tool, path, onChanged }: { tool: Tool; path: string; onChanged: () => void }) {
+function argumentsOf(tool: Tool | undefined): string[] {
+  const schema = tool?.definition?.inputSchema as { properties?: Record<string, unknown> } | undefined;
+  return Object.keys(schema?.properties ?? {});
+}
+
+/** Releases `tool` for proposing changes, with the tool that reads the entry before and right before the change. */
+function ProposeForm({ tool, readers, onRelease, onClose, busy }: {
+  tool: Tool;
+  readers: Tool[];
+  onRelease: (check: Check | null) => void;
+  onClose: () => void;
+  busy: boolean;
+}) {
+  const [checkTool, setCheckTool] = useState(tool.check?.tool ?? readers.find(r => argumentsOf(r).some(a => argumentsOf(tool).includes(a)))?.name ?? '');
+  const own = argumentsOf(tool);
+  const reader = readers.find(r => r.name === checkTool);
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    const chosen = argumentsOf(reader).map(a => [a, String(form.get(`argument:${a}`) ?? '')]).filter(([, from]) => from);
+    onRelease(reader ? { tool: reader.name, arguments: Object.fromEntries(chosen) } : null);
+  };
+  return (
+    <form aria-label={`Release ${tool.name} for proposing changes`} onSubmit={submit} className="space-y-3 rounded-xs border border-outline-variant/40 p-2">
+      <Field label="Check the entry with" help="Octipus reads the entry when a change is proposed and again right before it runs. If it was changed in between, nothing is sent. Release the tool that reads an entry first.">
+        {p => (
+          <select {...p} autoFocus value={reader?.name ?? ''} onChange={e => setCheckTool(e.target.value)} className={inputClass}>
+            <option value="">No check: somebody else’s change can be overwritten</option>
+            {readers.map(r => <option key={r.name} value={r.name}>{r.name}</option>)}
+          </select>
+        )}
+      </Field>
+      {reader && argumentsOf(reader).map(a => (
+        <Field key={`${reader.name} ${a}`} label={`${a} of ${reader.name} comes from`}>
+          {p => (
+            <select {...p} name={`argument:${a}`} defaultValue={tool.check?.tool === reader.name ? tool.check.arguments[a] ?? '' : own.includes(a) ? a : ''} className={inputClass}>
+              <option value="">Nothing, leave it out</option>
+              {own.map(o => <option key={o} value={o}>{o} of {tool.name}</option>)}
+            </select>
+          )}
+        </Field>
+      ))}
+      <div className="flex flex-wrap gap-2">
+        <button type="submit" className={primaryClass} disabled={busy}>Release for proposing</button>
+        <button type="button" className={buttonClass} onClick={onClose}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function ToolRow({ tool, readers, path, onChanged }: { tool: Tool; readers: Tool[]; path: string; onChanged: () => void }) {
+  const [proposing, setProposing] = useState(false);
+  const proposeButton = useRef<HTMLButtonElement>(null);
+  const closeForm = () => { setProposing(false); proposeButton.current?.focus(); };
   const set = useMutation({
-    mutationFn: (mode: 'read' | 'blocked') =>
-      api.put(path, mode === 'read' ? { name: tool.name, mode, hash: tool.hash } : { name: tool.name, mode }),
-    onSuccess: onChanged,
+    mutationFn: (v: { mode: 'read' | 'propose' | 'blocked'; check?: Check | null }) =>
+      api.put(path, v.mode === 'blocked' ? { name: tool.name, mode: v.mode } : { name: tool.name, hash: tool.hash, mode: v.mode, ...(v.check && { check: v.check }) }),
+    onSuccess: (_, v) => { if (v.mode === 'propose') closeForm(); onChanged(); },
   });
   const readOnly = tool.definition?.annotations?.readOnlyHint === true;
   const release = () => {
     if (readOnly || window.confirm(`The server does not say that ${tool.name} only reads. Release it only if you know that it changes nothing.`)) {
-      set.mutate('read');
+      set.mutate({ mode: 'read' });
     }
   };
   return (
@@ -207,12 +277,25 @@ function ToolRow({ tool, path, onChanged }: { tool: Tool; path: string; onChange
             Release for reading
           </button>
         )}
+        {tool.definition && tool.state !== 'read' && (
+          <button ref={proposeButton} type="button" className={buttonClass} aria-expanded={proposing} onClick={() => setProposing(!proposing)} aria-label={`${tool.state === 'propose' ? 'Change the check' : 'Release for proposing'}: ${tool.name}`}>
+            {tool.state === 'propose' ? 'Change the check' : 'Release for proposing'}
+          </button>
+        )}
         {tool.state !== 'blocked' && (
-          <button type="button" className={buttonClass} disabled={set.isPending} onClick={() => set.mutate('blocked')} aria-label={`Block ${tool.name}`}>
+          <button type="button" className={buttonClass} disabled={set.isPending} onClick={() => set.mutate({ mode: 'blocked' })} aria-label={`Block ${tool.name}`}>
             Block
           </button>
         )}
       </div>
+      {tool.state === 'propose' && (
+        <p className="break-words text-[12px] text-on-surface-variant">
+          {tool.check ? `Checked with ${tool.check.tool} before it runs.` : 'Not checked: a change can overwrite one that somebody else made.'}
+        </p>
+      )}
+      {proposing && tool.definition && (
+        <ProposeForm tool={tool} readers={readers} busy={set.isPending} onRelease={check => set.mutate({ mode: 'propose', check })} onClose={closeForm} />
+      )}
       {tool.definition && (
         <>
           {tool.definition.title && <p className="break-words text-[12px] text-on-surface">{tool.definition.title}</p>}
@@ -254,7 +337,8 @@ function Tools({ spaceId, connection, onChanged }: { spaceId: string; connection
   return (
     <div className="border-t border-outline-variant/40 pt-2">
       <p className="text-[12px] text-on-surface-variant">
-        A tool stays blocked until you release it. Release only tools that read: an agent uses them without asking.
+        A tool stays blocked until you release it. Agents use what is released for reading without asking, so release only tools that
+        read for that. With one released for proposing they prepare a change; an owner or editor approves each before it runs.
       </p>
       {q.isPending && <p role="status" className="py-2 text-[12px]">Asking the server…</p>}
       {q.error && (
@@ -267,7 +351,7 @@ function Tools({ spaceId, connection, onChanged }: { spaceId: string; connection
       {!q.error && q.data && q.data.tools.length > 0 && (
         <ul aria-label={`Tools of ${connection.name}`} className="divide-y divide-outline-variant/40">
           {q.data.tools.map(tool => (
-            <ToolRow key={tool.name} tool={tool} path={path} onChanged={() => { void q.refetch(); onChanged(); }} />
+            <ToolRow key={tool.name} tool={tool} readers={q.data.tools.filter(t => t.state === 'read')} path={path} onChanged={() => { void q.refetch(); onChanged(); }} />
           ))}
         </ul>
       )}
@@ -305,8 +389,13 @@ function ConnectionRow({ spaceId, connection, canManage, canSetUp, onChanged, on
           {' · '}protection level {connection.protectionLevel}
         </p>
         <p className="break-words text-[12px] text-on-surface-variant">
-          {connection.tools.length ? <>Agents read with: <span className="text-on-surface">{connection.tools.join(', ')}</span></> : 'No tool is released yet.'}
+          {connection.tools.length ? <>Agents read with: <span className="text-on-surface">{connection.tools.join(', ')}</span></> : connection.proposeTools.length === 0 && 'No tool is released yet.'}
         </p>
+        {connection.proposeTools.length > 0 && (
+          <p className="break-words text-[12px] text-on-surface-variant">
+            They propose changes with: <span className="text-on-surface">{connection.proposeTools.join(', ')}</span>
+          </p>
+        )}
       </div>
       {canManage && (
         <div className="flex flex-wrap gap-2">
@@ -342,7 +431,7 @@ function ConnectionRow({ spaceId, connection, canManage, canSetUp, onChanged, on
         <Tools spaceId={spaceId} connection={connection} onChanged={() => void onChanged()} />
       )}
       {canManage && open === 'edit' && (
-        <Form label={`Edit ${connection.name}`} action="Save" onClose={close} onSave={form => saved(api.patch(path, readCommon(form)))}>
+        <Form label={`Edit ${connection.name}`} action="Save" onClose={close} onSave={form => saved(api.patch(path, { ...readCommon(form), changeTtlHours: Number(form.get('changeTtlHours')) }))}>
           <CommonFields connection={connection} />
         </Form>
       )}
@@ -360,7 +449,7 @@ function ConnectionRow({ spaceId, connection, canManage, canSetUp, onChanged, on
 
 /**
  * Space settings → Connections (docs/PROJECT-CONNECTIONS.md): MCP servers that
- * the agents of the members read through this Octipus. An administrator who is
+ * the agents of the members use through this Octipus. An administrator who is
  * an owner sets one up, owners release its tools, members see what there is.
  * The address and the login never reach the browser again.
  */
@@ -372,6 +461,12 @@ export function SpaceConnections({ spaceId, role, archived }: { spaceId: string;
     queryKey: ['space', spaceId, 'connections'],
     queryFn: () => api.get<{ connections: Connection[]; canSetUp: boolean }>(`/spaces/${spaceId}/connections`),
     enabled: role !== 'guest',
+  });
+  const openQ = useQuery({
+    queryKey: ['space', spaceId, 'changes', 'count'],
+    queryFn: () => api.get<{ changes: unknown[] }>(`/spaces/${spaceId}/changes`),
+    enabled: role !== 'guest',
+    retry: false,
   });
   if (role === 'guest') return null;
   const reload = () => Promise.all([
@@ -385,8 +480,11 @@ export function SpaceConnections({ spaceId, role, archived }: { spaceId: string;
     <section aria-label="Connections" className="space-y-2">
       <h2 ref={heading} tabIndex={-1} className="section-label focus:outline-none">connections</h2>
       <p className="text-[12px] text-on-surface-variant">
-        MCP servers that the agents of this space read through this Octipus, for every member who may ask the agent. Nobody needs a
-        login of their own, and nobody sees the one stored here.
+        MCP servers that the agents of this space use through this Octipus, for every member who may ask the agent. Nobody needs a
+        login of their own, and nobody sees the one stored here.{' '}
+        <Link href={`/spaces/${spaceId}/changes`} className="text-primary underline">
+          Proposed changes{openQ.data?.changes.length ? ` (${openQ.data.changes.length} open)` : ''}
+        </Link>
       </p>
       {q.isPending && <p role="status" className="text-[12px]">Loading…</p>}
       {q.error && (

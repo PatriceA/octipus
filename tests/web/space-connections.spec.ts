@@ -16,7 +16,7 @@ const definition = (name: string, readOnlyHint: boolean, description = `Tool ${n
   name, title: `Title of ${name}`, description, inputSchema: { type: 'object', properties: { id: { type: 'string' } } }, annotations: { readOnlyHint },
 });
 const plants = (over: Record<string, unknown> = {}) => ({
-  id: 'c1', name: 'Plants', transport: 'stdio', protectionLevel: 1, callTimeoutSeconds: 60, state: 'active', tools: [] as string[], ...over,
+  id: 'c1', name: 'Plants', transport: 'stdio', protectionLevel: 1, callTimeoutSeconds: 60, state: 'active', tools: [] as string[], proposeTools: [] as string[], changeTtlHours: 168, ...over,
 });
 const HASH = 'a'.repeat(64);
 
@@ -28,8 +28,8 @@ async function open(page: Page, role: string, { canSetUp = false, connections = 
     /** The error of a request, by method and path. */
     fail,
     tools: [
-      { name: 'list_entries', state: 'blocked', hash: HASH, definition: definition('list_entries', true), releasedDefinition: null as unknown },
-      { name: 'delete_entry', state: 'blocked', hash: HASH, definition: definition('delete_entry', false), releasedDefinition: null as unknown },
+      { name: 'list_entries', state: 'blocked', hash: HASH, definition: definition('list_entries', true), releasedDefinition: null as unknown, check: null as unknown },
+      { name: 'delete_entry', state: 'blocked', hash: HASH, definition: definition('delete_entry', false), releasedDefinition: null as unknown, check: null as unknown },
     ],
   };
   await stubAllDefaults(page);
@@ -57,7 +57,9 @@ async function open(page: Page, role: string, { canSetUp = false, connections = 
     if (path.endsWith('/tools')) {
       const tool = state.tools.find(t => t.name === body.name)!;
       tool.state = body.mode;
-      state.connections = [plants({ tools: state.tools.filter(t => t.state === 'read').map(t => t.name) })];
+      tool.check = body.check ?? null;
+      const released = (mode: string) => state.tools.filter(t => t.state === mode).map(t => t.name);
+      state.connections = [plants({ tools: released('read'), proposeTools: released('propose') })];
     } else if (method === 'PATCH') {
       const { paused, ...rest } = body;
       state.connections = [plants({ ...state.connections[0], ...rest, ...(paused === undefined ? {} : { state: paused ? 'paused' : 'active' }) })];
@@ -158,6 +160,46 @@ test('an owner releases and blocks tools, and sees what a server changed', async
   await expect(page.getByTestId('space-activity')).toContainText('connection Plants: list_entries released');
 });
 
+test('an owner releases a tool for proposing changes, with a check of the entry', async ({ authenticatedPage: page }) => {
+  const { section, state } = await open(page, 'owner', { connections: [plants()] });
+  await section.getByRole('button', { name: 'Tools of Plants' }).click();
+  const tool = section.getByRole('listitem', { name: 'delete_entry' });
+  const form = tool.getByRole('form', { name: 'Release delete_entry for proposing changes' });
+  // Without a tool that reads there is nothing to check with.
+  await tool.getByRole('button', { name: 'Release for proposing' }).click();
+  await expect(form.getByLabel('Check the entry with')).toBeFocused();
+  await expect(form.getByRole('option')).toHaveText(['No check: somebody else’s change can be overwritten']);
+  await form.getByRole('button', { name: 'Cancel' }).click();
+  await expect(tool.getByRole('button', { name: 'Release for proposing' })).toBeFocused();
+  await section.getByRole('listitem', { name: 'list_entries' }).getByRole('button', { name: 'Release for reading' }).click();
+  await expect(section).toContainText('Agents read with: list_entries');
+
+  await tool.getByRole('button', { name: 'Release for proposing' }).click();
+  // The same name is suggested.
+  await expect(form.getByLabel('Check the entry with')).toHaveValue('list_entries');
+  await expect(form.getByLabel('id of list_entries comes from')).toHaveValue('id');
+  await form.getByRole('button', { name: 'Release for proposing' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(form).toHaveCount(0);
+  await expect(tool).toContainText('agents can propose changes with it');
+  await expect(tool).toContainText('Checked with list_entries before it runs.');
+  await expect(section).toContainText('They propose changes with: delete_entry');
+  expect(state.calls.at(-1)!.body).toEqual({ name: 'delete_entry', mode: 'propose', hash: HASH, check: { tool: 'list_entries', arguments: { id: 'id' } } });
+
+  await tool.getByRole('button', { name: 'Change the check' }).click();
+  await form.getByLabel('Check the entry with').selectOption('');
+  await form.getByRole('button', { name: 'Release for proposing' }).click();
+  await expect(tool).toContainText('Not checked');
+  expect(state.calls.at(-1)!.body).toEqual({ name: 'delete_entry', mode: 'propose', hash: HASH });
+
+  await section.getByRole('button', { name: 'Edit Plants' }).click();
+  await section.getByLabel('Hours a proposed change waits for approval').fill('24');
+  await section.getByRole('button', { name: 'Save' }).click();
+  await expect(section.getByRole('form')).toHaveCount(0);
+  expect(state.calls.at(-1)!.body).toEqual({ name: 'Plants', protectionLevel: 1, callTimeoutSeconds: 60, changeTtlHours: 24 });
+  await expect(section.getByRole('link', { name: 'Proposed changes' })).toHaveAttribute('href', `/spaces/${SPACE_ID}/changes`);
+});
+
 test('a server that cannot be reached says so and can be asked again', async ({ authenticatedPage: page }) => {
   const { section, state } = await open(page, 'owner', { connections: [plants()] });
   state.fail['GET /c1/tools'] = '"Plants" cannot be reached.';
@@ -208,6 +250,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     };
     await section.getByRole('button', { name: /^Tools of/ }).click();
     await expect(section.getByRole('listitem', { name: 'delete_entry' })).toBeVisible();
+    await section.getByRole('button', { name: 'Release for proposing: delete_entry' }).click();
     await check();
     await section.getByRole('button', { name: /^Set up again/ }).click();
     await check();

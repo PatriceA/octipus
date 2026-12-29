@@ -61,6 +61,9 @@ function linkFor(n: Notification): { href: string; label: string } | null {
   if (typeof m.sessionId === 'string') {
     return { href: `/chat?session=${encodeURIComponent(m.sessionId)}`, label: typeof m.requestId === 'string' ? 'review in session' : 'open session' };
   }
+  if (typeof m.connectionChangeId === 'string' && typeof m.spaceId === 'string') {
+    return { href: `/spaces/${encodeURIComponent(m.spaceId)}/changes?change=${encodeURIComponent(m.connectionChangeId)}`, label: 'open change' };
+  }
   if (typeof m.taskId === 'string') return { href: `/tasks?list=all&task=${encodeURIComponent(m.taskId)}`, label: 'open to-do' };
   if (typeof m.requestId === 'string') return { href: '/chat', label: 'open chat' };
   return null;
@@ -84,6 +87,7 @@ function toneFor(type: string): string {
 const TYPE_LABELS: Record<string, string> = {
   spend_budget_warning: 'budget warning',
   spend_budget_paused: 'budget reached · agents paused',
+  space_change_waiting: 'to approve',
 };
 
 /** Spend-vs-limit line for a spend budget notification, from its metadata. */

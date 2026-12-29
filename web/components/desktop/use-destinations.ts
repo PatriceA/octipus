@@ -14,7 +14,7 @@ export function useDestinationGroups() {
   const dashboards = usePluginDashboards(!!user && activeWorkspace?.kind !== 'remote');
   const kind = activeWorkspace?.kind;
   const spaceEntries = activeWorkspace?.kind === 'shared' && access.role === 'owner'
-    ? [...spaceDestinations, { id: 'manage-space', title: 'Manage this space', href: `/spaces/${encodeURIComponent(activeWorkspace.id)}/settings`, aliases: 'invite member shared space budgets archive' }]
+    ? [...spaceDestinations, { id: 'manage-space', title: 'Manage this space', href: `/spaces/${encodeURIComponent(activeWorkspace.id)}/settings`, aliases: 'invite member shared space budgets archive' }, { id: 'space-changes', title: 'Changes to approve', href: `/spaces/${encodeURIComponent(activeWorkspace.id)}/changes`, aliases: 'proposed changes approve connections' }]
     : spaceDestinations;
 
   function available(entry: Destination) {

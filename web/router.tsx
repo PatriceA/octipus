@@ -124,6 +124,7 @@ const router = createBrowserRouter([
       { path: 'skills', element: <Pages.SkillsPage /> },
       { path: 'skills/proposals', element: <Pages.SkillsProposalsPage /> },
       { path: 'spaces/:id/settings', element: <Pages.SpaceSettingsPage /> },
+      { path: 'spaces/:id/changes', element: <Pages.SpaceChangesPage /> },
       { path: 'spaces/join-remote', element: <Pages.JoinRemoteSpacePage /> },
       { path: 'spaces/remote', element: <Pages.RemoteSpacePage /> },
       { path: 'workspace-setup', element: <Pages.WorkspaceSetupPage /> },
