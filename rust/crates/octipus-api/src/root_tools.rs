@@ -275,9 +275,17 @@ async fn safely<T>(
     }
 }
 
-/// `mcpSection`: each configured server, whether it is connected, its tool count.
-fn mcp_section() -> Value {
+/// `mcpSection`: each configured server, whether it is connected, its tool
+/// count. None in a shared space, whose turns may use none.
+async fn mcp_section(caller: &Caller) -> Value {
     use octipus_tools::mcp_client::{Status, bridge};
+
+    let Some(state) = caller.state.upgrade() else {
+        return json!([]);
+    };
+    if crate::turn_tools::shared(&state, caller.workspace_id.as_deref()).await {
+        return json!([]);
+    }
     let bridge = bridge();
     let tools = bridge.all_tools();
     let connections = bridge.connections();
@@ -358,7 +366,7 @@ pub(crate) async fn call(
                 report["tools"] = json!({ "callable": tools.len(), "byToolbox": by_box });
             }
             if matches!(section, "all" | "mcp") {
-                report["mcpServers"] = mcp_section();
+                report["mcpServers"] = mcp_section(caller).await;
             }
             if matches!(section, "all" | "skills") {
                 report["skills"] = safely(

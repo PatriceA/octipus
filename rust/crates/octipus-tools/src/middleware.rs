@@ -238,7 +238,7 @@ pub struct Routed {
 }
 
 /// `canPromptHuman`.
-pub(crate) fn can_prompt(caller: &Caller) -> bool {
+fn can_prompt(caller: &Caller) -> bool {
     caller.attended.unwrap_or(caller.root)
 }
 
@@ -280,6 +280,11 @@ pub struct ApprovalCall {
     pub tool_name: Option<String>,
     pub args: Option<Map<String, Value>>,
     pub scoped_args: Map<String, Value>,
+    /// An administrator approved the tool as one that only reads.
+    pub approved_read: bool,
+    /// A person confirms each call: only a grant for exactly this one, no
+    /// policy or profile, stands in for that.
+    pub each_call: bool,
 }
 
 impl ApprovalCall {
@@ -428,6 +433,7 @@ pub async fn route_approval(
         }
     }
     if space.is_none()
+        && !call.each_call
         && let Some(granted) = companion_grant(db, caller, call, level, flow_guard).await?
     {
         return Ok(granted);
@@ -443,6 +449,8 @@ pub async fn route_approval(
         );
         let allowed = space.is_none()
             && !space_source
+            // The grant for exactly this call was looked for above.
+            && !call.each_call
             && if flow_guard {
                 profile_explicitly_allows(&run.profile, &scoped)
             } else {
@@ -484,6 +492,10 @@ pub async fn route_approval(
     })
 }
 
+/// Why a background change is refused in a "Read only" environment.
+pub(crate) const READ_ONLY_BACKGROUND: &str =
+    "This environment does not allow background changes. Open Settings → Environments & Access.";
+
 /// `routeApprovalFor`'s execution-environment step: the owner's automatic
 /// approval (attended) or background policy (unattended), never for a
 /// remote turn (the caller filters). A flow-guard ask passes only an
@@ -501,16 +513,17 @@ fn environment_step(
     if *level == Level::Deny && !(env.account && source.as_deref() == Some("manifest")) {
         return None;
     }
-    let read = octipus_agent::swarm::is_read_call(&octipus_agent::swarm::SpaceToolCall {
-        tool_id: &call.tool_id,
-        action: &call.action,
-        tool_name: call.tool_name.as_deref(),
-    });
+    let read = call.approved_read
+        || octipus_agent::swarm::is_read_call(&octipus_agent::swarm::SpaceToolCall {
+            tool_id: &call.tool_id,
+            action: &call.action,
+            tool_name: call.tool_name.as_deref(),
+        });
     if background && env.background == "deny" && !read {
         return Some(Routed {
             route: Route::Deny,
             level: Level::Deny,
-            reason: Some("This environment does not allow background changes. Open Settings → Environments & Access.".into()),
+            reason: Some(READ_ONLY_BACKGROUND.into()),
             source: Some("space-role".into()),
         });
     }
@@ -519,7 +532,7 @@ fn environment_step(
     } else {
         env.approval_automatic
     };
-    if automatic && (!flow_guard || (env.network && env.allow_data_transfer)) {
+    if automatic && !call.each_call && (!flow_guard || (env.network && env.allow_data_transfer)) {
         *level = Level::Allow;
         *source = Some(env.source());
         *reason = Some("Owner-approved environment policy".into());
@@ -1093,6 +1106,7 @@ pub async fn dispatch(
         tool_name: Some(name.into()),
         args: Some(args.clone()),
         scoped_args: group.profile_args(name, args, ctx),
+        ..ApprovalCall::default()
     };
     let decision =
         route_approval(db, caller, &call, check.level, check.reason, check.source).await?;

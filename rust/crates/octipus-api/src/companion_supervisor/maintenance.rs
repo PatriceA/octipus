@@ -267,6 +267,7 @@ pub(crate) async fn run(
             tool_name: Some("run".into()),
             args: Some(args.clone()),
             scoped_args: args,
+            ..ApprovalCall::default()
         },
         checked.level,
         checked.reason,

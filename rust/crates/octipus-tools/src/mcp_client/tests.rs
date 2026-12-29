@@ -251,6 +251,42 @@ async fn a_space_turn_is_told_of_no_server() {
     // The id it asked for itself, and nothing about whether it exists.
     assert_eq!(seen[1].matches("fake").count(), 1, "{}", seen[1]);
     assert!(seen[1].contains("MCP server 'fake' not found or not connected."));
+
+    // Any other call is refused alike, whether what it names exists or not.
+    let context = crate::ToolContext {
+        user_id: "u".into(),
+        agent_id: "a".into(),
+        in_space: true,
+        ..crate::ToolContext::default()
+    };
+    let bridge = Arc::new(Bridge::default());
+    let mut hidden = server.as_object().cloned().unwrap();
+    hidden.insert("toolExposure".into(), json!({"b": "hidden"}));
+    bridge.connect(hidden).await.map(|_| ()).unwrap();
+    let call = |server: &str, tool: &str| json!({"server_id": server, "tool_name": tool});
+    let mut refusals = std::collections::HashSet::new();
+    for (name, args) in [
+        ("mcp__fake__a", json!({})),
+        ("mcp__fake__c", json!({})),
+        ("mcp_call_tool", call("fake", "a")),
+        ("mcp_call_tool", call("fake", "b")),
+        ("mcp_call_tool", call("other", "a")),
+        ("mcp_app_call", call("fake", "a")),
+        (
+            "mcp_read_resource",
+            json!({"server_id": "fake", "uri": "x"}),
+        ),
+        ("mcp_get_prompt", json!({"server_id": "fake", "name": "x"})),
+    ] {
+        let refused = bridge
+            .dispatch(name, args.as_object().unwrap(), &context, &policy, false)
+            .await
+            .unwrap_err();
+        assert!(matches!(refused, crate::ToolError::NotExecuted(_)));
+        refusals.insert(refused.message().to_owned());
+    }
+    bridge.disconnect_all().await;
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
 }
 
 #[derive(Default)]

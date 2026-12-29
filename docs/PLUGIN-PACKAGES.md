@@ -203,8 +203,17 @@ breaker all apply. Nothing a contribution does waves a call through.
 A call by an agent takes every check of that turn's other tools as well: the
 [flow guard](FLOW-GUARD.md), the execution environment, a read-only turn, and in
 a shared space the membership. A `write` or `external` tool asks the person of
-an attended chat. In a [shared space](SPACES.md) no agent is offered a package's
-tools and each call is refused.
+an attended chat. Each call of an `external` tool is confirmed by itself: no
+rule, no environment that approves automatically and no approval of a whole
+pipeline or companion goal covers it, only an approval of exactly this call.
+A tool approved as `read` also runs in the background of an environment set to
+[Read only](EXECUTION_ENVIRONMENTS.md).
+
+A [shared space](SPACES.md) has nothing of a package: no tool, slash command,
+prompt section or turn context, and each call is refused. A [model](#model-providers)
+that a package provides is a model like any other there: sub-agents of a space
+use it where an administrator bound it, and each tool it asks for takes the
+checks of the space.
 
 ```json
 {
@@ -281,6 +290,7 @@ the tool gets `{ "text": "<args>" }`.
 The call is the user's: their permission rules apply, a `write` tool asks
 them where the client can show an approval (web, TUI, messaging apps) and is
 refused where it cannot (the REST API), and an `external` one always asks.
+In a shared space the command is unknown and `/help` does not list it.
 
 Names are lower-case `a-z0-9-` (at most 32 characters). A package may not
 take a name Octipus or an extension uses (`/help`, `/status`, …), another
@@ -2900,4 +2910,4 @@ capability limits, update review and recovery. Approval is bound to package byte
 changing source does not silently inherit approval. Protected saved data is retained
 while approval is renewed.
 
-**Last updated 2026-12-28.** Model providers added from the source and its tests; the rest was checked on 2026-12-21 without running the examples.
+**Last updated 2026-12-29.** Contributions and model providers checked against the source and its tests; the rest was checked on 2026-12-21 without running the examples.

@@ -12,9 +12,12 @@ use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, StatusCode};
+use octipus_plugins::PluginError;
 use octipus_plugins::registry::server_id;
 use octipus_plugins::service::PackageRow;
+use octipus_tools::ToolError;
 use octipus_tools::mcp_client::dispatch::Declared;
+use octipus_tools::middleware::credential_refusal;
 use octipus_tools::permissions::{Level, Permission, Rules, Scope, check};
 use serde_json::{Map, Value, json};
 
@@ -153,7 +156,7 @@ pub(super) async fn call_tool(
         state, rt, &row.name, tool, args, user, workspace, kind, session,
     )
     .await
-    .map_err(CallError::Other)
+    .map_err(|e| CallError::Other(e.message().to_owned()))
 }
 
 /// The authorized call itself, with the host token of `kind`.
@@ -168,7 +171,7 @@ async fn run_tool(
     workspace: Option<&str>,
     kind: HostCallKind,
     session: Option<&str>,
-) -> Result<Value, String> {
+) -> Result<Value, ToolError> {
     let server = server_id(package);
     let ctx = HostCallContext {
         user_id: user,
@@ -192,7 +195,11 @@ async fn run_tool(
     rt.servers
         .call(&rt.svc, &server, tool, &Value::Object(args.clone()), meta)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| match e {
+            // The checks before the tool runs.
+            PluginError::Load(m) => ToolError::NotExecuted(m),
+            other => ToolError::Failed(other.to_string()),
+        })
 }
 
 /// A tool call of an agent's turn in `session`: `authorize` judges it as any
@@ -209,21 +216,28 @@ pub(crate) async fn call_in_turn<F>(
     session: &str,
     kind: HostCallKind,
     authorize: impl FnOnce(String, Declared) -> F + Send,
-) -> Result<Value, String>
+) -> Result<Value, ToolError>
 where
-    F: Future<Output = Result<(), String>> + Send,
+    F: Future<Output = Result<(), ToolError>> + Send,
 {
-    let rt = runtime(state).await.map_err(|f| f.to_string())?;
+    if let Some(refusal) = credential_refusal("mcp", tool, args) {
+        return Err(ToolError::NotExecuted(refusal));
+    }
+    let unread = |f: Failure| ToolError::NotExecuted(f.to_string());
+    let rt = runtime(state).await.map_err(unread)?;
     let row = find_row(&rt, pkg)
         .await
-        .map_err(|f| f.to_string())?
-        .ok_or_else(|| format!("Plugin package {pkg} is not installed"))?;
+        .map_err(unread)?
+        .ok_or_else(|| ToolError::NotExecuted(format!("Plugin package {pkg} is not installed")))?;
     let action = format!("{}.{tool}", server_id(&row.name));
     let effect = tool_effect(&row.manifest, tool).ok_or_else(|| {
-        format!("Permission denied for mcp.{action}: the plugin package does not declare this tool")
+        ToolError::NotExecuted(format!(
+            "Permission denied for mcp.{action}: the plugin package does not declare this tool"
+        ))
     })?;
     let declared = Declared {
         default_level: default_level(effect),
+        read: effect == "read",
         external: effect == "external",
     };
     authorize(action, declared).await?;

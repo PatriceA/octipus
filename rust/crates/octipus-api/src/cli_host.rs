@@ -1262,6 +1262,7 @@ impl Host {
             tool_name: Some(name.clone()),
             args: Some(input.clone()),
             scoped_args: input.clone(),
+            ..ApprovalCall::default()
         };
         let routed = route_approval(&self.db, &caller, &call, level, check.reason, check.source)
             .await
@@ -1901,7 +1902,8 @@ impl RunHost for Host {
             let Some(state) = self.state.upgrade() else {
                 return Vec::new();
             };
-            let sections = crate::agent_host::plugin_sections(&state, &role).await;
+            let sections =
+                crate::agent_host::plugin_sections(&state, self.workspace.as_deref(), &role).await;
             sections
                 .into_iter()
                 .map(|(_, text)| text.trim_start().to_owned())

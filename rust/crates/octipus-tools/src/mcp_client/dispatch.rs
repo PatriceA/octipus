@@ -78,6 +78,8 @@ impl Authorization for TurnAuthorization<'_> {
 /// What the manifest of a plugin package declares about one of its tools.
 pub struct Declared {
     pub default_level: crate::permissions::Level,
+    /// An administrator approved the tool as one that only reads.
+    pub read: bool,
     /// The effect leaves this install: a person confirms each call.
     pub external: bool,
 }
@@ -94,7 +96,7 @@ impl TurnAuthorization<'_> {
         declared: Option<Declared>,
     ) -> BoxFuture<'a, Result<(), ToolError>> {
         Box::pin(async move {
-            use crate::middleware::{ApprovalCall, Route, route_approval};
+            use crate::middleware::{ApprovalCall, READ_ONLY_BACKGROUND, Route, route_approval};
             use crate::permissions::{Level, Permission, check};
 
             let (caller, scope) = self.caller_and_scope(context).await?;
@@ -109,6 +111,7 @@ impl TurnAuthorization<'_> {
                 return Err(ToolError::NotExecuted(refused));
             }
             let external = declared.as_ref().is_some_and(|d| d.external);
+            let read = declared.as_ref().is_some_and(|d| d.read);
             let manifest = declared.map(|d| Permission {
                 action: "call",
                 description: "",
@@ -154,8 +157,10 @@ impl TurnAuthorization<'_> {
                 tool_name: Some(action.into()),
                 args: Some(arguments.clone()),
                 scoped_args: arguments.clone(),
+                approved_read: read,
+                each_call: external,
             };
-            let mut decision = route_approval(
+            let decision = route_approval(
                 self.db,
                 &caller,
                 &call,
@@ -165,18 +170,20 @@ impl TurnAuthorization<'_> {
             )
             .await
             .map_err(|e| ToolError::NotExecuted(e.message().to_owned()))?;
-            // An environment's automatic approval does not cover it either.
-            if external && decision.route == Route::Execute && decision.level == Level::Allow {
-                decision.route = if crate::middleware::can_prompt(&caller) {
-                    Route::AskHuman
-                } else {
-                    Route::Blocked
-                };
-            }
             let source = match decision.route {
+                Route::Deny if decision.reason.as_deref() == Some(READ_ONLY_BACKGROUND) => {
+                    return Err(ToolError::NotExecuted(format!(
+                        "Permission denied for mcp.{action}: {READ_ONLY_BACKGROUND} An MCP tool counts as a change whatever its name says; only a plugin tool approved as \"read\" does not. To allow it, set the environment's background work to Ask or Automatic, or run this in another environment."
+                    )));
+                }
                 Route::Deny => {
                     return Err(ToolError::NotExecuted(format!(
                         "Permission denied for mcp.{action}"
+                    )));
+                }
+                Route::Blocked if external => {
+                    return Err(ToolError::NotExecuted(format!(
+                        "mcp.{action}: Approval required: this tool acts outside Octipus, so a person confirms each call, and nobody can be asked in this run."
                     )));
                 }
                 Route::Blocked => {
@@ -313,6 +320,20 @@ fn optional_arguments(args: &Map<String, Value>) -> Result<Option<&Map<String, V
         .transpose()
 }
 
+/// The refusal of the call `name` of a turn that may use none of the install's
+/// servers and plugin packages. It is the same for each, before anything is
+/// looked up: it does not tell what exists. The two lists are answered, empty.
+#[must_use]
+pub fn refused_in_space(name: &str, context: &ToolContext) -> Option<ToolError> {
+    let list = matches!(name, "mcp_list_tools" | "mcp_list_resources");
+    (withheld(context) && !list).then(|| {
+        ToolError::NotExecuted(
+            "The MCP servers and plugin packages of this install cannot be used in a shared space."
+                .into(),
+        )
+    })
+}
+
 /// Whether the caller may call none of the install's servers, so that their
 /// names are not shown either: a turn of a shared space.
 fn withheld(context: &ToolContext) -> bool {
@@ -435,6 +456,9 @@ impl Bridge {
             return Err(ToolError::NotExecuted(
                 "MCP requires an authenticated execution context".into(),
             ));
+        }
+        if let Some(refused) = refused_in_space(name, context) {
+            return Err(refused);
         }
         if let Some(refusal) = crate::middleware::credential_refusal("mcp", name, args) {
             return Err(ToolError::NotExecuted(refusal));

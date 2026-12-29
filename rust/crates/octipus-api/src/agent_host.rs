@@ -295,8 +295,16 @@ pub(crate) fn install_root(root: &str) -> PathBuf {
 }
 
 /// `pluginPromptSections(role)` plus what loaded in-process plugins add
-/// (`hook_prompt_sections`); none when the plugin runtime is unavailable.
-pub(crate) async fn plugin_sections(state: &Arc<AppState>, role: &str) -> Vec<(String, String)> {
+/// (`hook_prompt_sections`); none when the plugin runtime is unavailable, and
+/// none in a shared `workspace`, whose turns may use no plugin's tool.
+pub(crate) async fn plugin_sections(
+    state: &Arc<AppState>,
+    workspace: Option<&str>,
+    role: &str,
+) -> Vec<(String, String)> {
+    if crate::turn_tools::shared(state, workspace).await {
+        return Vec::new();
+    }
     let Ok(rt) = state.plugins().await else {
         return Vec::new();
     };
@@ -1465,6 +1473,12 @@ async fn root_setup(
     } else {
         crate::workspace_project::instructions(&db, &session_id).await?
     };
+    let plugin_sections = plugin_sections(
+        &state,
+        workspace.as_deref(),
+        octipus_agent::prompt::ROOT_ROLE,
+    )
+    .await;
     let workspace_repositories = if supervisor.is_some() {
         crate::workspace_project::repositories(&db, workspace.as_deref()).await?
     } else {
@@ -1643,7 +1657,7 @@ async fn root_setup(
         modules_on: s.modules_on,
         extra_context,
         attached,
-        plugin_sections: plugin_sections(&state, octipus_agent::prompt::ROOT_ROLE).await,
+        plugin_sections,
         workspace_instructions,
         workspace_repositories,
         companion_tools: if companion.maintenance {

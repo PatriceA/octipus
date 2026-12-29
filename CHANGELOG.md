@@ -86,6 +86,44 @@ labels reflect blast radius, not contract guarantees.
     (`http://localhost:3008`) call the API with your cookies.
   - The web app loads its fonts from Octipus instead of Google Fonts.
 
+- **Browser tools keep off Octipus itself.** The tools that work in your own
+  signed-in browser refuse every tab, frame and address that shows Octipus, also
+  after a redirect and whatever you allowed, and never return its session cookie.
+  That covers the ports `docker-compose.yml` publishes, IP addresses and names of
+  your own network; set `PUBLIC_URL` if you open Octipus under a public name.
+  Update, then reload the browser extension (2.3.0, Chrome 106 or newer). See
+  [BROWSER-EXTENSION.md](docs/BROWSER-EXTENSION.md#security).
+- **Plugin tools take every check of a turn.** A plugin package's tool called by an
+  agent now also goes through the flow guard, the execution environment and the
+  rules of a shared space, and a tool that needs an approval asks you in the chat
+  instead of being refused. What plugins and MCP servers answer, errors included,
+  counts as text from outside. A tool with an effect outside Octipus (`external`) is
+  confirmed for each call: an approval of a whole pipeline or goal and an environment
+  that approves automatically no longer cover it. See [PLUGIN-PACKAGES.md](docs/PLUGIN-PACKAGES.md#contributions).
+- **No MCP tool counts as reading by its name.** In a shared space, a tool of the
+  install's MCP servers ran for owners and editors when its name began like a read,
+  such as `get_…`. Its name and its own hints prove nothing, so all of them are
+  refused there now. Commenters, guests and viewers could not call them before
+  either. In your personal workspace this changes schedules and other background
+  work in an environment set to **Read only**: MCP tools whose name begins like a
+  read ran there and are now refused, with how to allow them. Plugin tools that an
+  administrator approved as `read` still run. See [SPACES.md](docs/SPACES.md) and
+  [EXECUTION_ENVIRONMENTS.md](docs/EXECUTION_ENVIRONMENTS.md).
+- **A shared space does not show the install's MCP servers and plugins.** Its agents
+  could learn the names of servers, tools and plugin tools they may not call. Prompt
+  sections and slash commands of plugins are gone there too, as they could not work.
+- **Last words of an MCP server go to administrators only.** What a server wrote
+  before it failed was handed to whoever called it, with logins in it. The caller now
+  gets a plain sentence; the MCP page and the log show the lines with logins masked.
+
+### Fixed
+
+- **MCP servers may log.** A local MCP server that wrote a line to its error output
+  failed every call in progress. Such lines are now ignored unless you switch on
+  "Treat stderr output as an error" for the server, which was the default. Servers
+  you added on the MCP page before have it switched on: add them again without it
+  if their calls fail.
+
 ## v0.9.0 — The Rust backend (2026-12-29)
 
 **0.9.0 is the first release with the Rust backend.** The API, gateway,
@@ -318,29 +356,6 @@ native installer no longer has to build from source.
 
 - **A tool called through the API works again after a call that was cut off.** Every
   later call of the same person that way failed until an admin cleaned the database.
-
-- **Browser tools keep off Octipus itself.** The tools that work in your own
-  signed-in browser refuse every tab, frame and address that shows Octipus, also
-  after a redirect and whatever you allowed, and never return its session cookie.
-  That covers the ports `docker-compose.yml` publishes, IP addresses and names of
-  your own network; set `PUBLIC_URL` if you open Octipus under a public name.
-  Update, then reload the browser extension (2.3.0, Chrome 106 or newer). See
-  [BROWSER-EXTENSION.md](docs/BROWSER-EXTENSION.md#security).
-
-- **Plugin tools take every check of a turn.** A plugin package's tool called by an
-  agent now also goes through the flow guard, the execution environment and the
-  rules of a shared space, and a tool that needs an approval asks you in the chat
-  instead of being refused. What plugins and MCP servers answer counts as text from
-  outside. See [PLUGIN-PACKAGES.md](docs/PLUGIN-PACKAGES.md#contributions).
-
-- **No MCP tool counts as reading by its name.** In a shared space, a tool of the
-  install's MCP servers ran for owners and editors when its name began like a read,
-  such as `get_…`. Its name and its own hints prove nothing, so all of them are
-  refused there now. Commenters, guests and viewers could not call them before
-  either. See [SPACES.md](docs/SPACES.md).
-
-- **A shared space does not show the install's MCP servers.** Its agents could list
-  the names of servers, tools and plugin tools they may not call.
 
 - **Background work on protected content stays on local models.** With protection levels
   on, some calls beside the chat's own answer did not know the level of what they sent:
@@ -1056,12 +1071,6 @@ native installer no longer has to build from source.
   stayed broken.
 - An answer of a model that breaks off halfway is asked for again, as after a refused
   connection. It ended the turn.
-
-- **MCP servers may log.** A local MCP server that wrote a line to its error output
-  failed every call in progress. Such lines are now ignored unless you switch on
-  "Treat stderr output as an error" for the server, which was the default. Servers
-  you added on the MCP page before have it switched on: add them again without it
-  if their calls fail.
 - **The setup import no longer copies some secrets.** A key in the query of a
   web address given as a command argument, and passwords or keys written in
   `CLAUDE.md` or `AGENTS.md`, were taken over. Such lines are now left out and

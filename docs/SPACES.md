@@ -665,7 +665,10 @@ A member's private chat in a space runs the agent in the space.
   servers and plugin packages have no reads here: neither a tool's name nor the
   server's `readOnlyHint` proves that it only reads, so each of their tools
   counts as a write and is refused, for every role and whatever a permission
-  rule allows. A turn in a space is not told their names either. A coding agent's
+  rule allows. The refusal is the same sentence whether or not the named server
+  or tool exists. A turn in a space is not told their names either: not in its
+  tools or `capabilities`, and no package adds a prompt section, a slash command
+  or a line of `/help` there. A coding agent's
   configuration under the space's files (`.claude/`, `.codex/`, `.gemini/`,
   `.agents/`, `.vibe/`, `.mcp.json`) is never written, by the file tools or a
   CLI model's native writes: a CLI model run in the space would read it.
@@ -1330,4 +1333,4 @@ own page says who may do what, how tools are released, and how to try it:
 
 See [API.md → Spaces](API.md#spaces).
 
-**Last updated 2026-12-28.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
+**Last updated 2026-12-29.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

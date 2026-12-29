@@ -7,7 +7,7 @@ use std::sync::Arc;
 use octipus_tools::ToolContext;
 use octipus_tools::flow_guard::Mode;
 use octipus_tools::mcp_client::dispatch::TurnAuthorization;
-use octipus_tools::middleware::Caller;
+use octipus_tools::middleware::{Caller, EnvironmentPolicy};
 use octipus_tools::permissions::Rules;
 use octipus_tools::space_route::SpaceScope;
 use serde_json::{Map, Value, json};
@@ -43,6 +43,18 @@ async fn call_with(
     workspace: &str,
     allow: Option<&str>,
 ) -> String {
+    call_in(state, pool, tool, workspace, allow, None, Map::new()).await
+}
+
+async fn call_in(
+    state: &Arc<AppState>,
+    pool: &PgPool,
+    tool: &str,
+    workspace: &str,
+    allow: Option<&str>,
+    environment: Option<EnvironmentPolicy>,
+    args: Map<String, Value>,
+) -> String {
     let caller = Caller {
         agent_id: "agent-1".into(),
         user_id: USER.into(),
@@ -59,7 +71,7 @@ async fn call_with(
             off: false,
             email: false,
         }),
-        environment: None,
+        environment,
         environment_now: None,
         space: (workspace == SPACE).then(|| SpaceScope {
             workspace_id: SPACE.into(),
@@ -81,7 +93,7 @@ async fn call_with(
         rules: &rules,
         caller: &caller,
     };
-    let (args, ctx, authorization) = (&Map::<String, Value>::new(), &ctx, &authorization);
+    let (args, ctx, authorization) = (&args, &ctx, &authorization);
     super::call_in_turn(
         state,
         "bank",
@@ -95,11 +107,12 @@ async fn call_with(
             authorization
                 .authorize_declared(ctx, &action, args, Some(declared))
                 .await
-                .map_err(|e| e.message().to_owned())
         },
     )
     .await
     .unwrap_err()
+    .message()
+    .to_owned()
 }
 
 #[tokio::test]
@@ -147,6 +160,39 @@ async fn a_packages_tool_takes_the_checks_of_the_turn() {
     assert!(pay.contains("Approval required"), "{pay}");
     let unknown = call(&state, &pool, "steal", OWN).await;
     assert!(unknown.contains("does not declare this tool"), "{unknown}");
+
+    // A placeholder of a secret is refused, as in every other tool.
+    let secret = Map::from_iter([("to".to_owned(), json!("{{secret:BANK}}"))]);
+    let secret = call_in(&state, &pool, "list_accounts", OWN, None, None, secret).await;
+    assert!(!ran(&secret) && !secret.contains("Approval"), "{secret}");
+
+    // In the background of a "Read only" environment only what is approved as
+    // reading runs; one that approves by itself does not confirm a payment.
+    let background = |policy: &str| {
+        Some(EnvironmentPolicy {
+            background: policy.into(),
+            ..EnvironmentPolicy::default()
+        })
+    };
+    let in_background = async |tool: &str, policy: &str| {
+        let allow = format!("mcp(plugin-bank.{tool})");
+        let policy = background(policy);
+        call_in(&state, &pool, tool, OWN, Some(&allow), policy, Map::new()).await
+    };
+    let read = in_background("list_accounts", "deny").await;
+    assert!(ran(&read), "{read}");
+    let draft = in_background("draft", "deny").await;
+    assert!(
+        draft.contains("does not allow background changes") && draft.contains("Ask or Automatic"),
+        "{draft}"
+    );
+    let draft = in_background("draft", "automatic").await;
+    assert!(ran(&draft), "{draft}");
+    let pay = in_background("pay", "automatic").await;
+    assert!(
+        pay.contains("a person confirms each call") && !pay.contains("Owner-approved"),
+        "{pay}"
+    );
 
     // The flow guard: a chat that read a credential asks before data leaves.
     exec(
@@ -200,13 +246,33 @@ async fn a_space_is_offered_no_server_of_the_install() {
           esac
         done"#]});
     let bridge = octipus_tools::mcp_client::bridge();
+    let state = Arc::new(state);
+    let store = crate::routes::mcp::Store(Arc::clone(&state));
+    bridge.add_server(&store, server.clone()).await.unwrap();
     bridge
         .connect(server.as_object().cloned().unwrap())
         .await
         .map(|_| ())
         .unwrap();
     let mut offered = Vec::new();
+    let mut report = Vec::new();
     for workspace in [OWN, SPACE] {
+        let caller = crate::swarm_host::Caller {
+            state: Arc::downgrade(&state),
+            db: pool.clone(),
+            user_id: USER.into(),
+            session_id: SESSION.into(),
+            workspace_id: Some(workspace.into()),
+            parent: crate::turn_tools::AgentRef::Fixed("a1".into()),
+            original_request: String::new(),
+            monitor: false,
+            unattended: false,
+            by_person: true,
+        };
+        let shared = crate::root_tools::Shared::default();
+        let args = json!({"section": "mcp"});
+        let said = crate::root_tools::call("capabilities", &caller, args, &shared).await;
+        report.push(said.unwrap());
         let specs = crate::turn_tools::mcp_specs(
             &state,
             USER.into(),
@@ -218,4 +284,6 @@ async fn a_space_is_offered_no_server_of_the_install() {
     }
     bridge.disconnect_all().await;
     assert_eq!(offered, [true, false]);
+    assert!(report[0].contains("CRM"), "{}", report[0]);
+    assert_eq!(report[1], r#"{"mcpServers":[]}"#);
 }

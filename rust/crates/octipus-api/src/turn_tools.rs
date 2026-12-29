@@ -56,7 +56,7 @@ use octipus_tools::knowledge::{
 };
 use octipus_tools::mcp_client::{
     bridge,
-    dispatch::{META_TOOLS, TurnAuthorization, meta_tools},
+    dispatch::{META_TOOLS, TurnAuthorization, meta_tools, refused_in_space},
 };
 use octipus_tools::messaging::MessagingHost;
 use octipus_tools::middleware::{Caller, DispatchError, dispatch};
@@ -1306,6 +1306,7 @@ pub(crate) async fn run_shell_checked(
         tool_name: Some("run".into()),
         args: Some(args.clone()),
         scoped_args: group.profile_args("run", &args, &ctx),
+        ..octipus_tools::middleware::ApprovalCall::default()
     };
     let decision = octipus_tools::middleware::route_approval(
         &t.db,
@@ -1770,7 +1771,7 @@ fn plugin_tool_name(t: &octipus_plugins::registry::PluginTool) -> String {
 
 /// Whether `workspace` is a shared space, whose turns may call no server of the
 /// install and so are not told of any. Unreadable: as if it were.
-async fn shared(state: &AppState, workspace: Option<&str>) -> bool {
+pub(crate) async fn shared(state: &AppState, workspace: Option<&str>) -> bool {
     let Some(workspace) = workspace else {
         return false;
     };
@@ -1878,15 +1879,23 @@ impl Tools {
         args: &Map<String, Value>,
         ctx: &ToolContext,
         authorization: &TurnAuthorization<'_>,
-    ) -> Result<Value, String> {
-        let state = self.state.upgrade().ok_or("server is shutting down")?;
-        let rt = state.plugins().await.map_err(|f| f.to_string())?;
+    ) -> Result<Value, ToolError> {
+        let not_run = |why: String| ToolError::NotExecuted(why);
+        // Before the lookup: the answer would tell which tools exist.
+        if let Some(refused) = refused_in_space(name, ctx) {
+            return Err(refused);
+        }
+        let state = self
+            .state
+            .upgrade()
+            .ok_or_else(|| not_run("server is shutting down".into()))?;
+        let rt = state.plugins().await.map_err(|f| not_run(f.to_string()))?;
         let tool = rt
             .servers
             .tools()
             .into_iter()
             .find(|t| plugin_tool_name(t) == name)
-            .ok_or_else(|| format!("Unknown direct MCP tool: {name}"))?;
+            .ok_or_else(|| not_run(format!("Unknown direct MCP tool: {name}")))?;
         let t = &self.turn;
         let kind = if t.trigger == "user" && !t.session_id.is_empty() {
             crate::routes::plugin_host::HostCallKind::Agent
@@ -1906,7 +1915,6 @@ impl Tools {
                 authorization
                     .authorize_declared(ctx, &action, args, Some(declared))
                     .await
-                    .map_err(|error| error.message().to_owned())
             },
         )
         .await
@@ -2500,10 +2508,11 @@ impl Tools {
             bridge()
                 .dispatch(name, &args, &ctx, &authorization, false)
                 .await
-                .map_err(|error| error.message().to_owned())
         };
-        // What a server answers is text from outside, as a web page is.
-        if result.is_ok() && caller.flow.is_some() {
+        // What a server answers is text from outside, as a web page is, also
+        // when it answers with an error.
+        let answered = !matches!(result, Err(ToolError::NotExecuted(_)));
+        if answered && caller.flow.is_some() {
             octipus_tools::flow_guard::observe(
                 &self.db,
                 &caller.session_id,
@@ -2513,7 +2522,7 @@ impl Tools {
             )
             .await;
         }
-        result
+        result.map_err(|error| error.message().to_owned())
     }
 }
 

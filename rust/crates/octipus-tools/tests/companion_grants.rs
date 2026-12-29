@@ -38,6 +38,7 @@ fn shell(command: &str, cwd: &str) -> ApprovalCall {
         tool_name: Some("run".into()),
         args: Some(args.clone()),
         scoped_args: args,
+        ..ApprovalCall::default()
     }
 }
 
@@ -48,6 +49,7 @@ fn companion(name: &str) -> ApprovalCall {
         tool_name: Some(name.into()),
         args: Some(Map::new()),
         scoped_args: Map::new(),
+        ..ApprovalCall::default()
     }
 }
 
