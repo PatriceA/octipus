@@ -16,10 +16,15 @@ export interface OnboardingState {
   /** The install-wide "setup finished" flag (`_system.setupComplete`). */
   setupComplete: boolean;
   models: {
-    /** Every text lane has a primary model. */
+    /** A model resolves for the caller's ordinary personal chat. Credentials have their own check. */
+    chatAssigned: boolean;
+    /** The install has a model assigned to the background lane. */
+    backgroundAssigned: boolean;
+    /** Every install text lane has a primary assignment. */
     textReady: boolean;
     /** Admin-only connection details for checking the existing chat model; never a key value. */
     connection?: { provider: string; modelId: string; endpoint?: string; apiKeyRef?: string };
+    /** Search has an embedding model assigned. Its self-check is separate. */
     embeddingReady: boolean;
     /** `verify` is bound to a different model from `build`. */
     verifySeparate: boolean;
@@ -66,7 +71,7 @@ export interface OnboardingState {
   modules: {
     enabled: string[];
     byUseCase: Partial<Record<UseCaseId, Array<{ id: string; title: string }>>>;
-    /** Every module, for the guide's picker (admins). */
+    /** Module names and prerequisites. Only admins can use the picker. */
     available?: Array<{ id: string; title: string; description: string; blocked?: string }>;
   };
   progress: OnboardingProgress;
@@ -149,8 +154,10 @@ export type PlanStep =
   | (StepBase & { kind: 'connect'; start: ApiCall; doneWhen: ConnectCheck })
   /** A code the person types in (a chat link code). */
   | (StepBase & { kind: 'code'; call: { method: 'POST'; path: string; field: string }; prompt: string })
-  /** Something to do elsewhere; the guide links there. */
-  | (StepBase & { kind: 'todo'; href: string })
+  /** Something the guide cannot do. Replanning uses server state to determine if it is resolved. */
+  | (StepBase & { kind: 'blocked'; owner: 'admin' | 'user'; action?: { href: string; label: string } })
+  /** Read live state and verify that the requested model assignments and modules are present. */
+  | (StepBase & { kind: 'verify'; modules: Array<{ id: string; title: string }>; bindings: Record<string, string>; documentSearch: boolean; heartbeat: boolean })
   /** Already in place before the guide ran: shown as done, nothing is called. */
   | (StepBase & { kind: 'done' });
 

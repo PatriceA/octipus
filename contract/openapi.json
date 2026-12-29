@@ -36990,6 +36990,29 @@
       "get": {
         "operationId": "get /api/onboarding",
         "responses": {
+          "200": {
+            "description": "Current setup and saved guide progress. Model assignment flags do not probe provider credentials or the document search index.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["models"],
+                  "properties": {
+                    "models": {
+                      "type": "object",
+                      "required": ["chatAssigned", "textReady", "backgroundAssigned", "embeddingReady"],
+                      "properties": {
+                        "chatAssigned": { "type": "boolean", "description": "A model resolves for the caller's ordinary personal chat." },
+                        "textReady": { "type": "boolean", "description": "All five install text lanes have explicit primary assignments." },
+                        "backgroundAssigned": { "type": "boolean", "description": "The install has an enabled model assigned to the background lane." },
+                        "embeddingReady": { "type": "boolean", "description": "The install has an embedding model assigned. GET /api/knowledge/readiness checks the search index." }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
           "401": {
             "content": {
               "application/json": {

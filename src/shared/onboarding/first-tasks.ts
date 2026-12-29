@@ -11,7 +11,7 @@ const MAX_TASKS = 4;
  * Without a chat model there is nothing to offer.
  */
 export function firstTasks(state: OnboardingState, useCases: UseCaseId[]): FirstTask[] {
-  if (!state.models.textReady) return [];
+  if (!state.models.chatAssigned) return [];
   const picked = (id: UseCaseId) => useCases.includes(id);
   const tasks: Array<FirstTask | false> = [
     Boolean(state.mailbox) && {

@@ -1,13 +1,15 @@
 import AxeBuilder from '@axe-core/playwright';
 import { MODULES } from '../../src/modules';
+import { TEXT_LANES } from '../../src/shared/onboarding/plan';
+import type { OnboardingState } from '../../src/shared/onboarding/types';
 import { test, expect } from './fixtures/auth';
 import { stubAllDefaults } from './fixtures/api-stubs';
 
 /** A fresh install, as its admin sees it. */
-const fresh = () => ({
+const fresh = (): OnboardingState => ({
   isAdmin: true,
   setupComplete: false,
-  models: { textReady: false, embeddingReady: false, verifySeparate: false, names: [], providersWithKey: [], byTopic: {} },
+  models: { chatAssigned: false, backgroundAssigned: false, textReady: false, embeddingReady: false, verifySeparate: false, names: [], providersWithKey: [], byTopic: {} },
   cliTools: [{ name: 'Claude Code', modelId: 'cli/claude-code', available: true }],
   ollama: { url: 'http://localhost:11434', reachable: false },
   workspaces: [{ id: 'w1', name: 'Personal', slug: 'personal', kind: 'personal', isDefault: true }],
@@ -23,7 +25,11 @@ const fresh = () => ({
   workspaceRoot: null,
   // Every module on, as on an install from before modules (docs/MODULES.md).
   modules: { enabled: MODULES.map((m) => m.id), byUseCase: {} },
-  progress: {} as Record<string, unknown>,
+  progress: {},
+});
+
+const configuredModels = (overrides: Partial<OnboardingState['models']> = {}): OnboardingState['models'] => ({
+  ...fresh().models, chatAssigned: true, backgroundAssigned: true, textReady: true, embeddingReady: true, ...overrides,
 });
 
 const SETUP_PATHS = /\/api\/(settings\/batch|settings\/heartbeat\.enabled|settings\/setup-complete|models\/test|models|topics\/assign-all|tools\/permissions|heartbeat\/me|tasks\/role-agents|me\/workspaces|onboarding\/standing-instructions|auth\/oauth\/google\/authorize|modules\/enable)$/;
@@ -52,7 +58,18 @@ test.describe('onboarding guide', () => {
       const path = new URL(req.url()).pathname.replace(/^.*\/api/, '');
       // Only what the guide writes (and the sign-in start); the app's own reads go to the default stubs.
       if (req.method() === 'GET' && !path.endsWith('/authorize')) return route.fallback();
-      calls.push({ method: req.method(), path, body: req.postData() ? req.postDataJSON() : undefined });
+      const input = req.postData() ? req.postDataJSON() : undefined;
+      calls.push({ method: req.method(), path, body: input });
+      if (path === '/settings/batch') state.models.providersWithKey.push(...Object.keys(input.settings).map((key) => key.split('.')[0]));
+      if (path === '/models') state.models.names.push(input.name);
+      if (path === '/topics/assign-all') {
+        state.models.byTopic = Object.fromEntries(TEXT_LANES.map((lane) => [lane, input.model]));
+        Object.assign(state.models, { chatAssigned: true, backgroundAssigned: true, textReady: true });
+      }
+      if (path === '/settings/heartbeat.enabled') state.heartbeat.serverEnabled = input.value;
+      if (path === '/tasks/role-agents') state.roleAgents.push(input);
+      if (path === '/modules/enable') state.modules.enabled.push(...input.ids);
+      if (path === '/settings/setup-complete') state.setupComplete = true;
       const body = path === '/models/test' ? { success: true, message: 'ok' } : path.endsWith('/authorize') ? { url: 'about:blank' } : { ok: true };
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
     });
@@ -101,7 +118,7 @@ test.describe('onboarding guide', () => {
     await expect(companion).toHaveAttribute('data-state', 'waiting');
     await expect(guide.getByTestId('guide-line')).toContainText('Your turn');
     await connect.getByRole('button', { name: 'Skip' }).click();
-    await expect(guide.getByRole('status')).toContainText('left for later');
+    await expect(guide.getByRole('status')).toContainText('skipped');
 
     expect(calls.find((c) => c.path === '/settings/batch')?.body).toEqual({ settings: { 'anthropic.apiKey': 'sk-ant-test' } });
     expect(calls.find((c) => c.path === '/topics/assign-all')?.body).toEqual({ model: 'anthropic claude-sonnet-5-5' });
@@ -115,15 +132,15 @@ test.describe('onboarding guide', () => {
     await guide.getByRole('button', { name: 'Finish the rest' }).click();
     const again = guide.getByRole('list', { name: 'What the guide will do' });
     await expect(again).toContainText('Connect your Google account');
-    // What was done last run is not done twice (the stub's state did not change).
+    // The role's server state confirms it was enabled during the last run.
     await expect(again).not.toContainText('Turn on an agent for your ideas');
-    await expect(guide.getByRole('list', { name: 'Already set up' })).toContainText('Turn on an agent for your ideas');
+    await expect(guide.getByRole('list', { name: 'Already set up' })).toContainText('The general agent is already enabled');
     if (process.env.ONBOARDING_SCREENSHOT) await page.screenshot({ path: process.env.ONBOARDING_SCREENSHOT, fullPage: true });
   });
 
   test('what is already set up is said, and not done again', async ({ authenticatedPage: page }) => {
     Object.assign(state, {
-      models: { textReady: true, embeddingReady: true, verifySeparate: false, names: ['anthropic claude-sonnet-5-5'], providersWithKey: ['anthropic'], byTopic: {} },
+      models: configuredModels(),
       heartbeat: { ...state.heartbeat, serverEnabled: true },
       roleAgents: [{ role: 'research', enabled: true, pipelineTemplate: 'tpl-research' }],
       permissions: { tasksWrite: 'ALLOW', messagingSend: 'ASK' },
@@ -132,9 +149,7 @@ test.describe('onboarding guide', () => {
     const guide = page.getByTestId('onboarding');
     await guide.getByRole('checkbox', { name: /Research and knowledge/ }).click();
     await guide.getByRole('button', { name: 'Continue' }).click();
-    await expect(guide).toContainText('Every kind of work already has a model.');
-    // A section everything is already in place for is marked in the steps.
-    await expect(guide.getByRole('button', { name: /AI models · set up/ })).toBeVisible();
+    await expect(guide).toContainText('All five have a primary model.');
     await guide.getByRole('button', { name: 'Research', exact: true }).click();
     await expect(guide).toContainText('The research agent is already on.');
     await guide.getByRole('button', { name: 'See my plan' }).click();
@@ -143,9 +158,9 @@ test.describe('onboarding guide', () => {
     await expect(list).toContainText('Mark the setup as done');
     // What was there before is listed as found, not silently dropped.
     const found = guide.getByRole('list', { name: 'Already set up' });
-    await expect(found).toContainText('Every kind of work already has a model');
+    await expect(found).toContainText('All five text lanes have a primary model');
     await expect(found).toContainText('Document search already has a model');
-    await expect(found).toContainText('The research agent is already on');
+    await expect(found).toContainText('The research agent is already enabled');
     await guide.getByRole('button', { name: 'Go, set it up' }).click();
     await expect(guide.locator('[data-step="role:research"]')).toHaveAttribute('data-status', 'done');
     expect(calls.some((c) => c.path === '/tasks/role-agents')).toBe(false);
@@ -161,7 +176,7 @@ test.describe('onboarding guide', () => {
   });
 
   test('finishing on the home page keeps the guide there for the next thing', async ({ authenticatedPage: page }) => {
-    state.models = { textReady: true, embeddingReady: true, verifySeparate: false, names: ['anthropic claude-sonnet-5-5'], providersWithKey: ['anthropic'], byTopic: {} };
+    state.models = configuredModels();
     await page.goto('/');
     const guide = page.getByTestId('onboarding');
     await guide.getByRole('checkbox', { name: /Research and knowledge/ }).click();
@@ -174,7 +189,7 @@ test.describe('onboarding guide', () => {
   });
 
   test('the plan review picks modules: the use case\'s are ticked, another can be added', async ({ authenticatedPage: page }) => {
-    state.models = { textReady: true, embeddingReady: true, verifySeparate: false, names: ['anthropic claude-sonnet-5-5'], providersWithKey: ['anthropic'], byTopic: {} };
+    state.models = configuredModels();
     state.modules = {
       enabled: ['recall'],
       byUseCase: { research: [{ id: 'artifacts', title: 'Live artifacts' }, { id: 'recall', title: 'Recall' }] },
@@ -201,7 +216,7 @@ test.describe('onboarding guide', () => {
   });
 
   test('images and audio: skipped by default, and planned when chosen', async ({ authenticatedPage: page }) => {
-    state.models = { textReady: true, embeddingReady: true, verifySeparate: false, names: ['openai gpt-4o-mini'], providersWithKey: ['openai'], byTopic: {} };
+    state.models = configuredModels({ names: ['openai gpt-4o-mini'], providersWithKey: ['openai'] });
     await page.goto('/onboarding');
     const guide = page.getByTestId('onboarding');
     await guide.getByRole('checkbox', { name: /Build software/ }).click();
@@ -293,7 +308,7 @@ test.describe('onboarding guide', () => {
     await guide.getByRole('button', { name: 'See my plan' }).click();
     if (process.env.ONBOARDING_SCREENSHOT) await page.screenshot({ path: '/tmp/octipus-onboarding-basics.png', fullPage: true });
     await guide.getByRole('button', { name: 'Go, set it up' }).click();
-    await expect(guide.getByRole('link', { name: 'Try your first chat' })).toBeVisible();
+    await expect(guide.getByRole('link', { name: 'Ask something else' })).toBeVisible();
     expect(calls.findIndex((c) => c.path === '/models/test')).toBeLessThan(calls.findIndex((c) => c.path === '/topics/assign-all'));
     await expect.poll(() => progress.at(-1)).toMatchObject({ completed: true });
     expect(JSON.stringify(progress)).not.toContain('test-key');
@@ -301,14 +316,14 @@ test.describe('onboarding guide', () => {
     await expect(guide).toBeVisible();
     await page.evaluate(() => { localStorage.setItem('octipus-theme', 'dark'); window.dispatchEvent(new Event('octipus-theme-change')); });
     await expect(page.locator('html')).toHaveClass(/dark/);
-    await expect(guide.getByRole('link', { name: 'Try your first chat' })).toHaveCSS('background-color', 'rgb(156, 215, 199)');
+    await expect(guide.getByRole('link', { name: 'Ask something else' })).toHaveCSS('background-color', 'rgb(156, 215, 199)');
     await expect(guide.getByRole('button', { name: 'Set up something else' })).toHaveCSS('color', 'rgb(224, 233, 237)');
     if (process.env.ONBOARDING_SCREENSHOT) await page.screenshot({ path: '/tmp/octipus-onboarding-mobile-dark.png', fullPage: true });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 
   test('the end offers first tasks that fit what is set up now', async ({ authenticatedPage: page }) => {
-    state.models.textReady = true;
+    state.models.chatAssigned = true;
     state.models.names = ['main'];
     await page.goto('/onboarding');
     const guide = page.getByTestId('onboarding');
@@ -319,7 +334,7 @@ test.describe('onboarding guide', () => {
     await plan.click();
     // The run connects the folder; the mailbox stays unconnected.
     (state as { workspaceRoot: string | null }).workspaceRoot = '/home/me/code';
-    await guide.getByRole('button', { name: /Go, set it up|Finish/ }).click();
+    await guide.getByRole('button', { name: 'Go, set it up' }).click();
     const tasks = guide.getByRole('list', { name: 'First tasks' });
     while (!(await tasks.isVisible())) {
       const skip = guide.getByRole('button', { name: /Skip|Later/ }).first();
@@ -349,6 +364,168 @@ test.describe('onboarding guide', () => {
     await expect(guide.locator('[data-step="test:main"]')).toHaveAttribute('data-status', 'failed');
     expect(calls.some((c) => c.path === '/topics/assign-all')).toBe(false);
     expect(calls.some((c) => c.path === '/settings/setup-complete')).toBe(false);
+    await expect.poll(() => progress.at(-1)).toMatchObject({ completed: false });
+  });
+
+  test('an everyday-only model supports chat while other lanes and search are off', async ({ authenticatedPage: page }) => {
+    state.models = { ...fresh().models, chatAssigned: true, byTopic: { everyday: 'main' }, connection: { provider: 'openai', modelId: 'main' } };
+    await page.goto('/onboarding');
+    const guide = page.getByTestId('onboarding');
+    await guide.getByRole('button', { name: 'Start with the basics' }).click();
+    await expect(guide).toContainText('Some lanes lack a primary model.');
+    await expect(guide).toContainText('Off. An embedding model is needed.');
+    await guide.getByRole('button', { name: 'See my plan' }).click();
+    await guide.getByRole('button', { name: 'Go, set it up' }).click();
+    await expect(guide.getByRole('heading', { name: 'Done' })).toBeVisible();
+    await expect(guide).toContainText('The selected model answered its connection test.');
+    await expect(guide).toContainText('Background lane unassigned.');
+    expect(calls.some((call) => call.path === '/topics/assign-all')).toBe(false);
+  });
+
+  test('a member with a personal model can continue with an untested chat connection', async ({ authenticatedPage: page }) => {
+    state.isAdmin = false;
+    state.models.chatAssigned = true;
+    await page.goto('/onboarding');
+    const guide = page.getByTestId('onboarding');
+    await guide.getByRole('button', { name: 'Start with the basics' }).click();
+    await guide.getByRole('button', { name: 'See my plan' }).click();
+    await guide.getByRole('button', { name: 'Recheck setup' }).click();
+    await expect(guide.getByRole('heading', { name: 'Done' })).toBeVisible();
+    await expect(guide).toContainText('Model assigned. Chat connection untested in this run.');
+    await expect(guide.getByRole('list', { name: 'First tasks' })).toBeVisible();
+    expect(calls).toEqual([]);
+  });
+
+  test('a member with no model sees who can help and cannot finish', async ({ authenticatedPage: page }) => {
+    state.isAdmin = false;
+    await page.goto('/onboarding');
+    const guide = page.getByTestId('onboarding');
+    await guide.getByRole('button', { name: 'Start with the basics' }).click();
+    await guide.getByRole('button', { name: 'See my plan' }).click();
+    const action = guide.getByRole('list', { name: 'Needs action' });
+    await expect(action).toContainText('Administrator action');
+    await expect(action.getByRole('link', { name: 'My models' })).toHaveAttribute('href', '/settings?tab=my-models');
+    await guide.getByRole('button', { name: 'Recheck setup' }).click();
+    await expect(guide.locator('[data-step="models:chat"]')).toHaveAttribute('data-status', 'blocked');
+    await expect(guide.getByRole('heading', { name: 'Nearly there' })).toBeVisible();
+    await expect(guide.getByRole('list', { name: 'First tasks' })).toHaveCount(0);
+    await expect.poll(() => progress.at(-1)).toMatchObject({ completed: false });
+  });
+
+  test('an assigned model with expired credentials cannot make setup complete', async ({ authenticatedPage: page }) => {
+    state.models = configuredModels({ connection: { provider: 'openai', modelId: 'main' } });
+    await page.route('**/api/models/test', (route) => route.fulfill({ json: { success: false, error: 'Credentials expired' } }));
+    await page.goto('/onboarding');
+    const guide = page.getByTestId('onboarding');
+    await guide.getByRole('button', { name: 'Start with the basics' }).click();
+    await guide.getByRole('button', { name: 'See my plan' }).click();
+    await guide.getByRole('button', { name: 'Go, set it up' }).click();
+    await expect(guide.getByRole('heading', { name: 'Nearly there' })).toBeVisible();
+    await expect(guide).toContainText('Model assigned. Model connection check failed.');
+    await expect(guide).toContainText('Credentials expired');
+    await expect(guide.getByRole('list', { name: 'First tasks' })).toHaveCount(0);
+    expect(calls.some((call) => call.path === '/settings/setup-complete')).toBe(false);
+  });
+
+  test('search readiness needs a passing self-check', async ({ authenticatedPage: page }) => {
+    state.models = configuredModels();
+    await page.route('**/api/knowledge/readiness', (route) => route.fulfill({ status: 503, json: { ready: false, reason: 'Embedding provider is offline' } }));
+    await page.goto('/onboarding');
+    const guide = page.getByTestId('onboarding');
+    await guide.getByRole('button', { name: 'Start with the basics' }).click();
+    await guide.getByRole('button', { name: 'See my plan' }).click();
+    await guide.getByRole('button', { name: 'Go, set it up' }).click();
+    await expect(guide.getByRole('heading', { name: 'Nearly there' })).toBeVisible();
+    await expect(guide).toContainText('Embedding model assigned. The self-check did not pass.');
+    await expect(guide.locator('[data-step="check:setup"]')).toContainText('Embedding provider is offline');
+    expect(calls.some((call) => call.path === '/settings/setup-complete')).toBe(false);
+  });
+
+  test('an administrator sees a module prerequisite, then rechecks when it is resolved', async ({ authenticatedPage: page }) => {
+    state.models = configuredModels();
+    state.progress.answers = { 'research.roleAgent': false };
+    state.modules = { enabled: [], byUseCase: { research: [{ id: 'artifacts', title: 'Live artifacts' }] },
+      available: [{ id: 'artifacts', title: 'Live artifacts', description: 'Compose artifacts', blocked: 'A required service is offline.' }] };
+    await page.goto('/onboarding');
+    const guide = page.getByTestId('onboarding');
+    await guide.getByRole('checkbox', { name: /Research and knowledge/ }).click();
+    await guide.getByRole('button', { name: 'Continue' }).click();
+    await guide.getByRole('button', { name: 'Research', exact: true }).click();
+    await expect(guide.getByRole('navigation', { name: 'Setup steps' })).not.toContainText('✓');
+    await expect(guide).toContainText('0 sections reviewed');
+    await guide.getByRole('button', { name: 'See my plan' }).click();
+    const action = guide.getByRole('list', { name: 'Needs action' });
+    await expect(action).toContainText('A required service is offline.');
+    await expect(action.getByRole('link', { name: 'Modules' })).toHaveAttribute('href', '/settings?tab=modules');
+    await expect(guide.getByRole('list', { name: 'Already set up' })).not.toContainText('Live artifacts');
+    await guide.getByRole('button', { name: 'Recheck setup' }).click();
+    await expect(guide.getByRole('heading', { name: 'Nearly there' })).toBeVisible();
+    await expect(guide.locator('[data-step="modules:artifacts"]')).toHaveAttribute('data-status', 'blocked');
+    expect(calls.some((call) => call.path === '/modules/enable' || call.path === '/settings/setup-complete')).toBe(false);
+    state.modules.available = [{ id: 'artifacts', title: 'Live artifacts', description: 'Compose artifacts' }];
+    await guide.getByRole('button', { name: 'Finish the rest' }).click();
+    await guide.getByRole('button', { name: 'Go, set it up' }).click();
+    await expect(guide.getByRole('heading', { name: 'Done' })).toBeVisible();
+    await expect.poll(() => progress.at(-1)).toMatchObject({ completed: true });
+  });
+
+  test('a member cannot mark a disabled inbox module or its dependent watch done', async ({ authenticatedPage: page }) => {
+    state.isAdmin = false;
+    state.models = configuredModels();
+    state.heartbeat.serverEnabled = true;
+    state.mailbox = 'google';
+    state.modules.enabled = state.modules.enabled.filter((id) => id !== 'inbox');
+    await page.goto('/onboarding');
+    const guide = page.getByTestId('onboarding');
+    await guide.getByRole('checkbox', { name: /Run my company/ }).click();
+    await guide.getByRole('button', { name: 'Continue' }).click();
+    await guide.getByRole('button', { name: 'Mailbox and calendar' }).click();
+    await guide.getByRole('button', { name: 'See my plan' }).click();
+    const action = guide.getByRole('list', { name: 'Needs action' });
+    await expect(action).toContainText('Ask your administrator to enable this module');
+    await expect(action.getByRole('link', { name: 'Modules' })).toHaveCount(0);
+    await guide.getByRole('button', { name: 'Go, set it up' }).click();
+    await expect(guide.getByRole('heading', { name: 'Nearly there' })).toBeVisible();
+    await expect(guide.locator('[data-step="modules:inbox"]')).toHaveAttribute('data-status', 'blocked');
+    await expect(guide.locator('[data-step="heartbeat:me"]')).toHaveAttribute('data-status', 'skipped');
+    expect(calls.some((call) => call.path === '/modules/enable' || call.path === '/heartbeat/me')).toBe(false);
+  });
+
+  test('a successful assignment response requires confirmation from the server', async ({ authenticatedPage: page }) => {
+    await page.route('**/api/topics/assign-all', (route) => route.fulfill({ json: { ok: true } }));
+    await page.goto('/onboarding');
+    const guide = page.getByTestId('onboarding');
+    await guide.getByRole('button', { name: 'Start with the basics' }).click();
+    await guide.locator('[data-question="models.key"] input').fill('test-key');
+    await guide.getByRole('button', { name: 'See my plan' }).click();
+    await guide.getByRole('button', { name: 'Go, set it up' }).click();
+    await expect(guide.getByRole('heading', { name: 'Nearly there' })).toBeVisible();
+    await expect(guide.locator('[data-step="check:setup"]')).toContainText('A chat model is still missing.');
+    await expect.poll(() => progress.at(-1)).toMatchObject({ completed: false });
+    expect(calls.some((call) => call.path === '/settings/setup-complete')).toBe(false);
+  });
+
+  test('a failed live recheck leaves setup incomplete and never counts a blocked step as done', async ({ authenticatedPage: page }) => {
+    state.isAdmin = false;
+    await page.goto('/onboarding');
+    const guide = page.getByTestId('onboarding');
+    await guide.getByRole('button', { name: 'Start with the basics' }).click();
+    await guide.getByRole('button', { name: 'See my plan' }).click();
+    let release = () => {};
+    const response = new Promise<void>((resolve) => { release = resolve; });
+    await page.route('**/api/onboarding', async (route) => {
+      await response;
+      await route.fulfill({ status: 500, json: { error: 'Could not read the current setup' } });
+    });
+    try {
+      await guide.getByRole('button', { name: 'Recheck setup' }).click();
+      await expect(guide.locator('[data-step="check:setup"]')).toHaveAttribute('data-status', 'running');
+      await expect(guide.getByText('0 of 2 done')).toBeVisible();
+    } finally {
+      release();
+    }
+    await expect(guide.getByRole('heading', { name: 'Nearly there' })).toBeVisible();
+    await expect(guide.locator('[data-step="check:setup"]')).toContainText('Could not read the current setup');
     await expect.poll(() => progress.at(-1)).toMatchObject({ completed: false });
   });
 
@@ -386,7 +563,7 @@ test.describe('onboarding guide', () => {
   });
 
   test('adding a module after a partial run does not reuse the old modules receipt', async ({ authenticatedPage: page }) => {
-    state.models = { textReady: true, embeddingReady: true, verifySeparate: false, names: [], providersWithKey: [], byTopic: {} };
+    state.models = configuredModels();
     state.modules = { enabled: ['recall'], byUseCase: { research: [{ id: 'artifacts', title: 'Live artifacts' }] }, available: MODULES.map((m) => ({ id: m.id, title: m.title, description: m.description })) } as typeof state.modules;
     await page.route('**/api/settings/setup-complete', (route) => route.fulfill({ status: 503, json: { error: 'Settings temporarily unavailable' } }));
     await page.goto('/onboarding');

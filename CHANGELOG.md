@@ -7,6 +7,10 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+- The setup guide reports blocked work and who can resolve it, checks server
+  state before saving completion, and reports chat assignment, connection
+  tests, document search and background prerequisites separately.
+
 ## v0.9.0 — The Rust backend (2026-12-29)
 
 **0.9.0 is the first release with the Rust backend.** The API, gateway,

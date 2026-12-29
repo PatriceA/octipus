@@ -85,6 +85,49 @@ async fn call(
 }
 
 #[tokio::test]
+async fn onboarding_distinguishes_chat_and_install_assignments() {
+    let (_pg, _, pool) = common::start_pg().await;
+    seed(&pool, ADMIN, "chunkb-admin", true).await;
+    seed(&pool, MEMBER, "chunkb-member", false).await;
+    sqlx::query("UPDATE users SET install_models = false WHERE id = $1::uuid")
+        .bind(MEMBER)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = router(Arc::new(AppState::new(None, None).unwrap().with_native(
+        Native::new(
+            pool.clone(),
+            [("OLLAMA_URL".to_owned(), "http://127.0.0.1:1".to_owned())].into(),
+        ),
+    )));
+    let read = |token| call(&app, Method::GET, "/api/onboarding", token, None);
+
+    let (status, empty) = read(A).await;
+    assert_eq!(status, StatusCode::OK, "{empty}");
+    assert_eq!(empty["models"]["chatAssigned"], false);
+    assert_eq!(empty["models"]["embeddingReady"], false);
+    sqlx::query("INSERT INTO model_config (name, provider, model_id, topic_roles) VALUES ('everyday', 'openai', 'chat-id', '{\"everyday\":\"primary\"}')")
+        .execute(&pool).await.unwrap();
+
+    let (_, admin) = read(A).await;
+    assert_eq!(admin["models"]["chatAssigned"], true);
+    assert_eq!(admin["models"]["textReady"], false);
+    assert_eq!(admin["models"]["backgroundAssigned"], false);
+    assert_eq!(admin["models"]["connection"]["modelId"], "chat-id");
+    let (_, member) = read(M).await;
+    assert_eq!(member["models"]["chatAssigned"], false);
+
+    sqlx::query("INSERT INTO model_config (name, provider, model_id, owner_user_id) VALUES ($1, 'openai', 'personal-id', $2::uuid)")
+        .bind(format!("u/{MEMBER}/mine")).bind(MEMBER).execute(&pool).await.unwrap();
+    let (_, personal) = read(M).await;
+    assert_eq!(personal["models"]["chatAssigned"], true);
+    assert_eq!(personal["models"]["textReady"], false);
+    assert_eq!(personal["models"]["byTopic"], json!({}));
+    assert_eq!(personal["models"]["names"], json!([]));
+    assert!(personal["models"].get("connection").is_none());
+}
+
+#[tokio::test]
 async fn first_boot_model_accepts_the_conformance_metadata_patch() {
     let dir = tempfile::tempdir().unwrap();
     let state = |pool: &PgPool, model: &str| {

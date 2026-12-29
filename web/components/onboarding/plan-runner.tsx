@@ -2,11 +2,12 @@
 
 import { CheckCircle2, Circle, ExternalLink, Loader2, MinusCircle, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import type { ApiCall, OnboardingState, PlanStep } from '../../../src/shared/onboarding/types';
 
-export type StepStatus = 'pending' | 'running' | 'waiting' | 'done' | 'failed' | 'skipped';
-interface StepResult { status: StepStatus; message?: string }
+export type StepStatus = 'pending' | 'running' | 'waiting' | 'done' | 'failed' | 'skipped' | 'blocked';
+export interface StepResult { status: StepStatus; message?: string }
+export interface VerifiedSetup { state: OnboardingState; searchReady?: boolean }
 
 /** A route answering 200 with `{ error }` or `{ success: false }` did not do the thing either. */
 function failure(res: unknown): string | null {
@@ -41,6 +42,7 @@ const icon = (status: StepStatus) => {
   switch (status) {
     case 'done': return <CheckCircle2 className="w-4 h-4 text-tertiary" aria-label="done" />;
     case 'failed': return <XCircle className="w-4 h-4 text-error" aria-label="failed" />;
+    case 'blocked': return <MinusCircle className="w-4 h-4 text-warning" aria-label="blocked" />;
     case 'skipped': return <MinusCircle className="w-4 h-4 text-on-surface-variant" aria-label="skipped" />;
     case 'running': return <Loader2 className="w-4 h-4 animate-spin text-primary" aria-label="running" />;
     case 'waiting': return <Circle className="w-4 h-4 text-warning" aria-label="waiting for you" />;
@@ -48,14 +50,47 @@ const icon = (status: StepStatus) => {
   }
 };
 
+/** Read the server after setup writes and check the requested state. */
+async function verify(step: Extract<PlanStep, { kind: 'verify' }>, onVerified: (setup: VerifiedSetup) => void): Promise<string | null> {
+  const state = await api.get<OnboardingState>('/onboarding');
+  const problems: string[] = [];
+  if (!state.models.chatAssigned) problems.push('A chat model is still missing.');
+  const unconfirmed = Object.entries(step.bindings).filter(([lane, model]) => state.models.byTopic[lane] !== model).map(([lane]) => lane);
+  if (unconfirmed.length > 0) problems.push(`Check these model assignments in Topic assignments: ${unconfirmed.join(', ')}.`);
+  const missing = step.modules.filter(({ id }) => !state.modules?.enabled.includes(id)).map(({ title }) => title);
+  if (missing.length > 0) problems.push(`These modules are still off: ${missing.join(', ')}.`);
+  if (step.heartbeat && !state.heartbeat.serverEnabled) problems.push('The server heartbeat is still off.');
+  let searchReady: boolean | undefined;
+  if (step.documentSearch) {
+    if (!state.models.embeddingReady) {
+      searchReady = false;
+      problems.push('Document search is still waiting for an embedding model.');
+    } else {
+      try {
+        const search = await api.get<{ ready: boolean; reason?: string }>('/knowledge/readiness', { once: true });
+        searchReady = search.ready === true;
+        if (!searchReady) problems.push(search.reason ?? 'Document search did not pass its self-check.');
+      } catch (err) {
+        searchReady = false;
+        const reason = err instanceof ApiError && typeof err.body.reason === 'string' ? err.body.reason : (err as Error).message;
+        problems.push(`Document search could not be verified. ${reason}`);
+      }
+    }
+  }
+  onVerified({ state, searchReady });
+  return problems.length ? problems.join(' ') : null;
+}
+
 /**
  * Runs the plan, one step at a time, through the ordinary routes. A failed
  * step stops only the steps that depend on it; a step that needs the person
- * (a sign-in, a code, something elsewhere) waits for them, and can be skipped.
+ * (a sign-in or a code) waits for them, and can be skipped. External actions
+ * stay blocked until a fresh plan observes that they have been resolved.
  */
-export function PlanRunner({ steps, onFinished, onStep }: {
+export function PlanRunner({ steps, onFinished, onStep, onVerified }: {
   steps: PlanStep[];
   onFinished: (results: Record<string, StepResult>) => void;
+  onVerified: (setup: VerifiedSetup) => void;
   /** Each change of a step's status, for the companion to react to. */
   onStep?: (step: PlanStep, status: StepStatus, done: number) => void;
 }) {
@@ -68,7 +103,7 @@ export function PlanRunner({ steps, onFinished, onStep }: {
   // Tell the companion about each status change, once (compared with the last render).
   const seen = useRef<Record<string, StepStatus>>({});
   useEffect(() => {
-    const finished = Object.values(results).filter((x) => x.status === 'done' || x.status === 'failed' || x.status === 'skipped').length;
+    const finished = Object.values(results).filter((x) => x.status === 'done').length;
     for (const step of steps) {
       const status = results[step.id]?.status;
       if (!status || seen.current[step.id] === status) continue;
@@ -88,7 +123,13 @@ export function PlanRunner({ steps, onFinished, onStep }: {
       onFinished(results);
       return;
     }
-    const blocked = step.dependsOn?.find((d) => results[d] && results[d].status !== 'done');
+    // Keep an external action marked blocked, even if it also has an earlier prerequisite.
+    if (step.kind === 'blocked') {
+      set(step.id, { status: 'blocked' });
+      next();
+      return;
+    }
+    const blocked = step.dependsOn?.find((d) => results[d]?.status !== 'done');
     if (blocked) {
       set(step.id, { status: 'skipped', message: `Skipped: "${steps.find((s) => s.id === blocked)?.title}" did not finish.` });
       next();
@@ -99,14 +140,14 @@ export function PlanRunner({ steps, onFinished, onStep }: {
       next();
       return;
     }
-    if (step.kind !== 'api') {
+    if (step.kind === 'connect' || step.kind === 'code') {
       set(step.id, { status: 'waiting' });
       return;
     }
     set(step.id, { status: 'running' });
     try {
-      const err = failure(await call(step.call));
-      set(step.id, err ? { status: 'failed', message: err } : { status: 'done', message: step.reveal });
+      const err = step.kind === 'verify' ? await verify(step, onVerified) : failure(await call(step.call));
+      set(step.id, err ? { status: 'failed', message: err } : { status: 'done', message: step.kind === 'api' ? step.reveal : undefined });
     } catch (err) {
       set(step.id, { status: 'failed', message: (err as Error).message });
     }
@@ -205,18 +246,23 @@ export function PlanRunner({ steps, onFinished, onStep }: {
                     </div>
                   </div>
                 )}
-                {active && step.kind === 'todo' && (
-                  <div className="mt-2 flex gap-3 text-xs">
-                    <a href={step.href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary underline">Open <ExternalLink className="w-3 h-3" /></a>
-                    <button type="button" onClick={() => finishWaiting('done', 'Done.')} className="text-on-surface underline">Done</button>
-                    <button type="button" onClick={() => finishWaiting('skipped', 'Left for later.')} className="text-on-surface-variant underline">Later</button>
-                  </div>
-                )}
+                {step.kind === 'blocked' && <BlockedAction step={step} />}
               </div>
             </div>
           </li>
         );
       })}
     </ol>
+  );
+}
+
+export function BlockedAction({ step }: { step: Extract<PlanStep, { kind: 'blocked' }> }) {
+  return (
+    <span className="flex flex-wrap gap-x-2 text-xs">
+      <span className="text-warning">{step.owner === 'admin' ? 'Administrator action' : 'Your action'}</span>
+      {step.action && <a href={step.action.href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary underline">
+        {step.action.label} <ExternalLink className="w-3 h-3" aria-hidden />
+      </a>}
+    </span>
   );
 }
