@@ -696,3 +696,26 @@ async fn a_guest_leaves_nothing_the_owner_cannot_see() {
     .unwrap();
     assert_eq!(name, "Guest");
 }
+
+#[tokio::test]
+async fn a_huge_body_is_refused_before_the_token_is_looked_at() {
+    let (_pg, _pool, app) = setup().await;
+    let (_, guest) = link(&app, Value::Null).await;
+    let huge = json!({ "content": "x".repeat(100_000) });
+    for path in [guest.clone(), format!("/api/guest/{}", "a".repeat(43))] {
+        let (status, _, _) = send(&app, "POST", &path, None, huge.clone()).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{path}");
+    }
+    // The longest message fits, also with every character escaped.
+    let escaped = format!("{{\"content\":\"{}\"}}", "\\ud83d\\ude00".repeat(4_000));
+    let mut req = Request::builder()
+        .method("POST")
+        .uri(&guest)
+        .header("content-type", "application/json")
+        .body(Body::from(escaped))
+        .unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+}

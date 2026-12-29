@@ -43,6 +43,9 @@ const MAX_LINKS: i64 = 5;
 const MAX_WAITING: i64 = 20;
 const MAX_CONTENT: usize = 4_000;
 const MAX_NAME: usize = 60;
+/// Bytes of the request that leaves one, read before the token is looked at:
+/// the longest message fits, also with every character escaped.
+pub(crate) const MAX_BODY: usize = 64 * 1024;
 /// Messages a read returns: the latest on the first, the next ones after.
 const FIRST_PAGE: i64 = 100;
 const NEXT_PAGE: i64 = 200;

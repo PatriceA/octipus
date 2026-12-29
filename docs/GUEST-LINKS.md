@@ -97,7 +97,7 @@ nothing until it is on again. An operator can lock it in the managed policy file
 
 - Each address can read guest pages 60 times a minute and leave 10 messages a
   minute.
-- A guest's message is text only.
+- A guest's message is text only, in a request of at most 64 KiB.
 - The guest page polls; it does not hold a live connection.
 
 ## API
