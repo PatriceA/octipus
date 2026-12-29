@@ -114,6 +114,7 @@ async fn check(
             state: seen,
             title,
             head_sha,
+            merged_at,
         }) => {
             let next = match seen {
                 State::Open if link.age_days < 7 => EVERY_OPEN,
@@ -122,7 +123,8 @@ async fn check(
             };
             sqlx::query(
                 "UPDATE session_pull_requests SET state = $2, title = $3, head_sha = $4,
-                        checked_at = $5::timestamptz, check_error = NULL, next_check_at = $6::timestamptz
+                        checked_at = $5::timestamptz, check_error = NULL, next_check_at = $6::timestamptz,
+                        merged_at = $7::timestamptz
                   WHERE id = $1::uuid AND state <> 'merged'",
             )
             .bind(&link.id)
@@ -131,6 +133,7 @@ async fn check(
             .bind(head_sha)
             .bind(now.to_rfc3339())
             .bind((now + next).to_rfc3339())
+            .bind(merged_at.map(|at| at.to_rfc3339()))
             .execute(db)
             .await?;
         }
@@ -198,9 +201,22 @@ pub(crate) async fn busy(db: &PgPool, session: &str) -> Result<bool, sqlx::Error
     .await
 }
 
+/// A merge of link `p` that says nothing about the chat now: from before the
+/// link, with ten minutes for an agent that creates and merges in one command
+/// (one for the clocks otherwise). One GitHub gives no time for counts as old.
+const STALE: &str = "p.merged_at IS NULL
+    OR p.merged_at < p.created_at
+       - CASE p.source WHEN 'agent' THEN interval '10 minutes' ELSE interval '1 minute' END";
+
 /// Settle every session whose pull requests are done: one merged since it was
 /// last looked at, and none open.
 async fn settle_merged(db: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE session_pull_requests p SET merge_applied_at = now(), merge_outcome = 'earlier'
+          WHERE p.state = 'merged' AND p.merge_applied_at IS NULL AND ({STALE})"
+    )))
+    .execute(db)
+    .await?;
     let done: Vec<String> = sqlx::query_scalar(
         "SELECT DISTINCT p.session_id::text FROM session_pull_requests p
           WHERE p.state = 'merged' AND p.merge_applied_at IS NULL

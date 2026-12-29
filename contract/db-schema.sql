@@ -3349,6 +3349,8 @@ CREATE TABLE public.session_pull_requests (
     checked_at timestamp with time zone,
     check_error text,
     next_check_at timestamp with time zone DEFAULT now() NOT NULL,
+    merged_at timestamp with time zone,
+    returned_at timestamp with time zone,
     merge_applied_at timestamp with time zone,
     merge_outcome text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,

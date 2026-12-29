@@ -62,6 +62,7 @@ impl Drop for World {
 
 fn pull(state: &str, merged: bool) -> Value {
     json!({ "state": state, "merged": merged, "title": "Add the thing",
+            "merged_at": merged.then(|| chrono::Utc::now().to_rfc3339()),
             "head": { "sha": "0123456789012345678901234567890123456789" } })
 }
 
@@ -219,13 +220,23 @@ impl World {
 
     /// GitHub (the fake server and the fake `gh`) says this about `number`.
     fn says(&self, number: u32, state: &str, merged: bool) {
-        let answer = pull(state, merged);
+        self.answers(number, &pull(state, merged));
+    }
+
+    /// Merged, at `at`.
+    fn says_merged_at(&self, number: u32, at: chrono::DateTime<chrono::Utc>) {
+        let mut answer = pull("closed", true);
+        answer["merged_at"] = json!(at.to_rfc3339());
+        self.answers(number, &answer);
+    }
+
+    fn answers(&self, number: u32, answer: &Value) {
         std::fs::write(self.dir.path().join(number.to_string()), answer.to_string()).unwrap();
         self.fake
             .lock()
             .unwrap()
             .pulls
-            .insert(format!("/repos/o/r/pulls/{number}"), (200, answer));
+            .insert(format!("/repos/o/r/pulls/{number}"), (200, answer.clone()));
     }
 
     fn asked(&self) -> Vec<(String, String)> {
@@ -618,13 +629,17 @@ async fn only_the_owner_reads_and_changes_a_sessions_pull_requests() {
 /// A process as `shell.run_background` keeps it: its own group, known to the
 /// session until it has exited.
 fn background(session: &str, command: &str) -> u32 {
+    spawned(
+        session,
+        command,
+        std::process::Command::new("sleep").arg("60"),
+    )
+}
+
+fn spawned(session: &str, command: &str, program: &mut std::process::Command) -> u32 {
     let (key, entry) =
         octipus_tools::session_processes::starting(session, command.to_owned(), false);
-    let mut child = std::process::Command::new("sleep")
-        .arg("60")
-        .process_group(0)
-        .spawn()
-        .unwrap();
+    let mut child = program.process_group(0).spawn().unwrap();
     let pid = child.id();
     octipus_tools::session_processes::started(key, Some(pid));
     std::thread::spawn(move || {
@@ -780,4 +795,38 @@ async fn settle_actions_are_off_until_chosen_and_keep_what_would_be_lost() {
     // What the test itself started.
     assert_eq!(octipus_tools::session_processes::stop(&off).len(), 1);
     assert!(!alive(spared));
+}
+
+/// Merged before the link was there: an old pull request a link points at, not
+/// this chat's work finishing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pull_request_merged_before_it_was_linked_settles_nothing() {
+    let w = world().await;
+    let ago = |minutes| chrono::Utc::now() - chrono::Duration::minutes(minutes);
+    // The owner's link, whose first check fails.
+    let by_hand = w.chat(1, ALICE, HOME).await;
+    let link = w.link(&by_hand, "alice", HOME, 6).await;
+    assert!(link["checkError"].is_string(), "{link}");
+    // An agent's link to an old one, from a body or a listing it printed.
+    let old = w.chat(2, ALICE, HOME).await;
+    // Created and merged by one command: that is the chat's own.
+    let own = w.chat(3, ALICE, HOME).await;
+    for (session, number) in [(&old, 8), (&own, 9)] {
+        let pr = octipus_tools::session_prs::PullRequest {
+            repo: "o/r".into(),
+            number,
+        };
+        octipus_tools::session_prs::record_opened(&w.pool, session, &pr)
+            .await
+            .unwrap();
+    }
+    w.says_merged_at(6, ago(2 * 24 * 60));
+    w.says_merged_at(8, ago(2 * 24 * 60));
+    w.says_merged_at(9, ago(1));
+    w.sweep_in(70).await;
+    assert!(!w.settled(&by_hand).await);
+    assert_eq!(w.outcome(&by_hand, 6).await.as_deref(), Some("earlier"));
+    assert!(!w.settled(&old).await);
+    assert_eq!(w.outcome(&old, 8).await.as_deref(), Some("earlier"));
+    assert!(w.settled(&own).await);
 }

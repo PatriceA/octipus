@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use octipus_models::ssrf;
 use octipus_tools::session_prs::PullRequest;
 use serde_json::Value;
@@ -78,6 +79,8 @@ pub(super) struct Seen {
     pub state: State,
     pub title: Option<String>,
     pub head_sha: Option<String>,
+    /// When it merged, as GitHub says.
+    pub merged_at: Option<DateTime<Utc>>,
 }
 
 /// The fields of GitHub's answer for a pull request.
@@ -98,6 +101,10 @@ fn seen(text: &str) -> Result<Seen, String> {
             .as_str()
             .filter(|s| (40..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit()))
             .map(str::to_owned),
+        merged_at: v["merged_at"]
+            .as_str()
+            .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+            .map(|t| t.to_utc()),
     })
 }
 

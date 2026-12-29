@@ -1,5 +1,6 @@
 -- The pull requests a session is about: opened by its agents, or linked by its
--- owner. A merge settles the session (`merge_applied_at`: once per link).
+-- owner. A merge settles the session (`merge_applied_at`: once per link), but
+-- not one older than the link or than the owner's last return (`returned_at`).
 CREATE TABLE session_pull_requests (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   session_id uuid NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -12,6 +13,8 @@ CREATE TABLE session_pull_requests (
   checked_at timestamp with time zone,
   check_error text,
   next_check_at timestamp with time zone NOT NULL DEFAULT now(),
+  merged_at timestamp with time zone,
+  returned_at timestamp with time zone,
   merge_applied_at timestamp with time zone,
   merge_outcome text,
   created_at timestamp with time zone NOT NULL DEFAULT now(),
