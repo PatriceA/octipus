@@ -6,6 +6,8 @@
 use serde_json::{Map, Value};
 use sqlx::PgPool;
 
+use crate::cli_agent::command::words;
+
 /// A pull request on github.com.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequest {
@@ -60,6 +62,42 @@ fn printed(output: &str) -> Option<PullRequest> {
     PullRequest::parse(line).filter(|p| p.url().eq_ignore_ascii_case(line))
 }
 
+/// The words of each command of a shell line, quotes removed.
+fn commands(line: &str) -> Vec<Vec<String>> {
+    let mut commands = vec![Vec::new()];
+    let mut end = 0;
+    for (start, next, word) in words(line) {
+        // `>&`, `<&` and `&>` redirect: they end no command.
+        let between = line[end..start]
+            .replace(">&", "")
+            .replace("<&", "")
+            .replace("&>", "");
+        if between.contains([';', '&', '|', '\n']) {
+            commands.push(Vec::new());
+        }
+        if let Some(command) = commands.last_mut() {
+            command.push(word);
+        }
+        end = next;
+    }
+    commands
+}
+
+/// Whether `line` runs a `gh pr create` that opens one: `--dry-run` and
+/// `--help` among its own flags only show.
+fn creates(line: &str) -> bool {
+    commands(line).iter().any(|words| {
+        words
+            .windows(3)
+            .position(|w| w == ["gh", "pr", "create"])
+            .is_some_and(|at| {
+                !words[at + 3..]
+                    .iter()
+                    .any(|w| w == "--dry-run" || w.starts_with("--dry-run=") || w == "--help")
+            })
+    })
+}
+
 /// The pull request a successful tool call opened.
 #[must_use]
 pub fn opened_by(
@@ -72,13 +110,7 @@ pub fn opened_by(
         ("github", "pr_create") => printed(result.get("output")?.as_str()?),
         ("shell", "run") => {
             let command = args.get("command")?.as_str()?;
-            let words: Vec<&str> = command.split_whitespace().collect();
-            let creates = words.windows(3).any(|w| w == ["gh", "pr", "create"]);
-            // These only show: nothing is opened.
-            let shows = words
-                .iter()
-                .any(|w| w.starts_with("--dry-run") || *w == "--help");
-            if !creates || shows || result.get("exitCode").and_then(Value::as_i64) != Some(0) {
+            if !creates(command) || result.get("exitCode").and_then(Value::as_i64) != Some(0) {
                 return None;
             }
             printed(result.get("stdout")?.as_str()?)
@@ -221,5 +253,37 @@ mod tests {
             opened("git push && gh pr create --fill", &format!("{url}\n\n")),
             Some(pr("o/r", 3))
         );
+    }
+
+    /// Only the flags of `gh pr create` itself say that it opens nothing.
+    #[test]
+    fn another_commands_flags_and_quoted_text_do_not_hide_a_pull_request() {
+        let url = "https://github.com/o/r/pull/3\n";
+        let opened = |command: &str| {
+            let args = json!({ "command": command });
+            opened_by(
+                "shell",
+                "run",
+                args.as_object().unwrap(),
+                &json!({ "exitCode": 0, "stdout": url }),
+            )
+        };
+        for opens in [
+            "gh pr create --title \"fix --dry-run output\" --fill",
+            "gh pr create --body 'see --help' --fill",
+            "cargo publish --dry-run && gh pr create --fill",
+            "gh pr create --fill 2>&1 | tee out.log; npm --help >/dev/null",
+            "gh pr create --fill\nterraform --help",
+        ] {
+            assert_eq!(opened(opens), Some(pr("o/r", 3)), "{opens}");
+        }
+        for shows in [
+            "gh pr create --fill 2>&1 --dry-run",
+            "gh pr create \\\n  --dry-run --fill",
+            "true && gh pr create --dry-run=true | cat",
+            "echo \"gh pr create\"",
+        ] {
+            assert_eq!(opened(shows), None, "{shows}");
+        }
     }
 }
