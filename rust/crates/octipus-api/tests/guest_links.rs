@@ -1105,3 +1105,51 @@ async fn thoughts_with_one_tag_or_nested_tags_are_not_shown() {
     shown.extend(kept);
     assert_eq!(words(&app, &guest).await, shown);
 }
+
+#[tokio::test]
+async fn a_guests_text_keeps_the_signs_it_is_written_with() {
+    let (_pg, pool, app) = setup().await;
+    let (_, guest) = link(&app, Value::Null).await;
+    let stored = |content: String| {
+        let (app, pool, guest) = (&app, &pool, &guest);
+        async move {
+            exec(pool, "DELETE FROM session_guest_messages").await;
+            let (status, body, _) =
+                send(app, "POST", guest, None, json!({ "content": content })).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            sqlx::query_scalar::<_, String>("SELECT content FROM session_guest_messages")
+                .fetch_one(pool)
+                .await
+                .unwrap()
+        }
+    };
+    for text in [
+        // Persian with a non-joiner, Hindi with a joiner, a direction mark.
+        "می\u{200c}روم क्\u{200d}ष עברית \u{200f}(1)",
+        // A family, a rainbow flag, a keycap, an ideograph's variant.
+        "👨\u{200d}👩\u{200d}👧 🏳\u{fe0f}\u{200d}🌈 1\u{fe0f}\u{20e3} 葛\u{e0100}",
+        // The flag of Scotland.
+        "🏴\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
+    ] {
+        assert_eq!(stored(text.to_owned()).await, text);
+    }
+    for (sent, kept) in [
+        // Tags that are no flag say words nobody sees.
+        ("🏴\u{e0069}\u{e0067}\u{e006e}\u{e007f}!", "🏴!"),
+        ("a\u{200c}\u{200d}\u{200c}\u{200d}b", "a\u{200c}b"),
+        ("x\u{fe00}\u{fe01}\u{e0101}y", "xy"),
+        ("❤\u{fe0f}\u{fe01}\u{fe02}", "❤\u{fe0f}"),
+        ("go\u{e0141}\u{e0142} \u{200d}on", "go on"),
+    ] {
+        assert_eq!(stored(sent.to_owned()).await, kept, "{sent:?}");
+    }
+    let (status, _, _) = send(
+        &app,
+        "POST",
+        &guest,
+        None,
+        json!({ "content": "\u{200d}\u{200c}\u{200f}\u{fe0f}" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

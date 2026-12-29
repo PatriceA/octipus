@@ -918,10 +918,64 @@ static UNSEEN: LazyLock<Regex> = LazyLock::new(|| {
         .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
 });
 
+/// A Chinese character, the one base of the variants past the first sixteen.
+static HAN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\p{Han}").unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+});
+
+/// What follows the black flag in the flags of England, Scotland and Wales:
+/// the only tag characters that show as anything.
+const FLAG_TAGS: [&str; 3] = [
+    "\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+    "\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
+    "\u{e0067}\u{e0062}\u{e0077}\u{e006c}\u{e0073}\u{e007f}",
+];
+
+fn unseen(c: char) -> bool {
+    UNSEEN.is_match(c.encode_utf8(&mut [0; 4]))
+}
+
+fn selector(c: char) -> bool {
+    matches!(c, '\u{fe00}'..='\u{fe0f}' | '\u{180b}'..='\u{180d}' | '\u{180f}' | '\u{e0100}'..='\u{e01ef}')
+}
+
+/// Whether the unseen `c` belongs to the text kept so far: a joiner (Persian,
+/// Indic scripts, emoji), one variant selector on a sign that has variants, or
+/// a direction mark. Never two of a kind, and nothing on a space.
+fn needed(c: char, before: &str) -> bool {
+    let Some(last) = before.chars().next_back() else {
+        return false;
+    };
+    let sign = !last.is_whitespace() && !unseen(last);
+    match c {
+        '\u{200c}' | '\u{200d}' => sign || selector(last),
+        '\u{e0100}'..='\u{e01ef}' => HAN.is_match(last.encode_utf8(&mut [0; 4])),
+        c if selector(c) => sign && !last.is_ascii_alphabetic(),
+        '\u{200e}' | '\u{200f}' | '\u{61c}' => !unseen(last),
+        _ => false,
+    }
+}
+
 /// A guest's words as the owner can review them: a model reads nothing that
-/// the owner does not see.
-fn seen(text: &str) -> std::borrow::Cow<'_, str> {
-    UNSEEN.replace_all(text, "")
+/// the owner does not see. Of the characters that show nothing, only those a
+/// script or an emoji is written with stay: no tags outside a flag, no
+/// direction overrides or isolates, no runs.
+fn seen(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        rest = &rest[c.len_utf8()..];
+        if !unseen(c) || needed(c, &out) {
+            out.push(c);
+        }
+        if c == '\u{1f3f4}'
+            && let Some(tags) = FLAG_TAGS.iter().find(|tags| rest.starts_with(**tags))
+        {
+            out.push_str(tags);
+            rest = &rest[tags.len()..];
+        }
+    }
+    out
 }
 
 #[cfg(test)]
