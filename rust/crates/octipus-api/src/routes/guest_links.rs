@@ -62,6 +62,8 @@ const NOTICE: &str = "Anyone who has the link can read this conversation's title
     your other conversations. They can leave messages; none reaches the assistant unless you send it. The link \
     works for 24 hours, or until you turn it off.";
 
+/// How the web app and quick ask word a message made of files only.
+const FILES_ONLY: &str = "Attached: ";
 const DEAD_LINK: &str = "This link does not work. It may have expired or been turned off.";
 
 /// What of a session decides whether it may be shared.
@@ -763,6 +765,10 @@ fn redacted(text: &str) -> Result<String, Failure> {
 /// The chat's title as a guest reads it. It may be the start of the first
 /// message, so what Octipus added to that one is taken out here too.
 fn shown_title(title: &str) -> Result<Option<String>, Failure> {
+    // Made from a message of files only, it lists their names, cut off or not.
+    if title.starts_with(FILES_ONLY) {
+        return Ok(None);
+    }
     let title = senders_words(title);
     // A file an older client named in the message: the line breaks are gone.
     let title = title
@@ -793,14 +799,12 @@ fn shown_text(
             super::voice::speech_text::without_inline_ui(&text),
         )
     } else {
-        let names: Vec<&str> = metadata["attachments"]
+        // A message of files only says their names, as the client knew them:
+        // not always as the stored files are called.
+        let files = metadata["attachments"]
             .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|a| a["filename"].as_str())
-            .collect();
-        // A message of files only says their names.
-        if !names.is_empty() && content == format!("Attached: {}", names.join(", ")) {
+            .is_some_and(|a| !a.is_empty());
+        if files && content.starts_with(FILES_ONLY) && !content.contains('\n') {
             return Ok(None);
         }
         let text = p.attached_line.replace_all(content, "");

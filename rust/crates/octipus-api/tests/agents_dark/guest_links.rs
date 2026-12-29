@@ -838,3 +838,23 @@ async fn a_level_raised_in_this_process_ends_the_link() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body["error"].as_str().unwrap().contains("protected"));
 }
+
+/// A message of files only names them, and may title the chat: neither is shown.
+#[tokio::test]
+async fn a_files_only_message_names_no_file_to_a_guest() {
+    let files = json!({"trigger": "user", "attachments": [{"filename": "My Secret.pdf"}]});
+    // Quick ask names the file as picked, the stored entry as uploaded.
+    let typed = "Attached: My  Secret?.pdf";
+    let long = format!("Attached: {}.pdf, second-Secret.pdf", "Secret-".repeat(12));
+    let (title, texts) = shown_of(
+        &long[..80],
+        &[
+            ("user", typed, files.clone()),
+            ("user", &long, files.clone()),
+            ("user", "Please read this", files),
+        ],
+    )
+    .await;
+    assert_eq!(title, Value::Null);
+    assert_eq!(texts, ["Please read this"]);
+}
