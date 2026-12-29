@@ -3,9 +3,12 @@
 //! long text a million times, or unpack to any size.
 
 use std::collections::BTreeMap;
-use std::io::{Cursor, Read as _, Write};
+use std::io::{Cursor, Read as _, Seek, Write};
+use std::sync::Arc;
 
 use calamine::{Data, DataRef, Reader as _, Xls, Xlsb, Xlsx};
+
+mod xlsx_parts;
 
 /// The most all parts of one file may expand to together.
 const UNPACKED_MAX: u64 = 256 << 20;
@@ -61,11 +64,11 @@ impl Left {
 /// How an .xls begins.
 const COMPOUND_FILE: &[u8] = &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
-type File = Cursor<Vec<u8>>;
+type File = Cursor<Arc<[u8]>>;
 
 enum Sheets {
     Xls(Xls<File>),
-    Xlsx(Xlsx<File>),
+    Xlsx(Xlsx<File>, Box<xlsx_parts::WorksheetParts>),
     Xlsb(Xlsb<File>),
 }
 
@@ -86,23 +89,29 @@ impl Book {
         // An .xls may hold or end with a zip too, so its beginning decides.
         if bytes.starts_with(COMPOUND_FILE) {
             // calamine builds the whole tables of these when it opens them.
-            let file = Cursor::new(measured_xls(&bytes, &mut left)?);
+            let file = Cursor::new(measured_xls(&bytes, &mut left)?.into());
             let sheets = Sheets::Xls(calamine::open_workbook_from_rs(file).map_err(unreadable)?);
             return Ok(Self { sheets, left });
         }
-        let mut zip = zip::ZipArchive::new(Cursor::new(&bytes)).map_err(unreadable)?;
+        let file = Cursor::new(Arc::<[u8]>::from(bytes));
+        let mut zip = zip::ZipArchive::new(file.clone()).map_err(unreadable)?;
         let unpacked = check_unpacked(&mut zip, UNPACKED_MAX)?;
         // Not the OpenDocument reader, which writes repeated cells out at once.
-        let file = Cursor::new(bytes);
-        let sheets = match calamine::open_workbook_from_rs(file.clone()) {
-            Ok(book) => Sheets::Xlsx(book),
+        let (sheets, passes) = match calamine::open_workbook_from_rs(file.clone()) {
+            Ok(book) => (
+                Sheets::Xlsx(book, Box::new(xlsx_parts::WorksheetParts::new(zip)?)),
+                2,
+            ),
             Err(e) => {
                 let book = calamine::open_workbook_from_rs(file);
-                Sheets::Xlsb(book.map_err(|_: calamine::XlsbError| unreadable(e))?)
+                (
+                    Sheets::Xlsb(book.map_err(|_: calamine::XlsbError| unreadable(e))?),
+                    1,
+                )
             }
         };
         let book = Self { sheets, left };
-        if book.names().len() as u64 * unpacked > READ_MAX {
+        if (book.sheet_metadata().len() as u64).saturating_mul(unpacked) > READ_MAX / passes {
             return Err(SheetError::TooLarge);
         }
         Ok(book)
@@ -121,7 +130,7 @@ impl Book {
     pub fn sheet_metadata(&self) -> &[calamine::Sheet] {
         match &self.sheets {
             Sheets::Xls(book) => book.sheets_metadata(),
-            Sheets::Xlsx(book) => book.sheets_metadata(),
+            Sheets::Xlsx(book, _) => book.sheets_metadata(),
             Sheets::Xlsb(book) => book.sheets_metadata(),
         }
     }
@@ -147,7 +156,8 @@ impl Book {
             Ok(())
         };
         match &mut self.sheets {
-            Sheets::Xlsx(book) => {
+            Sheets::Xlsx(book, parts) => {
+                parts.check_formulas(name)?;
                 let mut cells = book.worksheet_cells_reader(name).map_err(unreadable)?;
                 while let Some(cell) = cells
                     .next_cell_with_formula_metadata()
@@ -221,7 +231,7 @@ pub fn column_letters(mut index: usize) -> String {
 /// Unpack all parts and count: the sizes a zip declares can lie, and a part
 /// with a wrong checksum fails only after its last byte.
 fn check_unpacked(
-    zip: &mut zip::ZipArchive<Cursor<&Vec<u8>>>,
+    zip: &mut zip::ZipArchive<impl std::io::Read + Seek>,
     limit: u64,
 ) -> Result<u64, SheetError> {
     struct Count(u64);
@@ -479,6 +489,24 @@ mod tests {
         let mut book = Book::open(bytes)?;
         let name = book.names()[0].clone();
         book.rows(&name)
+    }
+
+    #[test]
+    fn array_and_table_formula_ranges_are_refused_even_when_the_anchor_is_cached() {
+        for kind in ["array", "dataTable", "&#97;rray"] {
+            for follower in ["", "<c r=\"B3\"/>", "<c r=\"B3\"><v>2</v></c>"] {
+                let sheet = format!(
+                    r#"<row r="2"><c r="B2"><f t="{kind}" ref="B2:B3">ROW(A1:A2)</f><v>1</v></c></row>
+                   <row r="3"><c r="A3"><v>7</v></c>{follower}</row>"#
+                );
+                let error = read(xlsx(&sheet, "x")).unwrap_err().to_string();
+                assert!(error.contains("B2:B3"), "{error}");
+                assert!(
+                    error.contains("Paste the calculated results as values"),
+                    "{error}"
+                );
+            }
+        }
     }
 
     #[test]

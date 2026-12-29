@@ -132,6 +132,8 @@ incomplete and names the unreadable sheet. The original file stays available
 for download. A formula with no cached result also reports its cell address.
 Recalculate and save a workbook with missing formula results before uploading
 it again.
+For `.xlsx` and `.xlsm`, array or data table formulas require a copy of the
+workbook with their calculated results pasted as values.
 This applies to new extraction. Files indexed before this change need to be
 uploaded again to get worksheet coverage checks and source coordinates.
 
