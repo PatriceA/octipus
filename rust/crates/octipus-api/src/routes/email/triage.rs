@@ -281,6 +281,7 @@ async fn complete_as(
         ..Request::default()
     };
     let done = crate::agent_host::KeyedProvider::new(&m.state, row.clone())
+        .at_level(m.carried_level())
         .complete(&req)
         .await
         .map_err(|e| MErr::other(e.message))?;
@@ -1488,6 +1489,7 @@ async fn keep_for_triage(
             );
         }
         if verdicts[&l] {
+            m.carries(level);
             items.push(item);
         } else {
             kept += 1;
@@ -2251,5 +2253,58 @@ mod tests {
             err.is_err_and(|e| e.msg()
                 == "Reference triage incomplete: 1/1 answers missing after bounded retries")
         );
+    }
+}
+
+#[cfg(test)]
+mod protected_mail_tests {
+    use axum::extract::{Path, State};
+
+    use super::*;
+    use crate::run_protection_tests::{USER, principal, rig};
+
+    const ACCOUNT: &str = "7a000000-0000-4000-8000-00000000000a";
+    const MESSAGE: &str = "7a000000-0000-4000-8000-00000000000b";
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn internal_mail_reaches_a_remote_model_only_as_placeholders() {
+        let rig = rig(false).await;
+        rig.exec(&format!(
+            "INSERT INTO mail_accounts (id, user_id, label, address, protocol, incoming)
+             VALUES ('{ACCOUNT}', '{USER}', 'Work', 'owner@example.test', 'imap', '{{}}');
+             INSERT INTO mail_messages (id, account_id, user_id, status, protection_level, subject, body_text)
+             VALUES ('{MESSAGE}', '{ACCOUNT}', '{USER}', 'received', 2,
+                     'Reach jane.doe@example.com', 'Write to jane.doe@example.com');"
+        ))
+        .await;
+        let reply = crate::routes::email::handlers::imap_summarize(
+            State(Arc::clone(&rig.state)),
+            axum::Extension(principal()),
+            Path(MESSAGE.into()),
+        )
+        .await
+        .unwrap();
+        assert!(!reply.is_error(), "{}", reply.body());
+
+        // The inbox triage reads the same mail another way.
+        let m = Mail::of(&rig.state, USER).await.unwrap();
+        let scope = Scope::of(&principal()).unwrap();
+        let mailbox = format!("imap:{ACCOUNT}");
+        let asked = [json!({ "mailbox": mailbox, "id": MESSAGE })];
+        let found = sources(&m, &scope, None, Some(&asked), None)
+            .await
+            .map_err(|e| e.msg().to_owned())
+            .unwrap();
+        let items = found[0].items.clone().unwrap();
+        assert_eq!(items.len(), 1);
+        // The model's answer is no triage: only what it was sent matters.
+        let _ = triage_inbox(&found[0].mail(&m), &mailbox, &items, "", None, &|_, _| {}).await;
+
+        let sent = rig.sent.lock().unwrap();
+        assert!(sent.len() >= 2, "{}", sent.len());
+        for body in sent.iter() {
+            assert!(!body.contains("jane.doe@example.com"), "{body}");
+        }
+        assert!(sent[0].contains("[EMAIL_1]"), "{}", sent[0]);
     }
 }

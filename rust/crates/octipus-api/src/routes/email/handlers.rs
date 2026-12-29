@@ -1346,7 +1346,10 @@ async fn readable(
         return Ok(Err(err(StatusCode::NOT_FOUND, "Message not found")));
     };
     match imap::ai_refusal(state, &u.id, level, "everyday").await {
-        Ok(None) => Ok(Ok((m, msg))),
+        Ok(None) => {
+            m.carries(level);
+            Ok(Ok((m, msg)))
+        }
         Ok(Some(r)) => Ok(Err(err(StatusCode::FORBIDDEN, &r))),
         Err(e) => Err(Failure::internal(e.msg())),
     }

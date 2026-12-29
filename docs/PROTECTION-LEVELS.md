@@ -160,6 +160,9 @@ reason. Bind the `ocr`, `vision` and `embedding` topics to local models.
 
 ## Pseudonymization (C6c)
 
+Mail read for a summary, a reply or the inbox triage counts at its own level, as
+what a conversation has read does.
+
 A conversation at level 2 that uses a remote model sends its personal data as
 placeholders: `[PERSON_1]`, `[ADDRESS_1]`, `[PLACE_1]`, `[IBAN_1]`, `[PHONE_1]`,
 `[EMAIL_1]`, `[DATE_1]` (dates of birth) and `[ID_1]` (customer, patient and

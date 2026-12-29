@@ -404,6 +404,9 @@ pub(crate) struct KeyedProvider {
     /// The turn's session (Node's ambient `usageContext.sessionId`), for
     /// requests that carry none: its level decides the egress.
     session: Option<String>,
+    /// The level of what the calls carry that no session records (mail read
+    /// for this request); the session's own still counts where it is higher.
+    floor: i64,
     /// A CLI row's turn: its executor and whether it is the root.
     cli: Option<crate::cli_host::CliTurn>,
     /// Whose files the messages' images are read from (a root turn).
@@ -434,6 +437,7 @@ impl KeyedProvider {
             state: Arc::downgrade(state),
             row,
             session: None,
+            floor: 0,
             cli: None,
             media: None,
             read_only: None,
@@ -524,6 +528,12 @@ impl KeyedProvider {
         self
     }
 
+    /// The provider for calls that carry content at `level`.
+    pub(crate) fn at_level(mut self, level: i64) -> Self {
+        self.floor = level;
+        self
+    }
+
     /// The provider for the calls of `session`.
     pub(crate) fn in_session(mut self, session: impl Into<String>) -> Self {
         self.session = Some(session.into());
@@ -552,7 +562,7 @@ impl KeyedProvider {
         let session = req.session_id.as_deref().or(self.session.as_deref());
         // Refused before any provider is built (instrumented.ts `prepare`).
         let user = req.user_id.as_deref();
-        let cover = egress(&state, &self.row, session, user)
+        let cover = egress(&state, &self.row, session, user, self.floor)
             .await
             .map_err(fatal)?;
         // A vendor CLI: never pseudonymized by Node either (`assertMayLeave` only).
@@ -723,6 +733,7 @@ async fn egress(
     row: &ModelConfigRow,
     session: Option<&str>,
     user: Option<&str>,
+    floor: i64,
 ) -> Result<Option<Cover>, String> {
     if crate::routes::voice::speech::runs_locally(row) {
         return Ok(None);
@@ -741,7 +752,8 @@ async fn egress(
     let stored = i64::from(crate::routes::plugin_host::session_level_of(&native.db, session).await);
     let level = session
         .and_then(octipus_tools::session_level::raised_level)
-        .map_or(stored, |raised| raised.max(stored));
+        .map_or(stored, |raised| raised.max(stored))
+        .max(floor);
     Cover::at(state, &native.db, row, level, session, user).await
 }
 

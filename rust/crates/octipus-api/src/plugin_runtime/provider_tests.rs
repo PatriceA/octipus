@@ -605,6 +605,49 @@ async fn a_plugin_model_answers_only_where_it_is_bound() {
     );
 }
 
+const MAIL_ACCOUNT: &str = "3a000000-0000-4000-8000-00000000000a";
+const MAIL_MESSAGE: &str = "3a000000-0000-4000-8000-00000000000b";
+
+/// The summary of an Internal mail, on the model the `everyday` lane binds.
+async fn summarize_internal_mail(rig: &Rig) -> crate::pipeline::Reply {
+    sqlx::raw_sql(AssertSqlSafe(format!(
+        "INSERT INTO mail_accounts (id, user_id, label, address, protocol, incoming)
+         VALUES ('{MAIL_ACCOUNT}', '{ADMIN}', 'Work', 'owner@example.test', 'imap', '{{}}');
+         INSERT INTO mail_messages (id, account_id, user_id, status, protection_level, body_text)
+         VALUES ('{MAIL_MESSAGE}', '{MAIL_ACCOUNT}', '{ADMIN}', 'received', 2,
+                 'Write to jane.doe@example.com');"
+    )))
+    .execute(&rig.db)
+    .await
+    .unwrap();
+    assert!(
+        !rig.bind("everyday", json!({ "primaryModel": MODEL }))
+            .await
+            .is_error()
+    );
+    crate::routes::email::test_imap_summarize(
+        State(Arc::clone(&rig.state)),
+        axum::Extension(admin()),
+        UrlPath(MAIL_MESSAGE.into()),
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn internal_mail_reaches_a_plugin_model_only_within_its_level() {
+    let public_only = rig(None).await;
+    let reply = summarize_internal_mail(&public_only).await;
+    assert!(reply.is_error(), "{}", reply.body());
+    assert_eq!(public_only.hits(), 0);
+    drop(public_only);
+
+    let internal = rig(Some(2)).await;
+    summarize_internal_mail(&internal).await;
+    let sent = internal.seen.lock().unwrap()[0].1.to_string();
+    assert!(!sent.contains("jane.doe@example.com"), "{sent}");
+}
+
 #[tokio::test]
 async fn protected_content_does_not_reach_a_plugin_model() {
     // Declared nothing: a package with network sees public content only.

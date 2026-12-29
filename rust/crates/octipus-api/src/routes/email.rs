@@ -7,6 +7,8 @@
 //! read through the caller's content scope.
 
 mod handlers;
+#[cfg(test)]
+pub(crate) use handlers::imap_summarize as test_imap_summarize;
 mod imap;
 mod index;
 mod mailbox;
@@ -17,6 +19,7 @@ mod snooze;
 mod triage;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -404,6 +407,9 @@ pub(crate) struct Mail {
     oauth: Arc<OAuthManager>,
     http: reqwest::Client,
     sel: Option<Sel>,
+    /// The highest protection level of the mail read through this value and
+    /// its clones: what its model calls carry. 0: none has a level.
+    level: Arc<AtomicI64>,
 }
 
 fn native(state: &AppState) -> Result<&Native, Failure> {
@@ -437,7 +443,19 @@ impl Mail {
             oauth: Arc::new(OAuthManager::new(n.db.clone(), n.vault_keys().await?)),
             http: reqwest::Client::new(),
             sel: None,
+            level: Arc::default(),
         })
+    }
+
+    /// Mail at `level` (`None`: not classified) is read for a model.
+    fn carries(&self, level: Option<i64>) {
+        self.level
+            .fetch_max(imap::effective(level), Ordering::Relaxed);
+    }
+
+    /// The level of the mail read so far.
+    fn carried_level(&self) -> i64 {
+        self.level.load(Ordering::Relaxed)
     }
 
     fn with_sel(&self, sel: Option<Sel>) -> Self {

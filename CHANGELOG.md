@@ -65,6 +65,10 @@ labels reflect blast radius, not contract guarantees.
   or Restricted content that a tool had read went out in clear. Each call now takes its
   session's level. Update installs that use the protection module.
 
+- **Internal mail went to a remote model in clear.** Summaries, reply suggestions, drafts and
+  inbox triage of mail at level 2 now send a remote model placeholders, and a model that may
+  not receive the mail's level is not sent it.
+
 - **One mail to the email channel could stop the server,** again after each start.
   An unusual space character in a header that everybody can write filled the memory.
   Update installs that use the email channel.
