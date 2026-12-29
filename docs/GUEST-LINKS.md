@@ -19,8 +19,9 @@ In the web chat, open **Session tools** (the ⋯ in the chat's header), then
 **Live links** lists each link with when it ends and when it was last opened.
 **Revoke** ends one at once. A chat has at most five live links.
 
-Only you, signed in to the app, can make or revoke a link: not an API token,
-not an agent, and not an administrator acting as you.
+Only you, signed in to the app, can make, list or revoke links and read, send
+or dismiss guests' messages: not an API token, not an agent, and not an
+administrator acting as you.
 
 ## What a guest sees
 
@@ -28,9 +29,21 @@ The page `/guest/<token>` shows the chat's title and its messages: what you
 wrote and what the agent answered. It looks for new messages every few seconds.
 It never shows:
 
-- tool calls, tool output or files;
-- the agent's thoughts, system messages or internal notes;
-- settings, models, the workspace, or who you are.
+- tool calls, tool output or files, nor what Octipus adds that names them: a
+  message of files only, `Attached file:` lines, the `Sources` footer, where a
+  voice note is kept and what was said about an image that was not kept (also
+  in the title). An answer that names a file in its own words is shown as is;
+- what a monitor observed: its wake-ups and its notices (the agent's answer to
+  a wake-up is an answer like any other);
+- slash commands (`/models`, `/cost`, `/status` …) and their replies, nor a
+  usage limit's refusal or a Companion report;
+- the agent's thoughts (`<think>` blocks included), system messages or
+  internal notes;
+- settings, models, the workspace, or who you are;
+- addresses that are keys: invite, form, calendar feed, public media and other
+  guest links, artifact share tokens and the name in an artifact's address are
+  replaced by `[removed]` in messages and the title. Other secrets written in the chat's words are
+  shown as written.
 
 The page loads no images from the chat and sends no referrer, so the link does
 not reach other sites through it. Search engines are asked not to index it.
@@ -39,8 +52,11 @@ not reach other sites through it. Search engines are asked not to index it.
 
 Under the chat, a guest can leave a name (optional, up to 60 characters) and a
 message (up to 4,000 characters of text; every kind of line break is kept as
-an ordinary one, and other control characters are refused). A link holds at
-most 20 messages waiting for you.
+an ordinary one, and other control characters are refused). Characters that
+show as nothing or reorder the text (zero width, direction overrides, Unicode
+tags) are taken out of the name and the message, so you see all that the agent
+would read; this also splits emoji joined with a zero-width joiner. A link
+holds at most 20 messages waiting for you.
 
 When one arrives, the chat's header shows **1 guest message**. The button opens
 **Guest links**, where each message offers:
@@ -65,11 +81,13 @@ Your own personal chats. These cannot be shared:
   someone who has left it;
 - rooms, a group channel's conversation (a Telegram group, for example) and a
   remote space's room, since their words are not only yours;
+- Companion's own supervisor chat;
 - chats at protection level 3 or higher, or labelled secret
   ([PROTECTION-LEVELS.md](PROTECTION-LEVELS.md)).
 
 Every read checks this again: a link works only while the chat can be shared,
-your account is on and guest links are on. If the chat is moved to a space or
+your account is on and guest links are on. A level raised by what the agent is
+reading counts at once, before it is stored. If the chat is moved to a space or
 protected, the link answers nothing; it works again if that is undone before it
 expires. **Revoke** a link to end it for good. Expired and revoked links never
 work again.
@@ -90,18 +108,21 @@ nothing until it is on again. An operator can lock it in the managed policy file
 
 - Each address can read guest pages 60 times a minute and leave 10 messages a
   minute.
-- A guest's message is text only.
+- A guest's message is text only, in a request of at most 64 KiB.
 - The guest page polls; it does not hold a live connection.
+- A message is cut at 40,000 characters and a read holds at most 500,000 bytes
+  of text. A first read leaves the oldest messages out; a later one gives the
+  oldest new ones first, and the next read goes on from there.
 
 ## API
 
 | Request | Who | What |
 |---|---|---|
-| `GET /api/sessions/{id}/guest-links` | the chat's owner | `{ enabled, links, messages }`: live links (never the link itself) and the guests' waiting messages |
+| `GET /api/sessions/{id}/guest-links` | the owner, signed in to the app | `{ enabled, links, messages }`: live links (never the link itself) and the guests' waiting messages |
 | `POST /api/sessions/{id}/guest-links` `{ hours? }` | the owner, signed in to the app | a new link: `{ id, path, url, expiresAt }`. `hours` is clamped to 1 minute … 24 hours (default 24) |
 | `DELETE /api/sessions/{id}/guest-links/{linkId}` | the owner, signed in to the app | revokes the link |
-| `POST /api/sessions/{id}/guest-messages/{messageId}` `{ status: "sent" \| "dismissed" }` | the chat's owner | decides a waiting message; the client sends a `sent` one through the chat |
-| `GET /api/guest/{token}?after={messageId}` | anyone with the link | `{ title, expiresAt, messages, waiting }`: the latest 100 messages, or up to 200 after `after` |
+| `POST /api/sessions/{id}/guest-messages/{messageId}` `{ status: "sent" \| "dismissed" }` | the owner, signed in to the app | decides a waiting message; the client sends a `sent` one through the chat |
+| `GET /api/guest/{token}?after={messageId}` | anyone with the link | `{ title, expiresAt, messages, waiting }`: the latest 100 messages, or up to 200 after `after` (the latest again if that message is gone); at most 500,000 bytes of text in all |
 | `POST /api/guest/{token}` `{ name?, content }` | anyone with the link | leaves a message for the owner |
 
 A link that does not work is always the same `404`, whatever the reason.
