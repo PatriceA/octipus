@@ -181,6 +181,19 @@ pub fn columns(rows: &Rows) -> Option<(u32, u32)> {
     Some((*first, *last))
 }
 
+/// Excel's column letters for a zero-based column index.
+#[must_use]
+pub fn column_letters(mut index: usize) -> String {
+    let mut name = String::new();
+    loop {
+        name.insert(0, char::from(b'A' + u8::try_from(index % 26).unwrap_or(0)));
+        if index < 26 {
+            return name;
+        }
+        index = index / 26 - 1;
+    }
+}
+
 /// Unpack all parts and count: the sizes a zip declares can lie, and a part
 /// with a wrong checksum fails only after its last byte.
 fn check_unpacked(

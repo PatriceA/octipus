@@ -194,8 +194,8 @@ async fn run_job(state: &Arc<AppState>, db: &PgPool, job: &Job) {
             tracing::info!(document_id = %job.document_id, "Document deleted during processing");
             return Ok(());
         };
-        if status != "completed" {
-            return Err(error.unwrap_or_else(|| format!("Document processing ended with status {status}")));
+        if status == "failed" {
+            return Err(error.unwrap_or_else(|| "Document processing failed".into()));
         }
         let closed = finish(db, &job.id, "done", Some(&job.document_id), None)
             .await
@@ -1032,6 +1032,7 @@ fn sheet_text(bytes: Vec<u8>, filename: &str) -> Result<String, String> {
 }
 
 fn sheet_table(rows: octipus_tools::data::sheets::Rows) -> Option<String> {
+    use octipus_tools::data::sheets::column_letters;
     use std::fmt::Write as _;
 
     let rows: Vec<_> = rows
@@ -1058,7 +1059,7 @@ fn sheet_table(rows: octipus_tools::data::sheets::Rows) -> Option<String> {
     let ((header_row, header), body) = rows.split_first()?;
     let mut table = format!("| Source row (header row {header_row}) |");
     for col in first..=last {
-        let letter = column_letter(col);
+        let letter = column_letters(col as usize);
         if let Some(value) = header.get(&col) {
             let _ = write!(table, " {value} [{letter}] |");
         } else {
@@ -1080,17 +1081,6 @@ fn sheet_table(rows: octipus_tools::data::sheets::Rows) -> Option<String> {
         table.push('\n');
     }
     Some(table)
-}
-
-fn column_letter(mut col: u32) -> String {
-    let mut letters = Vec::new();
-    loop {
-        letters.push(char::from(b'A' + (col % 26) as u8));
-        if col < 26 {
-            return letters.into_iter().rev().collect();
-        }
-        col = col / 26 - 1;
-    }
 }
 
 /// What each reader makes of one Office file, for `crate::hostile`.

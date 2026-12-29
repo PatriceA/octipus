@@ -12,6 +12,7 @@ use std::io::{Cursor, Write};
 use std::sync::LazyLock;
 
 use octipus_models::js;
+use octipus_tools::data::sheets::column_letters;
 use octipus_tools::documents::{ExportRequest, RenderError};
 use regex::Regex;
 
@@ -754,17 +755,6 @@ fn markdown_to_sheets(markdown: &str) -> Vec<Sheet> {
         .collect()
 }
 
-fn column(mut n: usize) -> String {
-    let mut s = String::new();
-    loop {
-        s.insert(0, char::from(b'A' + u8::try_from(n % 26).unwrap_or(0)));
-        if n < 26 {
-            return s;
-        }
-        n = n / 26 - 1;
-    }
-}
-
 fn sheets_to_xlsx(sheets: &[Sheet]) -> Result<Vec<u8>, RenderError> {
     if sheets.is_empty() {
         return Err(RenderError::Refused(
@@ -796,7 +786,7 @@ fn sheets_to_xlsx(sheets: &[Sheet]) -> Result<Vec<u8>, RenderError> {
                     .iter()
                     .enumerate()
                     .map(|(c, cell)| {
-                        let at = format!("{}{}", column(c), r + 1);
+                        let at = format!("{}{}", column_letters(c), r + 1);
                         match cell {
                             Cell::Number(v) => format!("<c r=\"{at}\"><v>{v}</v></c>"),
                             Cell::Text(t) if t.is_empty() => String::new(),
