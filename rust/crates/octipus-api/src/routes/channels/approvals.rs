@@ -31,6 +31,12 @@ const LATE_REPLY_WINDOW_MS: i64 = 6 * 60 * 60 * 1000;
 /// Sessions with no chat of their own: their runs were started by the server.
 const BACKGROUND: [&str; 5] = ["heartbeat", "hook", "cron", "monitor", "schedule"];
 
+/// Channels an approval is posted in: never mail, where no typed yes or no
+/// counts.
+fn takes_approvals(kind: &str) -> bool {
+    EXTERNAL.contains(&kind) && kind != "email"
+}
+
 /// `PostedApproval`.
 #[derive(Debug, Clone)]
 struct Posted {
@@ -322,17 +328,18 @@ async fn announce_now(state: &AppState, user: &str, data: &Value) -> Result<(), 
     };
     let kind = kind.unwrap_or_default();
     let gate = data["kind"] != "question";
-    let mut kind = kind;
-    let mut chat = chat;
-    if BACKGROUND.contains(&kind.as_str()) && !shared_space {
-        // Unless the user is carrying this run on from a chat right now.
-        let Some((from, to)) = talking_from(session) else {
+    // A conversation without a chat of its own (a run of the server's,
+    // Companion's web chat) is asked where the user carries it on from.
+    let from = talking_from(session)
+        .filter(|_| !shared_space && group.is_none() && !takes_approvals(&kind));
+    let (kind, chat) = match from {
+        Some((from, to)) => (from, Some(to)),
+        None if BACKGROUND.contains(&kind.as_str()) && !shared_space => {
             return forward_to_owner_chats(db, user, request, data, gate).await;
-        };
-        kind = from;
-        chat = Some(to);
-    }
-    let Some(chat) = chat.filter(|c| !c.is_empty() && EXTERNAL.contains(&kind.as_str())) else {
+        }
+        None => (kind, chat),
+    };
+    let Some(chat) = chat.filter(|c| !c.is_empty() && takes_approvals(&kind)) else {
         return Ok(());
     };
     if let Some(group) = group {
@@ -499,7 +506,7 @@ async fn forward_to_owner_chats(
     let mut tried: Vec<Posted> = Vec::new();
     let mut platforms = Vec::new();
     for (kind, chat) in targets {
-        if !EXTERNAL.contains(&kind.as_str()) {
+        if !takes_approvals(&kind) {
             continue;
         }
         let live = live(db).await.map_err(e)?;
@@ -587,6 +594,9 @@ async fn post_without_details(
 
 /// A queued prompt's entry, as `onSent` files it.
 fn queued_entry(kind: &str, chat: &str, meta: &Value) -> Option<Posted> {
+    if !takes_approvals(kind) {
+        return None;
+    }
     Some(Posted {
         request_id: meta["requestId"].as_str()?.to_owned(),
         channel_type: kind.to_owned(),

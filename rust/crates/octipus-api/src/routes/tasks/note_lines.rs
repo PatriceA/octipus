@@ -21,6 +21,7 @@ use std::collections::HashSet;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use octipus_models::content::Content;
 use regress::Regex;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
@@ -620,6 +621,8 @@ async fn write_body(
                 tags,
                 if_sha: Some(text(&note, "bodySha256")),
                 defer_index: true,
+                // Only ticks and marks: the text is what the note holds.
+                carries: Content::unprotected(),
                 ..SaveInput::default()
             },
             // A to-do's own tick (or new marks) needs no reconcile back.

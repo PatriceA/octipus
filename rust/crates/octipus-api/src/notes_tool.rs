@@ -20,6 +20,7 @@
 //! `Note query failed.` and an id Postgres cannot read as a uuid answers as
 //! an unknown note, where Node throws Drizzle's `Failed query: …`.
 
+use octipus_models::content::Content;
 use octipus_models::js;
 use octipus_rag::{link_rule, slugify};
 use octipus_tools::middleware::CREDENTIAL_REFUSAL;
@@ -730,9 +731,17 @@ impl Notes {
             user_id: user.to_owned(),
             workspace_id: ctx.workspace_id.clone(),
         };
-        let hits = crate::note_embed::hybrid(&self.db, &knowledge, &query, limit, 0.3, false)
-            .await
-            .map_err(ToolError::Failed)?;
+        let hits = crate::note_embed::hybrid(
+            &self.db,
+            &knowledge,
+            &query,
+            limit,
+            0.3,
+            false,
+            Content::of_session(&ctx.session_id),
+        )
+        .await
+        .map_err(ToolError::Failed)?;
         let results: Vec<Value> = hits
             .into_iter()
             .map(|r| {
@@ -775,9 +784,15 @@ impl Notes {
             Err(e) if bad_uuid(&e) => return Err(missing()),
             Err(e) => return Err(failed(&e)),
         };
-        let suggestions = crate::note_embed::suggest(&self.db, s, &note, limit)
-            .await
-            .map_err(|e| failed(&e))?;
+        let suggestions = crate::note_embed::suggest(
+            &self.db,
+            s,
+            &note,
+            limit,
+            Content::of_session(&ctx.session_id),
+        )
+        .await
+        .map_err(|e| failed(&e))?;
         let hint = if suggestions.is_empty() {
             "No suggestions (either nothing related, or no embedding model configured)."
         } else {
@@ -816,6 +831,7 @@ impl Notes {
                 note_kind: note_kind.as_deref(),
                 tags,
                 created_by_agent_id: agent_of(ctx),
+                carries: Content::of_session(&ctx.session_id),
                 ..SaveInput::default()
             },
         )
@@ -827,13 +843,19 @@ impl Notes {
             ))
         };
         match saved {
-            Ok(Ok(saved)) => Ok(json!({
-                "id": text(&saved.note, "id"),
-                "slug": text(&saved.note, "slug"),
-                "created": saved.created,
-                "indexed": saved.indexed,
-                "links": { "added": saved.links.0, "removed": saved.links.1 },
-            })),
+            Ok(Ok(saved)) => {
+                let mut out = json!({
+                    "id": text(&saved.note, "id"),
+                    "slug": text(&saved.note, "slug"),
+                    "created": saved.created,
+                    "indexed": saved.indexed,
+                    "links": { "added": saved.links.0, "removed": saved.links.1 },
+                });
+                if let Some(why) = saved.not_indexed {
+                    out["notIndexed"] = why.into();
+                }
+                Ok(out)
+            }
             Ok(Err(Refused::NotFound)) => Err(not_found()),
             Ok(Err(Refused::Credentials)) => Err(credentials_refused()),
             Ok(Err(Refused::Duplicate)) => Err(ToolError::Failed(
@@ -967,9 +989,16 @@ impl Notes {
             user,
             ws: ctx.workspace_id.as_deref(),
         };
-        match capture_line(&self.db, s, &day, &line, false)
-            .await
-            .map_err(|e| failed(&e))?
+        match capture_line(
+            &self.db,
+            s,
+            &day,
+            &line,
+            false,
+            Content::of_session(&ctx.session_id),
+        )
+        .await
+        .map_err(|e| failed(&e))?
         {
             Captured::Note(note) => Ok(
                 json!({ "id": text(&note, "id"), "slug": text(&note, "slug"), "captured": true }),
@@ -1159,6 +1188,7 @@ impl Notes {
                 tags,
                 frontmatter: Some(frontmatter),
                 created_by_agent_id: agent_of(ctx),
+                carries: Content::of_session(&ctx.session_id),
                 if_sha,
                 ..SaveInput::default()
             },
@@ -1186,6 +1216,9 @@ impl Notes {
             "indexed": saved.indexed,
             "attendees": recorded,
         });
+        if let Some(why) = saved.not_indexed {
+            out["notIndexed"] = why.into();
+        }
         if recorded.iter().any(|a| a["profileId"].is_null()) && module_on(&self.db, "people").await
         {
             out["hint"] = "Some attendees have no profile yet. Create one with profiles.create_profile and the meeting links to it automatically.".into();

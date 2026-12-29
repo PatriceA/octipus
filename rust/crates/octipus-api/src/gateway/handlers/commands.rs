@@ -16,6 +16,7 @@ use std::sync::{Arc, LazyLock};
 use octipus_agent::agent_manager::AgentStatus;
 use octipus_agent::hub::NewEvent;
 use octipus_agent::work_plan::{WorkPlanState, add_plan_feedback, format_work_plan};
+use octipus_models::content::Content;
 use octipus_models::registry::{ModelConfigRow, ModelRegistry};
 use octipus_models::resolve::{Requester, resolve_by_name};
 use serde_json::{Value, json};
@@ -349,7 +350,7 @@ impl octipus_agent::service::commands::CommandPort for RestCommands {
                     let saved = match place(&db, user_id, Some(session_id), workspace).await {
                         Err(e) => format!("Error executing /{name}: {e}; nothing was saved"),
                         Ok(at) if name == "capture" => {
-                            capture_command(&db, user_id, at.personal(), args).await
+                            capture_command(&db, user_id, at.personal(), args, session_id).await
                         }
                         Ok(at) => todo_command(&state, user_id, at.personal(), args).await,
                     };
@@ -460,7 +461,13 @@ async fn place(
 
 /// `/capture <text>`: a timestamped line in today's daily note of the chat's
 /// workspace.
-async fn capture_command(db: &PgPool, user: &str, ws: Option<&str>, text: &str) -> String {
+async fn capture_command(
+    db: &PgPool,
+    user: &str,
+    ws: Option<&str>,
+    text: &str,
+    session: &str,
+) -> String {
     use crate::routes::notes_write::{Captured, Scope, capture_line, normalize_day};
     if text.is_empty() {
         return "Usage: `/capture <text>` — appends a timestamped line to today's daily note."
@@ -469,7 +476,16 @@ async fn capture_command(db: &PgPool, user: &str, ws: Option<&str>, text: &str) 
     let Some(day) = normalize_day(None) else {
         return "Error executing /capture: no date".into();
     };
-    match capture_line(db, Scope { user, ws }, &day, text, false).await {
+    match capture_line(
+        db,
+        Scope { user, ws },
+        &day,
+        text,
+        false,
+        Content::of_session(session),
+    )
+    .await
+    {
         Ok(Captured::Note(note)) => {
             format!(
                 "Captured to **{}**.",

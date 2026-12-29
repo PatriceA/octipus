@@ -369,3 +369,85 @@ async fn inbound_queue_reply_drafts_and_isolation() {
     let _ = Outcome::ClaimedElsewhere;
     drop(pg);
 }
+
+/// A draft sent by hand gets its `Message-ID` then; the answer to it still
+/// continues the session the draft spoke for.
+#[tokio::test]
+async fn an_answer_to_a_sent_draft_continues_its_session() {
+    use crate::routes::channels::continues::{self, ReplyTarget};
+
+    let (pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    let state = Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_native(Native::new(db.clone(), Env::new())),
+    );
+    let ch = EmailChannel::new(Arc::downgrade(&state));
+    assert!(ch.open(cfg()).await);
+    receive(
+        &db,
+        ACCOUNT,
+        &mail("ann@example.test", "<m1@example.test>", "Hello", "", "Hi."),
+        0,
+    )
+    .await;
+    assert_eq!(ch.check_once(now_ms()).await.unwrap().len(), 1);
+    let session: String = sqlx::query_scalar(
+        "INSERT INTO sessions (user_id, channel_type, channel_id, title)
+         VALUES ($1::uuid, 'hook', 'h1', 'Routine') RETURNING id::text",
+    )
+    .bind(MEMBER)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+
+    // What a routine's result does: a draft to the linked address.
+    let draft = ch
+        .send("ann@example.test", &Outbound::text("The brief."))
+        .await
+        .unwrap();
+    continues::remember(
+        &db,
+        "email",
+        MEMBER,
+        "ann@example.test",
+        std::slice::from_ref(&draft),
+        &session,
+    )
+    .await
+    .unwrap();
+    // A person sends it from Mail: `finish_send`'s row.
+    sqlx::query(
+        "UPDATE mail_messages SET status = 'sent', message_id_header = '<sent-1@octipus.test>'
+          WHERE id = $1::uuid",
+    )
+    .bind(&draft)
+    .execute(&db)
+    .await
+    .unwrap();
+
+    receive(
+        &db,
+        ACCOUNT,
+        &mail(
+            "ann@example.test",
+            "<m2@example.test>",
+            "Re: Hello",
+            "In-Reply-To: <sent-1@octipus.test>\r\nReferences: <m1@example.test> <sent-1@octipus.test>\r\n",
+            "Go on.",
+        ),
+        0,
+    )
+    .await;
+    let turns = ch.check_once(now_ms()).await.unwrap();
+    assert_eq!(turns.len(), 1, "{turns:?}");
+    let replied = turns[0].in_reply_to.as_deref().unwrap();
+    assert_eq!(
+        continues::session(&db, "email", MEMBER, &turns[0].thread_key, replied)
+            .await
+            .unwrap(),
+        Some(ReplyTarget::Active(session))
+    );
+    drop(pg);
+}

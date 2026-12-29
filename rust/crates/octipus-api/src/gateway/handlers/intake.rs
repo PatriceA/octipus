@@ -12,6 +12,7 @@ use std::sync::{Arc, LazyLock};
 
 use octipus_agent::ChatModel;
 use octipus_agent::service::commands::COMMANDS;
+use octipus_models::content::Content;
 use octipus_models::registry::{ModelRegistry, UsageCall};
 use octipus_models::resolve::{Requester, resolve_by_topic};
 use octipus_models::workspace::ResolveError;
@@ -243,6 +244,14 @@ async fn compile_brief(
             return s.fallback_brief();
         }
     };
+    // The answers are content of this conversation: its level decides which
+    // model may read them.
+    let job =
+        crate::agent_host::KeyedProvider::for_job(app, row, Content::of_session(session), user);
+    let (row, model) = match job.await {
+        Ok(job) => job,
+        Err(why) => return format!("{why}\n\n{}", s.fallback_brief()),
+    };
     let qa = s
         .pairs()
         .iter()
@@ -260,13 +269,11 @@ async fn compile_brief(
         ],
         temperature: Some(0.3),
         max_tokens: Some(2048),
+        session_id: Some(session.to_owned()),
         user_id: Some(user.to_owned()),
         ..Request::default()
     };
-    let done = match crate::agent_host::KeyedProvider::new(app, row.clone())
-        .complete(&req)
-        .await
-    {
+    let done = match model.complete(&req).await {
         Ok(d) => d,
         Err(err) => {
             tracing::warn!(err = %err.message, "Failed to compile brief with LLM, using fallback");

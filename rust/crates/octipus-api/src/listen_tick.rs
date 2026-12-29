@@ -22,6 +22,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use octipus_agent::ChatModel;
+use octipus_models::content::Content;
 use octipus_models::registry::{ModelRegistry, UsageCall};
 use octipus_models::resolve::{Requester, resolve_by_topic};
 use octipus_models::{Funding, Message, Request, UsageOptions};
@@ -589,7 +590,8 @@ async fn background_complete(
         user_id: Some(payer.to_owned()),
         ..Request::default()
     };
-    let done = KeyedProvider::new(state, row.clone())
+    let content = Content::of_session(session.unwrap_or_default());
+    let done = KeyedProvider::new(state, row.clone(), content)
         .complete(&request)
         .await
         .map_err(|err| err.message)?;

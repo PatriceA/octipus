@@ -99,9 +99,11 @@ On an owner-requested turn, Companion can find personal conversations by title w
 A status question only reads evidence. An explicit request to unblock or continue work uses the existing action tools: reuse or create a supervision goal, adopt the existing session/pipeline, investigate the blocker, repair within configured authority, verify and continue the same execution. It preserves the original plan and completed work. Background supervision still watches enrolled work only; it cannot browse unrelated conversations. Discovery reads inherit source protection levels and flow labels before returning content.
 
 To start a saved plan, identify the session in Companion and send **Start the plan**.
-Companion checks the plan revision, leaves plan mode and starts implementation in the
-same session. If the plan changes while the start is queued, review it again.
-Tool permissions and pipeline approvals still apply.
+Companion starts the plan as it was saved when you sent the message: it checks the
+revision, leaves plan mode and starts implementation in the same session. If the
+plan was saved again after you sent it, or changes while the start is queued,
+review it and ask again. A chat [reply to a session's notification](CHANNELS.md#replying-to-a-routine)
+can start only that session's plan. Tool permissions and pipeline approvals still apply.
 
 ## When Companion looks at sessions
 

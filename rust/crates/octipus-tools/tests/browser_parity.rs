@@ -371,7 +371,12 @@ impl BrowserHost for Host {
         self.0.lock().unwrap().bound
     }
 
-    async fn decide_page_state(&self, state: Value, questions: Value) -> Option<Value> {
+    async fn decide_page_state(
+        &self,
+        _ctx: &ToolContext,
+        state: Value,
+        questions: Value,
+    ) -> Option<Value> {
         let mut s = self.0.lock().unwrap();
         s.decided
             .push(json!({ "site": "browser.page-state", "state": state, "questions": questions }));

@@ -297,6 +297,12 @@ pub trait RunHost: WorkerHost {
         args: Map<String, Value>,
         abort: CancellationToken,
     ) -> BoxFuture<'_, Result<ToolOutcome, ToolFault>>;
+    /// Why this CLI may be given nothing more of its conversation; `None`: it
+    /// may. Asked before each hand-over: the conversation's protection level
+    /// can rise while the CLI runs.
+    fn withheld(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(std::future::ready(None))
+    }
     /// `toolExecutor.getSideEffectCounters()`.
     fn native_counters(&self) -> Value {
         super::worker::empty_counters()
@@ -771,6 +777,11 @@ impl CliAgentRun {
     pub async fn control_context(&self) -> Result<String, String> {
         let plan = self.host.work_plan().await?;
         let permission = self.host.permission_run().await?;
+        // Last before the guidance counts as handed over: what is withheld
+        // stays queued.
+        if let Some(why) = self.host.withheld().await {
+            return Err(why);
+        }
         let (presented, live) = self.worker.present_guidance();
         let (guidance, items) = {
             let mut st = self.state();
@@ -945,19 +956,57 @@ impl CliAgentRun {
         if delegation {
             self.set_pause("delegation", true);
         }
+        // What these two hand over counts as delivered: not taken in vain.
+        let takes = matches!(name.as_str(), "get_cli_run_context" | "collect_children");
+        let before = if takes {
+            self.host.withheld().await
+        } else {
+            None
+        };
         // A collect answer can be lost without the bridge noticing: with
         // nothing pending, re-send the last settled batch once.
-        let resent = if name == "collect_children" && self.host.detached_count() == 0 {
-            self.host.redeliver_last()
-        } else {
-            0
-        };
+        let resent =
+            if name == "collect_children" && before.is_none() && self.host.detached_count() == 0 {
+                self.host.redeliver_last()
+            } else {
+                0
+            };
         let id = uuid::Uuid::new_v4().to_string();
-        let outcome = self
-            .host
-            .execute_tool(id, name.clone(), args, self.abort.clone())
-            .await;
+        let outcome = match &before {
+            Some(_) => Ok(ToolOutcome {
+                messages: Vec::new(),
+                is_error: true,
+            }),
+            None => {
+                self.host
+                    .execute_tool(id, name.clone(), args, self.abort.clone())
+                    .await
+            }
+        };
+        // The call itself, or what ran beside it, can have raised the level. The
+        // run context has looked for itself, before it took the guidance.
+        let ran = before.is_none();
+        let withheld = match before {
+            Some(why) => Some(format!("\"{name}\" was not run: {why}")),
+            None if name == "get_cli_run_context" => None,
+            None => self
+                .host
+                .withheld()
+                .await
+                .map(|why| format!("\"{name}\" ran, but its result is withheld: {why}")),
+        };
         let result = match outcome {
+            Ok(_) if withheld.is_some() => {
+                let why = withheld.unwrap_or_default();
+                if ran && name == "collect_children" {
+                    // Its results reach the user with the answer instead.
+                    self.host.redeliver_last();
+                }
+                tracing::info!(agent = %self.agent_id, tool = name, %why, "Nothing more is handed to the CLI agent");
+                Ok(
+                    json!({ "content": [text(format!("{why} The same holds for every further result: finish with what you have and tell the user."))], "isError": true }),
+                )
+            }
             Err(fault) => {
                 let mut out = Err(fault.message.clone());
                 if !self.aborted() {
@@ -1185,16 +1234,24 @@ impl CliAgentRun {
                 }
             }
             let snap = self.worker.snapshot();
-            if !snap.steering_queue.is_empty() && !snap.aborted {
-                self.push("assistant", result);
-                let context = self.control_context().await.map_err(CliError::plain)?;
-                self.push("user", format!("Collection interrupted by new guidance. Children remain running; decide whether to steer_child or handle the change after collecting.\n{}\n{context}", format_collected_results(&collected)));
-                let result = self.execute().await?;
-                return if self.host.detached_count() > 0 {
-                    self.settle_detached(result, buffered).await
-                } else {
-                    Ok(result)
-                };
+            let mut withheld = self.host.withheld().await.is_some();
+            if !snap.steering_queue.is_empty() && !snap.aborted && !withheld {
+                self.push("assistant", result.clone());
+                match self.control_context().await {
+                    Ok(context) => {
+                        self.push("user", format!("Collection interrupted by new guidance. Children remain running; decide whether to steer_child or handle the change after collecting.\n{}\n{context}", format_collected_results(&collected)));
+                        let result = self.execute().await?;
+                        return if self.host.detached_count() > 0 {
+                            self.settle_detached(result, buffered).await
+                        } else {
+                            Ok(result)
+                        };
+                    }
+                    // The level rose since: the guidance stays open, and the
+                    // children end below as with any other withheld turn.
+                    Err(_) if self.host.withheld().await.is_some() => withheld = true,
+                    Err(e) => return Err(CliError::plain(e)),
+                }
             }
             let mut result = result;
             if !collected.is_empty() {
@@ -1206,6 +1263,7 @@ impl CliAgentRun {
                 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
                 let floor = 60_000_f64.max(timeout_ms as f64 * 0.2) as i128;
                 let can_merge = !snap.aborted
+                    && !withheld
                     && !buffered
                     && snap.iteration + 1 < snap.max_iterations
                     && remaining > floor;
@@ -1502,12 +1560,17 @@ Use list_tools and describe_tool to discover authorized Octipus tools, then call
                 || buffered
                 || followups >= 2
                 || snap.iteration >= snap.max_iterations
+                || self.host.withheld().await.is_some()
             {
                 break;
             }
             followups += 1;
-            self.push("assistant", result);
-            let context = self.control_context().await.map_err(CliError::plain)?;
+            self.push("assistant", result.clone());
+            let context = match self.control_context().await {
+                Ok(context) => context,
+                Err(_) if self.host.withheld().await.is_some() => break,
+                Err(e) => return Err(CliError::plain(e)),
+            };
             self.push("user", format!("New guidance: {context}\nReconcile this guidance with completed effects. Apply only outstanding instructions or report their blocker; do not repeat completed actions."));
             result = self.execute().await?;
             if !self.aborted() {
@@ -1534,6 +1597,8 @@ Use list_tools and describe_tool to discover authorized Octipus tools, then call
                 "this CLI reports only at completion"
             } else if snap.iteration >= snap.max_iterations {
                 "the turn budget is exhausted"
+            } else if self.host.withheld().await.is_some() {
+                "the conversation is protected now and stays on local models"
             } else {
                 "the follow-up limit was reached"
             };

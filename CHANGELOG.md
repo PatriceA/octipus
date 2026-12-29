@@ -14,7 +14,7 @@ labels reflect blast radius, not contract guarantees.
   guest sees the chat's words, never its tools or files, and can leave you a
   message that waits until you send it on or dismiss it. Off with the
   `sessions.guestLinks` setting, which a policy can lock. Adds migration
-  `0234_session_guest_links`. See [GUEST-LINKS.md](docs/GUEST-LINKS.md).
+  `0235_session_guest_links`. See [GUEST-LINKS.md](docs/GUEST-LINKS.md).
 - **Desk pet.** The desktop app can keep your companion on screen in a small
   window on top of the others: a badge shows what waits for you and a click
   opens it, it sleeps in a corner when the companion dozes, and there is no
@@ -30,11 +30,14 @@ labels reflect blast radius, not contract guarantees.
   and a `workspace`, and a `SKILL.md` can declare an `example-prompt` for
   **Try skill**. See [links](docs/CHAT-COMMANDS.md).
 - **Start a saved plan from Companion.** Say “Start the plan” in the Companion
-  conversation. Octipus checks your instruction and the saved plan revision
-  before starting the existing session.
-- **Reply to a routine from your phone.** Reply directly to a run result in
-  a linked private chat. Companion picks up the original session when enabled.
-  Otherwise, the reply goes straight to the run's session.
+  conversation. Octipus starts the plan as it was saved when you sent that
+  message; a plan saved afterwards needs your word again.
+- **Reply to a routine from your phone.** Reply directly to a run result in a
+  linked private chat or by mail. In a chat, Companion picks up the original
+  session when it is enabled and can act; its approvals are asked in that chat
+  and the session's answer comes back to it. Otherwise, and by mail, the reply
+  goes straight to the run's session. Run results also reach your linked mail
+  address as an answer in your newest thread; approval prompts are never mailed.
   See [CHANNELS.md](docs/CHANNELS.md#replying-to-a-routine).
 - **Import from OpenClaw.** The import dialog also reads an OpenClaw setup on
   the Octipus machine or a pasted `openclaw.json`: MCP servers (switched off,
@@ -84,6 +87,35 @@ labels reflect blast radius, not contract guarantees.
 
 - **A tool called through the API works again after a call that was cut off.** Every
   later call of the same person that way failed until an admin cleaned the database.
+
+- **Background work on protected content stays on local models.** With protection
+  levels on, some calls beside the chat's own answer did not know the level of what
+  they sent: the `/intake` brief, distilling and merging skills and lessons, the
+  category, summary and search index of documents and notes, link suggestions, the
+  search for remembered facts and tools, screenshots and page checks of the browser,
+  phone calls placed from a chat, and agents started by a plugin or an artifact.
+  They now follow the level of the chat or document: a local model does the work, or
+  it is left out with the reason. Unclassified documents count as strictly
+  confidential here too. At level 2, these calls and mail triage send placeholders
+  instead of names. A document or note that the embedding model may not read is
+  saved with everything else and indexed once a local embedding model is bound.
+  Notes, lessons and proposed skills remember which chats they came from, and a
+  deleted chat keeps its level for them. Those from before the update whose chat is
+  gone count as strictly confidential. So do notes from before the update by an agent
+  whose record has been cleaned up (after 14 days by default), even if its chat still
+  exists. They wait for a local embedding model before a changed text is found again. Update installs that use protection levels.
+
+- **A running CLI agent gets nothing more once its chat is protected.** With
+  protection levels on, a tool result that raised the chat to level 3 or 4 was still
+  handed to the vendor's CLI that had asked for it, and so were later results and
+  messages sent into the turn. They are now withheld with the reason, and the next
+  turn runs on the local model. Update installs that use protection levels with CLI
+  agents.
+
+- **`remember_this` says why a fact was not stored.** When protection levels kept a
+  fact from the model that checks it, the agent was told it had been handled, and
+  telling it again did nothing for 30 minutes. It now gets the reason and can try
+  again.
 
 - **Facts of a protected chat stay on local models.** With protection levels on, the
   automatic reading of a chat for facts to remember sent its text to the background

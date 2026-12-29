@@ -9,6 +9,7 @@ use axum::body::Bytes;
 use axum::extract::Path;
 use axum::http::StatusCode;
 use axum::response::Response;
+use octipus_models::content::Content;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
@@ -201,6 +202,7 @@ fn document_dir(root: &FsPath, a: &Authorized) -> PathBuf {
 
 /// `indexDocument`: fail-soft; without an embedding model the document is
 /// recorded for the catch-up (an update's earlier passages removed first).
+#[allow(clippy::too_many_arguments)] // the document's whole shape
 async fn index_document(
     db: &PgPool,
     a: &Authorized,
@@ -217,39 +219,47 @@ async fn index_document(
     let mut metadata = Map::new();
     metadata.insert("filePath".into(), path.into());
     let result: Result<(), String> = async {
-        let on = crate::routes::knowledge::embedding_on(db).await.map_err(|e| e.to_string())?;
-        if replace {
-            octipus_rag::delete_by_source(db, &owner, "document", &source)
+        let on = crate::routes::knowledge::embedding_on(db)
+            .await
+            .map_err(|e| e.to_string())?;
+        let carries = Content::of_document(id);
+        let whose = (
+            a.principal.user_id.as_str(),
+            Some(a.principal.workspace_id()),
+        );
+        let refused = if on {
+            crate::note_embed::refused(&carries).await
+        } else {
+            None
+        };
+        if refused.is_some() {
+            crate::note_embed::forget_outdated(db, &owner, "document", &source, text, Some(path))
                 .await
                 .map_err(|e| e.to_string())?;
         }
-        if on {
-            return crate::note_embed::index_source(
-                db,
-                &owner,
-                "document",
-                &source,
-                text,
-                &metadata,
-                Some(id),
-            )
-            .await;
+        if refused.is_none() {
+            if replace {
+                octipus_rag::delete_by_source(db, &owner, "document", &source)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+            if on {
+                return crate::note_embed::index_source(
+                    db,
+                    &owner,
+                    "document",
+                    &source,
+                    text,
+                    &metadata,
+                    Some(id),
+                    carries,
+                )
+                .await;
+            }
         }
-        sqlx::query(
-            "INSERT INTO index_backlog (kind, source_id, owner_user_id, workspace_id, purpose, metadata)
-             VALUES ('document', $1, $2::uuid, $3::uuid, 'document', $4::jsonb)
-             ON CONFLICT (kind, source_id) DO UPDATE SET owner_user_id = EXCLUDED.owner_user_id,
-               workspace_id = EXCLUDED.workspace_id, purpose = EXCLUDED.purpose, metadata = EXCLUDED.metadata,
-               attempts = 0, last_error = NULL",
-        )
-        .bind(id)
-        .bind(&a.principal.user_id)
-        .bind(a.principal.workspace_id())
-        .bind(Value::Object(metadata.clone()).to_string())
-        .execute(db)
-        .await
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+        crate::note_embed::document_later(db, id, whose, "document", &metadata, refused.as_deref())
+            .await
+            .map_err(|e| e.to_string())
     }
     .await;
     if let Err(err) = result {

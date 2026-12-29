@@ -15,6 +15,8 @@ use crate::common;
 mod full_traces;
 #[path = "agent_tools/project_folder.rs"]
 mod project_folder;
+#[path = "agent_tools/protection.rs"]
+mod protection;
 #[path = "agent_tools/questions.rs"]
 mod questions;
 #[path = "agent_tools/steering.rs"]

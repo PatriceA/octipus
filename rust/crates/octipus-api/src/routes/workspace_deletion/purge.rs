@@ -131,6 +131,8 @@ pub(super) const TABLES: &[(&str, Rule)] = &[
     ("companion_wakes", Cascade),
     ("pipelines", Delete("id IN (SELECT id::uuid FROM going WHERE kind = 'pipeline')")),
     ("sessions", Delete(OF_WORKSPACE)),
+    // An id and a level alone: what the chat left elsewhere follows them.
+    ("deleted_session_levels", Keep),
     ("artifact_agent_refresh", Cascade),
     ("artifact_data_snapshots", Cascade),
     ("artifact_data_sources", Cascade),

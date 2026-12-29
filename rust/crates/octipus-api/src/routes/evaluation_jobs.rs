@@ -20,6 +20,7 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, SecondsFormat, Utc};
+use octipus_models::content::Content;
 use octipus_models::registry::{ModelConfigRow, ModelRegistry};
 use octipus_models::resolve::{Requester, is_registered_model, resolve_by_name};
 use octipus_models::{
@@ -248,7 +249,7 @@ impl Complete for Client {
 pub(super) async fn client(state: &Arc<AppState>, row: &ModelConfigRow) -> Result<Client, String> {
     if row.provider == "cli" {
         return Ok(Client::Cli(Box::new(
-            crate::agent_host::KeyedProvider::new(state, row.clone()),
+            crate::agent_host::KeyedProvider::new(state, row.clone(), Content::unprotected()),
         )));
     }
     provider(state, row).await.map(|p| Client::Api(Box::new(p)))

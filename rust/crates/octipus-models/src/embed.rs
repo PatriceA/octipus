@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
+use crate::content::Content;
 use crate::cost::{Funding, UsageOptions};
 use crate::image_lane::ModelRow;
 use crate::images::{ImageBackend, ImageWire};
@@ -78,6 +79,8 @@ const EMBED_CAPABLE: &[&str] = &[
 /// ambient sponsor of a sponsored turn).
 #[derive(Debug, Clone, Default)]
 pub struct EmbedContext {
+    /// What the texts are: their level decides which rows may see them.
+    pub content: Content,
     pub user_id: Option<String>,
     pub session_id: Option<String>,
     pub agent_id: Option<String>,
@@ -114,11 +117,11 @@ pub trait EmbedHost: Send + Sync {
     /// `getModelByModelId(modelId)` (install rows first); a failed lookup is
     /// `None`, as Node's `.catch(() => null)`.
     fn row_by_model_id(&self, model_id: &str) -> impl Future<Output = Option<ModelRow>> + Send;
-    /// `assertMayLeave(row, sessionId, via)`: `Err` is the refusal message.
+    /// `assertMayLeave(row, content, via)`: `Err` is the refusal message.
     fn assert_may_leave(
         &self,
         row: &ModelRow,
-        session_id: Option<&str>,
+        content: &Content,
         via: &str,
     ) -> impl Future<Output = Result<(), String>> + Send;
     /// `getVault().getByName('system', name)`.
@@ -196,8 +199,7 @@ pub async fn embed<H: EmbedHost>(
         },
     };
     let provider = row.provider.clone();
-    host.assert_may_leave(&row, ctx.session_id.as_deref(), &provider)
-        .await?;
+    host.assert_may_leave(&row, &ctx.content, &provider).await?;
 
     if provider == "litellm" {
         // `registered` checked the proxy exists.

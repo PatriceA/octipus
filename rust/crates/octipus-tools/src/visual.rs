@@ -28,6 +28,7 @@ use chromiumoxide::cdp::browser_protocol::network::{
 };
 use chromiumoxide::cdp::browser_protocol::page::Viewport as Clip;
 use futures_util::StreamExt as _;
+use octipus_models::image_lane::ModelRow;
 use octipus_models::ssrf::validate_external_url_with;
 use octipus_models::vision::{VisionHost, resolve_see};
 use serde_json::{Map, Value, json};
@@ -87,14 +88,15 @@ Respond in JSON format:
 
 /// What the group asks of the install beyond `resolveMedia('see')`'s rows.
 pub trait VisualHost: VisionHost {
-    /// `getLiteLLMClient().complete({ model, messages, temperature })`: the
-    /// answer's `content`.
+    /// `getLiteLLMClient().complete({ model, messages, temperature })` for the
+    /// caller's conversation: the answer's `content`.
     ///
     /// # Errors
-    /// What the completion throws (its message).
+    /// What the completion throws (its message), or the protection refusal.
     fn complete(
         &self,
-        model: &str,
+        row: &ModelRow,
+        ctx: &ToolContext,
         messages: Value,
         temperature: f64,
     ) -> impl Future<Output = Result<Option<String>, String>> + Send;
@@ -179,12 +181,16 @@ impl<B: BrowserHost, V: VisualHost> Visual<B, V> {
         self
     }
 
-    /// `resolveVisionModel`: the `see` row's model id.
-    async fn vision_model(&self) -> Result<String, ToolError> {
-        resolve_see(&self.host, None, None)
-            .await
-            .map(|row| row.model_id)
-            .map_err(ToolError::Failed)
+    /// `resolveVisionModel`: the `see` row for the caller's conversation.
+    async fn vision_model(&self, ctx: &ToolContext) -> Result<ModelRow, ToolError> {
+        let non_empty = |s| Some(s).filter(|s: &&str| !s.is_empty());
+        resolve_see(
+            &self.host,
+            non_empty(ctx.session_id.as_str()),
+            non_empty(ctx.user_id.as_str()),
+        )
+        .await
+        .map_err(ToolError::Failed)
     }
 
     async fn analyze_page(
@@ -193,7 +199,7 @@ impl<B: BrowserHost, V: VisualHost> Visual<B, V> {
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
         let url = arg(args, "url");
-        let model = self.vision_model().await?;
+        let model = self.vision_model(ctx).await?;
         let (backend, shots) = self
             .capture_urls(&[(url, truthy(args.get("fullPage")))], ctx)
             .await?;
@@ -207,7 +213,7 @@ impl<B: BrowserHost, V: VisualHost> Visual<B, V> {
             "Analyze this screenshot and identify any issues or areas for improvement.".into()
         };
         let content = format!("{user}\n\n[Image: {}]", data_url(&shot.image));
-        let answer = self.ask(&model, ANALYZE_SYSTEM, content).await?;
+        let answer = self.ask(&model, ctx, ANALYZE_SYSTEM, content).await?;
         // `result.issues?.length` throws on null: the fallback answers.
         let result = parse_answer(answer.as_deref())
             .filter(|v| !v.is_null())
@@ -236,7 +242,7 @@ impl<B: BrowserHost, V: VisualHost> Visual<B, V> {
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
         let (a, b) = (arg(args, "urlA"), arg(args, "urlB"));
-        let model = self.vision_model().await?;
+        let model = self.vision_model(ctx).await?;
         let (backend, shots) = self.capture_urls(&[(a, false), (b, false)], ctx).await?;
         let [first, second] = shots.as_slice() else {
             return Err(ToolError::Failed("No screenshot was captured".into()));
@@ -246,7 +252,7 @@ impl<B: BrowserHost, V: VisualHost> Visual<B, V> {
             data_url(&first.image),
             data_url(&second.image)
         );
-        let answer = self.ask(&model, COMPARE_SYSTEM, content).await?;
+        let answer = self.ask(&model, ctx, COMPARE_SYSTEM, content).await?;
         let result = parse_answer(answer.as_deref()).unwrap_or_else(|| {
             tracing::error!("Failed to parse comparison result");
             json!({ "similarity": 0, "differences": [], "summary": "Unable to compare screenshots" })
@@ -259,7 +265,8 @@ impl<B: BrowserHost, V: VisualHost> Visual<B, V> {
 
     async fn ask(
         &self,
-        model: &str,
+        model: &ModelRow,
+        ctx: &ToolContext,
         system: &str,
         user: String,
     ) -> Result<Option<String>, ToolError> {
@@ -268,7 +275,7 @@ impl<B: BrowserHost, V: VisualHost> Visual<B, V> {
             { "role": "user", "content": user },
         ]);
         self.host
-            .complete(model, messages, 0.3)
+            .complete(model, ctx, messages, 0.3)
             .await
             .map_err(ToolError::Failed)
     }
