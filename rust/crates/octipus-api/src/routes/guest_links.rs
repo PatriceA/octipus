@@ -405,10 +405,13 @@ const ONE_PERSON: &str = "s.group_channel_id IS NULL
         IN ('null'::jsonb, 'false'::jsonb, '0'::jsonb, '\"\"'::jsonb)";
 
 /// Not Companion's supervisor chat, now or before (as its threads tell them
-/// apart): it holds what Companion watched across the owner's work.
+/// apart), nor one of its maintenance sessions: they hold what Companion
+/// watched across the owner's work.
 const NOT_COMPANION: &str = "NOT EXISTS (SELECT 1 FROM companion_settings c
         WHERE c.supervisor_session_id = s.id)
     AND coalesce(s.context->'companionSupervisor', 'false'::jsonb)
+        IN ('false'::jsonb, 'null'::jsonb)
+    AND coalesce(s.context->'companionMaintenance', 'false'::jsonb)
         IN ('false'::jsonb, 'null'::jsonb)";
 
 /// The link `token` while it may be used. A link that was never made, was

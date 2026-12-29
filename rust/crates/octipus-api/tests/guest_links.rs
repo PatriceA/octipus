@@ -1186,3 +1186,23 @@ async fn paths_in_an_answer_are_not_taken_for_addresses() {
     let stored = "fix app/forms/registration_form";
     assert_eq!(title(&app, &pool, &guest, stored).await, json!(stored));
 }
+
+#[tokio::test]
+async fn a_companion_maintenance_chat_is_not_shared() {
+    let (_pg, pool, app) = setup().await;
+    let (_, guest) = link(&app, Value::Null).await;
+    exec(
+        &pool,
+        &format!(
+            "UPDATE sessions SET context = '{{\"companionMaintenance\":{{\"binding\":\"b\"}}}}'
+              WHERE id = '{CHAT}'"
+        ),
+    )
+    .await;
+    let (status, _, _) = send(&app, "GET", &guest, None, Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = send(&app, "POST", &guest, None, json!({ "content": "hi" })).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body, _) = send(&app, "POST", &links(CHAT), Some("alice"), Value::Null).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
