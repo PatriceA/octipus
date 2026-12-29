@@ -72,6 +72,7 @@ pub(crate) mod saml_rest;
 pub(crate) mod scan_folders;
 pub(crate) mod scim;
 pub(crate) mod search;
+pub(crate) mod session_settle;
 pub(crate) mod sessions;
 pub(crate) mod settings;
 pub(crate) mod settings_host;

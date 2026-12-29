@@ -439,10 +439,15 @@ fn cancelled(ctx: &ToolContext) -> bool {
         .is_some_and(|c| c.load(Ordering::SeqCst))
 }
 
-/// The exit hook that keeps a background command's proxy and slot until it ends.
-fn on_exit(proxy: Option<EgressProxy>, slot: Option<Slot>) -> Option<Box<dyn FnOnce() + Send>> {
-    (proxy.is_some() || slot.is_some())
-        .then(|| Box::new(move || drop((proxy, slot))) as Box<dyn FnOnce() + Send>)
+/// The exit hook that keeps a background command's proxy, slot and entry
+/// among the session's processes until it ends.
+#[allow(clippy::unnecessary_wraps)] // the parameter's type
+fn on_exit(
+    proxy: Option<EgressProxy>,
+    slot: Option<Slot>,
+    tracked: crate::session_processes::Entry,
+) -> Option<Box<dyn FnOnce() + Send>> {
+    Some(Box::new(move || drop((proxy, slot, tracked))))
 }
 
 /// `advisoryWarned`: the unenforced-policy warning, once per process.
@@ -1040,6 +1045,14 @@ impl Shell {
         let slot = self
             .config
             .heavy_slot(command, &cwd, ctx.environment.as_ref(), &|| cancelled(ctx))?;
+        // Known to the session, so that settling it can stop the command.
+        let (key, tracked) = crate::session_processes::starting(
+            &ctx.session_id,
+            redacted_command(command),
+            ctx.environment
+                .as_ref()
+                .is_some_and(|e| e.backend == crate::environment::Backend::Ssh),
+        );
         let pid = if let Some(environment) = &ctx.environment {
             let proxy = self.environment_egress(environment, ctx, &mut options)?;
             spawn_in_environment(
@@ -1049,14 +1062,15 @@ impl Shell {
                 &cwd,
                 options,
                 ctx.account_authority,
-                on_exit(proxy, slot),
+                on_exit(proxy, slot, tracked),
             )?
         } else {
             options.allow_network = args.get("network") == Some(&Value::Bool(true));
             // The proxy lives as long as the background process.
             let proxy = self.shell_egress(ctx, &mut options)?;
-            exec::spawn_background(command, &cwd, &options, on_exit(proxy, slot))?
+            exec::spawn_background(command, &cwd, &options, on_exit(proxy, slot, tracked))?
         };
+        crate::session_processes::started(key, pid);
         let mut out = json!({ "pid": pid, "command": command, "status": "running" });
         if let (Some(o), Some(r)) = (out.as_object_mut(), rewrite_fields(requested, command)) {
             o.extend(r);
