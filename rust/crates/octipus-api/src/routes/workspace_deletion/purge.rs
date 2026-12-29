@@ -131,6 +131,8 @@ pub(super) const TABLES: &[(&str, Rule)] = &[
     ("companion_wakes", Cascade),
     ("pipelines", Delete("id IN (SELECT id::uuid FROM going WHERE kind = 'pipeline')")),
     ("sessions", Delete(OF_WORKSPACE)),
+    // An id and a level alone: what the chat left elsewhere follows them.
+    ("deleted_session_levels", Keep),
     ("artifact_agent_refresh", Cascade),
     ("artifact_data_snapshots", Cascade),
     ("artifact_data_sources", Cascade),
@@ -166,7 +168,11 @@ pub(super) const TABLES: &[(&str, Rule)] = &[
     ("self_changes", Cascade),
     ("session_file_products", Cascade),
     ("session_followups", Cascade),
+    ("session_guest_links", Cascade),
+    ("session_guest_messages", Cascade),
     ("session_instructions", Cascade),
+    ("session_pull_requests", Cascade),
+    ("session_settle_log", Cascade),
     ("space_member_notices", Cascade),
     ("task_note_links", Cascade),
     ("workspace_invites", Cascade),
@@ -174,6 +180,7 @@ pub(super) const TABLES: &[(&str, Rule)] = &[
     ("workspace_models", Cascade),
     ("workspace_project_repos", Cascade),
     ("workspace_projects", Cascade),
+    ("workspace_settle_actions", Cascade),
     // What stays.
     // Who did what and when stays, without its texts.
     ("audit_log", Keep),

@@ -32,6 +32,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::Utc;
+use octipus_models::content::Content;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
@@ -406,6 +407,8 @@ async fn new_note_for(db: &PgPool, s: &Scope<'_>, title: &str) -> Result<String,
                 title,
                 &body,
                 (&[], &Map::new()),
+                // The title the user typed.
+                Content::unprotected(),
             )
             .await?
         } else {
@@ -421,6 +424,7 @@ async fn new_note_for(db: &PgPool, s: &Scope<'_>, title: &str) -> Result<String,
                     body: Some(&body),
                     create_only: true,
                     defer_index: true,
+                    carries: Content::unprotected(),
                     ..SaveInput::default()
                 },
             )

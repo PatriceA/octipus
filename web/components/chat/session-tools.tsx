@@ -1,6 +1,6 @@
 import {
   Activity, ArrowRightLeft, BellRing, BookOpen, Boxes, ChartNoAxesColumn, Cpu, Files,
-  GitCompare, ListChecks, MessagesSquare, Monitor, SlidersHorizontal, Sparkles, X,
+  GitCompare, Link2, ListChecks, MessagesSquare, Monitor, SlidersHorizontal, Sparkles, X,
 } from 'lucide-react';
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
@@ -17,6 +17,7 @@ const groups = [
     ['monitor', 'Monitors', BellRing],
     ['learning', 'Learning', BookOpen],
     ['handover', 'Turn into…', ArrowRightLeft],
+    ['guests', 'Guest links', Link2],
   ]],
   ['Preferences', [
     ['models', 'Models', Cpu],

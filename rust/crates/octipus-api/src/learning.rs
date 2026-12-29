@@ -25,6 +25,7 @@ use octipus_memory::judge::{JudgeAction, JudgeContext, judge_and_apply};
 use octipus_memory::owner_messages::verify_owner_quotes;
 use octipus_memory::pii::filter_pii;
 use octipus_memory::timezone::{date_only_to_end_of_day, owner_timezone};
+use octipus_models::content::Content;
 use octipus_models::estimate_tokens;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -341,10 +342,10 @@ async fn previous_review_through(
 
 /// What the review is shown besides the evidence, and the refs it may extend.
 #[derive(Default)]
-struct Existing {
+pub(crate) struct Existing {
     value: Value,
     proposals: Vec<String>,
-    notes: Vec<String>,
+    pub(crate) notes: Vec<String>,
 }
 
 const EXISTING_EXCERPT_CHARS: usize = 600;
@@ -354,20 +355,37 @@ fn redact(text: &str, max: usize) -> String {
     filter_pii(&clip(text, max)).0
 }
 
+/// Open proposals and lesson notes a review is shown, at most.
+const MAX_LISTED: i64 = 10;
+
+/// Whether `content` is at most at `ceiling` (`None`: any level is).
+async fn fits(db: &PgPool, content: &Content, ceiling: Option<i64>) -> bool {
+    match ceiling {
+        Some(ceiling) => crate::protection_policy::level_of(db, content).await <= ceiling,
+        None => true,
+    }
+}
+
 /// `gatherReviewContext` without embeddings: the most recent open proposals,
 /// learned-skill names and lesson notes, nearest-first interleaved within
-/// `MAX_EXISTING_CHARS` (`boundExisting`).
-async fn gather_existing(
+/// `MAX_EXISTING_CHARS` (`boundExisting`). What was learned in a conversation
+/// above `ceiling` is left out: it would raise what the review carries.
+#[allow(clippy::too_many_lines)] // three lists, read, bounded and interleaved
+pub(crate) async fn gather_existing(
     db: &PgPool,
     user: &str,
     workspace: &str,
+    ceiling: Option<i64>,
 ) -> Result<Existing, sqlx::Error> {
-    let proposals: Vec<(String, String, String, String)> = sqlx::query_as(
+    // Enough of them that those left out for their level make room for others.
+    let read = if ceiling.is_some() { 200 } else { MAX_LISTED };
+    let mut proposals: Vec<(String, String, String, String)> = sqlx::query_as(
         "SELECT id::text, name, description, draft_prompt_template FROM skill_proposals
           WHERE user_id = $1::uuid AND kind::text <> 'patch' AND status::text IN ('pending', 'candidate')
-          ORDER BY created_at DESC LIMIT 10",
+          ORDER BY created_at DESC LIMIT $2",
     )
     .bind(user)
+    .bind(read)
     .fetch_all(db)
     .await?;
     let skills: Vec<(String, String)> = sqlx::query_as(
@@ -377,17 +395,46 @@ async fn gather_existing(
     .bind(user)
     .fetch_all(db)
     .await?;
-    let notes: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT n.id::text, n.title, n.body FROM notes n
+    let mut notes: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT n.id::text, n.title, n.body,
+                json_build_object('id', n.id, 'frontmatter', n.frontmatter)::text
+           FROM notes n
           WHERE n.user_id::text = $1 AND n.workspace_id::text = $2 AND n.note_kind = 'lesson'
             AND n.archived_at IS NULL
             AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.id = n.workspace_id AND w.kind = 'shared')
-          ORDER BY n.updated_at DESC, n.id DESC LIMIT 10",
+          ORDER BY n.updated_at DESC, n.id DESC LIMIT $3",
     )
     .bind(user)
     .bind(workspace)
+    .bind(read)
     .fetch_all(db)
     .await?;
+    if ceiling.is_some() {
+        let listed = usize::try_from(MAX_LISTED).unwrap_or(usize::MAX);
+        let mut kept = Vec::new();
+        for p in proposals {
+            if kept.len() == listed {
+                break;
+            }
+            let content = crate::routes::skill_proposals::proposal_content(db, &p.0).await;
+            if fits(db, &content, ceiling).await {
+                kept.push(p);
+            }
+        }
+        proposals = kept;
+        let mut kept = Vec::new();
+        for n in notes {
+            if kept.len() == listed {
+                break;
+            }
+            let source: Value = serde_json::from_str(&n.3).unwrap_or_default();
+            let content = crate::note_embed::note_content(db, &source).await;
+            if fits(db, &content, ceiling).await {
+                kept.push(n);
+            }
+        }
+        notes = kept;
+    }
     let items: [Vec<(&str, Value, String)>; 3] = [
         proposals
             .iter()
@@ -410,7 +457,7 @@ async fn gather_existing(
             .collect(),
         notes
             .iter()
-            .map(|(id, title, body)| {
+            .map(|(id, title, body, _)| {
                 let r = format!("note:{id}");
                 (
                     "notes",
@@ -750,6 +797,7 @@ fn skill_fingerprint(user: &str, name: &str) -> String {
 }
 
 /// `fileLessonNote` (see the module's ceilings).
+#[allow(clippy::too_many_lines)] // the note, its save and each outcome
 async fn file_lesson(
     db: &PgPool,
     item: &Lesson,
@@ -815,6 +863,7 @@ async fn file_lesson(
             tags: vec!["session-learning".into()],
             frontmatter: extended.is_none().then(|| fm(1)),
             create_only: extended.is_none(),
+            carries: Content::of_session(session),
             ..SaveInput::default()
         },
     )
@@ -842,7 +891,11 @@ async fn file_lesson(
                     "knowledge",
                     "saved_unindexed",
                     Some(&id),
-                    Some("Note saved; embedding/indexing unavailable"),
+                    Some(
+                        s.not_indexed
+                            .as_deref()
+                            .unwrap_or("Note saved; embedding/indexing unavailable"),
+                    ),
                 )
             })
         }
@@ -862,16 +915,26 @@ async fn file_lesson(
 
 /// A lesson seen again: `sightings` + 1 and the session / job listed (at most
 /// `MAX_LESSON_REFS` = 20 each, newest last).
-async fn count_sighting(db: &PgPool, note: &str, session: &str, job: &str) -> Result<(), String> {
+pub(crate) async fn count_sighting(
+    db: &PgPool,
+    note: &str,
+    session: &str,
+    job: &str,
+) -> Result<(), String> {
+    // The list is capped, the origins are not.
+    let (origins, level) =
+        crate::protection_policy::origins_of(&Content::written_in([session.to_owned()]));
     sqlx::query(
-        "UPDATE notes SET frontmatter = jsonb_set(jsonb_set(jsonb_set(frontmatter,
+        "UPDATE notes SET written_in = ARRAY(SELECT DISTINCT o FROM unnest(written_in || $4::uuid[]) o),
+           written_level = greatest(written_level, $5::smallint),
+           frontmatter = jsonb_set(jsonb_set(jsonb_set(frontmatter,
              '{sightings}', to_jsonb(coalesce((frontmatter->>'sightings')::int, 1) + 1)),
-             '{sessions}', (SELECT coalesce(jsonb_agg(v), '[]'::jsonb) FROM (
-                SELECT v FROM (SELECT DISTINCT ON (v) v, o FROM jsonb_array_elements_text(
+             '{sessions}', (SELECT coalesce(jsonb_agg(v ORDER BY o), '[]'::jsonb) FROM (
+                SELECT v, o FROM (SELECT DISTINCT ON (v) v, o FROM jsonb_array_elements_text(
                   coalesce(frontmatter->'sessions', '[]'::jsonb) || to_jsonb($2::text)) WITH ORDINALITY AS t(v, o)
                   ORDER BY v, o DESC) d ORDER BY o DESC LIMIT 20) x)),
-             '{learningJobIds}', (SELECT coalesce(jsonb_agg(v), '[]'::jsonb) FROM (
-                SELECT v FROM (SELECT DISTINCT ON (v) v, o FROM jsonb_array_elements_text(
+             '{learningJobIds}', (SELECT coalesce(jsonb_agg(v ORDER BY o), '[]'::jsonb) FROM (
+                SELECT v, o FROM (SELECT DISTINCT ON (v) v, o FROM jsonb_array_elements_text(
                   coalesce(frontmatter->'learningJobIds', '[]'::jsonb) || to_jsonb($3::text)) WITH ORDINALITY AS t(v, o)
                   ORDER BY v, o DESC) d ORDER BY o DESC LIMIT 20) x))
           WHERE id::text = $1",
@@ -879,6 +942,8 @@ async fn count_sighting(db: &PgPool, note: &str, session: &str, job: &str) -> Re
     .bind(note)
     .bind(session)
     .bind(job)
+    .bind(origins)
+    .bind(level)
     .execute(db)
     .await
     .map(drop)
@@ -966,11 +1031,15 @@ async fn file_skill(
             status = "candidate";
         }
     }
+    let source = [source_ref.to_owned()];
+    let learned = crate::routes::skill_proposals::refs_content(db, &source).await;
+    let (origins, origin_level) = crate::protection_policy::origins_of(&learned);
     let id: String = sqlx::query_scalar(
         "INSERT INTO skill_proposals (user_id, fingerprint, name, description, draft_prompt_template,
-                kind, status, source_ref, source_refs, exemplar_count, signal, surfaced_at, last_exemplar_at)
+                kind, status, source_ref, source_refs, exemplar_count, signal, surfaced_at, last_exemplar_at,
+                written_in, written_level)
          VALUES ($1::uuid, $2, $3, $4, $5, 'skill', $6::skill_proposal_status, $7, jsonb_build_array($7::text), 1, $8,
-                 CASE WHEN $6 = 'pending' THEN now() END, now())
+                 CASE WHEN $6 = 'pending' THEN now() END, now(), $9::uuid[], $10)
          RETURNING id::text",
     )
     .bind(user)
@@ -981,6 +1050,8 @@ async fn file_skill(
     .bind(status)
     .bind(source_ref)
     .bind(item.signal)
+    .bind(origins)
+    .bind(origin_level)
     .fetch_one(db)
     .await
     .map_err(e)?;
@@ -1205,7 +1276,18 @@ async fn run(
             .await
             .map_err(e)?
     };
-    let existing = match gather_existing(db, &job.user_id, &workspace).await {
+    let reviewer =
+        octipus_memory::background::background_model(db, &job.user_id, job.workspace_id.as_deref())
+            .await
+            .ok()
+            .flatten();
+    let ceiling = match &reviewer {
+        Some(row) => {
+            crate::protection_policy::ceiling(state, db, row, &Content::of_session(session)).await
+        }
+        None => None,
+    };
+    let existing = match gather_existing(db, &job.user_id, &workspace, ceiling).await {
         Ok(x) => x,
         Err(err) => {
             tracing::warn!(%err, job_id = %job.id, "Learning check: could not read existing skills, proposals and lesson notes; reviewing without them");
@@ -1311,8 +1393,11 @@ async fn run(
             u32::try_from(tokens).unwrap_or(1024),
             &job.user_id,
         );
-        let provider = crate::agent_host::KeyedProvider::new(state, model.clone())
-            .in_session(session.to_owned());
+        let provider = crate::agent_host::KeyedProvider::new(
+            state,
+            model.clone(),
+            Content::of_session(session),
+        );
         let model = &model;
         async move {
             let done = provider

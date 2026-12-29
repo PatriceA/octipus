@@ -15,6 +15,7 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::{MethodRouter, get, post, put};
+use octipus_models::content::Content;
 use octipus_models::js;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
@@ -236,6 +237,7 @@ async fn write_standing(db: &PgPool, user: &str, body: &str) -> Result<Value, St
             slug: existing.is_none().then_some(HEARTBEAT_SLUG),
             title: "HEARTBEAT",
             body: Some(&new_body),
+            carries: Content::unprotected(),
             ..SaveInput::default()
         },
     )

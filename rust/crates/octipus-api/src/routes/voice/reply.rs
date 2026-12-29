@@ -8,14 +8,17 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use futures_util::future::BoxFuture;
+use octipus_agent::ChatModel as _;
+use octipus_models::content::Content;
 use octipus_models::registry::{ModelConfigRow, UsageCall};
-use octipus_models::{CustomEndpoint, Dialect, Message, Provider, Request};
+use octipus_models::{Completion, CustomEndpoint, Dialect, Message, Provider, Request};
 use serde_json::{Map, json};
 
 use super::engines::{SpeakReq, SpeechReq};
 use super::speech::{Dir, Speech};
 use super::telephony::{self, FlowHost, Line, PhoneReply};
 use crate::AppState;
+use crate::agent_host::KeyedProvider;
 use crate::routes::settings::ctx;
 
 /// `END_CALL_MARKER`.
@@ -153,14 +156,14 @@ static TURNS: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
 
 /// The install as the call flow sees it.
 pub(crate) struct Host<'a> {
-    pub(crate) state: &'a AppState,
+    pub(crate) state: &'a Arc<AppState>,
     /// `audioBase`: where the carrier fetches spoken lines; none without a public URL.
     pub(crate) audio_base: Option<String>,
 }
 
 impl Host<'_> {
     /// `prepareSpokenLine(text, audioBase, stock)`.
-    async fn spoken_line(&self, text: &str, stock: bool) -> Line {
+    async fn spoken_line(&self, call_id: &str, text: &str, stock: bool) -> Line {
         let spoken = super::speech_text::for_speech(text);
         let line = Line {
             text: if spoken.is_empty() {
@@ -177,7 +180,9 @@ impl Host<'_> {
         let Ok(sp) = Speech::new(self.state) else {
             return line;
         };
+        let session = telephony::session_of(call_id).filter(|_| !stock);
         let req = SpeechReq {
+            session: session.as_deref(),
             allow_hosted: true,
             ..SpeechReq::default()
         };
@@ -255,11 +260,8 @@ impl Host<'_> {
         telephony::record_turn(call_id, "user", speech);
         let started = Instant::now();
         let sp = Speech::new(self.state).map_err(|e| e.to_string())?;
-        let (row, provider, request) = phone_completion(&sp, call_id).await?;
-        let result = provider
-            .complete(&request)
-            .await
-            .map_err(|e| e.to_string())?;
+        let (row, model, request) = phone_completion(self.state, &sp, call_id).await?;
+        let result = model.complete(&request).await?;
         record_chat_usage(&sp, &row, &result).await;
         let reply = parse_phone_reply(&result.content);
         telephony::record_turn(call_id, "assistant", &reply.text);
@@ -268,13 +270,39 @@ impl Host<'_> {
     }
 }
 
+/// What answers a call.
+enum PhoneModel {
+    Direct(Box<Provider>),
+    /// A remote model over a protected conversation.
+    Covered(Box<KeyedProvider>),
+}
+
+impl PhoneModel {
+    async fn complete(&self, request: &Request) -> Result<Completion, String> {
+        match self {
+            Self::Direct(provider) => provider.complete(request).await.map_err(|e| e.to_string()),
+            Self::Covered(provider) => provider.complete(request).await.map_err(|e| e.message),
+        }
+    }
+}
+
 /// `phoneCompletion(call)`: the model row, its provider and the request
 /// over the call's history as it stands.
+///
+/// A call placed from, or answered in, a protected conversation is answered as
+/// that conversation is: by a local model, or by a remote one that does not see
+/// the names.
 async fn phone_completion(
+    state: &Arc<AppState>,
     sp: &Speech<'_>,
     call_id: &str,
-) -> Result<(ModelConfigRow, Provider, Request), String> {
+) -> Result<(ModelConfigRow, PhoneModel, Request), String> {
+    let session = telephony::session_of(call_id);
+    let content = Content::of_session(session.as_deref().unwrap_or_default());
     let row = phone_model(sp).await?;
+    let row =
+        crate::gateway::handlers::compaction::local_row_for(state, sp, row, &content, false, None)
+            .await?;
     let c = ctx(sp.state).await.map_err(|e| e.to_string())?;
     let (history, own) = telephony::conversation(call_id);
     // `callPrompt`: the call's own, else `voice.expertPrompt`.
@@ -302,8 +330,15 @@ async fn phone_completion(
         max_tokens: Some(max_tokens),
         ..Request::default()
     };
-    let provider = provider_for(sp, &row).await?;
-    Ok((row, provider, request))
+    let protected = crate::protection_policy::ceiling(state, sp.db, &row, &content)
+        .await
+        .is_some_and(|level| level > 1);
+    let model = if protected {
+        PhoneModel::Covered(Box::new(KeyedProvider::new(state, row.clone(), content)))
+    } else {
+        PhoneModel::Direct(Box::new(provider_for(sp, &row).await?))
+    };
+    Ok((row, model, request))
 }
 
 /// One piece of a reply as it is written (`PhoneReplyStream`).
@@ -337,16 +372,26 @@ pub(crate) fn stream_phone_reply(
         let mut filter = super::media::EndCallFilter::default();
         let run = async {
             let sp = Speech::new(&state).map_err(|e| e.to_string())?;
-            let (row, provider, request) = phone_completion(&sp, &call_id).await?;
-            let mut stream = provider.stream(&request).await.map_err(|e| e.to_string())?;
-            let result = octipus_models::collect(&mut stream, &request, |d| {
+            let (row, model, request) = phone_completion(&state, &sp, &call_id).await?;
+            let mut written = |d: &str| {
                 let clean = filter.push(d);
                 if !clean.is_empty() {
                     let _ = tx.send(ReplyPiece::Delta(clean));
                 }
-            })
-            .await
-            .map_err(|e| e.to_string());
+            };
+            let result = match &model {
+                PhoneModel::Direct(provider) => {
+                    let mut stream = provider.stream(&request).await.map_err(|e| e.to_string())?;
+                    octipus_models::collect(&mut stream, &request, written)
+                        .await
+                        .map_err(|e| e.to_string())
+                }
+                // Whole: the names are put back once all of it is there.
+                PhoneModel::Covered(_) => model
+                    .complete(&request)
+                    .await
+                    .inspect(|done| written(&done.content)),
+            };
             if let Ok(done) = &result {
                 record_chat_usage(&sp, &row, done).await;
             }
@@ -371,8 +416,8 @@ pub(crate) fn stream_phone_reply(
 }
 
 impl FlowHost for Host<'_> {
-    fn line<'a>(&'a self, text: &'a str, stock: bool) -> BoxFuture<'a, Line> {
-        Box::pin(self.spoken_line(text, stock))
+    fn line<'a>(&'a self, call_id: &'a str, text: &'a str, stock: bool) -> BoxFuture<'a, Line> {
+        Box::pin(self.spoken_line(call_id, text, stock))
     }
 
     fn reply<'a>(
@@ -392,6 +437,8 @@ async fn phone_model(sp: &Speech<'_>) -> Result<ModelConfigRow, String> {
         .get_model_for_topic(octipus_models::resolve::canonical_topic("voice"))
         .await
         .map_err(|e| e.to_string())?
+        // A call is the chat's own agent, which no plugin model runs.
+        .filter(|r| r.provider != octipus_models::registry::PLUGIN_PROVIDER)
     {
         return Ok(row);
     }
@@ -434,6 +481,12 @@ pub(crate) async fn provider_for(
     sp: &Speech<'_>,
     row: &ModelConfigRow,
 ) -> Result<Provider, String> {
+    if row.provider == octipus_models::registry::PLUGIN_PROVIDER {
+        return Err(format!(
+            "Model \"{}\" is a plugin's: it answers only the lanes it is bound to, without streaming",
+            row.name
+        ));
+    }
     let endpoint = row.endpoint.as_deref().filter(|e| !e.is_empty());
     if matches!(
         row.provider.as_str(),
@@ -594,5 +647,113 @@ mod tests {
                 .put(vec![0; AUDIO_MAX_BYTES + 1], String::new(), now)
                 .is_err()
         );
+    }
+
+    /// A call an agent places from a protected chat is worded by a local
+    /// model, or not at all, and spoken by a local engine only. From a chat at
+    /// level 2 a remote model answers without seeing the names.
+    #[tokio::test]
+    #[allow(clippy::unwrap_used)]
+    async fn a_call_from_a_protected_chat_is_answered_as_that_chat_is() {
+        use crate::protection_policy::pg_tests::{OPEN, SHUT, World};
+        let w = World::start().await;
+        let place = |id: &str, session: &str| {
+            telephony::create_call(telephony::Call {
+                id: id.into(),
+                provider: "twilio".into(),
+                provider_call_id: id.into(),
+                direction: "outbound",
+                from: String::new(),
+                to: String::new(),
+                status: "active",
+                started_at: chrono::Utc::now().timestamp_millis(),
+                answered_at: None,
+                ended_at: None,
+                metadata: Map::from_iter([
+                    (telephony::CALLER_SESSION.to_owned(), json!(session)),
+                    ("conversationHistory".to_owned(), json!([])),
+                ]),
+            });
+        };
+        place("prot-open", OPEN);
+        place("prot-shut", SHUT);
+        let host = Host {
+            state: &w.state,
+            audio_base: Some("https://x.test/audio".into()),
+        };
+        let say = async |call: &str, text: &str| host.phone_reply(call, text).await;
+        say("prot-open", "PHONE-OPEN").await.unwrap();
+        say("prot-shut", "PHONE-SHUT").await.unwrap();
+        w.exec(&format!(
+            "UPDATE sessions SET protection_level = 2 WHERE id = '{OPEN}'"
+        ))
+        .await;
+        say("prot-open", "PHONE-NAMED Frau Dr. Anna Müller called")
+            .await
+            .unwrap();
+        w.exec("UPDATE model_config SET is_enabled = false WHERE name = 'local-chat'")
+            .await;
+        let refused = say("prot-shut", "PHONE-NOBODY").await.unwrap_err();
+        assert!(refused.contains("protection level 3"), "{refused}");
+        let read = |marker: &str| w.models.readers(marker);
+        assert_eq!(
+            [
+                "PHONE-OPEN",
+                "PHONE-SHUT",
+                "PHONE-NAMED",
+                "Müller",
+                "PHONE-NOBODY"
+            ]
+            .map(read),
+            [
+                vec!["remote-chat".to_owned()],
+                vec!["local-chat".to_owned()],
+                vec!["remote-chat".to_owned()],
+                vec![],
+                vec![]
+            ]
+        );
+
+        w.exec(
+            "INSERT INTO model_config (name, provider, model_id, is_enabled, topics)
+             VALUES ('remote-voice', 'openai', 'tts-1', true, ARRAY['tts'])",
+        )
+        .await;
+        let sp = Speech::new(&w.state).unwrap();
+        let session = telephony::session_of("prot-shut");
+        let row = w.row("remote-voice").await;
+        let why = sp.refusal(&row, session.as_deref()).await.unwrap();
+        assert!(why.is_some_and(|w| w.contains("protection level 3")));
+        assert_eq!(sp.refusal(&row, None).await.unwrap(), None);
+    }
+}
+
+#[cfg(test)]
+mod plugin_model_tests {
+    use super::*;
+    use crate::run_protection_tests::rig;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_call_is_never_answered_by_a_plugin_model() {
+        let rig = rig(false).await;
+        rig.exec(
+            "INSERT INTO model_config (name, provider, model_id, topic_roles, is_enabled)
+             VALUES ('plugin/demo/m', 'plugin', 'm', '{\"everyday\":\"primary\"}', true);",
+        )
+        .await;
+        let Ok(sp) = Speech::new(&rig.state) else {
+            panic!("no speech without a database");
+        };
+        assert_eq!(phone_model(&sp).await.unwrap().name, "remote");
+        let plugin = sp
+            .registry
+            .get_model_any_state("plugin/demo/m")
+            .await
+            .unwrap()
+            .unwrap();
+        let Err(refused) = provider_for(&sp, &plugin).await else {
+            panic!("a provider for a plugin model");
+        };
+        assert!(refused.contains("is a plugin's"), "{refused}");
     }
 }

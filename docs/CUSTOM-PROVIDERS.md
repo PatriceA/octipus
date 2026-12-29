@@ -18,6 +18,9 @@ each row points at its own endpoint and key.
 > prefer the **first-class `vertex` provider** below over the `custom-gemini`
 > route. Use `custom-gemini` only for an API-key or proxied Gemini endpoint.
 
+This page is about endpoints that speak the OpenAI, Anthropic or Gemini API.
+For any other API, a plugin can [provide the model](PLUGIN-PACKAGES.md#model-providers).
+
 ## First-class Vertex AI provider
 
 `provider = 'vertex'` is a built-in provider (not a custom flavor) that talks to

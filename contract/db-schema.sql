@@ -609,6 +609,23 @@ $$;
 
 
 --
+-- Name: keep_deleted_session_level(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.keep_deleted_session_level() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  INSERT INTO deleted_session_levels (session_id, protection_level)
+  VALUES (OLD.id, greatest(OLD.protection_level, 1))
+  ON CONFLICT (session_id) DO UPDATE
+    SET protection_level = greatest(deleted_session_levels.protection_level, EXCLUDED.protection_level);
+  RETURN NULL;
+END
+$$;
+
+
+--
 -- Name: record_session_file_product(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1702,6 +1719,17 @@ CREATE TABLE public.cost_log (
 
 
 --
+-- Name: deleted_session_levels; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deleted_session_levels (
+    session_id uuid NOT NULL,
+    protection_level smallint NOT NULL,
+    deleted_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: docker_project_owners; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2561,7 +2589,9 @@ CREATE TABLE public.notes (
     pinned boolean DEFAULT false NOT NULL,
     archived_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    written_in uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    written_level smallint
 );
 
 
@@ -3322,6 +3352,39 @@ CREATE TABLE public.session_followups (
 
 
 --
+-- Name: session_guest_links; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.session_guest_links (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    session_id uuid NOT NULL,
+    created_by uuid NOT NULL,
+    token_hash text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    revoked_at timestamp with time zone,
+    last_read_at timestamp with time zone
+);
+
+
+--
+-- Name: session_guest_messages; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.session_guest_messages (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    link_id uuid NOT NULL,
+    session_id uuid NOT NULL,
+    guest_name text NOT NULL,
+    content text NOT NULL,
+    status text DEFAULT 'waiting'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    decided_at timestamp with time zone,
+    CONSTRAINT session_guest_messages_status_check CHECK ((status = ANY (ARRAY['waiting'::text, 'sent'::text, 'dismissed'::text])))
+);
+
+
+--
 -- Name: session_instructions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -3330,6 +3393,49 @@ CREATE TABLE public.session_instructions (
     generation text NOT NULL,
     instructions text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: session_pull_requests; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.session_pull_requests (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    session_id uuid NOT NULL,
+    repo text NOT NULL,
+    number integer NOT NULL,
+    source text NOT NULL,
+    state text DEFAULT 'open'::text NOT NULL,
+    title text,
+    head_sha text,
+    checked_at timestamp with time zone,
+    check_error text,
+    next_check_at timestamp with time zone DEFAULT now() NOT NULL,
+    merged_at timestamp with time zone,
+    returned_at timestamp with time zone,
+    merge_applied_at timestamp with time zone,
+    merge_outcome text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT session_pull_requests_outcome_chk CHECK ((merge_outcome = ANY (ARRAY['settled'::text, 'kept'::text, 'earlier'::text]))),
+    CONSTRAINT session_pull_requests_source_chk CHECK ((source = ANY (ARRAY['agent'::text, 'user'::text]))),
+    CONSTRAINT session_pull_requests_state_chk CHECK ((state = ANY (ARRAY['open'::text, 'merged'::text, 'closed'::text])))
+);
+
+
+--
+-- Name: session_settle_log; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.session_settle_log (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    session_id uuid NOT NULL,
+    action text NOT NULL,
+    outcome text NOT NULL,
+    detail text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT session_settle_log_action_chk CHECK ((action = ANY (ARRAY['clean_worktrees'::text, 'stop_processes'::text]))),
+    CONSTRAINT session_settle_log_outcome_chk CHECK ((outcome = ANY (ARRAY['done'::text, 'skipped'::text, 'failed'::text])))
 );
 
 
@@ -3438,7 +3544,9 @@ CREATE TABLE public.skill_proposals (
     signal text,
     previous_draft text,
     merged_into_id uuid,
-    surfaced_at timestamp with time zone
+    surfaced_at timestamp with time zone,
+    written_in uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    written_level smallint
 );
 
 
@@ -4044,6 +4152,18 @@ CREATE TABLE public.workspace_repos (
 
 
 --
+-- Name: workspace_settle_actions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.workspace_settle_actions (
+    workspace_id uuid NOT NULL,
+    clean_worktrees boolean DEFAULT false NOT NULL,
+    stop_processes boolean DEFAULT false NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: workspaces; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -4527,6 +4647,14 @@ ALTER TABLE ONLY public.context_turns
 
 ALTER TABLE ONLY public.cost_log
     ADD CONSTRAINT cost_log_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: deleted_session_levels deleted_session_levels_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deleted_session_levels
+    ADD CONSTRAINT deleted_session_levels_pkey PRIMARY KEY (session_id);
 
 
 --
@@ -5146,11 +5274,51 @@ ALTER TABLE ONLY public.session_followups
 
 
 --
+-- Name: session_guest_links session_guest_links_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_guest_links
+    ADD CONSTRAINT session_guest_links_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: session_guest_links session_guest_links_token_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_guest_links
+    ADD CONSTRAINT session_guest_links_token_hash_key UNIQUE (token_hash);
+
+
+--
+-- Name: session_guest_messages session_guest_messages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_guest_messages
+    ADD CONSTRAINT session_guest_messages_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: session_instructions session_instructions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.session_instructions
     ADD CONSTRAINT session_instructions_pkey PRIMARY KEY (session_id);
+
+
+--
+-- Name: session_pull_requests session_pull_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_pull_requests
+    ADD CONSTRAINT session_pull_requests_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: session_settle_log session_settle_log_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_settle_log
+    ADD CONSTRAINT session_settle_log_pkey PRIMARY KEY (id);
 
 
 --
@@ -5471,6 +5639,14 @@ ALTER TABLE ONLY public.workspace_projects
 
 ALTER TABLE ONLY public.workspace_repos
     ADD CONSTRAINT workspace_repos_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: workspace_settle_actions workspace_settle_actions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workspace_settle_actions
+    ADD CONSTRAINT workspace_settle_actions_pkey PRIMARY KEY (workspace_id);
 
 
 --
@@ -7275,6 +7451,48 @@ CREATE INDEX session_followups_waiting ON public.session_followups USING btree (
 
 
 --
+-- Name: session_guest_links_session; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX session_guest_links_session ON public.session_guest_links USING btree (session_id);
+
+
+--
+-- Name: session_guest_messages_link; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX session_guest_messages_link ON public.session_guest_messages USING btree (link_id);
+
+
+--
+-- Name: session_guest_messages_waiting; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX session_guest_messages_waiting ON public.session_guest_messages USING btree (session_id, created_at) WHERE (status = 'waiting'::text);
+
+
+--
+-- Name: session_pull_requests_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX session_pull_requests_due_idx ON public.session_pull_requests USING btree (next_check_at) WHERE (state <> 'merged'::text);
+
+
+--
+-- Name: session_pull_requests_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX session_pull_requests_uq ON public.session_pull_requests USING btree (session_id, lower(repo), number);
+
+
+--
+-- Name: session_settle_log_session_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX session_settle_log_session_idx ON public.session_settle_log USING btree (session_id, created_at);
+
+
+--
 -- Name: sessions_group_channel_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -7860,6 +8078,13 @@ CREATE TRIGGER record_session_file_product AFTER INSERT ON public.agent_events F
 --
 
 CREATE TRIGGER sessions_delete_tool_actions AFTER DELETE ON public.sessions FOR EACH ROW EXECUTE FUNCTION public.delete_session_tool_actions();
+
+
+--
+-- Name: sessions sessions_keep_level; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sessions_keep_level AFTER DELETE ON public.sessions FOR EACH ROW EXECUTE FUNCTION public.keep_deleted_session_level();
 
 
 --
@@ -9458,11 +9683,59 @@ ALTER TABLE ONLY public.session_followups
 
 
 --
+-- Name: session_guest_links session_guest_links_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_guest_links
+    ADD CONSTRAINT session_guest_links_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: session_guest_links session_guest_links_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_guest_links
+    ADD CONSTRAINT session_guest_links_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: session_guest_messages session_guest_messages_link_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_guest_messages
+    ADD CONSTRAINT session_guest_messages_link_id_fkey FOREIGN KEY (link_id) REFERENCES public.session_guest_links(id) ON DELETE CASCADE;
+
+
+--
+-- Name: session_guest_messages session_guest_messages_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_guest_messages
+    ADD CONSTRAINT session_guest_messages_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
+
+
+--
 -- Name: session_instructions session_instructions_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.session_instructions
     ADD CONSTRAINT session_instructions_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: session_pull_requests session_pull_requests_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_pull_requests
+    ADD CONSTRAINT session_pull_requests_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: session_settle_log session_settle_log_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_settle_log
+    ADD CONSTRAINT session_settle_log_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
 
 
 --
@@ -9823,6 +10096,14 @@ ALTER TABLE ONLY public.workspace_projects
 
 ALTER TABLE ONLY public.workspace_repos
     ADD CONSTRAINT workspace_repos_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE SET NULL;
+
+
+--
+-- Name: workspace_settle_actions workspace_settle_actions_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workspace_settle_actions
+    ADD CONSTRAINT workspace_settle_actions_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
 
 
 --

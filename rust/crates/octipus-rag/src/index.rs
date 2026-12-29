@@ -235,6 +235,29 @@ fn plan_chunks(content: &str, file_path: Option<&str>) -> Vec<Planned> {
     }
 }
 
+/// Whether a stored chunk of `source_id` holds text that `content` no longer
+/// has: indexed again, `content` would not have that chunk.
+///
+/// # Errors
+/// The database error.
+pub async fn is_outdated(
+    db: &PgPool,
+    source_id: &str,
+    content: &str,
+    file_path: Option<&str>,
+) -> Result<bool, Error> {
+    let stored: Vec<String> =
+        sqlx::query_scalar("SELECT content FROM embeddings WHERE source_id = $1")
+            .bind(source_id)
+            .fetch_all(db)
+            .await?;
+    let now: std::collections::HashSet<String> = plan_chunks(content, file_path)
+        .into_iter()
+        .map(|c| c.0)
+        .collect();
+    Ok(stored.iter().any(|c| !now.contains(c)))
+}
+
 /// `indexText`: chunk `content` (structurally when it looks like Markdown,
 /// else flat), embed every chunk in one `embed` call (one result per text,
 /// in order) and store them in order, each structural child linked to its

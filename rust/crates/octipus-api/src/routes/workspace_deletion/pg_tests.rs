@@ -163,6 +163,9 @@ fn special(s: Scope, table: &str, column: &str) -> Option<String> {
         ("pipelines", "status") => q("completed"),
         ("room_feedback", "value") => Some("1".into()),
         ("self_changes", "kind") => q("skill"),
+        ("session_pull_requests", "source") => q("agent"),
+        ("session_settle_log", "action") => q("clean_worktrees"),
+        ("session_settle_log", "outcome") => q("done"),
         ("sessions", "context") => q(r#"{"private":"text"}"#),
         ("skill_selections", "scope") => q(&s.id("sessions")),
         ("skill_selections", "mode") => q("session"),
@@ -784,6 +787,8 @@ async fn everything_of_the_workspace_goes_and_nothing_else() {
         if !matches!(
             table.as_str(),
             "audit_log" | "cost_log" | "cleanup_audit_log" | "workspace_deletions"
+                // The deleted chat's id and level.
+                | "deleted_session_levels"
         ) {
             assert!(
                 left.iter()

@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "desk-pet",
+  "description": "The desk pet's small window: hearing how to look, and its own three commands. No core defaults, no backend address, no connection of its own.",
+  "windows": [
+    "desk-pet"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-desk-pet-view",
+    "allow-desk-pet-open",
+    "allow-desk-pet-drag"
+  ]
+}

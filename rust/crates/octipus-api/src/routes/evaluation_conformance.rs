@@ -5,6 +5,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use chrono::{SecondsFormat, Utc};
+use octipus_models::content::Content;
 use octipus_models::embed::EmbedContext;
 use octipus_models::registry::ModelConfigRow;
 use octipus_models::{Completion, Message, Provider, Request, ToolCall, ToolSpec, js};
@@ -429,7 +430,10 @@ async fn embeddings(ctx: &Ctx<'_>) -> Result<(), String> {
         &host,
         &texts,
         Some(&ctx.row.model_id),
-        &EmbedContext::default(),
+        &EmbedContext {
+            content: Content::unprotected(),
+            ..EmbedContext::default()
+        },
     )
     .await?;
     match v.first() {

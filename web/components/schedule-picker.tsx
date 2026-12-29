@@ -2,6 +2,7 @@
 
 import { Calendar, Clock, Repeat } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { localDateTimeInput, localToday } from '@/components/todos/model';
 import { cn } from '@/lib/utils';
 
 // ── Types ──────────────────────────────────────────────────────────
@@ -202,7 +203,7 @@ export function SchedulePicker({ value, onChange, onScheduledAtChange, scheduled
   const parsed = useMemo(() => parseCron(value), [value]);
 
   const [mode, setMode] = useState<ScheduleMode>(scheduledAt ? 'datetime' : parsed.mode);
-  const [datetimeValue, setDatetimeValue] = useState(scheduledAt || '');
+  const [datetimeValue, setDatetimeValue] = useState(localDateTimeInput(scheduledAt));
   const [intervalValue, setIntervalValue] = useState(parsed.intervalValue);
   const [intervalUnit, setIntervalUnit] = useState<'minutes' | 'hours'>(parsed.intervalUnit);
   const [hour, setHour] = useState(parsed.hour);
@@ -462,7 +463,7 @@ export function SchedulePicker({ value, onChange, onScheduledAtChange, scheduled
                   type="date"
                   value={dtDate}
                   onChange={e => emitDatetime(e.target.value, dtTime || '09:00')}
-                  min={new Date().toISOString().slice(0, 10)}
+                  min={localToday()}
                   className={cn(inputCls, 'w-full')}
                 />
               </div>

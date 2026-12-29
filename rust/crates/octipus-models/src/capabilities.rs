@@ -155,7 +155,7 @@ pub async fn detect_inputs(
     endpoint: Option<&str>,
     ollama_url: Option<&str>,
 ) -> Option<Detection> {
-    if matches!(provider, "openrouter" | "litellm" | "cli") {
+    if matches!(provider, "openrouter" | "litellm" | "cli" | "plugin") {
         return None;
     }
     let inputs = if provider == "ollama" {

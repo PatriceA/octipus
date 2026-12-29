@@ -12,6 +12,7 @@
 
 use std::sync::Arc;
 
+use octipus_models::content::Content;
 use regex::Regex;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -186,6 +187,7 @@ async fn decide(
     user: &str,
     fp: &str,
     skill: &Skill,
+    carries: &Content,
 ) -> Result<Decision, Failure> {
     let duplicate = learning(state, "duplicateSimilarity", 0.85).await;
     let related = learning(state, "relatedSimilarity", 0.70).await;
@@ -238,7 +240,7 @@ async fn decide(
             return Ok(Decision::Skill { id, name });
         }
     }
-    let embedding = incoming_embedding(db, user, skill).await;
+    let embedding = incoming_embedding(db, user, skill, carries.clone()).await;
     if let Some(e) = &embedding {
         let (v, dims) = (vector(e), i32::try_from(e.len()).unwrap_or(0));
         // 2b. Semantically the same as a live skill.
@@ -298,7 +300,12 @@ async fn decide(
 
 /// The incoming skill's embedding after bringing the stored ones up to date;
 /// `None` without an embedding model (the name checks still work).
-async fn incoming_embedding(db: &PgPool, user: &str, skill: &Skill) -> Option<Vec<f64>> {
+async fn incoming_embedding(
+    db: &PgPool,
+    user: &str,
+    skill: &Skill,
+    carries: Content,
+) -> Option<Vec<f64>> {
     if !super::super::knowledge::embedding_on(db)
         .await
         .unwrap_or(false)
@@ -307,7 +314,11 @@ async fn incoming_embedding(db: &PgPool, user: &str, skill: &Skill) -> Option<Ve
     }
     let _ = ensure_skill_embeddings(db).await;
     let _ = ensure_proposal_embeddings(db, user).await;
-    match crate::note_embed::embed_document(&format!("{}\n{}", skill.name, skill.description)).await
+    match crate::note_embed::embed_document(
+        &format!("{}\n{}", skill.name, skill.description),
+        carries,
+    )
+    .await
     {
         Ok(v) => Some(v),
         Err(err) => {
@@ -324,10 +335,11 @@ async fn file(
     skill: &Skill,
     user: &str,
     source_ref: &str,
+    carries: &Content,
 ) -> Result<Value, Failure> {
     let fp = fingerprint(user, &skill.name);
     for attempt in 1..=2 {
-        let embedding = match decide(state, db, user, &fp, skill).await? {
+        let embedding = match decide(state, db, user, &fp, skill, carries).await? {
             Decision::Skill { id, name } => {
                 return Ok(json!({
                     "distilled": false, "deduped": true, "existingSkillId": id, "name": name,
@@ -356,6 +368,7 @@ async fn file(
                     source_refs: vec![source_ref.to_owned()],
                     source_ref: Some(source_ref.to_owned()),
                     exemplar_count: 1,
+                    learned: Some(carries.clone()),
                 };
                 match merge_into(
                     state,
@@ -373,12 +386,24 @@ async fn file(
                     }
                     // Resolved meanwhile: deciding again sees its new state.
                     Fold::NotOpen => continue,
-                    Fold::Distinct => incoming_embedding(db, user, skill).await,
+                    // One no model may compare is kept as a proposal of its own.
+                    Fold::Distinct | Fold::Refused(_) => {
+                        incoming_embedding(db, user, skill, carries.clone()).await
+                    }
                 }
             }
             Decision::Insert { embedding } => embedding,
         };
-        return insert(db, skill, user, source_ref, &fp, embedding.as_deref()).await;
+        return insert(
+            db,
+            skill,
+            user,
+            source_ref,
+            &fp,
+            embedding.as_deref(),
+            carries,
+        )
+        .await;
     }
     Err(Failure::internal("Skill proposal is no longer open"))
 }
@@ -390,12 +415,16 @@ async fn insert(
     source_ref: &str,
     fp: &str,
     embedding: Option<&[f64]>,
+    carries: &Content,
 ) -> Result<Value, Failure> {
+    let (origins, origin_level) = crate::protection_policy::origins_of(carries);
     let id: String = sqlx::query_scalar(
         "INSERT INTO skill_proposals (user_id, fingerprint, name, description, draft_prompt_template, kind, status,
-           source_ref, source_refs, exemplar_count, embedding, surfaced_at, last_exemplar_at)
+           source_ref, source_refs, exemplar_count, embedding, surfaced_at, last_exemplar_at,
+           written_in, written_level)
          VALUES ($1::uuid, $2, $3, $4, $5, 'skill', 'pending', $6, $7::jsonb, 1, $8::vector,
-                 date_trunc('milliseconds', clock_timestamp()), date_trunc('milliseconds', clock_timestamp()))
+                 date_trunc('milliseconds', clock_timestamp()), date_trunc('milliseconds', clock_timestamp()),
+                 $9::uuid[], $10)
          RETURNING id::text",
     )
     .bind(user)
@@ -406,6 +435,8 @@ async fn insert(
     .bind(source_ref)
     .bind(json!([source_ref]).to_string())
     .bind(embedding.map(vector))
+    .bind(origins)
+    .bind(origin_level)
     .fetch_one(db)
     .await?;
     tracing::info!(proposal_id = %id, name = %skill.name, user_id = user, "Distilled a skill proposal");
@@ -472,7 +503,8 @@ async fn described_merge(
     Ok(out)
 }
 
-/// `distillToProposal(material, sourceRef, userId)`.
+/// `distillToProposal(material, sourceRef, userId)`. `carries`: the material,
+/// besides what `source_ref` names.
 ///
 /// # Errors
 /// A database failure.
@@ -482,8 +514,10 @@ pub(crate) async fn distill_to_proposal(
     source_ref: &str,
     user: &str,
     workspace: Option<&str>,
+    carries: Content,
 ) -> Result<Value, Failure> {
     let db = state.db()?;
+    let carries = carries.and(super::refs_content(db, &[source_ref.to_owned()]).await);
     // 'skill_distillation' canonicalizes to the shared `background` lane.
     let call = call_background(
         state,
@@ -496,6 +530,7 @@ pub(crate) async fn distill_to_proposal(
         source_ref,
         // A full procedure in markdown, JSON-escaped, overran 1500 tokens.
         (0.2, Some(6000)),
+        carries.clone(),
     )
     .await?;
     let (content, finish) = match call {
@@ -504,7 +539,9 @@ pub(crate) async fn distill_to_proposal(
                 json!({ "error": "No model is bound to the background lane — bind one on the Topics page.", "code": "no_model" }),
             );
         }
-        Call::Unusable(why) => return Ok(json!({ "error": why, "code": "model_unavailable" })),
+        Call::Unusable(why) | Call::Refused(why) => {
+            return Ok(json!({ "error": why, "code": "model_unavailable" }));
+        }
         Call::ModelError => return Err(Failure::internal("The distillation model call failed")),
         Call::Reply(c, f) => (c, f),
     };
@@ -520,7 +557,7 @@ pub(crate) async fn distill_to_proposal(
         Outcome::None => Ok(
             json!({ "distilled": false, "message": "Nothing worth distilling into a reusable skill." }),
         ),
-        Outcome::Skill(skill) => file(state, db, &skill, user, source_ref).await,
+        Outcome::Skill(skill) => file(state, db, &skill, user, source_ref, &carries).await,
     }
 }
 

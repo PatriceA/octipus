@@ -28,6 +28,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use axum::routing::{MethodRouter, delete, get, post, put};
 use base64::Engine as _;
+use octipus_models::content::Content;
 use octipus_tools::permissions::{Level, Permission, Rules, Scope};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -109,6 +110,14 @@ pub(crate) struct HostGrant {
 }
 
 impl HostGrant {
+    /// What the package writes or asks: anything it read, and what the
+    /// conversation that called it holds.
+    pub(crate) fn content(&self) -> Content {
+        Content::of_level(Some(i64::from(self.read_level()))).and(Content::of_session(
+            self.session_id.as_deref().unwrap_or_default(),
+        ))
+    }
+
     pub(crate) fn read_level(&self) -> u8 {
         self.read_level.load(Ordering::Relaxed).max(1)
     }

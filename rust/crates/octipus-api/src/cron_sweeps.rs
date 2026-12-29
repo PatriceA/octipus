@@ -25,6 +25,7 @@ const WEEK_MS: i64 = 7 * DAY_MS;
 
 static LAST_KNOWLEDGE_CLEANUP: AtomicI64 = AtomicI64::new(0);
 static LAST_AGENT_CLEANUP: AtomicI64 = AtomicI64::new(0);
+static LAST_LEVEL_CLEANUP: AtomicI64 = AtomicI64::new(0);
 static LAST_TRAJECTORY_COMPRESS: AtomicI64 = AtomicI64::new(0);
 static LAST_LOG_PRUNE: AtomicI64 = AtomicI64::new(0);
 static LOG_PRUNE_RUNNING: AtomicBool = AtomicBool::new(false);
@@ -80,6 +81,11 @@ pub async fn tick(state: &crate::AppState, now: DateTime<Utc>) -> Vec<tokio::tas
         }
     }
     let root = workspace_root(state).await;
+    if due(&LAST_LEVEL_CLEANUP, ms, DAY_MS)
+        && let Err(err) = cleanup_deleted_levels(db).await
+    {
+        tracing::error!(%err, "Cleanup of the levels of deleted conversations failed");
+    }
     if due(&LAST_TRAJECTORY_COMPRESS, ms, DAY_MS) {
         let (yesterday, dir) = (now - chrono::Duration::days(1), root.clone());
         match tokio::task::spawn_blocking(move || compress_trajectory_for_date(yesterday, &dir))
@@ -204,6 +210,33 @@ pub async fn cleanup_agents(db: &PgPool, now: DateTime<Utc>) -> Result<(u64, i64
             return Ok((total, days));
         }
     }
+}
+
+/// Removes the levels of deleted conversations that no note, proposed skill or
+/// trajectory names any more. Those deleted in the last day stay: a turn that
+/// was still running may yet store what it learned.
+///
+/// # Errors
+/// The database error.
+pub async fn cleanup_deleted_levels(db: &PgPool) -> Result<u64, sqlx::Error> {
+    sqlx::query(
+        "WITH texts AS (
+           SELECT concat_ws(' ', frontmatter->>'sessions', frontmatter->>'sessionId') AS t FROM notes
+           UNION ALL SELECT concat_ws(' ', source_ref, source_refs::text) FROM skill_proposals
+         ), named AS (
+           SELECT unnest(written_in) AS id FROM notes
+           UNION SELECT unnest(written_in) FROM skill_proposals
+           UNION SELECT root_session_id FROM trajectory_runs
+           UNION SELECT (regexp_matches(t,
+             '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', 'gi'))[1]::uuid FROM texts
+         )
+         DELETE FROM deleted_session_levels d
+          WHERE d.deleted_at < now() - interval '1 day'
+            AND NOT EXISTS (SELECT 1 FROM named WHERE named.id = d.session_id)",
+    )
+    .execute(db)
+    .await
+    .map(|done| done.rows_affected())
 }
 
 /// `CompressResult`.

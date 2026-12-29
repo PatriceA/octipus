@@ -236,7 +236,8 @@ async fn index_backlog_catch_up_drops_and_retries_like_node() {
         boot_workers::BacklogTotals {
             indexed: 0,
             dropped: 4,
-            failed: 1
+            failed: 1,
+            refused: 0
         }
     );
     let left = one(

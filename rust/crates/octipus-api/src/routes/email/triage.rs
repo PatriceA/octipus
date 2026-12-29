@@ -24,7 +24,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use octipus_agent::ChatModel;
-use octipus_models::registry::{ModelConfigRow, ModelRegistry, UsageCall};
+use octipus_models::content::Content;
+use octipus_models::registry::{ModelConfigRow, ModelRegistry, UsageCall, is_plugin_model_name};
 use octipus_models::resolve::{Requester, resolve_by_name, resolve_by_topic};
 use octipus_models::{Message, Request};
 use regex::Regex;
@@ -280,7 +281,7 @@ async fn complete_as(
         response_format,
         ..Request::default()
     };
-    let done = crate::agent_host::KeyedProvider::new(&m.state, row.clone())
+    let done = crate::agent_host::KeyedProvider::new(&m.state, row.clone(), m.content.clone())
         .complete(&req)
         .await
         .map_err(|e| MErr::other(e.message))?;
@@ -499,6 +500,8 @@ async fn llm_batch(
         owner_direction(instructions)
     );
     let (row_ref, system) = (&row, system.as_str());
+    let level = items.iter().filter_map(|i| i[LEVEL].as_i64()).max();
+    let m = &m.carrying(Content::of_level(Some(level.unwrap_or(1))));
     let answers = reference_answers(items, c, |batch| async move {
         let stop = || cancel.is_some_and(|c| c.load(Ordering::Relaxed));
         if stop() {
@@ -1471,6 +1474,10 @@ pub(crate) async fn fallback_mailbox(
     )))
 }
 
+/// The protection level of an IMAP item, from [`keep_for_triage`] to the call
+/// that reads it.
+const LEVEL: &str = "protectionLevel";
+
 /// `keepForTriage`: the IMAP mail the triage models may read, and how many were kept back.
 async fn keep_for_triage(
     m: &Mail,
@@ -1488,6 +1495,8 @@ async fn keep_for_triage(
             );
         }
         if verdicts[&l] {
+            let mut item = item;
+            item[LEVEL] = l.into();
             items.push(item);
         } else {
             kept += 1;
@@ -2019,7 +2028,17 @@ pub(crate) async fn start_backlog(m: &Mail, model: &str, limit: usize) -> Result
         all.insert(m.user.clone(), Arc::clone(&run));
     }
     let registry = ModelRegistry::new(m.db.clone());
-    let row = match resolve_by_name(&registry, &|_| false, who(&m.user), &m.user, model).await {
+    // A plugin's model is not found by name: only as the lane's own.
+    let found = if is_plugin_model_name(model) {
+        everyday_row(&m.db, &m.user)
+            .await
+            .map(|r| (r.name == model).then_some(r))
+    } else {
+        resolve_by_name(&registry, &|_| false, who(&m.user), &m.user, model)
+            .await
+            .map_err(MErr::from)
+    };
+    let row = match found {
         Ok(Some(r)) if r.is_enabled => {
             if completes(&r) {
                 Ok(r)
@@ -2031,7 +2050,7 @@ pub(crate) async fn start_backlog(m: &Mail, model: &str, limit: usize) -> Result
             }
         }
         Ok(_) => Err(MErr::other(format!("Unknown or disabled model: {model}"))),
-        Err(e) => Err(e.into()),
+        Err(e) => Err(e),
     };
     let row = match row {
         Ok(r) => r,
@@ -2241,5 +2260,68 @@ mod tests {
             err.is_err_and(|e| e.msg()
                 == "Reference triage incomplete: 1/1 answers missing after bounded retries")
         );
+    }
+
+    /// Mail at level 2 reaches a remote model without the names in it, read
+    /// alone or triaged with others; mail without a level goes as it is.
+    #[tokio::test]
+    #[allow(clippy::unwrap_used)]
+    async fn mail_at_level_two_is_read_without_its_names() {
+        use crate::protection_policy::pg_tests::{USER, World};
+        let w = World::start().await;
+        let m = Mail::of(&w.state, USER).await.unwrap();
+        let mail = |marker: &str, name: &str| {
+            json!({"id": marker, "from": {"email": "a@example.test"},
+                   "subject": format!("{marker} Frau Dr. Anna {name}"), "body": "Please call."})
+        };
+        summarize(&m, &mail("MAIL-PLAIN", "Lohmüller"))
+            .await
+            .unwrap();
+        assert_eq!(w.models.readers("Lohmüller"), ["remote-chat"]);
+        let level_two = m.carrying(Content::of_level(Some(2)));
+        summarize(&level_two, &mail("MAIL-SECOND", "Kernbacher"))
+            .await
+            .unwrap();
+        *w.models.answer.lock().unwrap() =
+            json!({"MAIL-THIRD": {"priority": "low", "category": "other", "reason": ""}})
+                .to_string();
+        let third = mail("MAIL-THIRD", "Kernbacher");
+        let (kept, _) = keep_for_triage(&m, vec![(third, Some(2))]).await.unwrap();
+        llm_batch(&m, &kept, &default_categories(), "", None, None)
+            .await
+            .unwrap();
+        let read = |marker: &str| w.models.readers(marker);
+        assert_eq!(
+            ["MAIL-SECOND", "MAIL-THIRD", "Kernbacher"].map(read),
+            [
+                vec!["remote-chat".to_owned()],
+                vec!["remote-chat".to_owned()],
+                vec![]
+            ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod plugin_mail_tests {
+    use super::*;
+    use crate::run_protection_tests::{USER, rig};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn mail_above_a_plugin_models_level_is_left_out_of_the_triage() {
+        let rig = rig(false).await;
+        rig.exec(
+            "INSERT INTO model_config (name, provider, model_id, topic_roles, metadata, is_enabled)
+             VALUES ('plugin/demo/m', 'plugin', 'm', '{\"everyday\":\"primary\"}',
+                     '{\"plugin\":{\"maxProtection\":1}}', true);",
+        )
+        .await;
+        let m = Mail::of(&rig.state, USER).await.unwrap();
+        let internal = (json!({ "id": "a", "subject": "s" }), Some(2));
+        let (read, kept) = keep_for_triage(&m, vec![internal])
+            .await
+            .map_err(|e| e.msg().to_owned())
+            .unwrap();
+        assert_eq!((read.len(), kept), (0, 1));
     }
 }

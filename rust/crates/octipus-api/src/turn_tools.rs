@@ -39,6 +39,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use octipus_agent::service::ToolExecutor;
+use octipus_models::content::Content;
 use octipus_models::embed::{EmbedContext, NO_EMBEDDING_MODEL, embed};
 use octipus_models::image_lane::bound_to;
 use octipus_plugins::in_process::Before;
@@ -403,7 +404,7 @@ fn relevance(host: InstallHost, session: Option<String>) -> Arc<octipus_tools::R
             let questions = questions.as_object().cloned()?;
             host.decide(
                 crate::install_host::decision::RELEVANCE,
-                session.as_deref(),
+                &Content::of_session(session.as_deref().unwrap_or_default()),
                 state,
                 questions,
             )
@@ -413,6 +414,7 @@ fn relevance(host: InstallHost, session: Option<String>) -> Arc<octipus_tools::R
 }
 
 /// The `knowledge` group with the install's embedder, indexer and repos.
+#[allow(clippy::too_many_lines)] // the group with all it reads through
 async fn knowledge(
     state: &Arc<AppState>,
     db: PgPool,
@@ -430,6 +432,7 @@ async fn knowledge(
     // model id the indexer stores, never a row re-resolved per call.
     let pinned = row.as_ref().map(|r| r.model_id.clone());
     let ctx = EmbedContext {
+        content: Content::of_session(&turn.session_id),
         model_config_name: row.as_ref().map(|r| r.name.clone()),
         user_id: Some(turn.user_id.clone()),
         session_id: Some(turn.session_id.clone()).filter(|s| !s.is_empty()),
@@ -499,8 +502,13 @@ async fn knowledge(
         host.clone(),
         Some(turn.session_id.clone()).filter(|s| !s.is_empty()),
     );
-    let summarize =
-        crate::note_embed::summarizer(state, &turn.user_id, turn.workspace_id.as_deref()).await;
+    let summarize = crate::note_embed::summarizer(
+        state,
+        &turn.user_id,
+        turn.workspace_id.as_deref(),
+        Content::of_session(&turn.session_id),
+    )
+    .await;
     let group = Knowledge::new(db.clone(), docs, bound)
         .with_query_embedding(query)
         .with_relevance(relevance)
@@ -1546,7 +1554,7 @@ async fn space_run(
 
 /// `spaceGithubToken`: the space secret an owner stored, read straight from
 /// the vault (a space secret is never reachable through `{{secret:}}`).
-async fn space_github_token(
+pub(crate) async fn space_github_token(
     state: &Arc<AppState>,
     c: &mut sqlx::PgConnection,
     workspace_id: &str,

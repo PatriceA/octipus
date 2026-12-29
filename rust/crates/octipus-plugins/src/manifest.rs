@@ -818,6 +818,91 @@ fn companion_path(suffix: &'static str) -> S {
     ])
 }
 
+/// Model providers (`docs/PLUGIN-PACKAGES.md#model-providers`): each names
+/// the tool that serves a completion and the models it serves.
+fn providers_schema() -> S {
+    let limit = |max: f64| {
+        int(
+            Some((1.0, msg("providers: a limit is at least 1"))),
+            Some((max, msg("providers: the limit is too large"))),
+        )
+    };
+    let model = S::Obj(
+        vec![
+            req(
+                "id",
+                S::Str(vec![regex(
+                    r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$",
+                    "",
+                    msg("providers: a model id is letters, digits, . _ : / and - (at most 100)"),
+                )]),
+            ),
+            opt("contextWindow", limit(10_000_000.0)),
+            opt("maxTokens", limit(1_000_000.0)),
+            opt("tools", S::Bool),
+        ],
+        vec![],
+    );
+    array(
+        S::Obj(
+            vec![
+                req(
+                    "id",
+                    S::Str(vec![regex(
+                        SLUG,
+                        "",
+                        msg(
+                            "providers: an id is lower-case letters, digits and -, starting with a letter (at most 32)",
+                        ),
+                    )]),
+                ),
+                req("tool", tool_ref()),
+                req(
+                    "models",
+                    array(
+                        model,
+                        vec![
+                            ArrCheck::Min(1, msg("providers: declare at least one model")),
+                            ArrCheck::Max(50, None),
+                        ],
+                    ),
+                ),
+            ],
+            vec![],
+        ),
+        vec![
+            ArrCheck::Min(1, msg("providers: declare at least one provider")),
+            ArrCheck::Max(5, None),
+        ],
+    )
+}
+
+/// A provider's tool is the host's to call: it is not one of `tools`, so no
+/// agent, command, schedule or page reaches it. Ids are unique.
+fn provider_problems(m: &Value, out: &mut Vec<String>) {
+    let (mut providers, mut models) = (HashSet::new(), HashSet::new());
+    for p in arr(m, "providers") {
+        let id = s(p, "id").unwrap_or_default();
+        if !providers.insert(id) {
+            out.push(format!("providers: \"{id}\" is declared twice"));
+        }
+        let tool = s(p, "tool").unwrap_or_default();
+        if has_tool(m, tool) {
+            out.push(format!(
+                "providers: the tool \"{tool}\" serves completions for the host only; remove it from tools"
+            ));
+        }
+        for model in arr(p, "models") {
+            let model = s(model, "id").unwrap_or_default();
+            if !models.insert(model) {
+                out.push(format!(
+                    "providers: the model \"{model}\" is declared twice"
+                ));
+            }
+        }
+    }
+}
+
 fn companions_schema() -> S {
     array(
         S::Obj(
@@ -1480,6 +1565,7 @@ static MANIFEST: LazyLock<S> = LazyLock::new(|| {
             ),
             opt("dashboards", dashboards_schema()),
             opt("companions", companions_schema()),
+            opt("providers", providers_schema()),
         ],
         vec![super_refine(manifest_problems)],
     )
@@ -1534,7 +1620,7 @@ fn runtime_problems(m: &Value, out: &mut Vec<String>) {
             if !has("server") {
                 issue("server: required (how the host starts the package's MCP server)");
             }
-            if !has("tools") {
+            if !has("tools") && !has("providers") {
                 issue("tools: required (declare at least one tool)");
             }
             if has("entry") {
@@ -1554,7 +1640,7 @@ fn runtime_problems(m: &Value, out: &mut Vec<String>) {
                     "server: a wasm plugin is started by the runtime, not a command; remove server",
                 );
             }
-            if !has("tools") {
+            if !has("tools") && !has("providers") {
                 issue("tools: required (declare at least one tool)");
             }
         }
@@ -1584,6 +1670,9 @@ fn runtime_problems(m: &Value, out: &mut Vec<String>) {
                 issue(
                     "network: an in-process plugin has the server's network, so declared hosts would limit nothing; remove network",
                 );
+            }
+            if has("providers") {
+                issue("providers: only for runtime \"package\" or \"wasm\"");
             }
             if has("maxProtection") {
                 issue(
@@ -1854,6 +1943,7 @@ fn manifest_problems(m: &Value) -> Vec<String> {
     model_problems(m, &mut out);
     store_problems(m, &mut out);
     dashboard_problems(m, &mut out);
+    provider_problems(m, &mut out);
     let effects_external = m
         .get("tools")
         .and_then(Value::as_object)
@@ -1893,6 +1983,74 @@ fn manifest_problems(m: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn providers_are_checked_and_shown_at_consent() {
+        let example = include_str!("../../../plugins/example-provider/octipus-plugin.json");
+        parse_manifest(&serde_json::from_str(example).unwrap()).unwrap();
+        let manifest = |tools: Value, providers: Value| {
+            let mut m = serde_json::json!({
+                "name": "acme", "version": "1.0.0", "apiVersion": "1.3.0", "title": "Acme",
+                "description": "d", "runtime": "wasm", "entry": "acme.wasm",
+                "providers": providers, "network": ["api.example.com"],
+            });
+            if !tools.is_null() {
+                m["tools"] = tools;
+            }
+            m
+        };
+        let good = serde_json::json!([{ "id": "acme", "tool": "complete", "models": [{ "id": "large" }] }]);
+        // A package of providers alone needs no tools.
+        let parsed = parse_manifest(&manifest(Value::Null, good.clone())).unwrap();
+        let shown = crate::signing::package_permissions(&parsed, std::path::Path::new("."));
+        assert_eq!(
+            shown["providers"],
+            serde_json::json!([{ "id": "acme", "tool": "complete", "models": ["large"] }])
+        );
+        assert!(
+            crate::marketplace::permissions::ask_summary(&shown)
+                .iter()
+                .any(|l| l.starts_with("Provides AI models: plugin/acme/large"))
+        );
+        let mut more = shown.clone();
+        more["providers"][0]["models"] = serde_json::json!(["large", "small"]);
+        let diff = crate::marketplace::permissions::diff_permissions(&shown, &more);
+        assert_eq!(diff["widened"], true, "{diff}");
+
+        let refused = |tools: Value, providers: Value| {
+            parse_manifest(&manifest(tools, providers))
+                .unwrap_err()
+                .problems
+                .join("; ")
+        };
+        // The provider tool is the host's to call, never a tool of an agent.
+        assert!(
+            refused(
+                serde_json::json!({ "complete": { "effect": "read" } }),
+                good.clone()
+            )
+            .contains("remove it from tools")
+        );
+        let twice = serde_json::json!([
+            { "id": "a", "tool": "t", "models": [{ "id": "m" }] },
+            { "id": "a", "tool": "t", "models": [{ "id": "m" }] },
+        ]);
+        let problems = refused(Value::Null, twice);
+        assert!(problems.contains("\"a\" is declared twice"), "{problems}");
+        assert!(problems.contains("\"m\" is declared twice"), "{problems}");
+        assert!(refused(Value::Null, serde_json::json!([])).contains("at least one provider"));
+        let spaced = serde_json::json!([{ "id": "a", "tool": "t", "models": [{ "id": "a b" }] }]);
+        assert!(refused(Value::Null, spaced).contains("a model id is"));
+        let mut hooks = manifest(Value::Null, good);
+        hooks["runtime"] = "in-process".into();
+        assert!(
+            parse_manifest(&hooks)
+                .unwrap_err()
+                .problems
+                .join("; ")
+                .contains("providers: only for runtime")
+        );
+    }
 
     #[test]
     fn schema_builds_and_cron_reads_like_node() {

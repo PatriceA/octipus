@@ -7,7 +7,7 @@ import { CHAT_INBOX_RESOURCE, CHAT_MESSAGE_MAX_CHARS, EXTERNAL_CHANNEL_TYPES } f
 import { SessionCost } from '@/components/chat/session-cost';
 import { SkillUsage } from '@/components/skills/skill-usage';
 
-import { Ellipsis, Paperclip, X } from 'lucide-react';
+import { Ellipsis, MessageSquareQuote, Paperclip, X } from 'lucide-react';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -45,6 +45,7 @@ import { launcherSessionsKey, launcherSessionsQuery, useLauncherSessions } from 
 import MonitorPanel from '@/components/chat/monitor-panel';
 import LearningPanel from '@/components/chat/learning-panel';
 import { HandOver } from '@/components/chat/hand-over';
+import { GuestLinksPanel, useGuestLinks } from '@/components/chat/guest-links';
 import DistillNudge from '@/components/chat/distill-nudge';
 import { ScheduleProposal } from '@/components/chat/schedule-proposal';
 import WorkPlanPanel from '@/components/chat/work-plan-panel';
@@ -333,6 +334,9 @@ export default function ChatPage() {
   const [selectionWorkspaceId, setSelectionWorkspaceId] = useState<string | null | undefined>();
   const switchingWorkspace = selectionWorkspaceId !== undefined && selectionWorkspaceId !== workspaceId;
   const activeSessionId = switchingWorkspace || remoteWorkspace ? null : selectedSessionId;
+  // Guest links are for one's personal chats (E3); their guests' messages wait here.
+  const guestLinks = useGuestLinks(activeWorkspace?.kind === 'shared' ? null : activeSessionId);
+  const guestsWaiting = guestLinks.data?.messages.length ?? 0;
   const paneRoot = useRef<HTMLDivElement>(null);
   const activityRequests = useMemo(() => {
     const workspaceId = activeWorkspace?.id ?? null;
@@ -2932,6 +2936,11 @@ export default function ChatPage() {
     <h1 className="min-w-0 flex-1 truncate text-base font-semibold" data-testid="current-session-title" title={activeSessionTitle}>
         {activeSessionTitle}
     </h1>
+    {destinationReady && guestsWaiting > 0 && <button type="button" data-testid="guest-messages-waiting"
+        className="flex items-center gap-1 rounded-full bg-primary/10 px-3 py-1 text-xs font-medium text-primary hover:bg-primary/15"
+        onClick={event => openTools('guests', event.currentTarget)}>
+        <MessageSquareQuote size={14} aria-hidden />{guestsWaiting === 1 ? '1 guest message' : `${guestsWaiting} guest messages`}
+      </button>}
     {destinationReady && <PaneControl ref={toolsButton} aria-label="Session tools" aria-haspopup="dialog"
         aria-expanded={!!tool} className="rounded-md p-2 text-on-surface-variant hover:bg-surface-container-high"
         onClick={event => openTools('activity', event.currentTarget)}><Ellipsis size={18} aria-hidden /></PaneControl>}
@@ -3131,6 +3140,9 @@ export default function ChatPage() {
         {tool === 'plan' && <WorkPlanPanel sessionId={activeSessionId} running={isLoading} onPlanMode={enabled => { void sendMessage(enabled ? '/plan on' : '/plan off'); }} />}
         {tool === 'skills' && <SkillUsage sessionId={activeSessionId} running={isLoading} />}
         {tool === 'monitor' && <MonitorPanel sessionId={activeSessionId} />}
+        {tool === 'guests' && <GuestLinksPanel sessionId={activeSessionId}
+          onSend={text => { closeTools(); void sendMessage(text, undefined, { onUnsent: () => composerRef.current?.appendText(text) }); }}
+          onEdit={text => { closeTools(); composerRef.current?.appendText(text); }} />}
         {tool === 'handover' && <HandOver key={activeSessionId} sessionId={activeSessionId} messages={messages} hasOlder={!!older} workspaceKind={activeWorkspace?.kind}
           running={isLoading} onSend={text => { closeTools(); void sendMessage(text); }} />}
         {tool === 'learning' && <>

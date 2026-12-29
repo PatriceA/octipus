@@ -33,6 +33,7 @@ use octipus_agent::agent_manager::SpawnOptions;
 use octipus_agent::service::compose::{CatalogTool, registered_root_tools, worker_global_tools};
 use octipus_agent::service::{ToolExecutor, UsageContext, executed_tools, tool_sink};
 use octipus_agent::{Agent, AgentError, LoopConfig};
+use octipus_models::content::Content;
 use octipus_models::js;
 use octipus_models::registry::ModelRegistry;
 use octipus_models::resolve::{Requester, resolve_by_topic};
@@ -559,7 +560,7 @@ async fn board_writes_allowed(state: &AppState, db: &PgPool, user: &str) -> bool
 }
 
 /// `defaultGithubAllowed`: an admin without a stored DENY on `github/read`.
-async fn github_allowed(state: &AppState, db: &PgPool, user: &str) -> bool {
+pub(crate) async fn github_allowed(state: &AppState, db: &PgPool, user: &str) -> bool {
     let admin: Option<bool> = sqlx::query_scalar("SELECT is_admin FROM users WHERE id = $1::uuid")
         .bind(user)
         .fetch_optional(db)
@@ -2533,7 +2534,7 @@ async fn run_worker(
     let store = Arc::clone(&host.store);
     let sink = tool_sink(Arc::clone(&store), usage.clone());
     let mut agent = Agent::new(
-        KeyedProvider::new(state, row.clone()),
+        KeyedProvider::new(state, row.clone(), Content::of_session(session)),
         config,
         system,
         tools,
@@ -3270,6 +3271,31 @@ async fn run_role_pipeline(
         success: true,
         data: Some(json!({ "role": role, "taskId": task_id, "pipelineId": pid, "status": status })),
         error: None,
+    }
+}
+
+#[cfg(test)]
+mod protected_run_tests {
+    use super::*;
+    use crate::run_protection_tests::{USER, WORKSPACE, rig};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_heartbeat_run_that_reads_protected_data_stops_sending_it() {
+        let rig = rig(true).await;
+        let session = rig.session(1).await;
+        let done = run_worker(
+            &rig.state,
+            &rig.db,
+            "research",
+            &session,
+            USER,
+            Some(WORKSPACE.into()),
+            "look",
+            None,
+            CancellationToken::new(),
+        )
+        .await;
+        rig.assert_stopped(&done.error.unwrap_or_default());
     }
 }
 

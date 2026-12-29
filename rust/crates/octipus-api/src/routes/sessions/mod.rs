@@ -110,7 +110,7 @@ const VISIBLE: &str = "coalesce(m.metadata->>'visibility','visible') <> 'interna
 /// `ScopedSessionRepo`'s filter over `sessions s`, binding `$2` owner
 /// (null: an admin's by-id read), `$3` workspace and `$4` space scope:
 /// `personalScope.own` + `personalChat`, or `spaceScope.own`.
-const SCOPED: &str = "s.kind = 'chat' AND ($2::uuid IS NULL OR s.user_id = $2::uuid) AND CASE WHEN $4::boolean
+pub(crate) const SCOPED: &str = "s.kind = 'chat' AND ($2::uuid IS NULL OR s.user_id = $2::uuid) AND CASE WHEN $4::boolean
     THEN s.workspace_id = $3::uuid
     ELSE ($3::uuid IS NULL OR s.workspace_id = $3::uuid OR s.workspace_id IS NULL)
       AND (s.workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspaces pw WHERE pw.id = s.workspace_id AND pw.kind = 'personal')) END";
@@ -160,7 +160,7 @@ fn parse_row(text: &str) -> Result<Value, Failure> {
 }
 
 /// The scope binds of `p` (`by_id`: an admin's by-id read skips the owner).
-fn binds(p: &Principal, by_id: bool) -> (Option<String>, Option<String>, bool) {
+pub(crate) fn binds(p: &Principal, by_id: bool) -> (Option<String>, Option<String>, bool) {
     let user = p.user.as_ref();
     match &p.workspace {
         Some(Workspace::Shared { id, .. }) => (user.map(|u| u.id.clone()), Some(id.clone()), true),
@@ -880,10 +880,24 @@ pub(crate) async fn update(
             if let Some(v) = pinned {
                 set.push(("pinned", Some(v.to_string())));
             }
+            let settles = lifecycle
+                .iter()
+                .any(|(c, v)| *c == "settled_at" && v.is_some());
+            // Unsettled, snoozed or made active again.
+            let returns = lifecycle
+                .iter()
+                .any(|(c, v)| *c == "settled_at" && v.is_none())
+                || status == Some("active");
             set.extend(lifecycle);
             let row = update_scoped(&state, &p, &id, &set)
                 .await?
                 .ok_or_else(not_found)?;
+            if settles {
+                crate::session_settle::actions::spawn(state.db()?, vec![id.clone()]);
+            }
+            if returns {
+                crate::session_settle::brought_back(state.db()?, &id).await?;
+            }
             Ok(Reply::ok(row))
         }
         .await,

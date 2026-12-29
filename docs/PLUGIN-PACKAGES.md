@@ -37,7 +37,8 @@ server or WASM component. For example, this manifest describes a WASM package:
 | `name` | Lower-case, `a-z0-9-`, 2-50 characters. `octipus`, `mcp`, `system`, `plugin` are reserved. |
 | `version`, `apiVersion` | Semantic versions. Use the version required by the manifest features you use. |
 | `server` | `command` and `args`, run in the package directory over stdio. Optional `requestTimeoutMs`. The Octipus image has `python3`; a server in another language needs its runtime on the host. A server started with Node.js, Bun or Deno is refused. |
-| `tools` | Every tool the server offers, with its `effect` (below). At least one. |
+| `tools` | Every tool the server offers, with its `effect` (below). At least one, unless the package declares `providers`. |
+| `providers` | AI models the package serves, for `package` and `wasm` ([Model providers](#model-providers)). |
 | `network` | The hosts it talks to (`api.example.com`, `*.example.com` for its subdomains, `api.example.com:8443` for one port). Shown at install; the package reaches only these, on 443 and 80 unless a port is given — enforced only under the sandbox ([Network](#network)). |
 | `maxProtection` | The highest protection level (1-4) of data it may see. A call from a conversation holding content above it is refused ([PROTECTION-LEVELS.md](PROTECTION-LEVELS.md#plugin-calls-c6d)). Left out: 1 for a package with `network` hosts, the `web:read` host scope or `ui` pages (a page can leak what it shows, [Pages](#pages)), 4 for one with none of these. |
 | `settings` | Non-secret settings as [record type fields](RECORDS.md#record-types), handed to the server as `OCTIPUS_SETTING_<KEY>`. |
@@ -1350,6 +1351,151 @@ marketplace repository's PR summary:
   An input change does not widen.
 - Host scopes and network hosts added, `runtime` to in-process,
   `trustedInput` set and a higher `maxProtection` widen.
+
+## Model providers
+
+A `wasm` or `package` plugin can provide AI models: your own code turns a
+completion into whatever your model service speaks.
+
+**An OpenAI-, Anthropic- or Gemini-compatible endpoint needs no plugin.** Add it
+as a [custom provider](CUSTOM-PROVIDERS.md) on the Models page. Write a plugin
+for an API that is none of these, or that needs its own signing or request
+shaping.
+
+### Declaring
+
+```json
+{
+  "name": "example-provider",
+  "runtime": "wasm",
+  "entry": "example-provider.wasm",
+  "providers": [
+    { "id": "example", "tool": "complete", "models": [{ "id": "example-large", "contextWindow": 128000, "maxTokens": 8192 }] }
+  ],
+  "network": ["llm.example.com"],
+  "secrets": [{ "key": "EXAMPLE_API_KEY", "label": "API key", "required": true }]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `providers[].id` | 1-5 providers; lower-case, `a-z0-9-`. |
+| `providers[].tool` | The tool Octipus calls for one completion. It is **not** listed under `tools`: no agent, command, schedule or page can call it. Your server still offers it in `tools/list`. |
+| `providers[].models[].id` | 1-50 models per provider, unique in the package; what your tool gets as `model`. |
+| `contextWindow`, `maxTokens` | Default 128000 and 8192. |
+| `tools` | `false` when the model cannot call tools. |
+
+A package with `providers` needs no `tools`.
+
+### Binding
+
+Each declared model appears on the Models page as `plugin/<package>/<model>`
+once the plugin is enabled. It does nothing until an administrator binds it, on
+the Topics page, as the **primary** model or the **executor** of a text or
+background lane. It is never:
+
+- the chat's own agent (or a room's, or a phone call's): where its lane would
+  answer a chat, the install's default model answers instead, and with no
+  default the message is refused with the reason;
+- a backup, the default model, or part of **Use one model for all topics**;
+- chosen by name (`/model`, a workspace or role setting, a personal binding,
+  the OpenAI-compatible API) or taken from the list of models.
+
+Everything else that runs on a bound lane uses it: sub-agents and pipeline
+stages, mail triage, the message classifier, side questions, background jobs.
+
+Unbinding, disabling and a changed data access level apply from the next request,
+in a running agent too.
+
+A plugin's model cannot be edited or deleted on the Models page: disable it
+there, or disable or uninstall the package. Uninstalling removes its rows and
+with them the bindings, executor ones included; so does an update that no longer
+declares a model.
+
+### What the tool gets and answers
+
+One completion is one call of the tool. There is **no streaming**: the answer
+arrives whole. The arguments:
+
+```json
+{
+  "provider": "example",
+  "model": "example-large",
+  "messages": [
+    { "role": "system", "content": "…" },
+    { "role": "user", "content": "add 2 and 3" },
+    { "role": "assistant", "content": "", "toolCalls": [{ "id": "c1", "name": "add", "arguments": { "a": 2, "b": 3 } }] },
+    { "role": "tool", "content": "5", "toolCallId": "c1", "name": "add" }
+  ],
+  "tools": [{ "name": "add", "description": "Add two numbers", "parameters": { "type": "object" } }],
+  "toolChoice": "auto",
+  "maxTokens": 8192
+}
+```
+
+`temperature`, `topP`, `stop` and `responseFormat` are there when the caller set
+them. Images and audio are not sent. The result's text is the completion as
+JSON:
+
+```json
+{
+  "content": "…",
+  "toolCalls": [{ "id": "c1", "name": "add", "arguments": { "a": 2, "b": 3 } }],
+  "finishReason": "tool_calls",
+  "usage": { "inputTokens": 120, "outputTokens": 18, "cachedInputTokens": 0, "reasoningTokens": 0 }
+}
+```
+
+It needs `content`, `toolCalls` or both. A call without an `id` gets one.
+`inputTokens` is the whole prompt, cached tokens included; a count above 100
+million is cut to that. Token costs are zero until you set them on the model.
+
+A failure is a result with `isError: true`. Its text is a message, or
+`{"error": {"message", "status", "code", "retryAfterSeconds"}}`; with a status,
+Octipus treats it as it treats any provider's (a 429 backs off, a 401 is not
+retried).
+
+A `wasm` provider has 10 minutes per completion; a `package` one has
+`server.requestTimeoutMs`, or 10 minutes when left out.
+
+### Writing one
+
+The SDK does the wire format: `provider::handle` reads the request and writes
+the answer, `fetch` reaches your declared hosts, `setting` and `secret` read the
+configuration.
+
+```rust
+use octipus_plugin_sdk::{ToolError, provider, serve};
+
+serve("example", "1.0.0", &tools, |name, args, _host| match name {
+    "complete" => provider::handle(args, |request| {
+        // fetch(…) your API with secret("EXAMPLE_API_KEY"), then:
+        Ok(provider::Completion::text("Hello"))
+    }),
+    _ => Err(ToolError::new(format!("Unknown tool {name}"))),
+});
+```
+
+[`rust/plugins/example-provider`](../rust/plugins/example-provider) is a whole
+one, for a made-up API: copy it and replace the host, `request_body` and
+`completion`. `octipus plugin test` checks that the server offers the provider
+tool, without calling it.
+
+### Safety
+
+- The plugin stays in its sandbox: it reaches only its `network` hosts, and a
+  `wasm` one reaches public addresses only, so it cannot serve a model on your
+  own network. Use a [custom provider](CUSTOM-PROVIDERS.md) for that.
+- A plugin's model is always a **remote** model to
+  [protection levels](PROTECTION-LEVELS.md#plugin-calls-c6d). There is no
+  `local: true`. With `network` hosts and no `maxProtection`, it receives Public
+  content only; `maxProtection: 2` or higher adds Internal content, as
+  placeholders. With no `network` hosts and nothing else that sends data out, the
+  package's level is 4, and its models receive Internal content without declaring
+  it. Confidential and Restricted content never reaches a plugin's model, whatever
+  the manifest or the `remoteAtLevel3` setting says.
+- The consent screen lists the models and says that conversations sent to them
+  go to the plugin and on to its hosts.
 
 ## Network
 
@@ -2747,4 +2893,4 @@ capability limits, update review and recovery. Approval is bound to package byte
 changing source does not silently inherit approval. Protected saved data is retained
 while approval is renewed.
 
-**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.
+**Last updated 2026-12-28.** Model providers added from the source and its tests; the rest was checked on 2026-12-21 without running the examples.

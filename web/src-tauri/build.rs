@@ -18,6 +18,12 @@ fn main() {
         "quick_ask_show",
         "quick_ask_focus",
         "quick_ask_open",
+        "desk_pet_update",
+        "desk_pet_status",
+        "desk_pet_set",
+        "desk_pet_view",
+        "desk_pet_open",
+        "desk_pet_drag",
       ]),
     ),
   )

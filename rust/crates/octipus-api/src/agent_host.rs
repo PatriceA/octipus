@@ -38,8 +38,10 @@ use octipus_agent::service::{
     TrajectorySink, TurnSetup, UsageContext, executed_tools,
 };
 use octipus_agent::{Agent, AgentError, ChatModel, DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig};
+use octipus_models::content::Content;
+use octipus_models::registry::PLUGIN_PROVIDER;
 use octipus_models::registry::{ModelConfigRow, ModelRegistry};
-use octipus_models::resolve::{Requester, resolve_by_name, resolve_by_topic};
+use octipus_models::resolve::{Requester, resolve_by_name, resolve_by_topic, usable_in_space};
 use octipus_models::{
     ClassifiedError, Completion, FailoverReason, Provider, RecoveryAction, Request,
 };
@@ -400,9 +402,9 @@ pub(crate) fn raw_row(provider: &str, model: &str) -> ModelConfigRow {
 pub(crate) struct KeyedProvider {
     state: Weak<AppState>,
     row: ModelConfigRow,
-    /// The turn's session (Node's ambient `usageContext.sessionId`), for
-    /// requests that carry none: its level decides the egress.
-    session: Option<String>,
+    /// What its calls carry, with the session of a request that names one:
+    /// the level decides the egress.
+    content: Content,
     /// A CLI row's turn: its executor and whether it is the root.
     cli: Option<crate::cli_host::CliTurn>,
     /// Whose files the messages' images are read from (a root turn).
@@ -428,15 +430,38 @@ impl Drop for ReadOnlyMark {
 }
 
 impl KeyedProvider {
-    pub(crate) fn new(state: &Arc<AppState>, row: ModelConfigRow) -> Self {
+    /// The provider of `row` for calls that carry `content`. Every caller says
+    /// what that is: it decides whether a remote row may see it.
+    pub(crate) fn new(state: &Arc<AppState>, row: ModelConfigRow, content: Content) -> Self {
         Self {
             state: Arc::downgrade(state),
             row,
-            session: None,
+            content,
             cli: None,
             media: None,
             read_only: None,
         }
+    }
+
+    /// The provider of a background job over `content`, without tools: on
+    /// `row`, or on a local model where the level keeps the content from it.
+    /// With the row it runs on.
+    ///
+    /// # Errors
+    /// The refusal when no local model is set up.
+    pub(crate) async fn for_job(
+        state: &Arc<AppState>,
+        row: ModelConfigRow,
+        content: Content,
+        user: &str,
+    ) -> Result<(ModelConfigRow, Self), String> {
+        let speech = crate::routes::voice::speech::Speech::new(state).map_err(|e| e.to_string())?;
+        let user = Some(user).filter(|u| !u.is_empty());
+        let row = crate::gateway::handlers::compaction::local_row_for(
+            state, &speech, row, &content, false, user,
+        )
+        .await?;
+        Ok((row.clone(), Self::new(state, row, content)))
     }
 
     /// Read the images its messages refer to from `scope`'s files.
@@ -522,12 +547,6 @@ impl KeyedProvider {
         }
         self
     }
-
-    /// The provider for the calls of `session`.
-    pub(crate) fn in_session(mut self, session: impl Into<String>) -> Self {
-        self.session = Some(session.into());
-        self
-    }
 }
 
 impl ChatModel for KeyedProvider {
@@ -548,19 +567,41 @@ impl KeyedProvider {
             .state
             .upgrade()
             .ok_or_else(|| fatal("front shut down".into()))?;
-        let session = req.session_id.as_deref().or(self.session.as_deref());
+        let content = match req.session_id.as_deref() {
+            Some(id) if self.content.session() != Some(id) => {
+                Content::of_session(id).and(self.content.clone())
+            }
+            _ => self.content.clone(),
+        };
+        let session = content.session();
+        // A plugin's row as it is now: unbinding, disabling and a changed level
+        // take effect on the next request, mid-run too.
+        let current = if self.row.provider == PLUGIN_PROVIDER {
+            let db = state.db().map_err(|e| fatal(format!("{e:?}")))?;
+            let found = ModelRegistry::new(db.clone())
+                .get_bound_plugin_model(&self.row.name)
+                .await
+                .map_err(|e| fatal(e.to_string()))?;
+            Some(found.ok_or_else(|| {
+                fatal(format!(
+                    "Model {} is not bound to any lane any more, or is disabled",
+                    self.row.name
+                ))
+            })?)
+        } else {
+            None
+        };
+        let row = current.as_ref().unwrap_or(&self.row);
         // Refused before any provider is built (instrumented.ts `prepare`).
         let user = req.user_id.as_deref();
-        let cover = egress(&state, &self.row, session, user)
-            .await
-            .map_err(fatal)?;
+        let cover = egress(&state, row, &content, user).await.map_err(fatal)?;
         // A vendor CLI: never pseudonymized by Node either (`assertMayLeave` only).
-        if self.row.provider == "cli" {
+        if row.provider == "cli" {
             use tracing::Instrument as _;
             let span = octipus_core::telemetry::chat("cli", &req.model, false, None);
             let out = crate::cli_host::complete(
                 &state,
-                &self.row,
+                row,
                 session,
                 self.cli.as_ref(),
                 self.media.as_deref(),
@@ -573,26 +614,38 @@ impl KeyedProvider {
             }
             return out;
         }
-        let shown =
-            crate::chat_media::hydrate(&state, &self.row, session, self.media.as_deref(), req)
-                .await
-                .map_err(fatal)?;
+        let shown = crate::chat_media::hydrate(&state, row, session, self.media.as_deref(), req)
+            .await
+            .map_err(fatal)?;
         let req = shown.as_ref().unwrap_or(req);
         // Row's `metadata.providerSettings` applied last, as `prepare` does.
-        let settings = octipus_models::ProviderSettings::from_metadata(&self.row.metadata);
+        let settings = octipus_models::ProviderSettings::from_metadata(&row.metadata);
         let applied = octipus_models::apply_provider_settings(
             req,
-            &self.row.provider,
+            &row.provider,
             settings.as_ref(),
             crate::routes::models::admin::anthropic_native(),
         )
         .map_err(fatal)?;
         let req = &applied;
-        let client = provider(&state, &self.row).await.map_err(fatal)?;
+        // A plugin's model answers through the plugin runtime, never the
+        // chat's own agent (`default_instead` picked another; this holds it).
+        let plugin = row.provider == PLUGIN_PROVIDER;
+        if plugin && self.cli.as_ref().is_some_and(|c| c.root) {
+            return Err(fatal(format!(
+                "{} is a plugin model, which never runs the chat's own agent",
+                self.row.name
+            )));
+        }
+        let client = if plugin {
+            None
+        } else {
+            Some(provider(&state, row).await.map_err(fatal)?)
+        };
         let vertex;
-        let req = if self.row.provider == "vertex" {
+        let req = if row.provider == "vertex" {
             vertex = Request {
-                model: crate::routes::models::probe::chat_model_id(&self.row),
+                model: crate::routes::models::probe::chat_model_id(row),
                 ..req.clone()
             };
             &vertex
@@ -600,7 +653,7 @@ impl KeyedProvider {
             req
         };
         let Some(cover) = cover else {
-            return client.complete(req).await;
+            return send(&state, row, client.as_ref(), req).await;
         };
         cover
             .read(&state, &crate::anonymize::texts(req))
@@ -608,8 +661,21 @@ impl KeyedProvider {
             .map_err(fatal)?;
         let p = cover.names;
         let out = pseudonymize_request(req, &mut lock_pseudonyms(&p));
-        let done = client.complete(&out).await?;
+        let done = send(&state, row, client.as_ref(), &out).await?;
         Ok(restore_completion(done, &lock_pseudonyms(&p)))
+    }
+}
+
+/// `req` to the row's HTTP provider, or (`None`) to its plugin.
+async fn send(
+    state: &Arc<AppState>,
+    row: &ModelConfigRow,
+    client: Option<&Provider>,
+    req: &Request,
+) -> Result<Completion, ClassifiedError> {
+    match client {
+        Some(client) => client.complete(req).await,
+        None => crate::plugin_models::complete(state, row, req).await,
     }
 }
 
@@ -624,7 +690,7 @@ pub(crate) struct Cover {
 }
 
 impl Cover {
-    /// What content at `level` needs before `row`, a remote model, sees it.
+    /// What `content` needs before `row`, a remote model, sees it.
     ///
     /// # Errors
     /// The refusal: it stays on local models, or none can anonymize it.
@@ -632,28 +698,34 @@ impl Cover {
         state: &AppState,
         db: &PgPool,
         row: &ModelConfigRow,
-        level: i64,
-        session: Option<&str>,
+        content: &Content,
         user: Option<&str>,
     ) -> Result<Option<Self>, String> {
         use crate::protection_policy as policy;
+        let level = policy::level_of(db, content).await;
         let rules = policy::Policy::load(state).await?;
         if level >= rules.local_from(row) {
-            return Err(policy::refusal(
-                level,
-                &format!("{} is not a local model", row.name),
-            ));
+            let why = if row.provider == PLUGIN_PROVIDER {
+                format!(
+                    "{} is a plugin model, which receives at most level {}",
+                    row.name,
+                    rules.local_from(row) - 1
+                )
+            } else {
+                format!("{} is not a local model", row.name)
+            };
+            return Err(policy::refusal_for(content, level, &why));
         }
         let local = if level >= policy::CONFIDENTIAL {
             let rows = policy::local_rows(&ModelRegistry::new(db.clone()), user).await?;
             Some(rules.choose(&rows, false).cloned().ok_or_else(|| {
-                policy::refusal(level, "no local model is set up to anonymize it")
+                policy::refusal_for(content, level, "no local model is set up to anonymize it")
             })?)
         } else {
             None
         };
         Ok((level >= 2).then(|| Self {
-            names: octipus_tools::pseudonymize::pseudonyms_of(session),
+            names: octipus_tools::pseudonymize::pseudonyms_of(content.session()),
             local,
         }))
     }
@@ -685,10 +757,10 @@ fn lock_pseudonyms(
 ///
 /// # Errors
 /// The protection refusal.
-async fn egress(
+pub(crate) async fn egress(
     state: &AppState,
     row: &ModelConfigRow,
-    session: Option<&str>,
+    content: &Content,
     user: Option<&str>,
 ) -> Result<Option<Cover>, String> {
     if crate::routes::voice::speech::runs_locally(row) {
@@ -703,13 +775,7 @@ async fn egress(
     if !crate::routes::tool_registry::modules_on(&settings.modules_enabled).contains("protection") {
         return Ok(None);
     }
-    // `carriedLevel`: the stored level, or one this process raised and has
-    // not written through yet.
-    let stored = i64::from(crate::routes::plugin_host::session_level_of(&native.db, session).await);
-    let level = session
-        .and_then(octipus_tools::session_level::raised_level)
-        .map_or(stored, |raised| raised.max(stored));
-    Cover::at(state, &native.db, row, level, session, user).await
+    Cover::at(state, &native.db, row, content, user).await
 }
 
 /// `pseudonymizeMessages`: content, tool-call arguments and reasoning as
@@ -879,7 +945,7 @@ fn finish_root_turn(
 // ponytail: no warm-model keep and no reasoner/no-tools swap
 // (`validateRootModel`): an unsuited `/model` choice runs as chosen.
 #[allow(clippy::too_many_arguments)] // what the choice depends on
-async fn root_row(
+pub(crate) async fn root_row(
     state: &AppState,
     registry: &ModelRegistry,
     who: Requester<'_>,
@@ -902,10 +968,42 @@ async fn root_row(
             .await?
             .ok_or_else(|| format!("Model '{name}' is not available to you"));
     }
-    resolve_by_topic(registry, &|_| false, who, lane, false, true)
+    let row = resolve_by_topic(registry, &|_| false, who, lane, false, true)
+        .await
+        .map_err(|e| e.to_string())?;
+    match row {
+        Some(r) if r.provider == PLUGIN_PROVIDER => default_instead(registry, who, lane, &r).await,
+        row => row.ok_or_else(|| NO_DEFAULT_MODEL.to_owned()),
+    }
+}
+
+/// A plugin model bound to `lane` never runs the chat's own agent
+/// (`docs/PLUGIN-PACKAGES.md#model-providers`): the install default answers.
+///
+/// # Errors
+/// No default model this requester can use.
+pub(crate) async fn default_instead(
+    registry: &ModelRegistry,
+    who: Requester<'_>,
+    lane: &str,
+    bound: &ModelConfigRow,
+) -> Result<ModelConfigRow, String> {
+    tracing::info!(
+        lane,
+        model = %bound.name,
+        "A plugin model never runs the chat's own agent; the default model answers this lane"
+    );
+    registry
+        .get_default_model()
         .await
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| NO_DEFAULT_MODEL.to_owned())
+        .filter(|r| !who.in_space || usable_in_space(r, who.space_role, &|_| false))
+        .ok_or_else(|| {
+            format!(
+                "The {lane} lane is bound to {}, a plugin model, which never runs the chat's own agent. Set a default model on the Models page.",
+                bound.name
+            )
+        })
 }
 
 /// The model `user` chose for the conversation with `/model`. `None`: no
@@ -1379,7 +1477,15 @@ async fn root_setup(
         {
             String::new()
         } else {
-            crate::meta_tools::memory_block(&db, &user, workspace.as_deref(), None, &message).await
+            crate::meta_tools::memory_block(
+                &db,
+                &user,
+                workspace.as_deref(),
+                &session_id,
+                None,
+                &message,
+            )
+            .await
         };
         // Node's `turnBlock`: an unattended supervisor turn carries no
         // memories, hooks or attachments.
@@ -1413,9 +1519,8 @@ async fn root_setup(
                 row: row.clone(),
             }) as Arc<dyn octipus_agent::SteerFiles>
         });
-    let client = KeyedProvider::new(&state, row.clone())
-        .in_session(session_id.clone())
-        .with_media(scope);
+    let client =
+        KeyedProvider::new(&state, row.clone(), Content::of_session(&session_id)).with_media(scope);
     let executor = if group {
         None
     } else if let Some(room) = remote {
@@ -1909,6 +2014,8 @@ pub(crate) async fn route(
     if let Some(row) = resolve_by_topic(&registry, &|_| false, who, topic, false, false)
         .await
         .map_err(|e| e.to_string())?
+        // Not the model of a chat (`default_instead`).
+        .filter(|r| r.provider != PLUGIN_PROVIDER)
     {
         if row.from_workspace {
             return Ok(serde_json::json!({
@@ -2266,8 +2373,11 @@ impl AgentHost {
         let system = spec.system_prompt.unwrap_or_default()
             + &crate::workspace_project::instructions(&self.db, &spec.session_id).await?;
         let s = AgentSettings::read(&state).await;
-        let client =
-            KeyedProvider::new(&state, spec.row.clone()).in_session(spec.session_id.clone());
+        let client = KeyedProvider::new(
+            &state,
+            spec.row.clone(),
+            Content::of_session(&spec.session_id),
+        );
         let caps = capabilities(&state, &self.db).await;
         let caps: Vec<&str> = caps.iter().map(String::as_str).collect();
         let mut specs: Vec<_> = worker_global_tools(&caps)

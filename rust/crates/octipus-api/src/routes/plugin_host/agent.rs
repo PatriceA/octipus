@@ -19,6 +19,7 @@ use octipus_agent::agent_manager::SpawnOptions;
 use octipus_agent::service::compose::{CatalogTool, registered_root_tools};
 use octipus_agent::service::{ToolExecutor, UsageContext, executed_tools};
 use octipus_agent::{Agent, AgentError, DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig};
+use octipus_models::content::Content;
 use octipus_models::js;
 use octipus_models::registry::ModelRegistry;
 use octipus_models::resolve::{Requester, resolve_by_topic};
@@ -597,7 +598,7 @@ async fn work(
     let store = Arc::clone(&host.store);
     let tool_sink = octipus_agent::service::tool_sink(Arc::clone(&store), usage.clone());
     let mut agent = Agent::new(
-        KeyedProvider::new(state, row.clone()),
+        KeyedProvider::new(state, row.clone(), Content::of_session(&job.session_id)),
         LoopConfig {
             model: row.model_id.clone(),
             max_iterations: settings.max_iterations,
@@ -774,4 +775,36 @@ pub(crate) async fn agent_cancel(h: Host, Path(id): Path<String>) -> Response {
         },
     )
     .await
+}
+
+#[cfg(test)]
+mod protected_run_tests {
+    use super::*;
+    use crate::run_protection_tests::{USER, WORKSPACE, rig};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_plugin_run_that_reads_protected_data_stops_sending_it() {
+        let rig = rig(true).await;
+        let job = Job {
+            id: uuid::Uuid::new_v4().to_string(),
+            plugin: "demo".into(),
+            user_id: USER.into(),
+            workspace_id: WORKSPACE.into(),
+            session_id: rig.session(1).await,
+            role: "research".into(),
+            topic: "research".into(),
+            tool_ids: Vec::new(),
+            prompt: "look".into(),
+            budget: 100_000,
+        };
+        let done = work(
+            &rig.state,
+            &rig.db,
+            &job,
+            &Mutex::new(None),
+            &Mutex::new(None),
+        )
+        .await;
+        rig.assert_stopped(&done.map_or_else(|e| e.0, |d| d.0));
+    }
 }

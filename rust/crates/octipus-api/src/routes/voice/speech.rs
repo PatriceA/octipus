@@ -488,7 +488,8 @@ fn hosted_locally(row: &ModelConfigRow) -> bool {
 /// `runsLocally(row)` (src/core/protection/routing.ts) for a speech row: a
 /// CLI agent never is; otherwise the row's data policy.
 pub(crate) fn runs_locally(row: &ModelConfigRow) -> bool {
-    row.provider != "cli" && hosted_locally(row)
+    // A plugin model is remote whatever its metadata says.
+    !matches!(row.provider.as_str(), "cli" | "plugin") && hosted_locally(row)
 }
 
 /// `speechStaysLocal(row)`.

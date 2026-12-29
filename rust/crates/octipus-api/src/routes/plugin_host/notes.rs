@@ -171,6 +171,7 @@ async fn create_in_space(
         title,
         &normalized,
         (tags, frontmatter),
+        a.grant.content(),
     )
     .await?;
     match made {
@@ -236,6 +237,7 @@ pub(crate) async fn notes_create(h: Host, bytes: Bytes) -> Response {
                 tags,
                 frontmatter: Some(frontmatter),
                 create_only: true,
+                carries: a.grant.content(),
                 ..SaveInput::default()
             };
             let scope = notes_write::Scope {

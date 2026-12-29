@@ -80,6 +80,22 @@ export class WebGateway {
     this.setStatus('idle');
   }
 
+  /**
+   * The page is being left: close now. The browser may keep the page, and with
+   * it a connection that counts against the user's cap.
+   */
+  leave(): void {
+    if (!this.wanted) return;
+    this.generation++;
+    this.clearTimers();
+    if (this.ws) {
+      this.ws.onclose = null;
+      this.ws.close(1000, 'Page left');
+      this.ws = null;
+    }
+    this.setStatus('disconnected');
+  }
+
   /** Try again now (the "Too many open tabs" banner's Retry). */
   retry(): void {
     if (!this.wanted) return;

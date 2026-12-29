@@ -1170,21 +1170,8 @@ impl Speech<'_> {
         if !on {
             return Ok(None);
         }
-        // `carriedLevel`: no content read in a request, so the session's own;
-        // a level that cannot be read counts as 4.
-        let level = match session.filter(|s| !s.is_empty()) {
-            None => 1,
-            Some(s) if !crate::pipeline::workspace::is_uuid(s) => 4,
-            Some(s) => sqlx::query_scalar::<_, Option<i16>>(
-                "SELECT protection_level FROM sessions WHERE id = $1::uuid",
-            )
-            .bind(s)
-            .fetch_optional(self.db)
-            .await
-            .map_or(Some(4), |l| l.flatten().map(i64::from).or(Some(1)))
-            .unwrap_or(1)
-            .max(1),
-        };
+        let content = octipus_models::content::Content::of_session(session.unwrap_or_default());
+        let level = crate::protection_policy::level_of(self.db, &content).await;
         if level < 3 || speech::runs_locally(row) {
             return Ok(None);
         }

@@ -65,6 +65,13 @@ function AdminShell() {
 }
 
 const router = createBrowserRouter([
+  // The desktop's desk pet is a window of its own: no shell, sign-in or
+  // connection (`components/desk-pet/pet.tsx`).
+  {
+    path: '/desk-pet',
+    element: <Suspense><Pages.DeskPetPage /></Suspense>,
+    errorElement: <RouteError />,
+  },
   {
     path: '/',
     element: <Shell />,
@@ -126,6 +133,7 @@ const router = createBrowserRouter([
       { path: 'contacts', element: <Pages.ContactsPage /> },
       { path: 'records', element: <Pages.RecordsPage /> },
       { path: 'forms/:token', element: <Pages.PublicFormPage /> },
+      { path: 'guest/:token', element: <Pages.GuestPage /> },
       { path: 'my-work', element: <Pages.MyWorkPage /> },
       { path: 'tools', element: <Pages.ToolsPage /> },
       { path: 'topics', element: <Pages.TopicsPage /> },

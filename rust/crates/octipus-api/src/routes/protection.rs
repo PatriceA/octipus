@@ -175,6 +175,16 @@ pub(crate) async fn set_level(
         // Gone meanwhile (a person's write has no raise-only condition).
         return Ok(error(StatusCode::NOT_FOUND, "Not found"));
     }
+    if table == "documents" {
+        // The embedding model may be allowed to read it now.
+        sqlx::query(
+            "UPDATE index_backlog SET metadata = metadata - 'refused'
+              WHERE kind = 'document' AND source_id = $1::uuid::text",
+        )
+        .bind(&id)
+        .execute(db)
+        .await?;
+    }
     Ok(Reply::ok(json!({
         "entity": entity,
         "id": id,
