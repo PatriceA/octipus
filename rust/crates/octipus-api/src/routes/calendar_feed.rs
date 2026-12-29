@@ -116,7 +116,7 @@ pub(crate) async fn create(
     Ok(Reply::ok(json!({ "path": path, "url": url })))
 }
 
-async fn public_url(state: &AppState) -> Option<String> {
+pub(crate) async fn public_url(state: &AppState) -> Option<String> {
     let native = state.native.as_ref()?;
     let settings = native.settings().current().await;
     settings

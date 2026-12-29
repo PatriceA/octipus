@@ -126,6 +126,10 @@ pub const UNPROVEN: &[(&str, &str)] = &[
         "/api/feeds/calendar/{file}",
         "the file name is the key; only its hash is stored",
     ),
+    (
+        "/api/guest/{token}",
+        "the token is the key; only its hash is stored",
+    ),
     ("/api/webhooks/{path}", "the sender signs"),
     ("/api/hooks/incoming/{hookId}", "the sender signs"),
     ("/api/voice/webhook/", "the provider signs"),

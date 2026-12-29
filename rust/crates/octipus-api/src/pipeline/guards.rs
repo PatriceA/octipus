@@ -106,12 +106,14 @@ pub fn is_public_route(method: &Method, path: &str) -> bool {
             one_segment("/api/invites/")
                 || path == "/api/auth/registration"
                 || one_segment("/api/forms/")
+                || one_segment("/api/guest/")
                 || path
                     .strip_prefix("/api/plugin-ui/")
                     .and_then(|r| r.split_once('/'))
                     .is_some_and(|(id, file)| !id.is_empty() && !file.is_empty())
         }
-        Method::POST => one_segment("/api/forms/"),
+        // A guest holds only the secret link (`routes::guest_links`).
+        Method::POST => one_segment("/api/forms/") || one_segment("/api/guest/"),
         _ => false,
     }
 }

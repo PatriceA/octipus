@@ -58,7 +58,8 @@ Updated 2026-12-24. The table says per item what is built and what is open.
 | D3 rest | Not started | Element picker, large pastes as attachments; a side question exists (`gateway/handlers/side_question.rs`) |
 | E2 managed policy | Built | `octipus-api/src/policy.rs`, `octi policy check`; [POLICY.md](../POLICY.md). Locks settings, turns off chat bots and browser tools, caps vendor CLIs' permission mode. No relay switch |
 | D3 side question | Built | `/btw` in the web chat, answered beside the conversation and not stored (`web/components/chat/side-question.tsx`). The terminal has no `/btw` |
-| E1, E3, E5 | Not started | |
+| E1, E5 | Not started | |
+| E3 guest links | Built 2026-12-28 | `octipus-api/src/routes/guest_links.rs`, `web/app/guest/page.tsx`, `web/components/chat/guest-links.tsx`; [GUEST-LINKS.md](../GUEST-LINKS.md). Personal chats only, below protection level 3. The guest page and the owner's waiting messages poll; no live connection. Setting `sessions.guestLinks`, lockable by policy |
 | E4 report a problem | Done | Account menu → draft issue, redacted and editable, submitted by the person on GitHub (`web/components/report-problem.tsx`, `web/lib/problem-report.ts`) |
 | D3 element picker | Built | The extension's popup picks an element; the chat offers it with HTML, styles, selector and screenshot (`browser-extension/background.js`, `web/components/chat/picked-element.tsx`). Frames are not entered |
 | F2 Codex app-server | Steering, interruption, approvals, limits and personal login implemented | See [steering S3](steering-v2-2026-11.md#s3-codex-through-the-app-server-fixes-g1-decided-2026-11-25) for live coverage and the compatibility fallback |
