@@ -1216,6 +1216,24 @@ pub(super) async fn thread_address(
     .await
 }
 
+/// The draft that was sent under `message_id`: a reply answers the header,
+/// while the draft's id is what was kept when it was written.
+pub(super) async fn sent_draft(
+    db: &PgPool,
+    user: &str,
+    message_id: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT m.id::text FROM email_channel_messages e JOIN mail_messages m ON m.id = e.mail_message_id
+          WHERE e.user_id = $1::uuid AND e.direction = 'out' AND e.status = 'drafted'
+            AND m.message_id_header = $2 LIMIT 1",
+    )
+    .bind(user)
+    .bind(message_id)
+    .fetch_optional(db)
+    .await
+}
+
 /// `linkedUser`: the active local user this address is linked to.
 async fn linked_user(db: &PgPool, address: &str) -> Result<Option<String>, String> {
     let Some(id) = inbound::find_user(db, "email", address)

@@ -31,6 +31,7 @@ use octipus_agent::service::compose::{CatalogTool, registered_root_tools, worker
 use octipus_agent::swarm::FILE_CHANGE_TOOLS;
 use octipus_agent::{Agent, AgentError, LoopConfig};
 use octipus_models::ToolSpec;
+use octipus_models::content::Content;
 use octipus_models::registry::{ModelConfigRow, ModelRegistry};
 use octipus_models::resolve::{Requester, resolve_by_topic};
 use octipus_tools::workspace_snapshot::{
@@ -666,8 +667,7 @@ impl NativeEffects {
         let counted = Arc::clone(&calls);
         let tools_sink = octipus_agent::service::tool_sink(Arc::clone(&store), usage.clone());
         let mut agent = Agent::new(
-            KeyedProvider::new(&state, row.clone())
-                .in_session(o.session.clone())
+            KeyedProvider::new(&state, row.clone(), Content::of_session(&o.session))
                 .with_cli_turn(Some(executor.clone()), false)
                 .with_cli_scope(Some(id.clone()), topic, run.role.clone()),
             config,
@@ -1294,7 +1294,13 @@ impl PipelineEffects for NativeEffects {
             }),
         );
         let answers = host
-            .decide(QA_SITE, None, json!({ "report": report }), questions)
+            .decide(
+                QA_SITE,
+                // The site itself never leaves the machine.
+                &Content::of_level(None),
+                json!({ "report": report }),
+                questions,
+            )
             .await?;
         let answer = answers.get("passed")?;
         (answer["type"] == "noul").then(|| answer["p"].as_f64())?

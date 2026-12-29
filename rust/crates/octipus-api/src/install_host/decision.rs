@@ -11,6 +11,7 @@
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
+use octipus_models::content::Content;
 use octipus_models::registry::ModelConfigRow;
 use serde_json::{Map, Value, json};
 
@@ -531,11 +532,11 @@ impl InstallHost {
         }
     }
 
-    /// `decide(site, state, questions)` for the call's session; never fails.
+    /// `decide(site, state, questions)` over `content`; never fails.
     pub(crate) async fn decide(
         &self,
         site: Site,
-        session_id: Option<&str>,
+        content: &Content,
         state: Value,
         questions: Map<String, Value>,
     ) -> Option<Map<String, Value>> {
@@ -553,7 +554,7 @@ impl InstallHost {
         {
             policy = WORST_CASE;
         }
-        let sensitivity = if self.local_only(session_id).await.is_some() {
+        let sensitivity = if self.local_only(content).await.is_some() {
             Sensitivity::Secret
         } else {
             site.sensitivity

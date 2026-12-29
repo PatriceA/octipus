@@ -158,7 +158,12 @@ impl BrowserHost for Host {
     async fn decision_model_bound(&self) -> bool {
         false
     }
-    async fn decide_page_state(&self, _state: Value, _questions: Value) -> Option<Value> {
+    async fn decide_page_state(
+        &self,
+        _ctx: &ToolContext,
+        _state: Value,
+        _questions: Value,
+    ) -> Option<Value> {
         None
     }
 }
@@ -231,13 +236,15 @@ impl VisionHost for Host {
 impl VisualHost for Host {
     async fn complete(
         &self,
-        model: &str,
+        row: &ModelRow,
+        _ctx: &ToolContext,
         messages: Value,
         temperature: f64,
     ) -> Result<Option<String>, String> {
         let mut s = self.0.lock().unwrap();
-        s.calls
-            .push(json!({ "model": model, "messages": messages, "temperature": temperature }));
+        s.calls.push(
+            json!({ "model": row.model_id, "messages": messages, "temperature": temperature }),
+        );
         let reply = s.replies.pop_front().unwrap_or(Value::Null);
         if let Some(e) = reply["error"].as_str() {
             return Err(e.into());

@@ -10,7 +10,7 @@ const OTHER: &str = "aaaaaaaa-0000-4000-8000-0000000000aa";
 const LANES: [&str; 4] = ["build", "everyday", "verify", "research"];
 
 /// More models on `fake` like the one seeded, each its own model id.
-async fn add(pool: &PgPool, names: &[&str]) {
+pub(super) async fn add(pool: &PgPool, names: &[&str]) {
     for name in names {
         sqlx::query(
             "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, supports_tools)
@@ -47,7 +47,7 @@ async fn save(app: &Router, ws: &str, models: Vec<Value>) {
 }
 
 /// The model asked with `marker` in the last message, once it was.
-async fn asked(fake: &Fake, marker: &str) -> String {
+pub(super) async fn asked(fake: &Fake, marker: &str) -> String {
     for _ in 0..300 {
         let found = fake
             .chats
@@ -626,7 +626,7 @@ async fn facts_of_a_protected_chat_stay_off_remote_models() {
 }
 
 /// Answers every question of `/intake` with `marker`, to its brief.
-async fn brief(app: &Router, marker: &str) {
+pub(super) async fn brief(app: &Router, marker: &str) {
     chat(app, "/intake").await;
     chat(app, "1").await;
     for _ in 0..20 {

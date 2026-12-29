@@ -923,8 +923,42 @@ impl Companion {
         .map_err(|e| failed(e.to_string()))
     }
 
+    /// The chat reply that started this turn, when it answers a notification
+    /// of `session`. It is read from the turn's own row, whatever words the
+    /// basis quotes: a bare "yes" is too short to be quoted. A web or
+    /// background turn's row holds none, so a reply saved with a goal or
+    /// quoted again later names no chat.
+    async fn reply_about(
+        &self,
+        ctx: &ToolContext,
+        session: &str,
+    ) -> Result<Option<Value>, ToolError> {
+        if !is_uuid(&ctx.session_id) {
+            return Ok(None);
+        }
+        // A turn's own row carries the agent that runs it.
+        let reply: Option<Option<String>> = sqlx::query_scalar(
+            "SELECT (metadata->'replyTo')::text FROM messages
+              WHERE session_id = $1::uuid AND agent_id = $2 AND role = 'user'
+              ORDER BY created_at DESC, id DESC LIMIT 1",
+        )
+        .bind(&ctx.session_id)
+        .bind(&ctx.agent_id)
+        .fetch_optional(self.pool()?)
+        .await
+        .map_err(|error| failed(error.to_string()))?;
+        reply
+            .flatten()
+            .map(|text| serde_json::from_str::<Value>(&text))
+            .transpose()
+            .map(|reply| reply.filter(|r| r["session"] == session))
+            .map_err(|error| failed(error.to_string()))
+    }
+
     /// Match an explicit start instruction against the entire verified owner
     /// turn. A quote alone might be an excerpt from a refusal or a question.
+    /// The plan must be the one saved when the owner wrote, and a reply to a
+    /// session's notification speaks of that session's plan.
     async fn confirm_plan_start(
         &self,
         ctx: &ToolContext,
@@ -933,8 +967,10 @@ impl Companion {
         revision: i64,
     ) -> Result<(), ToolError> {
         let session = Self::uuid(input, "sessionId")?;
-        let current: Option<String> = sqlx::query_scalar(
-            "SELECT m.content
+        let current: Option<(String, Option<String>, Option<bool>)> = sqlx::query_as(
+            "SELECT m.content, m.metadata#>>'{replyTo,session}',
+                    (s.metadata#>>'{workPlan,current,updatedAt}')::timestamptz
+                      <= coalesce((m.metadata->>'sentAt')::timestamptz, m.created_at)
                FROM sessions s JOIN messages m ON m.session_id = $5::uuid AND m.id = $6::uuid
               WHERE s.id = $1::uuid AND s.user_id = $2::uuid AND s.workspace_id = $3::uuid
                 AND s.kind = 'chat' AND s.group_channel_id IS NULL
@@ -950,7 +986,7 @@ impl Companion {
         .fetch_optional(self.pool()?)
         .await
         .map_err(|error| failed(error.to_string()))?;
-        let Some(words) = current else {
+        let Some((words, replied, saved_before)) = current else {
             return Err(ToolError::NotExecuted(
                 "The saved plan has changed or is no longer available. Read the current plan."
                     .into(),
@@ -959,6 +995,16 @@ impl Companion {
         if !owner_asks_to_start(&words, &session) {
             return Err(ToolError::NotExecuted(
                 "Starting a saved plan requires an explicit instruction such as \"Start the plan\" in the current owner message.".into(),
+            ));
+        }
+        if replied.is_some_and(|r| r != session) {
+            return Err(ToolError::NotExecuted(
+                "The owner replied to a notification from another session; this message can only start that session's plan.".into(),
+            ));
+        }
+        if saved_before != Some(true) {
+            return Err(ToolError::NotExecuted(
+                "The saved plan changed after the owner's message. Show them the current plan and ask them to start it again.".into(),
             ));
         }
         Ok(())
@@ -1087,11 +1133,19 @@ impl Companion {
             })
             .flatten();
         let mut stamp = Self::stamp(basis.as_ref(), auth.as_ref());
-        if let (Some(revision), Some(basis)) = (start_plan, basis.as_ref()) {
-            self.confirm_plan_start(ctx, &input, basis, revision)
-                .await?;
+        if let (Some(basis), "message_session") = (basis.as_ref(), name) {
             let mut proof = serde_json::to_value(basis).map_err(|e| failed(e.to_string()))?;
-            proof["startPlanRevision"] = json!(revision);
+            if let Some(revision) = start_plan {
+                self.confirm_plan_start(ctx, &input, basis, revision)
+                    .await?;
+                proof["startPlanRevision"] = json!(revision);
+            }
+            // A reply handed on: the session's answer goes back to the chat.
+            if let Some(session) = input.get("sessionId").and_then(Value::as_str)
+                && let Some(reply) = self.reply_about(ctx, session).await?
+            {
+                proof["replyTo"] = reply;
+            }
             stamp.basis = Some(proof.to_string());
         }
         let (h, b) = json_body(input);

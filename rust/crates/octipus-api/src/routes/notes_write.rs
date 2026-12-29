@@ -27,6 +27,7 @@ use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
+use octipus_models::content::Content;
 use octipus_rag::{sha256_hex, slugify};
 use regress::Regex;
 use serde_json::{Map, Value, json};
@@ -526,6 +527,7 @@ async fn relink(
     links: &[WikiLink],
     tags: &[String],
     agent: Option<&str>,
+    carries: &Content,
 ) -> Result<(usize, usize), Failure> {
     let counts = sync_wikilinks(db, note, links, tags, agent).await?;
     let (id, slug) = (text(note, "id"), text(note, "slug"));
@@ -545,9 +547,12 @@ async fn relink(
             resolve_personal(db, user, r, &target).await?;
         }
     }
+    let carries = carries
+        .clone()
+        .and(crate::note_embed::note_content(db, note).await);
     // A guess that fails is never a failed save (Node logs and goes on).
     let outgoing: Vec<&WikiLink> = links.iter().filter(|l| l.r#ref != slug).collect();
-    if let Err(err) = resolve_ghost_refs(db, s, id, &outgoing).await {
+    if let Err(err) = resolve_ghost_refs(db, s, id, &outgoing, &carries).await {
         tracing::warn!(%err, component = "notes", note_id = id, "Ghost-link resolution pass failed — links left unresolved");
     }
     Ok(counts)
@@ -609,6 +614,7 @@ async fn resolve_ghost_refs(
     s: Scope<'_>,
     note_id: &str,
     links: &[&WikiLink],
+    carries: &Content,
 ) -> Result<(), Failure> {
     let mut by_ref: Vec<(&str, &str)> = Vec::new();
     for l in links {
@@ -646,14 +652,15 @@ async fn resolve_ghost_refs(
             break;
         }
         examined += 1;
-        if let Err(err) = guess_one(db, &state, &row, s, note_id, r, target).await {
+        if let Err(err) = guess_one(db, &state, &row, s, note_id, r, target, carries).await {
             tracing::warn!(%err, component = "link-resolver", note_id, r#ref = r, "Ghost-link resolution failed for one ref");
         }
     }
     Ok(())
 }
 
-/// `resolveOne`.
+/// `resolveOne`. `carries`: what the note with the link carries.
+#[allow(clippy::too_many_arguments)] // `resolveOne`'s own arguments
 async fn guess_one(
     db: &PgPool,
     state: &Arc<AppState>,
@@ -662,6 +669,7 @@ async fn guess_one(
     note_id: &str,
     r: &str,
     target: &str,
+    carries: &Content,
 ) -> Result<(), String> {
     let knowledge = octipus_rag::KnowledgeScope::Personal {
         user_id: s.user.to_owned(),
@@ -675,6 +683,7 @@ async fn guess_one(
         (MAX_CANDIDATES * 4) as i64,
         MIN_CANDIDATE_SIMILARITY,
         true,
+        carries.clone(),
     )
     .await?;
     // `selectCandidates`: distinct named notes, best first, never itself.
@@ -696,13 +705,15 @@ async fn guess_one(
     }
     // The candidates themselves are the authority on the workspace boundary.
     let ids: Vec<String> = blocked.iter().map(|b| b.0.clone()).collect();
-    let in_scope: Vec<String> = notes_by_ids(db, s, &ids)
-        .await
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .filter(|n| n["workspaceId"].as_str() == s.ws)
-        .map(|n| text(&n, "id").to_owned())
-        .collect();
+    let mut in_scope: Vec<String> = Vec::new();
+    // The titles go into the same call: the highest level counts.
+    let mut carries = carries.clone();
+    for n in notes_by_ids(db, s, &ids).await.map_err(|e| e.to_string())? {
+        if n["workspaceId"].as_str() == s.ws {
+            carries = carries.and(crate::note_embed::note_content(db, &n).await);
+            in_scope.push(text(&n, "id").to_owned());
+        }
+    }
     let candidates: Vec<_> = blocked
         .into_iter()
         .filter(|b| in_scope.contains(&b.0))
@@ -710,9 +721,9 @@ async fn guess_one(
     if candidates.is_empty() {
         return Ok(());
     }
-    let chosen = match decided(state, target, &candidates).await {
+    let chosen = match decided(state, target, &candidates, &carries).await {
         Some(label) => label,
-        None => llm_resolve(state, row, s, target, &candidates).await?,
+        None => llm_resolve(state, row, s, target, &candidates, carries).await?,
     };
     let Some(n) = chosen else {
         return Ok(());
@@ -745,6 +756,7 @@ async fn decided(
     state: &Arc<AppState>,
     target: &str,
     candidates: &[(String, String, f64)],
+    carries: &Content,
 ) -> Option<Option<usize>> {
     let host = crate::install_host::InstallHost::load(state).await.ok()?;
     let mut criteria: Map<String, Value> = candidates
@@ -758,7 +770,7 @@ async fn decided(
     let answers = host
         .decide(
             crate::install_host::decision::RESOLVER,
-            None,
+            carries,
             json!({ "linkText": target }),
             questions,
         )
@@ -780,9 +792,12 @@ async fn llm_resolve(
     s: Scope<'_>,
     target: &str,
     candidates: &[(String, String, f64)],
+    carries: Content,
 ) -> Result<Option<usize>, String> {
     use octipus_agent::ChatModel;
     use octipus_models::{Message, Request, UsageOptions};
+    let (row, model) =
+        crate::agent_host::KeyedProvider::for_job(state, row.clone(), carries, s.user).await?;
     let list: Vec<String> = candidates
         .iter()
         .enumerate()
@@ -805,7 +820,6 @@ async fn llm_resolve(
         user_id: Some(s.user.to_owned()),
         ..Request::default()
     };
-    let model = crate::agent_host::KeyedProvider::new(state, row.clone());
     let done = model.complete(&request).await.map_err(|e| e.message)?;
     let u = &done.usage;
     let logged = octipus_models::registry::ModelRegistry::new(
@@ -874,54 +888,104 @@ pub(crate) async fn delete_chunks(db: &PgPool, note: &Value) -> Result<(), sqlx:
     Ok(())
 }
 
+/// What an update of the note `n` adds to the origins its text has: the
+/// conversations `$ids` and the level `$level` (`protection_policy::origins_of`).
+/// They are never shown: a private chat's id is nobody else's to see.
+macro_rules! add_origins {
+    ($ids:literal, $level:literal) => {
+        concat!(
+            "written_in = ARRAY(SELECT DISTINCT o FROM unnest(n.written_in || ",
+            $ids,
+            "::uuid[]) o), written_level = greatest(n.written_level, ",
+            $level,
+            "::smallint)"
+        )
+    };
+}
+
+/// Why a note is not in the search index after a save, when its protection
+/// level is the reason.
+type NotIndexed = Option<String>;
+
 /// `reindex`: with an embedding model the note's chunks are replaced
 /// (`indexChunks`, false and logged on failure). Without one the earlier
 /// chunks go and a non-empty note is recorded for the catch-up
-/// (`recordSkipped`).
-async fn reindex(db: &PgPool, note: &Value) -> bool {
+/// (`recordSkipped`). One the embedding model may not read at its level is
+/// recorded as well, with the reason; its earlier chunks stay as long as its
+/// text is still the one they hold.
+async fn reindex(db: &PgPool, note: &Value) -> (bool, NotIndexed) {
     let id = text(note, "id");
-    if embedding_on(db).await.unwrap_or(false) {
-        let indexed = match delete_chunks(db, note).await {
-            Err(err) => Err(err.to_string()),
-            Ok(()) if js_trim(text(note, "body")).is_empty() => Ok(()),
-            Ok(()) => {
-                let kind = note
-                    .get("noteKind")
-                    .and_then(Value::as_str)
-                    .unwrap_or("note");
-                crate::note_embed::index_note(db, note, purpose(kind)).await
-            }
-        };
-        return match indexed {
-            Ok(()) => true,
-            Err(err) => {
-                tracing::warn!(%err, component = "notes", note_id = id, "Note saved and linked, but re-index failed (no embedding model?) — note will not appear in semantic search until re-indexed");
-                false
-            }
-        };
+    let empty = js_trim(text(note, "body")).is_empty();
+    if !embedding_on(db).await.unwrap_or(false) {
+        if let Err(err) = delete_chunks(db, note).await {
+            tracing::warn!(%err, note_id = id, "Could not remove the earlier chunks of an edited note");
+        }
+        if !empty {
+            record_unindexed(db, note, None).await;
+        }
+        return (empty, None);
     }
-    if let Err(err) = delete_chunks(db, note).await {
-        tracing::warn!(%err, note_id = id, "Could not remove the earlier chunks of an edited note");
+    let content = crate::note_embed::note_content(db, note).await;
+    if !empty && let Some(why) = crate::note_embed::refused(&content).await {
+        let source = format!("note:{id}");
+        let outdated = octipus_rag::is_outdated(db, &source, text(note, "body"), None).await;
+        if outdated.unwrap_or(true)
+            && let Err(err) = delete_chunks(db, note).await
+        {
+            tracing::warn!(%err, note_id = id, "Could not remove the earlier chunks of an edited note");
+        }
+        return (false, Some(leave_out(db, note, why).await));
     }
-    if js_trim(text(note, "body")).is_empty() {
-        return true;
+    let indexed = match delete_chunks(db, note).await {
+        Err(err) => Err(err.to_string()),
+        Ok(()) if empty => Ok(()),
+        Ok(()) => {
+            let kind = note
+                .get("noteKind")
+                .and_then(Value::as_str)
+                .unwrap_or("note");
+            crate::note_embed::index_note(db, note, purpose(kind), content.clone()).await
+        }
+    };
+    let Err(err) = indexed else {
+        return (true, None);
+    };
+    // Its level can have risen since it was checked.
+    if let Some(why) = crate::note_embed::refused(&content).await {
+        return (false, Some(leave_out(db, note, why).await));
     }
+    tracing::warn!(%err, component = "notes", note_id = id, "Note saved and linked, but re-index failed (no embedding model?) — note will not appear in semantic search until re-indexed");
+    (false, None)
+}
+
+/// Records a note no embedding model in use may read; the reason.
+async fn leave_out(db: &PgPool, note: &Value, why: String) -> String {
+    tracing::info!(note_id = text(note, "id"), %why, "Note saved, but its protection level keeps it from the embedding model; it is indexed once a local one is bound");
+    record_unindexed(db, note, Some(&why)).await;
+    why
+}
+
+/// `recordSkipped`: `note` waits for the catch-up; `refused`: until a model may
+/// read it.
+async fn record_unindexed(db: &PgPool, note: &Value, refused: Option<&str>) {
+    let id = text(note, "id");
     let recorded = sqlx::query(
-        "INSERT INTO index_backlog (kind, source_id, owner_user_id, workspace_id, purpose, metadata)
-         VALUES ('note', $1, $2::uuid, $3::uuid, NULL, '{}'::jsonb)
+        "INSERT INTO index_backlog (kind, source_id, owner_user_id, workspace_id, purpose, metadata, last_error)
+         VALUES ('note', $1, $2::uuid, $3::uuid, NULL, $4::jsonb, $5)
          ON CONFLICT (kind, source_id) DO UPDATE SET owner_user_id = EXCLUDED.owner_user_id,
-           workspace_id = EXCLUDED.workspace_id, purpose = NULL, metadata = '{}'::jsonb,
-           attempts = 0, last_error = NULL",
+           workspace_id = EXCLUDED.workspace_id, purpose = NULL, metadata = EXCLUDED.metadata,
+           attempts = 0, last_error = EXCLUDED.last_error",
     )
     .bind(id)
     .bind(text(note, "userId"))
     .bind(note.get("workspaceId").and_then(Value::as_str))
+    .bind(if refused.is_some() { crate::note_embed::REFUSED } else { "{}" })
+    .bind(refused)
     .execute(db)
     .await;
     if let Err(err) = recorded {
         tracing::warn!(%err, note_id = id, "Could not record the note for catch-up indexing");
     }
-    false
 }
 
 /// `refreshSpaceNote`: a live space note's body-derived tags, edges and
@@ -1170,6 +1234,9 @@ pub(crate) struct SaveInput<'a> {
     /// Refuse ([`Refused::Markers`]) a save whose old or new body carries a
     /// to-do marker (the agent tool's own choice).
     pub(crate) refuse_markers: bool,
+    /// What the text carries: its level decides which models index it. Every
+    /// save says it; the default is unclear.
+    pub(crate) carries: Content,
 }
 
 /// How the to-dos of the lines a save ticks follow (`reconcileNoteTasks`).
@@ -1204,6 +1271,7 @@ pub(crate) struct Saved {
     pub(crate) note: Value,
     pub(crate) created: bool,
     pub(crate) indexed: bool,
+    pub(crate) not_indexed: NotIndexed,
     queued: bool,
     pub(crate) links: (usize, usize),
 }
@@ -1299,6 +1367,7 @@ pub(crate) async fn save_with(
             return Ok(Err(Refused::Stale(text(e, "bodySha256").to_owned())));
         }
     }
+    let (origins, origin_level) = crate::protection_policy::origins_of(&input.carries);
     if input.refuse_markers
         && (body.contains(MARKER)
             || existing
@@ -1346,11 +1415,12 @@ pub(crate) async fn save_with(
             }
             Value::Object(m).to_string()
         });
+        let origins_sql = add_origins!("$11", "$12");
         // `ifSha256` is the UPDATE's own condition too.
         let updated: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
             "UPDATE notes n SET title = $3, body = $4, body_sha256 = $5,
                frontmatter = coalesce($6::jsonb, n.frontmatter), tags = $7::text[], note_kind = $8,
-               note_date = coalesce($9::date, n.note_date),
+               note_date = coalesce($9::date, n.note_date), {origins_sql},
                updated_at = date_trunc('milliseconds', clock_timestamp())
              WHERE n.id = $2::uuid AND {OWNER} AND ($10::text IS NULL OR n.body_sha256 = $10)
              RETURNING {ROW_JSON}"
@@ -1365,6 +1435,8 @@ pub(crate) async fn save_with(
         .bind(kind)
         .bind(input.note_date)
         .bind(input.if_sha)
+        .bind(&origins)
+        .bind(origin_level)
         .fetch_optional(db)
         .await?;
         let Some(updated) = updated else {
@@ -1397,6 +1469,7 @@ pub(crate) async fn save_with(
                 note,
                 created: false,
                 indexed,
+                not_indexed: None,
                 queued: false,
                 links: (0, 0),
             }));
@@ -1405,8 +1478,9 @@ pub(crate) async fn save_with(
     } else {
         let inserted: Result<String, sqlx::Error> = sqlx::query_scalar(AssertSqlSafe(format!(
             "INSERT INTO notes AS n (user_id, workspace_id, slug, title, body, body_sha256, frontmatter,
-               tags, note_kind, note_date, created_by_agent_id)
-             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb, $8::text[], $9, $10::date, $11)
+               tags, note_kind, note_date, created_by_agent_id, written_in, written_level)
+             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb, $8::text[], $9, $10::date, $11,
+               ARRAY(SELECT unnest($12::uuid[]) UNION SELECT session_id FROM agents WHERE id = $11), $13::smallint)
              RETURNING {ROW_JSON}"
         )))
         .bind(s.user)
@@ -1420,6 +1494,8 @@ pub(crate) async fn save_with(
         .bind(input.note_kind.unwrap_or("note"))
         .bind(input.note_date)
         .bind(input.created_by_agent_id)
+        .bind(&origins)
+        .bind(origin_level)
         .fetch_one(db)
         .await;
         match inserted {
@@ -1445,23 +1521,34 @@ pub(crate) async fn save_with(
             note = now;
         }
     }
-    let counts = relink(db, s.user, &note, &links, &tags, input.created_by_agent_id).await?;
+    let counts = relink(
+        db,
+        s.user,
+        &note,
+        &links,
+        &tags,
+        input.created_by_agent_id,
+        &input.carries,
+    )
+    .await?;
     if input.defer_index {
         schedule_reindex(db, &note);
         return Ok(Ok(Saved {
             note,
             created,
             indexed: false,
+            not_indexed: None,
             queued: true,
             links: counts,
         }));
     }
     cancel_reindex(text(&note, "id"));
-    let indexed = reindex(db, &note).await;
+    let (indexed, not_indexed) = reindex(db, &note).await;
     Ok(Ok(Saved {
         note,
         created,
         indexed,
+        not_indexed,
         queued: false,
         links: counts,
     }))
@@ -1478,6 +1565,7 @@ pub(crate) async fn create_in_space(
     title: &str,
     body: &str,
     (input_tags, frontmatter): (&[String], &Map<String, Value>),
+    carries: Content,
 ) -> Result<Result<String, Refused>, Failure> {
     let hit = |t: &str| carries_template(&Value::String(t.to_owned()));
     if hit(title)
@@ -1508,6 +1596,7 @@ pub(crate) async fn create_in_space(
         return Ok(Err(Refused::Exists { id, slug }));
     }
     let sha = sha256_hex(&body);
+    let (origins, origin_level) = crate::protection_policy::origins_of(&carries);
     let p = patterns()?;
     let (links, parsed) = parse_links(p, strip_frontmatter(p, &body));
     let mut tags: Vec<String> = vec![];
@@ -1517,8 +1606,9 @@ pub(crate) async fn create_in_space(
         }
     }
     let inserted: Result<String, sqlx::Error> = sqlx::query_scalar(AssertSqlSafe(format!(
-        "INSERT INTO notes AS n (user_id, workspace_id, slug, title, body, body_sha256, frontmatter, tags, note_kind)
-         VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $8::jsonb, $7::text[], 'note')
+        "INSERT INTO notes AS n (user_id, workspace_id, slug, title, body, body_sha256, frontmatter, tags, note_kind,
+           written_in, written_level)
+         VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $8::jsonb, $7::text[], 'note', $9::uuid[], $10::smallint)
          RETURNING {ROW_JSON}"
     )))
     .bind(user)
@@ -1529,6 +1619,8 @@ pub(crate) async fn create_in_space(
     .bind(&sha)
     .bind(&tags)
     .bind(Value::Object(frontmatter.clone()).to_string())
+    .bind(&origins)
+    .bind(origin_level)
     .fetch_one(db)
     .await;
     let note = match inserted {
@@ -1595,6 +1687,7 @@ async fn get_or_create_daily(db: &PgPool, s: Scope<'_>, day: &str) -> Result<Val
             note_kind: Some("daily"),
             note_date: Some(day),
             create_only: true,
+            carries: Content::unprotected(),
             ..SaveInput::default()
         },
     )
@@ -1733,6 +1826,7 @@ pub(crate) async fn save_route(
             frontmatter,
             create_only,
             defer_index: true,
+            carries: Content::unprotected(),
             ..SaveInput::default()
         };
         return Ok(
@@ -1762,6 +1856,7 @@ pub(crate) async fn save_route(
             if_sha,
             // An editor saves on every pause: embed once the note is quiet.
             defer_index: true,
+            carries: Content::unprotected(),
             ..SaveInput::default()
         },
         TaskSync {
@@ -1811,7 +1906,7 @@ pub(crate) async fn capture(
     if let Some(space) = &area.space {
         return capture_space(&state, space, &day, line).await;
     }
-    match capture_line(db, s, &day, line, false).await? {
+    match capture_line(db, s, &day, line, false, Content::unprotected()).await? {
         Captured::Note(note) => Ok(Reply::ok(json!({
             "id": text(&note, "id"),
             "slug": text(&note, "slug"),
@@ -1845,10 +1940,11 @@ pub(crate) async fn capture_line(
     day: &str,
     line: &str,
     refuse_markers: bool,
+    carries: Content,
 ) -> Result<Captured, Failure> {
     let mut tries = 1;
     loop {
-        let done = capture_once(db, s, day, line, refuse_markers).await?;
+        let done = capture_once(db, s, day, line, refuse_markers, carries.clone()).await?;
         if !matches!(done, Captured::Refused(Refused::Stale(_))) {
             return Ok(done);
         }
@@ -1869,6 +1965,7 @@ async fn capture_once(
     day: &str,
     line: &str,
     refuse_markers: bool,
+    carries: Content,
 ) -> Result<Captured, Failure> {
     let time = chrono::Utc::now().format("%H:%M").to_string();
     let daily = get_or_create_daily(db, s, day).await?;
@@ -1895,6 +1992,7 @@ async fn capture_once(
             note_date: Some(day),
             if_sha: Some(text(&daily, "bodySha256")),
             refuse_markers,
+            carries,
             ..SaveInput::default()
         },
     )
@@ -2455,7 +2553,7 @@ pub(crate) async fn suggestions(
     } else if let Some(space) = &area.space {
         suggest_space(db, space, &note, 5).await?
     } else {
-        crate::note_embed::suggest(db, s, &note, 5).await?
+        crate::note_embed::suggest(db, s, &note, 5, Content::unprotected()).await?
     };
     Ok(Reply::ok(json!({ "suggestions": suggestions })))
 }
@@ -2556,6 +2654,7 @@ pub(crate) async fn save_space(
         };
         body = note_lines::normalize_markers(&body, &known);
     }
+    let (origins, origin_level) = crate::protection_policy::origins_of(&input.carries);
     let (mut merged, mut changed) = (false, false);
     if let Some(e) = &existing {
         if input.body.is_none() {
@@ -2574,6 +2673,17 @@ pub(crate) async fn save_space(
                 ))));
             };
             let id = text(e, "id");
+            // Before the text is there: the hub indexes on its own.
+            sqlx::query(concat!(
+                "UPDATE notes n SET ",
+                add_origins!("$2", "$3"),
+                " WHERE n.id = $1::uuid"
+            ))
+            .bind(id)
+            .bind(&origins)
+            .bind(origin_level)
+            .execute(db)
+            .await?;
             let origin = member_origin(s);
             match notes_space::write_text(state, s, id, (&base, base_body), &body, &origin).await? {
                 Ok(w) => (merged, changed) = (w.merged, w.changed),
@@ -2655,8 +2765,9 @@ pub(crate) async fn save_space(
         let sha = sha256_hex(&body);
         let inserted: Result<String, sqlx::Error> = sqlx::query_scalar(AssertSqlSafe(format!(
             "INSERT INTO notes AS n (user_id, workspace_id, slug, title, body, body_sha256, frontmatter,
-               tags, note_kind, note_date, created_by_agent_id)
-             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb, $8::text[], $9, $10::date, $11)
+               tags, note_kind, note_date, created_by_agent_id, written_in, written_level)
+             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb, $8::text[], $9, $10::date, $11,
+               ARRAY(SELECT unnest($12::uuid[]) UNION SELECT session_id FROM agents WHERE id = $11), $13::smallint)
              RETURNING {ROW_JSON}"
         )))
         .bind(&s.user)
@@ -2670,6 +2781,8 @@ pub(crate) async fn save_space(
         .bind(input.note_kind.unwrap_or("note"))
         .bind(input.note_date)
         .bind(input.created_by_agent_id)
+        .bind(&origins)
+        .bind(origin_level)
         .fetch_one(db)
         .await;
         let note = match inserted {
@@ -2747,6 +2860,7 @@ async fn daily_in_space(
         note_kind: Some("daily"),
         note_date: Some(day),
         create_only: true,
+        carries: Content::unprotected(),
         ..SaveInput::default()
     };
     match save_space(state, s, input, (None, None)).await? {
@@ -2794,6 +2908,7 @@ async fn capture_space(
             note_kind: Some("daily"),
             note_date: Some(day),
             create_only: true,
+            carries: Content::unprotected(),
             ..SaveInput::default()
         };
         match save_space(state, s, input, (None, None)).await? {
@@ -2839,6 +2954,7 @@ async fn capture_space(
         body: Some(&body),
         note_kind: Some("daily"),
         note_date: Some(day),
+        carries: Content::unprotected(),
         ..SaveInput::default()
     };
     let base = text(&daily, "bodySha256").to_owned();
@@ -3068,7 +3184,9 @@ async fn suggest_space(
             }),
     };
     let limit_i = i64::try_from(limit.saturating_mul(4)).unwrap_or(i64::MAX);
-    let hits = match crate::note_embed::hybrid(db, &knowledge, &query, limit_i, 0.3, true).await {
+    let carries = crate::note_embed::note_content(db, note).await;
+    let hits = crate::note_embed::hybrid(db, &knowledge, &query, limit_i, 0.3, true, carries);
+    let hits = match hits.await {
         Ok(hits) => hits,
         Err(err) => {
             tracing::warn!(%err, note_id = id, "Link suggestions unavailable (no embedding model?)");

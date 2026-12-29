@@ -39,6 +39,7 @@ use octipus_agent::swarm::{
 use octipus_agent::trajectories::trace::{RunInfo, TraceRun};
 use octipus_agent::trajectories::{Outcome, RunLog, TurnLog};
 use octipus_agent::{Agent, AgentError, LoopConfig, Steering};
+use octipus_models::content::Content;
 use octipus_models::registry::{ModelConfigRow, ModelRegistry};
 use octipus_models::{Message, ToolSpec};
 use serde::Deserialize;
@@ -1096,6 +1097,7 @@ async fn run_child(
             &caller.db,
             &caller.user_id,
             caller.workspace_id.as_deref(),
+            &caller.session_id,
             Some(params.role),
             &params.task_brief,
         )
@@ -1986,12 +1988,15 @@ impl ChildRun<'_> {
         };
         merge_metadata(&self.caller.db, &id, meta).await;
         let mut agent = Agent::new(
-            KeyedProvider::new(self.state, row.clone())
-                .in_session(self.caller.session_id.clone())
-                .with_cli_turn(Some(cli_executor), false)
-                .with_cli_scope(Some(id.clone()), self.topic.clone(), self.role)
-                // A CLI row works in the child's worktree under its key.
-                .with_cli_tree(self.resume_key.clone(), tree.clone()),
+            KeyedProvider::new(
+                self.state,
+                row.clone(),
+                Content::of_session(&self.caller.session_id),
+            )
+            .with_cli_turn(Some(cli_executor), false)
+            .with_cli_scope(Some(id.clone()), self.topic.clone(), self.role)
+            // A CLI row works in the child's worktree under its key.
+            .with_cli_tree(self.resume_key.clone(), tree.clone()),
             config,
             fork.map_or_else(|| self.system.to_owned(), |_| String::new()),
             tools,

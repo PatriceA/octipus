@@ -574,6 +574,80 @@ async fn file_product_migration_backfills_latest_events_for_existing_sessions() 
     );
 }
 
+/// The origins of notes and proposed skills from before they were recorded:
+/// known where the agent or every reference still names a conversation, else
+/// unclear.
+#[tokio::test]
+async fn the_origins_of_existing_notes_and_proposals_are_filled_in() {
+    let pg = Pg::start();
+    let migrations = read_migrations(&migrations_dir()).unwrap();
+    let end = migrations
+        .iter()
+        .position(|migration| migration.tag == "0234_content_origins")
+        .unwrap();
+    let mut conn = pg.conn().await;
+    migrate(&mut conn, &migrations[..end]).await.unwrap();
+    let (user, chat, run) = (
+        "11111111-1111-4111-8111-111111111111",
+        "11111111-1111-4111-8111-111111111112",
+        "11111111-1111-4111-8111-111111111113",
+    );
+    let proposal = |name: &str, refs: String| {
+        format!(
+            "INSERT INTO skill_proposals (user_id, fingerprint, name, description, draft_prompt_template, source_refs, last_exemplar_at)
+               VALUES ('{user}', '{name}', '{name}', 'd', 't', '{refs}', now());"
+        )
+    };
+    let note = |slug: &str, agent: &str| {
+        format!(
+            "INSERT INTO notes (user_id, slug, title, body, body_sha256, created_by_agent_id)
+               VALUES ('{user}', '{slug}', '{slug}', 'b', 'x', {agent});"
+        )
+    };
+    let sql = [
+        format!(
+            "INSERT INTO users (id, username) VALUES ('{user}', 'origins');
+             INSERT INTO sessions (id, user_id, channel_type, channel_id) VALUES ('{chat}', '{user}', 'web', 'c');
+             INSERT INTO agents (id, session_id, user_id, status, role) VALUES ('here', '{chat}', '{user}', 'completed', 'worker');
+             INSERT INTO trajectory_runs (id, user_id, root_session_id, outcome, started_at, ended_at, jsonl_path, jsonl_line)
+               SELECT '{run}', '{user}', '{chat}', o, now(), now(), 'x', 1 FROM unnest(enum_range(NULL::trajectory_outcome)) o LIMIT 1;"
+        ),
+        note("typed", "NULL"),
+        note("agent", "'here'"),
+        note("pruned", "'gone'"),
+        proposal("a-session", format!(r#"["learning:session:{chat}"]"#)),
+        proposal("a-run", format!(r#"["trajectory:{run}"]"#)),
+        proposal("mixed", format!(r#"["trajectory:{run}", "text"]"#)),
+        proposal("old-text", r#"["text"]"#.to_owned()),
+    ]
+    .concat();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    migrate(&mut conn, &migrations[..=end]).await.unwrap();
+    let mut got: Vec<(String, Vec<String>, Option<i16>)> = sqlx::query_as(
+        "SELECT slug, written_in::text[], written_level FROM notes
+         UNION ALL SELECT name, written_in::text[], written_level FROM skill_proposals",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .unwrap();
+    got.sort();
+    let known = || vec![chat.to_owned()];
+    let want = [
+        ("a-run", known(), None),
+        ("a-session", known(), None),
+        ("agent", known(), None),
+        ("mixed", vec![], None),
+        ("old-text", vec![], None),
+        ("pruned", vec![], Some(4)),
+        ("typed", vec![], None),
+    ]
+    .map(|(name, ids, level)| (name.to_owned(), ids, level));
+    assert_eq!(got, want);
+}
+
 #[tokio::test]
 async fn database_migrated_by_node_applies_only_rust_owned_migrations() {
     let pg = Pg::start();

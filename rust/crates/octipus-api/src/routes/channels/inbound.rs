@@ -302,8 +302,13 @@ pub(crate) struct Inbound {
 /// The `umi.on('message')` turn of a direct chat.
 pub(crate) async fn route(state: Arc<AppState>, channel: Arc<dyn Channel>, msg: Inbound) {
     let kind = channel.kind();
+    // Taken before any await: what the user could see when they wrote.
+    let arrived = Arrived {
+        at: chrono::Utc::now(),
+        prompts: super::permission_prompts::waiting(&approval_reply(&msg, kind)),
+    };
     let mut continued = Continued::default();
-    let result = answer(&state, &channel, &msg, &mut continued).await;
+    let result = answer(&state, &channel, &msg, arrived, &mut continued).await;
     match result {
         Ok(Some(out)) => {
             if let Err(err) =
@@ -323,6 +328,24 @@ pub(crate) async fn route(state: Arc<AppState>, channel: Arc<dyn Channel>, msg: 
             };
             let _ = channel.send(&msg.chat, &sorry).await;
         }
+    }
+}
+
+/// When a message came in, and the prompts that were waiting for it then.
+struct Arrived {
+    at: chrono::DateTime<chrono::Utc>,
+    prompts: super::permission_prompts::Waiting,
+}
+
+/// The message as an answer to a prompt posted in its chat.
+fn approval_reply<'a>(msg: &'a Inbound, kind: &'a str) -> super::approvals::Reply<'a> {
+    super::approvals::Reply {
+        user: &msg.user,
+        kind,
+        chat: &msg.chat,
+        thread: None,
+        text: &msg.text,
+        has_attachments: !msg.attachments.is_empty(),
     }
 }
 
@@ -346,6 +369,7 @@ async fn destination(
     state: &AppState,
     msg: &Inbound,
     kind: &str,
+    prompts: super::permission_prompts::Waiting,
     continued: &mut Continued,
 ) -> Result<Destination, String> {
     use super::continues::ReplyTarget;
@@ -388,15 +412,8 @@ async fn destination(
         });
     }
 
-    let reply = super::approvals::Reply {
-        user: &msg.user,
-        kind,
-        chat: &msg.chat,
-        thread: None,
-        text: &msg.text,
-        has_attachments: !msg.attachments.is_empty(),
-    };
-    match super::permission_prompts::try_resolve_prompt_reply(state, &reply).await {
+    let reply = approval_reply(msg, kind);
+    match super::permission_prompts::resolve_waiting(state, &reply, prompts).await {
         Ok(true) => return Ok(Destination::Answer(None)),
         Ok(false) => {}
         Err(error) => tracing::warn!(%error, kind, "Could not read an approval reply"),
@@ -419,6 +436,11 @@ async fn companion_for_chat(
     kind: &str,
     source: Option<&str>,
 ) -> Result<Option<String>, String> {
+    // A mail turn is restricted (no session tools), and its text is content,
+    // not the owner typing: Companion never takes it.
+    if kind == "email" {
+        return Ok(None);
+    }
     if !super::delivery::owns_chat(db, &msg.user, kind, &msg.chat)
         .await
         .map_err(|e| e.to_string())?
@@ -459,16 +481,39 @@ fn recheck_companion(
     })
 }
 
+/// Binds approvals to this chat while the turn holds the session queue.
+/// Never to mail: a mail turn is unattended and no prompt is mailed.
+fn attendance(
+    kind: &'static str,
+    session: &str,
+    chat: &str,
+    routed: bool,
+) -> Option<octipus_agent::service::BeginAttendance> {
+    if kind == "email" {
+        return None;
+    }
+    let (session, chat) = (session.to_owned(), chat.to_owned());
+    Some(Arc::new(move || {
+        let held: Box<dyn Send> = Box::new(if routed {
+            super::approvals::attend_chat_from(&session, kind, &chat)
+        } else {
+            super::approvals::attend_chat(&session)
+        });
+        Box::pin(std::future::ready(held))
+    }))
+}
+
 /// Runs the message as a turn and returns what to send back.
 async fn answer(
     state: &Arc<AppState>,
     channel: &Arc<dyn Channel>,
     msg: &Inbound,
+    arrived: Arrived,
     continued: &mut Continued,
 ) -> Result<Option<Outbound>, String> {
     let kind = channel.kind();
     let reply_to = msg.message_id.clone();
-    let (session, routed) = match destination(state, msg, kind, continued).await? {
+    let (session, routed) = match destination(state, msg, kind, arrived.prompts, continued).await? {
         Destination::Session { id, routed } => (id, routed),
         Destination::Answer(text) => {
             return Ok(text.map(|text| Outbound {
@@ -502,18 +547,7 @@ async fn answer(
     let Some(prepared) = super::media::prepare(&ctx, text, msg.attachments.clone()).await else {
         return Ok(None);
     };
-    // Bind approvals to this chat while the turn holds the session queue.
-    let attendance: octipus_agent::service::BeginAttendance = {
-        let session = session.clone();
-        let chat = msg.chat.clone();
-        Arc::new(move || {
-            Box::new(if routed {
-                super::approvals::attend_chat_from(&session, kind, &chat)
-            } else {
-                super::approvals::attend_chat(&session)
-            })
-        })
-    };
+    let attendance = attendance(kind, &session, &msg.chat, routed);
     let origin = continued
         .session
         .as_deref()
@@ -522,6 +556,12 @@ async fn answer(
         format!("This owner message is a direct reply to a notification from session {origin}. Use that session as the subject of their reply. Read it for context. If the owner asks for action, follow the normal approvals and act through that existing session.")
     });
     let prepare = origin.map(|origin| recheck_companion(state, origin, &session, &msg.user));
+    let reply_origin = origin.map(|origin| octipus_agent::service::ReplyOrigin {
+        session: origin.to_owned(),
+        channel: kind.to_owned(),
+        chat: msg.chat.clone(),
+        thread: thread.clone(),
+    });
     let turn = host
         .service
         .handle_message(
@@ -532,9 +572,11 @@ async fn answer(
                 channel: Some(kind.to_owned()),
                 attached_files: prepared.files,
                 closing,
+                sent_at: Some(arrived.at),
                 internal: octipus_agent::service::InternalTurn {
-                    attendance: Some(attendance),
+                    attendance,
                     prepare,
+                    reply_to: reply_origin,
                     ..Default::default()
                 },
                 ..MessageOptions::default()

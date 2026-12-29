@@ -110,7 +110,8 @@ models gets their own local ones only.
 | A file attached in the chat | the sensitivity selected by the user before sending (1–4); unclassified files ask for a choice before reading |
 | `raise_protection_level` | the new level |
 
-Notes, tasks and contacts carry no level yet and raise nothing. The level is
+Notes, tasks and contacts carry no level of their own yet and raise nothing
+when they are read. The level is
 recorded whether or not the module is on, so switching it on later applies
 to what a session already read. It is kept in `sessions.protection_level`.
 
@@ -133,15 +134,24 @@ as 4 if protection is enabled later.
 
 - **Choosing the model.** The root agent and every child are switched to the
   [local model](#what-it-needs-to-be-on) when the bound one may not answer.
-- **Mid-turn.** A tool result that raises the level switches the agent to a
-  local model before its next call, compaction included.
+- **Mid-turn.** When a tool result raises the level and the model of the running
+  turn may not see it, the turn stops before its next call and says why. The
+  next turn runs on the local model.
 - **No local model.** The turn stops and says so, rather than sending the
   data out, and names where to set one up and which one would be used.
 - **CLI agents** are not started for such a session. One already running when
-  the level rises gets its further tool results withheld.
-- **The turn's helpers** (session compaction, memory extraction) follow the
-  session too: compaction runs on a local model, and memory extraction on a
-  remote model is refused.
+  the level rises is given nothing more of the conversation: the result of the
+  call that raised it and of every later one is withheld with the reason, and a
+  message sent into the running turn is not passed on: the turn ends and says
+  why. The next turn runs on the local model.
+- **The turn's helpers** follow the session too. Session compaction, side
+  questions, the `/intake` brief, distilling a skill and the replies on a
+  phone call run on a local model instead. Memory extraction, the learning
+  review and the decision models are refused on a remote model. A helper that
+  is refused says why in its own result or in the log; the turn goes on.
+- **Recall and tool search** use the user's message as their query. Where a
+  remote embedding model may not get it, the remembered facts are picked by
+  age and use and the tools by keyword.
 - **Every model call** is checked once more before it leaves: completions and
   streams, embeddings, image descriptions, OCR and decision models. An
   embedding model cannot be swapped for another (its vectors would not match
@@ -155,8 +165,40 @@ OCR, category, summary and indexing follow the document's own level the same
 way: a document at 3-4 (an unclassified one included) is read by local
 models. A remote native-OCR endpoint is skipped for the vision path, and the
 default model is replaced by a local one for the category and the summary.
+The level is read again before each call, for each page of a scan too, so a
+document classified while it is processed follows its new level from there on.
 When a step finds no local model, the document is marked failed with the
-reason. Bind the `ocr`, `vision` and `embedding` topics to local models.
+reason; it is not tried again until someone starts it anew. The search index
+comes last and is the exception: when the embedding model may not read the
+document, its text, category and summary are kept, the document is completed,
+and it is indexed once a local embedding model is bound. The passages that
+indexing summarizes and embeds follow the same level. Bind the `ocr`, `vision`
+and `embedding` topics to local models.
+
+### Notes, lessons and skills
+
+A note has no level of its own. What an agent writes from a conversation
+follows that conversation's level: indexing a note, summarizing its passages,
+suggesting links for it, and comparing or merging lessons and proposed skills.
+The level is read when the work is done, so a conversation that rose later
+counts with its new level. When several texts go into one call, the highest
+level counts. Notes, lessons and proposed skills keep a record of the
+conversations their text came from, whoever edits or moves them later; the
+record is not shown, because a note in a space may come from someone's private
+chat. A deleted conversation leaves its id and its level behind, so its notes
+and lessons keep that level. A source of which nothing is known counts as
+unclear, also for older notes, lessons and skills whose conversation is gone.
+Notes written before this record existed (migration 0234) count as unclear too
+when the record of the agent that wrote them has been cleaned up (after 14 days
+by default), even if the conversation still exists.
+
+At 3-4 the texts are read by a local model. Without one, a note is saved but
+not indexed: the agent that wrote it is told why, and it is indexed once a
+local embedding model is bound. What was indexed before stays findable until the
+text changes; the search then no longer has the old text. Two
+lessons or proposals that no model may compare both stay as they are, and a
+skill is not distilled; the reason is given. What a person types into a note, a
+skill that ships with the install and files of a repository carry no level.
 
 ## Pseudonymization (C6c)
 
@@ -254,7 +296,7 @@ Operator-configured MCP servers are not plugin packages and are not gated.
 
 ## Not yet
 
-- Memories and notes carry no level: a fact remembered from a level 4
+- Reading a memory or a note raises nothing: a fact remembered from a level 4
   conversation (extracted by a local model) can surface in a later
   conversation without raising it. Reading a document's file through the
   filesystem tools raises nothing either.
@@ -278,4 +320,4 @@ or Internal before sending, after checking they contain no sensitive information
 Do not edit the database label: running processes and previous CLI contexts may
 still retain content from the original conversation.
 
-**Last updated 2026-12-24.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
+**Last updated 2026-12-28.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

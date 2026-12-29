@@ -8,6 +8,7 @@ use std::sync::{Arc, Weak};
 use futures_util::future::BoxFuture;
 use octipus_agent::ChatModel;
 use octipus_agent::service::{ChatStore, NewMessage, PgChatStore, SideQuestion, generation_of};
+use octipus_models::content::Content;
 use octipus_models::registry::{ModelRegistry, UsageCall};
 use octipus_models::resolve::{Requester, resolve_by_topic};
 use octipus_models::{Message, Request};
@@ -285,7 +286,7 @@ impl DirectSide {
             user_id: Some(user.to_owned()),
             ..Request::default()
         };
-        let done = KeyedProvider::new(state, row.clone())
+        let done = KeyedProvider::new(state, row.clone(), Content::of_session(sid))
             .complete(&req)
             .await
             .map_err(|e| (row.model_id.clone(), e.message))?;
