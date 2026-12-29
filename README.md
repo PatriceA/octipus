@@ -107,6 +107,10 @@ use `octi update` for subsequent updates.
   files and Git changes. Expand any agent in **Activity** for its recorded
   details. **Session updates** holds longer messages. Use **Plan** in the
   header to review steps, evidence and feedback.
+- **Get help while you work.** Open **Help** in the workspace header for guides
+  related to the current page. Search for tasks like “compare budget and
+  actuals”, “connect Outlook” or “why is this waiting?” Links follow the
+  current workspace, your access and the features enabled on the installation.
 
 The [roadmap](ROADMAP.md) tracks upcoming work. The
 [changelog](CHANGELOG.md) covers shipped changes and upgrade notes.

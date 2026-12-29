@@ -7,6 +7,11 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+### Added
+
+- Searchable Help in the workspace header offers guides for the current page
+  and links to the destinations the user can open.
+
 ## v0.9.0 — The Rust backend (2026-12-29)
 
 **0.9.0 is the first release with the Rust backend.** The API, gateway,
