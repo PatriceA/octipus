@@ -19,6 +19,7 @@ labels reflect blast radius, not contract guarantees.
 
 - Searchable Help in the workspace header offers guides for the current page
   and links to the destinations the user can open.
+- Workspace search shows existing content, permitted pages and help before creation actions. Use the arrow keys to move through results.
 - On the desktop, **Start a chat** opens a general draft directly. **Development options** keeps the project picker available. A **Needs you** count links to Today.
 - Run history now distinguishes queued notifications from sent messages and links to the agent that started. Failed history loads and unconfirmed automation changes show an error.
 
@@ -34,6 +35,22 @@ labels reflect blast radius, not contract guarantees.
   guest page is served with `noindex`, `no-referrer` and `X-Frame-Options:
   DENY`. The guest API is now `GET /api/guest/session` and
   `POST /api/guest/messages`. See [GUEST-LINKS.md](docs/GUEST-LINKS.md).
+### Setup
+
+- Members can reopen Getting started from the Desktop or launcher, open an
+  editable chat draft, or see who can restore chat access. Members can
+  review connections and agents in an optional personal setup guide. Administrators
+  keep the setup guide. The guide supports keyboard radio navigation and
+  focuses the current step or its validation error. Host setup distinguishes
+  an incomplete installation from an unavailable status check.
+- The setup guide reports blocked work and who can resolve it, checks server
+  state before saving completion, and reports chat assignment, connection
+  tests, document search and background prerequisites separately.
+- Setup retries preserve logins already created in the guide, require a
+  matching saved Ollama connection before reuse, and reopen the home guide
+  after an incomplete repeat setup.
+- The guide checks saved model identities before reuse and leaves custom
+  connections untested when its probe cannot check them.
 
 ## v0.9.0 — The Rust backend (2026-12-29)
 

@@ -1,67 +1,40 @@
-/**
- * Legacy `/setup` route — first-run onboarding moved to the CLI
- * (`octi setup`). When the system is already set up we redirect
- * straight to the chat. Otherwise we show a one-paragraph hint
- * pointing the user to the terminal wizard. There is no longer a
- * web-based onboarding flow.
- *
- * The status probe runs in the browser rather than on a server: this is a
- * static bundle now, so it goes through the same-origin `/api` the rest of the
- * app uses. Nothing is rendered until the probe settles, so a user whose setup
- * IS complete never sees the hint flash before the redirect.
- */
 'use client';
 
-import { EntryPanel } from '@/components/ui/entry-panel';
-import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Navigate } from 'react-router-dom';
+import { EntryPanel } from '@/components/ui/entry-panel';
+import { getApiUrl } from '@/lib/api';
 
-async function fetchSetupStatus(): Promise<{ setupComplete: boolean } | null> {
-  try {
-    const res = await fetch('/api/settings/setup-status', { cache: 'no-store' });
-    if (!res.ok) return null;
-    return (await res.json()) as { setupComplete: boolean };
-  } catch {
-    return null;
-  }
+async function fetchSetupStatus(signal: AbortSignal): Promise<boolean> {
+  const response = await fetch(`${getApiUrl()}/settings/setup-status`, { cache: 'no-store', signal });
+  if (!response.ok) throw new Error(`The setup status request returned HTTP ${response.status}.`);
+  const status = (await response.json()) as { setupComplete?: unknown } | null;
+  if (typeof status?.setupComplete !== 'boolean') throw new Error('The server did not return a setup status.');
+  return status.setupComplete;
 }
 
+/** Public status page for the host setup run by the operator. */
 export default function SetupRedirectPage() {
-  const [status, setStatus] = useState<{ setupComplete: boolean } | null | 'pending'>('pending');
+  const { data: complete, isPending, isFetching, isError, refetch } = useQuery({
+    queryKey: ['host-setup-status', getApiUrl()],
+    queryFn: ({ signal }) => fetchSetupStatus(signal),
+    staleTime: 0,
+    networkMode: 'always',
+    retry: false,
+  });
 
-  useEffect(() => {
-    let cancelled = false;
-    void fetchSetupStatus().then((s) => {
-      if (!cancelled) setStatus(s);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  if (!isError && complete) return <Navigate to="/" replace />;
 
-  if (status === 'pending') return null;
-  if (status?.setupComplete) return <Navigate to="/chat" replace />;
-
-  return (
-    <EntryPanel title="Make yourself at home.">
-      <div className="space-y-3 text-center">
-        <p className="text-[13px] text-on-surface-variant">
-          Set up your workspace from the command line. Run{' '}
-          <code className="font-mono rounded-md bg-surface-container-high px-1.5 py-0.5 text-on-surface">octi setup</code> on the
-          host, then refresh this page or open{' '}
-          <a className="text-primary hover:underline" href="/chat">
-            /chat
-          </a>{' '}
-          once it finishes.
-        </p>
-        <p className="text-[12px] text-on-surface-variant">
-          Configure providers, channels, and workspace settings from{' '}
-          <a className="text-primary hover:underline" href="/secrets">
-            /secrets
-          </a>{' '}
-          after you log in.
-        </p>
-      </div>
-    </EntryPanel>
-  );
+  const title = isPending ? 'Checking host setup' : isError ? 'Host setup status unavailable' : 'Host setup is incomplete';
+  return <EntryPanel title={title}>
+    <div className="space-y-3 text-center text-sm text-on-surface-variant">
+      {isPending ? <p role="status">Checking whether the Octipus server is set up…</p>
+        : isError ? <p role="alert">Octipus could not check the server. Check your connection or contact the person who runs this installation, then try again.</p>
+          : <p>The person who runs this installation needs to run <code className="rounded-md bg-surface-container-high px-1.5 py-0.5 font-mono text-on-surface">octi setup</code> on the host. Check again once setup finishes.</p>}
+      {!isPending && <button type="button" disabled={isFetching} onClick={() => void refetch()}
+        className="rounded-full bg-primary px-4 py-2 font-semibold text-on-primary hover:bg-primary-dim disabled:opacity-50">
+        {isFetching ? 'Checking…' : 'Check again'}
+      </button>}
+    </div>
+  </EntryPanel>;
 }

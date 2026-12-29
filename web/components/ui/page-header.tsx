@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { cn } from '@/lib/utils';
 
 interface PageHeaderProps {
@@ -7,6 +7,7 @@ interface PageHeaderProps {
   badge?: ReactNode;
   actions?: ReactNode;
   className?: string;
+  headingRef?: Ref<HTMLHeadingElement>;
 }
 
 /**
@@ -18,6 +19,7 @@ export function PageHeader({
   badge,
   actions,
   className,
+  headingRef,
 }: PageHeaderProps) {
   return (
     <div
@@ -28,7 +30,7 @@ export function PageHeader({
     >
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="workspace-page-title text-2xl font-semibold tracking-tight text-on-surface break-words">
+          <h1 ref={headingRef} tabIndex={headingRef ? -1 : undefined} className="workspace-page-title text-2xl font-semibold tracking-tight text-on-surface break-words">
             {title.charAt(0).toUpperCase() + title.slice(1)}
           </h1>
           {badge}

@@ -37021,6 +37021,56 @@
       "get": {
         "operationId": "get /api/onboarding",
         "responses": {
+          "200": {
+            "description": "Current setup and saved guide progress. Model assignment flags do not probe provider credentials or the document search index.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["models"],
+                  "properties": {
+                    "models": {
+                      "type": "object",
+                      "required": ["chatAssigned", "textReady", "backgroundAssigned", "embeddingReady"],
+                      "properties": {
+                        "chatAssigned": { "type": "boolean", "description": "A model resolves for the caller's ordinary personal chat." },
+                        "textReady": { "type": "boolean", "description": "All five install text lanes have explicit primary assignments." },
+                        "backgroundAssigned": { "type": "boolean", "description": "The install has an enabled model assigned to the background lane." },
+                        "embeddingReady": { "type": "boolean", "description": "The install has an embedding model assigned. GET /api/knowledge/readiness checks the search index." },
+                        "modelConfigs": {
+                          "type": "object",
+                          "description": "Persisted install model identities and connection override flags by configuration name. Administrators only.",
+                          "additionalProperties": {
+                            "type": "object",
+                            "required": ["provider", "modelId", "enabled", "connectionOverride"],
+                            "properties": {
+                              "provider": { "type": "string" },
+                              "modelId": { "type": "string" },
+                              "enabled": { "type": "boolean" },
+                              "connectionOverride": { "type": "boolean", "description": "The row uses an endpoint or credential override that the guide's probe cannot honor." }
+                            }
+                          }
+                        },
+                        "ollamaModels": {
+                          "type": "object",
+                          "description": "Persisted install Ollama rows by configuration name. Administrators only.",
+                          "additionalProperties": {
+                            "type": "object",
+                            "required": ["modelId", "endpoint", "enabled"],
+                            "properties": {
+                              "modelId": { "type": "string" },
+                              "endpoint": { "type": ["string", "null"] },
+                              "enabled": { "type": "boolean" }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
           "401": {
             "content": {
               "application/json": {
@@ -37112,7 +37162,8 @@
                     "type": "object"
                   },
                   "completed": {
-                    "type": "boolean"
+                    "type": "boolean",
+                    "description": "True records completion, false clears the prior completion timestamp. Omit to preserve it."
                   },
                   "dismissed": {
                     "type": "boolean"

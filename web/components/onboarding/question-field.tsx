@@ -1,83 +1,75 @@
 'use client';
 
 import { CheckCircle2 } from 'lucide-react';
+import { useId, type Ref } from 'react';
 import { optionsOf } from '../../../src/shared/onboarding/use-cases';
-import type { Answers, AnswerValue, OnboardingState, Question } from '../../../src/shared/onboarding/types';
+import type { Answers, AnswerValue, OnboardingState, Question, QuestionOption } from '../../../src/shared/onboarding/types';
 
 const input = 'w-full rounded-md border border-outline-variant/40 bg-surface px-3 py-2 text-sm text-on-surface';
+const optionFocus = 'peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary';
 
-/** One question of the onboarding guide, whatever its kind. */
-export function QuestionField({ q, value, answers, state, onChange }: {
+/** One question of the setup guide, with native controls and field descriptions. */
+export function QuestionField({ q, value, answers, state, onChange, error, errorRef }: {
   q: Question;
   value: AnswerValue | undefined;
   answers: Answers;
   state: OnboardingState;
   onChange: (value: AnswerValue | undefined) => void;
+  error?: string;
+  errorRef?: Ref<HTMLParagraphElement>;
 }) {
+  const id = useId();
   const done = q.alreadyDone?.(state, answers);
-  const label = <span className="block text-sm font-medium text-on-surface">{q.prompt}</span>;
-  const help = q.help && <span className="block text-xs text-on-surface-variant mt-0.5">{q.help}</span>;
-  const already = done && (
-    <span className="mt-1 flex items-center gap-1 text-xs text-tertiary"><CheckCircle2 className="w-3.5 h-3.5" aria-hidden /> {done}</span>
-  );
+  const label = <span id={`${id}-label`} className="block text-sm font-medium text-on-surface">{q.prompt}</span>;
+  const describedBy = [q.help && `${id}-help`, done && `${id}-done`, error && `${id}-error`].filter(Boolean).join(' ');
+  const description = <>
+    {q.help && <p id={`${id}-help`} className="mt-0.5 text-xs text-on-surface-variant">{q.help}</p>}
+    {done && <p id={`${id}-done`} className="mt-1 flex items-center gap-1 text-xs text-tertiary">
+      <CheckCircle2 className="w-3.5 h-3.5" aria-hidden />{done}
+    </p>}
+    {error && <p ref={errorRef} id={`${id}-error`} role="alert" tabIndex={-1}
+      className="rounded-lg border border-error/40 bg-error/10 p-2 text-sm text-error">{error}</p>}
+  </>;
 
-  if (q.kind === 'yesno') {
-    return (
-      <fieldset className="space-y-1" data-question={q.id}>
-        <legend className="contents">{label}</legend>
-        {help}
-        {already}
-        <div className="flex gap-2 pt-1" role="radiogroup" aria-label={q.prompt}>
-          {[true, false].map((v) => (
-            <button
-              key={String(v)}
-              type="button"
-              role="radio"
-              aria-checked={value === v}
-              onClick={() => onChange(v)}
-              className={`rounded-full px-4 py-1.5 text-sm border ${value === v ? 'bg-primary text-on-primary border-primary' : 'border-outline-variant/50 hover:border-primary'}`}
-            >
-              {v ? 'Yes' : 'No'}
-            </button>
-          ))}
-        </div>
-      </fieldset>
-    );
-  }
-
-  if (q.kind === 'choice' || q.kind === 'multi') {
-    const options = optionsOf(q, state, answers);
-    const chosen = q.kind === 'multi' ? (Array.isArray(value) ? value : []) : [value];
-    const toggle = (v: string) => {
-      if (q.kind === 'choice') return onChange(v);
-      const set = new Set(chosen as string[]);
-      if (set.has(v)) set.delete(v);
-      else set.add(v);
-      onChange([...set]);
+  if (q.kind === 'yesno' || q.kind === 'choice' || q.kind === 'multi') {
+    const yesno = q.kind === 'yesno';
+    const multi = q.kind === 'multi';
+    const options: QuestionOption[] = yesno ? [{ value: 'true', label: 'Yes' }, { value: 'false', label: 'No' }] : optionsOf(q, state, answers);
+    const picked = Array.isArray(value) ? value : [];
+    const selected = yesno && typeof value === 'boolean' ? String(value) : value;
+    const select = (v: string, checked: boolean) => {
+      if (yesno) onChange(v === 'true');
+      else if (multi) onChange(checked ? [...picked, v] : picked.filter((item) => item !== v));
+      else onChange(v);
     };
     return (
       <fieldset className="space-y-1" data-question={q.id}>
         <legend className="contents">{label}</legend>
-        {help}
-        {already}
-        {options.length === 0 && <p className="text-xs text-on-surface-variant">Nothing to choose from on this computer.</p>}
-        <div className="grid gap-2 pt-1 sm:grid-cols-2" role={q.kind === 'choice' ? 'radiogroup' : 'group'} aria-label={q.prompt}>
-          {options.map((o) => {
-            const on = chosen.includes(o.value);
-            return (
-              <button
-                key={o.value}
-                type="button"
-                role={q.kind === 'choice' ? 'radio' : 'checkbox'}
-                aria-checked={on}
-                disabled={o.disabled}
-                onClick={() => toggle(o.value)}
-                className={`text-left rounded-lg border px-3 py-2 text-sm disabled:opacity-40 ${on ? 'border-primary bg-primary/10' : 'border-outline-variant/40 hover:border-primary/60'}`}
-              >
-                <span className="block text-on-surface">{o.label}</span>
-                {o.hint && <span className="block text-xs text-on-surface-variant">{o.hint}</span>}
-              </button>
-            );
+        {description}
+        {options.length === 0 && <p className="text-xs text-on-surface-variant">There are no options available on this server.</p>}
+        <div className={yesno ? 'flex gap-2 pt-1' : 'grid gap-2 pt-1 sm:grid-cols-2'}>
+          {options.map((option, index) => {
+            const hintId = option.hint ? `${id}-option-${index}-hint` : undefined;
+            return <label key={option.value} className="relative block">
+              <input
+                type={multi ? 'checkbox' : 'radio'}
+                name={id}
+                value={option.value}
+                checked={multi ? picked.includes(option.value) : selected === option.value}
+                disabled={option.disabled}
+                onChange={(event) => select(option.value, event.target.checked)}
+                aria-labelledby={`${id}-option-${index}`}
+                aria-describedby={[describedBy, hintId].filter(Boolean).join(' ') || undefined}
+                aria-invalid={error ? true : undefined}
+                className="peer absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+              />
+              <span className={yesno
+                ? `block rounded-full border border-outline-variant/50 px-4 py-1.5 text-sm peer-hover:border-primary peer-checked:border-primary peer-checked:bg-primary peer-checked:text-on-primary ${optionFocus}`
+                : `block h-full rounded-lg border border-outline-variant/40 px-3 py-2 text-sm peer-hover:border-primary/60 peer-checked:border-primary peer-checked:bg-primary/10 peer-disabled:opacity-40 ${optionFocus}`}>
+                <span id={`${id}-option-${index}`}>{option.label}</span>
+                {option.hint && <span id={hintId} className="block text-xs text-on-surface-variant">{option.hint}</span>}
+              </span>
+            </label>;
           })}
         </div>
       </fieldset>
@@ -86,28 +78,33 @@ export function QuestionField({ q, value, answers, state, onChange }: {
 
   const text = typeof value === 'string' ? value : Array.isArray(value) ? value.join('\n') : '';
   return (
-    <label className="block space-y-1" data-question={q.id}>
-      {label}
-      {help}
-      {already}
+    <div className="space-y-1" data-question={q.id}>
+      <label htmlFor={id}>{label}</label>
+      {description}
       {q.kind === 'longtext' || q.kind === 'list' ? (
         <textarea
+          id={id}
           value={text}
-          rows={q.kind === 'list' ? 3 : 3}
+          rows={3}
           placeholder={q.placeholder}
-          onChange={(e) => onChange(q.kind === 'list' ? e.target.value.split('\n') : e.target.value)}
+          onChange={(event) => onChange(q.kind === 'list' ? event.target.value.split('\n') : event.target.value)}
+          aria-describedby={describedBy || undefined}
+          aria-invalid={error ? true : undefined}
           className={`${input} resize-y`}
         />
       ) : (
         <input
+          id={id}
           type={q.kind === 'secret' ? 'password' : 'text'}
           autoComplete={q.kind === 'secret' ? 'off' : undefined}
           value={text}
           placeholder={q.placeholder}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(event) => onChange(event.target.value)}
+          aria-describedby={describedBy || undefined}
+          aria-invalid={error ? true : undefined}
           className={input}
         />
       )}
-    </label>
+    </div>
   );
 }

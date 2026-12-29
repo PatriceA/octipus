@@ -732,6 +732,21 @@ subscribers as before.
 | GET | `/api/onboarding/import` | Administrators: MCP servers and instructions of Claude Code, Codex, Cursor and OpenClaw on this machine, without credentials. Creates nothing. See [MCP](MCP-INTEGRATION.md#import-from-claude-code-codex-cursor-or-openclaw) |
 | POST | `/api/onboarding/import` | The same for a pasted configuration file (`{text}`, JSON, JSON5 or TOML, up to 1 MiB) |
 
+`GET /api/onboarding` reports `models.chatAssigned` for the caller's ordinary
+personal chat, `models.textReady` for all five primary install text assignments,
+`models.backgroundAssigned` for the install background lane, and
+`models.embeddingReady` for the embedding assignment. These flags describe
+configuration. Use the model connection test and the knowledge readiness API
+for their respective checks. The summary keeps model names and connection
+details admin-only and never returns personal connection details.
+
+The admin summary includes enabled status, model IDs and server addresses
+for install Ollama rows in `models.ollamaModels`. A progress write with
+`completed: false` clears `completedAt`. Omit `completed` to preserve it.
+`models.modelConfigs` gives administrators the provider, model ID, enabled
+status and a connection override flag for each install row. The summary
+provides a chat probe target only when the guide can check the saved connection.
+
 ## Heartbeat
 
 | Method | Endpoint | Description |

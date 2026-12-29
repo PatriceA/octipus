@@ -203,3 +203,9 @@ failed and stale lists, next to settings discovery and the existing page flows.
 Use the sun/moon control in the top bar for an immediate switch, or Settings → Appearance for Light, Dark, or Follow device. The selection is saved per browser, follows navigation and applies before the sign-in screen paints. Follow device tracks operating-system appearance changes; an explicit choice stays fixed. Other tabs in the same browser follow the saved choice.
 
 Session headers use a consistent reading font, a prominent conversation title and compact secondary environment, cost and skills controls. The repetitive spawned-agent strip has been removed; run details remain available in the activity views.
+
+## Find work or get help
+
+Use **Search work, pages and help** at the top of the desktop. Type at least two characters to find existing work, pages and guides. Try “connect Outlook” or “find last month's report”. Choose a Help result to read instructions without leaving your current page. Results depend on the workspace and your access.
+
+Use the arrow keys to move through results, Enter to open one and Escape to close the list. The actions below the results can create a to-do or add text to today's note. Typing alone never creates anything.

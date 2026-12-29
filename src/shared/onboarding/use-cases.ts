@@ -112,15 +112,14 @@ const modelQuestions: Question[] = [
     id: 'models.source',
     kind: 'choice',
     prompt: 'How should Octipus reach an AI model?',
-    help: 'One model for everything is fine to start; you can give single jobs their own model later on the Topics page.',
+    help: 'One model is enough for chat. You can give different jobs their own models in Topic assignments.',
     options: (s) => [
-      ...(s.models.textReady ? [{ value: 'keep', label: 'Keep the models already set up' }] : []),
+      ...(s.models.chatAssigned ? [{ value: 'keep', label: 'Keep the current assignments' }] : []),
       { value: 'key', label: 'With an API key', hint: 'Anthropic, OpenAI, Gemini, OpenRouter, …' },
       { value: 'cli', label: 'Through a coding CLI I am signed in to', hint: 'Claude Code, Codex or Gemini CLI on this computer; uses your subscription' },
       { value: 'ollama', label: 'Local models with Ollama', hint: 'Free and private; needs a capable computer' },
     ],
-    initial: (s) => (s.models.textReady ? 'keep' : 'key'),
-    alreadyDone: (s) => (s.models.textReady ? 'Every kind of work already has a model.' : null),
+    initial: (s) => (s.models.chatAssigned ? 'keep' : 'key'),
   },
   {
     id: 'models.provider',
@@ -565,7 +564,6 @@ export const SECTIONS: Section[] = [
     intro: 'Everything Octipus does goes through a model. Pick how to reach one.',
     useCases: 'all',
     adminOnly: true,
-    nonAdminNote: 'Models are set up by your admin. You can add your own under Settings → My models.',
     questions: modelQuestions,
   },
   { id: 'areas', title: 'Areas of work', intro: 'Keep separate things separate.', useCases: 'all', questions: areaQuestions },
@@ -632,28 +630,27 @@ export function storableAnswers(a: Answers): Answers {
 }
 
 /** Required model details before the guide can offer a working chat. */
-export function modelSetupProblem(a: Answers, s: OnboardingState): string | null {
+export function modelSetupProblem(a: Answers, s: OnboardingState): { question: string; message: string } | null {
   const text = (key: string) => typeof a[key] === 'string' ? (a[key] as string).trim() : '';
   const source = text('models.source');
-  if (!s.isAdmin && s.models.textReady) return null;
-  if (!s.isAdmin) return 'Ask your administrator to connect an AI model before starting a chat.';
+  if (!s.isAdmin) return null;
   if (source === 'key') {
     const provider = text('models.provider');
-    if (!KEY_PROVIDERS.some((p) => p.id === provider)) return 'Choose an AI provider.';
-    if (!text('models.key') && !s.models.providersWithKey.includes(provider)) return 'Add your provider’s API key. A chat subscription alone does not include an API key.';
-    if (!text('models.modelId')) return 'Enter a model name from your provider.';
+    if (!KEY_PROVIDERS.some((p) => p.id === provider)) return { question: 'models.provider', message: 'Choose an AI provider.' };
+    if (!text('models.key') && !s.models.providersWithKey.includes(provider)) return { question: 'models.key', message: 'Add your provider’s API key. A chat subscription alone does not include an API key.' };
+    if (!text('models.modelId')) return { question: 'models.modelId', message: 'Enter a model name from your provider.' };
   } else if (source === 'cli') {
-    if (!s.cliTools.some((t) => t.available && t.modelId === text('models.cliTool'))) return 'Install and sign in to a coding CLI on the Octipus server, or choose an API key instead.';
+    if (!s.cliTools.some((t) => t.available && t.modelId === text('models.cliTool'))) return { question: 'models.cliTool', message: 'Install and sign in to a coding CLI on the Octipus server, or choose an API key instead.' };
   } else if (source === 'ollama') {
-    if (!text('models.ollamaModel')) return 'Enter the name of a model you have downloaded in Ollama.';
+    if (!text('models.ollamaModel')) return { question: 'models.ollamaModel', message: 'Enter the name of a model you have downloaded in Ollama.' };
     try {
       if (!['http:', 'https:'].includes(new URL(text('models.ollamaUrl')).protocol)) throw new Error('protocol');
     } catch {
-      return 'Enter an Ollama address starting with http:// or https://. It must be reachable from the Octipus server.';
+      return { question: 'models.ollamaUrl', message: 'Enter an Ollama address starting with http:// or https://. It must be reachable from the Octipus server.' };
     }
-  } else if (!(source === 'keep' && s.models.textReady)) return 'Choose how Octipus should connect to an AI model.';
-  if (source === 'key' && a['models.verify'] === true && !text('models.verifyModelId')) return 'Enter a second model for checking work, or choose No for now.';
+  } else if (!(source === 'keep' && s.models.chatAssigned)) return { question: 'models.source', message: 'Choose how Octipus should connect to an AI model.' };
+  if (source === 'key' && a['models.verify'] === true && !text('models.verifyModelId')) return { question: 'models.verifyModelId', message: 'Enter a second model for checking work, or choose No for now.' };
   if (text('models.embedding') === 'openai' && !text('models.embeddingKey') && !s.models.providersWithKey.includes('openai')
-    && !(source === 'key' && text('models.provider') === 'openai' && text('models.key'))) return 'Add an OpenAI API key for document search, or choose “Not now”.';
+    && !(source === 'key' && text('models.provider') === 'openai' && text('models.key'))) return { question: 'models.embeddingKey', message: 'Add an OpenAI API key for document search, or choose “Not now”.' };
   return null;
 }

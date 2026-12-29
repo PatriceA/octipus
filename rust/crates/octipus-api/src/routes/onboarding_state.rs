@@ -7,7 +7,8 @@ use axum::Extension;
 use axum::extract::State;
 use octipus_models::js;
 use octipus_models::local_engine::manifest::{local_embedding_model, this_platform_key};
-use octipus_models::registry::ModelRegistry;
+use octipus_models::registry::{ModelConfigRow, ModelRegistry};
+use octipus_models::resolve::{Requester, resolve_by_topic};
 use octipus_tools::mcp_client::bridge;
 use octipus_tools::permissions::{self, Level, Rules};
 use serde_json::{Map, Value, json};
@@ -15,7 +16,9 @@ use sqlx::PgPool;
 
 use crate::AppState;
 use crate::pipeline::{Failure, Principal, Reply};
-use crate::routes::{capabilities, channels, health_checker, heartbeat, modules, settings};
+use crate::routes::{
+    capabilities, channels, health_checker, heartbeat, knowledge, modules, settings,
+};
 
 const TEXT_LANES: [&str; 5] = ["build", "everyday", "verify", "research", "background"];
 const PROVIDERS: [(&str, &str); 10] = [
@@ -92,11 +95,30 @@ async fn setting(ctx: &settings::Ctx<'_>, key: &str) -> Value {
     ctx.get(key).await.unwrap_or_default()
 }
 
-async fn models(db: &PgPool, probes: Option<&health_checker::Probes<'_>>, admin: bool) -> Value {
-    let rows = ModelRegistry::new(db.clone())
-        .get_all_models_include_disabled()
-        .await
-        .unwrap_or_default();
+/// Row settings that the setup guide's connection probe does not honor.
+fn has_probe_override(row: &ModelConfigRow) -> bool {
+    row.api_key_ref.as_ref().is_some_and(|key| !key.is_empty())
+        || (row.provider != "ollama" && row.endpoint.as_ref().is_some_and(|url| !url.is_empty()))
+}
+
+async fn models(
+    db: &PgPool,
+    probes: Option<&health_checker::Probes<'_>>,
+    user: &str,
+    admin: bool,
+) -> Result<Value, Failure> {
+    let registry = ModelRegistry::new(db.clone());
+    let requester = Requester {
+        user_id: Some(user),
+        ..Requester::default()
+    };
+    let (rows, chat, background, embedding_ready) = tokio::join!(
+        registry.get_all_models_include_disabled(),
+        resolve_by_topic(&registry, &|_| false, requester, "everyday", false, true),
+        registry.get_model_for_topic("background"),
+        knowledge::embedding_on(db),
+    );
+    let (rows, chat, background, embedding_ready) = (rows?, chat?, background?, embedding_ready?);
     let mut by_topic = Map::new();
     for row in rows.iter().filter(|row| row.is_enabled) {
         if let Some(roles) = row.topic_roles.as_object() {
@@ -108,7 +130,6 @@ async fn models(db: &PgPool, probes: Option<&health_checker::Probes<'_>>, admin:
         }
     }
     let text_ready = TEXT_LANES.iter().all(|t| by_topic.contains_key(*t));
-    let embedding_ready = by_topic.contains_key("embedding");
     let verify_separate = by_topic
         .get("verify")
         .zip(by_topic.get("build"))
@@ -127,14 +148,38 @@ async fn models(db: &PgPool, probes: Option<&health_checker::Probes<'_>>, admin:
         Vec::new()
     };
     let mut view = json!({
+        "chatAssigned": chat.is_some(), "backgroundAssigned": background.is_some(),
         "textReady": text_ready, "embeddingReady": embedding_ready,
         "verifySeparate": verify_separate, "names": names, "providersWithKey": providers,
         "byTopic": if admin { json!(&by_topic) } else { json!({}) }
     });
-    if admin
-        && let Some(chat) = rows
+    if admin {
+        view["modelConfigs"] = rows
             .iter()
-            .find(|r| by_topic.get("everyday").and_then(Value::as_str) == Some(r.name.as_str()))
+            .map(|row| {
+                (
+                    row.name.clone(),
+                    json!({"provider": row.provider, "modelId": row.model_id, "enabled": row.is_enabled,
+                        "connectionOverride": has_probe_override(row)}),
+                )
+            })
+            .collect::<Map<_, _>>()
+            .into();
+        view["ollamaModels"] = rows
+            .iter()
+            .filter(|row| row.provider == "ollama")
+            .map(|row| {
+                (
+                    row.name.clone(),
+                    json!({"modelId": row.model_id, "endpoint": row.endpoint, "enabled": row.is_enabled}),
+                )
+            })
+            .collect::<Map<_, _>>()
+            .into();
+    }
+    if admin
+        && let Some(chat) = chat.filter(|row| row.owner_user_id.is_none())
+        && !has_probe_override(&chat)
         && (matches!(chat.provider.as_str(), "cli" | "ollama" | "litellm")
             || PROVIDERS.iter().any(|(p, _)| *p == chat.provider))
     {
@@ -142,12 +187,9 @@ async fn models(db: &PgPool, probes: Option<&health_checker::Probes<'_>>, admin:
         if let Some(v) = chat.endpoint.as_ref().filter(|v| !v.is_empty()) {
             connection["endpoint"] = json!(v);
         }
-        if let Some(v) = chat.api_key_ref.as_ref().filter(|v| !v.is_empty()) {
-            connection["apiKeyRef"] = json!(v);
-        }
         view["connection"] = connection;
     }
-    view
+    Ok(view)
 }
 
 pub(crate) async fn cli_binary(ctx: &settings::Ctx<'_>, name: &str) -> Option<std::path::PathBuf> {
@@ -390,7 +432,7 @@ pub(super) async fn read(
         templates,
         progress,
     ) = tokio::join!(
-        models(ctx.db, probes.as_ref(), admin),
+        models(ctx.db, probes.as_ref(), user, admin),
         async {
             if admin {
                 cli_tools(&ctx).await
@@ -435,7 +477,7 @@ pub(super) async fn read(
     let mut view = json!({
         "isAdmin": admin,
         "setupComplete": js::truthy(&setting(&ctx, "_system.setupComplete").await),
-        "models": models, "cliTools": cli,
+        "models": models?, "cliTools": cli,
         "ollama": {"url": url, "reachable": reachable},
         "workspaces": workspaces,
         "mailbox": heart["mailbox"],
