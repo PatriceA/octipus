@@ -41,6 +41,12 @@
     {"match": {"lastUser": "Which plants do we have", "tool": "project_connections__read", "afterTool": false}, "reply": {"toolCalls": [{"name": "project_connections__read", "arguments": {"connection": "Plants", "tool": "list_entries"}}]}},
     {"match": {"lastUser": "Which plants do we have", "afterTool": true, "anyText": "Basil"}, "reply": {"text": "The basil is on the list."}},
     {"match": {"lastUser": "Which plants do we have"}, "reply": {"text": "I cannot see any plants."}},
+    {"match": {"lastUser": "The basil was watered", "tool": "project_connections__propose", "afterTool": false}, "reply": {"toolCalls": [{"name": "project_connections__propose", "arguments": {"connection": "Plants", "reason": "The basil was watered today.", "calls": [{"tool": "update_entry", "arguments": {"id": "2", "note": "Watered today"}}]}}]}},
+    {"match": {"lastUser": "The basil was watered", "afterTool": true, "anyText": "Not executed yet. This is change #1"}, "reply": {"text": "I proposed it as change #1. Somebody has to approve it."}},
+    {"match": {"lastUser": "The basil was watered", "afterTool": true, "anyText": "Not executed yet. This is change #2"}, "reply": {"text": "I proposed it as change #2. Somebody has to approve it."}},
+    {"match": {"lastUser": "The basil was watered"}, "reply": {"text": "I cannot propose anything."}},
+    {"match": {"lastUser": "Is it noted now", "anyText": "#1 in .Plants.: done"}, "reply": {"text": "Yes, change #1 is done."}},
+    {"match": {"lastUser": "Is it noted now"}, "reply": {"text": "I do not know."}},
     {"match": {"lastUser": "Which greeting is right here", "anyText": "Workspace instructions.*Always greet with ahoy"}, "reply": {"text": "Ahoy, as this workspace asks."}},
     {"match": {"lastUser": "Which greeting is right here"}, "reply": {"text": "No workspace rule about greetings."}},
     {"match": {"lastUser": "Greet me"}, "reply": {"text": "Hello from the scripted model."}}
