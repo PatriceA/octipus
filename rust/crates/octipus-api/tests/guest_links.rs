@@ -1238,3 +1238,21 @@ async fn a_companion_maintenance_chat_is_not_shared() {
     let (status, body, _) = send(&app, "POST", &links(CHAT), Some("alice"), Value::Null).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 }
+
+#[tokio::test]
+async fn a_key_cut_off_in_a_short_title_is_removed() {
+    let (_pg, pool, app) = setup().await;
+    let (_, guest) = link(&app, Value::Null).await;
+    // A first message with much space before it: cut at 80, then trimmed.
+    let hex = "0f9a".repeat(16);
+    for stored in [
+        format!("join https://o.example/join/{}", &hex[..20]),
+        format!("/forms/{}", &hex[..20]),
+        format!("https://o.example/api/invites/{}", &hex[..20]),
+        format!("o.example/login?returnTo=%2Fjoin%2F{}", &hex[..20]),
+    ] {
+        let shown = title(&app, &pool, &guest, &stored).await.to_string();
+        assert!(shown.contains("[removed]"), "{stored} gave {shown}");
+        assert!(!shown.contains(&hex[..16]), "{stored} gave {shown}");
+    }
+}

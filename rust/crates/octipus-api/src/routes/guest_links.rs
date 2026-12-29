@@ -627,14 +627,12 @@ fn shown_title(title: &str) -> Option<String> {
     if title.starts_with(FILES_ONLY) || title.starts_with(AWAY_DIGEST) {
         return None;
     }
-    // A title made from a message is its first 80 units.
-    let cut = title.encode_utf16().count() >= 72;
     let title = senders_words(title);
     // A file an older client named in the message: the line breaks are gone.
     let title = title
         .split_once("Attached file: ")
         .map_or(title.as_str(), |(before, _)| before);
-    let title = redacted(without_cut_route(title), cut);
+    let title = redacted(without_cut_route(title), true);
     let title = title.trim();
     (!title.is_empty()).then(|| title.to_owned())
 }
@@ -713,7 +711,7 @@ static SHARE_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
 
 /// Whether `run` is a key of `length` characters (hexadecimal ones, with
 /// `hex`), `after` which only punctuation that a key may hold follows. With
-/// `cut`, the start of one counts too: a title ends where it was cut.
+/// `cut`, the start of one counts too.
 fn is_key(run: &str, length: usize, hex: bool, after: &str, cut: bool) -> bool {
     let fits = |key: &str| !hex || key.bytes().all(|c| c.is_ascii_hexdigit());
     match run.split_at_checked(length) {
@@ -725,10 +723,19 @@ fn is_key(run: &str, length: usize, hex: bool, after: &str, cut: bool) -> bool {
 /// `text` without the keys in its addresses. A space's invite and an
 /// artifact's share link hold 64 hexadecimal characters, a form's and a public
 /// file's 32 of base64url, a calendar feed's and a guest link's 43; a view
-/// token is a JWT. `cut`: `text` was cut off.
+/// token is a JWT. `cut`: `text` may have been cut off (a title, also one
+/// trimmed to less after the cut), so the start of a key that ends it, in an
+/// address and not in a file's path, counts too.
 fn without_keys(text: &str, cut: bool) -> String {
-    let at_end =
-        |found: &regex::Captures<'_>| cut && found[0].len() + found_at(found) == text.len();
+    let at_end = |found: &regex::Captures<'_>| {
+        let before = &text[..found_at(found)];
+        cut && before.len() + found[0].len() == text.len()
+            && (opens_path(before)
+                || before
+                    .rsplit(char::is_whitespace)
+                    .next()
+                    .is_some_and(|word| word.contains("://")))
+    };
     let text_keys = SECRET_ADDRESS.replace_all(text, |found: &regex::Captures<'_>| {
         let route = &found[1];
         let (length, hex) = match route {
