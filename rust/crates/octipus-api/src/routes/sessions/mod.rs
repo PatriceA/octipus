@@ -883,12 +883,20 @@ pub(crate) async fn update(
             let settles = lifecycle
                 .iter()
                 .any(|(c, v)| *c == "settled_at" && v.is_some());
+            // Unsettled, snoozed or made active again.
+            let returns = lifecycle
+                .iter()
+                .any(|(c, v)| *c == "settled_at" && v.is_none())
+                || status == Some("active");
             set.extend(lifecycle);
             let row = update_scoped(&state, &p, &id, &set)
                 .await?
                 .ok_or_else(not_found)?;
             if settles {
                 crate::session_settle::actions::spawn(state.db()?, vec![id.clone()]);
+            }
+            if returns {
+                crate::session_settle::brought_back(state.db()?, &id).await?;
             }
             Ok(Reply::ok(row))
         }

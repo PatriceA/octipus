@@ -830,3 +830,68 @@ async fn a_pull_request_merged_before_it_was_linked_settles_nothing() {
     assert_eq!(w.outcome(&old, 8).await.as_deref(), Some("earlier"));
     assert!(w.settled(&own).await);
 }
+
+/// A merge the owner has come back after does not take the chat from under
+/// them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merge_before_the_owner_came_back_settles_nothing() {
+    let w = world().await;
+    let (status, body) = w
+        .send(
+            "PUT",
+            &format!("/api/me/workspaces/{HOME}/settle-actions"),
+            "alice",
+            HOME,
+            Some(json!({ "cleanWorktrees": false, "stopProcesses": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let wrote = w.chat(1, ALICE, HOME).await;
+    let brought = w.chat(2, ALICE, HOME).await;
+    let after = w.chat(3, ALICE, HOME).await;
+    for (session, n) in [(&wrote, 1), (&brought, 2), (&after, 3)] {
+        w.says(n, "open", false);
+        w.link(session, "alice", HOME, n).await;
+        w.settle_by_hand(session, "alice", HOME).await;
+        w.log(session, 1).await;
+    }
+    let bring_back = async |session: &str| {
+        let (status, body) = w
+            .send(
+                "PATCH",
+                &format!("/api/sessions/{session}"),
+                "alice",
+                HOME,
+                Some(json!({ "settled": false })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    };
+
+    w.says(1, "closed", true);
+    w.says(2, "closed", true);
+    // They write again, which ends settled, and start something.
+    exec(
+        &w.pool,
+        &format!(
+            "INSERT INTO messages (session_id, role, content) VALUES ('{wrote}', 'user', 'again');
+             UPDATE sessions SET message_count = message_count + 1 WHERE id = '{wrote}'"
+        ),
+    )
+    .await;
+    assert!(!w.settled(&wrote).await);
+    let started = background(&wrote, "npm run dev");
+    // Or only move it back.
+    bring_back(&brought).await;
+    bring_back(&after).await;
+    w.says(3, "closed", true);
+
+    w.sweep_in(10).await;
+    for (session, n) in [(&wrote, 1), (&brought, 2)] {
+        assert!(!w.settled(session).await, "{n}");
+        assert_eq!(w.outcome(session, n).await.as_deref(), Some("earlier"));
+    }
+    assert!(w.settled(&after).await, "it merged after they came back");
+    assert!(alive(started), "what was just started was stopped");
+    assert_eq!(octipus_tools::session_processes::stop(&wrote).len(), 1);
+}

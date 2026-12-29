@@ -189,6 +189,15 @@ pub(crate) async fn check_now(
     }
 }
 
+/// The owner took `session` up again: what had merged by now does not settle it.
+pub(crate) async fn brought_back(db: &PgPool, session: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE session_pull_requests SET returned_at = now() WHERE session_id = $1::uuid")
+        .bind(session)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 /// Whether work of `session` is still going: it is not finished with.
 pub(crate) async fn busy(db: &PgPool, session: &str) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
@@ -203,10 +212,14 @@ pub(crate) async fn busy(db: &PgPool, session: &str) -> Result<bool, sqlx::Error
 
 /// A merge of link `p` that says nothing about the chat now: from before the
 /// link, with ten minutes for an agent that creates and merges in one command
-/// (one for the clocks otherwise). One GitHub gives no time for counts as old.
+/// (one for the clocks otherwise), or from before the owner last wrote in the
+/// chat or brought it back. One GitHub gives no time for counts as old.
 const STALE: &str = "p.merged_at IS NULL
     OR p.merged_at < p.created_at
-       - CASE p.source WHEN 'agent' THEN interval '10 minutes' ELSE interval '1 minute' END";
+       - CASE p.source WHEN 'agent' THEN interval '10 minutes' ELSE interval '1 minute' END
+    OR p.merged_at < p.returned_at
+    OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = p.session_id
+                AND m.role = 'user' AND m.created_at > p.merged_at)";
 
 /// Settle every session whose pull requests are done: one merged since it was
 /// last looked at, and none open.
