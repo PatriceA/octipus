@@ -126,6 +126,24 @@ Back up `.env` together with your database or data directory before updating: `M
 
 To intentionally rerun setup, run `octi setup --non-interactive` or the installer without `--skip-setup`. Existing setup preserves storage, ports and secrets; use the existing admin credentials. For an account using TOTP, supply `OCTIPUS_SETUP_TOTP` for that login. Remote setup is explicit: `octi setup --remote http://host:port`.
 
+## The first account
+
+The first account becomes the administrator. Create it on the machine the
+server runs on, at `http://localhost:<port>` or `http://127.0.0.1:<port>`
+(the installer and `octipus setup` do), and nothing else is asked. From
+another machine, through a reverse proxy, or under another name for this
+machine, the registration form also asks for a **setup code**: the server writes it to its log at start while
+no account exists, in a line that begins `No account yet`
+(`docker compose logs octipus | grep -i setup_code` with Docker). The code
+changes at every start and means nothing once the account exists. For
+`octipus setup --non-interactive` against a server elsewhere, set
+`OCTIPUS_SETUP_CODE`.
+
+The server listens on `127.0.0.1` by default. To reach it from other machines,
+set `API_HOST=0.0.0.0` (with Docker Compose, `OCTIPUS_BIND=0.0.0.0`), ideally
+after the first account exists and behind a reverse proxy with TLS. See
+[TRUST.md](TRUST.md) for what a fresh install allows.
+
 ## Headless setup
 
 Set `OCTIPUS_SETUP_ADMIN_PASS` through your secret manager. Set the following values for embedded storage with Ollama, then run the installer with `--non-interactive` (or `octipus setup --non-interactive` in a built checkout):

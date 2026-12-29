@@ -24,7 +24,7 @@ type ChartData = Extract<PluginWidgetData, { type: 'chart' }>;
 /** Series colours, in the app's palette. */
 const COLORS = ['#8CACFF', '#7FD1AE', '#F2C97D', '#F28B82', '#C3A6FF', '#7CD4E8', '#F6AE7B', '#B0B0B0'];
 
-const axis = { fill: '#8A8A8A', fontSize: 10, fontFamily: 'JetBrains Mono, monospace' };
+const axis = { fill: '#8A8A8A', fontSize: 10, fontFamily: "'JetBrains Mono Variable', 'JetBrains Mono', monospace" };
 const tooltip = {
   contentStyle: { background: '#151515', border: '1px solid #2A2A2A', borderRadius: 4, color: '#FFFFFF', fontSize: 11, padding: '4px 8px' },
   labelStyle: { color: '#8A8A8A', fontSize: 10 },

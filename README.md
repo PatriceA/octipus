@@ -167,11 +167,12 @@ described in [SECURITY.md](SECURITY.md).
 | **[Development](docs/DEVELOPMENT.md)** | Project structure, commands, tech stack |
 | **[Testing](docs/TESTING.md)** | Test matrix (unit, E2E, integration, red-team) |
 | **[Troubleshooting](docs/TROUBLESHOOTING.md)** | Common issues and solutions |
+| **[What Octipus does by default](docs/TRUST.md)** | Telemetry (none), what agents may do, who can reach the server, the licence |
 | **[Self-repair & recovery](docs/RECOVERY.md)** | What happens when the backend won't start, and how to reach it remotely |
 
 ## License
 
-[MIT](./LICENSE) — free to use, copy, modify, distribute, sublicense, and sell. No warranty. Use at your own risk.
+Open source under the [MIT licence](./LICENSE): free to use, copy, modify, distribute, sublicense, and sell. No warranty. Use at your own risk.
 
 Copyright © 2026 Patrice Allegue and contributors.
 

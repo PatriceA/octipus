@@ -315,7 +315,9 @@ pub(crate) async fn run(
         sandbox_mode: confinement(
             host.sandbox,
             host_services,
-            octipus_tools::shell::sandbox::detect_runner().is_some(),
+            // A runner that starts here: one that is only installed (bwrap in
+            // Docker) would make `auto` run the command unconfined.
+            octipus_tools::shell::sandbox::runner_for(SandboxMode::Auto).is_some(),
         )
         .map_err(|e| fail(&e))?,
         abort: Some(Arc::clone(&abort)),

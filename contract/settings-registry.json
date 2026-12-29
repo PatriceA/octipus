@@ -640,7 +640,7 @@
       "category": "agent",
       "valueType": "boolean",
       "defaultValue": false,
-      "description": "Write every agent run's full prompt to ~/.octipus/prompts for post-mortems (owner-only files, swept after 7 days). Off by default = nothing is written.",
+      "description": "Kept for older settings files: the Rust backend writes no prompt dumps, so this setting has no effect.",
       "isSecret": false,
       "check": {
         "kind": "plain"
@@ -2383,7 +2383,7 @@
       "category": "security",
       "valueType": "json",
       "defaultValue": null,
-      "description": "Permission rules for tool access control. Format: { allow: [\"shell(git:*)\"], deny: [\"shell(rm -rf:*)\"], ask: [\"shell(sudo:*)\"] }. Rules use tool(matcher) syntax with wildcards.",
+      "description": "Permission rules for tool access control. Format: { allow: [\"shell(npm test:*)\"], deny: [\"shell(rm -rf:*)\"], ask: [\"shell(sudo:*)\"] }. Rules use tool(matcher) syntax with wildcards. A shell prefix rule does not allow a command chained after it (;, &&, |, $(...), redirects); an exact rule allows the line as written. Your rules replace the defaults (ls and echo).",
       "isSecret": false,
       "check": {
         "kind": "any"

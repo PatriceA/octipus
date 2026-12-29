@@ -7,8 +7,12 @@
  * `base` the strongest. Tailwind's preflight (`*, ::before, ::after { border:
  * 0 solid }`) then beat every utility in the app: `class="border"` computed to
  * `border-width: 0`, so no input, card, table cell or panel could draw an edge
- * and the whole UI read as unstyled. Fonts belong in no layer at all. */
-@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+ * and the whole UI read as unstyled. Fonts belong in no layer at all.
+ *
+ * The fonts ship with the app (OFL-1.1, from Fontsource): nothing is fetched
+ * from Google or another CDN when the app loads. */
+@import '@fontsource-variable/manrope/wght.css';
+@import '@fontsource-variable/jetbrains-mono/wght.css';
 
 @import 'tailwindcss';
 @import './workspace-design.css';
@@ -115,12 +119,12 @@
   --color-inverse-primary: #163b44;
 
   /* Typography — humanist reading, monospace for code ---------------------- */
-  --font-sans: 'Manrope', ui-sans-serif, system-ui, sans-serif;
-  --font-body: 'Manrope', ui-sans-serif, system-ui, sans-serif;
-  --font-headline: 'Manrope', ui-sans-serif, system-ui, sans-serif;
-  --font-display: 'Manrope', ui-sans-serif, system-ui, sans-serif;
-  --font-label: 'Manrope', ui-sans-serif, system-ui, sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --font-sans: 'Manrope Variable', 'Manrope', ui-sans-serif, system-ui, sans-serif;
+  --font-body: 'Manrope Variable', 'Manrope', ui-sans-serif, system-ui, sans-serif;
+  --font-headline: 'Manrope Variable', 'Manrope', ui-sans-serif, system-ui, sans-serif;
+  --font-display: 'Manrope Variable', 'Manrope', ui-sans-serif, system-ui, sans-serif;
+  --font-label: 'Manrope Variable', 'Manrope', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
   /* Radii — sharper than before. Mono UIs read cleaner with tight
      corners; we still keep a hair of softness so it's not Brutalism. */
@@ -149,7 +153,7 @@
 }
 
 body {
-  font-family: 'Manrope', ui-sans-serif, system-ui, sans-serif;
+  font-family: 'Manrope Variable', 'Manrope', ui-sans-serif, system-ui, sans-serif;
   color: var(--color-on-surface);
   background: var(--color-background);
   -webkit-font-smoothing: antialiased;
@@ -164,7 +168,7 @@ body {
 h1, h2, h3, h4, h5, h6,
 .font-headline,
 .font-display {
-  font-family: 'Manrope', ui-sans-serif, system-ui, sans-serif;
+  font-family: 'Manrope Variable', 'Manrope', ui-sans-serif, system-ui, sans-serif;
   font-weight: 700;
   letter-spacing: -0.01em;
 }
@@ -172,7 +176,7 @@ h1 { letter-spacing: -0.02em; }
 
 /* Label utility — uppercase mono labels (used on stat cards / tags). */
 .font-label {
-  font-family: 'Manrope', ui-sans-serif, system-ui, sans-serif;
+  font-family: 'Manrope Variable', 'Manrope', ui-sans-serif, system-ui, sans-serif;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;

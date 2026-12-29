@@ -57,6 +57,13 @@ set `OCTIPUS_BIND=0.0.0.0` (or a LAN address) in the shell or a `.env` next to
 `docker-compose.yml`, preferably behind a reverse proxy with TLS, and create the
 first account before you do. PostgreSQL always stays on `127.0.0.1`.
 
+The installer creates the first account inside the container. If you skip it
+and register in the browser instead, the form asks for a setup code: the
+browser reaches the container through Docker's network, which the server
+counts as another machine. Find the code with
+`docker compose logs octipus | grep -i setup_code`; see
+[INSTALLATION.md](INSTALLATION.md#the-first-account).
+
 ## Volumes
 
 | Volume | Container Path | Purpose |

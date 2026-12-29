@@ -10,11 +10,12 @@
 //! no cache of users, tokens or bindings, so a write here is seen by both
 //! processes on their next read.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::Extension;
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use octipus_security::crypto::sha256_hex;
@@ -150,9 +151,13 @@ pub(crate) async fn me(
     ))
 }
 
-/// `GET /api/auth/registration` (public): the mode, and whether no local
-/// account exists yet.
-pub(crate) async fn registration(State(state): State<Arc<AppState>>) -> Result<Reply, Failure> {
+/// `GET /api/auth/registration` (public): the mode, whether no local
+/// account exists yet, and whether this caller then needs the setup code.
+pub(crate) async fn registration(
+    State(state): State<Arc<AppState>>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+) -> Result<Reply, Failure> {
     let native = native(&state)?;
     let mode = native
         .settings()
@@ -168,7 +173,10 @@ pub(crate) async fn registration(State(state): State<Arc<AppState>>) -> Result<R
     let any: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE kind = 'local')")
         .fetch_one(&native.db)
         .await?;
-    Ok(Reply::ok(json!({ "mode": mode, "firstAccount": !any })))
+    let setup_code = !any && !crate::first_account::local_request(peer.as_deref(), &headers);
+    Ok(Reply::ok(
+        json!({ "mode": mode, "firstAccount": !any, "setupCodeRequired": setup_code }),
+    ))
 }
 
 /// `GET /api/auth/ws-ticket`: a 60 s session for a socket sign-in.

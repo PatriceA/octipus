@@ -8,11 +8,12 @@
 //! ([`devices::create`]); lockout counters live in `kv_store` under Node's
 //! keys (`login_attempts:<username>`), so both processes see one count.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::Extension;
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use octipus_db::kv;
@@ -544,6 +545,15 @@ fn refused(status: StatusCode, code: &str, message: &str) -> Reply {
     Reply::status(status, json!({ "error": message, "code": code }))
 }
 
+/// The first account, created from another machine without the setup code.
+fn setup_code_required() -> Reply {
+    refused(
+        StatusCode::FORBIDDEN,
+        "setup_code_required",
+        "The first account of this install needs the setup code from the server's log when it is created from another machine",
+    )
+}
+
 const INVITE_INVALID: &str = "This invite link is not valid any more (expired, used up or revoked); register without it, or ask for a new link";
 
 struct Registered {
@@ -636,12 +646,15 @@ async fn redeem(
 }
 
 /// `registerUser`, in one transaction under the registration lock.
+/// `may_be_first`: the caller may create the first account (it is on this
+/// machine or gave the setup code, [`crate::first_account`]).
 async fn register_user(
     sp: &Sp<'_>,
     username: &str,
     email: Option<&str>,
     password: &str,
     invite: Option<&str>,
+    may_be_first: bool,
 ) -> Result<Result<Registered, Reply>, Failure> {
     if let Some(message) = local_username_error(username) {
         return Ok(Err(refused(
@@ -673,6 +686,9 @@ async fn register_user(
         .fetch_one(&mut *tx)
         .await?;
     let first = locals == 0;
+    if first && !may_be_first {
+        return Ok(Err(setup_code_required()));
+    }
     if !first && mode == "closed" {
         return Ok(Err(refused(
             StatusCode::FORBIDDEN,
@@ -782,6 +798,7 @@ pub(crate) fn daily_briefing_prompt() -> String {
 pub(crate) async fn register(
     State(state): State<Arc<AppState>>,
     Extension(ClientAddr(ip)): Extension<ClientAddr>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Result<Response, Failure> {
@@ -794,6 +811,9 @@ pub(crate) async fn register(
     let password = string(&b, "password", 8, usize::MAX)?;
     let return_to = opt_string(&b, "returnTo", RETURN_TO_MAX)?;
     let invite = opt_string(&b, "inviteToken", 128)?;
+    let setup_code = opt_string(&b, "setupCode", 64)?;
+    let may_be_first = crate::first_account::local_request(peer.as_deref(), &headers)
+        || crate::first_account::matches(setup_code);
     if return_to.is_some_and(|r| !safe_return_to(r)) {
         return Ok(error(StatusCode::BAD_REQUEST, INVALID_RETURN_TO).into_response());
     }
@@ -819,7 +839,7 @@ pub(crate) async fn register(
         Err(Refusal::Fail(f)) => return Err(f),
         Err(_) => return Err(Failure::internal("no settings snapshot")),
     };
-    let user = match register_user(&sp, username, email, password, invite).await? {
+    let user = match register_user(&sp, username, email, password, invite, may_be_first).await? {
         Ok(u) => u,
         Err(reply) => return Ok(reply.into_response()),
     };

@@ -524,6 +524,9 @@ async fn serve_on(
         web_dist = ?web_dist,
         "octipus front listening"
     );
+    octipus_api::first_account::announce(&state, listener.local_addr()?).await;
+    // `security.shellSandbox=auto` checks once whether its runner starts here.
+    octipus_tools::shell::sandbox::warm_up().await;
     octipus_api::settle_previous(&state).await;
     // Only after the bind succeeded: a failed start must not consume due slots.
     let queue_pool = cron_pool.as_ref().map(|(pool, _)| pool.clone());

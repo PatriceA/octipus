@@ -823,9 +823,9 @@ Set `permissionMode: full` on the model row to restore bypass.
 Adapters that report no token usage (Mistral Vibe) are accounted
 with a character-based estimate (about four characters per token) flagged as
 `estimated` on the cost row, so token budgets and pipeline pools no longer treat
-those runs as free. The prompt handed to every CLI (and every native agent run)
-is written to `~/.octipus/prompts` as an owner-only file swept after seven days;
-turn the `agent.promptDumps` setting off to write nothing.
+those runs as free. The prompts handed to CLIs and native agent runs are not
+written to disk: the Rust backend has no prompt dumps, and the
+`agent.promptDumps` setting (off by default) has no effect.
 
 Plan mode overrides the configured vendor permission mode for the invocation.
 Native plan mode itself is not a complete shell sandbox; neither is this mapping.

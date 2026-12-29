@@ -46,12 +46,12 @@ impl SandboxMode {
     }
 
     /// Commands of this mode run on this host with the server's own rights:
-    /// the sandbox is off, or `auto` finds no runner.
+    /// the sandbox is off, or `auto` finds no runner that starts here.
     #[must_use]
     pub fn runs_unwrapped(self) -> bool {
         match self {
             Self::Off => true,
-            Self::Auto => detect_runner().is_none(),
+            Self::Auto => runner_for(self).is_none(),
             Self::Required => false,
         }
     }
@@ -117,7 +117,8 @@ pub fn detect_runner() -> Option<Detected> {
 
 /// The runner `mode` wraps commands with: none when off; under `required`
 /// the one found, which then fails loudly if it cannot run; under `auto` only
-/// one that starts a trivial command here, checked once per process.
+/// one that starts a trivial command here, checked once per process. The
+/// check can take up to five seconds: [`warm_up`] runs it at start.
 #[must_use]
 pub fn runner_for(mode: SandboxMode) -> Option<Detected> {
     match mode {
@@ -142,7 +143,14 @@ pub fn runner_for(mode: SandboxMode) -> Option<Detected> {
     }
 }
 
-/// Whether `runner` starts `true` with the namespaces a wrapped command uses.
+/// Runs the `auto` check off the async workers, so that no request waits on
+/// it (the server calls this at start).
+pub async fn warm_up() {
+    let _ = tokio::task::spawn_blocking(|| runner_for(SandboxMode::Auto)).await;
+}
+
+/// Whether `runner` starts `true` with the namespaces a wrapped command uses
+/// (the flags [`bwrap_args`] and [`firejail_args`] start every command with).
 fn runs_here(runner: &Detected) -> bool {
     let args: &[&str] = match runner.runner {
         Runner::Bwrap => &[
@@ -153,12 +161,23 @@ fn runs_here(runner: &Detected) -> bool {
             "/dev",
             "--proc",
             "/proc",
-            "--unshare-pid",
-            "--unshare-net",
             "--die-with-parent",
+            "--new-session",
+            "--unshare-pid",
+            "--unshare-uts",
+            "--unshare-ipc",
+            "--unshare-cgroup-try",
+            "--unshare-net",
             "true",
         ],
-        Runner::Firejail => &["--quiet", "--noprofile", "--net=none", "true"],
+        Runner::Firejail => &[
+            "--quiet",
+            "--noprofile",
+            "--private-tmp",
+            "--private-dev",
+            "--net=none",
+            "true",
+        ],
     };
     let Ok(mut child) = std::process::Command::new(&runner.binary)
         .args(args)

@@ -116,6 +116,34 @@ test.describe('registration modes', () => {
     await expect(page.locator('input[type="email"]')).toBeVisible();
   });
 
+  test('first account from another machine: asks for the setup code and sends it', async ({ unauthenticatedPage: page }) => {
+    await page.route('**/api/auth/registration', (route) =>
+      json(route, 200, { mode: 'open', firstAccount: true, setupCodeRequired: true }));
+    let sent: Record<string, unknown> | undefined;
+    await page.route('**/api/auth/register', (route) => {
+      sent = route.request().postDataJSON() as Record<string, unknown>;
+      return json(route, 403, { error: 'The first account of this install needs the setup code', code: 'setup_code_required' });
+    });
+    await page.goto('/login?mode=register');
+    const code = page.locator('#login-setupCode');
+    await expect(code).toBeVisible();
+    await page.locator('#login-username').fill('ada');
+    await page.locator('#login-email').fill('ada@example.com');
+    await page.locator('#login-password').fill('Secret123');
+    await page.locator('#login-confirmPassword').fill('Secret123');
+    await code.fill('abcde-fghjk');
+    await page.locator('form').getByRole('button', { name: /register|create/i }).click();
+    await expect.poll(() => sent?.setupCode).toBe('abcde-fghjk');
+  });
+
+  test('first account from this machine: no setup code field', async ({ unauthenticatedPage: page }) => {
+    await page.route('**/api/auth/registration', (route) =>
+      json(route, 200, { mode: 'open', firstAccount: true, setupCodeRequired: false }));
+    await page.goto('/login?mode=register');
+    await expect(page.locator('input[type="email"]')).toBeVisible();
+    await expect(page.locator('#login-setupCode')).toHaveCount(0);
+  });
+
   test('invite_only without an invite: "invite required", no form', async ({ unauthenticatedPage: page }) => {
     await signedOut(page, 'invite_only');
     await page.goto('/login');
