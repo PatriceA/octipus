@@ -968,7 +968,8 @@ shown as settled after 7 days without a change.
 A chat is linked to a pull request on GitHub when one of its agents opens it
 with `github.pr_create` or with `gh pr create` in `shell.run`, or when its
 owner links it. From an agent's command, only the address that ends the output
-is linked, and nothing from `--dry-run` or `--help`. By hand: `POST /api/sessions/:id/pull-requests` `{url}`, where `url` is
+is linked, and nothing from a `gh pr create` with `--dry-run` or `--help`. By
+hand: `POST /api/sessions/:id/pull-requests` `{url}`, where `url` is
 `https://github.com/<owner>/<name>/pull/<number>` (`400` otherwise; at most 20
 per chat). Linking a linked one checks it again. A pull request that a coding
 CLI opens with its own tools is not seen, so link it by hand. Other forges are
@@ -993,13 +994,14 @@ access:
 
 The chat settles when one of its pull requests merged and none is open. It
 waits while it is working or needs its owner: an agent or pipeline running,
-planning, paused or waiting for approval, a failed last run, a blocked plan
-step, a paused chat, or a pending permission request or approval. A kept
-(`pinned`) chat is not settled, and one that an open goal supervises waits for
-the goal. A merge is noted as `earlier` and settles nothing when it happened
-before the link (by GitHub's `merged_at`; a minute is allowed, ten for a link
-an agent made), before the owner's last message in the chat, or before they
-unsettled, snoozed or reactivated it.
+planning, paused or waiting for approval, a failed last run, a failed pipeline
+that no run has succeeded after, a blocked plan step, a paused chat, or a
+pending permission request or approval. A kept (`pinned`) chat is not settled,
+and one that an open goal supervises waits for the goal. A merge is noted as
+`earlier` and settles nothing when it happened before the link (by GitHub's
+`merged_at`; a minute is allowed, ten for a link an agent made), before the
+owner's last own message in the chat (a turn a monitor or a schedule started is
+not theirs), or before they unsettled, snoozed or reactivated it.
 
 `GET` and `PUT /api/me/workspaces/:id/settle-actions` `{ cleanWorktrees,
 stopProcesses }` choose what a settling chat of a personal workspace also does.
