@@ -246,6 +246,81 @@ async fn dispatch(_state: &AppState, row: &Value) -> bool {
     }
 }
 
+/// Whether mobile pushes go through the relay: `relay.push` on, the policy
+/// allows the relay and the install is enrolled (no vault read).
+pub(crate) async fn push_on(native: &Native) -> bool {
+    setting(native, "relay.push").await == Some(Value::Bool(true))
+        && !policy_off()
+        && matches!(enrolled(&native.db).await, Ok(Some(_)))
+}
+
+/// The relay half of `devices::send_to_user`: one `POST /v1/push` per device
+/// token. Returns the accepted count and the tokens the relay reported as
+/// unregistered. Never logs tokens, titles or bodies.
+pub(crate) async fn push(
+    native: &Native,
+    tokens: &[String],
+    title: &str,
+    body: &str,
+    data: &serde_json::Map<String, Value>,
+) -> (usize, Vec<String>) {
+    let (mut accepted, mut dead) = (0, Vec::new());
+    let e = match enrollment(native).await {
+        Ok(Some(e)) => e,
+        Ok(None) => return (0, dead),
+        Err(err) => {
+            tracing::warn!(err = %err, "relay push: no relay token");
+            return (0, dead);
+        }
+    };
+    let Ok(http) = client(Duration::from_secs(20)) else {
+        return (0, dead);
+    };
+    // FCM data values are strings.
+    let data: serde_json::Map<String, Value> = data
+        .iter()
+        .map(|(k, v)| {
+            let s = v.as_str().map_or_else(|| v.to_string(), str::to_owned);
+            (k.clone(), Value::String(s))
+        })
+        .collect();
+    for token in tokens {
+        let res = http
+            .post(format!("{}/v1/push", e.url))
+            .bearer_auth(&e.token)
+            .json(&json!({ "token": token, "title": title, "body": body, "data": data }))
+            .send()
+            .await;
+        let res = match res {
+            Ok(r) => r,
+            Err(err) => {
+                tracing::warn!(err = %err.without_url(), "relay push: relay not reachable");
+                break;
+            }
+        };
+        let status = res.status();
+        let answer: Value = res.json().await.unwrap_or_default();
+        match status {
+            s if s.is_success() && answer["unregistered"] == true => dead.push(token.clone()),
+            s if s.is_success() => accepted += 1,
+            // The same answer for every token: relay without push, limit, auth.
+            StatusCode::NOT_FOUND
+            | StatusCode::TOO_MANY_REQUESTS
+            | StatusCode::UNAUTHORIZED
+            | StatusCode::FORBIDDEN => {
+                tracing::warn!(status = status.as_u16(), "relay push refused");
+                break;
+            }
+            s => tracing::warn!(
+                status = s.as_u16(),
+                fcm_status = answer["fcm_status"].as_u64(),
+                "relay push rejected"
+            ),
+        }
+    }
+    (accepted, dead)
+}
+
 pub(crate) fn mount() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let route = |method, path| NativeRoute {
         method,

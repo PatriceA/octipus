@@ -111,11 +111,16 @@ async fn main() -> anyhow::Result<()> {
             tracing_subscriber::fmt()
                 .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
                 .init();
-            let relay = relay().await?;
+            let mut relay = relay().await?;
+            if let Some(path) = env("FCM_SERVICE_ACCOUNT_FILE") {
+                let push = octipus_relay::push::Push::from_file(&path)
+                    .with_context(|| format!("FCM_SERVICE_ACCOUNT_FILE {path}"))?;
+                relay.push = Some(std::sync::Arc::new(push));
+            }
             let listener = tokio::net::TcpListener::bind(&listen)
                 .await
                 .with_context(|| format!("cannot listen on {listen}"))?;
-            tracing::info!(%listen, public_url = %relay.public_url, "relay listening");
+            tracing::info!(%listen, public_url = %relay.public_url, push = relay.push.is_some(), "relay listening");
             octipus_relay::serve(relay, listener, shutdown()).await?;
         }
         Cmd::Invite { expires } => {

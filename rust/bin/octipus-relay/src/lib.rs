@@ -5,6 +5,7 @@
 //! Message bodies are never logged: only instance ids, kinds and counts.
 
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::{DefaultBodyLimit, Query, Request, State};
@@ -21,6 +22,8 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use sqlx::postgres::{PgListener, PgPoolOptions};
 use tokio::sync::broadcast::{self, error::RecvError};
+
+pub mod push;
 
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!();
 
@@ -39,6 +42,8 @@ pub struct Relay {
     pub db: PgPool,
     /// `RELAY_PUBLIC_URL`, for links later phases hand out.
     pub public_url: String,
+    /// FCM sender; `None` answers `/v1/push` with 404.
+    pub push: Option<Arc<push::Push>>,
     /// Instance ids from `LISTEN relay_queue`; an empty id wakes every poll.
     wake: broadcast::Sender<String>,
 }
@@ -63,6 +68,7 @@ impl Relay {
         Self {
             db,
             public_url,
+            push: None,
             wake,
         }
     }
@@ -182,6 +188,7 @@ pub fn router(relay: Relay) -> Router {
     let authed = Router::new()
         .route("/v1/me", get(me).delete(leave))
         .route("/v1/poll", get(poll))
+        .route("/v1/push", post(push::send))
         .route_layer(middleware::from_fn_with_state(relay.clone(), auth));
     Router::new()
         .route("/healthz", get(|| async { "ok" }))

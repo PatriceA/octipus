@@ -114,7 +114,7 @@ export function RelayTab() {
           {FEATURES.map(([key, label]) => (
             <label key={key} className="flex items-center gap-2 text-sm text-on-surface">
               <input type="checkbox" role="switch" checked={relay.features[key]} onChange={event => toggle.mutate([key, event.target.checked])} />
-              {label} <span className="text-on-surface-variant">(coming)</span>
+              {label} {key !== 'push' && <span className="text-on-surface-variant">(coming)</span>}
             </label>
           ))}
         </fieldset>

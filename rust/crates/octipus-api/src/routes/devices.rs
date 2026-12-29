@@ -621,6 +621,13 @@ struct Appwrite {
     api_key: String,
 }
 
+/// Who sends a push: own Appwrite, else own FCM, else the hosted relay.
+enum Sender<'a> {
+    Appwrite(&'a Appwrite),
+    Fcm(&'a Value),
+    Relay,
+}
+
 #[derive(Clone)]
 struct PushConfig {
     appwrite: Option<Appwrite>,
@@ -710,6 +717,17 @@ async fn load_push(native: &Native) -> PushConfig {
         shaped
     });
     PushConfig { appwrite, fcm }
+}
+
+impl PushConfig {
+    /// The hosted relay is only the fallback: an own Appwrite or FCM setup wins.
+    fn sender(&self) -> Sender<'_> {
+        match (&self.appwrite, &self.fcm) {
+            (Some(aw), _) => Sender::Appwrite(aw),
+            (None, Some(sa)) => Sender::Fcm(sa),
+            (None, None) => Sender::Relay,
+        }
+    }
 }
 
 async fn push_config(native: &Native) -> PushConfig {
@@ -862,7 +880,10 @@ pub(crate) async fn put_push_token(
         Some(aw) => appwrite_register(aw, prev.as_deref(), &user.id, token, device_name).await,
         None => None,
     };
-    let configured = cfg.appwrite.is_some() || cfg.fcm.is_some();
+    let configured = match cfg.sender() {
+        Sender::Relay => crate::hosted_relay::push_on(native).await,
+        _ => true,
+    };
     let mut out = json!({ "registered": error.is_none(), "pushConfigured": configured });
     if let Some(e) = error {
         out["error"] = e.into();
@@ -897,37 +918,42 @@ pub(crate) async fn send_to_user(
         return 0;
     }
     let cfg = push_config(native).await;
-    if let Some(aw) = &cfg.appwrite {
-        let msg = json!({
-            "messageId": uuid::Uuid::new_v4().to_string(),
-            "title": title,
-            "body": body,
-            "data": data,
-            "targets": tokens.iter().map(|t| target_id(t)).collect::<Vec<_>>(),
-            "priority": "high",
-        });
-        match appwrite_call(
-            aw,
-            reqwest::Method::POST,
-            "/messaging/messages/push",
-            Some(msg),
-        )
-        .await
-        {
-            Ok(res) if res.status().is_success() => return tokens.len(),
-            Ok(res) => {
-                let detail = http_error("Appwrite push", res).await;
-                tracing::warn!(detail, "Appwrite push rejected");
-            }
-            Err(err) => tracing::warn!(%err, "Appwrite push failed"),
+    let aw = match cfg.sender() {
+        Sender::Appwrite(aw) => aw,
+        Sender::Fcm(sa) => return fcm_send(native, sa, &tokens, title, body, data).await,
+        Sender::Relay if crate::hosted_relay::push_on(native).await => {
+            let (accepted, dead) =
+                crate::hosted_relay::push(native, &tokens, title, body, data).await;
+            drop_tokens(native, &dead).await;
+            return accepted;
         }
-        // ponytail: Appwrite delivers asynchronously, so dead tokens are not pruned here (as Node).
-        return 0;
+        Sender::Relay => return 0,
+    };
+    let msg = json!({
+        "messageId": uuid::Uuid::new_v4().to_string(),
+        "title": title,
+        "body": body,
+        "data": data,
+        "targets": tokens.iter().map(|t| target_id(t)).collect::<Vec<_>>(),
+        "priority": "high",
+    });
+    match appwrite_call(
+        aw,
+        reqwest::Method::POST,
+        "/messaging/messages/push",
+        Some(msg),
+    )
+    .await
+    {
+        Ok(res) if res.status().is_success() => return tokens.len(),
+        Ok(res) => {
+            let detail = http_error("Appwrite push", res).await;
+            tracing::warn!(detail, "Appwrite push rejected");
+        }
+        Err(err) => tracing::warn!(%err, "Appwrite push failed"),
     }
-    match &cfg.fcm {
-        Some(sa) => fcm_send(native, sa, &tokens, title, body, data).await,
-        None => 0,
-    }
+    // ponytail: Appwrite delivers asynchronously, so dead tokens are not pruned here (as Node).
+    0
 }
 
 /// The FCM v1 half of [`send_to_user`]: one send per device token; tokens
@@ -990,16 +1016,22 @@ async fn fcm_send(
             Err(err) => tracing::warn!(%err, "FCM send failed"),
         }
     }
-    if !dead.is_empty() {
-        let removed = sqlx::query("DELETE FROM push_tokens WHERE token = ANY($1)")
-            .bind(&dead)
-            .execute(&native.db)
-            .await;
-        if let Err(err) = removed {
-            tracing::warn!(%err, "Could not drop unregistered device tokens");
-        }
-    }
+    drop_tokens(native, &dead).await;
     accepted
+}
+
+/// Deletes device tokens FCM reported as gone.
+async fn drop_tokens(native: &Native, dead: &[String]) {
+    if dead.is_empty() {
+        return;
+    }
+    let removed = sqlx::query("DELETE FROM push_tokens WHERE token = ANY($1)")
+        .bind(dead)
+        .execute(&native.db)
+        .await;
+    if let Err(err) = removed {
+        tracing::warn!(%err, "Could not drop unregistered device tokens");
+    }
 }
 
 /// `DELETE /api/devices/push-token/{token}`: forget the caller's token
@@ -1034,6 +1066,24 @@ pub(crate) async fn delete_push_token(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_push_setup_wins_over_the_relay() {
+        let aw = Appwrite {
+            endpoint: "e".into(),
+            project_id: "p".into(),
+            provider_id: "v".into(),
+            api_key: "k".into(),
+        };
+        let cfg = |appwrite: Option<Appwrite>, fcm: Option<Value>| PushConfig { appwrite, fcm };
+        let sa = Some(json!({"project_id": "p"}));
+        assert!(matches!(
+            cfg(Some(aw.clone()), sa.clone()).sender(),
+            Sender::Appwrite(_)
+        ));
+        assert!(matches!(cfg(None, sa).sender(), Sender::Fcm(_)));
+        assert!(matches!(cfg(None, None).sender(), Sender::Relay));
+    }
 
     #[test]
     fn iso_and_target_ids_match_node() {

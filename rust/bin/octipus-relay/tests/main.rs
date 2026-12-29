@@ -3,6 +3,7 @@
 
 #[path = "../../../crates/octipus-db/tests/common/mod.rs"]
 mod common;
+mod push;
 
 use std::time::{Duration, Instant};
 

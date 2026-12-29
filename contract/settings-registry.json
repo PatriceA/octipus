@@ -4558,7 +4558,7 @@
       "category": "relay",
       "valueType": "boolean",
       "defaultValue": false,
-      "description": "Send mobile app pushes through the relay when no own Firebase or Appwrite push is set up (coming).",
+      "description": "Send mobile app pushes through the relay when no own Firebase or Appwrite push is set up.",
       "isSecret": false,
       "check": {
         "kind": "plain"

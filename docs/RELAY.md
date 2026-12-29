@@ -19,7 +19,7 @@ relay, and Octipus fetches them with a long-running HTTPS request.
 |---|---|---|
 | Enrollment and the message queue | Settings → Connections → Relay | available |
 | Shared Telegram bot, no BotFather setup | `relay.telegram` | coming |
-| Pushes to the official mobile app without your own Firebase project | `relay.push` | coming |
+| Pushes to the official mobile app without your own Firebase project | `relay.push` | available |
 | A public address for webhooks (GitHub, WhatsApp, Teams, …) without a tunnel | `relay.ingress` | coming |
 
 The switches are on the Relay settings page. Turning on one that is marked
@@ -78,6 +78,31 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/jso
   -d '{"invite":"<code>"}' https://octipus.example/api/admin/relay/enroll
 curl -H "Authorization: Bearer $TOKEN" https://octipus.example/api/admin/relay
 ```
+
+## Mobile pushes
+
+With `relay.push` on, an enrolled install sends notifications for the
+official Octipus mobile app through the relay, which holds the service
+account of the app's Firebase project. The app registers its device token
+with your install exactly as before; your install then calls the relay's
+`POST /v1/push` once per device token, and the relay forwards it to Firebase
+Cloud Messaging.
+
+The relay is only a fallback: an own Appwrite push setup or an own Firebase
+service account in the vault always wins, and the relay is not called. When
+Firebase reports a device token as no longer registered, the relay says so
+and your install deletes the token, as it does with an own service account.
+
+Limits per install: 300 pushes an hour (the operator can change this), a
+title of at most 200 characters, a body of at most 1000 characters and at
+most 3 KiB of data. A push over a limit is refused, never silently dropped.
+The relay does not log device tokens, titles or bodies, and Octipus pushes
+carry no answer content, only that something is waiting.
+
+Relay operators turn push on by pointing `FCM_SERVICE_ACCOUNT_FILE` at the
+service-account JSON of the app's Firebase project (a role with only
+Firebase Cloud Messaging rights is enough). Without it, `POST /v1/push`
+answers 404.
 
 ## Leave
 
