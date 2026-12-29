@@ -780,3 +780,58 @@ async fn the_memory_judge_runs_on_a_bound_plugin_model() {
     assert!(done.is_ok(), "{done:?}");
     assert_eq!(rig.hits(), 1);
 }
+
+#[tokio::test]
+async fn a_lowered_level_holds_for_the_next_request_and_a_running_agent() {
+    let rig = rig(Some(4)).await;
+    assert!(
+        !rig.bind("background", json!({ "primaryModel": MODEL }))
+            .await
+            .is_error()
+    );
+    // The row an agent took before the level changed.
+    let held = rig
+        .registry()
+        .get_bound_plugin_model(MODEL)
+        .await
+        .unwrap()
+        .unwrap();
+    let hash: String = sqlx::query_scalar(
+        "SELECT content_hash FROM plugin_packages WHERE name = 'example-provider'",
+    )
+    .fetch_one(&rig.db)
+    .await
+    .unwrap();
+    let mut headers = HeaderMap::new();
+    headers.insert(header::AUTHORIZATION, "Bearer t".parse().unwrap());
+    let reply = crate::routes::plugin_pages::test_approve(
+        State(Arc::clone(&rig.state)),
+        axum::Extension(admin()),
+        UrlPath(std::collections::HashMap::from([(
+            "name".to_owned(),
+            "example-provider".to_owned(),
+        )])),
+        axum::http::Method::PUT,
+        headers,
+        Bytes::from(json!({ "contentHash": hash, "level": 1, "connections": [] }).to_string()),
+    )
+    .await
+    .unwrap();
+    assert!(reply.status().is_success(), "{}", reply.status());
+
+    rig.ask(None, "add 2 and 3").await.unwrap();
+    assert_eq!(rig.hits(), 1);
+    let request = Request {
+        model: "example-large".into(),
+        messages: vec![Message::user("internal plan")],
+        session_id: Some(rig.session(2).await),
+        ..Request::default()
+    };
+    let refused = KeyedProvider::new(&rig.state, held)
+        .complete(&request)
+        .await
+        .unwrap_err()
+        .message;
+    assert!(refused.contains("protection level 2"), "{refused}");
+    assert_eq!(rig.hits(), 1);
+}

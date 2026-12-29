@@ -1,11 +1,11 @@
 //! A completion by a plugin's model
-//! (`docs/PLUGIN-PACKAGES.md#model-providers`). The caller has applied the
-//! protection rules; this end checks that the row is still bound and runs the
+//! (`docs/PLUGIN-PACKAGES.md#model-providers`). The caller has read the row as
+//! it is now (still bound) and applied the protection rules; this end runs the
 //! provider's tool.
 
 use std::sync::Arc;
 
-use octipus_models::registry::{ModelConfigRow, ModelRegistry};
+use octipus_models::registry::ModelConfigRow;
 use octipus_models::{ClassifiedError, Completion, FailoverReason, RecoveryAction, Request};
 use serde_json::Value;
 use tracing::Instrument as _;
@@ -19,8 +19,7 @@ fn refused(why: String) -> ClassifiedError {
 /// One completion by the plugin model `row`.
 ///
 /// # Errors
-/// A row that is bound nowhere (any more), a package that does not run, or
-/// the provider's own error.
+/// A package that does not run, or the provider's own error.
 pub(crate) async fn complete(
     state: &Arc<AppState>,
     row: &ModelConfigRow,
@@ -33,18 +32,6 @@ pub(crate) async fn complete(
             .ok_or_else(|| refused(format!("Model {} names no plugin {key}", row.name)))
     };
     let (package, provider, model) = (named("package")?, named("provider")?, named("model")?);
-    let db = state.db().map_err(|e| refused(format!("{e:?}")))?;
-    // Unbinding or disabling takes effect on the next request, mid-run too.
-    let bound = ModelRegistry::new(db.clone())
-        .get_bound_plugin_model(&row.name)
-        .await
-        .map_err(|e| refused(e.to_string()))?;
-    if bound.is_none() {
-        return Err(refused(format!(
-            "Model {} is not bound to any lane any more, or is disabled",
-            row.name
-        )));
-    }
     let runtime = state
         .plugins()
         .await

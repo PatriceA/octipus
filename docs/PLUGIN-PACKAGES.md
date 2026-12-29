@@ -1404,6 +1404,9 @@ background lane. It is never:
 Everything else that runs on a bound lane uses it: sub-agents and pipeline
 stages, mail triage, the message classifier, side questions, background jobs.
 
+Unbinding, disabling and a changed data access level apply from the next request,
+in a running agent too.
+
 A plugin's model cannot be edited or deleted on the Models page: disable it
 there, or disable or uninstall the package. Uninstalling removes its rows and
 with them the bindings, executor ones included; so does an update that no longer

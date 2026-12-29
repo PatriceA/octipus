@@ -275,6 +275,12 @@ pub(crate) async fn approve(
     put_approval(&db, &row.name, &approval, &settings).await?;
     // Tokens issued under the old approval stop now (`revokePluginTokens`).
     crate::routes::plugin_host::revoke_plugin_tokens(&row.name);
+    // The write made the running server stale, and the package's model rows
+    // carry the level: take both now.
+    rt.servers
+        .sync_with(&rt.svc)
+        .await
+        .map_err(|e| Failure::internal(e.to_string()))?;
     package_audit(
         &db,
         &user,

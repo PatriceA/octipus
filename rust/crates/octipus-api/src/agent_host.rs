@@ -560,9 +560,27 @@ impl KeyedProvider {
             .upgrade()
             .ok_or_else(|| fatal("front shut down".into()))?;
         let session = req.session_id.as_deref().or(self.session.as_deref());
+        // A plugin's row as it is now: unbinding, disabling and a changed level
+        // take effect on the next request, mid-run too.
+        let current = if self.row.provider == PLUGIN_PROVIDER {
+            let db = state.db().map_err(|e| fatal(format!("{e:?}")))?;
+            let found = ModelRegistry::new(db.clone())
+                .get_bound_plugin_model(&self.row.name)
+                .await
+                .map_err(|e| fatal(e.to_string()))?;
+            Some(found.ok_or_else(|| {
+                fatal(format!(
+                    "Model {} is not bound to any lane any more, or is disabled",
+                    self.row.name
+                ))
+            })?)
+        } else {
+            None
+        };
+        let row = current.as_ref().unwrap_or(&self.row);
         // Refused before any provider is built (instrumented.ts `prepare`).
         let user = req.user_id.as_deref();
-        let cover = egress(&state, &self.row, session, user, self.floor)
+        let cover = egress(&state, row, session, user, self.floor)
             .await
             .map_err(fatal)?;
         // A vendor CLI: never pseudonymized by Node either (`assertMayLeave` only).
@@ -571,7 +589,7 @@ impl KeyedProvider {
             let span = octipus_core::telemetry::chat("cli", &req.model, false, None);
             let out = crate::cli_host::complete(
                 &state,
-                &self.row,
+                row,
                 session,
                 self.cli.as_ref(),
                 self.media.as_deref(),
@@ -584,16 +602,15 @@ impl KeyedProvider {
             }
             return out;
         }
-        let shown =
-            crate::chat_media::hydrate(&state, &self.row, session, self.media.as_deref(), req)
-                .await
-                .map_err(fatal)?;
+        let shown = crate::chat_media::hydrate(&state, row, session, self.media.as_deref(), req)
+            .await
+            .map_err(fatal)?;
         let req = shown.as_ref().unwrap_or(req);
         // Row's `metadata.providerSettings` applied last, as `prepare` does.
-        let settings = octipus_models::ProviderSettings::from_metadata(&self.row.metadata);
+        let settings = octipus_models::ProviderSettings::from_metadata(&row.metadata);
         let applied = octipus_models::apply_provider_settings(
             req,
-            &self.row.provider,
+            &row.provider,
             settings.as_ref(),
             crate::routes::models::admin::anthropic_native(),
         )
@@ -601,7 +618,7 @@ impl KeyedProvider {
         let req = &applied;
         // A plugin's model answers through the plugin runtime, never the
         // chat's own agent (`default_instead` picked another; this holds it).
-        let plugin = self.row.provider == PLUGIN_PROVIDER;
+        let plugin = row.provider == PLUGIN_PROVIDER;
         if plugin && self.cli.as_ref().is_some_and(|c| c.root) {
             return Err(fatal(format!(
                 "{} is a plugin model, which never runs the chat's own agent",
@@ -611,12 +628,12 @@ impl KeyedProvider {
         let client = if plugin {
             None
         } else {
-            Some(provider(&state, &self.row).await.map_err(fatal)?)
+            Some(provider(&state, row).await.map_err(fatal)?)
         };
         let vertex;
-        let req = if self.row.provider == "vertex" {
+        let req = if row.provider == "vertex" {
             vertex = Request {
-                model: crate::routes::models::probe::chat_model_id(&self.row),
+                model: crate::routes::models::probe::chat_model_id(row),
                 ..req.clone()
             };
             &vertex
@@ -624,7 +641,7 @@ impl KeyedProvider {
             req
         };
         let Some(cover) = cover else {
-            return send(&state, &self.row, client.as_ref(), req).await;
+            return send(&state, row, client.as_ref(), req).await;
         };
         cover
             .read(&state, &crate::anonymize::texts(req))
@@ -632,7 +649,7 @@ impl KeyedProvider {
             .map_err(fatal)?;
         let p = cover.names;
         let out = pseudonymize_request(req, &mut lock_pseudonyms(&p));
-        let done = send(&state, &self.row, client.as_ref(), &out).await?;
+        let done = send(&state, row, client.as_ref(), &out).await?;
         Ok(restore_completion(done, &lock_pseudonyms(&p)))
     }
 }
