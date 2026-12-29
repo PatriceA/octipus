@@ -612,7 +612,7 @@ fn shown_text(role: &str, content: &str, files: bool) -> Option<String> {
         }
         senders_words(&ATTACHED_LINE.replace_all(content, ""))
     };
-    let text = redacted(&text);
+    let text = redacted(&text, false);
     let text = text.trim();
     (!text.is_empty()).then(|| text.chars().take(MAX_SHOWN_CHARS).collect())
 }
@@ -624,12 +624,14 @@ fn shown_title(title: &str) -> Option<String> {
     if title.starts_with(FILES_ONLY) || title.starts_with(AWAY_DIGEST) {
         return None;
     }
+    // A title made from a message is its first 80 units.
+    let cut = title.encode_utf16().count() >= 72;
     let title = senders_words(title);
     // A file an older client named in the message: the line breaks are gone.
     let title = title
         .split_once("Attached file: ")
         .map_or(title.as_str(), |(before, _)| before);
-    let title = redacted(without_cut_route(title));
+    let title = redacted(without_cut_route(title), cut);
     let title = title.trim();
     (!title.is_empty()).then(|| title.to_owned())
 }
@@ -731,18 +733,98 @@ static ATTACHED_LINE: LazyLock<Regex> = LazyLock::new(|| {
 
 /// Addresses that are themselves the key to a file, form, space, chat or
 /// account, up to the key: an invite is `/join/<token>`, also inside a sign-in
-/// address's `returnTo`.
+/// address's `returnTo`. Only a key of the route's own shape ([`is_key`]) is
+/// taken for one, so `app/forms/registration_form.rb` stays a path.
 static SECRET_ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(/api/media/public/|/api/feeds/calendar/|/invites/|/join/|%2[Ff]join%2[Ff]|/forms/|/guest/)[A-Za-z0-9._~%+=-]{16,}",
+        r"(/api/media/public/|/api/feeds/calendar/|/invites/|/join/|%2[Ff]join%2[Ff]|/forms/|/guest/)([A-Za-z0-9_-]{16,})",
     )
     .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
 });
 
 /// A share link's token in a query, whatever the address before it.
 static SHARE_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"([?&](?:t|vt)=)[A-Za-z0-9._~%+=-]{16,}")
+    Regex::new(r"([?&](?:t|vt)=)([A-Za-z0-9._-]{16,})")
         .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+});
+
+/// Whether `run` is a key of `length` characters (hexadecimal ones, with
+/// `hex`), `after` which only punctuation that a key may hold follows. With
+/// `cut`, the start of one counts too: a title ends where it was cut.
+fn is_key(run: &str, length: usize, hex: bool, after: &str, cut: bool) -> bool {
+    let fits = |key: &str| !hex || key.bytes().all(|c| c.is_ascii_hexdigit());
+    match run.split_at_checked(length) {
+        Some((key, rest)) => fits(key) && rest.bytes().all(|c| after.as_bytes().contains(&c)),
+        None => cut && fits(run),
+    }
+}
+
+/// `text` without the keys in its addresses. A space's invite and an
+/// artifact's share link hold 64 hexadecimal characters, a form's and a public
+/// file's 32 of base64url, a calendar feed's and a guest link's 43; a view
+/// token is a JWT. `cut`: `text` was cut off.
+fn without_keys(text: &str, cut: bool) -> String {
+    let at_end =
+        |found: &regex::Captures<'_>| cut && found[0].len() + found_at(found) == text.len();
+    let text_keys = SECRET_ADDRESS.replace_all(text, |found: &regex::Captures<'_>| {
+        let route = &found[1];
+        let (length, hex) = match route {
+            "/forms/" | "/api/media/public/" => (32, false),
+            "/api/feeds/calendar/" | "/guest/" => (43, false),
+            _ => (64, true),
+        };
+        if is_key(&found[2], length, hex, "_-", at_end(found)) {
+            format!("{route}[removed]")
+        } else {
+            found[0].to_owned()
+        }
+    });
+    let end = text_keys.len();
+    SHARE_TOKEN
+        .replace_all(&text_keys, |found: &regex::Captures<'_>| {
+            let (query, run) = (&found[1], &found[2]);
+            let cut = cut && found_at(found) + found[0].len() == end;
+            let view = run.starts_with("eyJ") && (cut || run.matches('.').count() >= 2);
+            if view || is_key(run, 64, true, "._-", cut) {
+                format!("{query}[removed]")
+            } else {
+                found[0].to_owned()
+            }
+        })
+        .into_owned()
+}
+
+fn found_at(found: &regex::Captures<'_>) -> usize {
+    found.get(0).map_or(0, |all| all.start())
+}
+
+/// Whether a `/` after `before` begins an address's path: at a word's start,
+/// after a host, or under `__artifacts__`; not inside a file's path.
+fn opens_path(before: &str) -> bool {
+    let word = before
+        .rsplit(|c: char| {
+            !c.is_ascii() || c.is_ascii_whitespace() || "()<>[]{}\"'`|,;=*!".contains(c)
+        })
+        .next()
+        .unwrap_or_default()
+        .trim_start_matches('_');
+    if word.is_empty() || word.ends_with(':') || word.ends_with("__artifacts__") {
+        return true;
+    }
+    match word.split_once("//") {
+        Some((scheme, host)) if scheme.is_empty() || scheme.ends_with(':') => {
+            !host.trim_end_matches('/').contains('/')
+        }
+        _ => HOST.is_match(word),
+    }
+}
+
+/// A host named without a scheme, maybe after a label (`see:o.example`).
+static HOST: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^(?:[^/]*:)?(?:localhost|[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)(?::[0-9]+)?$|^[A-Za-z0-9-]+:[0-9]+$",
+    )
+    .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
 });
 
 /// Whether `/a/<name>` followed by `rest` is an artifact's address. A name
@@ -770,8 +852,7 @@ fn opens_artifact(rest: &str) -> bool {
 }
 
 /// `text` with the name in every artifact address replaced. Each `/a/` is
-/// looked at by itself, also one inside another, as whatever stands before it
-/// may be a host with or without a scheme, a label or an earlier address.
+/// looked at by itself ([`opens_path`]).
 fn without_artifact_names(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut copied = 0;
@@ -782,7 +863,8 @@ fn without_artifact_names(text: &str) -> String {
         let rest = after
             .trim_start_matches(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
         let name = after.len() - rest.len();
-        if name == 0 || after.starts_with('-') || !opens_artifact(rest) {
+        if name == 0 || after.starts_with('-') || !opens_artifact(rest) || !opens_path(&text[..at])
+        {
             continue;
         }
         let start = at + "/a/".len();
@@ -795,10 +877,8 @@ fn without_artifact_names(text: &str) -> String {
 }
 
 /// `text` without the addresses a guest could open something with.
-fn redacted(text: &str) -> String {
-    let text = SECRET_ADDRESS.replace_all(text, "${1}[removed]");
-    let text = without_artifact_names(&text);
-    SHARE_TOKEN.replace_all(&text, "${1}[removed]").into_owned()
+fn redacted(text: &str, cut: bool) -> String {
+    without_artifact_names(&without_keys(text, cut))
 }
 
 /// A title may stop inside `/embed`, `/export/` or `/data/` after an artifact's

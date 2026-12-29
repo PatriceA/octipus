@@ -797,16 +797,22 @@ async fn addresses_that_are_keys_are_removed() {
     let (_pg, pool, app) = setup().await;
     let (_, guest) = link(&app, Value::Null).await;
     let key = "Kk0_-".repeat(9)[..43].to_owned();
+    let short = &key[..32];
+    let hex = "0f9a".repeat(16);
+    let view = "eyJhbGciOiJIUzI1NiJ9.eyJhaWQiOiJ4In0.c2lnbmF0dXJlc2lnbmF0dXJl";
     let addresses = [
-        format!("https://o.example/join/{key}"),
-        format!("https://o.example/login?returnTo=%2Fjoin%2F{key}"),
-        format!("https://o.example/api/invites/{key}"),
-        format!("https://o.example/a/quarterly-board?t={key}"),
+        format!("https://o.example/join/{hex}"),
+        format!("_https://o.example/join/{hex}_"),
+        format!("https://o.example/login?returnTo=%2Fjoin%2F{hex}"),
+        format!("https://o.example/api/invites/{hex}."),
+        format!("https://o.example/a/quarterly-board?t={hex}"),
+        format!("(https://o.example/x?vt={view})"),
         "https://o.example/__artifacts__/a/salary-board/embed".to_owned(),
-        format!("https://o.example/api/media/public/{key}"),
+        "o.example/a/plain-host localhost:3000/a/local-board [link](/a/linked-board)".to_owned(),
+        format!("https://o.example/api/media/public/{short}"),
         format!("https://o.example/guest/{key}"),
         format!("/api/guest/{key}"),
-        format!("https://o.example/forms/{key}"),
+        format!("https://o.example/forms/{short}"),
         format!("https://o.example/api/feeds/calendar/{key}.ics"),
     ]
     .join("\n");
@@ -815,14 +821,27 @@ async fn addresses_that_are_keys_are_removed() {
     message(&pool, CHAT, "assistant", &answer, Some("a"), json!({})).await;
     sqlx::query("UPDATE sessions SET title = $2 WHERE id = $1::uuid")
         .bind(CHAT)
-        .bind(format!("join https://o.example/join/{}", &key[..30]))
+        // Cut off, as a title made from a long first message is.
+        .bind(format!(
+            "please join us: https://o.example/join/{}",
+            &hex[..40]
+        ))
         .execute(&pool)
         .await
         .unwrap();
     let (status, body, _) = send(&app, "GET", &guest, None, Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let text = body.to_string();
-    for hidden in [&key[..16], "quarterly-board", "salary-board"] {
+    for hidden in [
+        &key[..16],
+        &hex[..16],
+        "eyJhbGci",
+        "quarterly-board",
+        "salary-board",
+        "plain-host",
+        "local-board",
+        "linked-board",
+    ] {
         assert!(!text.contains(hidden), "{hidden} in {text}");
     }
     assert!(
@@ -1152,4 +1171,18 @@ async fn a_guests_text_keeps_the_signs_it_is_written_with() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn paths_in_an_answer_are_not_taken_for_addresses() {
+    let (_pg, pool, app) = setup().await;
+    let (_, guest) = link(&app, Value::Null).await;
+    let answer = "Edit app/forms/registration_form.rb and components/forms/ContactFormFields.tsx,\n\
+                  then tests/fixtures/a/input, ./a/input and components/guest/GuestLinkSettingsPanel.tsx.\n\
+                  See docs/join/getting-started-with-spaces.md and `?t=relative_time_window`.\n\
+                  https://git.example/o/r/blob/main/tests/fixtures/a/input";
+    message(&pool, CHAT, "assistant", answer, Some("a"), json!({})).await;
+    assert_eq!(words(&app, &guest).await, [BEFORE[0], BEFORE[1], answer]);
+    let stored = "fix app/forms/registration_form";
+    assert_eq!(title(&app, &pool, &guest, stored).await, json!(stored));
 }

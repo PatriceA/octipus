@@ -49,7 +49,10 @@ It never shows:
 - settings, models, the workspace, or who you are;
 - addresses that are keys: invite, form, calendar feed, public media and other
   guest links, artifact share tokens and the name in an artifact's address are
-  replaced by `[removed]` in messages and the title. Other secrets written in the chat's words are
+  replaced by `[removed]` in messages and the title. A key is known by its
+  shape and the address it stands in, so a file path such as
+  `app/forms/registration_form.rb` is shown; a key written by itself, or
+  altered, is not recognised. Other secrets written in the chat's words are
   shown as written.
 
 The page loads no images from the chat and sends no referrer, so the link does
