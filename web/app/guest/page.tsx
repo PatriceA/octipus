@@ -2,10 +2,10 @@
 
 import { CheckCircle2, Loader2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import { CARD, PRIMARY } from '@/components/business/common';
 import { Markdown } from '@/components/ui/markdown-renderer';
-import { api, ApiError } from '@/lib/api';
+import { ApiError, getApiUrl } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
 /** `guest`: a guest wrote it, and the owner sent it on. */
@@ -19,11 +19,30 @@ const NAME_KEY = 'octipus.guest.name';
 const NO_IMAGES = { image: () => null };
 
 /**
- * `/guest/:token`: a chat its owner shared read-only (ecosystem plan E3). No
+ * A plain request: the link's token, in a header, is the only credential, so
+ * no sign-in cookie, account token or workspace header goes with it.
+ */
+async function guestFetch<T>(token: string, path: string, body?: unknown): Promise<T> {
+  const response = await fetch(`${getApiUrl()}/guest/${path}`, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'x-octipus-guest': token, ...(body ? { 'content-type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+    credentials: 'omit',
+    cache: 'no-store',
+    referrerPolicy: 'no-referrer',
+  });
+  const data = await response.json().catch(() => null) as { error?: string } | null;
+  if (!response.ok) throw new ApiError(data?.error ?? `The server answered ${response.status}.`, response.status);
+  return data as T;
+}
+
+/**
+ * `/guest#<token>`: a chat its owner shared read-only (ecosystem plan E3). No
  * sign-in: the link is the credential, and it ends after at most 24 hours. It
  * shows the chat's words, never its tools or files. A guest's message waits
  * for the owner, who sends it on or dismisses it; it never reaches the agent
- * by itself.
+ * by itself. The token stays after the `#`, so it is in no server log and no
+ * referrer.
  */
 function merge(known: GuestMessage[], more: GuestMessage[]): GuestMessage[] {
   const byId = new Map(known.map(m => [m.id, m]));
@@ -33,10 +52,14 @@ function merge(known: GuestMessage[], more: GuestMessage[]): GuestMessage[] {
 }
 
 export default function GuestPage() {
-  const { token = '' } = useParams<{ token: string }>();
-  const path = `/guest/${encodeURIComponent(token)}`;
+  const token = useLocation().hash.slice(1);
+  // Another link opened in this tab starts from nothing.
+  return <SharedChat key={token} token={token} />;
+}
+
+function SharedChat({ token }: { token: string }) {
   const [view, setView] = useState<GuestView | null>(null);
-  const [state, setState] = useState<'loading' | 'open' | 'gone'>('loading');
+  const [state, setState] = useState<'loading' | 'open' | 'gone'>(token ? 'loading' : 'gone');
   const [name, setName] = useState(() => localStorage.getItem(NAME_KEY) ?? '');
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -61,10 +84,11 @@ export default function GuestPage() {
   useEffect(() => {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    if (!token) return;
     const read = async () => {
       try {
         const after = last.current ? `?after=${encodeURIComponent(last.current)}` : '';
-        const next = await api.get<GuestView>(`${path}${after}`);
+        const next = await guestFetch<GuestView>(token, `session${after}`);
         if (stopped) return;
         // A later read repeats the minute before its cursor (a reply saved
         // late is not skipped), so messages merge by id, in the server's order.
@@ -87,7 +111,7 @@ export default function GuestPage() {
     };
     void read();
     return () => { stopped = true; clearTimeout(timer); };
-  }, [path]);
+  }, [token]);
 
   const count = view?.messages.length ?? 0;
   useEffect(() => { bottom.current?.scrollIntoView({ block: 'end' }); }, [count]);
@@ -107,7 +131,7 @@ export default function GuestPage() {
     setBusy(true);
     setError(null);
     try {
-      await api.post(path, { name: name.trim() || undefined, content: text });
+      await guestFetch(token, 'messages', { name: name.trim() || undefined, content: text });
       localStorage.setItem(NAME_KEY, name.trim());
       setText('');
       setSent(true);

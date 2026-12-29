@@ -30,6 +30,8 @@ const TEAM_CHAT: &str = "cccccccc-0000-4000-8000-0000000000ff";
 const TOKEN: &str = "octi_aliceAliceAliceAliceAliceAliceAlice";
 
 /// A request as `who` (a session token or an API token), or with no sign-in.
+/// A `uri` of `guest#<token>` is the guest page's: `GET` reads the chat and
+/// `POST` leaves a message, with the token in its header.
 async fn send(
     app: &Router,
     method: &str,
@@ -37,10 +39,7 @@ async fn send(
     who: Option<&str>,
     body: Value,
 ) -> (StatusCode, Value, axum::http::HeaderMap) {
-    let mut req = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header("content-type", "application/json");
+    let mut req = guest_request(method, uri).header("content-type", "application/json");
     if let Some(who) = who {
         req = req.header("authorization", format!("Bearer {who}"));
     }
@@ -60,6 +59,21 @@ async fn send(
     let body = serde_json::from_slice(&bytes)
         .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
     (status, body, headers)
+}
+
+fn guest_request(method: &str, uri: &str) -> axum::http::request::Builder {
+    let req = Request::builder().method(method);
+    let Some(guest) = uri.strip_prefix("guest#") else {
+        return req.uri(uri);
+    };
+    let (token, query) = guest.split_at(guest.find('?').unwrap_or(guest.len()));
+    let what = if method == "POST" {
+        "messages"
+    } else {
+        "session"
+    };
+    req.uri(format!("/api/guest/{what}{query}"))
+        .header("x-octipus-guest", token)
 }
 
 async fn exec(pool: &PgPool, sql: &str) {
@@ -143,16 +157,16 @@ fn links(chat: &str) -> String {
     format!("/api/sessions/{chat}/guest-links")
 }
 
-/// Alice's new link to her chat: `(link id, the API path a guest reads)`.
+/// Alice's new link to her chat: `(link id, the guest's `guest#<token>`)`.
 async fn link(app: &Router, body: Value) -> (String, String) {
     let (status, body, _) = send(app, "POST", &links(CHAT), Some("alice"), body).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let path = body["path"].as_str().unwrap();
-    let token = path.strip_prefix("/guest/").expect("an app page");
+    let token = path.strip_prefix("/guest#").expect("an app page");
     assert_eq!(body["url"], format!("https://o.example{path}"));
     (
         body["id"].as_str().unwrap().to_owned(),
-        format!("/api/guest/{token}"),
+        format!("guest#{token}"),
     )
 }
 
@@ -187,6 +201,17 @@ async fn a_guest_reads_the_words_only_and_its_messages_wait_for_the_owner() {
     .await
     .unwrap();
     assert!((hours - 2.0).abs() < 0.01, "{hours}");
+
+    // The token goes in a header: no path holds it, and without it there is
+    // no link.
+    let token = guest.trim_start_matches("guest#");
+    for path in [
+        "/api/guest/session".to_owned(),
+        format!("/api/guest/{token}"),
+    ] {
+        let (status, _, _) = send(&app, "GET", &path, None, Value::Null).await;
+        assert_ne!(status, StatusCode::OK, "{path}");
+    }
 
     // With no sign-in: the title and the two messages' words, nothing else.
     let (status, body, headers) = send(&app, "GET", &guest, None, Value::Null).await;
@@ -363,8 +388,8 @@ async fn a_link_stops_when_revoked_expired_protected_or_turned_off() {
     assert_eq!(status, StatusCode::OK);
     for gone in [
         guest.clone(),
-        format!("/api/guest/{}", "a".repeat(43)),
-        "/api/guest/short".to_owned(),
+        format!("guest#{}", "a".repeat(43)),
+        "guest#short".to_owned(),
     ] {
         assert_eq!(
             ok(app.clone(), gone.clone()).await,
@@ -702,15 +727,13 @@ async fn a_huge_body_is_refused_before_the_token_is_looked_at() {
     let (_pg, _pool, app) = setup().await;
     let (_, guest) = link(&app, Value::Null).await;
     let huge = json!({ "content": "x".repeat(100_000) });
-    for path in [guest.clone(), format!("/api/guest/{}", "a".repeat(43))] {
+    for path in [guest.clone(), format!("guest#{}", "a".repeat(43))] {
         let (status, _, _) = send(&app, "POST", &path, None, huge.clone()).await;
         assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{path}");
     }
     // The longest message fits, also with every character escaped.
     let escaped = format!("{{\"content\":\"{}\"}}", "\\ud83d\\ude00".repeat(4_000));
-    let mut req = Request::builder()
-        .method("POST")
-        .uri(&guest)
+    let mut req = guest_request("POST", &guest)
         .header("content-type", "application/json")
         .body(Body::from(escaped))
         .unwrap();
@@ -805,6 +828,8 @@ async fn addresses_that_are_keys_are_removed() {
         "https://o.example/__artifacts__/a/salary-board/embed".to_owned(),
         format!("https://o.example/api/media/public/{key}"),
         format!("https://o.example/guest/{key}"),
+        format!("https://o.example/guest#{key}"),
+        format!("https://o.example/login?returnTo=%2Fguest%23{key}"),
         format!("/api/guest/{key}"),
         format!("https://o.example/forms/{key}"),
         format!("https://o.example/api/feeds/calendar/{key}.ics"),
@@ -936,7 +961,7 @@ async fn a_level_raised_and_not_yet_stored_stops_a_link() {
     .await;
     let (status, body, _) = send(&app, "POST", &links(RAISED), Some("alice"), Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let guest = format!("/api{}", body["path"].as_str().unwrap());
+    let guest = body["path"].as_str().unwrap()[1..].to_owned();
     assert_eq!(words(&app, &guest).await, Vec::<String>::new());
     // Its write reaches no database.
     let nowhere = sqlx::postgres::PgPoolOptions::new()

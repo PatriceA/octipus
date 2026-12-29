@@ -12,8 +12,12 @@ test.describe('guest link page', () => {
     const asked: string[] = [];
     let left: unknown = null;
     let later = false;
-    await page.route(`**/api/guest/${TOKEN}**`, async route => {
+    await page.route('**/api/guest/*', async route => {
+      // The token is in a header only, and nothing of a sign-in goes with it.
+      expect(route.request().headers()['x-octipus-guest']).toBe(TOKEN);
+      expect(route.request().headers().authorization).toBeUndefined();
       const url = new URL(route.request().url());
+      expect(url.href).not.toContain(TOKEN);
       if (route.request().method() === 'POST') {
         left = route.request().postDataJSON();
         return json(route, 200, { id: 'gm-1', status: 'waiting' });
@@ -33,7 +37,7 @@ test.describe('guest link page', () => {
         ];
       return json(route, 200, { title: 'Pricing page', expiresAt: ENDS, messages, waiting: 0 });
     });
-    await page.goto(`/guest/${TOKEN}`);
+    await page.goto(`/guest#${TOKEN}`);
     await expect(page.getByRole('heading', { name: 'Pricing page' })).toBeVisible();
     const list = page.getByRole('list', { name: 'Messages' });
     await expect(list).toContainText('Draft the pricing page');
@@ -59,7 +63,7 @@ test.describe('guest link page', () => {
 
   test('an ended link says so', async ({ unauthenticatedPage: page }) => {
     await page.route('**/api/guest/**', route => json(route, 404, { error: 'Not found' }));
-    await page.goto(`/guest/${TOKEN}`);
+    await page.goto(`/guest#${TOKEN}`);
     await expect(page.getByTestId('guest-gone')).toBeVisible();
   });
 });
@@ -85,7 +89,7 @@ test('the owner makes a link, and sends or dismisses a guest\'s message', async 
     if (method === 'POST') {
       made = route.request().postDataJSON();
       state.links = [{ id: 'l2', createdAt: AT, expiresAt: ENDS, lastReadAt: null }];
-      return json(route, 200, { id: 'l2', path: `/guest/${TOKEN}`, url: `https://o.example/guest/${TOKEN}`, expiresAt: ENDS });
+      return json(route, 200, { id: 'l2', path: `/guest#${TOKEN}`, url: `https://o.example/guest#${TOKEN}`, expiresAt: ENDS });
     }
     if (method === 'DELETE') {
       state.links = [];
@@ -117,7 +121,7 @@ test('the owner makes a link, and sends or dismisses a guest\'s message', async 
 
   await panel.getByLabel('Ends after').selectOption('4');
   await panel.getByRole('button', { name: 'Make a link' }).click();
-  await expect(panel.getByLabel('Guest link', { exact: true })).toHaveValue(`https://o.example/guest/${TOKEN}`);
+  await expect(panel.getByLabel('Guest link', { exact: true })).toHaveValue(`https://o.example/guest#${TOKEN}`);
   expect(made).toEqual({ hours: 4 });
   await expect(panel.getByRole('region', { name: 'Live guest links' })).toContainText('not opened yet');
   await panel.getByRole('button', { name: 'Revoke' }).click();

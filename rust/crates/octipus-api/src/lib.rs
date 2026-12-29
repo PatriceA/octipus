@@ -1453,11 +1453,11 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             post(routes::guest_links::decide),
         ),
         (
-            route("GET", "/api/guest/{token}", guest),
+            route("GET", "/api/guest/session", guest),
             get(routes::guest_links::read),
         ),
         (
-            route("POST", "/api/guest/{token}", guest),
+            route("POST", "/api/guest/messages", guest),
             // Anyone at all may call this, so it reads little.
             post(routes::guest_links::leave).layer(axum::extract::DefaultBodyLimit::max(
                 routes::guest_links::MAX_BODY,

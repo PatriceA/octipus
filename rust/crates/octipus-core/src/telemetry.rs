@@ -123,7 +123,6 @@ pub fn redact_path(path: &str) -> String {
     for prefix in [
         "/api/media/public/",
         "/api/feeds/calendar/",
-        "/api/guest/",
         "/api/invites/",
         "/api/forms/",
     ] {

@@ -1,14 +1,18 @@
 //! Guest links for a session (ecosystem plan E3): a read-only link to one of
-//! the owner's chats, at `/guest/<token>` in the app, that ends after at most
+//! the owner's chats, at `/guest#<token>` in the app, that ends after at most
 //! 24 hours. Whoever has it reads the chat's words, never its tools, files,
-//! thoughts or settings (`GET /api/guest/{token}`), and can leave a message
-//! (`POST /api/guest/{token}`). A guest's message never reaches the agent by
+//! thoughts or settings (`GET /api/guest/session`), and can leave a message
+//! (`POST /api/guest/messages`). A guest's message never reaches the agent by
 //! itself: it waits until the owner dismisses it or sends it. Sent, it is a
 //! turn of the owner's whose message is marked as the guest's, never as the
 //! owner's own words.
 //!
 //! The link is the only credential, so only its hash is stored and only the
-//! owner in person makes or revokes one. It covers the owner's personal
+//! owner in person makes or revokes one. The token is in the page address
+//! after `#`, which a browser sends to no server, and goes from there to the
+//! API in the [`TOKEN_HEADER`] header, so no access log has it.
+//!
+//! A link covers the owner's personal
 //! chats below protection level 3 and not labelled secret: a space's chat
 //! would keep going to someone who has left the space, and a room is not
 //! one person's to share. Every read checks that again, so a chat moved to a
@@ -20,7 +24,7 @@ use std::sync::{Arc, LazyLock};
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use octipus_agent::service::{GuestWords, MessageOptions, TurnOptions};
 use octipus_models::js;
@@ -38,9 +42,11 @@ use crate::routes::agents::host;
 use crate::routes::channels::media::senders_words;
 use crate::routes::sessions::{find_scoped, is_shared_workspace, may_act};
 
-/// The public API path; the app's page is [`PAGE`].
+/// The public API paths' start; the app's page is [`PAGE`].
 pub(crate) const PATH: &str = "/api/guest/";
-const PAGE: &str = "/guest/";
+const PAGE: &str = "/guest#";
+/// The request header a guest page sends the link's token in.
+const TOKEN_HEADER: &str = "x-octipus-guest";
 const SETTING: &str = "sessions.guestLinks";
 /// The longest a link lasts (24 hours), and the most live links one chat has.
 const MAX_MINUTES: i32 = 24 * 60;
@@ -498,10 +504,15 @@ const NOT_COMPANION: &str = "NOT EXISTS (SELECT 1 FROM companion_settings c
     AND coalesce(s.context->'companionSupervisor', 'false'::jsonb)
         IN ('false'::jsonb, 'null'::jsonb)";
 
-/// The link `token` while it may be used. A link that was never made, was
+/// The link whose token the request carries, while it may be used. A link that was never made, was
 /// revoked or has expired, of a chat no longer shareable or of an account
 /// turned off, is the same `None`.
-async fn live(db: &PgPool, token: &str, read: bool) -> Result<Option<Live>, Failure> {
+async fn live(db: &PgPool, headers: &HeaderMap, read: bool) -> Result<Option<Live>, Failure> {
+    let token = headers
+        .get(TOKEN_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    // Every token is 32 bytes in base64url.
     if token.len() != 43
         || !token
             .bytes()
@@ -552,20 +563,20 @@ fn gone() -> Response {
     private(not_found())
 }
 
-/// `GET /api/guest/{token}?after=<messageId>`: the chat's title and words.
+/// `GET /api/guest/session?after=<messageId>`: the chat's title and words.
 /// Without `after`, its latest messages; with it, the ones that came since.
 /// Only the user's and the agent's text: no tool calls, tool output, system
 /// rows, files or metadata.
 pub(crate) async fn read(
     State(state): State<Arc<AppState>>,
-    Path(token): Path<String>,
+    headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Result<Response, Failure> {
     if !enabled(&state).await {
         return Ok(gone());
     }
     let db = state.db()?;
-    let Some((link, sid, title, expires)) = live(db, &token, true).await? else {
+    let Some((link, sid, title, expires)) = live(db, &headers, true).await? else {
         return Ok(gone());
     };
     let after = query.as_deref().and_then(|q| {
@@ -756,7 +767,7 @@ static ATTACHED_LINE: LazyLock<Regex> = LazyLock::new(|| {
 /// address's `returnTo`.
 static SECRET_ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(/api/media/public/|/api/feeds/calendar/|/invites/|/join/|%2[Ff]join%2[Ff]|/forms/|/guest/)[A-Za-z0-9._~%+=-]{16,}",
+        r"(/api/media/public/|/api/feeds/calendar/|/invites/|/join/|%2[Ff]join%2[Ff]|/forms/|/guest/|(?:/|%2[Ff])guest(?:#|%23))[A-Za-z0-9._~%+=-]{16,}",
     )
     .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
 });
@@ -839,18 +850,18 @@ fn without_cut_route(title: &str) -> &str {
     }
 }
 
-/// `POST /api/guest/{token}` `{ name?, content }`: a guest's message, kept for
+/// `POST /api/guest/messages` `{ name?, content }`: a guest's message, kept for
 /// the owner. It never reaches the agent on its own.
 pub(crate) async fn leave(
     State(state): State<Arc<AppState>>,
-    Path(token): Path<String>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, Failure> {
     if !enabled(&state).await {
         return Ok(gone());
     }
     let db = state.db()?;
-    let Some((link, sid, _, _)) = live(db, &token, false).await? else {
+    let Some((link, sid, _, _)) = live(db, &headers, false).await? else {
         return Ok(gone());
     };
     let parsed: Value =

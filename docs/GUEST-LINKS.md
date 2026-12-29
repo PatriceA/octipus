@@ -25,7 +25,7 @@ administrator acting as you.
 
 ## What a guest sees
 
-The page `/guest/<token>` shows the chat's title and its messages: what you
+The page `/guest#<token>` shows the chat's title and its messages: what you
 wrote and what the agent answered. It looks for new messages every few seconds.
 It never shows:
 
@@ -84,6 +84,13 @@ link to the chat. The chat's header shows **1 guest message**. The button opens
 The owner's page checks for new guest messages every 20 seconds while a link is
 live or a message waits.
 
+## The address
+
+The link is `<your Octipus>/guest#<token>`. The token is 256 random bits and
+the server keeps only its SHA-256. A browser does not send the part after `#`
+to a server, so it is in no access log of a proxy and in no referrer; the page
+sends it to the API in the `x-octipus-guest` header.
+
 ## Which chats can be shared
 
 Your own personal chats. These cannot be shared:
@@ -133,7 +140,7 @@ nothing until it is on again. An operator can lock it in the managed policy file
 | `POST /api/sessions/{id}/guest-links` `{ hours? }` | the owner, signed in to the app | a new link: `{ id, path, url, expiresAt }`. `hours` is clamped to 1 minute … 24 hours (default 24) |
 | `DELETE /api/sessions/{id}/guest-links/{linkId}` | the owner, signed in to the app | revokes the link |
 | `POST /api/sessions/{id}/guest-messages/{messageId}` `{ status: "sent" \| "edit" \| "dismissed" }` | the owner, signed in to the app | decides a waiting message: `sent` runs it as a turn marked as the guest's, `edit` only takes it off the list for you to write |
-| `GET /api/guest/{token}?after={messageId}` | anyone with the link | `{ title, expiresAt, messages, waiting }` (a guest's sent message has `guest: true`): the latest 100 messages, or up to 200 after `after` (the latest again if that message is gone); at most 500,000 bytes of text in all |
-| `POST /api/guest/{token}` `{ name?, content }` | anyone with the link | leaves a message for the owner |
+| `GET /api/guest/session?after={messageId}` | anyone with the link, its token in `x-octipus-guest` | `{ title, expiresAt, messages, waiting }` (a guest's sent message has `guest: true`): the latest 100 messages, or up to 200 after `after` (the latest again if that message is gone); at most 500,000 bytes of text in all |
+| `POST /api/guest/messages` `{ name?, content }` | anyone with the link, its token in `x-octipus-guest` | leaves a message for the owner |
 
 A link that does not work is always the same `404`, whatever the reason.

@@ -11,6 +11,7 @@ labels reflect blast radius, not contract guarantees.
 
 - **Guest links.** Share one of your personal chats read-only with someone
   without an account, for up to 24 hours (Session tools → Guest links). The
+  link's token is after `#` and sent in a header, so no access log has it. The
   guest sees the chat's words, never its tools or files, and can leave you a
   message that waits until you send it on or dismiss it; you are notified
   when a batch of them arrives. A message you send

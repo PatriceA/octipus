@@ -907,12 +907,12 @@
     },
     {
       "method": "GET",
-      "path": "/api/guest/{token}",
+      "path": "/api/guest/session",
       "group": "guest-links"
     },
     {
       "method": "POST",
-      "path": "/api/guest/{token}",
+      "path": "/api/guest/messages",
       "group": "guest-links"
     },
     {
