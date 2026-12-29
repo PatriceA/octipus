@@ -21,7 +21,7 @@ test('the first visitor becomes admin, sets up a model and gets an answer', asyn
   await guide.getByLabel(/^Ollama model/).fill('fake-model');
   await guide.getByRole('button', { name: 'See my plan' }).click();
   await guide.getByRole('button', { name: 'Go, set it up' }).click();
-  const done = guide.getByRole('list', { name: 'What was done' });
+  const done = guide.getByRole('list', { name: 'Setup results' });
   await expect(done).toBeVisible();
   await expect(done.locator('li:not([data-status="done"])')).toHaveCount(0);
 
