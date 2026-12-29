@@ -2,8 +2,10 @@
 //! `wrapCommand`, Linux runners) and the operator's SSH agent it may reach
 //! (src/security/shell-ssh-agent.ts).
 //!
-//! `security.shellSandbox`: `off` runs unwrapped; `auto` wraps when bwrap or
-//! firejail is found at a known system path and runs unwrapped otherwise;
+//! `security.shellSandbox`: `off` runs unwrapped; `auto` (the default since
+//! 2026-12-29) wraps when bwrap or firejail is found at a known system path
+//! and starts a trivial command, and runs unwrapped otherwise (a container
+//! whose seccomp profile refuses user namespaces has bwrap that cannot run);
 //! `required` refuses when none is found. sandbox-exec (macOS) and the
 //! Windows `AppContainer` runner are not ported: the shell tool uses
 //! sandbox-exec only under `required`, so there this refuses as if no runner
@@ -28,7 +30,7 @@ impl SandboxMode {
     #[must_use]
     pub fn from_setting(v: Option<&str>) -> Self {
         match v {
-            Some("auto") => Self::Auto,
+            None | Some("auto") => Self::Auto,
             Some("required") => Self::Required,
             _ => Self::Off,
         }
@@ -111,6 +113,76 @@ pub fn detect_runner() -> Option<Detected> {
             })
         })
         .clone()
+}
+
+/// The runner `mode` wraps commands with: none when off; under `required`
+/// the one found, which then fails loudly if it cannot run; under `auto` only
+/// one that starts a trivial command here, checked once per process.
+#[must_use]
+pub fn runner_for(mode: SandboxMode) -> Option<Detected> {
+    match mode {
+        SandboxMode::Off => None,
+        SandboxMode::Required => detect_runner(),
+        SandboxMode::Auto => {
+            static WORKING: OnceLock<Option<Detected>> = OnceLock::new();
+            WORKING
+                .get_or_init(|| {
+                    let found = detect_runner()?;
+                    if runs_here(&found) {
+                        return Some(found);
+                    }
+                    tracing::warn!(
+                        runner = %found.binary,
+                        "security.shellSandbox=auto: the sandbox runner is installed but cannot start a command here (in Docker the default seccomp profile refuses user namespaces); shell commands run unsandboxed"
+                    );
+                    None
+                })
+                .clone()
+        }
+    }
+}
+
+/// Whether `runner` starts `true` with the namespaces a wrapped command uses.
+fn runs_here(runner: &Detected) -> bool {
+    let args: &[&str] = match runner.runner {
+        Runner::Bwrap => &[
+            "--ro-bind",
+            "/",
+            "/",
+            "--dev",
+            "/dev",
+            "--proc",
+            "/proc",
+            "--unshare-pid",
+            "--unshare-net",
+            "--die-with-parent",
+            "true",
+        ],
+        Runner::Firejail => &["--quiet", "--noprofile", "--net=none", "true"],
+    };
+    let Ok(mut child) = std::process::Command::new(&runner.binary)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if std::time::Instant::now() < until => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
 }
 
 /// An operator-approved CLI executable (`security.cliRuntimes`), checked
@@ -629,12 +701,7 @@ pub fn wrap_with(
 /// # Errors
 /// As [`wrap_with`].
 pub fn wrap_command(argv: Vec<String>, options: &WrapOptions) -> Result<Wrapped, String> {
-    let detected = if options.mode == SandboxMode::Off {
-        None
-    } else {
-        detect_runner()
-    };
-    wrap_with(argv, options, detected)
+    wrap_with(argv, options, runner_for(options.mode))
 }
 
 #[cfg(test)]
@@ -656,6 +723,38 @@ mod tests {
             runner: Runner::Bwrap,
             binary: "/usr/bin/bwrap".into(),
         }
+    }
+
+    #[test]
+    fn auto_uses_a_runner_only_when_it_starts_a_command() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let fake = |name: &str, body: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            Detected {
+                runner: Runner::Bwrap,
+                binary: path.to_string_lossy().into_owned(),
+            }
+        };
+        // Runs the command it is given, as a working bwrap does.
+        assert!(runs_here(&fake(
+            "works",
+            r#"for a; do last=$a; done; exec "$last""#
+        )));
+        // Refused user namespaces, as under Docker's default seccomp profile.
+        assert!(!runs_here(&fake(
+            "refused",
+            "echo 'bwrap: No permissions' >&2; exit 1"
+        )));
+        assert!(!runs_here(&Detected {
+            runner: Runner::Bwrap,
+            binary: dir.path().join("missing").to_string_lossy().into_owned(),
+        }));
+        assert!(runner_for(SandboxMode::Off).is_none());
+        assert_eq!(SandboxMode::from_setting(None), SandboxMode::Auto);
+        assert_eq!(SandboxMode::from_setting(Some("off")), SandboxMode::Off);
     }
 
     #[test]

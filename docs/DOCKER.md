@@ -51,6 +51,12 @@ For manual Docker setup, supply `MASTER_KEY`, `JWT_SECRET`, `SESSION_SECRET` and
 | Host Web UI | 3017 | Web UI and API (internal 3005) | `OCTIPUS_WEB_PORT` |
 | Host PostgreSQL | 5442 | Database | `POSTGRES_PORT` |
 
+Compose publishes these ports on `127.0.0.1` only, so the install is reachable
+from this machine and not from the network. To reach it from other machines,
+set `OCTIPUS_BIND=0.0.0.0` (or a LAN address) in the shell or a `.env` next to
+`docker-compose.yml`, preferably behind a reverse proxy with TLS, and create the
+first account before you do. PostgreSQL always stays on `127.0.0.1`.
+
 ## Volumes
 
 | Volume | Container Path | Purpose |

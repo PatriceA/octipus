@@ -591,7 +591,7 @@ async fn directory_error(directory: &str, cwd: &str, check: &EnvironmentCheck) -
     }
     let unwrapped = match check.sandbox_mode {
         SandboxMode::Off => true,
-        SandboxMode::Auto => detect_runner().is_none(),
+        SandboxMode::Auto => crate::shell::sandbox::runner_for(SandboxMode::Auto).is_none(),
         SandboxMode::Required => false,
     };
     let result = if unwrapped {

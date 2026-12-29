@@ -23,8 +23,8 @@ services:
         required: false
     ports:
       # The web app is served on the API port; the old web port maps there too.
-      - "${OCTIPUS_API_PORT:-3015}:3005"
-      - "${OCTIPUS_WEB_PORT:-3017}:3005"
+      - "${OCTIPUS_BIND:-127.0.0.1}:${OCTIPUS_API_PORT:-3015}:3005"
+      - "${OCTIPUS_BIND:-127.0.0.1}:${OCTIPUS_WEB_PORT:-3017}:3005"
     environment:
       - DATABASE_URL=postgresql://octipus:${POSTGRES_PASSWORD:-octipus}@octipus-db:5432/octipus
       - MASTER_KEY=${MASTER_KEY}
@@ -65,7 +65,7 @@ services:
     volumes:
       - octipus-pgdata18:/var/lib/postgresql
     ports:
-      - "${POSTGRES_PORT:-5442}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5442}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U octipus"]
       interval: 5s

@@ -94,6 +94,10 @@ Changes to the web frontend hot-reload in the window. The backend must already
 be running elsewhere (`octi start` or a remote URL — the app prompts you for it
 on first launch).
 
+A release build of the server does not accept the dev server's origin
+(`http://localhost:3008`); only a debug build does. Against a release server,
+add it to `CORS_ORIGINS` while you develop.
+
 ### Build a distributable bundle
 
 ```bash

@@ -144,7 +144,7 @@ package's server if its configuration changed.
 
 The sandbox is one of the four hard boundaries ([Trust and threat
 model](#trust-and-threat-model)). It is set apart from the agent shells'
-`security.shellSandbox` (off by default): **`plugins.sandbox`** decides for
+`security.shellSandbox` (`auto` by default): **`plugins.sandbox`** decides for
 plugin package servers (env `PLUGINS_SANDBOX`).
 
 | `plugins.sandbox` | A package from the marketplace | Any other package |

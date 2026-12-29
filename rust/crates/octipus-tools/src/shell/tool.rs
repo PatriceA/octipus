@@ -299,9 +299,7 @@ impl Shell {
             return Ok(None);
         };
         let mode = options.sandbox_mode;
-        let runner = (mode != SandboxMode::Off)
-            .then(super::sandbox::detect_runner)
-            .flatten();
+        let runner = super::sandbox::runner_for(mode);
         if runner.is_some() && !options.allow_network {
             return Ok(None);
         }

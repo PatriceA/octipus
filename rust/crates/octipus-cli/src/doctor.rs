@@ -175,8 +175,8 @@ fn check_vault_keys(project: &Path) -> Check {
 
 fn check_shell_sandbox(project: &Path, env: &Env) -> Check {
     let text = env_file(project).unwrap_or_default();
-    let mode = env_line(&text, "SHELL_SANDBOX").map_or("off", str::trim);
-    let mode = if mode.is_empty() { "off" } else { mode };
+    let mode = env_line(&text, "SHELL_SANDBOX").map_or("auto", str::trim);
+    let mode = if mode.is_empty() { "auto" } else { mode };
     let runner = ["bwrap", "firejail"].into_iter().find(|r| on_path(env, r));
     if mode == "off" {
         return match runner {
