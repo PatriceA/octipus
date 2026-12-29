@@ -247,6 +247,35 @@ impl Rig {
         .unwrap()
     }
 
+    /// An admin's data access approval of the package at `level`.
+    async fn approve(
+        &self,
+        level: u8,
+    ) -> Result<axum::response::Response, crate::pipeline::Failure> {
+        let hash: String = sqlx::query_scalar(
+            "SELECT content_hash FROM plugin_packages WHERE name = 'example-provider'",
+        )
+        .fetch_one(&self.db)
+        .await
+        .unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::AUTHORIZATION, "Bearer t".parse().unwrap());
+        crate::routes::plugin_pages::test_approve(
+            State(Arc::clone(&self.state)),
+            axum::Extension(admin()),
+            UrlPath(std::collections::HashMap::from([(
+                "name".to_owned(),
+                "example-provider".to_owned(),
+            )])),
+            axum::http::Method::PUT,
+            headers,
+            Bytes::from(
+                json!({ "contentHash": hash, "level": level, "connections": [] }).to_string(),
+            ),
+        )
+        .await
+    }
+
     async fn session(&self, level: i32) -> String {
         let id = uuid::Uuid::new_v4().to_string();
         sqlx::query(
@@ -796,27 +825,7 @@ async fn a_lowered_level_holds_for_the_next_request_and_a_running_agent() {
         .await
         .unwrap()
         .unwrap();
-    let hash: String = sqlx::query_scalar(
-        "SELECT content_hash FROM plugin_packages WHERE name = 'example-provider'",
-    )
-    .fetch_one(&rig.db)
-    .await
-    .unwrap();
-    let mut headers = HeaderMap::new();
-    headers.insert(header::AUTHORIZATION, "Bearer t".parse().unwrap());
-    let reply = crate::routes::plugin_pages::test_approve(
-        State(Arc::clone(&rig.state)),
-        axum::Extension(admin()),
-        UrlPath(std::collections::HashMap::from([(
-            "name".to_owned(),
-            "example-provider".to_owned(),
-        )])),
-        axum::http::Method::PUT,
-        headers,
-        Bytes::from(json!({ "contentHash": hash, "level": 1, "connections": [] }).to_string()),
-    )
-    .await
-    .unwrap();
+    let reply = rig.approve(1).await.unwrap();
     assert!(reply.status().is_success(), "{}", reply.status());
 
     rig.ask(None, "add 2 and 3").await.unwrap();
@@ -863,4 +872,32 @@ async fn a_plugin_model_is_no_chat_model_and_its_tool_is_no_agent_tool() {
         .to_string();
     assert!(refused.contains("is not a tool"), "{refused}");
     assert_eq!(rig.hits(), 0);
+}
+
+#[tokio::test]
+async fn an_approval_is_audited_and_resets_what_was_read_though_the_sync_fails() {
+    let rig = rig(Some(4)).await;
+    // The approval itself leaves the model rows alone; the sync after it cannot.
+    sqlx::raw_sql(
+        "INSERT INTO kv_store (key, value) VALUES ('plugin-read-level:example-provider:u', '2');
+         CREATE FUNCTION no_models() RETURNS trigger LANGUAGE plpgsql
+             AS $$ BEGIN RAISE 'models are locked'; END $$;
+         CREATE TRIGGER no_models BEFORE DELETE ON model_config
+             FOR EACH STATEMENT EXECUTE FUNCTION no_models();",
+    )
+    .execute(&rig.db)
+    .await
+    .unwrap();
+    let failed = format!("{:?}", rig.approve(1).await.err());
+    assert!(failed.contains("models are locked"), "{failed}");
+    let left: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM audit_log WHERE resource_id = 'example-provider'
+                    AND details->>'op' = 'data_access_approved'),
+                (SELECT count(*) FROM kv_store
+                    WHERE key LIKE 'plugin-read-level:example-provider:%')",
+    )
+    .fetch_one(&rig.db)
+    .await
+    .unwrap();
+    assert_eq!(left, (1, 0), "audit rows, read levels kept");
 }

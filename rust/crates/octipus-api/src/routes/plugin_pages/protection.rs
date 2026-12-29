@@ -275,12 +275,6 @@ pub(crate) async fn approve(
     put_approval(&db, &row.name, &approval, &settings).await?;
     // Tokens issued under the old approval stop now (`revokePluginTokens`).
     crate::routes::plugin_host::revoke_plugin_tokens(&row.name);
-    // The write made the running server stale, and the package's model rows
-    // carry the level: take both now.
-    rt.servers
-        .sync_with(&rt.svc)
-        .await
-        .map_err(|e| Failure::internal(e.to_string()))?;
     package_audit(
         &db,
         &user,
@@ -301,6 +295,13 @@ pub(crate) async fn approve(
         .bind(pattern)
         .execute(&db)
         .await?;
+    // The write made the running server stale, and the package's model rows
+    // carry the level: take both now. Last, so that a failed sync or a caller
+    // that goes away leaves the audit and the reset above done.
+    rt.servers
+        .sync_with(&rt.svc)
+        .await
+        .map_err(|e| Failure::internal(e.to_string()))?;
     Ok(ok(view_with(&row, Some(&approval))))
 }
 
