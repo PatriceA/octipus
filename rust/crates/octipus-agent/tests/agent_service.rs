@@ -1077,6 +1077,39 @@ impl SpawnAdmission for NoQuota {
     }
 }
 
+/// A chat with a generic name is named after what its owner wrote, never
+/// after a prompt nobody typed.
+#[tokio::test]
+async fn a_scheduled_turns_prompt_does_not_name_the_chat() {
+    let model = Scripted {
+        replies: Arc::new(Mutex::new(VecDeque::from([
+            "done".to_owned(),
+            "done".to_owned(),
+        ]))),
+        ..Scripted::default()
+    };
+    let rig = Rig::new(ScriptedFactory(model), 4);
+    let scheduled = MessageOptions {
+        channel: Some("hook".into()),
+        internal: InternalTurn {
+            hook_id: Some("h1".into()),
+            ..InternalTurn::default()
+        },
+        ..MessageOptions::default()
+    };
+    let title = || rig.store.sessions.lock().unwrap()[SESSION].0.title.clone();
+    rig.service
+        .handle_message(SESSION, USER, "Nightly digest of everything.", scheduled)
+        .await
+        .unwrap();
+    assert_eq!(title().as_deref(), Some("api conversation"));
+    rig.service
+        .handle_message(SESSION, USER, "Plan the launch.", MessageOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(title().as_deref(), Some("Plan the launch."));
+}
+
 #[tokio::test]
 async fn refusals_budgets_guards_and_fallbacks_answer_like_node() {
     // A quota refusal is answered with its text, stored with `metadata.limit`.

@@ -1432,7 +1432,9 @@ impl<F: RootAgentFactory> AgentService<F> {
         let fail = TurnError::Failed;
 
         // Auto-title a session with a generic name.
+        // Not after a prompt nobody typed: a guest link shows the title.
         if monitor_generation.is_none()
+            && !not_typed(opts)
             && is_generic_title(session.title.as_deref().unwrap_or_default())
         {
             let auto = crate::text::js_slice(message, 0, 80).replace('\n', " ");

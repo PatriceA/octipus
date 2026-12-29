@@ -35,6 +35,10 @@ It never shows:
   in the title). An answer that names a file in its own words is shown as is;
 - what a monitor observed: its wake-ups and its notices (the agent's answer to
   a wake-up is an answer like any other);
+- prompts you did not type, such as a routine's and its away digest (the
+  agent's answer to one is an answer like any other). A routine's prompt stored
+  by an earlier version carries no mark and is shown, unless it starts with the
+  away digest;
 - slash commands (`/models`, `/cost`, `/status` …) and their replies, nor a
   usage limit's refusal or a Companion report;
 - the agent's thoughts (`<think>` blocks included), system messages or

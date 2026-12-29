@@ -1032,3 +1032,39 @@ async fn a_page_goes_on_after_its_last_message_was_removed() {
     let read = words(&app, &format!("{guest}?after={last}")).await;
     assert_eq!(read, [BEFORE[0], "A better draft."]);
 }
+
+#[tokio::test]
+async fn a_prompt_nobody_typed_is_not_shown() {
+    let (_pg, pool, app) = setup().await;
+    let (_, guest) = link(&app, Value::Null).await;
+    let digest = "## While you were away (since 2026-12-01 10:00 UTC)\n\nprivate-run";
+    for (content, metadata) in [
+        (
+            "Nightly private-prompt",
+            json!({"trigger": "user", "automated": true}),
+        ),
+        (
+            "Set up private-run",
+            json!({"trigger": "user", "synthetic": true}),
+        ),
+        // Stored before the mark was kept: its away digest is still known.
+        (digest, json!({"trigger": "user"})),
+    ] {
+        message(&pool, CHAT, "user", content, None, metadata).await;
+    }
+    message(
+        &pool,
+        CHAT,
+        "assistant",
+        "The build passes.",
+        Some("a"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        words(&app, &guest).await,
+        [BEFORE[0], BEFORE[1], "The build passes."]
+    );
+    let digest = digest.replace('\n', " ");
+    assert_eq!(title(&app, &pool, &guest, &digest).await, Value::Null);
+}

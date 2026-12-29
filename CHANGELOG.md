@@ -14,7 +14,7 @@ labels reflect blast radius, not contract guarantees.
   guest sees the chat's words, never its tools or files, and can leave you a
   message that waits until you send it on or dismiss it. Off with the
   `sessions.guestLinks` setting, which a policy can lock. Monitor output,
-  slash commands, thoughts, file names and addresses that are keys are left
+  routine prompts, slash commands, thoughts, file names and addresses that are keys are left
   out of what a guest reads. Adds migration `0235_session_guest_links`. See [GUEST-LINKS.md](docs/GUEST-LINKS.md).
 - **Desk pet.** The desktop app can keep your companion on screen in a small
   window on top of the others: a badge shows what waits for you and a click

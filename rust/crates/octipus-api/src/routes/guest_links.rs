@@ -56,6 +56,8 @@ const FIRST_PAGE: i64 = 100;
 const NEXT_PAGE: i64 = 200;
 /// How the web app and quick ask word a message made of files only.
 const FILES_ONLY: &str = "Attached: ";
+/// How a routine's prompt with the away digest begins.
+const AWAY_DIGEST: &str = "## While you were away (since ";
 
 fn iso(column: &str) -> String {
     format!(r#"to_char({column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')"#)
@@ -372,10 +374,11 @@ pub(crate) async fn decide(
 }
 
 /// The rows of chat `$1` a guest is shown, an allow-list: the owner's own
-/// messages, and the answers of an agent or a side question. No slash command
-/// and no reply to one (nor a limit's refusal or a Companion report, which no
-/// agent wrote either). Never a monitor's
-/// wake-up or notice, which carry what its tools
+/// messages and the answers of an agent or a side question. Not a prompt
+/// marked `automated`, as a schedule's is, nor one that starts with the away
+/// digest, as rows stored before the mark do. No slash command and no reply to
+/// one (nor a limit's refusal or a Companion report, which no agent wrote
+/// either). Never a monitor's wake-up or notice, which carry what its tools
 /// observed; a wake-up stopped by a limit or the input guard is stored without
 /// its trigger, so its opening words are matched too.
 const WORDS: &str = r"m.session_id = $1::uuid AND m.role IN ('user', 'assistant')
@@ -383,6 +386,9 @@ const WORDS: &str = r"m.session_id = $1::uuid AND m.role IN ('user', 'assistant'
     AND coalesce(m.content, '') <> ''
     AND NOT coalesce(m.metadata, '{}'::jsonb) ? 'monitorNotice'
     AND ((m.role = 'user' AND coalesce(m.metadata->>'trigger', 'user') = 'user'
+              AND coalesce(m.metadata->>'automated', 'false') <> 'true'
+              AND m.metadata->>'synthetic' IS NULL
+              AND m.content !~ '^## While you were away \(since '
               AND m.content !~ '^Monitor wake-up \([0-9a-f-]{36}\)'
               AND m.content !~ '^\s*/[A-Za-z][A-Za-z0-9_-]*(\s|$)')
          OR (m.role = 'assistant'
@@ -617,7 +623,7 @@ fn shown_text(role: &str, content: &str, files: bool) -> Option<String> {
 /// message, so what Octipus added to that one is taken out here too.
 fn shown_title(title: &str) -> Option<String> {
     // Made from a message of files only, it lists their names, cut off or not.
-    if title.starts_with(FILES_ONLY) {
+    if title.starts_with(FILES_ONLY) || title.starts_with(AWAY_DIGEST) {
         return None;
     }
     let title = senders_words(title);
