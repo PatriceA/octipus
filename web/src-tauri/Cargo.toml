@@ -37,6 +37,8 @@ tauri-plugin-deep-link = "2"
 # Away detection (src/away.rs): idle time and screen lock, per system. The desk
 # pet (src/desk_pet.rs) asks the same libraries which window is full-screen.
 [target.'cfg(target_os = "linux")'.dependencies]
+# The pet's window size (src/desk_pet/linux.rs); Tauri's own version.
+gtk = "0.18"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 x11rb = { version = "0.14", features = ["screensaver"] }

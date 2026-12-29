@@ -5,7 +5,7 @@
 //! games) with the focus is seen.
 
 use x11rb::connection::Connection as _;
-use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt as _, Window};
+use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt as _, MapState, Window};
 use x11rb::rust_connection::RustConnection;
 
 use super::{Limits, Rect, Shown};
@@ -40,6 +40,10 @@ struct Server {
     kind: Atom,
     /// Window types that are furniture, not a program's window.
     furniture: [Atom; 3],
+    /// Where the window manager says who it is.
+    check: Atom,
+    name: Atom,
+    text: Atom,
     /// The selection a compositing manager of this screen holds.
     compositor: Atom,
 }
@@ -47,12 +51,57 @@ struct Server {
 /// The longest list read from a window property.
 const MOST: u32 = 4096;
 
-/// Whether a listed window is there for the user to see: not minimised, not a
-/// panel or the desktop, and on the workspace shown (`u32::MAX`: on all).
-fn on_show(minimised: bool, furniture: bool, on: Option<u32>, current: Option<u32>) -> bool {
-    !minimised
-        && !furniture
-        && match (on, current) {
+/// GTK gives a window that cannot be resized the size its content asks for,
+/// and one that asks for none is 200 high. The pet's window must not count as
+/// resizable instead: Tauri then takes the edges of an undecorated window for
+/// resize handles, and while GTK has a stale idea of where the window is, a
+/// press anywhere on the pet is taken for one and never reaches the page.
+/// Main thread only.
+pub fn hold_size(window: &tauri::WebviewWindow, side: i32) -> tauri::Result<()> {
+    use gtk::prelude::WidgetExt as _;
+    window.gtk_window()?.set_size_request(side, side);
+    Ok(())
+}
+
+/// Window managers where each display shows a workspace of its own. There
+/// `_NET_CURRENT_DESKTOP` is the focused display's only, so the workspace
+/// numbers say nothing; windows not shown are unmapped, which does. (`LG3D` is
+/// the name `xmonad` and `qtile` take to please Java.)
+const OWN_WORKSPACES: [&str; 7] = [
+    "i3",
+    "bspwm",
+    "awesome",
+    "qtile",
+    "xmonad",
+    "LG3D",
+    "herbstluftwm",
+];
+
+/// What is known of a listed window.
+#[derive(Clone, Copy)]
+struct Listed {
+    /// Mapped, and so are the frames around it.
+    viewable: bool,
+    minimised: bool,
+    /// A panel, the desktop or a notification.
+    furniture: bool,
+    /// Its workspace (`u32::MAX`: all of them).
+    workspace: Option<u32>,
+}
+
+/// The one workspace shown, for the window manager named and what it says is
+/// current: none where each display shows its own.
+fn one_workspace(window_manager: Option<&str>, current: Option<u32>) -> Option<u32> {
+    current.filter(|_| !window_manager.is_some_and(|name| OWN_WORKSPACES.contains(&name)))
+}
+
+/// Whether the window is there for the user to see. `current` is the workspace
+/// shown, where one number can say that.
+fn on_show(window: Listed, current: Option<u32>) -> bool {
+    window.viewable
+        && !window.minimised
+        && !window.furniture
+        && match (window.workspace, current) {
             (Some(on), Some(current)) => on == current || on == u32::MAX,
             _ => true,
         }
@@ -84,6 +133,9 @@ impl Server {
             atom("_NET_WM_WINDOW_TYPE_DOCK")?,
             atom("_NET_WM_WINDOW_TYPE_NOTIFICATION")?,
         ];
+        let check = atom("_NET_SUPPORTING_WM_CHECK")?;
+        let name = atom("_NET_WM_NAME")?;
+        let text = atom("UTF8_STRING")?;
         let compositor = atom(&format!("_NET_WM_CM_S{screen}"))?;
         Some(Self {
             x,
@@ -97,6 +149,9 @@ impl Server {
             minimised,
             kind,
             furniture,
+            check,
+            name,
+            text,
             compositor,
         })
     }
@@ -116,6 +171,18 @@ impl Server {
         self.values(window, property, kind)?.first().copied()
     }
 
+    fn window_manager(&self) -> Option<String> {
+        let check = self.first(self.root, self.check, AtomEnum::WINDOW)?;
+        let name = self
+            .x
+            .get_property(false, check, self.name, self.text, 0, MOST)
+            .ok()?
+            .reply()
+            .ok()?
+            .value;
+        Some(String::from_utf8_lossy(&name).into_owned())
+    }
+
     /// The window, if it is on show. One that closed meanwhile is not.
     fn shown(&self, window: Window, current: Option<u32>) -> Option<Shown> {
         // A window without the property has an empty one.
@@ -125,8 +192,14 @@ impl Server {
         let furniture = self
             .values(window, self.kind, AtomEnum::ATOM)
             .is_some_and(|kinds| kinds.iter().any(|k| self.furniture.contains(k)));
-        let on = self.first(window, self.desktop, AtomEnum::CARDINAL);
-        if !on_show(state.contains(&self.minimised), furniture, on, current) {
+        let attributes = self.x.get_window_attributes(window).ok()?.reply().ok()?;
+        let listed = Listed {
+            viewable: attributes.map_state == MapState::VIEWABLE,
+            minimised: state.contains(&self.minimised),
+            furniture,
+            workspace: self.first(window, self.desktop, AtomEnum::CARDINAL),
+        };
+        if !on_show(listed, current) {
             return None;
         }
         let size = self.x.get_geometry(window).ok()?.reply().ok()?;
@@ -165,7 +238,10 @@ impl Server {
                     .filter(|&window| window != x11rb::NONE),
             );
         }
-        let current = self.first(self.root, self.current_desktop, AtomEnum::CARDINAL);
+        let current = one_workspace(
+            self.window_manager().as_deref(),
+            self.first(self.root, self.current_desktop, AtomEnum::CARDINAL),
+        );
         listed
             .into_iter()
             .filter_map(|window| self.shown(window, current))
@@ -233,13 +309,63 @@ mod tests {
     }
 
     #[test]
-    fn minimised_windows_panels_and_other_workspaces_are_left_out() {
-        assert!(on_show(false, false, Some(1), Some(1)));
-        assert!(on_show(false, false, Some(u32::MAX), Some(1)));
+    fn minimised_unmapped_and_other_workspaces_windows_are_left_out() {
+        let window = Listed {
+            viewable: true,
+            minimised: false,
+            furniture: false,
+            workspace: Some(1),
+        };
+        assert!(on_show(window, Some(1)));
+        assert!(on_show(
+            Listed {
+                workspace: Some(u32::MAX),
+                ..window
+            },
+            Some(1)
+        ));
         // A window manager without workspaces.
-        assert!(on_show(false, false, None, None));
-        assert!(!on_show(true, false, Some(1), Some(1)));
-        assert!(!on_show(false, true, Some(1), Some(1)));
-        assert!(!on_show(false, false, Some(0), Some(1)));
+        assert!(on_show(
+            Listed {
+                workspace: None,
+                ..window
+            },
+            None
+        ));
+        assert!(!on_show(window, Some(0)));
+        for hidden in [
+            Listed {
+                viewable: false,
+                ..window
+            },
+            Listed {
+                minimised: true,
+                ..window
+            },
+            Listed {
+                furniture: true,
+                ..window
+            },
+        ] {
+            assert!(!on_show(hidden, Some(1)));
+        }
+    }
+
+    #[test]
+    fn with_a_workspace_on_each_display_being_mapped_counts() {
+        assert_eq!(one_workspace(Some("Openbox"), Some(0)), Some(0));
+        assert_eq!(one_workspace(None, Some(2)), Some(2));
+        // Shown on the display without the focus, and so on another workspace
+        // than the current one.
+        let film = Listed {
+            viewable: true,
+            minimised: false,
+            furniture: false,
+            workspace: Some(3),
+        };
+        for name in ["i3", "bspwm"] {
+            assert!(on_show(film, one_workspace(Some(name), Some(0))), "{name}");
+        }
+        assert!(!on_show(film, one_workspace(Some("Openbox"), Some(0))));
     }
 }

@@ -284,7 +284,7 @@ closes the window. The switch and the pet's place belong to this computer.
 - While an app is **full-screen** on the pet's display there is no pet window at
   all, also while you work on another display; it returns afterwards. A dialog
   or other small window over the full-screen app does not bring it back, a
-  window over half the display or more does.
+  window about half the display or larger does.
 - It takes no keyboard focus. The window is 96×96 (logical pixels): clicks
   inside that square are the pet's, clicks around it go to what is there.
 - While you are away (see above) it holds still.
@@ -295,7 +295,7 @@ own. Closing the main window hides that window as usual and the pet stays; with
 
 | System | What differs |
 |---|---|
-| Linux, X11 | See-through where a compositor runs; without one it is a small square card. Dragging needs a window manager. |
+| Linux, X11 | See-through where a compositor runs; without one it is a small square card. Dragging needs a window manager. Window managers with a workspace per display are known by name (i3, bspwm, awesome, qtile, xmonad, herbstluftwm); under another of that kind, a full-screen app on a display without the focus may be missed. |
 | Linux, Wayland | No program may put its own window on top or at a chosen place: the pet may sit under other windows, does not go to a corner and may not return to where you left it. Of full-screen apps only an X11 one with the focus (XWayland, many games) is seen. |
 | Windows | Full-screen means an app's window covers the whole display, taskbar included, and is not a maximized window. The shell's own screens (Start, Alt+Tab, Task View) and overlays do not count. The pet is not in Alt+Tab. |
 | macOS | A small square card: a see-through window needs a private API the app does not use. Full-screen is read from the window list, which needs no permission. With the menu bar and the Dock both set to hide, a zoomed window looks the same and hides the pet too. |

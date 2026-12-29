@@ -87,6 +87,9 @@ const DRAG_IDLE: Duration = Duration::from_secs(10);
 /// A dragged place is kept once it has held this long, by when a change of the
 /// displays that moved the window has been heard of.
 const SETTLE: Duration = Duration::from_secs(1);
+/// From this percentage of a display's free area, a window in front hides what
+/// is behind it: half, less what frames and gaps take from a half-tiled one.
+const LARGE_PERCENT: i64 = 45;
 
 /// A rectangle on the desktop, in the units the system places windows in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,7 +197,7 @@ fn settle(screens: &[Screen], home: Option<(i32, i32)>) -> Option<(Screen, (i32,
 /// Whether a full-screen app is in front on the pet's display, wherever the
 /// focus is. `windows` has the front one first. Looking down the display's own
 /// windows, a small one (a dialog, a palette) does not end the search; one
-/// over half the display or more does.
+/// about half the space panels leave free, or larger, does.
 fn covered(windows: &[Shown], screen: &Screen) -> bool {
     for window in windows {
         if !screen.full.contains(window.at.centre()) {
@@ -203,7 +206,7 @@ fn covered(windows: &[Shown], screen: &Screen) -> bool {
         if window.fullscreen {
             return true;
         }
-        if window.at.area() * 2 >= screen.full.area() {
+        if window.at.area() * 100 >= screen.work.area() * LARGE_PERCENT {
             return false;
         }
     }
@@ -289,9 +292,7 @@ struct Inner {
 impl Inner {
     /// The window moved. Whether it may be the user's doing.
     fn note_move(&mut self, to: (i32, i32), now: Instant) -> bool {
-        let dragging = self
-            .drag
-            .is_some_and(|last| now.saturating_duration_since(last) <= DRAG_IDLE);
+        let dragging = self.dragging(now);
         self.drag = dragging.then_some(now);
         if dragging {
             self.moved_to = Some((to, now));
@@ -319,6 +320,33 @@ impl Inner {
         self.moved_to = None;
         self.home = Some(to);
         Some(to)
+    }
+
+    /// A drag has the window, or had it a moment ago.
+    fn dragging(&self, now: Instant) -> bool {
+        self.drag
+            .is_some_and(|last| now.saturating_duration_since(last) <= DRAG_IDLE)
+    }
+
+    /// Where to move the window to, if at all, `placed` being what it was last
+    /// placed for: when it is new, when the displays change, and when it falls
+    /// asleep or wakes. Sleeping and waking wait until a drag is over, so that
+    /// the drop is not lost.
+    fn target(
+        &self,
+        placed: Option<&(bool, Vec<Screen>)>,
+        asleep: bool,
+        screens: &[Screen],
+        now: Instant,
+    ) -> Option<(i32, i32)> {
+        let moves = placed.map_or(true, |(was_asleep, placed_for)| {
+            placed_for.as_slice() != screens || (*was_asleep != asleep && !self.dragging(now))
+        });
+        if !moves {
+            return None;
+        }
+        let (screen, home) = settle(screens, self.home)?;
+        Some(if asleep { screen.corner(home) } else { home })
     }
 
     /// The window is about to be moved or closed from here.
@@ -444,7 +472,7 @@ impl Keeper {
         if let Some(to) = dragged_to {
             remember(app, to);
         }
-        let Some((screen, home)) = settle(&screens, home) else {
+        let Some((screen, _)) = settle(&screens, home) else {
             return;
         };
         if covered(&self.front.windows(), &screen) {
@@ -477,13 +505,8 @@ impl Keeper {
         };
         // Moved only when it falls asleep, wakes or the displays change, so
         // that it stays where the user drops it.
-        let place = (now.asleep, screens);
-        if self.placed.as_ref() != Some(&place) {
-            let target = if now.asleep {
-                screen.corner(home)
-            } else {
-                home
-            };
+        let target = inner(&pet).target(self.placed.as_ref(), now.asleep, &screens, Instant::now());
+        if let Some(target) = target {
             inner(&pet).end_drag();
             if let Err(e) = move_to(&window, target) {
                 log::warn!("could not place the desk pet: {e}");
@@ -495,7 +518,7 @@ impl Keeper {
                     log::warn!("could not show the desk pet: {e}");
                 }
             }
-            self.placed = Some(place);
+            self.placed = Some((now.asleep, screens));
         }
         if news {
             if let Err(e) = app.emit_to(LABEL, VIEW_EVENT, now) {
@@ -566,12 +589,11 @@ fn create(app: &AppHandle, solid: bool) -> tauri::Result<WebviewWindow> {
         .focusable(false)
         // On a Mac the first click on an inactive window is otherwise eaten.
         .accept_first_mouse(true)
-        // Without its own smallest size Windows makes a window some 136 wide,
-        // and GTK one that cannot be resized at least 200 high.
+        // Without its own smallest size Windows makes a window some 136 wide.
         .min_inner_size(SIDE, SIDE)
         .max_inner_size(SIDE, SIDE)
-        // GTK holds it at those sizes only while it counts as resizable.
-        .resizable(cfg!(target_os = "linux"));
+        // Not on Linux either: see `platform::hold_size`.
+        .resizable(false);
     // A see-through window on a Mac needs a private API, which the app does
     // not use.
     #[cfg(not(target_os = "macos"))]
@@ -579,6 +601,15 @@ fn create(app: &AppHandle, solid: bool) -> tauri::Result<WebviewWindow> {
     #[cfg(target_os = "macos")]
     let _ = solid;
     let window = builder.build()?;
+    #[cfg(target_os = "linux")]
+    {
+        let pet = window.clone();
+        window.run_on_main_thread(move || {
+            if let Err(e) = platform::hold_size(&pet, SIDE as i32) {
+                log::warn!("could not size the desk pet: {e}");
+            }
+        })?;
+    }
     #[cfg(windows)]
     {
         // The system's smallest size applied while it was made.
@@ -838,10 +869,66 @@ mod tests {
             &[window(0, 1920, 1040), full_screen(0)],
             &screen(0)
         ));
-        assert!(!covered(
-            &[window(0, 960, 1080), full_screen(0)],
-            &screen(0)
-        ));
+        // Half-tiled windows end above the panel, and frames and gaps take
+        // some more: neither is half of the display, and together they hide
+        // what is behind them.
+        for (width, height) in [(960, 1040), (940, 1010)] {
+            let tiled = [
+                window(0, width, height),
+                window(960, width, height),
+                full_screen(0),
+            ];
+            assert!(!covered(&tiled, &screen(0)), "{width}x{height}");
+        }
+    }
+
+    #[test]
+    fn a_pet_woken_while_it_is_dragged_stays_where_it_is_dropped() {
+        let screens = vec![screen(0)];
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let asleep = (true, screens.clone());
+        let mut pet = Inner {
+            home: Some((500, 500)),
+            ..Inner::default()
+        };
+        // Asleep in its corner, the pet is dragged, and something waits
+        // before the drop has held.
+        pet.drag = Some(at(0));
+        assert!(pet.note_move((100, 200), at(500)));
+        assert_eq!(pet.target(Some(&asleep), false, &screens, at(600)), None);
+        assert_eq!(
+            pet.keep_move(Some(&screens), &screens, at(1_600)),
+            Some((100, 200))
+        );
+        assert_eq!(pet.target(Some(&asleep), false, &screens, at(1_700)), None);
+        // The same drag goes on.
+        assert!(pet.note_move((300, 400), at(5_000)));
+        assert_eq!(
+            pet.keep_move(Some(&screens), &screens, at(6_100)),
+            Some((300, 400))
+        );
+        // It is over: now the window is moved, to where it was dropped.
+        assert_eq!(
+            pet.target(Some(&asleep), false, &screens, at(16_000)),
+            Some((300, 400))
+        );
+        // Without a drag, sleeping and waking move it at once; changed
+        // displays do even during one.
+        let awake = (false, screens.clone());
+        assert_eq!(
+            pet.target(Some(&awake), true, &screens, at(16_000)),
+            Some((12, 12))
+        );
+        pet.drag = Some(at(20_000));
+        assert!(pet
+            .target(Some(&awake), false, &[screen(1920)], at(20_100))
+            .is_some());
+        assert_eq!(pet.target(Some(&awake), false, &screens, at(20_100)), None);
+        assert_eq!(
+            pet.target(None, false, &screens, at(20_100)),
+            Some((300, 400))
+        );
     }
 
     #[test]
