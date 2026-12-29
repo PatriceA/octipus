@@ -2,8 +2,8 @@
 /**
  * sync-version.ts — set the package version to match a release tag.
  *
- * The release workflow calls this on a `v*` tag so `package.json` and
- * `mcp-server/package.json` (the published npm package) carry the tag's version
+ * The release workflow calls this on a `v*` tag so `package.json`, the web and desktop
+ * manifests and the server binary's `Cargo.toml` carry the tag's version
  * instead of drifting from the git tag. CHANGELOG curation stays manual.
  *
  * We rewrite ONLY the first `"version": "…"` line in each file with a regex —
@@ -75,20 +75,20 @@ export function resolveTargetRoot(override?: string, scriptDir = import.meta.dir
  */
 const TARGETS = [
   'package.json',
-  join('mcp-server', 'package.json'),
   join('web', 'package.json'),
   join('plugin-sdk', 'package.json'),
   join('web', 'src-tauri', 'tauri.conf.json'),
 ];
 
 /** Cargo manifests need their own rewrite; see `setCargoVersion`. */
-const CARGO_TARGETS = [join('web', 'src-tauri', 'Cargo.toml')];
+// The server binary reports this one in `octipus --version`.
+const CARGO_TARGETS = [join('web', 'src-tauri', 'Cargo.toml'), join('rust', 'bin', 'octipus', 'Cargo.toml')];
 
-// Lockfiles carry the version too (`package-lock.json` in three places,
-// `Cargo.lock` in one) and are NOT rewritten here: they are generated files,
+// Lockfiles carry the version too (`package-lock.json` in two places,
+// `Cargo.lock` in two) and are NOT rewritten here: they are generated files,
 // and the tools that own them do it correctly —
-//   npm install --package-lock-only        (root, mcp-server, web)
-//   cargo update -p octipus                (web/src-tauri)
+//   npm install --package-lock-only        (root, web)
+//   cargo update -p octipus                (web/src-tauri, rust)
 // Run those when bumping the repo; nothing publishes a lockfile version, so a
 // release does not need them.
 

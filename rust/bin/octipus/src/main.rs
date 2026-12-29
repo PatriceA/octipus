@@ -119,8 +119,21 @@ fn policy_check(path: Option<PathBuf>, env: &Env) -> i32 {
     }
 }
 
+fn main() -> anyhow::Result<()> {
+    // Reads the code of repositories for the server. Before the runtime: the
+    // stacks of its threads would count for the memory this gets.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == octipus_tools::repos::symbol_reader::SYMBOLS_ARG)
+    {
+        octipus_tools::repos::symbol_reader::serve();
+        return Ok(());
+    }
+    run()
+}
+
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn run() -> anyhow::Result<()> {
     // The egress bridge launcher a sandboxed shell command runs under: not a
     // CLI command (its argv is the command's), so before clap.
     if std::env::args_os()
@@ -405,6 +418,12 @@ async fn serve(
 ) -> anyhow::Result<()> {
     // Before anything reads a setting or starts an adapter.
     load_policy(&env)?;
+    // On Linux by a name that still works once an update replaced the file.
+    let this = PathBuf::from("/proc/self/exe");
+    let program = this.exists().then_some(this);
+    if let Some(program) = program.or_else(|| std::env::current_exe().ok()) {
+        octipus_tools::repos::symbol_reader::read_with(program);
+    }
     let (url, db) = database(&config, &env).await?;
     let scratch = db.as_ref().map(embedded::Embedded::scratch_url);
     let served = serve_on(config, env, url, scratch).await;

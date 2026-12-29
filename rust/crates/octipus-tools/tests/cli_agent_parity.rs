@@ -20,12 +20,13 @@ use std::process::Command;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
+use octipus_tools::cli_agent::codex_app::CodexLaunch;
 use octipus_tools::cli_agent::vendors::{
     MuseRun, MuseSetup, dispose_muse_home, muse_workspace_for, prepare_muse_home,
 };
 use octipus_tools::cli_agent::{
-    BuildEnv, BuildRequest, CliConnection, CliOutputParser, CliSettings, McpLaunch, PermissionFn,
-    Resume, RunResult, RunSpec, build, run_cli, shell_guard,
+    BuildEnv, BuildRequest, BuiltCommand, CliConnection, CliOutputParser, CliSettings, McpLaunch,
+    PermissionFn, Resume, RunResult, RunSpec, build, run_cli, shell_guard,
 };
 use regex::Regex;
 use serde_json::{Value, json};
@@ -549,8 +550,7 @@ async fn rust_scenario(root: &Path, bin: &Path, s: &Value) -> Value {
         .get("resume")
         .map(|r| serde_json::from_value(r.clone()).unwrap());
     let system_messages: Vec<String> = serde_json::from_value(s["systemMessages"].clone()).unwrap();
-    // Node ran `codex exec`; its recordings are compared with that.
-    let no_var = |k: &str| (k == "OCTIPUS_CODEX_TRANSPORT").then(|| "exec".to_owned());
+    let no_var = |_: &str| None;
     let env = BuildEnv {
         tmp_dir: tmp.clone(),
         home: home.clone(),
@@ -623,8 +623,14 @@ async fn rust_scenario(root: &Path, bin: &Path, s: &Value) -> Value {
             max_token_budget: s.get("maxTokenBudget").and_then(Value::as_f64),
         },
     );
-    let built = match built {
+    let exec_recorded = EXEC_RECORDED.contains(&name);
+    let mut built = match built {
         Ok(b) => b,
+        // Recorded without the bridge, which Codex now needs to start.
+        Err(e) if exec_recorded && connection.is_none() && e == NO_BRIDGE => BuiltCommand {
+            binary: "codex".into(),
+            ..BuiltCommand::default()
+        },
         Err(e) => {
             if let Some(h) = &muse_home {
                 dispose_muse_home(h, &muse_env, &home);
@@ -632,6 +638,11 @@ async fn rust_scenario(root: &Path, bin: &Path, s: &Value) -> Value {
             return json!({ "name": name, "buildError": e });
         }
     };
+    // What the app-server thread is told, to compare with Node's command line.
+    let launch = built.codex_app.as_ref().map(app_launch);
+    if exec_recorded {
+        built.codex_app = None;
+    }
     let mut files = Vec::new();
     snapshot(&tmp, &tmp, "tmp", &mut files);
     snapshot(&home, &home, "home", &mut files);
@@ -707,7 +718,7 @@ async fn rust_scenario(root: &Path, bin: &Path, s: &Value) -> Value {
     let argv = read(&out.join("argv"));
     let mut argv: Vec<&str> = argv.split('\0').collect();
     argv.pop();
-    json!({
+    let mut trace = json!({
         "name": name,
         "built": {
             "binary": built.binary, "args": built.args, "stdinPrompt": built.stdin_prompt,
@@ -723,7 +734,130 @@ async fn rust_scenario(root: &Path, bin: &Path, s: &Value) -> Value {
         "stderr": outcome.stderr,
         "counters": outcome.counters,
         "fake": { "argv": argv, "cwd": read(&out.join("cwd")), "env": read(&out.join("env")), "stdin": read(&out.join("stdin")) },
+    });
+    if exec_recorded {
+        exec_launch_dropped(&mut trace);
+        if let Some(launch) = launch {
+            trace["launch"] = launch;
+        }
+    }
+    trace
+}
+
+const NO_BRIDGE: &str = "Codex needs the Octipus bridge, which did not start";
+
+/// The launch of an app-server thread, in the terms of [`exec_launch`].
+fn app_launch(app: &CodexLaunch) -> Value {
+    let thread = &app.thread;
+    let config = &thread["config"];
+    let servers = config["mcp_servers"].as_object().unwrap();
+    let mut off: Vec<&String> = servers
+        .iter()
+        .filter(|(_, v)| v["enabled"] == json!(false))
+        .map(|(k, _)| k)
+        .collect();
+    off.sort();
+    let bridge = servers
+        .iter()
+        .find(|(k, _)| k.starts_with("octipus_run_"))
+        .map(|(k, v)| json!([k, v["command"], v["args"], v["tool_timeout_sec"]]));
+    let images: Vec<&Value> = app.input.iter().skip(1).map(|i| &i["path"]).collect();
+    json!({
+        "resume": app.resume, "ephemeral": thread["ephemeral"], "prompt": app.input[0]["text"],
+        "sandbox": thread["sandbox"], "writableRoots": config["sandbox_workspace_write"]["writable_roots"],
+        "model": thread.get("model"), "effort": config.get("model_reasoning_effort"),
+        "images": images, "off": off, "bridge": bridge,
+        "guard": config["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
     })
+}
+
+/// The same from Node's recorded `codex exec` command line.
+fn exec_launch(built: &Value) -> Value {
+    let args: Vec<&str> = built["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a.as_str().unwrap())
+        .collect();
+    let after = |flag: &str| args.iter().position(|a| *a == flag).map(|at| args[at + 1]);
+    let config = |key: &str| {
+        args.iter()
+            .find_map(|a| a.strip_prefix(&format!("{key}=")))
+            .map(|v| serde_json::from_str::<Value>(v).unwrap())
+    };
+    let quoted = r#""(?:[^"\\]|\\.)*""#;
+    let mcp = args
+        .iter()
+        .find_map(|a| a.strip_prefix("mcp_servers="))
+        .unwrap_or("");
+    let name = Regex::new(&format!(r"({quoted}|[A-Za-z0-9_-]+)=\{{enabled=false\}}")).unwrap();
+    let mut off: Vec<String> = name
+        .captures_iter(mcp)
+        .map(|c| serde_json::from_str(&c[1]).unwrap_or_else(|_| c[1].to_owned()))
+        .collect();
+    off.sort();
+    let bridge = Regex::new(&format!(
+        r"(octipus_run_[0-9a-f]+)=\{{ command = ({quoted}), args = \[(.*?)\], .*tool_timeout_sec = (\d+) \}}"
+    ))
+    .unwrap()
+    .captures(mcp)
+    .map(|c| {
+        let args: Value = serde_json::from_str(&format!("[{}]", &c[3])).unwrap();
+        let timeout: u64 = c[4].parse().unwrap();
+        json!([&c[1], serde_json::from_str::<Value>(&c[2]).unwrap(), args, timeout])
+    });
+    let guard = args
+        .iter()
+        .find_map(|a| a.strip_prefix("hooks.PreToolUse="))
+        .and_then(|h| {
+            Regex::new(&format!(r"command = ({quoted}) \}}"))
+                .unwrap()
+                .captures(h)
+        })
+        .map(|c| serde_json::from_str::<Value>(&c[1]).unwrap());
+    let resume = (args.get(1) == Some(&"resume")).then(|| args[2]);
+    let sandbox = after("--sandbox")
+        .map(|s| json!(s))
+        .or_else(|| config("sandbox_mode"));
+    let images: Vec<&str> = args
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| **a == "--image")
+        .map(|(at, _)| args[at + 1])
+        .collect();
+    let prompt = built["stdinPrompt"]
+        .as_str()
+        .unwrap_or_else(|| args.last().unwrap());
+    json!({
+        "resume": resume, "ephemeral": args.contains(&"--ephemeral"), "prompt": prompt,
+        "sandbox": sandbox, "writableRoots": config("sandbox_workspace_write.writable_roots"),
+        "model": config("model"), "effort": config("model_reasoning_effort"),
+        "images": images, "off": off, "bridge": bridge, "guard": guard,
+    })
+}
+
+/// Node recorded these Codex cases over `codex exec`, which was removed on
+/// 2026-12-29. Their run half still holds: the fake prints the recorded event
+/// lines, which is the shape the app-server client (`CodexApp`) turns Codex's
+/// messages into, so the parser, signals, outcome and counters are compared
+/// with the app-server transport bypassed. Their command line is not; for
+/// those recorded with the bridge, what it said (`exec_launch`) is compared
+/// with what the app-server thread is told (`app_launch`).
+const EXEC_RECORDED: [&str; 4] = [
+    "codex-basic",
+    "codex-bridge-resume",
+    "codex-timeout",
+    "codex-shell-guard",
+];
+
+/// Those of them recorded with the bridge; the others now end at the build.
+const EXEC_WITH_BRIDGE: [&str; 2] = ["codex-bridge-resume", "codex-shell-guard"];
+
+fn exec_launch_dropped(trace: &mut Value) {
+    if let Some(t) = trace.as_object_mut() {
+        t.remove("built");
+        t.remove("fake");
+    }
 }
 
 /// Drops members JSON.stringify drops (`null` here stands for undefined) only
@@ -838,7 +972,19 @@ fn guard_fixture() -> PathBuf {
 
 fn recorded() -> Vec<Value> {
     let text = fs::read_to_string(fixture()).expect("fixtures/cli-agent.json");
-    serde_json::from_str(&text).unwrap()
+    let mut all: Vec<Value> = serde_json::from_str(&text).unwrap();
+    for s in &mut all {
+        if EXEC_RECORDED.iter().any(|n| s["name"] == *n) {
+            // Recorded with the bridge: the thread must carry the same launch.
+            let bridged = EXEC_WITH_BRIDGE.iter().any(|n| s["name"] == *n);
+            let launch = s.get("built").filter(|_| bridged).map(exec_launch);
+            exec_launch_dropped(s);
+            if let Some(launch) = launch {
+                s["launch"] = launch;
+            }
+        }
+    }
+    all
 }
 
 fn assert_same(expected: &[Value], got: &[Value], what: &str) {
@@ -889,7 +1035,6 @@ fn fixture_is_not_degenerate() {
         "exited with code 3",
         "hit the max-turns limit (3 turns)",
         "mcp-config-agent-7.json",
-        "octipus_run_",
         "claude-space.json",
         "octipus-managed.md",
         "\"buildError\"",
@@ -898,7 +1043,6 @@ fn fixture_is_not_degenerate() {
         "claude-shell-guard.json",
         "claude-space-guarded.json",
         "--dangerously-bypass-hook-trust",
-        "hooks.PreToolUse",
         "Grok Build did not honour scoped tool isolation",
         "Grok Build did not provide verified scoped tool isolation before output.",
         "managed_config.toml",

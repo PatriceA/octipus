@@ -2,8 +2,8 @@
 //! extractor and the dotted `jsonpath` of an `http` source. The fetching
 //! itself is the API's (it owns the SSRF guard and the database).
 
-use std::collections::VecDeque;
-use std::sync::LazyLock;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use serde_json::{Value, json};
 
@@ -76,10 +76,17 @@ pub fn parse_rss(xml: &str) -> Vec<Value> {
 
 /// `pick`: the inner text of the first `<tag …>…</tag>` (case-insensitive).
 fn pick(block: &str, tag: &str) -> Option<String> {
-    // Tags are fixed identifiers, never input.
-    re(&format!("(?is){}", element(tag)))
-        .captures(block)
-        .map(|c| c[1].to_owned())
+    // Tags are fixed identifiers, never input. Built once: a feed can have
+    // thousands of entries.
+    static BUILT: LazyLock<Mutex<HashMap<String, regex::Regex>>> = LazyLock::new(Mutex::default);
+    let pattern = {
+        let mut built = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
+        let pattern = built.entry(tag.to_owned());
+        pattern
+            .or_insert_with(|| re(&format!("(?is){}", element(tag))))
+            .clone()
+    };
+    pattern.captures(block).map(|c| c[1].to_owned())
 }
 
 /// `stripCdata`: every `<![CDATA[…]]>` replaced by its content.

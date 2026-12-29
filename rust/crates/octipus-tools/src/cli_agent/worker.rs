@@ -590,13 +590,26 @@ pub async fn discover_codex_mcp_servers(
     working_directory: &Path,
     run_env: &Env,
 ) -> Result<Vec<super::args::NamedServer>, String> {
+    discover_codex_mcp_servers_of(Path::new("codex"), working_directory, run_env).await
+}
+
+/// [`discover_codex_mcp_servers`] with the `codex` the caller will start, so
+/// a configured binary path is listed by itself.
+///
+/// # Errors
+/// As [`discover_codex_mcp_servers`].
+pub async fn discover_codex_mcp_servers_of(
+    binary: &Path,
+    working_directory: &Path,
+    run_env: &Env,
+) -> Result<Vec<super::args::NamedServer>, String> {
     if !working_directory.is_absolute() {
         return Err(
             "Scoped Codex MCP discovery requires the absolute session working directory".into(),
         );
     }
-    // `codex` from the run's own PATH, as execFile resolves it.
-    let mut cmd = tokio::process::Command::new("codex");
+    // A bare `codex` from the run's own PATH, as execFile resolves it.
+    let mut cmd = tokio::process::Command::new(binary);
     cmd.args(["mcp", "list", "--json"])
         .current_dir(working_directory)
         .env_clear()
@@ -829,19 +842,22 @@ pub struct ToolDef {
 
 /// `get_cli_run_context`, which the worker always registers.
 #[must_use]
-pub fn cli_run_context_tool(codex: bool) -> ToolDef {
-    let properties = if codex {
-        json!({ "acknowledgeGuidanceIds": { "type": "array", "items": { "type": "string" },
-            "description": "IDs of owner guidance handled or explicitly reported as blocked." } })
-    } else {
-        json!({})
-    };
+pub fn cli_run_context_tool() -> ToolDef {
     ToolDef {
         name: "get_cli_run_context".into(),
         description: "Read the current Octipus plan, feedback and new user guidance. Check before further work and before your final answer.".into(),
-        parameters: json!({ "type": "object", "properties": properties }),
+        parameters: json!({ "type": "object", "properties": {} }),
         tool_id: None,
     }
+}
+
+/// The parameters `get_cli_run_context` had for Codex until 2026-12-29, when
+/// Codex acknowledged context guidance by id. Root sessions recorded with
+/// them stay resumable.
+fn codex_ack_parameters() -> Value {
+    json!({ "type": "object", "properties": {
+        "acknowledgeGuidanceIds": { "type": "array", "items": { "type": "string" },
+            "description": "IDs of owner guidance handled or explicitly reported as blocked." } } })
 }
 
 /// A transcript position (`{ id, createdAt }`).
@@ -2280,9 +2296,8 @@ impl CliWorker {
     /// is added, as the constructor registers it).
     #[must_use]
     pub fn new(setup: WorkerSetup, host: Arc<dyn WorkerHost>, mut tools: Vec<ToolDef>) -> Self {
-        let codex = cli_tool_for(&setup.model).is_some_and(|t| t.adapter == "Codex CLI");
         if !tools.iter().any(|t| t.name == "get_cli_run_context") {
-            tools.push(cli_run_context_tool(codex));
+            tools.push(cli_run_context_tool());
         }
         let shared = Shared {
             max_iterations: setup.max_iterations,
@@ -2880,10 +2895,11 @@ impl CliWorker {
                 .as_ref()
                 .and_then(|c| usable_record(c, &store.key, &fingerprint));
             if existing.is_none() && !opts.force_cold && setup.root && adapter == "Codex CLI" {
-                // The metadata-only `acknowledgeGuidanceIds` extension keeps the previous fingerprint valid.
+                // Recorded while Codex acknowledged guidance by id: the same
+                // tools otherwise, so the session resumes.
                 let legacy = sorted(&|t| {
                     let params = if t.name == "get_cli_run_context" {
-                        json!({ "type": "object", "properties": {} })
+                        codex_ack_parameters()
                     } else {
                         t.parameters.clone()
                     };

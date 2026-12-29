@@ -7,18 +7,139 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+### Changed
+
+- **Guest links.** **Send** now runs a guest's message on the server, marked to
+  the model and in the chat as the guest's and never as your own words; it
+  waits again if the turn never stored it. You are notified when a batch of
+  guest messages arrives, and a guest reads back their own waiting messages. A
+  link takes 5 messages a minute and a chat holds 10 waiting ones. The link is
+  now `/guest#<token>`, with the token sent in a header, so no access log has
+  it; **links made before this stop working** (they last at most a day). The
+  guest page is served with `noindex`, `no-referrer` and `X-Frame-Options:
+  DENY`. The guest API is now `GET /api/guest/session` and
+  `POST /api/guest/messages`. See [GUEST-LINKS.md](docs/GUEST-LINKS.md).
+
+## v0.9.0 — The Rust backend (2026-12-29)
+
+**0.9.0 is the first release with the Rust backend.** The API, gateway,
+background workers and standalone MCP server are now Rust binaries
+(`octipus` and `octipus-mcp`); the backend and its runtime image need no
+Node.js. It is also the first release that ships install archives, so the
+native installer no longer has to build from source.
+
+### Highlights
+
+- **Install from a release archive.** `scripts/install.sh` downloads the
+  archive for your platform from this release, verifies its SHA-256 and
+  unpacks the binaries, the built web app, migrations and docs. No compiler is
+  needed: about 170 MB of download and 330 MB on disk, ready in seconds plus
+  the download, where the source build took about ten minutes. Archives are
+  built for Linux x86_64 and, when their builds succeed, ARM Linux and Apple
+  Silicon macOS; other platforms fall back to the source build. `octi update`
+  on an archive installation downloads the next release in place. The Linux
+  x86_64 archive needs glibc 2.36 or newer. Embedded storage (below) exists
+  only there: on macOS and ARM Linux the installer asks for an external
+  PostgreSQL (`OCTIPUS_SETUP_STORAGE=external` with
+  `OCTIPUS_SETUP_DATABASE_URL`), or you use Docker.
+- **Embedded PostgreSQL with pgvector.** On Linux x86_64 the built-in database
+  is a bundled PostgreSQL 18.7 with pgvector instead of PGlite. Windows backend
+  installations use WSL2 or Docker.
+- **Workspaces that keep their own things.** Chats, pipeline runs, notes,
+  hooks and the daily note belong to one workspace. A workspace can have its
+  own models, instructions and repositories, opens as a project, and deleting
+  it deletes its contents after showing what goes and asking for its name.
+- **Agents that keep working.** Chats and pipelines resume by themselves after
+  a provider's usage limit. Messages reach Claude Code, Codex and Antigravity
+  while they work (Antigravity over ACP by default on agy 1.6.4+). A chat
+  settles when the pull request its agent opened merges.
+- **Plugins in WebAssembly and Python.** Plugin manifests accept
+  `runtime: "wasm"`, plugins can provide AI models that an admin binds to
+  lanes, and plugin templates produce Python. The Reader and Research example
+  plugins are Rust.
+- **MCP and secrets.** Browse a list of hosted MCP servers, sign in to remote
+  servers over OAuth, and connect a shared space to an MCP server. Secrets can
+  be references to 1Password or Bitwarden, and an agent can ask for a key with
+  `request_secret`.
+- **Sharing and channels.** Guest links share a personal chat read-only.
+  Discord and Mattermost bots join Slack, and you can reply to a routine from
+  your phone.
+- **Desktop and chat.** A daily brief, approvals from the tray menu,
+  `octipus://` links, an opt-in desk pet, attachments shown in the chat and
+  read by models that support them, Try again and Branch in the web chat, and
+  `octipus eval` for evals that judge the work, not only the answer.
+- **Protection levels use a local model** to replace identifying details
+  before confidential content reaches an external model, and background work
+  and running CLI agents follow the level of their chat.
+
+### Breaking changes and removals
+
+- **The Node.js backend is gone** from the repository, together with the
+  Node.js versions of the Reader and Research plugins. Plugins whose server
+  starts with Node.js, Bun or Deno can no longer be installed; existing ones
+  stay listed but do not start.
+- **PGlite data from Octipus v0.1 and v0.2 is no longer imported by default.**
+  The import of those Postgres 17 clusters needs the `legacy-pglite-import`
+  build feature, which no release archive contains. Later PGlite data is
+  imported during the update. See
+  [Upgrading from the Node backend](docs/INSTALLATION.md#upgrading-from-the-node-backend).
+- **CocoIndex Code is removed:** the Knowledge page's code index, its
+  `/api/code-index/cocoindex` routes and the managed `cocoindex-code` MCP
+  server. Its index under `~/.octipus/cocoindex-code` is left for you to
+  delete. Repository maps and symbols are unchanged.
+- **Workspace API.** `DELETE /api/me/workspaces/:id` needs the digest from
+  `GET /api/me/workspaces/:id/deletion` and the workspace's name. A request
+  naming a deleted or unknown workspace in `X-Octipus-Workspace` gets `404
+  workspace_denied` instead of falling back to the default workspace.
+  API tokens and agents cannot delete a workspace, and a token with scopes
+  needs `api:write` to create, change or give one away. `projectPath` of a
+  chat message is now honoured: a folder outside the allowed ones is refused,
+  so start the terminal app inside `workspace.additionalPaths` or the
+  workspace files.
+- **Git and folders are checked more strictly.** Folders are compared after
+  links are followed, a pipeline's `repoPath` and `github repo_clone`
+  destinations must lie in the allowed folders, a repository's own git
+  configuration is accepted only from a known list (`include`, `http.*` and
+  `url.*` are refused), and hooks no longer run on pipeline commits and
+  merges. The server needs git 2.31 or newer and a temporary folder or
+  `~/.octipus` that is not mounted `noexec`.
+- **A pipeline that hits a usage limit resumes without asking**, so work the
+  interrupted stage did before the limit can happen twice. Stop the run if
+  that matters.
+- **`protection.remoteAtLevel3` needs a local model**; without one, level 3
+  content is refused.
+
+### Upgrading from 0.8.0
+
+1. Back up the database or data directory together with `.env`; `MASTER_KEY`
+   is needed to decrypt the vault.
+2. A Node.js installation cannot update itself to Rust with its own
+   `octi update`. Fast-forward the checkout and run the Rust updater:
+   `git -C ~/.octipus/app pull --ff-only && bash ~/.octipus/app/scripts/update.sh`.
+   A checkout updates from source, so this needs a C toolchain, Rust 1.101.0,
+   about 5.5 GB of disk, up to 10 GB of RAM and about ten minutes; it assumes
+   the checkout tracks `main`. It builds the backend, stops the Node backend, imports embedded PGlite data
+   into PostgreSQL (keeping the original as a backup) and relinks `octi`.
+   An installation from v0.1 or v0.2 data needs the `legacy-pglite-import`
+   build first, as described in the installation guide.
+3. Migrations and seeds run during the update (`octipus migrate`,
+   `octipus seed`). This release adds migrations through
+   `0237_space_connections`.
+4. Review plugins that run on Node.js, scripts that delete workspaces or send
+   `X-Octipus-Workspace`, and settings that use `protection.remoteAtLevel3`.
+5. Afterwards, use `octi update` for later releases.
+
+## Development history for 0.9.0
+
 ### Added
 
+- **Separate requests in Companion.** Start a work session inside the floating
+  Companion with **New request**. It has its own draft and conversation, so
+  unrelated work can start while the coordination chat requires a local model.
 - **Guest links.** Share one of your personal chats read-only with someone
   without an account, for up to 24 hours (Session tools → Guest links). The
-  link's token is after `#` and sent in a header, so no access log has it. The
   guest sees the chat's words, never its tools or files, and can leave you a
-  message that waits until you send it on or dismiss it (and reads it back
-  on the page meanwhile); you are notified
-  when a batch of them arrives. A link takes 5 messages a minute and a chat
-  holds 10 waiting ones. A message you send
-  runs on the server, marked to the model and in the chat as the guest's, and
-  waits again if the turn never stored it. Off with the
+  message that waits until you send it on or dismiss it. Off with the
   `sessions.guestLinks` setting, which a policy can lock. Monitor output,
   routine prompts, slash commands, thoughts, file names and addresses that are keys are left
   out of what a guest reads. Adds migration `0235_session_guest_links`. See [GUEST-LINKS.md](docs/GUEST-LINKS.md).
@@ -578,8 +699,9 @@ labels reflect blast radius, not contract guarantees.
 
 - **Messages can reach Antigravity while it works.** Set
   `OCTIPUS_ANTIGRAVITY_TRANSPORT=acp` to run it over the Agent Client Protocol.
-  Off by default: Antigravity ends tool calls after 3 minutes in this mode, which
-  Octipus bridges at the cost of extra model requests. See
+  Antigravity ends tool calls after 3 minutes in this mode, which Octipus
+  bridges at the cost of extra model requests. ACP later became
+  the default on agy 1.6.4 and newer (see Changed). See
   [CLI agents](docs/CLI-AGENTS.md#live-messages-for-antigravity-acp).
 
 - **Links that fill in a message.** `/chat?new=1&prompt=…&skill=…` opens a new
@@ -770,6 +892,17 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **A source file can no longer stall or crash the server.** Scanning a
+  repository with a file of thousands of operators in a row kept a processor
+  busy for minutes and used gigabytes of memory. A process of its own now reads
+  the code, and a file that needs more than 3 seconds or 512 MB is skipped.
+- **Large feeds load quickly.** A feed with thousands of entries took a widget
+  many seconds to read.
+- **Deleting a document while it is being indexed** no longer fills the log with
+  errors.
+- **A failed Antigravity model call no longer ends as an empty answer.** From
+  `agy` 1.6.5 a failed step sends no text over ACP; a turn in which the model
+  showed nothing at all now fails and says to run `agy` for the reason.
 - **Hosted voice transcription.** OpenAI's current streaming transcription
   models commit audio at turn boundaries and use the provider's final text.
   New Voxtral setups use the current audio catalog, and the realtime model
@@ -1241,6 +1374,15 @@ labels reflect blast radius, not contract guarantees.
 
 ### Removed
 
+- **`codex exec`.** Codex runs, one-shot completions included, use only
+  `codex app-server`. The `OCTIPUS_CODEX_TRANSPORT` switch is gone, and a Codex
+  run whose Octipus bridge did not start is refused instead of starting
+  unscoped.
+- **Codex guidance ids.** Guidance a Codex run reads from its run context is
+  handed over as for every other CLI: `get_cli_run_context` no longer takes
+  `acknowledgeGuidanceIds` and the context no longer lists `guidanceItems`.
+  Over the app-server a message goes into the running turn anyway. Codex
+  sessions stored before keep resuming.
 - **CocoIndex Code.** The optional code index on the Knowledge page, its
   `/api/code-index/cocoindex` routes and embedding proxy, and the managed
   `cocoindex-code` MCP server are gone. Upgrading removes that server from the

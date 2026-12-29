@@ -18,9 +18,9 @@ terminal client, or from a connected messaging channel.
 - [Documentation](#documentation)
 - [Website](https://octipus.cc)
 
-Octipus is in alpha. The latest published release, [v0.8.0](https://github.com/PatriceA/octipus/releases/tag/v0.8.0),
-is the final Node.js backend release. The Rust installation instructions below
-follow `main`.
+Octipus is in alpha. The latest published release, [v0.9.0](https://github.com/PatriceA/octipus/releases/tag/v0.9.0),
+is the first with the Rust backend and prebuilt install archives. See the
+[release notes](CHANGELOG.md#v090--the-rust-backend-2026-12-29).
 
 ## Install
 

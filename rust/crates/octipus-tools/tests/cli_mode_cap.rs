@@ -2,7 +2,9 @@
 //! out of the argument builder. One test: the cap holds for the whole process.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use octipus_tools::cli_agent::args::{self, BuildEnv, BuildRequest, CliSettings, McpLaunch};
+use octipus_tools::cli_agent::args::{
+    self, BuildEnv, BuildRequest, CliConnection, CliSettings, McpLaunch,
+};
 use octipus_tools::cli_agent::cap::{self, ModeCap};
 
 #[test]
@@ -19,7 +21,14 @@ fn a_cap_lowers_the_mode_and_closes_the_ways_around_it() {
         shell_guard_hook: None,
         var: &|_| None,
     };
-    let build = |tool: &str, settings: CliSettings| {
+    // Codex needs the bridge; the others are built without one.
+    let bridge = CliConnection {
+        url: "http://127.0.0.1:1".into(),
+        working_directory: Some(dir.path().display().to_string()),
+        codex_mcp_servers: Some(Vec::new()),
+        ..CliConnection::default()
+    };
+    let launch = |tool: &str, settings: CliSettings| {
         args::build(
             &env,
             BuildRequest {
@@ -29,13 +38,13 @@ fn a_cap_lowers_the_mode_and_closes_the_ways_around_it() {
                 system_messages: &[],
                 system_prompt: None,
                 agent_id: None,
-                connection: None,
+                connection: (tool == "Codex CLI").then_some(&bridge),
                 resume: None,
                 max_token_budget: None,
             },
         )
-        .map(|built| built.args)
     };
+    let build = |tool: &str, settings: CliSettings| launch(tool, settings).map(|b| b.args);
     let row = |mode: &str| CliSettings {
         permission_mode: Some(mode.into()),
         ..CliSettings::default()
@@ -71,8 +80,11 @@ fn a_cap_lowers_the_mode_and_closes_the_ways_around_it() {
     };
     assert!(build("Claude Code", lifted).is_err());
 
-    let args = build("Codex CLI", row("danger-full-access")).unwrap();
-    assert_eq!(after(&args, "--sandbox").unwrap(), "workspace-write");
+    let codex = launch("Codex CLI", row("danger-full-access")).unwrap();
+    assert_eq!(
+        codex.codex_app.unwrap().thread["sandbox"],
+        "workspace-write"
+    );
 
     // Vibe's default approves everything, so an empty mode is lowered too.
     let args = build("Mistral Vibe", row("")).unwrap();

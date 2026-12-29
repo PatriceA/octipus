@@ -7,6 +7,7 @@ pub mod graph;
 pub mod java;
 pub mod manifests;
 pub mod scanner;
+pub mod symbol_reader;
 pub mod symbols;
 
 pub use graph::{

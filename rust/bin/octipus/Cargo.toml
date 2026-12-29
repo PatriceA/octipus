@@ -1,7 +1,7 @@
 [package]
 name = "octipus"
 autotests = false
-version = "0.1.0"
+version = "0.9.0"
 description = "Octipus server binary (Rust port, strangler front)"
 edition.workspace = true
 rust-version.workspace = true

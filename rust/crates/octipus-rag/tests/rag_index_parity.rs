@@ -739,6 +739,45 @@ async fn abstract_boundaries_and_failures_are_isolated() {
     }
 }
 
+/// The document can go while its text is being embedded.
+#[tokio::test]
+async fn a_document_deleted_while_it_is_indexed_leaves_nothing() {
+    let (_pg, db) = migrated().await;
+    seed(&db).await;
+    let owner = KnowledgeOwner::User {
+        owner_user_id: U1.into(),
+        workspace_id: None,
+    };
+    let req = IndexRequest {
+        owner: &owner,
+        purpose: "document",
+        source_id: "gone",
+        content: "# First\n\none\n\n## Second\n\ntwo\n\n## Third\n\nthree",
+        metadata: None,
+        document_id: Some(DOC),
+        repo_id: None,
+    };
+    let indexed = index_text(&db, &req, &EmbeddingModel::default(), |texts| {
+        let db = db.clone();
+        async move {
+            sqlx::query("DELETE FROM documents WHERE id = $1::uuid")
+                .bind(DOC)
+                .execute(&db)
+                .await
+                .unwrap();
+            texts.iter().map(|_| Ok(vec![1.0, 0.0])).collect()
+        }
+    })
+    .await
+    .unwrap();
+    assert!(indexed.ids.is_empty());
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM embeddings WHERE source_id = 'gone'")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
 /// Providers may return fewer vectors than requested or invalid vectors.
 /// Successful later chunks still store; all-failure errors name first failure.
 #[tokio::test]

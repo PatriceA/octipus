@@ -258,10 +258,24 @@ pub async fn is_outdated(
     Ok(stored.iter().any(|c| !now.contains(c)))
 }
 
+/// Whether `error` came from the document being deleted while it is indexed.
+async fn is_gone(db: &PgPool, req: &IndexRequest<'_>, error: &Error) -> bool {
+    let (Some(id), Error::Db(sqlx::Error::Database(e))) = (req.document_id, error) else {
+        return false;
+    };
+    e.is_foreign_key_violation()
+        && sqlx::query_scalar("SELECT NOT EXISTS (SELECT 1 FROM documents WHERE id = $1::uuid)")
+            .bind(id)
+            .fetch_one(db)
+            .await
+            .unwrap_or(false)
+}
+
 /// `indexText`: chunk `content` (structurally when it looks like Markdown,
 /// else flat), embed every chunk in one `embed` call (one result per text,
 /// in order) and store them in order, each structural child linked to its
-/// parent's row. A chunk whose embedding or insert fails is skipped and
+/// parent's row. A document deleted meanwhile is left out, without an error.
+/// A chunk whose embedding or insert fails is skipped and
 /// logged; when every chunk fails the first failure is returned.
 ///
 /// # Errors
@@ -310,7 +324,7 @@ where
             doc_id: req.document_id.map(str::to_owned),
         };
         let result = match vectors.next() {
-            Some(Ok(v)) => store(
+            Some(Ok(v)) => match store(
                 db,
                 req.owner,
                 req.purpose,
@@ -323,7 +337,17 @@ where
                 model,
             )
             .await
-            .map_err(|e| e.to_string()),
+            {
+                Err(e) if is_gone(db, req, &e).await => {
+                    // Its passages went with it.
+                    tracing::info!(
+                        source_id = req.source_id,
+                        "Not indexed: the document was deleted meanwhile"
+                    );
+                    return Ok(Indexed::default());
+                }
+                stored => stored.map_err(|e| e.to_string()),
+            },
             Some(Err(e)) => Err(e),
             None => Err(format!(
                 "Embedding provider returned no vector for chunk {i} (model {})",
