@@ -1459,7 +1459,8 @@ million is cut to that. Token costs are zero until you set them on the model.
 A failure is a result with `isError: true`. Its text is a message, or
 `{"error": {"message", "status", "code", "retryAfterSeconds"}}`; with a status,
 Octipus treats it as it treats any provider's (a 429 backs off, a 401 is not
-retried).
+retried). When the server breaks instead, the turn only learns that; what the
+server wrote last is in the server log, with logins masked.
 
 A `wasm` provider has 10 minutes per completion; a `package` one has
 `server.requestTimeoutMs`, or 10 minutes when left out.

@@ -679,20 +679,22 @@ impl PluginServers {
     ) -> Result<Completion, ClassifiedError> {
         let hint = format!("plugin:{package}");
         let id = server_id(package);
-        let failed = |e: &PluginError| {
-            let code = match e {
-                PluginError::Timeout(_) => "ETIMEDOUT",
-                _ => "",
-            };
-            provider::failed(&hint, format!("{hint}: {e}"), code)
-        };
+        let failed = |e: &PluginError| provider::failed(&hint, e);
         // A completion may come before the first sync of this process ran.
         if !lock(&self.entries).contains_key(&id) {
             self.sync_with(svc)
                 .await
                 .map_err(|e| failed(&PluginError::Load(e.to_string())))?;
         }
-        let (runner, spec, revision) = self.connected(&id).map_err(|e| failed(&e))?;
+        let (runner, spec, revision) = self.connected(&id).map_err(|e| {
+            // The problem of one that should run can hold what its program wrote.
+            let broken = lock(&self.entries).get(&id).is_some_and(|e| e.spec.enabled);
+            failed(&if broken {
+                PluginError::Protocol(e.to_string())
+            } else {
+                e
+            })
+        })?;
         let tool = provider::tool_of(&spec.manifest, provider).ok_or_else(|| {
             failed(&PluginError::Load(format!(
                 "{package} declares no provider \"{provider}\""

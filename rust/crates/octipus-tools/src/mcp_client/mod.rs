@@ -12,6 +12,7 @@ pub mod breaker;
 pub mod config;
 pub mod dispatch;
 mod login;
+pub use login::without_secrets;
 pub mod rpc;
 pub mod transport;
 
