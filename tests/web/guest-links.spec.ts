@@ -30,10 +30,10 @@ test.describe('guest link page', () => {
           ...(later ? [] : [{ id: 'm3', role: 'assistant', content: 'Now with a **table**.', createdAt: AT }]),
         ]
         : [
-          { id: 'm1', role: 'user', content: 'Draft the pricing page', createdAt: AT },
-          { id: 'm2', role: 'assistant', content: 'Here is a draft. ![tracker](https://evil.example/t.png)', createdAt: AT },
           // A guest's message the owner sent on: shown as a guest's, not the owner's.
           { id: 'm0', role: 'user', content: 'What about yearly?', createdAt: '2026-12-28T09:00:00.000Z', guest: true },
+          { id: 'm1', role: 'user', content: 'Draft the pricing page', createdAt: AT },
+          { id: 'm2', role: 'assistant', content: 'Here is a draft. ![tracker](https://evil.example/t.png)', createdAt: AT },
         ];
       // What waits is this link's own, with its words.
       const waiting = [
@@ -73,7 +73,10 @@ test.describe('guest link page', () => {
 
   test('an ended link says so', async ({ unauthenticatedPage: page }) => {
     await page.route('**/api/guest/**', route => json(route, 404, { error: 'Not found' }));
-    await page.goto(`/guest#${TOKEN}`);
+    const served = await page.goto(`/guest#${TOKEN}`);
+    // web/serve.mjs guards the page as the Rust server does.
+    expect(served?.headers()['x-frame-options']).toBe('DENY');
+    expect(served?.headers()['referrer-policy']).toBe('no-referrer');
     await expect(page.getByTestId('guest-gone')).toBeVisible();
   });
 });
