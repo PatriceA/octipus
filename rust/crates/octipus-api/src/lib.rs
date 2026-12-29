@@ -64,6 +64,8 @@ mod reply_push;
 pub mod repo_graph;
 mod root_tools;
 mod routes;
+#[cfg(test)]
+mod run_protection_tests;
 /// Node's saved answers, for the tests in this crate.
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]

@@ -264,6 +264,7 @@ async fn compile_brief(
         ..Request::default()
     };
     let done = match crate::agent_host::KeyedProvider::new(app, row.clone())
+        .in_session(session)
         .complete(&req)
         .await
     {
@@ -501,5 +502,27 @@ mod tests {
             created_at: String::new(),
         };
         assert!(reply(t.advance("dev")).starts_with("**Area: Development**"));
+    }
+}
+
+#[cfg(test)]
+mod protected_run_tests {
+    use super::*;
+    use crate::run_protection_tests::{USER, rig};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_brief_of_a_protected_chat_does_not_reach_a_remote_model() {
+        let rig = rig(false).await;
+        let session = rig.session(4).await;
+        let state = State {
+            active: true,
+            step: 1,
+            area: None,
+            answers: Vec::new(),
+            brief: None,
+            created_at: String::new(),
+        };
+        let brief = compile_brief(&rig.state, &rig.db, &session, USER, &state).await;
+        assert_eq!(rig.hits(), 0, "{brief}");
     }
 }

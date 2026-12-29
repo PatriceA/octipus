@@ -2533,7 +2533,7 @@ async fn run_worker(
     let store = Arc::clone(&host.store);
     let sink = tool_sink(Arc::clone(&store), usage.clone());
     let mut agent = Agent::new(
-        KeyedProvider::new(state, row.clone()),
+        KeyedProvider::new(state, row.clone()).in_session(session),
         config,
         system,
         tools,
@@ -3270,6 +3270,31 @@ async fn run_role_pipeline(
         success: true,
         data: Some(json!({ "role": role, "taskId": task_id, "pipelineId": pid, "status": status })),
         error: None,
+    }
+}
+
+#[cfg(test)]
+mod protected_run_tests {
+    use super::*;
+    use crate::run_protection_tests::{USER, WORKSPACE, rig};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_heartbeat_run_that_reads_protected_data_stops_sending_it() {
+        let rig = rig(true).await;
+        let session = rig.session(1).await;
+        let done = run_worker(
+            &rig.state,
+            &rig.db,
+            "research",
+            &session,
+            USER,
+            Some(WORKSPACE.into()),
+            "look",
+            None,
+            CancellationToken::new(),
+        )
+        .await;
+        rig.assert_stopped(&done.error.unwrap_or_default());
     }
 }
 

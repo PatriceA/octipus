@@ -59,6 +59,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Security
 
+- **An agent run outside a chat could send protected data to a remote model.** With the
+  protection module on, a heartbeat's worker, a plugin's `agent:run`, an artifact refresh and
+  the `/intake` brief did not say which session their model calls belonged to, so Confidential
+  or Restricted content that a tool had read went out in clear. Each call now takes its
+  session's level. Update installs that use the protection module.
+
 - **One mail to the email channel could stop the server,** again after each start.
   An unusual space character in a header that everybody can write filled the memory.
   Update installs that use the email channel.
