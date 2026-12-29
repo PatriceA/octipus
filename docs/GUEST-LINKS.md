@@ -19,7 +19,7 @@ agent or an admin acting as you cannot. The API is
 
 **Anyone who has the link can read it**, without signing in:
 
-- the chat's title;
+- the chat's title (none, if it was named after files you sent);
 - the text of your messages and the assistant's answers, including ones written
   after you made the link. Older messages are left out past the newest 200.
 
