@@ -1,4 +1,4 @@
-import { ADMIN, ADMIN_STATE, composer, expect, modelUrl, say, signIn, test } from './fixtures';
+import { ADMIN, ADMIN_STATE, composer, expect, modelUrl, remoteServer, say, setupCode, signIn, test } from './fixtures';
 
 /** An empty install: the first account, its model, and signing in again. */
 test.describe.configure({ mode: 'serial' });
@@ -11,6 +11,13 @@ test('the first visitor becomes admin, sets up a model and gets an answer', asyn
   await page.getByLabel('email').fill(ADMIN.email);
   await page.getByLabel('password', { exact: true }).fill(ADMIN.password);
   await page.getByLabel('confirm password').fill(ADMIN.password);
+  // From outside the container the first account needs the logged setup code.
+  const code = page.getByLabel('setup code');
+  if (remoteServer) {
+    await code.fill(setupCode());
+  } else {
+    await expect(code).toHaveCount(0);
+  }
   await page.locator('form button[type="submit"]').click();
   await page.waitForURL((url) => url.pathname === '/');
 
