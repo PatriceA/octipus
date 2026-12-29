@@ -7,6 +7,7 @@ import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markd
 import remarkGfm from 'remark-gfm';
 import { api, ApiError } from '@/lib/api';
 import { AuthedImage } from '@/components/ui/authed-image';
+import { DocumentDownload, documentDownloadId } from '@/components/ui/document-download';
 import { copyText } from '@/lib/clipboard';
 import { remarkWikilink } from '@/lib/remark-wikilink';
 import { remarkTodoMarker } from '@/lib/remark-todo-marker';
@@ -353,6 +354,8 @@ export function Markdown({
             const filePath = localFileLink(href, here());
             if (untrusted && (filePath || !href || pointsHere(href, here()))) return <span>{children}</span>;
             if (filePath && onOpenFile) return <LocalFileReference path={filePath} onOpen={onOpenFile}>{children}</LocalFileReference>;
+            const documentId = untrusted ? undefined : documentDownloadId(href, here());
+            if (documentId) return <DocumentDownload id={documentId}>{children}</DocumentDownload>;
             return (
               <a
                 href={href ?? '#'}

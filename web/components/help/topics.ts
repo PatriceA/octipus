@@ -34,7 +34,7 @@ export const helpTopics: readonly HelpTopic[] = [
     title: 'Compare budget and actuals',
     summary: 'Check the source of each difference, review a draft explanation, and export a table.',
     keywords: 'finance spreadsheet excel xlsx csv financial expense variance month monthly report totals calculation',
-    destinations: ['sessions', 'documents'],
+    destinations: ['sessions', 'documents', 'finance-example'],
     write: true,
     steps: [
       'Choose a workspace where you are allowed to use both workbooks. Open a session and attach the budget and actuals files. Give the period, currency, and the sheets to compare.',

@@ -358,11 +358,15 @@ class ApiClient {
    * authenticated fetch is correct in both, so we don't branch on deployment.
    */
   async getBlob(path: string): Promise<Blob> {
+    return (await this.getBlobWithHeaders(path)).blob;
+  }
+
+  async getBlobWithHeaders(path: string, redirect?: RequestRedirect): Promise<{ blob: Blob; headers: Headers }> {
     const headers = this.authHeaders();
-    const res = await fetch(`${getApiUrl()}${path}`, { headers, credentials: 'include' });
+    const res = await fetch(`${getApiUrl()}${path}`, { headers, credentials: 'include', redirect });
     if (!res.ok) await this.refusal(res, headers);
     if (!res.ok) throw new Error(`Failed to load ${path} (${res.status})`);
-    return res.blob();
+    return { blob: await res.blob(), headers: res.headers };
   }
 }
 

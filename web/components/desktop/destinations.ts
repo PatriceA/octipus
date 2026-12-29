@@ -28,6 +28,7 @@ export const destinationGroups: DestinationGroup[] = [
   { title: 'Daily work', description: 'Today, sessions, to-dos and activity', entries: [
     { id: 'today', title: 'Today', href: '/today', aliases: 'agenda my day daily', space: 'local' },
     { id: 'sessions', title: 'Sessions', href: '/chat', aliases: 'chat conversations drafts', space: 'local' },
+    { id: 'finance-example', title: 'Practice with sample figures', href: '/onboarding?view=examples&task=finance', space: 'personal', contextOnly: true },
     { id: 'todos', title: 'To-dos', href: '/tasks', aliases: 'tasks board lists todo todos' },
     { id: 'assigned', title: 'To-dos · Assigned to me', href: '/my-work', aliases: 'my work outputs tasks assignments all spaces', parent: 'todos' },
     { id: 'activity', title: 'Activity', href: '/notifications', aliases: 'notifications approvals inbox failures alerts waiting needs me' },
