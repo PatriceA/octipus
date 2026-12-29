@@ -38,7 +38,7 @@ use serde_json::{Map, Value, json};
 use tokio::time::{Duration, Instant};
 use tracing::Instrument as _;
 
-pub use branch::{BranchError, branch};
+pub use branch::{BranchError, SUFFIX as BRANCH_SUFFIX, branch};
 pub use compose::{
     ComposeInput, ComposedRoot, ComposingFactory, EMAIL_TOOLS, RootModel, ToolExecutor, TurnSetup,
     compose_root, default_persona_block, default_persona_fields, executed_tools,
@@ -1432,7 +1432,9 @@ impl<F: RootAgentFactory> AgentService<F> {
         let fail = TurnError::Failed;
 
         // Auto-title a session with a generic name.
+        // Not after a prompt nobody typed: a guest link shows the title.
         if monitor_generation.is_none()
+            && !not_typed(opts)
             && is_generic_title(session.title.as_deref().unwrap_or_default())
         {
             let auto = crate::text::js_slice(message, 0, 80).replace('\n', " ");
