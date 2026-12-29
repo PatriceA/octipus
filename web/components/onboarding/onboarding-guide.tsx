@@ -121,6 +121,7 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
   const [plan, setPlan] = useState<PlanStep[]>([]);
   const [outcome, setOutcome] = useState<Record<string, StepResult>>({});
   const [verified, setVerified] = useState<VerifiedSetup | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [running, setRunning] = useState<{ title: string; waiting: boolean; done: number } | null>(null);
   const [flash, setFlash] = useState<CompanionState | null>(null);
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -254,11 +255,13 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
 
   /** Plan again from current server state and the writes that cannot be confirmed there. */
   const tryAgain = async () => {
+    setRefreshing(true);
     let fresh: OnboardingState;
     try {
       await queryClient.cancelQueries({ queryKey: ['onboarding'], exact: true });
       fresh = await queryClient.fetchQuery({ queryKey: ['onboarding'], queryFn: () => api.get<OnboardingState>('/onboarding'), staleTime: 0, retry: false });
     } catch (err) { setNotice(`Could not check the current setup: ${(err as Error).message}. Try again when the server is reachable.`); return; }
+    finally { setRefreshing(false); }
     for (const step of plan) {
       // Re-read and recheck facts the server can report, including module and model assignments.
       if (step.kind === 'api' && outcome[step.id]?.status === 'done'
@@ -576,9 +579,9 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
       )}
       <div className="flex flex-wrap gap-3 text-sm">
         {chatAvailable && <Link href="/chat?new=1" className="rounded-full bg-primary px-4 py-2 font-semibold text-on-primary">{tasks.length > 0 ? 'Ask something else' : 'Try your first chat'}</Link>}
-        {incomplete && <button type="button" onClick={() => { setFormProblem(null); setPhase('questions'); setSectionIndex(0); }} className="rounded-full border border-outline-variant px-4 py-2">Change answers</button>}
+        {incomplete && <button type="button" disabled={refreshing} onClick={() => { setFormProblem(null); setPhase('questions'); setSectionIndex(0); }} className="rounded-full border border-outline-variant px-4 py-2 disabled:opacity-50">Change answers</button>}
         {incomplete && (
-          <button type="button" onClick={() => void tryAgain()} className="rounded-full border border-primary/50 px-4 py-2 text-on-surface">Finish the rest</button>
+          <button type="button" disabled={refreshing} onClick={() => void tryAgain()} className="rounded-full border border-primary/50 px-4 py-2 text-on-surface disabled:opacity-50">{refreshing ? 'Checking setup…' : 'Finish the rest'}</button>
         )}
         <button type="button" onClick={() => { setEngaged(true); setPhase('choose'); setPlan([]); setUseCases([]); doneBefore.current = new Set(); planState.current = null; }} className="rounded-full border border-outline-variant px-4 py-2 text-on-surface">Set up something else</button>
         {variant === 'home' && <button type="button" onClick={dismiss} className="text-on-surface-variant underline">Close the guide</button>}
