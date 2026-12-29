@@ -40,7 +40,7 @@ Updated 2026-12-24. The table says per item what is built and what is open.
 | A3 schedule gates | Done | Watch probing, `command` checks, closing lines, pause after failures, optional daily limit (`octipus-api/src/schedule_watch.rs`, `schedule_guard.rs`; [HOOKS.md](../HOOKS.md#watch)). A per-task wake gate (`command`/`http`) exists in the background task queue (`octipus-api/src/task_queue.rs:114-200`), unused by schedules |
 | B1 avatar | Built, within what the artwork allows | Beats, blink, per-state motion, lean toward the pointer and an off-screen pause (`web/components/companion/companion-motion.ts`). Not built: moving eyes (they are part of the pictures, so the whole avatar leans) and a custom picture per state (there is no custom picture to extend). Each avatar has one timer instead of a shared clock. Idle CPU not measured |
 | B2 quick-ask panel | Built, tried on Linux only | `web/src-tauri/src/quick_ask.rs`, `web/components/quick-ask/`. Differs from the scope below: the window is opaque, takes the keyboard while you type, and replies are not spoken. Open: a try on Windows and macOS, a configurable shortcut |
-| B3 approvals from the tray | Built, without the desk pet | Tray submenu and quick-ask card (`web/lib/pending-requests.ts`, `web/lib/tray-requests.ts`, `web/src-tauri/src/companion.rs`). Not built: the always-on-top desk pet. The menu was tried on Linux under a virtual display only |
+| B3 approvals from the tray | Built | Tray submenu and quick-ask card (`web/lib/pending-requests.ts`, `web/lib/tray-requests.ts`, `web/src-tauri/src/companion.rs`). The opt-in desk pet (PR #818, `web/components/desk-pet/`, `web/src-tauri/src/desk_pet.rs`, [DESKTOP.md](../DESKTOP.md#desk-pet)) shows what waits and opens it. Tried on Linux under a virtual display only |
 | B4 look-around | Built | `octipus-api/src/companion_supervisor/lookaround.rs`, `web/components/companion/look-around.tsx`. One call with no tools instead of a read-only tool set. Calendar and mail are not read. Not tried with a real model |
 | B5 self-changes and salvage | Built | The chat line with View and Undo (`octipus-api/src/self_changes.rs`), the journal line per closed goal and keeping decisions through consolidation |
 | B6 Companion improvements | Built; away detection not yet tried on real desktops | Card: `web/components/dashboard/daily-brief.tsx`; estimate: `saved` in `/api/digest/away`; away: `web/src-tauri/src/away.rs`, `web/lib/away.ts` |
@@ -51,14 +51,15 @@ Updated 2026-12-24. The table says per item what is built and what is open.
 | C7 | Calendar feed built | Settings → Calendar feed, a secret link (`octipus-api/src/routes/calendar_feed.rs`; [CALENDAR.md](../CALENDAR.md#calendar-feed-your-octipus-work-in-another-calendar-app)). Not tried with a real calendar app. Mattermost and Discord channels built; Discord not tried against Discord itself. Importers: see G3 |
 | C5 request card, secret references | Built | `request_secret` (`octipus-api/src/secret_requests.rs`, `web/components/secret-request-form.tsx`; [AUTHENTICATED-CONNECTIONS.md](../AUTHENTICATED-CONNECTIONS.md#an-agent-asks-for-a-key)). 1Password and Bitwarden references: `octipus-api/src/secret_refs.rs` ([how to](../AUTHENTICATED-CONNECTIONS.md#keep-the-value-in-1password-or-bitwarden)). The tools `op` and `bws` are not in the Docker image, and no real account was tried yet |
 | C6 links and Try skill | Built | `/chat?new=1&prompt=&skill=&role=&workspace=`, `octipus://new` with the same names in the desktop app, a Try skill button that writes the skill's `example-prompt` |
-| D1 "Needs you" and lifecycle | Partial | One list for Today, the bell and the tray (`GET /api/me/needs-you`, the project home's grouping). Keep, snooze and settle in the session list; idle sessions settle after 7 days. Not built: settling on a merged PR (no link from a session to a PR) and the optional per-project settle actions |
+| D1 "Needs you" and lifecycle | Built | One list for Today, the bell and the tray (`GET /api/me/needs-you`, the project home's grouping). Keep, snooze and settle in the session list; idle sessions settle after 7 days. A chat settles once its linked pull request merged (PR #821), and a personal workspace can stop its commands and remove its worktrees then; both settle actions are off by default |
 | D3 large pastes | Built | Pasted text of 32 KiB or more becomes a `.txt` attachment, except while a turn runs (`web/components/chat/prompt-input.tsx`) |
 | D2 line comments | Built | Comments on the lines of the Changes view's diffs and of text files, added to the message box as one block (`web/components/chat/line-comments.tsx`). Not built: AI against human line attribution |
 | D3 plan-usage meters | Built | Claude Code and Codex windows as their runs report them, fullest first, warning from 80 % (`octipus-api/src/routes/models_cli.rs`). Not built: a reading without a run |
-| D3 rest | Not started | Element picker, large pastes as attachments; a side question exists (`gateway/handlers/side_question.rs`) |
+| D3 element picker | Built (PR #760) | The extension's Pick button sends the clicked element's HTML (scripts and password or hidden values removed), styles, selector and a cropped screenshot to the user's open web chats, where Add to message puts them in the composer (`browser-extension/background.js`, `octipus-api/src/gateway/bridge.rs`, `web/components/chat/picked-element.tsx`; [BROWSER-EXTENSION.md](../BROWSER-EXTENSION.md)). Not within frames. The extension's own code has no tests beyond a syntax check in CI |
 | E2 managed policy | Built | `octipus-api/src/policy.rs`, `octi policy check`; [POLICY.md](../POLICY.md). Locks settings, turns off chat bots and browser tools, caps vendor CLIs' permission mode. No relay switch |
 | D3 side question | Built | `/btw` in the web chat, answered beside the conversation and not stored (`web/components/chat/side-question.tsx`). The terminal has no `/btw` |
-| E1, E5 | Not started | |
+| E1 hosted relay | Wanted, not started | Owner decision 2026-12-29: the owner builds it in a local session, with their own logins and hosts, runs it themselves first and moves it to outside hosting once traffic needs it |
+| E5 trust as positioning | Done 2026-12-29 | Defaults checked and tightened: listen on `127.0.0.1`, a setup code for a remote first account, shell sandbox `auto`, a narrower auto-allow list, prompt dumps off, self-hosted fonts, MIT on every package. Stated in [TRUST.md](../TRUST.md). Egress stays open and Vibe stays `auto-approve`, both stated (owner decision). Open: the text for octipus.cc, whose site is not in this repository |
 | E3 guest links | Built 2026-12-28 | `octipus-api/src/routes/guest_links.rs`, `web/app/guest/page.tsx`, `web/components/chat/guest-links.tsx`; [GUEST-LINKS.md](../GUEST-LINKS.md). Personal chats only, below protection level 3. The guest page and the owner's waiting messages poll; no live connection. Setting `sessions.guestLinks`, lockable by policy |
 | E4 report a problem | Done | Account menu → draft issue, redacted and editable, submitted by the person on GitHub (`web/components/report-problem.tsx`, `web/lib/problem-report.ts`) |
 | D3 element picker | Built | The extension's popup picks an element; the chat offers it with HTML, styles, selector and screenshot (`browser-extension/background.js`, `web/components/chat/picked-element.tsx`). Frames are not entered |
@@ -469,7 +470,8 @@ All four monetize the same layer: hosted pieces a self-hosted app can't do
 alone. OpenMausBot Cloud ($15/$49/$99 a month), OpenBot hosted servers, Orca
 Cloud connector service, T3 Connect.
 
-Proposal (needs an owner decision):
+Proposal (decided 2026-12-29: wanted; the owner builds it locally with their own
+logins and hosts, self-hosts it first and moves it outside when traffic needs it):
 1. One shared official Telegram and Slack bot; a chat links with a one-use
    link, no BotFather or Slack app setup.
 2. Web push for the PWA and phones.
@@ -1062,7 +1064,8 @@ extensions they need are in their own plan:
 5. **Connectors:** C1, C2, C5.
 6. **Companion:** F9 (CLIs with Octipus tools only as the Companion model), B1,
    B2, B4, B5, then B3.
-7. **Packages and business:** C4 with G7, E2, E3; E1 after an owner decision.
+7. **Packages and business:** C4 with G7, E2, E3; E1 in the owner's local
+   session.
 8. **Later:** C3, D1, D2, D3, B6, C7, G5, G6.
 
 ## Not doing
@@ -1076,7 +1079,8 @@ extensions they need are in their own plan:
 
 ## Open questions
 
-1. Hosted relay: wanted at all, and who runs it?
+1. Hosted relay: wanted at all, and who runs it? Decided 2026-12-29: wanted;
+   the owner runs it, self-hosted first and outside once traffic needs it.
 2. Avatar: vendor the OpenMausBot engine (after a licence check) or write our own?
 3. Should idle compaction run for sessions the user may not return to?
 4. Which 30 hosted MCP servers come first?

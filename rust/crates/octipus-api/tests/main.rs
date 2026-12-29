@@ -31,6 +31,7 @@ mod data_parity;
 mod decisions_kept;
 mod email_native;
 mod federation_native;
+mod first_account;
 mod front;
 mod gateway_default_workspace_pg;
 mod gateway_frame_limit_pg;

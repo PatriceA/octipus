@@ -21,4 +21,7 @@ export interface RegistrationInfo {
   mode: RegistrationMode;
   /** No account exists yet: the first registration is open whatever the mode. */
   firstAccount: boolean;
+  /** The first account is being created from another machine: it needs the
+   *  setup code the server wrote to its log at start. */
+  setupCodeRequired?: boolean;
 }

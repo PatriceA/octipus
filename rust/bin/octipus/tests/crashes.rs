@@ -218,7 +218,9 @@ async fn a_command_ends_with_the_server() {
     ]))
     .await;
     let server = install.start().await;
-    let rule = json!({"toolId": "shell", "action": "run", "level": "ALLOW"});
+    // The shell checks `execute` (`run` is the call's name): this lets the
+    // chained command run without asking.
+    let rule = json!({"toolId": "shell", "action": "execute", "level": "ALLOW"});
     let (status, body) = install
         .ask(&server, "PUT", "/api/tools/permissions", rule)
         .await;

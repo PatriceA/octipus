@@ -35,7 +35,7 @@ use crate::paths::{relative, resolve};
 use crate::permissions::{self, Level, Rules, Scope};
 use crate::shell::exec::{self, ExecOptions, ShellExecResult};
 use crate::shell::policy::basename as program_name;
-use crate::shell::sandbox::{SandboxMode, detect_runner};
+use crate::shell::sandbox::{SandboxMode, runner_for};
 use crate::shell::{
     SandboxOptions, ShellConfig, command_policy_violation, match_elevated_command,
     permission_action, tokenize_safe, with_host_services,
@@ -591,7 +591,7 @@ async fn directory_error(directory: &str, cwd: &str, check: &EnvironmentCheck) -
     }
     let unwrapped = match check.sandbox_mode {
         SandboxMode::Off => true,
-        SandboxMode::Auto => detect_runner().is_none(),
+        SandboxMode::Auto => runner_for(SandboxMode::Auto).is_none(),
         SandboxMode::Required => false,
     };
     let result = if unwrapped {

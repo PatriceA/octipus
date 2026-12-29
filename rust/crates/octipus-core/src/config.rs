@@ -306,7 +306,9 @@ impl Config {
         let host = r
             .get("API_HOST")
             .or_else(|| r.get("HOST"))
-            .unwrap_or("0.0.0.0")
+            // Only this machine unless asked: a fresh install is not on the
+            // network before its first account exists. The image sets 0.0.0.0.
+            .unwrap_or("127.0.0.1")
             .to_owned();
         let port_var = if r.get("API_PORT").is_some() {
             "API_PORT"
@@ -440,7 +442,7 @@ mod tests {
     }
 
     #[test]
-    fn defaults_match_node_bootstrap_loader() {
+    fn defaults_match_node_bootstrap_loader_but_listen_locally() {
         let c = Config::from_env(&Env::new()).unwrap();
         assert!(c.database.url.is_none());
         assert_eq!(c.database.data_dir, "~/.octipus/data");
@@ -450,7 +452,7 @@ mod tests {
         assert_eq!(
             c.api,
             ApiConfig {
-                host: "0.0.0.0".into(),
+                host: "127.0.0.1".into(),
                 port: 3000
             }
         );

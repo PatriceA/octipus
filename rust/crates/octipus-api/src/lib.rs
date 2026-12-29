@@ -30,6 +30,7 @@ pub mod cron;
 pub mod data_host;
 mod document_export;
 mod federation;
+pub mod first_account;
 pub mod gateway;
 mod host_schema;
 mod hosted_relay;

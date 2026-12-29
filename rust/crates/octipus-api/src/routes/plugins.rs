@@ -31,14 +31,6 @@ pub(crate) const DISABLED_REASON: &str = "In-process JavaScript plugins do not r
 const SCOPE_READ: &str = "api:read";
 const SCOPE_ADMIN: &str = "api:admin";
 
-/// `DESKTOP_ORIGINS` (src/api/desktop-origins.ts).
-const DESKTOP_ORIGINS: [&str; 4] = [
-    "tauri://localhost",
-    "http://tauri.localhost",
-    "https://tauri.localhost",
-    "http://localhost:3008",
-];
-
 /// `legacyPluginsDir()`: `~/.octipus/legacy-plugins`.
 fn legacy_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".octipus").join("legacy-plugins"))
@@ -147,7 +139,7 @@ pub(crate) fn cross_site_denied(headers: &HeaderMap, cors_origins: &[String]) ->
             return refuse();
         }
         let allowed = cors_origins.iter().any(|o| o != "*" && o == origin)
-            || DESKTOP_ORIGINS.contains(&origin);
+            || crate::pipeline::guards::is_desktop_origin(origin);
         return if allowed || same_host(origin, headers) {
             None
         } else {

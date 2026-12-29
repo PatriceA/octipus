@@ -33,7 +33,7 @@ SESSION_SECRET=your-session-secret-at-least-32-chars
 
 # ─── Server ───────────────────────────────────────────────────
 API_PORT=3005
-API_HOST=0.0.0.0
+API_HOST=127.0.0.1                     # default; 0.0.0.0 to listen on every interface (the Docker image does)
 LOG_LEVEL=info
 LOG_STDERR=0                           # 1 = write logs to stderr instead of stdout
 GATEWAY_STDIO=0                        # 1 = also serve the gateway protocol over this process's stdin/stdout as JSON lines (same as `--stdio`); logs move to stderr

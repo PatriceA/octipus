@@ -94,6 +94,7 @@ if [[ -n "${OCTIPUS_LIVE_BIN:-}" ]]; then
   server_start="cd '$repo'; setsid env -i $(printf '%q ' "${live_env[@]}" "$OCTIPUS_LIVE_BIN" serve) >>'$work/server.log' 2>&1 & echo \$! >'$work/server.pid'"
   cleanups+=("$server_stop")
   server_log() { cat "$work/server.log"; }
+  server_logs="cat '$work/server.log'"
 else
   build_image
   compose_up
@@ -101,14 +102,17 @@ else
   server_stop="$compose stop octipus"
   server_start="$compose start octipus"
   server_log() { dc logs --no-log-prefix octipus; }
+  server_logs="$compose logs --no-log-prefix octipus"
 fi
-# For the tests that restart the server: `<script> stop` and `<script> start`.
+# For the tests that restart the server: `<script> stop` and `<script> start`;
+# `<script> log` prints its log (the first spec reads the setup code there).
 server="$work/server.sh"
 cat >"$server" <<SH
 #!/usr/bin/env bash
 case "\$1" in
   stop) $server_stop ;;
   start) $server_start ;;
+  log) $server_logs ;;
 esac
 SH
 [[ -z "${OCTIPUS_LIVE_BIN:-}" ]] || bash "$server" start
@@ -118,6 +122,9 @@ log "running the browser tests"
 status=0
 only=()
 export OCTIPUS_LIVE_URL="http://localhost:$OCTIPUS_API_PORT" OCTIPUS_LIVE_MODEL_URL="http://$model_host:$model_port/v1"
+# The image is reached through Docker's network, so its first account needs
+# the setup code; the binary on this machine creates it without one.
+export OCTIPUS_LIVE_SERVER="$server" OCTIPUS_LIVE_REMOTE=$([[ -n "${OCTIPUS_LIVE_BIN:-}" ]] && echo 0 || echo 1)
 if [[ "${OCTIPUS_LIVE_RUST_ONLY:-}" != 1 ]]; then
   (cd "$repo" && npx --no-install playwright test -c tests/web-live/playwright.config.ts "$@") || status=$?
 else

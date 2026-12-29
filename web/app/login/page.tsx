@@ -69,6 +69,8 @@ export default function LoginPage() {
   const mode = registration.data ? (registration.data.firstAccount ? 'open' : registration.data.mode) : null;
   const registerHidden = mode === 'closed';
   const inviteMissing = mode === 'invite_only' && !inviteToken;
+  // The first account from another machine needs the code in the server's log.
+  const setupCodeRequired = registration.data?.firstAccount === true && registration.data.setupCodeRequired === true;
   const showLogin = isLogin || registerHidden;
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -82,6 +84,7 @@ export default function LoginPage() {
     email: '',
     password: '',
     confirmPassword: '',
+    setupCode: '',
   });
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -99,7 +102,14 @@ export default function LoginPage() {
       const endpoint = showLogin ? LOGIN_ENDPOINT : '/auth/register';
       const body = showLogin
         ? { username: formData.username, password: formData.password, returnTo }
-        : { username: formData.username, email: formData.email, password: formData.password, returnTo, inviteToken };
+        : {
+            username: formData.username,
+            email: formData.email,
+            password: formData.password,
+            returnTo,
+            inviteToken,
+            setupCode: setupCodeRequired ? formData.setupCode : undefined,
+          };
 
       let data: SignInResponse;
       try {
@@ -318,6 +328,26 @@ export default function LoginPage() {
                   className={inputClass}
                   required={!showLogin}
                 />
+              </div>
+            )}
+
+            {!showLogin && setupCodeRequired && (
+              <div>
+                <label htmlFor="login-setupCode" className={labelClass}>setup code</label>
+                <input
+                  type="text"
+                  id="login-setupCode" value={formData.setupCode}
+                  onChange={(e) => setFormData({ ...formData, setupCode: e.target.value })}
+                  placeholder="ABCDE-FGHJK"
+                  autoComplete="one-time-code"
+                  spellCheck={false}
+                  className={inputClass}
+                  required
+                />
+                <p className="mt-1 text-[11px] text-on-surface-variant">
+                  The first account becomes the administrator. From another machine it needs the setup code that the
+                  server wrote to its log when it started.
+                </p>
               </div>
             )}
 

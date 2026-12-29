@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { expect, test as base, type Page } from '@playwright/test';
 
 export { expect };
@@ -9,6 +10,17 @@ export const ADMIN_STATE = 'test-results/live-admin.json';
 
 /** The scripted model provider as the server under test reaches it, without `/v1`. */
 export const modelUrl = (process.env.OCTIPUS_LIVE_MODEL_URL ?? '').replace(/\/v1$/, '');
+
+/** Whether the server counts the browser as another machine (the Docker image). */
+export const remoteServer = process.env.OCTIPUS_LIVE_REMOTE === '1';
+
+/** The first-account setup code the server under test wrote to its log. */
+export function setupCode(): string {
+  const log = execFileSync('bash', [process.env.OCTIPUS_LIVE_SERVER ?? '', 'log'], { encoding: 'utf8' });
+  const codes = [...log.matchAll(/setup_code"?[:=]\s*"?([A-Z0-9]{5}-[A-Z0-9]{5})/g)].map((m) => m[1]);
+  expect(codes.length, 'the server logged a setup code').toBeGreaterThan(0);
+  return codes[codes.length - 1];
+}
 
 /** An error of the page's own code fails the test it happens in. */
 export const test = base.extend<{ noPageErrors: void }>({

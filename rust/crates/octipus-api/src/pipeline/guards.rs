@@ -233,13 +233,23 @@ pub fn is_credential_attempt(path: &str) -> bool {
     .any(|p| path.starts_with(p))
 }
 
-/// `DESKTOP_ORIGINS` (src/api/desktop-origins.ts).
+/// `DESKTOP_ORIGINS` (src/api/desktop-origins.ts): the desktop app's pages.
 const DESKTOP_ORIGINS: &[&str] = &[
     "tauri://localhost",
     "http://tauri.localhost",
     "https://tauri.localhost",
-    "http://localhost:3008",
 ];
+
+/// The desktop app's dev server (`tauri dev`), allowed by debug builds only:
+/// in a release any local page on that port could otherwise call the API with
+/// the user's cookies.
+const DESKTOP_DEV_ORIGIN: &str = "http://localhost:3008";
+
+/// The desktop app's origin, always allowed with credentials.
+#[must_use]
+pub fn is_desktop_origin(origin: &str) -> bool {
+    DESKTOP_ORIGINS.contains(&origin) || (cfg!(debug_assertions) && origin == DESKTOP_DEV_ORIGIN)
+}
 
 /// The CORS headers of a non-preflight response (`allowOrigin`).
 #[must_use]
@@ -249,7 +259,7 @@ pub fn cors_headers(origins: &[String], origin: Option<&str>) -> Vec<(HeaderName
         Some(origin.unwrap_or("*").to_owned())
     } else {
         origin
-            .filter(|o| origins.iter().any(|x| x == o) || DESKTOP_ORIGINS.contains(o))
+            .filter(|o| origins.iter().any(|x| x == o) || is_desktop_origin(o))
             .map(str::to_owned)
     };
     let Some(allowed) = allowed else {

@@ -27,12 +27,12 @@ export default function UsageLineChart({ data }: { data: UsagePoint[] }) {
         <CartesianGrid strokeDasharray="2 4" stroke="#2A2A2A" strokeOpacity={0.7} />
         <XAxis
           dataKey="date"
-          tick={{ fill: '#8A8A8A', fontSize: 10, fontFamily: 'JetBrains Mono, monospace' }}
+          tick={{ fill: '#8A8A8A', fontSize: 10, fontFamily: "'JetBrains Mono Variable', 'JetBrains Mono', monospace" }}
           tickLine={false}
           axisLine={{ stroke: '#2A2A2A' }}
         />
         <YAxis
-          tick={{ fill: '#8A8A8A', fontSize: 10, fontFamily: 'JetBrains Mono, monospace' }}
+          tick={{ fill: '#8A8A8A', fontSize: 10, fontFamily: "'JetBrains Mono Variable', 'JetBrains Mono', monospace" }}
           tickLine={false}
           axisLine={false}
           width={32}
@@ -45,7 +45,7 @@ export default function UsageLineChart({ data }: { data: UsagePoint[] }) {
             borderRadius: 4,
             color: '#FFFFFF',
             fontSize: 11,
-            fontFamily: 'JetBrains Mono, monospace',
+            fontFamily: "'JetBrains Mono Variable', 'JetBrains Mono', monospace",
             padding: '4px 8px',
           }}
           labelStyle={{ color: '#8A8A8A', fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.06em' }}

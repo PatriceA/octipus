@@ -633,6 +633,17 @@ async fn production_effects_run_the_verify_command_and_notify_issue57() {
     let pass = "```json\n{\"passed\": true, \"issues\": [], \"feedback\": \"ok\", \"whatIDidNotCheck\": [\"load\"], \"confidence\": \"high\"}\n```";
     let fake = Fake::start(vec![json!({"when": "verify it", "content": pass})]).await;
     seed(&pool, &fake, root.path()).await;
+    // The owner's scoped permission for the verify command: since 2026-12-29
+    // the default rules auto-allow only a plain `ls`/`echo`, and this one
+    // expands `$((…))` to prove a real shell ran it.
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO skill_permissions (user_id, skill_id, action, level) VALUES
+               ('{ALICE}', 'shell', 'execute', 'ALLOW');"
+        ),
+    )
+    .await;
     exec(
         &pool,
         "INSERT INTO roles (role, tool_ids, default_topic, system_prompt_template, read_only) VALUES

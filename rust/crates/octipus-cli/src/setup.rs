@@ -243,10 +243,22 @@ async fn admin_step(api: &mut Api, env: &Env) -> anyhow::Result<()> {
     if let Some(e) = email {
         body["email"] = e.into();
     }
+    // Only a server on another machine asks for it (plan E5).
+    if let Some(code) = setup_var(env, "CODE") {
+        body["setupCode"] = code.into();
+    }
     match api.post("/api/auth/register", &body).await {
         Ok(_) => {
             println!("\x1b[32m✓ Admin registered (first-user admin grant applied)\x1b[0m");
             Ok(())
+        }
+        Err(e)
+            if api_error(&e)
+                .is_some_and(|a| a.status == 403 && a.body.contains("setup_code_required")) =>
+        {
+            bail!(
+                "The server does not count this as its own machine (another host, a proxy, or Docker's network) and has no account yet: set OCTIPUS_SETUP_CODE to the setup code in its log (\"No account yet\"), or run setup on the server itself."
+            )
         }
         Err(e) if api_error(&e).is_some_and(|a| a.status == 409 || a.status == 403) => {
             println!("Using an existing administrator account…");

@@ -54,6 +54,32 @@ labels reflect blast radius, not contract guarantees.
 - The guide checks saved model identities before reuse and leaves custom
   connections untested when its probe cannot check them.
 
+### Security
+
+- **Safer defaults for a fresh install** (see [TRUST.md](docs/TRUST.md)).
+  - The server listens on `127.0.0.1` unless `API_HOST` says otherwise.
+    Docker Compose publishes its ports on `127.0.0.1` (`OCTIPUS_BIND` to
+    change) and no longer publishes PostgreSQL to the network. **If you reach
+    a Compose or bare-metal install from other machines, set `OCTIPUS_BIND` or
+    `API_HOST=0.0.0.0` before you upgrade.**
+  - The first account, which becomes the administrator, needs the one-time
+    setup code from the server's log unless it is created from the server's
+    own machine (`localhost`); through a proxy or from a browser outside a
+    Docker container it needs the code. The installers are unaffected.
+  - Shell commands are confined by default (`security.shellSandbox` is now
+    `auto`) where bubblewrap or firejail can start a command; elsewhere they
+    run as before and the log says so.
+  - Fewer shell commands run without asking: only `ls` and `echo`. `cat` and
+    `git` now ask (the git tool still reads repositories without asking). A
+    prefix rule no longer allows a command chained after it, redirected or
+    given `--output`, also in your own rules; exact rules are unchanged.
+    Installs with their own `permissions.rules` keep them.
+  - `agent.promptDumps` is off by default (the Rust backend writes no
+    prompt dumps either way).
+  - A release build no longer lets the desktop dev server's origin
+    (`http://localhost:3008`) call the API with your cookies.
+  - The web app loads its fonts from Octipus instead of Google Fonts.
+
 ## v0.9.0 — The Rust backend (2026-12-29)
 
 **0.9.0 is the first release with the Rust backend.** The API, gateway,
