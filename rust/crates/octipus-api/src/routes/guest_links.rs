@@ -13,7 +13,7 @@
 //! space or protected later stops being shared. `sessions.guestLinks` turns
 //! the feature off (also for links already made); a policy can lock it.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use axum::Extension;
 use axum::body::Bytes;
@@ -22,6 +22,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use octipus_models::js;
 use octipus_security::crypto::{base64url, random_bytes, sha256_hex};
+use regex::Regex;
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
 
@@ -504,6 +505,7 @@ pub(crate) async fn leave(
     let parsed: Value =
         serde_json::from_slice(&body).map_err(|_| Failure::Validation("body".into()))?;
     let content = lines(parsed["content"].as_str().unwrap_or_default());
+    let content = seen(&content);
     let content = content.trim();
     if content
         .chars()
@@ -520,7 +522,8 @@ pub(crate) async fn leave(
             &format!("A message has 1 to {MAX_CONTENT} characters"),
         )));
     }
-    let name = parsed["name"].as_str().map(str::trim).unwrap_or_default();
+    let name = seen(parsed["name"].as_str().unwrap_or_default());
+    let name = name.trim();
     let name = if name.is_empty() { "Guest" } else { name };
     if name.chars().count() > MAX_NAME
         || name
@@ -577,4 +580,17 @@ pub(crate) async fn leave(
 fn lines(text: &str) -> String {
     text.replace("\r\n", "\n")
         .replace(['\r', '\u{85}', '\u{2028}', '\u{2029}'], "\n")
+}
+
+/// Characters that show as nothing or reorder what is around them: zero
+/// width, direction controls, variation selectors, Unicode tags.
+static UNSEEN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[\p{Default_Ignorable_Code_Point}\x{FFF9}-\x{FFFB}]")
+        .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+});
+
+/// A guest's words as the owner can review them: a model reads nothing that
+/// the owner does not see.
+fn seen(text: &str) -> std::borrow::Cow<'_, str> {
+    UNSEEN.replace_all(text, "")
 }

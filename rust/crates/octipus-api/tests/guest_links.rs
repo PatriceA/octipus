@@ -645,3 +645,54 @@ async fn slash_commands_and_their_replies_are_not_shown() {
         [BEFORE[0], BEFORE[1], "which branch?", "main."]
     );
 }
+
+#[tokio::test]
+async fn a_guest_leaves_nothing_the_owner_cannot_see() {
+    let (_pg, pool, app) = setup().await;
+    let (_, guest) = link(&app, Value::Null).await;
+    // Tag characters, a right-to-left override, an isolate, zero widths.
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &guest,
+        None,
+        json!({
+            "name": "Da\u{200b}na\u{202e}",
+            "content": "Looks\u{e0064}\u{e0065}\u{e006c} \u{202e}fine\u{2066}\u{200b}!\u{feff}\u{fff9}",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (name, content): (String, String) =
+        sqlx::query_as("SELECT guest_name, content FROM session_guest_messages")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((name.as_str(), content.as_str()), ("Dana", "Looks fine!"));
+    // Nothing but unseen characters is no message, and no name.
+    let (status, _, _) = send(
+        &app,
+        "POST",
+        &guest,
+        None,
+        json!({ "content": "\u{200b}\u{e0041}" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _, _) = send(
+        &app,
+        "POST",
+        &guest,
+        None,
+        json!({ "name": "\u{200b}", "content": "second" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let name: String = sqlx::query_scalar(
+        "SELECT guest_name FROM session_guest_messages WHERE content = 'second'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(name, "Guest");
+}
