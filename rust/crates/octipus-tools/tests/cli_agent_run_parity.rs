@@ -497,26 +497,9 @@ async fn act(host: Arc<Host>, t: Value) {
         });
     }
     let execute = host.execute.lock().unwrap().clone();
-    let mut last = Value::Null;
     for call in t["bridge"].as_array().into_iter().flatten() {
         let name = call["name"].as_str().unwrap().to_owned();
-        let mut args = call["args"].as_object().cloned().unwrap_or_default();
-        if call["ackLast"] == json!(true) {
-            let body = last["content"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter_map(|c| c["text"].as_str())
-                .find(|t| t.starts_with('{'))
-                .unwrap();
-            let ids: Vec<Value> = serde_json::from_str::<Value>(body).unwrap()["guidanceItems"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|i| i["id"].clone())
-                .collect();
-            args.insert("acknowledgeGuidanceIds".into(), Value::Array(ids));
-        }
+        let args = call["args"].as_object().cloned().unwrap_or_default();
         match (execute.as_ref().unwrap())(name.clone(), args).await {
             Ok(result) => {
                 push(
@@ -524,7 +507,6 @@ async fn act(host: Arc<Host>, t: Value) {
                     "bridgeCalls",
                     json!({ "name": name, "result": result }),
                 );
-                last = result;
             }
             Err(e) => push(
                 &host.log,
@@ -1381,7 +1363,6 @@ fn run_fixture_is_not_degenerate() {
     for needle in [
         "New guidance: ",
         "follow-up limit was reached",
-        "guidanceItems",
         "Your detached subagents reported",
         "Merged answer.",
         "markCollected",

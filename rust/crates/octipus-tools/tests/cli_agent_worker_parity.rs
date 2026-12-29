@@ -1704,3 +1704,50 @@ async fn interrupted_turn_with_any_stop_reason_delivers_steering_issue31() {
         assert_eq!(delivered, 1, "{reason}");
     }
 }
+
+/// A Codex root session stored while Codex acknowledged guidance by id (an
+/// extra `get_cli_run_context` parameter, until 2026-12-29) still resumes;
+/// one stored with other tools does not.
+#[tokio::test]
+async fn a_codex_session_from_before_the_ack_removal_resumes() {
+    let _serial = SERIAL.lock().await;
+    let (_guard, root) = temp_root();
+    let base = scenarios()
+        .into_iter()
+        .find(|s| s["name"] == "codex-thread")
+        .unwrap();
+    let current = octipus_tools::cli_agent::worker::cli_run_context_tool();
+    let stored_with = |parameters: Value| {
+        let mut s = base.clone();
+        s["tools"] = json!([{ "name": current.name, "description": current.description,
+            "parameters": parameters }]);
+        s
+    };
+    let ack = json!({ "type": "object", "properties": {
+        "acknowledgeGuidanceIds": { "type": "array", "items": { "type": "string" },
+            "description": "IDs of owner guidance handled or explicitly reported as blocked." } } });
+    let other = json!({ "type": "object", "properties": { "x": { "type": "string" } } });
+    for (parameters, resumes) in [(ack, true), (other, false)] {
+        let old = stored_with(parameters);
+        prepare(&root, &old);
+        let first = rust_trace(&root, &old).await;
+        let stored = first["cliSessions"].clone();
+        assert_eq!(stored["Codex CLI"]["id"], "th-1", "{first}");
+
+        let mut now = base.clone();
+        now["sessionContext"] = json!({ "cliSessions": stored });
+        prepare(&root, &now);
+        let second = rust_trace(&root, &now).await;
+        let stdin = second["spawns"][0]["stdin"].as_str().unwrap();
+        assert_eq!(
+            stdin.contains(r#""method":"thread/resume""#),
+            resumes,
+            "{stdin}"
+        );
+        assert_eq!(
+            stdin.contains(r#""method":"thread/start""#),
+            !resumes,
+            "{stdin}"
+        );
+    }
+}

@@ -395,8 +395,6 @@ struct RunState {
     /// Octipus tool asks it (else a tool of the CLI itself).
     questions: Vec<(String, bool)>,
     bridge: Option<Arc<dyn RunBridge>>,
-    /// Codex guidance shown but not acknowledged (`pendingCodexGuidance`), in order.
-    pending_codex: Vec<(String, Message)>,
     /// The turn's note counted the guidance left: it is not given back after.
     steers_noted: bool,
     plan_mode: bool,
@@ -534,7 +532,7 @@ impl CliAgentRun {
     }
 
     fn pending_guidance_count(&self) -> usize {
-        self.worker.snapshot().steering_queue.len() + self.state().pending_codex.len()
+        self.worker.snapshot().steering_queue.len()
     }
 
     fn set_pause(&self, reason: &'static str, on: bool) {
@@ -783,37 +781,11 @@ impl CliAgentRun {
             return Err(why);
         }
         let (presented, live) = self.worker.present_guidance();
-        let (guidance, items) = {
-            let mut st = self.state();
-            if self.codex {
-                for m in &presented {
-                    st.pending_codex
-                        .push((uuid::Uuid::new_v4().to_string(), m.clone()));
-                }
-                let guidance: Vec<String> = st
-                    .pending_codex
-                    .iter()
-                    .map(|(_, m)| m.content.clone())
-                    .collect();
-                let items: Vec<Value> = st
-                    .pending_codex
-                    .iter()
-                    .map(|(id, m)| json!({ "id": id, "content": m.content }))
-                    .collect();
-                (guidance, Some(items))
-            } else {
-                (presented.iter().map(|m| m.content.clone()).collect(), None)
-            }
-        };
+        let guidance: Vec<String> = presented.iter().map(|m| m.content.clone()).collect();
         if !presented.is_empty() && !live {
-            let kind = if self.codex {
-                "steering_presented"
-            } else {
-                "steering_delivered"
-            };
             self.emit(
                 "thought",
-                json!({ "type": kind, "delivery": "CLI context", "count": presented.len() }),
+                json!({ "type": "steering_delivered", "delivery": "CLI context", "count": presented.len() }),
             );
         }
         let env = self.host.environment();
@@ -863,9 +835,6 @@ impl CliAgentRun {
         }));
         out.insert("workPlan".into(), json!(format_work_plan_context(&plan)));
         out.insert("guidance".into(), json!(guidance));
-        if let Some(items) = items {
-            out.insert("guidanceItems".into(), Value::Array(items));
-        }
         // Child-waiting notices go out passively, on the next tool response.
         let notices = self.host.take_notices();
         if !notices.is_empty() {
@@ -881,50 +850,20 @@ impl CliAgentRun {
             out.insert("detachedChildren".into(), Value::Array(list));
             out.insert("detachedChildrenNote".into(), json!("Call collect_children before your final answer to receive their results; otherwise the run collects them for you."));
         }
-        out.insert("guidanceDelivery".into(), json!(if self.codex {
-            "These are pending owner/session instructions. Briefly answer questions or acknowledge a scope/authorization change in user-visible commentary before continuing affected work. After applying each instruction or reporting its blocker, call get_cli_run_context with acknowledgeGuidanceIds containing its id. A completed CLI turn does not acknowledge guidance. Acknowledgement is receipt, not proof of completion. Pending plan feedback must be acknowledged through update_work_plan."
-        } else {
-            "Review this guidance before further affected work. Pending feedback must be acknowledged through update_work_plan."
-        }));
+        out.insert(
+            "guidanceDelivery".into(),
+            json!("Review this guidance before further affected work. Pending feedback must be acknowledged through update_work_plan."),
+        );
         Ok(stringify(&Value::Object(out)))
     }
 
-    /// The `get_cli_run_context` tool: acknowledges Codex guidance ids, then
-    /// returns the run context.
+    /// The `get_cli_run_context` tool: the run context. Its arguments are
+    /// ignored; Codex sessions from before 2026-12-29 may still send the
+    /// guidance ids they acknowledged then.
     ///
     /// # Errors
-    /// An unknown acknowledgement, or the context could not be read.
-    pub async fn run_context_tool(&self, args: &Map<String, Value>) -> Result<String, String> {
-        if let Some(ids) = args.get("acknowledgeGuidanceIds") {
-            let unknown = || {
-                "Unknown guidance acknowledgement; read current guidance before acknowledging it."
-                    .to_owned()
-            };
-            let ids: Vec<String> = match ids.as_array() {
-                Some(a) if self.codex => a
-                    .iter()
-                    .map(|v| v.as_str().map(str::to_owned))
-                    .collect::<Option<_>>()
-                    .ok_or_else(unknown)?,
-                _ => return Err(unknown()),
-            };
-            {
-                let mut st = self.state();
-                if ids
-                    .iter()
-                    .any(|id| !st.pending_codex.iter().any(|(k, _)| k == id))
-                {
-                    return Err(unknown());
-                }
-                st.pending_codex.retain(|(k, _)| !ids.contains(k));
-            }
-            if !ids.is_empty() {
-                self.emit(
-                    "thought",
-                    json!({ "type": "steering_acknowledged", "count": ids.len() }),
-                );
-            }
-        }
+    /// The context could not be read.
+    pub async fn run_context_tool(&self, _args: &Map<String, Value>) -> Result<String, String> {
         self.control_context().await
     }
 
@@ -1972,12 +1911,10 @@ mod tests {
         assert_eq!(*quiet.1.lock().unwrap(), [error]);
     }
 
-    /// Guidance Codex is shown outside its live input is tracked by id until
-    /// it is acknowledged; an unknown id is refused and changes nothing.
-    /// Node recorded this over `codex exec` (`codex-guidance-ack`); over the
-    /// app-server a message normally goes into the running turn instead.
+    /// Guidance Codex reads from its context is handed over as for any CLI:
+    /// no ids to acknowledge, and an old session's acknowledgement is ignored.
     #[tokio::test]
-    async fn codex_acknowledges_guidance_from_its_context_by_id() {
+    async fn codex_reads_guidance_from_its_context_like_any_cli() {
         let quiet = Arc::new(Quiet::default());
         let run = running_on(&quiet, "cli/codex");
         assert!(run.worker.steer(steer("Use the v2 API.", Some("1"))));
@@ -1987,22 +1924,19 @@ mod tests {
         };
         let read = context(&run.run_context_tool(&Map::new()).await.unwrap());
         assert_eq!(read["guidance"], json!(["Use the v2 API."]));
-        let id = read["guidanceItems"][0]["id"].clone();
-        assert!(id.is_string(), "{read}");
-        assert_eq!(run.pending_guidance_count(), 1);
-
-        let unknown = Map::from_iter([("acknowledgeGuidanceIds".into(), json!(["nope"]))]);
-        let refused = run.run_context_tool(&unknown).await.unwrap_err();
+        assert!(read.get("guidanceItems").is_none(), "{read}");
         assert!(
-            refused.starts_with("Unknown guidance acknowledgement"),
-            "{refused}"
+            read["guidanceDelivery"]
+                .as_str()
+                .unwrap()
+                .starts_with("Review this guidance"),
+            "{read}"
         );
-        assert_eq!(run.pending_guidance_count(), 1);
-
-        let known = Map::from_iter([("acknowledgeGuidanceIds".into(), json!([id]))]);
-        let after = context(&run.run_context_tool(&known).await.unwrap());
-        assert_eq!(after["guidanceItems"], json!([]));
         assert_eq!(run.pending_guidance_count(), 0);
+
+        let old = Map::from_iter([("acknowledgeGuidanceIds".into(), json!(["nope"]))]);
+        let again = context(&run.run_context_tool(&old).await.unwrap());
+        assert_eq!(again["guidance"], json!([]));
     }
 
     fn steer(content: &str, id: Option<&str>) -> Message {
