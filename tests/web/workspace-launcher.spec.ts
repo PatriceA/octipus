@@ -474,3 +474,15 @@ test('an upload finishing in a hidden conversation keeps its draft without sendi
   await second.getByRole('button', { name: 'Send message', exact: true }).click();
   await expect.poll(() => gateway.sent.some(frame => frame.type === 'chat.send' && frame.sessionId === 'sess-2')).toBe(true);
 });
+
+test('desktop opens a general draft without a mode decision on a phone', async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route('**/api/sessions/sess-new/messages?**', route => json(route, 200, { messages: [] }));
+  await page.goto('/');
+  await expect(page.getByRole('link', { name: 'Development options' })).toBeVisible();
+  const posted = page.waitForRequest(request => request.url().endsWith('/api/sessions') && request.method() === 'POST');
+  await page.getByRole('button', { name: 'Start a chat' }).click();
+  expect((await posted).postDataJSON().context).toEqual({});
+  await expect(page.getByRole('button', { name: 'Create Session' })).toBeHidden();
+  await expect(page.getByPlaceholder('Send a message or change direction...')).toBeEditable();
+});

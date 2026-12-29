@@ -36,7 +36,7 @@ test.describe('the daily brief on the home page', () => {
     // An hour later: not away long enough.
     await page.clock.setSystemTime(new Date('2026-05-04T10:00:00'));
     await page.reload();
-    await expect(page.getByRole('link', { name: /Start a session/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Start a chat' })).toBeVisible();
     await expect(brief).toHaveCount(0);
 
     // Four hours without input: it is back, and asks for what happened since.

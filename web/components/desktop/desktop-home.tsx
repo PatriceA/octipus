@@ -1,7 +1,11 @@
-import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, BookOpen, MessageSquare, Plus, Sun } from 'lucide-react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowRight, BookOpen, MessageSquare, Plus, Sun, CircleAlert, Code2 } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useNeedsYou } from '@/lib/needs-you';
+import { createSession } from '@/components/chat/create-session';
+import { launcherSessionsKey } from './launcher-sessions';
+import { useDesktopPanes } from './panes';
 import { SessionLink } from './session-link';
 import { openSessionsLauncher } from './launcher-navigation';
 import { DailyBrief } from '@/components/dashboard/daily-brief';
@@ -28,6 +32,8 @@ export function DesktopHome() {
   const [empty, setEmpty] = useState(false);
   const [pendingDraft] = useSessionValue<string | null>('pending-draft', null, null);
 
+  const attention = useNeedsYou(canSeeToday && !empty);
+  const waiting = attention.data?.items.length ?? 0;
   const sessions = useQuery({
     queryKey: ['workspace-desk', activeWorkspace?.id],
     queryFn: async () => workspaceDeskSchema.parse(await api.get('/sessions/desk')),
@@ -46,7 +52,7 @@ export function DesktopHome() {
   const parts = tasks.data?.tasks && todayParts(tasks.data.tasks, now, browserTimezone());
   const remaining = parts && parts.overdue.length + parts.due.length + parts.picked.length;
   const recent = [...(sessions.data?.sessions ?? [])]
-    .filter(session => session.id !== companion.data?.supervisorSessionId)
+    .filter(session => session.id !== pendingDraft && session.id !== companion.data?.supervisorSessionId)
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, 1);
 
   return <section className="workspace-home" aria-label="Desktop">
@@ -60,9 +66,14 @@ export function DesktopHome() {
       <h1>{greeting}{user?.username && `, ${user.username}`}</h1>
       <div className="grid gap-2">
         <DailyBrief />
-        {canChat && access.canWrite && <SessionLink className="workspace-home-action primary" href={pendingDraft ? `/chat?session=${encodeURIComponent(pendingDraft)}` : "/chat?new=1"}>
-          <Plus size={19} aria-hidden />{pendingDraft ? 'Continue your draft' : 'Start a session'}<ArrowRight size={17} aria-hidden />
-        </SessionLink>}
+        {canSeeToday && waiting > 0 && <Link className="workspace-home-action" href="/today">
+          <CircleAlert size={19} aria-hidden />Needs you across workspaces ({waiting})<ArrowRight size={17} aria-hidden />
+        </Link>}
+        {canChat && access.canWrite && (pendingDraft
+          ? <SessionLink className="workspace-home-action primary" href={`/chat?session=${encodeURIComponent(pendingDraft)}`}>
+            <MessageSquare size={19} aria-hidden />Continue your draft<ArrowRight size={17} aria-hidden />
+          </SessionLink>
+          : <StartChat key={activeWorkspace.id} workspaceId={activeWorkspace.id} />)}
         {recent.map(session => <SessionLink key={session.id} className="workspace-home-action"
           href={`/chat?session=${encodeURIComponent(session.id)}`}>
           <MessageSquare size={19} aria-hidden /><span className="truncate">Resume {session.title}</span><ArrowRight size={17} aria-hidden />
@@ -77,6 +88,9 @@ export function DesktopHome() {
         </Link>}
       </div>
       <div className="workspace-home-links">
+        {canChat && access.canWrite && !pendingDraft && <SessionLink href="/chat?new=1">
+          <Code2 size={15} aria-hidden />Development options
+        </SessionLink>}
         {canChat && <button type="button" onClick={openSessionsLauncher}>
           <MessageSquare size={15} aria-hidden />Browse sessions
         </button>}
@@ -87,4 +101,43 @@ export function DesktopHome() {
       </div>}
     </div>}
   </section>;
+}
+
+/** Only a click can create a conversation. A copied URL cannot start one. */
+function StartChat({ workspaceId }: { workspaceId: string }) {
+  const desktop = useDesktopPanes();
+  const client = useQueryClient();
+  const [, setPendingDraft] = useSessionValue<string | null>('pending-draft', null, null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const present = useRef(true);
+  useEffect(() => {
+    present.current = true;
+    return () => { present.current = false; };
+  }, []);
+
+  async function start() {
+    if (!desktop || busy || workspaceId !== api.getWorkspaceId()) return;
+    setBusy(true);
+    setFailed(false);
+    try {
+      const session = await createSession({ devMode: false });
+      if (!session.id) throw new Error('Missing chat');
+      void client.invalidateQueries({ queryKey: launcherSessionsKey(workspaceId) });
+      if (!present.current || workspaceId !== api.getWorkspaceId()) return;
+      setPendingDraft(session.id);
+      desktop.openSession(`/chat?session=${encodeURIComponent(session.id)}`);
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <button type="button" className="workspace-home-action primary" disabled={busy || !desktop} onClick={() => void start()}>
+      <Plus size={19} aria-hidden />{busy ? 'Opening chat…' : 'Start a chat'}<ArrowRight size={17} aria-hidden />
+    </button>
+    {failed && <p role="alert">Couldn’t open the chat. Check your connection and browse sessions before trying again.</p>}
+  </>;
 }

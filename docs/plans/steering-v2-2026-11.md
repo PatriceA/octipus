@@ -249,13 +249,16 @@ the events of `codex exec --json`, so parser, usage and budgets are unchanged.
   launch Node's command line described is compared with the app-server
   thread. The two recordings of guidance read from the run
   context (`codex-guidance-ack`, `codex-guidance-unacked`) were removed: over
-  the app-server that guidance goes into the running turn. Acknowledging by id
-  keeps a unit test (`agent_run.rs`).
-- **Follow-up:** the Codex-only acknowledgement by id (`acknowledgeGuidanceIds`,
-  `pending_codex`) is reached only when guidance is shown outside live input,
-  which `codex exec` did. Removing it changes the `get_cli_run_context` schema
-  and instructions, so the Codex session fingerprint, and every Codex root
-  session would start fresh once. It stays until that is planned.
+  the app-server that guidance goes into the running turn.
+- **Done 2026-12-29:** the Codex-only acknowledgement by id
+  (`acknowledgeGuidanceIds`, `guidanceItems`, `pending_codex`,
+  `steering_presented`/`steering_acknowledged`) was removed. Guidance Codex
+  reads from its context is handed over as for every other CLI. The schema
+  change moves the Codex fingerprint back to the plain `get_cli_run_context`;
+  a root session stored with the old parameter still resumes (the fallback in
+  `worker.rs`, tested by
+  `a_codex_session_from_before_the_ack_removal_resumes`), so none starts
+  fresh.
 
 ## S4. Claude delivery without an interrupt (fixes G2, eases G3)
 
