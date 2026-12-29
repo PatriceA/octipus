@@ -147,3 +147,44 @@ async fn a_guest_message_stopped_before_it_ran_waits_again() {
             .unwrap();
     assert_eq!(stored, 0);
 }
+
+#[tokio::test]
+async fn an_unread_steer_of_a_guests_turn_is_not_dropped() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "remote-model", "cloud", true).await;
+    let mut chat = Chat::open(&pool).await;
+    let (_, message) = left(&chat.app, &pool, "guest-words").await;
+
+    let held = fake.hold().await;
+    let sent = json!({"status": "sent"});
+    let (status, body) = send(&chat.app, "POST", &message, "alice", sent).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    fake.asked(1).await;
+    // A steer the running guest turn has not read, then Stop & send.
+    chat.frame(
+        json!({"type": "chat.send", "sessionId": CHAT, "content": "steer-words",
+                      "turnId": "s1", "mode": "steer"}),
+    )
+    .await;
+    loop {
+        let (kind, p) = chat.next().await;
+        if kind == "chat.delivery" {
+            assert_eq!(p["outcome"], "steered", "{p}");
+            break;
+        }
+    }
+    chat.frame(json!({"type": "chat.steer.restart", "sessionId": CHAT, "turnId": "s1"}))
+        .await;
+    let done = chat.queue_result().await;
+    assert_eq!(done["result"], "done", "{done}");
+    drop(held);
+    loop {
+        let (kind, p) = chat.next().await;
+        if kind == "chat.response" && p["turnId"] == "s1" {
+            break;
+        }
+    }
+    assert!(asked(&fake, "steer-words").contains("steer-words"));
+}

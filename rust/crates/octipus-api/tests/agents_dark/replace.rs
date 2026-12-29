@@ -63,6 +63,11 @@ impl Chat {
             .clone()
     }
 
+    /// The server's answer to a `chat.queue.*` or `chat.steer.restart` frame.
+    pub(super) async fn queue_result(&mut self) -> Value {
+        gateway_frame(&mut self.ws, |v| v["type"] == "chat.queue.result").await
+    }
+
     /// The next frame this test looks at: a delivery or a `chat.*` event of
     /// the turn, as `(kind, payload)`.
     pub(super) async fn next(&mut self) -> (String, Value) {

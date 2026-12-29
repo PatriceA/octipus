@@ -26,7 +26,9 @@ use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use octipus_agent::service::{BRANCH_SUFFIX, GuestWords, MessageOptions, TurnOptions};
+use octipus_agent::service::{
+    BRANCH_SUFFIX, GuestWords, MessageOptions, TurnOptions, UnreadSteers,
+};
 use octipus_models::js;
 use octipus_security::crypto::{base64url, random_bytes, sha256_hex};
 use octipus_tools::session_level::raised_level;
@@ -415,11 +417,14 @@ pub(crate) async fn decide(
                 message_id: message.clone(),
                 name,
             }),
+            // As a chat's own send: a steer the turn never read runs after it.
+            unread_steers: UnreadSteers::Requeued,
             ..MessageOptions::default()
         };
         let (db, user) = (db.clone(), user.to_owned());
         tokio::spawn(async move {
             let ended = Box::pin(service.handle_message(&sid, &user, &words, opts)).await;
+            let returned = service.take_untasked(&sid);
             // Stopped while it waited, refused or failed before it was stored:
             // it waits for the owner again, before they hear the turn ended.
             if let Err(err) = wait_again_unless_stored(&db, &sid, &message).await {
@@ -428,6 +433,7 @@ pub(crate) async fn decide(
             service
                 .publish_turn_end(&user, &sid, Some(&turn), false, &ended)
                 .await;
+            service.run_put_back(&sid, returned).await;
         });
     }
     Ok(Reply::ok(serde_json::from_str(&row).unwrap_or_default()))
