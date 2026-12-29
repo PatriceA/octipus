@@ -206,7 +206,7 @@ function modelSteps(plan: Plan, a: Answers, s: OnboardingState): string {
   if (source === 'keep' && s.models.textReady) plan.done('models:lanes', 'All five text lanes have a primary model');
   if (main && TEXT_LANES.every((t) => s.models.byTopic[t] === main)) plan.done('assign-all', `"${main}" is already assigned to all five text lanes`);
   else if (main) {
-    plan.api('assign-all', 'Use it for all work', { method: 'POST', path: '/topics/assign-all', body: { model: main } }, {
+    plan.api('assign-all', 'Assign it to all five text lanes', { method: 'POST', path: '/topics/assign-all', body: { model: main } }, {
       dependsOn: tested ? ['test:main'] : mainStep ? [mainStep] : undefined,
       detail: 'Chat, coding, research, checking and background jobs. Give single jobs their own model later in Topic assignments.',
     });
@@ -312,7 +312,10 @@ function mediaSteps(plan: Plan, a: Answers, s: OnboardingState): void {
     const call: ApiCall = provider === 'local'
       ? { method: 'POST', path: '/voice/engines/install', body: { engine: engine.engine, ...size, makePrimary: true } }
       : { method: 'POST', path: '/voice/engines/use', body: { direction, engine: engine.engine, ...size, makePrimary: true } };
-    plan.api(`voice:${direction}`, `${title} with ${engine.name}`, call, {
+    const action = provider === 'local'
+      ? `Start installing ${engine.name} for ${direction === 'stt' ? 'speech to text' : 'text to speech'}`
+      : `${title} with ${engine.name}`;
+    plan.api(`voice:${direction}`, action, call, {
       dependsOn: after.length ? after : undefined,
       detail: provider === 'local'
         ? 'Downloads to this server in the background (needs `uv`); follow it under Settings → Voice.'

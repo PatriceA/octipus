@@ -258,8 +258,9 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
     setRefreshing(true);
     let fresh: OnboardingState;
     try {
+      fresh = await api.get<OnboardingState>('/onboarding');
       await queryClient.cancelQueries({ queryKey: ['onboarding'], exact: true });
-      fresh = await queryClient.fetchQuery({ queryKey: ['onboarding'], queryFn: () => api.get<OnboardingState>('/onboarding'), staleTime: 0, retry: false });
+      queryClient.setQueryData(['onboarding'], fresh);
     } catch (err) { setNotice(`Could not check the current setup: ${(err as Error).message}. Try again when the server is reachable.`); return; }
     finally { setRefreshing(false); }
     for (const step of plan) {
@@ -583,7 +584,7 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
         {incomplete && (
           <button type="button" disabled={refreshing} onClick={() => void tryAgain()} className="rounded-full border border-primary/50 px-4 py-2 text-on-surface disabled:opacity-50">{refreshing ? 'Checking setup…' : 'Finish the rest'}</button>
         )}
-        <button type="button" onClick={() => { setEngaged(true); setPhase('choose'); setPlan([]); setUseCases([]); doneBefore.current = new Set(); planState.current = null; }} className="rounded-full border border-outline-variant px-4 py-2 text-on-surface">Set up something else</button>
+        <button type="button" disabled={refreshing} onClick={() => { setEngaged(true); setPhase('choose'); setPlan([]); setUseCases([]); doneBefore.current = new Set(); planState.current = null; }} className="rounded-full border border-outline-variant px-4 py-2 text-on-surface disabled:opacity-50">Set up something else</button>
         {variant === 'home' && <button type="button" onClick={dismiss} className="text-on-surface-variant underline">Close the guide</button>}
       </div>
     </>,

@@ -103,7 +103,7 @@ test.describe('onboarding guide', () => {
 
     const list = guide.getByRole('list', { name: 'What the guide will do' });
     await expect(list).toContainText('Store your Anthropic (Claude) API key');
-    await expect(list).toContainText('Use it for all work');
+    await expect(list).toContainText('Assign it to all five text lanes');
     await expect(list).toContainText('Connect your Google account');
     await expect(list).toContainText('Check your inbox every 30 minutes');
     await expect(list).toContainText('Turn on an agent for your ideas');
@@ -243,8 +243,8 @@ test.describe('onboarding guide', () => {
     const list = guide.getByRole('list', { name: 'What the guide will do' });
     await expect(list).toContainText('Add gpt-image-1 for drawing images');
     await expect(list).toContainText('Use gpt-image-1 to generate images');
-    await expect(list).toContainText('Hear you (speech to text) with faster-whisper (on this server)');
-    await expect(list).toContainText('Speak replies (text to speech) with Kokoro (on this server)');
+    await expect(list).toContainText('Start installing faster-whisper (on this server) for speech to text');
+    await expect(list).toContainText('Start installing Kokoro (on this server) for text to speech');
   });
 
   test('putting it away leaves a link on the home page', async ({ authenticatedPage: page }) => {
@@ -552,6 +552,7 @@ test.describe('onboarding guide', () => {
     await guide.getByRole('button', { name: 'Go, set it up' }).click();
     await expect(guide.getByRole('heading', { name: 'Nearly there' })).toBeVisible();
     await guide.getByRole('button', { name: 'Finish the rest' }).click();
+    await expect(guide.getByRole('heading', { name: 'My plan' })).toBeVisible();
     await guide.getByRole('button', { name: 'Change answers' }).click();
     await guide.getByRole('radio', { name: 'OpenAI', exact: true }).click();
     await guide.locator('[data-question="models.key"] input').fill('second-key');
