@@ -920,3 +920,33 @@ async fn only_the_owner_in_person_reads_and_decides_guest_messages() {
     let (status, body, _) = send(&app, "GET", &links(CHAT), Some("alice"), Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
+
+#[tokio::test]
+async fn a_level_raised_and_not_yet_stored_stops_a_link() {
+    // What the process raised is kept per session id, so an id of its own.
+    const RAISED: &str = "cccccccc-0000-4000-8000-000000000a10";
+    let (_pg, pool, app) = setup().await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, kind)
+             VALUES ('{RAISED}', '{ALICE}', '{HOME}', 'webchat', 'raised', 'chat')"
+        ),
+    )
+    .await;
+    let (status, body, _) = send(&app, "POST", &links(RAISED), Some("alice"), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let guest = format!("/api{}", body["path"].as_str().unwrap());
+    assert_eq!(words(&app, &guest).await, Vec::<String>::new());
+    // Its write reaches no database.
+    let nowhere = sqlx::postgres::PgPoolOptions::new()
+        .connect_lazy("postgres://nobody@127.0.0.1:1/none")
+        .unwrap();
+    octipus_tools::session_level::SessionLevels::new(nowhere, true).raise(RAISED, Some(3));
+    let (status, _, _) = send(&app, "GET", &guest, None, Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = send(&app, "POST", &guest, None, json!({ "content": "hi" })).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body, _) = send(&app, "POST", &links(RAISED), Some("alice"), Value::Null).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}

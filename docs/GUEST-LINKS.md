@@ -86,7 +86,8 @@ Your own personal chats. These cannot be shared:
   ([PROTECTION-LEVELS.md](PROTECTION-LEVELS.md)).
 
 Every read checks this again: a link works only while the chat can be shared,
-your account is on and guest links are on. If the chat is moved to a space or
+your account is on and guest links are on. A level raised by what the agent is
+reading counts at once, before it is stored. If the chat is moved to a space or
 protected, the link answers nothing; it works again if that is undone before it
 expires. **Revoke** a link to end it for good. Expired and revoked links never
 work again.

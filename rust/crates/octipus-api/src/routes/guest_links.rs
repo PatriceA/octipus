@@ -22,6 +22,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use octipus_models::js;
 use octipus_security::crypto::{base64url, random_bytes, sha256_hex};
+use octipus_tools::session_level::raised_level;
 use regex::Regex;
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
@@ -196,7 +197,12 @@ pub(crate) async fn create(
             "A space's chats cannot be shared with a guest link",
         ));
     }
-    if !external_chats_allowed(s["protectionLevel"].as_i64(), &s["flowLabel"]) {
+    // The stored level, or a higher one the running process has raised the
+    // chat to and not yet written.
+    let level = s["protectionLevel"]
+        .as_i64()
+        .max(s["id"].as_str().and_then(raised_level));
+    if !external_chats_allowed(level, &s["flowLabel"]) {
         return Ok(error(
             StatusCode::FORBIDDEN,
             "This chat is protected and cannot be shared",
@@ -408,7 +414,7 @@ async fn live(db: &PgPool, token: &str, read: bool) -> Result<Option<Live>, Fail
         return Ok(None);
     }
     let touch = if read { "now()" } else { "l.last_read_at" };
-    Ok(sqlx::query_as(AssertSqlSafe(format!(
+    let found: Option<Live> = sqlx::query_as(AssertSqlSafe(format!(
         "UPDATE session_guest_links l SET last_read_at = {touch}
            FROM sessions s JOIN users u ON u.id = s.user_id
            LEFT JOIN workspaces w ON w.id = s.workspace_id
@@ -423,7 +429,9 @@ async fn live(db: &PgPool, token: &str, read: bool) -> Result<Option<Live>, Fail
     )))
     .bind(sha256_hex(token.as_bytes()))
     .fetch_optional(db)
-    .await?)
+    .await?;
+    // A level raised in this process may not be in the row yet.
+    Ok(found.filter(|(_, sid, _, _)| raised_level(sid).is_none_or(|level| level < 3)))
 }
 
 /// A guest's answer: never cached, never indexed, and no referrer that would
