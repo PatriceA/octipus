@@ -6,6 +6,8 @@ Companion chat is optional. Open it from the highlighted card above the chat ses
 
 In a workspace other than your default one, the conversation is also on the [project home](WORKSPACE_DESK.md#project-home), next to your goals and chats grouped by what they need. With Companion off, that page offers the shortest start: choose a model, then **Coordinate**.
 
+For work unrelated to the coordination conversation, choose **New request** in the floating Companion. It opens an ordinary work session in the same workspace and takes only what you enter in its own composer. The session uses the workspace's normal model routing and protection checks. This also works when the coordination conversation requires a local model. **Back to Companion chat** returns to the saved coordination history, and the request stays available in Sessions.
+
 ## Start using it
 
 1. Open **Companion** in a personal workspace. Create a goal with its original request, desired outcome and acceptance criteria, or adopt existing work.

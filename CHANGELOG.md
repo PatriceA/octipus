@@ -9,6 +9,9 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Separate requests in Companion.** Start a work session inside the floating
+  Companion with **New request**. It has its own draft and conversation, so
+  unrelated work can start while the coordination chat requires a local model.
 - **Guest links.** Share one of your personal chats read-only with someone
   without an account, for up to 24 hours (Session tools → Guest links). The
   guest sees the chat's words, never its tools or files, and can leave you a
