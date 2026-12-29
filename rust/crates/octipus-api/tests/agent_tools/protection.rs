@@ -194,7 +194,7 @@ async fn notes_written_in_a_protected_chat_stay_off_remote_models() {
     let (status, body) = request(&app, "POST", "/api/notes", typed).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     for _ in 0..80 {
-        if readers(&fake, "NOTE-TYPED").contains(&"embedder".to_owned()) {
+        if readers(&fake, "NOTE-TYPED").len() == 2 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(250)).await;

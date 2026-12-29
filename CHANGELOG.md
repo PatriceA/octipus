@@ -85,8 +85,9 @@ labels reflect blast radius, not contract guarantees.
   saved with everything else and indexed once a local embedding model is bound.
   Notes, lessons and proposed skills remember which chats they came from, and a
   deleted chat keeps its level for them. Those from before the update whose chat is
-  gone count as strictly confidential, so they wait for a local embedding model
-  before a changed text is found again. Update installs that use protection levels.
+  gone count as strictly confidential. So do notes from before the update by an agent
+  whose record has been cleaned up (after 14 days by default), even if its chat still
+  exists. They wait for a local embedding model before a changed text is found again. Update installs that use protection levels.
 
 - **A running CLI agent gets nothing more once its chat is protected.** With
   protection levels on, a tool result that raised the chat to level 3 or 4 was still

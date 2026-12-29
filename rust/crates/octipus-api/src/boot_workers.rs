@@ -543,7 +543,7 @@ static BACKLOG_RUNNING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new((
 pub async fn run_index_backlog(db: &PgPool, batch: i64) -> Result<BacklogTotals, sqlx::Error> {
     let _running = BACKLOG_RUNNING.lock().await;
     let mut totals = BacklogTotals::default();
-    let mut failed_this_run: HashSet<String> = HashSet::new();
+    let mut left_this_run: HashSet<String> = HashSet::new();
     let reads_all = crate::note_embed::reads_all().await;
     loop {
         if !knowledge::embedding_on(db).await? {
@@ -557,13 +557,13 @@ pub async fn run_index_backlog(db: &PgPool, batch: i64) -> Result<BacklogTotals,
               ORDER BY created_at LIMIT $2",
         )
         .bind(MAX_BACKLOG_ATTEMPTS)
-        .bind(batch + failed_this_run.len() as i64)
+        .bind(batch + left_this_run.len() as i64)
         .bind(reads_all)
         .fetch_all(db)
         .await?;
         let todo: Vec<BacklogRow> = rows
             .into_iter()
-            .filter(|r| !failed_this_run.contains(&format!("{}:{}", r.0, r.1)))
+            .filter(|r| !left_this_run.contains(&format!("{}:{}", r.0, r.1)))
             .take(usize::try_from(batch).unwrap_or(usize::MAX))
             .map(
                 |(kind, source_id, owner, workspace, purpose, metadata)| BacklogRow {
@@ -580,6 +580,13 @@ pub async fn run_index_backlog(db: &PgPool, batch: i64) -> Result<BacklogTotals,
             break;
         }
         for row in todo {
+            // The document worker indexes the one it is on itself.
+            if row.kind == "document"
+                && crate::routes::documents_worker::current().as_ref() == Some(&row.source_id)
+            {
+                left_this_run.insert(format!("{}:{}", row.kind, row.source_id));
+                continue;
+            }
             let outcome = match row.kind.as_str() {
                 "document" => index_document(db, &row).await,
                 "note" => index_note(db, &row).await,
@@ -603,7 +610,7 @@ pub async fn run_index_backlog(db: &PgPool, batch: i64) -> Result<BacklogTotals,
                 Ok(false) => totals.dropped += 1,
                 Err(Left::Refused(why)) => {
                     totals.refused += 1;
-                    failed_this_run.insert(format!("{}:{}", row.kind, row.source_id));
+                    left_this_run.insert(format!("{}:{}", row.kind, row.source_id));
                     sqlx::query(
                         "UPDATE index_backlog SET metadata = metadata || $4::jsonb, last_error = $3
                           WHERE kind = $1 AND source_id = $2",
@@ -618,7 +625,7 @@ pub async fn run_index_backlog(db: &PgPool, batch: i64) -> Result<BacklogTotals,
                 }
                 Err(Left::Failed(err)) => {
                     totals.failed += 1;
-                    failed_this_run.insert(format!("{}:{}", row.kind, row.source_id));
+                    left_this_run.insert(format!("{}:{}", row.kind, row.source_id));
                     let message: String = err.chars().take(1000).collect();
                     sqlx::query(
                         "UPDATE index_backlog SET attempts = attempts + 1, last_error = $3

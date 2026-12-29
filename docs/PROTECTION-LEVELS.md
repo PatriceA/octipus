@@ -188,6 +188,9 @@ record is not shown, because a note in a space may come from someone's private
 chat. A deleted conversation leaves its id and its level behind, so its notes
 and lessons keep that level. A source of which nothing is known counts as
 unclear, also for older notes, lessons and skills whose conversation is gone.
+Notes written before this record existed (migration 0234) count as unclear too
+when the record of the agent that wrote them has been cleaned up (after 14 days
+by default), even if the conversation still exists.
 
 At 3-4 the texts are read by a local model. Without one, a note is saved but
 not indexed: the agent that wrote it is told why, and it is indexed once a

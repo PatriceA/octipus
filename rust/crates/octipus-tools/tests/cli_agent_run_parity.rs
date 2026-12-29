@@ -51,6 +51,7 @@ static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const INIT: &str =
     r#"{"type":"system","subtype":"init","session_id":"vendor-1","model":"claude-x"}"#;
+const GROK_INIT: &str = r#"{"type":"system","subtype":"init","session_id":"g-1","model":"grok-code-fast","tools":["search_tool","use_tool","octipus__notes"],"mcp_servers":[{"name":"octipus","status":"connected"}]}"#;
 const TEST_PATH: &str = "/usr/bin:/bin";
 const SKILL_INDEX: &str = "Available skills (call `get_skill` with the id to load the full spec):\n- `s1` **Testing** — Write tests first.";
 
@@ -803,6 +804,10 @@ impl RunHost for Host {
         Box::pin(async { Ok(SKILL_INDEX.to_owned()) })
     }
     fn work_plan(&self) -> BoxFuture<'_, Result<Value, String>> {
+        let collected = self.log.lock().unwrap().contains_key("detached");
+        if collected && self.s["riseIn"] == json!("the context after collecting") {
+            self.protected.store(true, Ordering::SeqCst);
+        }
         let plan = self
             .s
             .get("workPlan")
@@ -840,7 +845,9 @@ impl RunHost for Host {
             "detached",
             json!({ "collectAll": timeout.as_millis() }),
         );
-        self.pending.lock().unwrap().clear();
+        if self.s["stillRunning"] != json!(true) {
+            self.pending.lock().unwrap().clear();
+        }
         let results = self.s["collected"]
             .as_array()
             .into_iter()
@@ -1831,13 +1838,12 @@ async fn antigravity_over_acp_may_not_use_its_own_tools() {
 async fn guidance_stays_open_when_the_conversation_becomes_protected() {
     let _serial = SERIAL.lock().await;
     let (_guard, root, paths) = temp_root();
-    let init = r#"{"type":"system","subtype":"init","session_id":"g-1","model":"grok-code-fast","tools":["search_tool","use_tool","octipus__notes"],"mcp_servers":[{"name":"octipus","status":"connected"}]}"#;
     let scenario = json!({
         "name": "protected-context", "model": "cli/grok", "root": false, "settings": {},
         "systemMessages": [], "tools": [], "userMessage": "Do the task.", "riseIn": "get_cli_run_context",
         "triggers": [{ "when": "rise-marker", "steer": "Use the v2 API.", "touch": "go",
             "bridge": [{ "name": "get_cli_run_context", "args": {} }] }],
-        "spawns": [[init, bash_use("rise-marker"), "@wait go", ok_result("Done."), "@exit 0"]],
+        "spawns": [[GROK_INIT, bash_use("rise-marker"), "@wait go", ok_result("Done."), "@exit 0"]],
     });
     prepare(&root, &scenario);
     let trace = rust_trace(&root, &scenario, &paths).await;
@@ -1848,4 +1854,30 @@ async fn guidance_stays_open_when_the_conversation_becomes_protected() {
     let result = trace["outcome"]["result"].as_str().unwrap();
     let why = "because the conversation is protected now and stays on local models";
     assert!(result.contains(why), "{result}");
+}
+
+/// The conversation becomes protected while the CLI's children are collected
+/// and a message waits: the children still running are cancelled, not left
+/// behind, and the message stays open.
+#[tokio::test(flavor = "multi_thread")]
+async fn children_are_cancelled_when_the_conversation_becomes_protected() {
+    let _serial = SERIAL.lock().await;
+    let (_guard, root, paths) = temp_root();
+    let scenario = json!({
+        "name": "protected-children", "model": "cli/grok", "root": false, "settings": {},
+        "systemMessages": [], "tools": [], "userMessage": "Do the task.",
+        "riseIn": "the context after collecting", "stillRunning": true, "collected": [],
+        "detached": [{ "childId": "c-1", "topic": "research" }],
+        "triggers": [{ "when": "late-marker", "steer": "Use the v2 API.", "touch": "go" }],
+        "spawns": [[GROK_INIT, bash_use("late-marker"), "@wait go", ok_result("Done."), "@exit 0"]],
+    });
+    prepare(&root, &scenario);
+    let trace = rust_trace(&root, &scenario, &paths).await;
+    let result = trace["outcome"]["result"].as_str().unwrap();
+    assert!(result.starts_with("Done."), "{result}");
+    assert_eq!(trace["state"]["pendingGuidance"], 1);
+    let detached = trace["log"]["detached"].as_array().unwrap();
+    let cancelled =
+        json!({ "cancelAll": "parent completed without collecting all children", "pending": 1 });
+    assert!(detached.contains(&cancelled), "{detached:?}");
 }

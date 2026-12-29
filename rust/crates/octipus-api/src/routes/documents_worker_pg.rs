@@ -435,3 +435,72 @@ async fn a_finished_document_is_recorded_until_it_is_indexed() {
     .unwrap();
     assert_eq!(counts, (vec![1], 0, 1));
 }
+
+/// The catch-up leaves the document the worker is on to the worker.
+#[tokio::test]
+async fn the_catch_up_skips_the_document_the_worker_is_on() {
+    use crate::boot_workers::{BacklogTotals, run_index_backlog};
+    use crate::protection_policy::pg_tests::World;
+    let w = World::start().await;
+    w.exec(&format!(
+        "INSERT INTO users (id, username) VALUES ('{USER}', 'd')"
+    ))
+    .await;
+    let (id, _) = doc(&w.db, "/x", "text/plain", "r.txt").await;
+    w.exec(&format!(
+        "UPDATE documents SET status = 'completed', ocr_text = 'WORKED-ON words', protection_level = 1;
+         INSERT INTO index_backlog (kind, source_id, owner_user_id, purpose)
+           VALUES ('document', '{id}', '{USER}', 'document')"
+    ))
+    .await;
+    *super::CURRENT.lock().unwrap() = Some(id);
+    let done = run_index_backlog(&w.db, 25).await.unwrap();
+    assert_eq!(done, BacklogTotals::default());
+    assert_eq!(w.models.readers("WORKED-ON"), Vec::<String>::new());
+    *super::CURRENT.lock().unwrap() = None;
+    let done = run_index_backlog(&w.db, 25).await.unwrap();
+    assert_eq!(done.indexed, 1);
+}
+
+/// Read again while no embedding model may see it: the passages it no longer
+/// has leave the search index, those of an unchanged text stay.
+#[tokio::test]
+async fn old_text_of_a_refused_document_leaves_the_index() {
+    use crate::protection_policy::pg_tests::World;
+    let w = World::start().await;
+    w.exec(&format!(
+        "INSERT INTO users (id, username) VALUES ('{USER}', 'd')"
+    ))
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("r.txt");
+    std::fs::write(&file, "The first text.").unwrap();
+    let (id, _) = doc(&w.db, file.to_str().unwrap(), "text/plain", "r.txt").await;
+    let read = async |text: &str, level: i16| {
+        let path: String = sqlx::query_scalar("SELECT storage_path FROM documents")
+            .fetch_one(&w.db)
+            .await
+            .unwrap();
+        std::fs::write(path, text).unwrap();
+        w.exec(&format!(
+            "UPDATE documents SET protection_level = {level}, status = 'queued';
+             DELETE FROM background_jobs;
+             INSERT INTO background_jobs (kind, user_id, title, payload)
+               VALUES ('document', '{USER}', 'r', jsonb_build_object('documentId', '{id}'))"
+        ))
+        .await;
+        drain(&w.state, &w.db).await.unwrap();
+        sqlx::query_as::<_, (String, Vec<String>, i64)>(
+            "SELECT ocr_text, ARRAY(SELECT content FROM embeddings WHERE source_id = 'doc:' || d.id),
+                    (SELECT count(*) FROM index_backlog) FROM documents d",
+        )
+        .fetch_one(&w.db)
+        .await
+        .unwrap()
+    };
+    let (first, second) = ("The first text.", "The second text.");
+    let indexed = vec![first.to_owned()];
+    assert_eq!(read(first, 1).await, (first.into(), indexed.clone(), 0));
+    assert_eq!(read(first, 3).await, (first.into(), indexed, 1));
+    assert_eq!(read(second, 3).await, (second.into(), vec![], 1));
+}

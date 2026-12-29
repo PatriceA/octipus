@@ -1234,27 +1234,24 @@ impl CliAgentRun {
                 }
             }
             let snap = self.worker.snapshot();
-            let withheld = self.host.withheld().await.is_some();
+            let mut withheld = self.host.withheld().await.is_some();
             if !snap.steering_queue.is_empty() && !snap.aborted && !withheld {
                 self.push("assistant", result.clone());
-                let context = match self.control_context().await {
-                    Ok(context) => context,
-                    // The level rose since: the guidance goes back.
-                    Err(_) if self.host.withheld().await.is_some() => {
-                        return Ok(format!(
-                            "{result}\n\n{}",
-                            format_collected_results(&collected)
-                        ));
+                match self.control_context().await {
+                    Ok(context) => {
+                        self.push("user", format!("Collection interrupted by new guidance. Children remain running; decide whether to steer_child or handle the change after collecting.\n{}\n{context}", format_collected_results(&collected)));
+                        let result = self.execute().await?;
+                        return if self.host.detached_count() > 0 {
+                            self.settle_detached(result, buffered).await
+                        } else {
+                            Ok(result)
+                        };
                     }
+                    // The level rose since: the guidance stays open, and the
+                    // children end below as with any other withheld turn.
+                    Err(_) if self.host.withheld().await.is_some() => withheld = true,
                     Err(e) => return Err(CliError::plain(e)),
-                };
-                self.push("user", format!("Collection interrupted by new guidance. Children remain running; decide whether to steer_child or handle the change after collecting.\n{}\n{context}", format_collected_results(&collected)));
-                let result = self.execute().await?;
-                return if self.host.detached_count() > 0 {
-                    self.settle_detached(result, buffered).await
-                } else {
-                    Ok(result)
-                };
+                }
             }
             let mut result = result;
             if !collected.is_empty() {
