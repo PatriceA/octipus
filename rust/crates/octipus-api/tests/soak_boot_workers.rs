@@ -6,7 +6,7 @@
 //! in-memory "already waking" set starts empty like Node's.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-mod common;
+use crate::common;
 
 use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt as _;

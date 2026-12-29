@@ -22,10 +22,8 @@
     clippy::needless_pass_by_value
 )]
 
-#[path = "../../octipus-api/tests/common/mod.rs"]
-mod common;
-#[path = "common/saved.rs"]
-mod saved;
+use crate::common;
+use crate::saved;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -631,7 +629,12 @@ fn rust(w: &World, url: &str, ops: &[Value]) -> Vec<Value> {
     let mut cmd = Command::new(std::env::current_exe().unwrap());
     isolated(&mut cmd, w);
     let out = cmd
-        .args(["--exact", "rust_side", "--nocapture", "--include-ignored"])
+        .args([
+            "--exact",
+            "docker_parity::rust_side",
+            "--nocapture",
+            "--include-ignored",
+        ])
         .current_dir(&w.d)
         .env(CHILD, &ops_file)
         .env("OCTIPUS_DOCKER_PARITY_OUT", &out_file)

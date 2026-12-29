@@ -18,7 +18,7 @@
     clippy::type_complexity
 )]
 
-mod common;
+use crate::common;
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};

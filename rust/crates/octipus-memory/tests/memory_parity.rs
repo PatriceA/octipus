@@ -6,8 +6,7 @@
 //! backend. Needs Docker.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../octipus-db/tests/common/mod.rs"]
-mod common;
+use crate::common;
 
 use std::path::PathBuf;
 use std::time::Duration;

@@ -109,3 +109,43 @@ test.describe('my models', () => {
     await expect(page.getByRole('alert')).toContainText('Endpoint refused');
   });
 });
+
+test('add a personal Codex model after the owner completes ChatGPT device sign-in', async ({ authenticatedPage: page }) => {
+  let login = 'idle';
+  let created: unknown;
+  await stubAllDefaults(page);
+  await page.route('**/api/me/models', route => {
+    if (route.request().method() === 'POST') {
+      created = route.request().postDataJSON();
+      return json(route, 201, { model: model({ provider: 'cli', modelId: 'cli/codex', codexChatGpt: true, hasKey: false }) });
+    }
+    return json(route, 200, { models: created ? [model({ provider: 'cli', modelId: 'cli/codex', codexChatGpt: true, hasKey: false })] : [], providers: PROVIDERS, topics: TOPICS });
+  });
+  await page.route('**/api/me/models/codex/login', route => {
+    if (route.request().method() === 'POST') login = 'pending';
+    if (route.request().method() === 'DELETE') login = 'idle';
+    return json(route, 200, login === 'pending'
+      ? { status: login, verificationUrl: 'https://auth.openai.com/codex/device', userCode: 'TEST-1234' }
+      : { status: login });
+  });
+  await page.goto('/settings?tab=my-models');
+  const form = page.getByRole('form', { name: 'Add a model' });
+  await form.getByLabel('Provider').selectOption('cli');
+  await form.getByLabel('Model id').fill('cli/codex');
+  await form.getByLabel('Short name').fill('mine');
+  await form.getByLabel('Codex authentication').selectOption('chatgpt');
+  const add = form.getByRole('button', { name: 'Add model' });
+  const signIn = form.getByRole('button', { name: 'Sign in with ChatGPT' });
+  await expect(add).toBeDisabled();
+  await signIn.click();
+  await expect(form.getByText('TEST-1234')).toBeVisible();
+  await form.getByRole('button', { name: 'Cancel sign-in' }).click();
+  await expect(form.getByText('TEST-1234')).toHaveCount(0);
+  await signIn.click();
+  await expect(form.getByRole('link', { name: 'Open verification page' })).toHaveAttribute('href', 'https://auth.openai.com/codex/device');
+  login = 'ready';
+  await expect(add).toBeEnabled();
+  await add.click();
+  await expect(page.getByRole('listitem', { name: 'Model mine' })).toContainText('ChatGPT account');
+  expect(created).toEqual({ slug: 'mine', provider: 'cli', modelId: 'cli/codex', codexChatGpt: true, topics: [] });
+});

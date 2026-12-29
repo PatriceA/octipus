@@ -823,6 +823,7 @@ struct MemState {
     rows: Vec<Followup>,
     next: u64,
     positions: HashMap<String, i64>,
+    late: Option<Duration>,
 }
 
 impl MemFollowups {
@@ -834,6 +835,12 @@ impl MemFollowups {
     #[must_use]
     pub fn rows(&self) -> Vec<Followup> {
         self.with(|s| s.rows.clone())
+    }
+
+    /// The next list is read at once and handed over this much later (tests:
+    /// a slow database).
+    pub fn next_list_late(&self, late: Duration) {
+        self.with(|s| s.late = Some(late));
     }
 
     /// Change a row in place (tests: a restart that left a row dispatching).
@@ -1115,7 +1122,13 @@ impl FollowupStore for MemFollowups {
                 ],
             )
         });
-        ready(Ok(out))
+        let late = self.with(|s| s.late.take());
+        Box::pin(async move {
+            if let Some(late) = late {
+                tokio::time::sleep(late).await;
+            }
+            Ok(out)
+        })
     }
 
     fn hold<'a>(

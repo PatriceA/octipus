@@ -709,6 +709,10 @@ async fn root_sessions_are_isolated() {
         "a released graph is empty for every holder"
     );
     assert_eq!(g2.counts().0, 3);
+    let _ = graphs.get("alice-session");
+    graphs.release_unused(|| std::iter::once("bob-session".to_owned()).collect());
+    assert!(graphs.peek("alice-session").is_none());
+    assert_eq!(graphs.peek("bob-session").unwrap().counts().0, 3);
 }
 
 /// Deviation (fix): Node leaves a failed node owning its hash, so a retry

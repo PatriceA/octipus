@@ -70,7 +70,8 @@ pub struct AgentEvent {
     pub timestamp: DateTime<Utc>,
 }
 
-/// A buffered event and its polling cursor.
+/// A buffered event and its polling cursor: its time in microseconds, which
+/// is also its row's `created_at`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BufferedEvent {
     pub seq: u64,
@@ -355,7 +356,7 @@ impl AgentHandle {
         let agent_id = self.id();
         lock(&self.activity).0 = Instant::now();
         if let Some(manager) = self.manager.upgrade() {
-            manager.dispatch(&AgentEvent {
+            manager.dispatch(AgentEvent {
                 kind,
                 agent_id,
                 data,
@@ -383,6 +384,16 @@ impl AgentHandle {
         if self.set_status(AgentStatus::Running, false) {
             self.emit(AgentEventKind::StatusChange, json!({"status": "running"}));
         }
+    }
+
+    /// Keep a finished agent for the work about to start: [`AgentManager::cleanup`]
+    /// counts from now. `false` when it is forgotten already.
+    #[must_use]
+    pub fn keep(&self) -> bool {
+        lock(&self.state).context.updated_at = Utc::now();
+        // In this order: a clean-up in between took it, a later one sees the time.
+        let manager = self.manager.upgrade();
+        manager.is_some_and(|m| lock(&m.registry).agents.contains_key(&self.id()))
     }
 
     /// A finished worker given a new task (`AgentWorker.run` after
@@ -548,7 +559,7 @@ impl Inner {
         }
     }
 
-    fn dispatch(&self, event: &AgentEvent) {
+    fn dispatch(&self, mut event: AgentEvent) {
         // Streamed text is transient: forwarded, never buffered or persisted.
         let streamed = event.data.get("type").and_then(Value::as_str) == Some("text_delta");
         let ctx;
@@ -560,7 +571,17 @@ impl Inner {
             };
             ctx = agent.context();
             if !streamed {
-                let seq = self.event_seq.fetch_add(1, Ordering::Relaxed) + 1;
+                // Its time in microseconds, and later than the one before: a cursor
+                // that also finds its place among the stored events.
+                let now = event.timestamp.timestamp_micros();
+                let seq = (self.event_seq.load(Ordering::Relaxed) + 1).max(now.unsigned_abs());
+                self.event_seq.store(seq, Ordering::Relaxed);
+                if let Some(time) = i64::try_from(seq)
+                    .ok()
+                    .and_then(DateTime::from_timestamp_micros)
+                {
+                    event.timestamp = time;
+                }
                 let buf = r.buffers.entry(event.agent_id.clone()).or_default();
                 buf.push_back(BufferedEvent {
                     seq,
@@ -576,7 +597,7 @@ impl Inner {
             && !ctx.content_storage_off
             && let Some(persist) = self.persist.get()
         {
-            persist.event(event, &ctx);
+            persist.event(&event, &ctx);
         }
         // Internal handoff text stays in the audit trail, out of chat streams.
         if ctx.companion_briefing {
@@ -587,7 +608,7 @@ impl Inner {
             .map(|(_, h)| Arc::clone(h))
             .collect();
         for handler in handlers {
-            handler(event);
+            handler(&event);
         }
     }
 }
@@ -1108,16 +1129,35 @@ impl AgentManager {
         lock(&self.0.handlers).retain(|(t, _)| *t != token);
     }
 
-    /// Forget finished agents last updated more than `max_age` before `now`.
-    /// A removed parent's cascade edges stay while a child is in memory.
+    /// Forget finished agents last updated more than `max_age` before `now`,
+    /// but none that one still at work descends from: it keeps their limits
+    /// ([`Self::ancestor_roles`]). Nor its children: what they did may still
+    /// be checked, and the reaper takes one that is gone for a crash.
     pub fn cleanup(&self, max_age: chrono::TimeDelta, now: DateTime<Utc>) -> usize {
         let mut r = lock(&self.0.registry);
+        let mut needed: HashSet<String> = HashSet::new();
+        let mut from: Vec<String> = r
+            .agents
+            .iter()
+            .filter(|(_, a)| !a.status().is_terminal())
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &from {
+            needed.extend(r.children.get(id).into_iter().flatten().cloned());
+        }
+        while let Some(id) = from.pop() {
+            for (parent, children) in &r.children {
+                if children.contains(&id) && needed.insert(parent.clone()) {
+                    from.push(parent.clone());
+                }
+            }
+        }
         let removed: HashSet<String> = r
             .agents
             .iter()
             .filter(|(_, a)| {
                 let c = a.context();
-                c.status.is_terminal() && now - c.updated_at > max_age
+                c.status.is_terminal() && now - c.updated_at > max_age && !needed.contains(&c.id)
             })
             .map(|(id, _)| id.clone())
             .collect();

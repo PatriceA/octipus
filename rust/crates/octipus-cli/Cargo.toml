@@ -1,5 +1,6 @@
 [package]
 name = "octipus-cli"
+autotests = false
 version = "0.1.0"
 description = "Operations subcommands of the octipus binary: process control, setup, doctor, backup, key rotation, embedding maintenance"
 edition.workspace = true
@@ -40,3 +41,7 @@ sha1.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "it"
+path = "tests/main.rs"

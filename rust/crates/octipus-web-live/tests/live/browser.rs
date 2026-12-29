@@ -137,7 +137,7 @@ impl Tab {
             .unwrap_or(0)
     }
 
-    async fn until(&self, what: &str, mut done: impl AsyncFnMut() -> bool) {
+    pub(super) async fn until(&self, what: &str, mut done: impl AsyncFnMut() -> bool) {
         let end = Instant::now() + WAIT;
         while !done().await {
             if Instant::now() > end {
@@ -181,11 +181,19 @@ impl Tab {
         first
     }
 
-    /// Scroll to the element, as a reader does.
-    pub async fn show(&self, css: &str, text: &str) {
-        self.wait(css, text).await;
-        let scroll = "document.querySelector('[data-found]')?.scrollIntoView()";
-        self.page.evaluate(scroll).await.unwrap();
+    /// Scroll to `at` until `wanted` is there, as a reader does.
+    pub async fn show_until(&self, at: (&str, &str), wanted: (&str, &str)) {
+        self.until(&format!("{wanted:?} at {at:?}"), async || {
+            if self.found(wanted.0, wanted.1).await > 0 {
+                return true;
+            }
+            if self.found(at.0, at.1).await > 0 {
+                let scroll = "document.querySelector('[data-found]')?.scrollIntoView()";
+                let _ = self.page.evaluate(scroll).await;
+            }
+            false
+        })
+        .await;
     }
 
     /// Click once the element is ready, holds still and nothing lies over it.

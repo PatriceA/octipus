@@ -85,7 +85,7 @@ export function personalCliCredential(modelId: string): { label: string; note: s
   if (cli === 'Codex CLI') {
     return {
       label: 'OpenAI API key',
-      note: 'Codex takes an OpenAI API key here. A ChatGPT subscription cannot be added as a personal model.',
+      note: 'Use an OpenAI API key or sign in with your own ChatGPT account.',
     };
   }
   return {

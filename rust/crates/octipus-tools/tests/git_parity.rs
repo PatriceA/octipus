@@ -694,7 +694,12 @@ fn rust_in(world: &World, ops: &[Value], cwd: &Path) -> Vec<Value> {
     let mut cmd = Command::new(std::env::current_exe().unwrap());
     isolated(&mut cmd, &world.d);
     let out = cmd
-        .args(["--exact", "rust_side", "--nocapture", "--include-ignored"])
+        .args([
+            "--exact",
+            "git_parity::rust_side",
+            "--nocapture",
+            "--include-ignored",
+        ])
         .current_dir(cwd)
         .env(CHILD, &ops_file)
         .env("OCTIPUS_GIT_PARITY_OUT", &out_file)

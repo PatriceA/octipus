@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use crate::expected::{MEANT, PUBLIC, UNPROVEN};
-use crate::seed::MARK;
+use super::expected::{MEANT, PUBLIC, UNPROVEN};
+use super::seed::MARK;
 
 #[derive(Default)]
 pub struct Found {

@@ -433,9 +433,10 @@ impl FasterWhisper {
 
 // ── whisper.cpp (whisper.ts, stt.ts WhisperEngine) ──────────────────────
 
-/// `<install root>/models/whisper`.
-pub(crate) fn whisper_root() -> Option<PathBuf> {
-    super::speech::octipus_root().map(|r| r.join("models/whisper"))
+/// Whisper beside the other local models.
+pub(crate) fn whisper_root() -> PathBuf {
+    let program = whisper_binary(Path::new("whisper"));
+    octipus_core::install::models_dir_with(&program.to_string_lossy()).join("whisper")
 }
 
 /// `${process.platform}-${process.arch}`.
@@ -464,9 +465,8 @@ pub(crate) fn whisper_binary(root: &Path) -> PathBuf {
 
 /// `whisperModelPath()`.
 pub(crate) fn whisper_model_path() -> String {
-    whisper_root()
-        .map(|r| r.join("ggml-base.bin").to_string_lossy().into_owned())
-        .unwrap_or_default()
+    let model = whisper_root().join("ggml-base.bin");
+    model.to_string_lossy().into_owned()
 }
 
 /// `whisperSpawnEnv(binary)`: co-located shared libraries first.
@@ -496,7 +496,7 @@ pub(crate) async fn whisper(
     wav: &[u8],
     language: &str,
 ) -> Result<LocalHeard, String> {
-    whisper_at(whisper_root().as_deref(), model_path, wav, language).await
+    whisper_at(Some(&whisper_root()), model_path, wav, language).await
 }
 
 /// [`whisper`] with the install root given.

@@ -4,8 +4,7 @@
 //! Needs Docker; the container is removed on drop.
 #![allow(clippy::unwrap_used, clippy::too_many_lines)]
 
-#[path = "../../octipus-db/tests/common/mod.rs"]
-mod common;
+use crate::common;
 
 use futures_util::future::BoxFuture;
 use octipus_agent::swarm::{

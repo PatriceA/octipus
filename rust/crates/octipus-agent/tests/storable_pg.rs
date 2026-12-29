@@ -5,8 +5,7 @@
 //! ending the worker. Throwaway Postgres (Docker, `octipus-rust-test=1`).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../octipus-db/tests/common/mod.rs"]
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

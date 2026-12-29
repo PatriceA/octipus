@@ -106,6 +106,9 @@ pub struct CliConnection {
     pub shell_guard: bool,
     pub space: bool,
     pub personal: bool,
+    /// Version reported by the configured local Antigravity executable.
+    #[serde(skip)]
+    pub antigravity_version: Option<String>,
     /// Muse Code's isolated config home and workspace (`prepare_muse_home`).
     pub muse: Option<super::vendors::MuseRun>,
 }
@@ -925,8 +928,14 @@ fn codex_app_launch(
             "hooks": [{ "type": "command", "command": env.hook()? }] }] });
     }
     let mut thread = Map::new();
-    // As `codex exec`: Octipus's own tools ask through the bridge.
-    thread.insert("approvalPolicy".into(), json!("never"));
+    // A native escalation may be approved only in an unlocked workspace-write
+    // run. Read-only and isolated runs use the scoped bridge for approvals.
+    let approval = if sandbox == "workspace-write" && !locked(Some(c)) {
+        "on-request"
+    } else {
+        "never"
+    };
+    thread.insert("approvalPolicy".into(), json!(approval));
     thread.insert("sandbox".into(), json!(sandbox));
     thread.insert("config".into(), config);
     if let Some(cwd) = &c.working_directory {
@@ -1136,6 +1145,17 @@ fn google_cloud_env(env: &BuildEnv<'_>) -> Result<Vec<(String, String)>, String>
     Ok(out)
 }
 
+/// The first installed agy release verified to read a private MCP timeout in ACP.
+fn agy_managed_timeout_supported(version: &str) -> bool {
+    let mut parts = version.trim().split('.');
+    let version = [(); 3].map(|()| parts.next().and_then(|part| part.parse::<u32>().ok()));
+    if let [Some(major), Some(minor), Some(patch)] = version {
+        parts.next().is_none() && [major, minor, patch] >= [1, 6, 4]
+    } else {
+        false
+    }
+}
+
 #[allow(clippy::too_many_lines)] // prepareAgyRuntime inlined
 fn build_antigravity(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltCommand, String> {
     let BuildRequest {
@@ -1225,10 +1245,17 @@ fn build_antigravity(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltC
     } else {
         Vec::new()
     };
-    // Not the default: over ACP Antigravity ends every tool call after 3
-    // minutes, so long ones cost extra model requests (see `CALL_LIMIT`).
-    let acp = (env.var)("OCTIPUS_ANTIGRAVITY_TRANSPORT").as_deref() == Some("acp");
-    // Over ACP the server comes with the session; one named here is not offered.
+    let managed_timeout = c
+        .antigravity_version
+        .as_deref()
+        .is_some_and(agy_managed_timeout_supported);
+    let acp = match (env.var)("OCTIPUS_ANTIGRAVITY_TRANSPORT").as_deref() {
+        Some("acp") => true,
+        None | Some("") => managed_timeout,
+        _ => false,
+    };
+    // ACP's session parameters can't carry the vendor's per-server timeout.
+    // Load the bridge from the private configuration instead.
     let mcp_servers = if acp {
         json!([])
     } else {
@@ -1256,6 +1283,21 @@ fn build_antigravity(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltC
                 &format!("---\n{}\n---\n{instructions}\n", stringify(&definition)),
             )
         })
+        .and_then(|()| {
+            if acp && managed_timeout {
+                write_private(
+                    &gemini.join("config").join("mcp_config.json"),
+                    &stringify(&json!({ "mcpServers": { "octipus": {
+                        "command": env.mcp.command,
+                        "args": env.mcp.args,
+                        "env": { "OCTIPUS_AGENT_URL": c.url, "OCTIPUS_AGENT_KEY": c.key },
+                        "timeoutSeconds": CLI_BRIDGE_TOOL_TIMEOUT_SECONDS
+                    } } })),
+                )
+            } else {
+                Ok(())
+            }
+        })
         .and_then(|()| write_private(&settings_path, &stringify(&agent_settings)));
     written.map_err(prepare_error)?;
     let home = home.keep();
@@ -1277,11 +1319,17 @@ fn build_antigravity(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltC
     ];
     launch_env.extend(cloud);
     if acp {
-        let server = json!([{ "name": "octipus", "command": env.mcp.command, "args": env.mcp.args,
-            "env": [{ "name": "OCTIPUS_AGENT_URL", "value": c.url },
-                { "name": "OCTIPUS_AGENT_KEY", "value": c.key },
-                { "name": "OCTIPUS_AGENT_CALL_LIMIT_SECONDS",
-                    "value": super::acp::CALL_LIMIT.as_secs().to_string() }] }]);
+        let server = if managed_timeout {
+            json!([])
+        } else {
+            // Older versions can still opt into ACP with the original
+            // adapter's background wait within the vendor's 3-minute limit.
+            json!([{ "name": "octipus", "command": env.mcp.command, "args": env.mcp.args,
+                "env": [{ "name": "OCTIPUS_AGENT_URL", "value": c.url },
+                    { "name": "OCTIPUS_AGENT_KEY", "value": c.key },
+                    { "name": "OCTIPUS_AGENT_CALL_LIMIT_SECONDS",
+                        "value": super::acp::CALL_LIMIT.as_secs().to_string() }] }])
+        };
         return Ok(BuiltCommand {
             binary: "agy".into(),
             args: ["acp", "--agent", AGY_MANAGED_AGENT]

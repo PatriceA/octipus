@@ -1,5 +1,6 @@
 [package]
 name = "octipus-collab"
+autotests = false
 version = "0.1.0"
 description = "Yjs wire-compatible document state for collaborative space notes"
 edition.workspace = true
@@ -28,3 +29,7 @@ sha1.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "it"
+path = "tests/main.rs"

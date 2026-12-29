@@ -3,7 +3,7 @@
 //! clean builds of the Reader into separate target directories.
 #![allow(clippy::unwrap_used)] // test helpers outside #[test] fns
 
-mod common;
+use crate::common;
 
 use octipus_plugins::build::build;
 use sha2::{Digest, Sha256};

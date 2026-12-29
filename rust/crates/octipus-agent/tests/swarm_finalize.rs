@@ -2,8 +2,7 @@
 //! for them, gives their results to the model and stops what is left over.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../octipus-models/tests/common/fake_provider.rs"]
-mod fake_provider;
+use crate::fake_provider;
 use fake_provider::FakeProvider;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

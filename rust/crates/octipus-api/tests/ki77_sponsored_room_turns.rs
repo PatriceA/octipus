@@ -10,7 +10,7 @@
 //! is pinned by `r1_rooms_queue.rs::room_commands_addressed_posts_and_spaces_edges_stay_native`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-mod common;
+use crate::common;
 
 use std::fmt::Write as _;
 use std::net::SocketAddr;

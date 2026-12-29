@@ -224,6 +224,7 @@ pub struct AppState {
     /// The agent runtime of the dark `chat` and `agents` groups.
     agents: std::sync::OnceLock<Arc<agent_host::AgentHost>>,
     approvals: approvals::Manager,
+    codex_logins: routes::models::codex_login::Logins,
     bridge: Arc<gateway::BrowserBridge>,
     /// The same extension connection as the `browser-ext` and `visual` tools
     /// see it ([`gateway`] mirrors the socket's frames into it).
@@ -258,6 +259,7 @@ impl AppState {
             federation_host: Arc::default(),
             agents: std::sync::OnceLock::new(),
             approvals: approvals::Manager::default(),
+            codex_logins: routes::models::codex_login::Logins::default(),
             bridge: Arc::default(),
             tool_bridge: Arc::default(),
             scratch_dsn: None,
@@ -315,6 +317,14 @@ impl AppState {
             .get()
             .map(|d| Arc::clone(d.permissions()))
             .or_else(|| self.agents.get().map(|a| Arc::clone(&a.permissions)))
+    }
+
+    /// Forget the agents that ended more than `max_age` ago; their history is
+    /// in the database. The agent host asks for it every few minutes. Answers
+    /// how many loops of agents started by themselves it still holds.
+    #[doc(hidden)]
+    pub fn forget_finished_agents(&self, max_age: chrono::TimeDelta) -> usize {
+        self.agents.get().map_or(0, |a| a.forget_finished(max_age))
     }
 
     pub(crate) fn federation_visitor(self: &Arc<Self>) -> &Arc<federation::Visitor> {
@@ -2057,7 +2067,6 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     .chain(routes::media::mount())
     .chain(routes::mail::mount())
     .chain(routes::email::mount())
-    .chain(routes::code_index::mount())
     .chain(routes::evaluations::reports::mount())
     .chain(routes::evaluations::jobs::mount())
     .chain(routes::openai_compat::mount())

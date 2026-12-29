@@ -21,9 +21,10 @@ async fn read_all(tab: &Tab, last: usize) {
     tab.wait("p", &format!("Log entry number {last}.")).await;
     let shown = entries(tab).await;
     assert!(shown.len() < last && shown.is_sorted(), "{shown:?}");
-    // They load once the button comes into view.
-    tab.show("button", "Load older messages").await;
-    tab.wait("p", "Log entry number 1.").await;
+    // They load once the button comes into view. The page still follows the end
+    // of the chat while it is drawn, so one move of the view can be undone.
+    let button = ("button", "Load older messages");
+    tab.show_until(button, ("p", "Log entry number 1.")).await;
     assert_eq!(entries(tab).await, (1..=last).collect::<Vec<_>>());
     tab.gone("button", "Load older messages").await;
 }

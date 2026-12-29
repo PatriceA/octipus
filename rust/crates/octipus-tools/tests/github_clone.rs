@@ -63,7 +63,12 @@ fn a_clone_goes_only_to_the_folders_of_the_chat() {
     }
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     let out = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "in_a_server", "--nocapture", "--include-ignored"])
+        .args([
+            "--exact",
+            "github_clone::in_a_server",
+            "--nocapture",
+            "--include-ignored",
+        ])
         .current_dir(&server)
         .env("PATH", path)
         .env(BASE, &base)

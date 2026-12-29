@@ -5,8 +5,7 @@
 //! pinned reference.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-#[path = "common/saved.rs"]
-mod saved;
+use crate::saved;
 use std::collections::BTreeMap;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
