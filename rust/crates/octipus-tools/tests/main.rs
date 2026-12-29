@@ -67,6 +67,7 @@ mod scheduling_proposals;
 mod scorer_environment;
 mod scorer_host;
 mod scorer_host_parity;
+mod session_links;
 mod shell_boundaries;
 mod shell_egress_bridge;
 mod shell_exec;

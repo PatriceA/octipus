@@ -7,6 +7,8 @@
 //! read through the caller's content scope.
 
 mod handlers;
+#[cfg(test)]
+pub(crate) use handlers::imap_summarize as test_imap_summarize;
 mod imap;
 mod index;
 mod mailbox;

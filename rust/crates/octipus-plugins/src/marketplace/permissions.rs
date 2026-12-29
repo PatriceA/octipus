@@ -197,6 +197,12 @@ pub fn ask_summary(p: &Value) -> Vec<String> {
                 .map_or_else(|| v.to_string(), str::to_owned))
         ));
     }
+    for provider in arr(p, "providers") {
+        out.push(format!(
+            "Provides AI models: {} (conversations sent to them go to the plugin and on to its hosts)",
+            crate::declarations::provider_models(str_of(p, "name"), provider)
+        ));
+    }
     if p.get("trustedInput") == Some(&Value::Bool(true)) {
         out.push("Asks to run its model calls on CLI lanes (needs a separate approval)".into());
     }
@@ -390,6 +396,46 @@ pub fn diff_permissions(before: &Value, after: &Value) -> Value {
                 "companions",
                 "removed",
                 format!("companion service {id}"),
+                false,
+            );
+        }
+    }
+    let (op, np) = (
+        by(arr(before, "providers"), "id"),
+        by(arr(after, "providers"), "id"),
+    );
+    for (id, p) in ordered(arr(after, "providers"), "id") {
+        let was = op.get(&id).map(|o| strs(o, "models")).unwrap_or_default();
+        for model in strs(p, "models").iter().filter(|m| !was.contains(m)) {
+            d.add(
+                "providers",
+                "added",
+                format!("AI model {model} of provider {id}"),
+                true,
+            );
+        }
+        if let Some(o) = op.get(&id)
+            && str_of(o, "tool") != str_of(p, "tool")
+        {
+            d.add(
+                "providers",
+                "changed",
+                format!(
+                    "provider {id}: tool {} → {}",
+                    str_of(o, "tool"),
+                    str_of(p, "tool")
+                ),
+                true,
+            );
+        }
+    }
+    for (id, o) in ordered(arr(before, "providers"), "id") {
+        let now = np.get(&id).map(|p| strs(p, "models")).unwrap_or_default();
+        for model in strs(o, "models").iter().filter(|m| !now.contains(m)) {
+            d.add(
+                "providers",
+                "removed",
+                format!("AI model {model} of provider {id}"),
                 false,
             );
         }

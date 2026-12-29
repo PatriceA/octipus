@@ -4,6 +4,7 @@
 
 use std::sync::{Arc, LazyLock};
 
+use octipus_models::registry::PLUGIN_PROVIDER;
 use regex::Regex;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -11,6 +12,7 @@ use sqlx::PgPool;
 use super::{MErr, Obj};
 use crate::AppState;
 use crate::pipeline::{Principal, Workspace};
+use crate::protection_policy::{CONFIDENTIAL, Policy};
 
 static UUID: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -273,15 +275,26 @@ pub(crate) async fn ai_refusal(
     if !crate::routes::tool_registry::enabled_modules(native)
         .await
         .contains("protection")
-        || effective(level) < 3
     {
         return Ok(None);
     }
+    let everyday = super::triage::everyday_row(&native.db, user).await;
+    // From this level on the mail stays: Confidential, or lower for a plugin
+    // model, which receives no more than its package may.
+    let n = effective(level);
+    let mut stays = CONFIDENTIAL;
+    if let Ok(row) = &everyday {
+        let policy = Policy::load(state).await.map_err(MErr::other)?;
+        stays = stays.min(policy.local_from(row));
+    }
+    if n < stays {
+        return Ok(None);
+    }
     let local = async {
-        let Ok(row) = super::triage::everyday_row(&native.db, user).await else {
+        let Ok(row) = &everyday else {
             return false;
         };
-        if !crate::routes::voice::speech::runs_locally(&row) {
+        if !crate::routes::voice::speech::runs_locally(row) {
             return false;
         }
         if purpose == "everyday" {
@@ -297,7 +310,15 @@ pub(crate) async fn ai_refusal(
     if local {
         return Ok(None);
     }
-    let n = effective(level);
+    if let Ok(row) = &everyday
+        && row.provider == PLUGIN_PROVIDER
+    {
+        return Ok(Some(format!(
+            "This mail is at protection level {n}, and {} is a plugin model, which receives at most level {}. Bind another model to the everyday lane (Topics page), or lower the mail's level if it is not confidential.",
+            row.name,
+            stays - 1
+        )));
+    }
     Ok(Some(format!(
         "This mail is at protection level {n}{}, which stays on local models, and {} not local. Bind a local model to that lane (Topics page), or lower the mail's level if it is not confidential.",
         if level.is_none() {

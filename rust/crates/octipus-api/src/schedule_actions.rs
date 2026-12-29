@@ -1280,8 +1280,10 @@ async fn record_exchange(
     for (role, content) in [("user", asked), ("assistant", answered)] {
         // Postgres text takes no NUL. `clock_timestamp` keeps the two in order.
         sqlx::query(
-            "INSERT INTO messages (session_id, role, content, created_at)
-             VALUES ($1::uuid, $2::message_role, $3, clock_timestamp())",
+            "INSERT INTO messages (session_id, role, content, metadata, created_at)
+             VALUES ($1::uuid, $2::message_role, $3,
+                     CASE WHEN $2 = 'user' THEN '{\"automated\":true}'::jsonb ELSE '{}' END,
+                     clock_timestamp())",
         )
         .bind(session)
         .bind(role)
@@ -1429,6 +1431,10 @@ pub(crate) async fn execute_tool(
         Ok(Some(Err(e))) => failed(e.message()),
     }
 }
+
+#[cfg(test)]
+#[path = "schedule_actions_pg_tests.rs"]
+mod pg_tests;
 
 #[cfg(test)]
 mod tests {

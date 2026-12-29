@@ -196,7 +196,7 @@ fn is_word_break(c: char) -> bool {
 
 /// The logging lexer of `redactedCommand`: each complete shell word as
 /// `(start, end, unquoted value)`, byte offsets.
-fn words(command: &str) -> Vec<(usize, usize, String)> {
+pub(crate) fn words(command: &str) -> Vec<(usize, usize, String)> {
     let chars: Vec<(usize, char)> = command.char_indices().collect();
     let at = |i: usize| chars.get(i).map_or(command.len(), |&(b, _)| b);
     let mut result = Vec::new();

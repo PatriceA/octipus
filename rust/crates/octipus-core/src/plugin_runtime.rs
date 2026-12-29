@@ -3,7 +3,8 @@
 //! runtime of decision D6 (`docs/plans/rust-port-plan.md` §5a, §8).
 //!
 //! - `package` (the default): an MCP server in the sandbox. `server` and
-//!   `tools` are required; `entry` is refused.
+//!   `tools` are required (`tools` not when it declares `providers`); `entry`
+//!   is refused.
 //! - `in-process`: a trusted extension loaded into the server process. `entry`
 //!   (one bundled `.mjs`/`.js` module) is required; `server`, `tools`,
 //!   `network`, `maxProtection`, `settings` and `secrets` are refused, and the
@@ -154,7 +155,7 @@ pub fn runtime_problems(manifest: &Value) -> Vec<String> {
             if !has("server") {
                 issue("server: required (how the host starts the package's MCP server)");
             }
-            if !has("tools") {
+            if !has("tools") && !has("providers") {
                 issue("tools: required (declare at least one tool)");
             }
             if entry.is_some() {
@@ -174,7 +175,7 @@ pub fn runtime_problems(manifest: &Value) -> Vec<String> {
                     "server: a wasm plugin is started by the runtime, not a command; remove server",
                 );
             }
-            if !has("tools") {
+            if !has("tools") && !has("providers") {
                 issue("tools: required (declare at least one tool)");
             }
         }
@@ -206,6 +207,9 @@ pub fn runtime_problems(manifest: &Value) -> Vec<String> {
                 issue(
                     "network: an in-process plugin has the server's network, so declared hosts would limit nothing; remove network",
                 );
+            }
+            if has("providers") {
+                issue("providers: only for runtime \"package\" or \"wasm\"");
             }
             if has("maxProtection") {
                 issue(

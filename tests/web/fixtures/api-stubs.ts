@@ -108,6 +108,9 @@ export async function stubSessions(page: Page): Promise<void> {
     });
   });
   await page.route('**/api/sessions/desk', route => json(route, 200, { observedAt: new Date().toISOString(), sessions: [], total: 0, warnings: [] }));
+  await page.route('**/api/sessions/pull-requests', route => json(route, 200, { pullRequests: [] }));
+  await page.route('**/api/sessions/*/pull-requests', route => json(route, 200, { pullRequests: [], settleLog: [] }));
+  await page.route('**/api/me/workspaces/*/settle-actions', route => json(route, 200, { cleanWorktrees: false, stopProcesses: false }));
 }
 
 export async function stubModels(page: Page): Promise<void> {

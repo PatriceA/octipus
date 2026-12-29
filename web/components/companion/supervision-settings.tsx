@@ -10,7 +10,8 @@ import { runsWithOctipusToolsOnly } from '../../../src/shared/cli-capabilities';
 type ModelChoice = { name: string; modelId: string; provider: string; supportsTools: boolean; isEnabled: boolean };
 // A CLI qualifies only when every action goes through Octipus tools; its row's
 // `supportsTools` (API function calling) stays off.
-const canSupervise = (model: ModelChoice) => model.isEnabled && !/ocr|embed|reasoner|thinking/i.test(model.modelId)
+// A plugin's model serves only the lanes it is bound to.
+const canSupervise = (model: ModelChoice) => model.isEnabled && model.provider !== 'plugin' && !/ocr|embed|reasoner|thinking/i.test(model.modelId)
   && (model.provider === 'cli' ? runsWithOctipusToolsOnly(model.modelId) : model.supportsTools);
 const choiceLabel = (model: ModelChoice) => model.provider === 'cli' ? `${model.name} · CLI, Octipus tools only` : model.name;
 const CLI_NOTE = 'This CLI runs Companion with Octipus tools only. Background check-ins use its login on this server, which every account on this install shares.';

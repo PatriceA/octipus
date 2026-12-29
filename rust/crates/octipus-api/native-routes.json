@@ -837,6 +837,36 @@
     },
     {
       "method": "GET",
+      "path": "/api/sessions/pull-requests",
+      "group": "sessions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/{id}/pull-requests",
+      "group": "sessions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sessions/{id}/pull-requests",
+      "group": "sessions"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/sessions/{id}/pull-requests/{pullRequestId}",
+      "group": "sessions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/me/workspaces/{id}/settle-actions",
+      "group": "workspaces"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/me/workspaces/{id}/settle-actions",
+      "group": "workspaces"
+    },
+    {
+      "method": "GET",
       "path": "/api/me/calendar-feed",
       "group": "calendar"
     },
