@@ -27,7 +27,8 @@ The assistant's answers are its own words, so they can quote files, mail and
 other things it read for you. Read the chat before you share it.
 
 They do not see tool calls, their arguments or output, system prompts, memory,
-attached files, the sources list under an answer, commands such as `/model` and
+attached files, where a voice note is kept, what a model saw in an image, the
+sources list under an answer, commands such as `/model` and
 their replies, or your other chats. Addresses that are a key in themselves (an
 invite, media, form, calendar or artifact link, or another guest link) are
 removed from the text and the title. A token written on its own, without its
@@ -44,13 +45,13 @@ chat is deleted, and while the chat may not be shared:
 
 ## Messages from a guest
 
-Characters that show as nothing or change the reading direction are removed
-from a guest's message, so that you read what the assistant would read; an
-emoji made of several may show as its parts.
-
 What a guest writes waits above your chat's message box. Nothing reaches a model
 until you press **Send to the assistant**; **Dismiss** throws it away. You get
 one notification when the first message of a batch arrives.
+
+Characters that show as nothing or change the reading direction are removed
+from a guest's message, so that you read what the assistant would read; an
+emoji made of several may show as its parts.
 
 A sent message is a normal turn of yours: it uses your model, your tools and your
 permissions, and you answer its permission questions. It starts with "Message

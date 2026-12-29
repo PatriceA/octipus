@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
 
 use super::agents::host;
+use super::channels::media::senders_words;
 use super::sessions::{body_object, find_scoped, has_chat_scope, may_act, user_of, uuid_param};
 use super::spaces::{Out, Refusal, done, iso};
 use crate::AppState;
@@ -552,7 +553,7 @@ pub(crate) async fn guest_session(
             .bind(&link.session)
             .fetch_one(db)
             .await?;
-    let title = title.as_deref().map(redacted).transpose()?;
+    let title = title.as_deref().map(shown_title).transpose()?.flatten();
     let (messages, truncated) = transcript(db, &link.session).await?;
     let waiting: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT json_build_object('text', content, 'at', {})::text
@@ -759,6 +760,19 @@ fn redacted(text: &str) -> Result<String, Failure> {
     Ok(text)
 }
 
+/// The chat's title as a guest reads it. It may be the start of the first
+/// message, so what Octipus added to that one is taken out here too.
+fn shown_title(title: &str) -> Result<Option<String>, Failure> {
+    let title = senders_words(title);
+    // A file an older client named in the message: the line breaks are gone.
+    let title = title
+        .split_once("Attached file: ")
+        .map_or(title.as_str(), |(before, _)| before);
+    let title = redacted(title)?;
+    let title = title.trim();
+    Ok((!title.is_empty()).then(|| title.to_owned()))
+}
+
 /// One message as a guest reads it: who wrote it and its text, without what
 /// Octipus added to it. `None`: nothing of it is shown.
 fn shown_text(
@@ -789,7 +803,8 @@ fn shown_text(
         if !names.is_empty() && content == format!("Attached: {}", names.join(", ")) {
             return Ok(None);
         }
-        let text = p.attached_line.replace_all(content, "").into_owned();
+        let text = p.attached_line.replace_all(content, "");
+        let text = senders_words(&text);
         match text.strip_prefix(FROM_GUEST) {
             Some(rest) => ("guest", rest.to_owned()),
             None => ("owner", text),
