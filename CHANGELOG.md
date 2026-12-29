@@ -725,6 +725,16 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **Settings that hold lists or objects.** Advanced configuration showed some
+  as "[object Object]", and typing in one turned the rules into plain text. They
+  are now edited as JSON and checked first, and a value the server refuses no
+  longer looks saved.
+- **One-time schedules in your time zone.** Opening one for editing showed its
+  time in UTC, so changing the date moved the run. The first day you can pick
+  also follows your own calendar now.
+- **Live updates with several tabs.** Pages you had left kept their live
+  connection for the Back button and used up the 20 per person. They now close
+  it, and connect again when you go back.
 - **Two messages sent quickly after each other run in the order you sent them.** On a busy
   server the second could overtake the first and was answered before it.
 - A waiting message no longer disappears from the list above the composer while it still

@@ -68,6 +68,11 @@ function validateConstraints(value: unknown, valueType: string, c?: SettingConst
   return '';
 }
 
+/** A JSON setting as text to edit; nothing set is an empty field. */
+function jsonText(value: unknown): string {
+  return value === null || value === undefined || value === '' ? '' : JSON.stringify(value, null, 2);
+}
+
 /** Hook for saving/resetting settings via API */
 export function useSettingActions() {
   const queryClient = useQueryClient();
@@ -79,7 +84,9 @@ export function useSettingActions() {
     setSaving(key);
     setError('');
     try {
-      await api.put(`/settings/${encodeURIComponent(key)}`, { value });
+      // A refused value is answered with 200 and the reason.
+      const { error: refused } = await api.put<{ error?: string }>(`/settings/${encodeURIComponent(key)}`, { value });
+      if (refused) throw new Error(refused);
       setSaved(key);
       setTimeout(() => setSaved(null), 2000);
       queryClient.invalidateQueries({ queryKey: ['settings'] });
@@ -93,7 +100,8 @@ export function useSettingActions() {
     setSaving(key);
     setError('');
     try {
-      await api.post(`/settings/${encodeURIComponent(key)}/reset`);
+      const { error: refused } = await api.post<{ error?: string }>(`/settings/${encodeURIComponent(key)}/reset`);
+      if (refused) throw new Error(refused);
       queryClient.invalidateQueries({ queryKey: ['settings'] });
     } catch (err) {
       setError(`Failed to reset ${key}: ${(err as Error).message}`);
@@ -124,11 +132,28 @@ export function SettingField({
   isSaved: boolean;
 }) {
   const [showSecret, setShowSecret] = useState(false);
+  // What is typed into a JSON field, as long as `value` is the one it was typed for.
+  const [draft, setDraft] = useState<{ text: string; value: unknown; invalid: boolean } | null>(null);
+  const typed = draft && Object.is(draft.value, value) ? draft : null;
   const shortKey = setting.key.startsWith('swarm.levelDefaults.')
     ? setting.key.slice('swarm.levelDefaults.'.length)
     : setting.key.split('.').pop() || setting.key;
   const hint = constraintHint(setting.constraints);
-  const validationError = validateConstraints(value, setting.valueType, setting.constraints);
+  const validationError = typed?.invalid
+    ? 'Not valid JSON'
+    : validateConstraints(value, setting.valueType, setting.constraints);
+
+  const typeJson = (text: string) => {
+    let next: unknown = null;
+    try {
+      if (text.trim()) next = JSON.parse(text);
+    } catch {
+      setDraft({ text, value, invalid: true });
+      return;
+    }
+    setDraft({ text, value: next, invalid: false });
+    onChange(next);
+  };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !validationError) onSave();
@@ -192,9 +217,8 @@ export function SettingField({
             role="switch"
             aria-checked={!!value}
             aria-label={shortKey}
-            // Save the flipped value itself: onSave() reads the group's local
-            // values from the render that made it, i.e. the value before the flip.
-            onClick={() => { const next = !value; onChange(next); onSave(next); }}
+            // It flips once the server has taken the value.
+            onClick={() => onSave(!value)}
             className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
               value ? 'bg-primary' : 'bg-[#484847]'
             }`}
@@ -245,6 +269,15 @@ export function SettingField({
             placeholder="value1, value2, ..."
             className={inputClasses}
           />
+        ) : setting.valueType === 'json' ? (
+          <textarea
+            id={`setting-${setting.key}`}
+            value={typed?.text ?? jsonText(value)}
+            onChange={(e) => typeJson(e.target.value)}
+            rows={Math.min(12, (typed?.text ?? jsonText(value)).split('\n').length + 1)}
+            spellCheck={false}
+            className={`${inputClasses} font-mono`}
+          />
         ) : (
           <input
             id={`setting-${setting.key}`}
@@ -278,7 +311,7 @@ export function SettingField({
           </button>
         )}
         <button
-          onClick={onReset}
+          onClick={() => { setDraft(null); onReset(); }}
           disabled={isSaving}
           className="p-1.5 text-on-surface-variant hover:text-warning disabled:opacity-50"
           title="Reset to default"
@@ -312,11 +345,14 @@ export function SettingsGroup({
     return initial;
   };
   const [localValues, setLocalValues] = useState<Record<string, unknown>>(() => seedValues(settings));
-  // Re-seed local editable values whenever the incoming settings prop changes.
+  // Take over what changed on the server; everything else typed here stays,
+  // also when a save was refused. A secret is never kept.
   const [seededFrom, setSeededFrom] = useState(settings);
   if (settings !== seededFrom) {
+    const before = seedValues(seededFrom);
+    const changed = settings.filter(s => s.isSecret || !(s.key in before) || !Object.is(before[s.key], s.value));
     setSeededFrom(settings);
-    setLocalValues(seedValues(settings));
+    if (changed.length > 0) setLocalValues(prev => ({ ...prev, ...seedValues(changed) }));
   }
 
   const getLocalValue = (key: string) => localValues[key] ?? '';
@@ -333,7 +369,7 @@ export function SettingsGroup({
           value={getLocalValue(setting.key)}
           onChange={(val) => setLocalValue(setting.key, val)}
           onSave={(val) => onSave(setting.key, val === undefined ? localValues[setting.key] : val)}
-          onReset={() => onReset(setting.key)}
+          onReset={() => { setLocalValue(setting.key, setting.value); onReset(setting.key); }}
           isSaving={saving === setting.key}
           isSaved={saved === setting.key}
         />
