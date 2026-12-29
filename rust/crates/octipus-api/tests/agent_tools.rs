@@ -973,7 +973,7 @@ async fn rest_worker_runs_native_tools_and_query_embedding() {
                         .fetch_one(&pool)
                         .await
                         .unwrap();
-                if written >= seen.len() as i64 {
+                if usize::try_from(written).unwrap_or(0) >= seen.len() {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
