@@ -151,7 +151,9 @@ jobs:
     # An optional target whose job is cancelled (no hosted macOS runner free)
     # marks `backend` cancelled, which continue-on-error does not cover. Run
     # anyway; the required archive is checked before publishing.
-    if: ${{ !cancelled() && needs.windows-sandbox.result == 'success' && contains(fromJSON('["success","cancelled"]'), needs.backend.result) }}
+    # needs.backend.result is not 'cancelled' for one cancelled optional leg
+    # (v0.9.0 rerun 52613590351 skipped with that check), so do not test it.
+    if: ${{ !cancelled() && needs.windows-sandbox.result == 'success' }}
     permissions:
       contents: write # create the GitHub Release
     name: Release ${{ inputs.tag || github.ref_name }}
