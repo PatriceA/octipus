@@ -49,6 +49,7 @@ const list = (a: Answers, id: string): string[] => {
 
 class Plan {
   private steps = new Map<string, PlanStep>();
+  readonly bindings: Record<string, string> = {};
   add(step: PlanStep): void {
     if (!this.steps.has(step.id)) this.steps.set(step.id, step);
   }
@@ -83,6 +84,7 @@ function ensureModel(plan: Plan, s: OnboardingState, name: string, body: Record<
 
 /** Bind `name` to `topic` after the comma-separated step ids in `after`. */
 function bind(plan: Plan, s: OnboardingState, topic: string, name: string, after: string, title: string): void {
+  plan.bindings[topic] = name;
   if (s.models.byTopic[topic] === name && !(TEXT_LANES.includes(topic) && plan.has('assign-all'))) {
     plan.done(`bind:${topic}`, `${title}: already set`);
     return;
@@ -91,10 +93,16 @@ function bind(plan: Plan, s: OnboardingState, topic: string, name: string, after
   plan.api(`bind:${topic}`, title, { method: 'PUT', path: `/topics/${topic}/binding`, body: { primaryModel: name } }, { dependsOn: deps.length ? deps : undefined });
 }
 
-function permission(plan: Plan, s: OnboardingState, toolId: 'tasks' | 'messaging', action: 'write' | 'send', why: string): void {
+function permission(plan: Plan, s: OnboardingState, toolId: 'tasks' | 'messaging', action: 'write' | 'send', why: string, reviewOnly = false): void {
   const current = toolId === 'tasks' ? s.permissions.tasksWrite : s.permissions.messagingSend;
   if (current === 'ALLOW') {
     plan.done(`perm:${toolId}/${action}`, `Agents may already ${why}`, `${toolId} → ${action} is Allow.`);
+    return;
+  }
+  if (reviewOnly) {
+    plan.blocked(`perm:${toolId}/${action}`, `Review permission to ${why}`, 'user',
+      `The current permission is ${current}. Scheduled role tasks require Tasks → Write to be Allow. If an administrator manages this permission, ask them to review it.`,
+      { href: '/permissions', label: 'Permissions' });
     return;
   }
   plan.api(`perm:${toolId}/${action}`, `Allow agents to ${why}`, { method: 'PUT', path: '/tools/permissions', body: { toolId, action, level: 'ALLOW' } }, {
@@ -121,11 +129,11 @@ function roleAgent(plan: Plan, s: OnboardingState, role: string, pipelineTemplat
   const after = serverHeartbeat(plan, s);
   const existing = s.roleAgents.find((r) => r.role === role);
   const wanted = pipelineTemplate || null;
+  permission(plan, s, 'tasks', 'write', 'work your to-do list', existing?.enabled === true);
   if (existing?.enabled && existing.pipelineTemplate === wanted) {
     plan.done(`role:${role}`, `The ${role} agent is already enabled`);
     return;
   }
-  permission(plan, s, 'tasks', 'write', 'work your to-do list');
   const template = s.pipelineTemplates.find((t) => t.id === pipelineTemplate);
   plan.api(`role:${role}`, title, { method: 'PUT', path: '/tasks/role-agents', body: { role, enabled: true, pipelineTemplate: wanted } }, {
     dependsOn: [...after, 'perm:tasks/write'], detail: template ? `Each task runs through the ${template.name} pipeline.` : 'It works each task itself.',
@@ -155,11 +163,11 @@ function connectMailbox(plan: Plan, s: OnboardingState, provider: 'google' | 'mi
   return 'connect:mailbox';
 }
 
-function modelSteps(plan: Plan, a: Answers, s: OnboardingState): string {
+function modelSteps(plan: Plan, a: Answers, s: OnboardingState): void {
   if (!s.isAdmin) {
     if (!s.models.chatAssigned) plan.blocked('models:chat', 'Connect a model for chat', 'admin', 'Ask your administrator to assign a shared chat model, or connect and assign a personal model in My models.',
       { href: '/settings?tab=my-models', label: 'My models' });
-    return '';
+    return;
   }
   const source = str(a, 'models.source');
   let main = '';
@@ -170,7 +178,7 @@ function modelSteps(plan: Plan, a: Answers, s: OnboardingState): string {
     const provider = str(a, 'models.provider');
     const modelId = str(a, 'models.modelId') || KEY_PROVIDERS.find((p) => p.id === provider)?.model || '';
     const key = str(a, 'models.key');
-    if (!provider || !modelId) return '';
+    if (!provider || !modelId) return;
     if (key) {
       plan.api('key:main', `Store your ${KEY_PROVIDERS.find((p) => p.id === provider)?.label ?? provider} API key`, {
         method: 'PUT', path: '/settings/batch', body: { settings: { [`${provider}.apiKey`]: key } },
@@ -182,14 +190,14 @@ function modelSteps(plan: Plan, a: Answers, s: OnboardingState): string {
     tested = { provider, modelId };
   } else if (source === 'cli') {
     const tool = s.cliTools.find((t) => t.modelId === str(a, 'models.cliTool'));
-    if (!tool) return '';
+    if (!tool) return;
     tested = { provider: 'cli', modelId: tool.modelId };
     main = cliModelName(tool.name);
     mainStep = ensureModel(plan, s, main, { provider: 'cli', modelId: tool.modelId }, `Add ${tool.name} as a model`);
   } else if (source === 'ollama') {
     const url = str(a, 'models.ollamaUrl') || s.ollama.url;
     const modelId = str(a, 'models.ollamaModel');
-    if (!modelId) return '';
+    if (!modelId) return;
     ollamaUrl(plan, s, url);
     tested = { provider: 'ollama', modelId, endpoint: url };
     main = modelName('ollama', modelId);
@@ -197,13 +205,14 @@ function modelSteps(plan: Plan, a: Answers, s: OnboardingState): string {
   }
 
   if (tested) {
-    plan.api('test:main', tested.provider === 'cli' ? 'Check that the coding CLI is available' : 'Check that the model answers', {
+    plan.api('test:main', tested.provider === 'cli' ? 'Check that the coding CLI answers' : 'Check that the model answers', {
       method: 'POST', path: '/models/test', body: tested,
     }, { dependsOn: [...new Set([mainStep, ...(keyStep ?? [])].filter(Boolean))],
-      detail: tested.provider === 'cli' ? 'Checks the installed CLI. Your first chat also checks its sign-in.' : 'Sends a short test message. Provider usage charges may apply.' });
+      detail: 'Sends a short test message through the selected connection. Provider usage charges may apply.' });
   }
   if (source === 'keep' && s.models.chatAssigned) plan.done('models:chat', 'A model is assigned to chat');
   if (source === 'keep' && s.models.textReady) plan.done('models:lanes', 'All five text lanes have a primary model');
+  if (main) for (const lane of TEXT_LANES) plan.bindings[lane] = main;
   if (main && TEXT_LANES.every((t) => s.models.byTopic[t] === main)) plan.done('assign-all', `"${main}" is already assigned to all five text lanes`);
   else if (main) {
     plan.api('assign-all', 'Assign it to all five text lanes', { method: 'POST', path: '/topics/assign-all', body: { model: main } }, {
@@ -217,11 +226,7 @@ function modelSteps(plan: Plan, a: Answers, s: OnboardingState): string {
   if (source === 'key' && tested && yes(a, 'models.verify') && verify && verify !== tested.modelId) {
     const name = modelName(tested.provider, verify);
     const step = ensureModel(plan, s, name, { provider: tested.provider, modelId: verify }, `Add ${verify} for checking work`, keyStep);
-    if (s.models.byTopic.verify !== name || plan.has('assign-all')) {
-      plan.api('bind:verify', `Use ${verify} to check work`, { method: 'PUT', path: '/topics/verify/binding', body: { primaryModel: name } }, {
-        dependsOn: [step, plan.has('assign-all') ? 'assign-all' : ''].filter(Boolean),
-      });
-    }
+    bind(plan, s, 'verify', name, [step, plan.has('assign-all') ? 'assign-all' : ''].filter(Boolean).join(','), `Use ${verify} to check work`);
   }
 
   const embedding = str(a, 'models.embedding');
@@ -246,7 +251,6 @@ function modelSteps(plan: Plan, a: Answers, s: OnboardingState): string {
     const step = ensureModel(plan, s, name, { provider: m.provider, modelId: m.modelId, ...(embedding === 'ollama' ? { endpoint: url } : {}) }, `Add ${m.modelId} for search`, deps);
     bind(plan, s, 'embedding', name, step, 'Use it to search documents, notes and memories');
   }
-  return main;
 }
 
 /**
@@ -283,6 +287,7 @@ function mediaSteps(plan: Plan, a: Answers, s: OnboardingState): void {
       const previous = s.models.byTopic.image_generation;
       if (previous && previous !== name) {
         // A model already draws here: it stays, as the backup (nothing that worked stops working).
+        plan.bindings.image_generation = name;
         plan.api('bind:image_generation', `Use ${image.modelId} to generate images (${previous} stays as backup)`,
           { method: 'PUT', path: '/topics/image_generation/binding', body: { primaryModel: name, backupModel: previous } }, { dependsOn: step ? [step] : undefined });
       } else {
@@ -475,14 +480,15 @@ function companySteps(plan: Plan, a: Answers, s: OnboardingState): void {
   if (yes(a, 'company.mail')) {
     const provider = str(a, 'mailbox.provider') === 'microsoft' ? 'microsoft' : 'google';
     const connect = connectMailbox(plan, s, provider, 'Octipus reads new mail and saves drafts; it does not send unless you allow it.');
-    const after = [connect, ...serverHeartbeat(plan, s), ...moduleDependency(s, 'inbox')];
+    const inbox = moduleDependency(s, 'inbox');
+    const after = [connect, ...serverHeartbeat(plan, s), ...inbox];
     permission(plan, s, 'tasks', 'write', 'add tasks to your list');
     // The messaging tool is the `channels` module's (docs/MODULES.md).
     if (chats) permission(plan, s, 'messaging', 'send', 'message you in your chat');
     const interval = Number(str(a, 'company.interval')) || 15;
     // The inbox watch is the `inbox` module's (docs/MODULES.md).
-    if (s.heartbeat.enabled && s.heartbeat.watchEmail && s.heartbeat.intervalMinutes === interval && after.every((id) => !id.startsWith('modules:'))) {
-      plan.done('heartbeat:me', `Your inbox is already checked every ${interval} minutes`);
+    if (s.heartbeat.enabled && s.heartbeat.watchEmail && s.heartbeat.intervalMinutes === interval && inbox.length === 0 && s.mailbox && s.heartbeat.serverEnabled) {
+      plan.done('heartbeat:me', `Your inbox watch is configured for every ${interval} minutes`);
     } else {
       plan.api('heartbeat:me', `Check your inbox every ${interval} minutes`, {
         method: 'PUT', path: '/heartbeat/me', body: { enabled: true, watchEmail: true, intervalMinutes: interval },
@@ -497,8 +503,9 @@ function productSteps(plan: Plan, a: Answers, s: OnboardingState): void {
   if (yes(a, 'product.calendar')) {
     const provider = str(a, 'mailbox.provider') === 'microsoft' ? 'microsoft' : 'google';
     const connect = connectMailbox(plan, s, provider, 'Octipus reads your calendar to prepare you for meetings.');
-    const after = [connect, ...serverHeartbeat(plan, s)];
-    if (s.heartbeat.enabled) plan.done('heartbeat:me', 'Your heartbeat is already on');
+    const inbox = moduleDependency(s, 'inbox');
+    const after = [connect, ...serverHeartbeat(plan, s), ...inbox];
+    if (s.heartbeat.enabled && inbox.length === 0 && s.mailbox && s.heartbeat.serverEnabled) plan.done('heartbeat:me', 'Your heartbeat is already on');
     else if (!plan.has('heartbeat:me')) {
       plan.api('heartbeat:me', 'Turn on your heartbeat', { method: 'PUT', path: '/heartbeat/me', body: { enabled: true } }, {
         dependsOn: after,
@@ -534,14 +541,14 @@ function broughtModules(a: Answers, s: OnboardingState): Map<string, string> {
 
 /**
  * The modules the answers need, whatever is ticked: the chat channels for a
- * chat picked to talk from, the email inbox for the company's inbox watch.
+ * chat picked to talk from, the email inbox for mail and calendar work.
  */
 function requiredModules(a: Answers): Map<string, string> {
   const required = new Map<string, string>();
   const chatChannel = typeof a._chatChannel === 'string' ? a._chatChannel : '';
   if (chatChannel && chatChannel !== 'none') required.set('channels', 'Chat channels');
   const useCases = (a._useCases as UseCaseId[] | undefined) ?? [];
-  if (useCases.includes('company') && yes(a, 'company.mail')) required.set('inbox', 'Email inbox');
+  if ((useCases.includes('company') && yes(a, 'company.mail')) || (useCases.includes('product') && yes(a, 'product.calendar'))) required.set('inbox', 'Email inbox');
   // Voice chosen under Images & audio: its engines are set through the Voice module's routes.
   if (a._basicsOnly !== true && (str(a, 'media.voice') === 'local' || str(a, 'media.voice') === 'cloud')) required.set('voice', 'Voice and phone calls');
   return required;
@@ -637,7 +644,7 @@ export function buildPlan(useCases: readonly UseCaseId[], answers: Answers, stat
   const plan = new Plan();
   // First: the later steps may use what a module brings.
   if (a._basicsOnly !== true) moduleSteps(plan, a, state);
-  const model = asked.has('models') ? modelSteps(plan, a, state) : '';
+  if (asked.has('models')) modelSteps(plan, a, state);
   if (asked.has('areas')) areaSteps(plan, a, state, opts);
   if (asked.has('chat')) chatSteps(plan, a, state);
   if (asked.has('media')) mediaSteps(plan, a, state);
@@ -646,14 +653,14 @@ export function buildPlan(useCases: readonly UseCaseId[], answers: Answers, stat
   if (asked.has('company')) companySteps(plan, a, state);
   if (asked.has('product')) productSteps(plan, a, state);
   if (picked(a, 'research') && asked.has('research')) researchSteps(plan, a, state);
-  const verify = str(a, 'models.verifyModelId');
   plan.add({
     id: 'check:setup', kind: 'verify', title: 'Recheck the current setup',
     modules: a._basicsOnly === true ? [] : [...wantedModules(a, state)].map(([id, title]) => ({ id, title })),
-    bindings: model ? Object.fromEntries(TEXT_LANES.map((lane) => [lane, lane === 'verify' && yes(a, 'models.verify') && verify && str(a, 'models.source') === 'key'
-      ? modelName(str(a, 'models.provider'), verify) : model])) : {},
+    bindings: plan.bindings,
     documentSearch: state.isAdmin && ['keep', 'openai', 'ollama', 'local'].includes(str(a, 'models.embedding')),
     heartbeat: plan.has('setting:heartbeat.enabled'),
+    tasksWrite: plan.has('perm:tasks/write'),
+    messagingSend: plan.has('perm:messaging/send'),
   });
   if (state.isAdmin && !state.setupComplete) {
     plan.api('setup-complete', 'Mark the setup as done', { method: 'POST', path: '/settings/setup-complete' }, { dependsOn: plan.list().filter((step) => step.kind !== 'api' || !step.optional).map((step) => step.id) });

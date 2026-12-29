@@ -521,11 +521,10 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
   const later = Object.values(outcome).filter((r) => r.status === 'skipped').length;
   const blocked = Object.values(outcome).filter((r) => r.status === 'blocked').length;
   const revealed = plan.filter((s) => s.kind === 'api' && s.reveal && outcome[s.id]?.status === 'done');
-  const test = plan.find((step) => step.id === 'test:main');
   const testStatus = outcome['test:main']?.status;
   let connection = 'Chat connection untested in this run.';
   if (testStatus === 'failed') connection = 'Model connection check failed.';
-  if (testStatus === 'done') connection = test?.title.includes('CLI') ? 'Coding CLI found. Sign-in is checked in chat.' : 'The selected model answered its connection test.';
+  if (testStatus === 'done') connection = 'The selected model answered its connection test.';
   const chatAvailable = verified?.state.models.chatAssigned === true && !['failed', 'skipped'].includes(outcome['test:main']?.status ?? '');
   const tasks = chatAvailable && verified ? firstTasks(verified.state, useCases) : [];
   const incomplete = failed + later + blocked > 0;

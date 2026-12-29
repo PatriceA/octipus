@@ -32,7 +32,7 @@ const configuredModels = (overrides: Partial<OnboardingState['models']> = {}): O
   ...fresh().models, chatAssigned: true, backgroundAssigned: true, textReady: true, embeddingReady: true, ...overrides,
 });
 
-const SETUP_PATHS = /\/api\/(settings\/batch|settings\/heartbeat\.enabled|settings\/setup-complete|models\/test|models|topics\/assign-all|tools\/permissions|heartbeat\/me|tasks\/role-agents|me\/workspaces|onboarding\/standing-instructions|auth\/oauth\/google\/authorize|modules\/enable)$/;
+const SETUP_PATHS = /\/api\/(settings\/batch|settings\/heartbeat\.enabled|settings\/setup-complete|models\/test|models|topics\/(assign-all|[^/]+\/binding)|tools\/permissions|heartbeat\/me|tasks\/role-agents|me\/workspaces|onboarding\/standing-instructions|auth\/oauth\/google\/authorize|modules\/enable)$/;
 
 test.describe('onboarding guide', () => {
   let state: ReturnType<typeof fresh>;
@@ -67,7 +67,11 @@ test.describe('onboarding guide', () => {
         Object.assign(state.models, { chatAssigned: true, backgroundAssigned: true, textReady: true });
       }
       if (path === '/settings/heartbeat.enabled') state.heartbeat.serverEnabled = input.value;
+      if (path === '/tools/permissions' && input.toolId === 'tasks') state.permissions.tasksWrite = input.level;
+      if (path === '/tools/permissions' && input.toolId === 'messaging') state.permissions.messagingSend = input.level;
       if (path === '/tasks/role-agents') state.roleAgents.push(input);
+      const lane = /^\/topics\/([^/]+)\/binding$/.exec(path)?.[1];
+      if (lane) state.models.byTopic[lane] = input.primaryModel;
       if (path === '/modules/enable') state.modules.enabled.push(...input.ids);
       if (path === '/settings/setup-complete') state.setupComplete = true;
       const body = path === '/models/test' ? { success: true, message: 'ok' } : path.endsWith('/authorize') ? { url: 'about:blank' } : { ok: true };
@@ -488,7 +492,83 @@ test.describe('onboarding guide', () => {
     await expect(guide.getByRole('heading', { name: 'Nearly there' })).toBeVisible();
     await expect(guide.locator('[data-step="modules:inbox"]')).toHaveAttribute('data-status', 'blocked');
     await expect(guide.locator('[data-step="heartbeat:me"]')).toHaveAttribute('data-status', 'skipped');
+    await expect(guide.getByRole('list', { name: 'First tasks' })).not.toContainText('Brief me on today');
     expect(calls.some((call) => call.path === '/modules/enable' || call.path === '/heartbeat/me')).toBe(false);
+  });
+
+  for (const keepChat of [false, true]) {
+    test(`confirms a CLI build override ${keepChat ? 'while keeping chat' : 'after assigning an API chat model'}`, async ({ authenticatedPage: page }) => {
+      if (keepChat) state.models = { ...fresh().models, chatAssigned: true, byTopic: { everyday: 'existing chat' } };
+      state.progress.answers = { 'dev.roleAgent': false, 'models.verify': false };
+      await page.goto('/onboarding');
+      const guide = page.getByTestId('onboarding');
+      await guide.getByRole('checkbox', { name: /Build software/ }).click();
+      await guide.getByRole('button', { name: 'Continue' }).click();
+      if (!keepChat) await guide.locator('[data-question="models.key"] input').fill('test-key');
+      await guide.getByRole('button', { name: 'Issue tracker' }).click();
+      await guide.getByRole('button', { name: 'See my plan' }).click();
+      await guide.getByRole('button', { name: 'Go, set it up' }).click();
+      await expect(guide.getByRole('heading', { name: 'Done' })).toBeVisible();
+      expect(state.models.byTopic.build).toBe('Claude Code CLI');
+      expect(state.models.byTopic.everyday).toBe(keepChat ? 'existing chat' : 'anthropic claude-sonnet-5-5');
+    });
+  }
+
+  test('an enabled role with a denied tasks permission stays blocked until that permission is allowed', async ({ authenticatedPage: page }) => {
+    state.models = configuredModels();
+    state.heartbeat.serverEnabled = true;
+    state.permissions.tasksWrite = 'DENY';
+    state.roleAgents = [{ role: 'research', enabled: true, pipelineTemplate: 'tpl-research' }];
+    await page.goto('/onboarding');
+    const guide = page.getByTestId('onboarding');
+    await guide.getByRole('checkbox', { name: /Research and knowledge/ }).click();
+    await guide.getByRole('button', { name: 'Continue' }).click();
+    await guide.getByRole('button', { name: 'Research', exact: true }).click();
+    await guide.getByRole('button', { name: 'See my plan' }).click();
+    const action = guide.getByRole('list', { name: 'Needs action' });
+    await expect(action).toContainText('The current permission is DENY');
+    await expect(action.getByRole('link', { name: 'Permissions' })).toHaveAttribute('href', '/permissions');
+    await guide.getByRole('button', { name: 'Recheck setup' }).click();
+    await expect(guide.getByRole('heading', { name: 'Nearly there' })).toBeVisible();
+    await expect(guide.locator('[data-step="check:setup"]')).toContainText('Tasks → Write set to Allow');
+    expect(calls.some((call) => call.path === '/tools/permissions' || call.path === '/settings/setup-complete')).toBe(false);
+    state.permissions.tasksWrite = 'ALLOW';
+    await guide.getByRole('button', { name: 'Finish the rest' }).click();
+    await guide.getByRole('button', { name: 'Go, set it up' }).click();
+    await expect(guide.getByRole('heading', { name: 'Done' })).toBeVisible();
+  });
+
+  test('product-only calendar setup requires the inbox module and withholds the briefing when it is off', async ({ authenticatedPage: page }) => {
+    state.isAdmin = false;
+    state.models = configuredModels();
+    state.heartbeat.serverEnabled = true;
+    state.mailbox = 'google';
+    state.modules.enabled = state.modules.enabled.filter((id) => id !== 'inbox');
+    state.progress.answers = { 'product.roleAgent': false, 'product.calendar': true };
+    await page.goto('/onboarding');
+    const guide = page.getByTestId('onboarding');
+    await guide.getByRole('checkbox', { name: /Product management/ }).click();
+    await guide.getByRole('button', { name: 'Continue' }).click();
+    await guide.getByRole('button', { name: 'Mailbox and calendar' }).click();
+    await guide.getByRole('button', { name: 'See my plan' }).click();
+    await expect(guide.getByRole('list', { name: 'Needs action' })).toContainText('Turn on Email inbox');
+    await guide.getByRole('button', { name: 'Go, set it up' }).click();
+    await expect(guide.getByRole('heading', { name: 'Nearly there' })).toBeVisible();
+    await expect(guide.locator('[data-step="heartbeat:me"]')).toHaveAttribute('data-status', 'skipped');
+    await expect(guide.getByRole('list', { name: 'First tasks' })).not.toContainText('Brief me on today');
+    expect(calls.some((call) => call.path === '/heartbeat/me')).toBe(false);
+  });
+
+  test('the CLI connection check discloses a test message and possible usage charges', async ({ authenticatedPage: page }) => {
+    await page.goto('/onboarding');
+    const guide = page.getByTestId('onboarding');
+    await guide.getByRole('button', { name: 'Start with the basics' }).click();
+    await guide.getByRole('radio', { name: /Through a coding CLI/ }).click();
+    await guide.getByRole('button', { name: 'See my plan' }).click();
+    await expect(guide.locator('[data-plan-step="test:main"]')).toContainText('Sends a short test message through the selected connection. Provider usage charges may apply.');
+    await guide.getByRole('button', { name: 'Go, set it up' }).click();
+    await expect(guide.getByRole('heading', { name: 'Done' })).toBeVisible();
+    await expect(guide).toContainText('The selected model answered its connection test.');
   });
 
   test('a successful assignment response requires confirmation from the server', async ({ authenticatedPage: page }) => {

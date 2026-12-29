@@ -75,12 +75,12 @@ example, the inbox watch needs a connected mailbox, and an already connected
 mailbox counts.
 
 **4. Set it up.** The steps run one at a time:
-- An API/local model must pass its connection check before it is assigned to
-  all work. A CLI check confirms the executable is available; the first chat
-  also checks its authentication.
+- A model must pass its connection check before it is assigned to the five
+  text lanes. The guide sends a short test message through the selected API,
+  local model or coding CLI. Provider usage charges may apply.
 - Partial setting-write errors count as failures even when the HTTP request
   returned 200. The guide reads server state again to confirm chat and model
-  assignments, requested modules, and background prerequisites when selected.
+  assignments, requested modules, and background permissions when selected.
   Failed, skipped and blocked steps cannot count as completed steps.
 - Save errors stay visible. A failed refresh does not retry against an old
   snapshot.
@@ -99,7 +99,7 @@ change it, and nothing runs until you send it.
 
 | Request | Offered when |
 |---|---|
-| Brief me on today | your mailbox is connected |
+| Brief me on today | your mailbox is connected and the inbox module is enabled |
 | Explain one of my projects | a workspace folder is set (admins) |
 | Fix one open issue | a workspace folder is set and you picked **Build software** |
 | Research a question | you picked **Research and knowledge** |

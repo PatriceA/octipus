@@ -60,6 +60,8 @@ async function verify(step: Extract<PlanStep, { kind: 'verify' }>, onVerified: (
   const missing = step.modules.filter(({ id }) => !state.modules?.enabled.includes(id)).map(({ title }) => title);
   if (missing.length > 0) problems.push(`These modules are still off: ${missing.join(', ')}.`);
   if (step.heartbeat && !state.heartbeat.serverEnabled) problems.push('The server heartbeat is still off.');
+  if (step.tasksWrite && state.permissions.tasksWrite !== 'ALLOW') problems.push('Scheduled work still needs Tasks → Write set to Allow.');
+  if (step.messagingSend && state.permissions.messagingSend !== 'ALLOW') problems.push('Messaging → Send is still required to notify you in chat.');
   let searchReady: boolean | undefined;
   if (step.documentSearch) {
     if (!state.models.embeddingReady) {

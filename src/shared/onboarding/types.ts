@@ -157,7 +157,15 @@ export type PlanStep =
   /** Something the guide cannot do. Replanning uses server state to determine if it is resolved. */
   | (StepBase & { kind: 'blocked'; owner: 'admin' | 'user'; action?: { href: string; label: string } })
   /** Read live state and verify that the requested model assignments and modules are present. */
-  | (StepBase & { kind: 'verify'; modules: Array<{ id: string; title: string }>; bindings: Record<string, string>; documentSearch: boolean; heartbeat: boolean })
+  | (StepBase & {
+    kind: 'verify';
+    modules: Array<{ id: string; title: string }>;
+    bindings: Record<string, string>;
+    documentSearch: boolean;
+    heartbeat: boolean;
+    tasksWrite: boolean;
+    messagingSend: boolean;
+  })
   /** Already in place before the guide ran: shown as done, nothing is called. */
   | (StepBase & { kind: 'done' });
 
