@@ -9,6 +9,16 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **A chat settles when its pull request merges.** A pull request an agent opens
+  is linked to its chat, and you can link or unlink one in the session list
+  (**pull requests**). Octipus checks GitHub with your API connection to
+  `api.github.com` (in a space, the space's connection; an administrator can
+  also rely on the server's `gh` login) and says when it cannot. Kept chats stay.
+  See [API.md](docs/API.md#pull-requests-and-settle-actions).
+- **Settle actions for a workspace.** In a workspace's setup, choose whether a
+  settling chat also stops the background commands it started and removes the
+  worktrees made for it. Both are off by default, work that is neither pushed
+  nor merged is kept, and the chat lists what was done.
 - **`octipus://` links.** `octipus://new?prompt=…` opens the desktop app on a
   new chat with that text, not sent. Links, on the web too, can name a `role`
   and a `workspace`, and a `SKILL.md` can declare an `example-prompt` for

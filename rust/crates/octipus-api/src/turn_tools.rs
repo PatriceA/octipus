@@ -1546,7 +1546,7 @@ async fn space_run(
 
 /// `spaceGithubToken`: the space secret an owner stored, read straight from
 /// the vault (a space secret is never reachable through `{{secret:}}`).
-async fn space_github_token(
+pub(crate) async fn space_github_token(
     state: &Arc<AppState>,
     c: &mut sqlx::PgConnection,
     workspace_id: &str,

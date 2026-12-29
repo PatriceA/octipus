@@ -113,6 +113,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("remoteSpaceId", "remote_spaces"),
     ("planId", "plan_items"),
     ("presetId", "profiles"),
+    ("pullRequestId", "session_pull_requests"),
     ("recipientUserId", "users"),
     ("repoIds", "workspace_repos"),
     ("requestId", "agent_approvals"),

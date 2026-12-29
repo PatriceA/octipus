@@ -1,0 +1,259 @@
+//! A session settles by itself when its linked pull request merges, and a
+//! settling session does what its project's owner asked for ([`actions`]).
+//!
+//! The links are `session_pull_requests` rows: an agent's own pull requests
+//! ([`octipus_tools::session_prs`]) and the ones the owner adds. [`sweep`]
+//! asks GitHub about the unmerged ones ([`github`]) and settles a session once
+//! none of its links is open and one of them merged. A kept session is never
+//! settled, and one with a run still going waits.
+
+pub(crate) mod actions;
+mod github;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use chrono::{DateTime, Duration, Utc};
+use octipus_tools::session_prs::PullRequest;
+use sqlx::PgPool;
+
+use crate::AppState;
+pub use github::GitHub;
+use github::{Seen, State};
+
+/// How many links one pass asks GitHub about. With [`EVERY_OPEN`] this bounds
+/// the requests an install makes.
+const BATCH: i64 = 30;
+/// An open pull request is asked about this often.
+const EVERY_OPEN: Duration = Duration::minutes(5);
+/// One that is open for a week, or closed without a merge, or unreadable.
+const EVERY_SLOW: Duration = Duration::hours(1);
+const EVERY_CLOSED: Duration = Duration::hours(6);
+
+/// A link that is due, and whose session it is.
+#[derive(sqlx::FromRow)]
+struct Link {
+    id: String,
+    repo: String,
+    number: i32,
+    user_id: String,
+    workspace_id: Option<String>,
+    shared: bool,
+    age_days: i32,
+}
+
+const LINK: &str = "SELECT p.id::text AS id, p.repo, p.number, s.user_id::text AS user_id,
+        s.workspace_id::text AS workspace_id, coalesce(w.kind = 'shared', false) AS shared,
+        floor(extract(epoch FROM now() - p.created_at) / 86400)::int AS age_days
+   FROM session_pull_requests p
+   JOIN sessions s ON s.id = p.session_id
+   JOIN users u ON u.id = s.user_id AND u.is_active
+   LEFT JOIN workspaces w ON w.id = s.workspace_id";
+
+/// One pass at `now`: ask about the due links of unsettled sessions, then
+/// settle what a merge finished.
+///
+/// # Errors
+/// The database error. What GitHub refuses is kept with its link, for the
+/// owner to read.
+pub async fn sweep(state: &Arc<AppState>, now: DateTime<Utc>) -> Result<(), sqlx::Error> {
+    let Some(db) = state.native.as_ref().map(|n| &n.db) else {
+        return Ok(());
+    };
+    let due: Vec<Link> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{LINK} WHERE p.state <> 'merged' AND p.next_check_at <= $1::timestamptz
+            AND s.status <> 'completed' AND s.settled_at IS NULL
+          ORDER BY p.next_check_at LIMIT $2"
+    )))
+    .bind(now.to_rfc3339())
+    .bind(BATCH)
+    .fetch_all(db)
+    .await?;
+    for link in due {
+        check(state, db, &link, now).await?;
+    }
+    settle_merged(db).await
+}
+
+/// [`sweep`] on its own task; nothing while an earlier one still runs.
+pub(crate) fn spawn_sweep(state: &Arc<AppState>, now: DateTime<Utc>) {
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    if RUNNING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let state = Arc::clone(state);
+    tokio::spawn(async move {
+        // Its own task, so that the flag is cleared after a panic too.
+        match tokio::spawn(async move { sweep(&state, now).await }).await {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => tracing::error!(%err, "Pull request sweep failed"),
+            Err(err) => tracing::error!(%err, "Pull request sweep stopped"),
+        }
+        RUNNING.store(false, Ordering::Release);
+    });
+}
+
+/// Ask about one link and keep the answer, or why there is none.
+async fn check(
+    state: &Arc<AppState>,
+    db: &PgPool,
+    link: &Link,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    let pr = PullRequest {
+        repo: link.repo.clone(),
+        number: link.number,
+    };
+    let owner = github::Owner {
+        user: &link.user_id,
+        workspace: link.workspace_id.as_deref(),
+        shared: link.shared,
+    };
+    match github::look(state, db, &owner, &pr).await {
+        Ok(Seen {
+            state: seen,
+            title,
+            head_sha,
+        }) => {
+            let next = match seen {
+                State::Open if link.age_days < 7 => EVERY_OPEN,
+                State::Open => EVERY_SLOW,
+                State::Closed | State::Merged => EVERY_CLOSED,
+            };
+            sqlx::query(
+                "UPDATE session_pull_requests SET state = $2, title = $3, head_sha = $4,
+                        checked_at = $5::timestamptz, check_error = NULL, next_check_at = $6::timestamptz
+                  WHERE id = $1::uuid AND state <> 'merged'",
+            )
+            .bind(&link.id)
+            .bind(seen.as_str())
+            .bind(title)
+            .bind(head_sha)
+            .bind(now.to_rfc3339())
+            .bind((now + next).to_rfc3339())
+            .execute(db)
+            .await?;
+        }
+        Err(why) => {
+            tracing::warn!(url = pr.url(), why, "Pull request not checked");
+            sqlx::query(
+                "UPDATE session_pull_requests SET check_error = $2, checked_at = $3::timestamptz,
+                        next_check_at = $4::timestamptz WHERE id = $1::uuid",
+            )
+            .bind(&link.id)
+            .bind(why)
+            .bind(now.to_rfc3339())
+            .bind((now + EVERY_SLOW).to_rfc3339())
+            .execute(db)
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// Ask about the link `id` now, for its owner who just added it or asks
+/// again. One that was merged when it was added settles nothing: the owner
+/// links it to remember it.
+pub(crate) async fn check_now(
+    state: &Arc<AppState>,
+    id: &str,
+    added: bool,
+) -> Result<(), sqlx::Error> {
+    let Some(db) = state.native.as_ref().map(|n| &n.db) else {
+        return Ok(());
+    };
+    let link: Option<Link> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{LINK} WHERE p.id = $1::uuid AND p.state <> 'merged'"
+    )))
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    let Some(link) = link else {
+        return Ok(());
+    };
+    check(state, db, &link, Utc::now()).await?;
+    if added {
+        sqlx::query(
+            "UPDATE session_pull_requests SET merge_applied_at = now(), merge_outcome = 'earlier'
+              WHERE id = $1::uuid AND state = 'merged' AND merge_applied_at IS NULL",
+        )
+        .bind(id)
+        .execute(db)
+        .await?;
+        Ok(())
+    } else {
+        settle_merged(db).await
+    }
+}
+
+/// Whether work of `session` is still going: it is not finished with.
+pub(crate) async fn busy(db: &PgPool, session: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM agents WHERE session_id = $1::uuid AND status = 'running')
+             OR EXISTS (SELECT 1 FROM pipelines WHERE session_id = $1::uuid
+                         AND status IN ('planning', 'running', 'awaiting_approval'))",
+    )
+    .bind(session)
+    .fetch_one(db)
+    .await
+}
+
+/// Settle every session whose pull requests are done: one merged since it was
+/// last looked at, and none open.
+async fn settle_merged(db: &PgPool) -> Result<(), sqlx::Error> {
+    let done: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT p.session_id::text FROM session_pull_requests p
+          WHERE p.state = 'merged' AND p.merge_applied_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM session_pull_requests o
+                             WHERE o.session_id = p.session_id AND o.state = 'open')
+          LIMIT 100",
+    )
+    .fetch_all(db)
+    .await?;
+    for session in done {
+        if busy(db, &session).await? {
+            continue;
+        }
+        let mut tx = db.begin().await?;
+        // A session an open goal owns is the goal's to finish.
+        let found: Option<(bool, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT s.pinned, s.settled_at IS NOT NULL OR s.status = 'completed' FROM sessions s
+              WHERE s.id = $1::uuid AND {} FOR UPDATE OF s",
+            crate::cron::NOT_SUPERVISED
+        )))
+        .bind(&session)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((kept, over)) = found else {
+            continue;
+        };
+        let outcome = if kept {
+            "kept"
+        } else if over {
+            "earlier"
+        } else {
+            // As settling by hand: a snooze is over with it.
+            sqlx::query(
+                "UPDATE sessions SET settled_at = now(), snoozed_until = NULL WHERE id = $1::uuid",
+            )
+            .bind(&session)
+            .execute(&mut *tx)
+            .await?;
+            "settled"
+        };
+        sqlx::query(
+            "UPDATE session_pull_requests SET merge_applied_at = now(), merge_outcome = $2
+              WHERE session_id = $1::uuid AND state = 'merged' AND merge_applied_at IS NULL",
+        )
+        .bind(&session)
+        .bind(outcome)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        if outcome == "settled" {
+            tracing::info!(session, "Session settled: its pull request merged");
+            actions::run(db, &session).await;
+        }
+    }
+    Ok(())
+}

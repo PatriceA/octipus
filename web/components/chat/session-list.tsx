@@ -1,9 +1,10 @@
 'use client';
 
-import { AlarmClock, AlarmClockOff, CircleCheck, Code2, Globe, Hash, MessageSquare, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Search, Smartphone, Trash2 } from 'lucide-react';
+import { AlarmClock, AlarmClockOff, CircleCheck, Code2, GitPullRequest, Globe, Hash, MessageSquare, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Search, Smartphone, Trash2 } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { useWorkspaceLayout } from '@/lib/workspace-layout';
+import { pullRequestLabel, type SessionPullRequest } from './session-pull-requests';
 
 export interface SessionInfo {
   id: string;
@@ -50,6 +51,10 @@ interface SessionListProps {
   onRename?: (id: string, title: string) => void;
   onTogglePin?: (id: string, pinned: boolean) => void;
   onLifecycle?: (id: string, change: SessionLifecycle) => void;
+  /** The linked pull requests, by session. */
+  pullRequests?: ReadonlyMap<string, SessionPullRequest[]>;
+  /** Open a session's pull requests, to read, link and unlink them. */
+  onPullRequests?: (id: string) => void;
   /** Idle days before an unkept session is auto-deleted (0 = never). */
   retentionDays?: number;
   /** What a search finds beyond the names; `listed` are the sessions shown for it already. */
@@ -129,6 +134,8 @@ export function SessionList({
   onRename,
   onTogglePin,
   onLifecycle,
+  pullRequests,
+  onPullRequests,
   retentionDays,
   matches,
 }: SessionListProps) {
@@ -281,6 +288,8 @@ export function SessionList({
                 const isActive = session.id === activeSessionId;
                 const isRenaming = renamingId === session.id;
                 const status = statuses?.get(session.id);
+                const linked = pullRequests?.get(session.id);
+                const pull = linked?.length ? pullRequestLabel(linked) : null;
 
                 return (
                   <div
@@ -355,6 +364,12 @@ export function SessionList({
                             {session.messageCount}
                           </span>}
                           <span>· {timeAgo(session.updatedAt)}</span>
+                          {pull && (
+                            <span className={cn('inline-flex items-center gap-0.5', pull.problem && 'font-medium text-warning')} title={pull.problem ?? undefined}>
+                              <GitPullRequest className="h-2.5 w-2.5" />
+                              {pull.text}
+                            </span>
+                          )}
                           {group === SNOOZED_GROUP && session.snoozedUntil && (
                             <span>· until {new Date(session.snoozedUntil).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</span>
                           )}
@@ -367,7 +382,7 @@ export function SessionList({
                         </button>
                       )}
 
-                      {!isRenaming && (onRename || onTogglePin || onLifecycle || onDelete) && (
+                      {!isRenaming && (onRename || onTogglePin || onLifecycle || onPullRequests || onDelete) && (
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
@@ -444,6 +459,11 @@ export function SessionList({
                             settle
                           </button>
                         ))}
+                        {onPullRequests && <button type="button" className={action}
+                          onClick={(e) => { e.stopPropagation(); onPullRequests(session.id); setMenuOpenId(null); }}>
+                          <GitPullRequest className="h-3 w-3" />
+                          pull requests
+                        </button>}
                         {onDelete && <button type="button"
                           onClick={(e) => {
                             e.stopPropagation();

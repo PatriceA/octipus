@@ -95,6 +95,9 @@ runs; a crashed run frees its key after 15 minutes.
 | GET | `/api/sessions/search?q=<words>&limit=<1-50>` | Your chats of the current workspace whose title or messages contain every word ([rules](CHAT-CONTINUITY.md#search)): `{results: [{session: {id, title, updatedAt}, count, messages: [{id, role, createdAt, snippet: [{text, match}]}]}], hasMore}`, newest match first. `messages` holds at most the 3 newest of `count`, and is empty when only the title matches. `limit` defaults to 20. `422` without `q`, or over 200 characters |
 | GET | `/api/sessions/:id` | Get session details |
 | PATCH | `/api/sessions/:id` | Change `title`, `status`, `context`, `metadata`, `pinned`, or [set it aside](#snooze-and-settle): `snoozedUntil`, `settled` |
+| GET | `/api/sessions/pull-requests` | The [pull requests](#pull-requests-and-settle-actions) linked to my chats of the current workspace |
+| GET, POST | `/api/sessions/:id/pull-requests` | A chat's pull requests and what settling it did; link one `{url}` |
+| DELETE | `/api/sessions/:id/pull-requests/:pullRequestId` | Unlink it |
 | GET | `/api/sessions/:id/messages` | Get session messages. A row's `metadata.attachments` lists its files: `{type: image\|audio\|file, path, filename, mimeType, size, source: user\|assistant}` |
 | POST | `/api/sessions/:id/branch` | Start a new chat from a message: `{messageId}`. Answers the new session, which holds a copy of the conversation up to and including that message ([rules](CHAT-CONTINUITY.md#branch)). `409` with the reason when the chat cannot be branched there; `404` when it is not your own |
 | POST | `/api/sessions/:id/attachments` | Upload files for a message (multipart `files`, ≤ 10 files of ≤ 10 MB): `{uploaded: [{path, name, size}]}`. Pass the paths as `fileRefs` of the message |
@@ -798,6 +801,7 @@ for someone else.
 | POST | `/api/me/workspaces/:id/deletion/stop` | Stop the work in it without deleting it |
 | DELETE | `/api/me/workspaces/:id` | Delete one of my personal workspaces and everything in it: `{digest, name}`, see [below](#deleting-a-workspace) |
 | POST | `/api/me/workspaces/:id/transfer` | Give it to another user: `{recipientUserId}` or `{recipientUsername}`; its content moves with it, except its [instructions, repositories and models](#workspace-project), which are deleted |
+| GET, PUT | `/api/me/workspaces/:id/settle-actions` | What a settling session of a personal workspace of mine does: see [below](#pull-requests-and-settle-actions) |
 | GET, PUT | `/api/me/workspaces/:id/project` | Instructions, repositories and models of a personal workspace of mine: see [below](#workspace-project) |
 | GET | `/api/me/workspaces/:id/model-options` | What can be chosen as `models` there, and the general settings: see [below](#workspace-project) |
 | GET | `/api/me/orgs` | My organization memberships |
@@ -958,6 +962,56 @@ its snooze.
 
 In the session list, a session that is not kept and has nothing going on is
 shown as settled after 7 days without a change.
+
+#### Pull requests and settle actions
+
+A chat is linked to a pull request on GitHub when one of its agents opens it
+with `github.pr_create` or with `gh pr create` in `shell.run`, or when its
+owner links it: `POST /api/sessions/:id/pull-requests` `{url}`, where `url` is
+`https://github.com/<owner>/<name>/pull/<number>` (`400` otherwise; at most 20
+per chat). Linking a linked one checks it again. A pull request that a coding
+CLI opens with its own tools is not seen, so link it by hand. Other forges are
+not supported.
+
+`GET /api/sessions/:id/pull-requests` answers `{ pullRequests, settleLog }`;
+the two other routes answer `{ pullRequests }`. A pull request is `{ id,
+sessionId, repo, number, url, source: agent | user, state: open | merged |
+closed, title, checkedAt, checkError, mergeOutcome: settled | kept | earlier |
+null }`. Only the chat's owner reads or changes them.
+
+Octipus asks GitHub about an open one every 5 minutes (every hour after a week,
+every 6 hours once it is closed), 30 at most in one pass, with the owner's
+access:
+
+- a chat in a shared space: the space's [GitHub connection](SPACES.md);
+- else the owner's [API connection](AUTHENTICATED-CONNECTIONS.md) to
+  `https://api.github.com` (it needs `GET`);
+- else, for an administrator only, the server's `gh` login.
+
+`checkError` says why a check failed. It is tried again an hour later.
+
+The chat settles when one of its pull requests merged and none is open, once no
+agent or pipeline of it is running. A kept (`pinned`) chat is not settled, and
+one that an open goal supervises waits for the goal. A pull request that was
+merged already when the owner linked it settles nothing. Unsettling a chat
+stands: the same merge does not settle it again.
+
+`GET` and `PUT /api/me/workspaces/:id/settle-actions` `{ cleanWorktrees,
+stopProcesses }` choose what a settling chat of a personal workspace also does.
+Both are off by default; `PUT` needs `api:write`. They run when the owner
+settles a chat (`settled: true`), when a merge settles it, and when the 7-day
+idle sweep completes it. A kept chat, or one with a run still going, is left
+alone. `settleLog` lists what was done, skipped or failed.
+
+- `stopProcesses` stops the commands the chat started with
+  `shell.run_background` (`SIGTERM` to the process group, `SIGKILL` 3 seconds
+  later). Octipus knows those it started since it last started itself.
+  Commands run over SSH are not stopped.
+- `cleanWorktrees` removes the worktrees made for the chat's agents. One stays
+  when it has uncommitted changes, untracked or ignored files (build output
+  included), submodules, or a commit that is neither on a remote, nor merged
+  into the repository's checked-out branch, nor the head of the chat's merged
+  pull request. Branches are never deleted.
 
 ## Spaces
 
@@ -1628,4 +1682,4 @@ curl https://your-host/v1/chat/completions \
 - Errors use the OpenAI error envelope (`invalid_request_error`,
   `authentication_error`, `server_error`) so SDK error handling works.
 
-**Last updated 2026-12-27.** Checked the published contracts and the Rust references updated here. API requests were not sent.
+**Last updated 2026-12-28.** Checked the pull request and settle action routes against the Rust handlers and the published contract. API requests were not sent.

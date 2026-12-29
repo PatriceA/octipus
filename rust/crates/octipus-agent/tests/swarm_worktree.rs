@@ -11,7 +11,8 @@ use std::time::Duration;
 use octipus_agent::swarm::{
     ChildKind, ChildResult, ChildStatus, MergeOutcome, SwarmReceipt, create_worktree,
     finish_worktree, inherited_tree_metadata, is_worktree_live, reap_stale_worktrees,
-    release_worktree, remove_worktree, settle_worktree, worktree_cwd_override,
+    release_worktree, remove_if_nothing_lost, remove_worktree, settle_worktree,
+    worktree_cwd_override,
 };
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -987,4 +988,137 @@ async fn a_repositorys_own_programs_never_run() {
         "two\n"
     );
     assert!(!ran.exists());
+}
+
+/// A settling session removes a worktree only when nothing goes with it.
+#[tokio::test]
+async fn a_settled_worktree_goes_only_when_nothing_is_lost_with_it() {
+    let (_t, repo, root) = setup();
+    std::fs::write(repo.join(".gitignore"), "*.log\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "ignore logs"]);
+    std::fs::create_dir(repo.join("node_modules")).unwrap();
+    let h = create_worktree(&repo, "s1", Some(&root), true, None)
+        .await
+        .unwrap();
+    let kept = async |pushed: &[String]| {
+        let why = remove_if_nothing_lost(&h.path, &root, pushed)
+            .await
+            .unwrap_err();
+        assert!(h.path.join("a.txt").exists(), "{why}");
+        why
+    };
+    // A run still works in it.
+    assert!(kept(&[]).await.contains("a run still works"));
+    release_worktree("s1");
+
+    std::fs::write(h.path.join("new.txt"), "work\n").unwrap();
+    assert!(kept(&[]).await.contains("uncommitted changes"));
+    std::fs::remove_file(h.path.join("new.txt")).unwrap();
+    std::fs::write(h.path.join("a.txt"), "changed\n").unwrap();
+    assert!(kept(&[]).await.contains("uncommitted changes"));
+    git(&h.path, &["checkout", "-q", "--", "a.txt"]);
+    std::fs::write(h.path.join("notes.log"), "only here\n").unwrap();
+    assert!(kept(&[]).await.contains("notes.log"));
+    std::fs::remove_file(h.path.join("notes.log")).unwrap();
+
+    std::fs::write(h.path.join("a.txt"), "two\n").unwrap();
+    git(&h.path, &["commit", "-q", "-am", "work"]);
+    assert!(kept(&[]).await.contains("neither pushed nor merged"));
+    // A head that is not known here proves nothing.
+    assert!(
+        kept(&["0".repeat(40)])
+            .await
+            .contains("neither pushed nor merged")
+    );
+
+    // Only Octipus's own folder.
+    let elsewhere = root.parent().unwrap().join("mine");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "mine",
+            elsewhere.to_str().unwrap(),
+        ],
+    );
+    assert!(
+        remove_if_nothing_lost(&elsewhere, &root, &[])
+            .await
+            .is_err()
+    );
+    assert!(elsewhere.exists());
+
+    // Pushed (a remote holds the commit): it goes, its branch stays.
+    git(
+        &repo,
+        &[
+            "update-ref",
+            "refs/remotes/origin/s1",
+            &branch_head(&repo, &h.branch),
+        ],
+    );
+    remove_if_nothing_lost(&h.path, &root, &[]).await.unwrap();
+    assert!(!h.path.exists());
+    assert!(branch_exists(&repo, &h.branch));
+    assert!(
+        repo.join("node_modules").exists(),
+        "the shared folder stays"
+    );
+}
+
+/// The head of a merged pull request is on the remote, also once the remote's
+/// branch is gone.
+#[tokio::test]
+async fn a_merged_pull_requests_head_counts_as_pushed() {
+    let (_t, repo, root) = setup();
+    let h = create_worktree(&repo, "s2", Some(&root), false, None)
+        .await
+        .unwrap();
+    release_worktree("s2");
+    std::fs::write(h.path.join("a.txt"), "two\n").unwrap();
+    git(&h.path, &["commit", "-q", "-am", "work"]);
+    let head = branch_head(&repo, &h.branch);
+    remove_if_nothing_lost(&h.path, &root, &[head])
+        .await
+        .unwrap();
+    assert!(!h.path.exists());
+    assert!(branch_exists(&repo, &h.branch));
+}
+
+/// A submodule's commits are kept beside the worktree and would go with it.
+#[tokio::test]
+async fn a_worktree_with_a_submodule_is_kept() {
+    let (_t, repo, root) = setup();
+    let (_s, sub, _) = setup();
+    let h = create_worktree(&repo, "s3", Some(&root), false, None)
+        .await
+        .unwrap();
+    release_worktree("s3");
+    git(
+        &h.path,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            sub.to_str().unwrap(),
+            "sub",
+        ],
+    );
+    git(&h.path, &["commit", "-q", "-m", "add sub"]);
+    let head = branch_head(&repo, &h.branch);
+    let why = remove_if_nothing_lost(&h.path, &root, &[head])
+        .await
+        .unwrap_err();
+    assert!(why.contains("submodules"), "{why}");
+    assert!(h.path.join("sub/a.txt").exists());
+}
+
+fn branch_head(repo: &Path, branch: &str) -> String {
+    git(repo, &["rev-parse", branch])
 }

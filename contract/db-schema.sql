@@ -3334,6 +3334,47 @@ CREATE TABLE public.session_instructions (
 
 
 --
+-- Name: session_pull_requests; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.session_pull_requests (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    session_id uuid NOT NULL,
+    repo text NOT NULL,
+    number integer NOT NULL,
+    source text NOT NULL,
+    state text DEFAULT 'open'::text NOT NULL,
+    title text,
+    head_sha text,
+    checked_at timestamp with time zone,
+    check_error text,
+    next_check_at timestamp with time zone DEFAULT now() NOT NULL,
+    merge_applied_at timestamp with time zone,
+    merge_outcome text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT session_pull_requests_outcome_chk CHECK ((merge_outcome = ANY (ARRAY['settled'::text, 'kept'::text, 'earlier'::text]))),
+    CONSTRAINT session_pull_requests_source_chk CHECK ((source = ANY (ARRAY['agent'::text, 'user'::text]))),
+    CONSTRAINT session_pull_requests_state_chk CHECK ((state = ANY (ARRAY['open'::text, 'merged'::text, 'closed'::text])))
+);
+
+
+--
+-- Name: session_settle_log; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.session_settle_log (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    session_id uuid NOT NULL,
+    action text NOT NULL,
+    outcome text NOT NULL,
+    detail text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT session_settle_log_action_chk CHECK ((action = ANY (ARRAY['clean_worktrees'::text, 'stop_processes'::text]))),
+    CONSTRAINT session_settle_log_outcome_chk CHECK ((outcome = ANY (ARRAY['done'::text, 'skipped'::text, 'failed'::text])))
+);
+
+
+--
 -- Name: sessions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -4040,6 +4081,18 @@ CREATE TABLE public.workspace_repos (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     symbol_index jsonb
+);
+
+
+--
+-- Name: workspace_settle_actions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.workspace_settle_actions (
+    workspace_id uuid NOT NULL,
+    clean_worktrees boolean DEFAULT false NOT NULL,
+    stop_processes boolean DEFAULT false NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 
@@ -5154,6 +5207,22 @@ ALTER TABLE ONLY public.session_instructions
 
 
 --
+-- Name: session_pull_requests session_pull_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_pull_requests
+    ADD CONSTRAINT session_pull_requests_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: session_settle_log session_settle_log_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_settle_log
+    ADD CONSTRAINT session_settle_log_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: sessions sessions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5471,6 +5540,14 @@ ALTER TABLE ONLY public.workspace_projects
 
 ALTER TABLE ONLY public.workspace_repos
     ADD CONSTRAINT workspace_repos_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: workspace_settle_actions workspace_settle_actions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workspace_settle_actions
+    ADD CONSTRAINT workspace_settle_actions_pkey PRIMARY KEY (workspace_id);
 
 
 --
@@ -7272,6 +7349,27 @@ CREATE INDEX session_file_products_cursor_idx ON public.session_file_products US
 --
 
 CREATE INDEX session_followups_waiting ON public.session_followups USING btree (session_id, owner_id, "position") WHERE (status = ANY (ARRAY['pending'::text, 'dispatching'::text, 'interrupted'::text]));
+
+
+--
+-- Name: session_pull_requests_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX session_pull_requests_due_idx ON public.session_pull_requests USING btree (next_check_at) WHERE (state <> 'merged'::text);
+
+
+--
+-- Name: session_pull_requests_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX session_pull_requests_uq ON public.session_pull_requests USING btree (session_id, lower(repo), number);
+
+
+--
+-- Name: session_settle_log_session_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX session_settle_log_session_idx ON public.session_settle_log USING btree (session_id, created_at);
 
 
 --
@@ -9466,6 +9564,22 @@ ALTER TABLE ONLY public.session_instructions
 
 
 --
+-- Name: session_pull_requests session_pull_requests_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_pull_requests
+    ADD CONSTRAINT session_pull_requests_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: session_settle_log session_settle_log_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_settle_log
+    ADD CONSTRAINT session_settle_log_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
+
+
+--
 -- Name: sessions sessions_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -9823,6 +9937,14 @@ ALTER TABLE ONLY public.workspace_projects
 
 ALTER TABLE ONLY public.workspace_repos
     ADD CONSTRAINT workspace_repos_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE SET NULL;
+
+
+--
+-- Name: workspace_settle_actions workspace_settle_actions_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workspace_settle_actions
+    ADD CONSTRAINT workspace_settle_actions_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
 
 
 --
