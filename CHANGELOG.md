@@ -10,6 +10,9 @@ labels reflect blast radius, not contract guarantees.
 - Documents and chat attachments report incomplete Excel workbooks and name
   unreadable worksheets or formulas without a stored result. Extracted text
   retains source worksheet names and cell coordinates, including in wide sheets.
+- Chat stops a turn when it cannot read an attached Excel workbook and shows
+  how to recover. For `.xlsx` or `.xlsm` imports with array or data table
+  formulas, use a copy with the calculated results pasted as values.
 
 ## v0.9.0 — The Rust backend (2026-12-29)
 

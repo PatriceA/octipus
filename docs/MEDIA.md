@@ -78,9 +78,10 @@ agent reads it with that tool when the question needs it. A file that cannot be
 read is named with the reason. Text files arrive as they are.
 
 Excel attachments include the workbook name, worksheet names and original
-row numbers and column letters. When a worksheet cannot be read, the chat
-receives an incomplete-workbook error naming that sheet. The same check
-applies when `vision__read_document_text` reads the attachment on demand.
+row numbers and column letters. A workbook read error stops the turn and
+appears in chat. The error names an unreadable worksheet when it was identified.
+Repair or replace the workbook and resend the message. The same worksheet
+checks apply when `vision__read_document_text` reads an attachment on demand.
 Formulas without a stored result are reported by cell address.
 
 All files of one message share a text budget: about a quarter of the model's
