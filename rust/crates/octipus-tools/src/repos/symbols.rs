@@ -60,7 +60,23 @@ pub enum Lang {
 }
 
 impl Lang {
-    fn name(self) -> &'static str {
+    /// The language [`Self::name`] calls `name`.
+    pub(super) fn named(name: &str) -> Option<Self> {
+        [
+            Self::TypeScript,
+            Self::Tsx,
+            Self::JavaScript,
+            Self::Jsx,
+            Self::Python,
+            Self::Rust,
+            Self::Go,
+            Self::Java,
+        ]
+        .into_iter()
+        .find(|l| l.name() == name)
+    }
+
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::TypeScript => "typescript",
             Self::Tsx => "tsx",
@@ -128,7 +144,7 @@ pub struct CodeSymbol {
 }
 
 impl CodeSymbol {
-    fn to_json(&self) -> Value {
+    pub(super) fn to_json(&self) -> Value {
         let mut m = Map::new();
         m.insert("name".into(), Value::from(self.name.as_str()));
         m.insert("kind".into(), Value::from(self.kind));
@@ -658,6 +674,7 @@ fn shallow(root: Node<'_>) -> bool {
 }
 
 /// `extractSymbols`: `None` when the source does not parse to a tree in time.
+/// It can take minutes all the same: [`super::symbol_reader`] ends it.
 #[must_use]
 pub fn extract_symbols(source: &str, lang: Lang) -> Option<Vec<CodeSymbol>> {
     if many_open(source) {
@@ -792,11 +809,12 @@ fn read_source(root: &Path, rel: &str) -> Result<String, bool> {
 }
 
 /// `indexRepoSymbols`: the bounded snapshot stored in
-/// `workspace_repos.symbol_index`.
+/// `workspace_repos.symbol_index`; `None` when no code can be read right now,
+/// which says nothing about the repository.
 #[must_use]
 // The steps of Node's loop, in its order.
 #[allow(clippy::too_many_lines)]
-pub fn index_repo_symbols(repo_root: &str) -> Value {
+pub fn index_repo_symbols(repo_root: &str) -> Option<Value> {
     let indexed_at = || {
         chrono::Utc::now()
             .format("%Y-%m-%dT%H:%M:%S%.3fZ")
@@ -806,11 +824,11 @@ pub fn index_repo_symbols(repo_root: &str) -> Value {
         .ok()
         .and_then(|root| source_candidates(&root).map(|c| (root, c)));
     let Some((root, candidates)) = candidates else {
-        return json!({
+        return Some(json!({
             "version": 1, "indexedAt": indexed_at(), "files": [], "fileCount": 0, "symbolCount": 0,
             "truncated": true, "skippedLanguages": [], "skippedFiles": 0, "unsupportedExtensions": [],
             "warnings": ["Source enumeration unavailable: check repository access and Git installation; no complete index was produced."],
-        });
+        }));
     };
     let mut files: Vec<Value> = Vec::new();
     // ponytail: every grammar is compiled in, so no language is ever skipped
@@ -825,6 +843,7 @@ pub fn index_repo_symbols(repo_root: &str) -> Value {
     };
     let (mut file_count, mut symbol_count, mut skipped_files) = (0usize, 0usize, 0usize);
     let mut truncated = false;
+    let mut reader = super::symbol_reader::Reader::new();
     let start = Instant::now();
     for (inspected, path) in candidates.iter().enumerate() {
         if inspected >= MAX_ENTRIES || start.elapsed() > INDEX_TIME {
@@ -874,7 +893,10 @@ pub fn index_repo_symbols(repo_root: &str) -> Value {
                 continue;
             }
         };
-        let Some(symbols) = extract_symbols(&source, lang) else {
+        let read = reader
+            .symbols(&source, lang)
+            .inspect_err(|err| tracing::warn!(%err, "The program that reads code did not start"));
+        let Some(mut symbols) = read.ok()? else {
             skipped_files += 1;
             warn("Some source files could not be parsed.", &mut warnings);
             continue;
@@ -887,28 +909,24 @@ pub fn index_repo_symbols(repo_root: &str) -> Value {
         if symbols.len() > capacity {
             truncated = true;
         }
-        let kept: Vec<Value> = symbols
-            .iter()
-            .take(capacity)
-            .map(CodeSymbol::to_json)
-            .collect();
-        symbol_count += kept.len();
+        symbols.truncate(capacity);
+        symbol_count += symbols.len();
         let rel: String = Path::new(path)
             .components()
             .filter(|c| !matches!(c, Component::CurDir))
             .map(|c| c.as_os_str().to_string_lossy().into_owned())
             .collect::<Vec<_>>()
             .join("/");
-        files.push(json!({ "path": rel, "language": lang.name(), "symbols": kept }));
+        files.push(json!({ "path": rel, "language": lang.name(), "symbols": symbols }));
     }
     // JS `sort()` of the extensions: UTF-16 order (ASCII here: byte order).
     let unsupported: Vec<String> = unsupported.into_iter().collect();
-    json!({
+    Some(json!({
         "version": 1, "indexedAt": indexed_at(), "files": files, "fileCount": file_count,
         "symbolCount": symbol_count, "truncated": truncated,
         "skippedLanguages": skipped_languages.iter().map(|l| l.name()).collect::<Vec<_>>(),
         "skippedFiles": skipped_files, "unsupportedExtensions": unsupported, "warnings": warnings,
-    })
+    }))
 }
 
 #[cfg(test)]
@@ -1003,7 +1021,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.ts"), "export function f() {}\n").unwrap();
         std::fs::write(dir.path().join("b.txt"), "x").unwrap();
-        let idx = index_repo_symbols(&dir.path().to_string_lossy());
+        let idx = index_repo_symbols(&dir.path().to_string_lossy()).unwrap();
         assert_eq!(idx["fileCount"], 1);
         assert_eq!(idx["files"][0]["symbols"][0]["name"], "f");
         assert_eq!(idx["unsupportedExtensions"], json!([".txt"]));

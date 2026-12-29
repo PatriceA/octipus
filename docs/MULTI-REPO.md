@@ -223,7 +223,8 @@ and [→ Code-exclusion policy](./RAG.md#code-exclusion-policy-raw-code-is-never
   tree-sitter at scan time for TypeScript/TSX/JS, Python, Go, Rust and Java)
   knows what each file defines, not what it imports; a scan rebuilds it
   whole. Bounded at 2,500 source files, 400,000 bytes per file, 100,000 candidate
-  entries and 20,000 symbols per repo.
+  entries and 20,000 symbols per repo. A process of its own reads the files; one
+  that takes more than 3 seconds or 512 MB is skipped.
 - **Git is required for symbol file enumeration**, including manifest-only
   projects. Git ignore rules apply; symlink files and directories are skipped.
   Missing Git, parse failures, unsupported extensions and limits are reported

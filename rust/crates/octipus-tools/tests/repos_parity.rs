@@ -174,7 +174,8 @@ fn rust_side(root: &str) -> Value {
     let scans = scan_roots(&[root.to_owned()]);
     let mut symbols = Map::new();
     for scan in &scans {
-        symbols.insert(scan.root_path.clone(), index_repo_symbols(&scan.root_path));
+        let index = index_repo_symbols(&scan.root_path).unwrap();
+        symbols.insert(scan.root_path.clone(), index);
     }
     json!({
         "roots": find_repo_roots(&[root.to_owned()]),

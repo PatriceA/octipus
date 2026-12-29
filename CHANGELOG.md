@@ -736,6 +736,14 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **A source file can no longer stall or crash the server.** Scanning a
+  repository with a file of thousands of operators in a row kept a processor
+  busy for minutes and used gigabytes of memory. A process of its own now reads
+  the code, and a file that needs more than 3 seconds or 512 MB is skipped.
+- **Large feeds load quickly.** A feed with thousands of entries took a widget
+  many seconds to read.
+- **Deleting a document while it is being indexed** no longer fills the log with
+  errors.
 - **Settings that hold lists or objects.** Advanced configuration showed some
   as "[object Object]", and typing in one turned the rules into plain text. They
   are now edited as JSON and checked first, and a value the server refuses no

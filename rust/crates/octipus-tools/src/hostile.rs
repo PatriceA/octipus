@@ -2,7 +2,7 @@
 
 use octipus_hostile::{bytes, check, text};
 
-use crate::repos::{java, manifests, symbols};
+use crate::repos::{java, manifests, symbol_reader, symbols};
 use crate::{cli_agent, codemode, credential_redaction, filesystem, git, websearch};
 
 #[test]
@@ -56,13 +56,29 @@ fn code() {
     );
     let less = "f(a < 1); if (a < 2) { b = c < 3; }\n".repeat(2_000);
     let open = format!("export {}", "R&a<".repeat(5_000));
+    // As the server reads them: the test program is the helper here.
+    let helper = ["hostile::reads_code", "--exact", "--ignored", "--nocapture"];
+    let reader = symbol_reader::Reader::of(std::env::current_exe().unwrap(), &helper);
+    let reader = std::cell::RefCell::new(reader);
+    let read = |t: &str, lang| reader.borrow_mut().symbols(t, lang).unwrap();
+    let slow = "*+return ".repeat(11_000);
+    let start = std::time::Instant::now();
+    assert!(read(&slow, Rust).is_none());
+    assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    assert_eq!(read("fn a() {}", Rust).unwrap()[0]["name"], "a");
     for lang in [TypeScript, Tsx, JavaScript, Jsx, Python, Rust, Go, Java] {
         assert!(symbols::extract_symbols(&open, lang).is_none());
         assert!(symbols::extract_symbols(&less, lang).is_some());
         check(text(&pieces, &["class A { b() { return 1 } }"]), |t| {
-            let _ = symbols::extract_symbols(&t, lang);
+            let _ = read(&t, lang);
         });
     }
+}
+
+#[test]
+#[ignore = "started by the test above"]
+fn reads_code() {
+    symbol_reader::serve();
 }
 
 #[test]
