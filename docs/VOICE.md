@@ -199,9 +199,13 @@ server (`rust/crates/octipus-api/src/routes/voice/conversation.rs`):
 1. **Ends the turn** (`rust/crates/octipus-api/src/routes/voice/conversation.rs`): speech starts after 60 ms of
    sound above the room's own level, and ends after a pause of
    `voice.endpointSilenceMs` (700 ms). A click or a cough is not a turn.
-2. **Transcribes it**: a streaming engine hears continuously and its text is
-   cut where the turn ended; any other engine transcribes the whole utterance
-   once — no fixed windows cutting words in half.
+2. **Transcribes it**: a streaming engine receives audio continuously and
+   can show interim text while you speak. A local batch engine can preview
+   the audio so far after each additional 1.5 seconds, skipping a preview
+   while its previous one is running. It transcribes the whole utterance
+   when you pause. A remote batch-only engine transcribes at the end of the
+   turn. With server-backed composer dictation, the microphone button
+   records a clip and sends it when recording stops.
 3. Sends `{"type":"utterance","text":…}`; the client sends it as the chat
    message (`chat.send` with `spoken: true`), so the turn is the same one a
    typed message starts — memory, tools, agents, approvals.
