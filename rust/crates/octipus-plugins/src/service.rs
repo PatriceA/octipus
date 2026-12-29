@@ -585,6 +585,19 @@ fn effective_max_protection(m: &Value, granted: &[String]) -> u8 {
     }
 }
 
+/// The highest level an administrator's data approval can give a package, by
+/// what it reaches: `network` hosts or not, and its host scopes.
+pub(crate) fn approvable_maximum(network: bool, scopes: &[String]) -> u8 {
+    let has = |list: &[&str]| scopes.iter().any(|x| list.contains(&x.as_str()));
+    if network || has(&["web:read", "model:complete", "agent:run", "mail:send"]) {
+        1
+    } else if has(&["repos:collect", "connections:read"]) {
+        2
+    } else {
+        4
+    }
+}
+
 /// `approvedProtectionLevel` with the stored approval.
 fn approved_protection_level(row: &PackageRow, approval: Option<&Value>) -> u8 {
     let scopes = granted(&row.manifest, row.approved_host_scopes.as_deref());
@@ -593,20 +606,7 @@ fn approved_protection_level(row: &PackageRow, approval: Option<&Value>) -> u8 {
     else {
         return effective_max_protection(&row.manifest, &scopes);
     };
-    let unbounded = !arr(&row.manifest, "network").is_empty()
-        || scopes.iter().any(|x| {
-            ["web:read", "model:complete", "agent:run", "mail:send"].contains(&x.as_str())
-        });
-    let max = if unbounded {
-        1
-    } else if scopes
-        .iter()
-        .any(|x| x == "repos:collect" || x == "connections:read")
-    {
-        2
-    } else {
-        4
-    };
+    let max = approvable_maximum(!arr(&row.manifest, "network").is_empty(), &scopes);
     u8::try_from(a.get("level").and_then(Value::as_u64).unwrap_or(1))
         .unwrap_or(1)
         .min(max)

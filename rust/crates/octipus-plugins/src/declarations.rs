@@ -614,13 +614,21 @@ pub fn declaration_items(
                 .any(|x| crate::service::EGRESS_HOST_SCOPES.contains(&x.as_str()))
             || p.get("maxProtection").and_then(Value::as_u64) <= Some(1);
         let level = if public_only { 1 } else { 2 };
+        // A later data approval goes by reach alone, so it can lift that 1.
+        let raisable = if public_only
+            && crate::service::approvable_maximum(!hosts.is_empty(), &host_scopes) > 1
+        {
+            ", or 2 once an administrator approves that for this package"
+        } else {
+            ""
+        };
         items.push(item(
             &format!("provider:{}", s(provider, "id")),
             "provider",
             &format!("Provides AI models: {models}"),
             &format!("Conversations sent to these models go to this plugin, {onward}"),
             Some(&format!(
-                "These models serve only the lanes an administrator binds them to (never the chat's own agent, never as a backup). They receive content up to protection level {level}, never Confidential or Restricted content (3 and 4), whatever level the package itself may see."
+                "These models serve only the lanes an administrator binds them to (never the chat's own agent, never as a backup). They receive content up to protection level {level}{raisable}, never Confidential or Restricted content (3 and 4), whatever level the package itself may see."
             )),
         ));
     }
@@ -795,7 +803,8 @@ mod provider_consent_tests {
 
     #[test]
     fn the_consent_says_what_a_plugin_model_receives() {
-        let says = |extra: Value, level: u8| {
+        // `raisable`: an admin's data approval can take the models to 2.
+        let says = |extra: Value, level: u8, raisable: bool| {
             let mut manifest = json!({
                 "name": "acme", "version": "1.0.0", "runtime": "wasm",
                 "providers": [{ "id": "acme", "tool": "complete", "models": [{ "id": "m" }] }],
@@ -812,15 +821,34 @@ mod provider_consent_tests {
                 "{extra}: {text}"
             );
             assert!(text.contains("(3 and 4)"), "{extra}: {text}");
+            assert_eq!(
+                text.contains("2 once an administrator approves"),
+                raisable,
+                "{extra}: {text}"
+            );
         };
         // No host, nothing declared: the package's level is 4, its models' 2.
-        says(json!({}), 2);
-        says(json!({ "network": ["api.example.com"] }), 1);
+        says(json!({}), 2, false);
+        says(json!({ "network": ["api.example.com"] }), 1, false);
         says(
             json!({ "network": ["api.example.com"], "maxProtection": 4 }),
             2,
+            false,
         );
-        // A host scope that sends data out limits the package to 1.
-        says(json!({ "host": ["connections:read"] }), 1);
+        says(json!({ "maxProtection": 1 }), 1, true);
+        // A host scope that sends data out limits the package to 1. Those
+        // that reach only chosen connections can be approved up to 2.
+        says(json!({ "host": ["connections:read"] }), 1, true);
+        says(json!({ "host": ["repos:collect"] }), 1, true);
+        says(
+            json!({ "host": ["connections:read"], "network": ["api.example.com"] }),
+            1,
+            false,
+        );
+        says(
+            json!({ "host": ["connections:read", "model:complete"] }),
+            1,
+            false,
+        );
     }
 }
