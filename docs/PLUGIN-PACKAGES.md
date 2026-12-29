@@ -1447,8 +1447,8 @@ JSON:
 ```
 
 It needs `content`, `toolCalls` or both. A call without an `id` gets one.
-`inputTokens` is the whole prompt, cached tokens included. Token costs are zero
-until you set them on the model.
+`inputTokens` is the whole prompt, cached tokens included; a count above 100
+million is cut to that. Token costs are zero until you set them on the model.
 
 A failure is a result with `isError: true`. Its text is a message, or
 `{"error": {"message", "status", "code", "retryAfterSeconds"}}`; with a status,

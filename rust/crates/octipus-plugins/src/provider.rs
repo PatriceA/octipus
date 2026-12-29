@@ -278,17 +278,22 @@ pub fn completion(hint: &str, model: &str, result: &Value) -> Result<Completion,
     })
 }
 
+/// The most tokens one call of a plugin may report: its word is all there is,
+/// and the counts are added up and stored as int4.
+const MAX_COUNT: u64 = 100_000_000;
+
 /// `inputTokens` is the whole prompt; the cache counts are parts of it.
 fn usage(raw: Option<&Value>) -> Usage {
     let Some(raw) = raw.filter(|r| r.is_object()) else {
         return Usage::default();
     };
-    let count = |k: &str| raw.get(k).and_then(Value::as_u64);
+    let count = |k: &str| raw.get(k).and_then(Value::as_u64).map(|n| n.min(MAX_COUNT));
     let cache_read = count("cachedInputTokens").filter(|n| *n > 0);
     let cache_write = count("cacheWriteTokens").unwrap_or_default();
     let input = count("inputTokens")
         .unwrap_or_default()
-        .max(cache_read.unwrap_or_default().saturating_add(cache_write));
+        .max(cache_read.unwrap_or_default().saturating_add(cache_write))
+        .min(MAX_COUNT);
     let output = count("outputTokens").unwrap_or_default();
     Usage {
         input_tokens: input,
@@ -396,6 +401,31 @@ mod tests {
         ] {
             let e = completion("plugin:x", "m", &ok(&junk)).unwrap_err();
             assert_eq!(e.recovery, RecoveryAction::Abort, "{junk}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use serde_json::json;
+
+    #[test]
+    fn token_counts_a_plugin_makes_up_stay_storable() {
+        let u = super::usage(Some(&json!({
+            "inputTokens": u64::MAX, "outputTokens": u64::MAX,
+            "cachedInputTokens": u64::MAX, "cacheWriteTokens": u64::MAX,
+            "reasoningTokens": u64::MAX,
+        })));
+        // `cost_log` keeps them as int4, and billing adds them up.
+        for n in [
+            u.input_tokens,
+            u.output_tokens,
+            u.total_tokens,
+            u.cache_read_tokens.unwrap(),
+            u.cache_creation_tokens,
+            u.reasoning_tokens,
+        ] {
+            assert!(i32::try_from(n).is_ok(), "{n}");
         }
     }
 }
