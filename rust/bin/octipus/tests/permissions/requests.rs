@@ -83,6 +83,16 @@ const PATHS: &[(&str, &str)] = &[
     ("/api/workspace/repos/", "workspace_repos"),
 ];
 
+/// Further path parameters whose name means another table elsewhere: the path
+/// before them.
+const FURTHER: &[(&str, &str)] = &[
+    ("/api/sessions/{id}/guest-links/", "session_guest_links"),
+    (
+        "/api/sessions/{id}/guest-messages/",
+        "session_guest_messages",
+    ),
+];
+
 /// The table of a further path parameter, a query parameter or a body field.
 const FIELDS: &[(&str, &str)] = &[
     ("accountId", "mail_accounts"),
@@ -264,7 +274,12 @@ pub fn request(
         let id = if first {
             first_parameter(path).and_then(|t| ids.get(t).cloned())
         } else {
-            field(name, ids)
+            let at = &path[..path.len() - after.len() - name.len() - 2];
+            FURTHER
+                .iter()
+                .find(|(p, _)| *p == at)
+                .and_then(|(_, t)| ids.get(*t).cloned())
+                .or_else(|| field(name, ids))
         };
         let id = id.or_else(|| (name == "index").then(|| "0".into()));
         out.push_str(&escaped(&id.unwrap_or_else(|| "x".into())));

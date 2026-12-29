@@ -3322,6 +3322,35 @@ CREATE TABLE public.session_followups (
 
 
 --
+-- Name: session_guest_links; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.session_guest_links (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    session_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    token_hash text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    revoked_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_read_at timestamp with time zone
+);
+
+
+--
+-- Name: session_guest_messages; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.session_guest_messages (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    link_id uuid NOT NULL,
+    session_id uuid NOT NULL,
+    content text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: session_instructions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -5143,6 +5172,30 @@ ALTER TABLE ONLY public.session_file_products
 
 ALTER TABLE ONLY public.session_followups
     ADD CONSTRAINT session_followups_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: session_guest_links session_guest_links_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_guest_links
+    ADD CONSTRAINT session_guest_links_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: session_guest_links session_guest_links_token_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_guest_links
+    ADD CONSTRAINT session_guest_links_token_hash_key UNIQUE (token_hash);
+
+
+--
+-- Name: session_guest_messages session_guest_messages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_guest_messages
+    ADD CONSTRAINT session_guest_messages_pkey PRIMARY KEY (id);
 
 
 --
@@ -7272,6 +7325,27 @@ CREATE INDEX session_file_products_cursor_idx ON public.session_file_products US
 --
 
 CREATE INDEX session_followups_waiting ON public.session_followups USING btree (session_id, owner_id, "position") WHERE (status = ANY (ARRAY['pending'::text, 'dispatching'::text, 'interrupted'::text]));
+
+
+--
+-- Name: session_guest_links_session_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX session_guest_links_session_idx ON public.session_guest_links USING btree (session_id);
+
+
+--
+-- Name: session_guest_messages_link_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX session_guest_messages_link_idx ON public.session_guest_messages USING btree (link_id);
+
+
+--
+-- Name: session_guest_messages_session_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX session_guest_messages_session_idx ON public.session_guest_messages USING btree (session_id, created_at);
 
 
 --
@@ -9455,6 +9529,38 @@ ALTER TABLE ONLY public.session_followups
 
 ALTER TABLE ONLY public.session_followups
     ADD CONSTRAINT session_followups_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: session_guest_links session_guest_links_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_guest_links
+    ADD CONSTRAINT session_guest_links_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: session_guest_links session_guest_links_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_guest_links
+    ADD CONSTRAINT session_guest_links_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: session_guest_messages session_guest_messages_link_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_guest_messages
+    ADD CONSTRAINT session_guest_messages_link_id_fkey FOREIGN KEY (link_id) REFERENCES public.session_guest_links(id) ON DELETE CASCADE;
+
+
+--
+-- Name: session_guest_messages session_guest_messages_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_guest_messages
+    ADD CONSTRAINT session_guest_messages_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
 
 
 --

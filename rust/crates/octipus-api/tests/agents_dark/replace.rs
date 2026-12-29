@@ -47,7 +47,7 @@ impl Chat {
         chat
     }
 
-    async fn frame(&mut self, frame: Value) {
+    pub(super) async fn frame(&mut self, frame: Value) {
         self.ws
             .send(Message::Text(frame.to_string().into()))
             .await
@@ -56,7 +56,7 @@ impl Chat {
 
     /// The next frame this test looks at: a delivery or a `chat.*` event of
     /// the turn, as `(kind, payload)`.
-    async fn next(&mut self) -> (String, Value) {
+    pub(super) async fn next(&mut self) -> (String, Value) {
         let f = gateway_frame(&mut self.ws, |v| {
             v["type"] == "chat.delivery"
                 || ["chat.rewound", "chat.sent", "chat.response"]

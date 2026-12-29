@@ -126,6 +126,7 @@ const router = createBrowserRouter([
       { path: 'contacts', element: <Pages.ContactsPage /> },
       { path: 'records', element: <Pages.RecordsPage /> },
       { path: 'forms/:token', element: <Pages.PublicFormPage /> },
+      { path: 'guest', element: <Pages.GuestPage /> },
       { path: 'my-work', element: <Pages.MyWorkPage /> },
       { path: 'tools', element: <Pages.ToolsPage /> },
       { path: 'topics', element: <Pages.TopicsPage /> },

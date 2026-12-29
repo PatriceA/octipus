@@ -726,6 +726,7 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let permissions = Some("permissions");
     let auth = Some("auth");
     let calendar = Some("calendar");
+    let guest = Some("guest-links");
     let spend_budgets = Some("spend-budgets");
     let protection = Some("protection");
     let graph = Some("graph");
@@ -1383,6 +1384,46 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("GET", "/api/feeds/calendar/{file}", calendar),
             get(routes::calendar_feed::feed),
+        ),
+        (
+            route("GET", "/api/sessions/{id}/guest-links", guest),
+            get(routes::guest_links::links),
+        ),
+        (
+            route("POST", "/api/sessions/{id}/guest-links", guest),
+            post(routes::guest_links::create),
+        ),
+        (
+            route("DELETE", "/api/sessions/{id}/guest-links/{linkId}", guest),
+            delete(routes::guest_links::revoke),
+        ),
+        (
+            route("GET", "/api/sessions/{id}/guest-messages", guest),
+            get(routes::guest_links::waiting),
+        ),
+        (
+            route(
+                "POST",
+                "/api/sessions/{id}/guest-messages/{messageId}/send",
+                guest,
+            ),
+            post(routes::guest_links::send),
+        ),
+        (
+            route(
+                "DELETE",
+                "/api/sessions/{id}/guest-messages/{messageId}",
+                guest,
+            ),
+            delete(routes::guest_links::dismiss),
+        ),
+        (
+            route("GET", "/api/guest/session", guest),
+            get(routes::guest_links::guest_session),
+        ),
+        (
+            route("POST", "/api/guest/messages", guest),
+            post(routes::guest_links::guest_message),
         ),
         (
             route("POST", "/api/me/workspaces", workspaces),
@@ -3000,10 +3041,23 @@ async fn fallback(
         Ok(req) => req,
         Err(res) => return res,
     };
+    let guest = req.uri().path().trim_end_matches('/') == "/guest";
     if let Some(dir) = &state.web_dist
         && web::eligible(&req)
         && let Some(mut res) = web::serve(dir, &req).await
     {
+        if guest {
+            // The guest page of a conversation's link (`routes::guest_links`):
+            // not for search engines, and it names itself to nobody.
+            for (name, value) in [
+                ("x-robots-tag", "noindex, nofollow"),
+                ("referrer-policy", "no-referrer"),
+                ("x-frame-options", "DENY"),
+            ] {
+                res.headers_mut()
+                    .insert(name, axum::http::HeaderValue::from_static(value));
+            }
+        }
         res.extensions_mut().insert(RouteKind::Static);
         return res;
     }

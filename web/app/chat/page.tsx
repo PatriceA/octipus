@@ -47,6 +47,7 @@ import LearningPanel from '@/components/chat/learning-panel';
 import { HandOver } from '@/components/chat/hand-over';
 import DistillNudge from '@/components/chat/distill-nudge';
 import { ScheduleProposal } from '@/components/chat/schedule-proposal';
+import { GuestShare, GuestWaiting } from '@/components/chat/guest-links';
 import WorkPlanPanel from '@/components/chat/work-plan-panel';
 import ContextPanel from '@/components/chat/context-panel';
 import { ChatActivityDetails, ChatActivityStrip, type SessionActivity } from '@/components/chat/activity-strip';
@@ -3044,6 +3045,9 @@ export default function ChatPage() {
           {activeSessionId && !remoteWorkspace && (
             <ScheduleProposal key={activeSessionId} sessionId={activeSessionId} refreshKey={distillNudgeRefresh[activeSessionId] ?? 0} />
           )}
+          {activeSessionId && !remoteWorkspace && (
+            <GuestWaiting key={activeSessionId} sessionId={activeSessionId} readOnly={impersonating} />
+          )}
           {attachedFiles.length > 0 && <div className="mb-2 flex flex-wrap items-center gap-1.5">
             {attachedFiles.map(file => <span key={file.path} title={file.path}
               className="flex items-center gap-1 rounded-full border border-outline-variant/30 bg-surface-container-high px-2 py-0.5 text-xs text-on-surface-variant">
@@ -3126,6 +3130,9 @@ export default function ChatPage() {
             {label}
           </label>)}
         </fieldset>}
+        {tool === 'share' && (remoteWorkspace
+          ? <p className="text-sm text-on-surface-variant">Conversations of a space on another installation cannot be shared with a guest link.</p>
+          : <GuestShare key={activeSessionId} sessionId={activeSessionId} />)}
         {tool === 'files' && <SessionFiles sessionId={activeSessionId} onOpenFile={openFileFromTools} />}
         {tool === 'changes' && <ChangesTab sessionId={activeSessionId}
           onReview={impersonating ? undefined : (text) => { closeTools(); composerRef.current?.appendText(text); }} />}

@@ -288,6 +288,13 @@ async function handle(req, res) {
     'last-modified': new Date(info.mtimeMs).toUTCString(),
   };
   if (COMPRESSIBLE.has(ext)) headers.vary = 'Accept-Encoding';
+  // The guest page of a conversation's link: not for search engines, and it
+  // names itself to nobody (the Rust server does the same).
+  if (url.pathname === '/guest' || url.pathname === '/guest/') {
+    headers['x-robots-tag'] = 'noindex, nofollow';
+    headers['referrer-policy'] = 'no-referrer';
+    headers['x-frame-options'] = 'DENY';
+  }
   if (notModified(req, etag, info.mtimeMs)) {
     res.writeHead(304, headers);
     res.end();

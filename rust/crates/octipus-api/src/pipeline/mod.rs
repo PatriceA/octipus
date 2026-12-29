@@ -809,6 +809,12 @@ async fn rate_limit(
         extra.push((remaining_name, js_num(remaining)));
         return Ok((!ok).then(|| limited(retry, extra)));
     }
+    if path.starts_with("/api/guest/") {
+        let (ok, _, retry) = check(db, &format!("guest:ip:{}", ip()?), 120.0, 60).await?;
+        if !ok {
+            return Ok(Some(limited(retry, extra)));
+        }
+    }
     if path.starts_with("/api/forms/") {
         let (ok, _, retry) = check(db, &format!("form:ip:{}", ip()?), 30.0, 60).await?;
         if !ok {

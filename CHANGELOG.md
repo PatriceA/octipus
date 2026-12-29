@@ -9,6 +9,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Guest links.** Session tools → Share makes a read-only link to one of your
+  chats for someone without an account, for 24 hours. Anyone who has it can read
+  the title and the text of your and the assistant's messages. A guest can leave
+  a message; it reaches no model until you send it. Protected chats and chats of
+  shared spaces cannot be shared, and `[disable] guest_links = true` in the
+  policy file turns links off. See [GUEST-LINKS.md](docs/GUEST-LINKS.md).
 - **Codex app-server controls.** Stop a running Codex turn, review eligible
   native approvals, and use ChatGPT rate-limit reset times. Personal Codex
   models can sign in through the ChatGPT device-code flow in My models.

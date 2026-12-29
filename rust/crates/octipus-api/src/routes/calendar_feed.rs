@@ -116,7 +116,8 @@ pub(crate) async fn create(
     Ok(Reply::ok(json!({ "path": path, "url": url })))
 }
 
-async fn public_url(state: &AppState) -> Option<String> {
+/// The address the app is reached at from outside, when one is set.
+pub(crate) async fn public_url(state: &AppState) -> Option<String> {
     let native = state.native.as_ref()?;
     let settings = native.settings().current().await;
     settings

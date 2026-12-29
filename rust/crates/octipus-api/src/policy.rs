@@ -1,6 +1,7 @@
 //! The managed policy file (docs/POLICY.md): an operator's limits that nobody
 //! can lift from inside Octipus. Settings locked to a value, outside chat
-//! adapters off, browser tools off, a cap on vendor CLIs' permission mode.
+//! adapters off, browser tools off, guest links off, a cap on vendor CLIs'
+//! permission mode.
 //!
 //! The file is read once, when the server starts. A file that cannot be read
 //! or does not check out stops the start: running without a limit the
@@ -48,6 +49,8 @@ struct Disable {
     channels: bool,
     #[serde(default)]
     browser: bool,
+    #[serde(default)]
+    guest_links: bool,
 }
 
 /// A checked policy. The default limits nothing.
@@ -56,6 +59,7 @@ pub struct Policy {
     settings: BTreeMap<String, Value>,
     pub channels_off: bool,
     pub browser_off: bool,
+    pub guest_links_off: bool,
     pub max_cli_mode: Option<ModeCap>,
 }
 
@@ -87,6 +91,9 @@ impl Policy {
         }
         if self.browser_off {
             lines.push("turns off the browser tools".into());
+        }
+        if self.guest_links_off {
+            lines.push("turns off guest links to conversations".into());
         }
         if let Some(cap) = self.max_cli_mode {
             lines.push(format!(
@@ -143,6 +150,7 @@ pub fn parse(text: &str) -> Result<Policy, Vec<String>> {
             settings,
             channels_off: file.disable.channels,
             browser_off: file.disable.browser,
+            guest_links_off: file.disable.guest_links,
             max_cli_mode: file.vendor_cli.max_mode,
         })
     } else {
@@ -236,6 +244,8 @@ mod tests {
         assert!(policy.refusal("plugins.trustedPublishers").is_none());
         assert_eq!(policy.summary().len(), 2);
         assert_eq!(parse(""), Ok(Policy::default()));
+        let no_guests = parse("[disable]\nguest_links = true\n").map(|p| p.guest_links_off);
+        assert_eq!(no_guests, Ok(true));
 
         let problems = parse(
             "[settings]\n\"no.such\" = 1\n\"plugins.requireSignature\" = \"yes\"\n\"telegram.botToken\" = \"x\"\n",

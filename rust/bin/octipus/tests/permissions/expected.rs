@@ -59,6 +59,11 @@ pub const PUBLIC: &[(&str, &str)] = &[
         "no phone provider is set up here, so the call is hung up",
     ),
     ("POST /api/voice/webhook/{provider}/status", "the same"),
+    (
+        "GET /api/guest/session",
+        "a guest link's token, sent in a header, is the credential; without one there is no link",
+    ),
+    ("POST /api/guest/messages", "the same"),
 ];
 
 /// Where the owner is refused like everybody else, so that a refusal proves

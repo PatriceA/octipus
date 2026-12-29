@@ -167,6 +167,14 @@ fn inline_ui_speech_text(p: &Patterns, text: &str) -> String {
     res
 }
 
+/// `text` without its interactive answers: no markers, no source blocks.
+/// Nothing at all when the patterns did not compile, so that none is shown.
+pub(crate) fn without_inline_ui(text: &str) -> String {
+    PATTERNS
+        .as_ref()
+        .map_or_else(String::new, |p| inline_ui_speech_text(p, text))
+}
+
 /// Node's code-block pattern (three or more backticks or tildes, up to the
 /// same fence again via a backreference, or to the end when unclosed) → `' '`.
 fn drop_code_blocks(p: &Patterns, text: &str) -> String {

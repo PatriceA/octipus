@@ -1,5 +1,6 @@
 //! The managed policy file in a running server: a locked setting holds its
-//! value against every way of changing it, and the browser tools are gone.
+//! value against every way of changing it, the browser tools are gone and no
+//! guest link works.
 //! One test: a policy holds for the whole process. Needs Docker.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -89,7 +90,7 @@ async fn request(app: &Router, method: &str, path: &str, body: Value) -> (Status
 async fn a_locked_setting_holds_and_the_browser_is_gone() {
     let (pg, _url, pool) = common::start_pg().await;
     let found = policy::parse(
-        "[settings]\n\"plugins.requireSignature\" = true\n[disable]\nbrowser = true\nchannels = true\n",
+        "[settings]\n\"plugins.requireSignature\" = true\n[disable]\nbrowser = true\nchannels = true\nguest_links = true\n",
     )
     .unwrap();
     // A value from before the policy, which the start replaces.
@@ -149,5 +150,32 @@ async fn a_locked_setting_holds_and_the_browser_is_gone() {
         !text.contains("\"browser\"") && !text.contains("\"browser-ext\""),
         "{text}"
     );
+    // A guest link from before the policy shows nothing, and none is made.
+    let token = "t".repeat(43);
+    let chat = "cccccccc-0000-4000-8000-000000000001";
+    sql(
+        &pool,
+        &format!(
+            "INSERT INTO sessions (id, user_id, channel_type, channel_id, kind)
+               VALUES ('{chat}', '{ALICE}', 'webchat', 'c1', 'chat');
+             INSERT INTO session_guest_links (session_id, user_id, token_hash, expires_at)
+               VALUES ('{chat}', '{ALICE}', '{}', now() + interval '1 hour');",
+            octipus_security::crypto::sha256_hex(token.as_bytes())
+        ),
+    )
+    .await;
+    let mut req = Request::builder()
+        .uri("/api/guest/session")
+        .header("x-octipus-guest", &token)
+        .body(Body::empty())
+        .unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    let links = format!("/api/sessions/{chat}/guest-links");
+    let (status, answer) = request(&app, "POST", &links, json!({})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert!(answer.to_string().contains("policy file"), "{answer}");
     drop(pg);
 }

@@ -1,0 +1,569 @@
+//! Guest links (docs/GUEST-LINKS.md): a read-only link to one chat for
+//! someone without an account.
+use axum::http::HeaderMap;
+use octipus_security::crypto::sha256_hex;
+
+use super::chat_qa::{FakeProvider, model_row, sent_text};
+use super::replace::Chat;
+use super::*;
+
+const PREFIX: &str = "Message from a guest";
+
+/// A request as a guest's page makes it: the link's token in a header, no
+/// sign-in.
+async fn guest(
+    app: &Router,
+    method: &str,
+    token: Option<&str>,
+    content: Option<&str>,
+) -> (StatusCode, HeaderMap, Value) {
+    let uri = if content.is_some() {
+        "/api/guest/messages"
+    } else {
+        "/api/guest/session"
+    };
+    let mut req = Request::builder().method(method).uri(uri);
+    if let Some(token) = token {
+        req = req.header("x-octipus-guest", token);
+    }
+    if content.is_some() {
+        req = req.header("content-type", "application/json");
+    }
+    let body = content.map_or_else(Body::empty, |c| {
+        Body::from(json!({ "content": c }).to_string())
+    });
+    let mut req = req.body(body).unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+    let res = app.clone().oneshot(req).await.unwrap();
+    let (status, headers) = (res.status(), res.headers().clone());
+    let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    (
+        status,
+        headers,
+        serde_json::from_slice(&body).unwrap_or(Value::Null),
+    )
+}
+
+async fn read(app: &Router, token: &str) -> (StatusCode, Value) {
+    let (status, _, body) = guest(app, "GET", Some(token), None).await;
+    (status, body)
+}
+
+async fn leave(app: &Router, token: &str, content: &str) -> (StatusCode, Value) {
+    let (status, _, body) = guest(app, "POST", Some(token), Some(content)).await;
+    (status, body)
+}
+
+fn links_of(session: &str) -> String {
+    format!("/api/sessions/{session}/guest-links")
+}
+
+fn waiting_of(session: &str) -> String {
+    format!("/api/sessions/{session}/guest-messages")
+}
+
+/// Alice's new link to `session`, as its token.
+async fn new_link(app: &Router, session: &str) -> (String, String) {
+    let (status, body) = send(app, "POST", &links_of(session), "alice", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let token = body["path"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("/guest#")
+        .unwrap()
+        .to_owned();
+    assert!(
+        body["notice"]
+            .as_str()
+            .unwrap()
+            .contains("Anyone who has the link can read")
+    );
+    (body["id"].as_str().unwrap().to_owned(), token)
+}
+
+async fn count(pool: &PgPool, sql: &str) -> i64 {
+    sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_owned()))
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // one conversation, then every way its link ends
+async fn a_guest_reads_the_conversation_and_nothing_else_until_the_link_ends() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    // Everything a guest must not see carries HIDDEN; what they may see does not.
+    exec(
+        &pool,
+        &format!(
+            r#"UPDATE sessions SET title = 'Trip plan' WHERE id = '{CHAT}';
+            INSERT INTO messages (session_id, role, content, agent_id, metadata, tool_calls, tool_name, created_at) VALUES
+             ('{CHAT}', 'system', 'HIDDEN system prompt', NULL, '{{}}', NULL, NULL, now() - interval '20 min'),
+             ('{CHAT}', 'user', 'Where shall we go?', 'n-a', '{{"trigger":"user","promptContext":"HIDDEN memory"}}', NULL, NULL, now() - interval '19 min'),
+             ('{CHAT}', 'tool', 'HIDDEN tool output', 'n-a', '{{}}', NULL, 'filesystem__read_file', now() - interval '18 min'),
+             ('{CHAT}', 'assistant', E'To Lisbon.\n\n_Sources: /home/alice/HIDDEN.txt_', 'n-a', '{{}}',
+                '[{{"name":"HIDDEN-call","arguments":"HIDDEN-args"}}]', NULL, now() - interval '17 min'),
+             ('{CHAT}', 'user', '/status HIDDEN', NULL, '{{}}', NULL, NULL, now() - interval '16 min'),
+             ('{CHAT}', 'assistant', 'HIDDEN command reply', NULL, '{{}}', NULL, NULL, now() - interval '15 min'),
+             ('{CHAT}', 'user', 'Monitor wake-up HIDDEN', 'n-a', '{{"trigger":"monitor"}}', NULL, NULL, now() - interval '14 min'),
+             ('{CHAT}', 'assistant', 'HIDDEN monitor notice', 'n-a', '{{"monitorNotice":"m1"}}', NULL, NULL, now() - interval '13 min'),
+             ('{CHAT}', 'assistant', 'HIDDEN companion report', 'n-a', '{{"companionReport":"r1"}}', NULL, NULL, now() - interval '12 min'),
+             ('{CHAT}', 'assistant', 'HIDDEN internal', 'n-a', '{{"visibility":"internal"}}', NULL, NULL, now() - interval '11 min'),
+             ('{CHAT}', 'user', 'Attached: HIDDEN.pdf', 'n-a', '{{"trigger":"user","attachments":[{{"filename":"HIDDEN.pdf","path":"HIDDEN"}}]}}', NULL, NULL, now() - interval '10 min'),
+             ('{CHAT}', 'user', '/home/x is full, why?', 'n-a', '{{"trigger":"user"}}', NULL, NULL, now() - interval '9 min');
+            INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, kind, title) VALUES
+             ('dddddddd-0000-4000-8000-000000000001', '{ALICE}', '{WS_A}', 'webchat', 'c9', 'chat', 'HIDDEN other');
+            INSERT INTO messages (session_id, role, content, metadata) VALUES
+             ('dddddddd-0000-4000-8000-000000000001', 'user', 'HIDDEN other session', '{{}}');"#
+        ),
+    )
+    .await;
+    let app = app(&pool, &["sessions"]);
+    let (link, token) = new_link(&app, CHAT).await;
+
+    // 256 bits, stored as their hash only.
+    assert_eq!(token.len(), 43);
+    let stored: String = sqlx::query_scalar("SELECT to_jsonb(l)::text FROM session_guest_links l")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(!stored.contains(&token), "{stored}");
+    assert!(stored.contains(&sha256_hex(token.as_bytes())), "{stored}");
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM session_guest_links
+              WHERE expires_at - created_at = interval '24 hours'"
+        )
+        .await,
+        1
+    );
+
+    let (status, headers, body) = guest(&app, "GET", Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(headers["x-robots-tag"], "noindex, nofollow");
+    assert_eq!(headers["referrer-policy"], "no-referrer");
+    assert_eq!(headers["cache-control"], "no-store");
+    assert_eq!(body["title"], "Trip plan");
+    let shown: Vec<(&str, &str)> = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| (m["from"].as_str().unwrap(), m["text"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("owner", "Where shall we go?"),
+            ("assistant", "To Lisbon."),
+            ("owner", "/home/x is full, why?"),
+        ]
+    );
+    assert!(!body.to_string().contains("HIDDEN"), "{body}");
+    // Nothing but what the page shows: no ids, no metadata.
+    let mut keys: Vec<&str> = body["messages"][0]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["at", "from", "text"]);
+
+    // The token is a key to these two routes only.
+    let messages = format!("/api/sessions/{CHAT}/messages");
+    for uri in [&messages, &links_of(CHAT), &waiting_of(CHAT)] {
+        assert_eq!(
+            call(&app, "GET", uri, Some(&token)).await.0,
+            StatusCode::UNAUTHORIZED,
+            "{uri}"
+        );
+    }
+    // No link, a wrong one and a cut one say the same.
+    let wrong = "A".repeat(43);
+    for attempt in [None, Some(wrong.as_str()), Some(&token[..42])] {
+        let (status, _, body) = guest(&app, "GET", attempt, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{attempt:?} {body}");
+        assert!(body["messages"].is_null());
+    }
+
+    // Each of these ends what the link shows, and the guest's posting.
+    for (end, undo) in [
+        (
+            "UPDATE session_guest_links SET expires_at = now() - interval '1 second'",
+            "UPDATE session_guest_links SET expires_at = now() + interval '1 hour'",
+        ),
+        (
+            "UPDATE sessions SET protection_level = 3",
+            "UPDATE sessions SET protection_level = NULL",
+        ),
+        (
+            r#"UPDATE sessions SET flow_label = '{"secret": true}'"#,
+            "UPDATE sessions SET flow_label = NULL",
+        ),
+        (
+            "UPDATE sessions SET workspace_id = 'aaaaaaaa-0000-4000-8000-0000000000ff' WHERE title = 'Trip plan'",
+            "UPDATE sessions SET workspace_id = 'aaaaaaaa-0000-4000-8000-00000000000a' WHERE title = 'Trip plan'",
+        ),
+        (
+            "UPDATE users SET is_active = false WHERE username = 'alice'",
+            "UPDATE users SET is_active = true WHERE username = 'alice'",
+        ),
+    ] {
+        exec(&pool, end).await;
+        assert_eq!(read(&app, &token).await.0, StatusCode::NOT_FOUND, "{end}");
+        assert_eq!(
+            leave(&app, &token, "hello").await.0,
+            StatusCode::NOT_FOUND,
+            "{end}"
+        );
+        exec(&pool, undo).await;
+        assert_eq!(read(&app, &token).await.0, StatusCode::OK, "{undo}");
+    }
+    // A protected chat gets no new link either, and says why.
+    exec(&pool, "UPDATE sessions SET protection_level = 3").await;
+    let (status, body) = send(&app, "POST", &links_of(CHAT), "alice", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("protected"));
+    let (_, listed) = call(&app, "GET", &links_of(CHAT), Some("alice")).await;
+    assert!(
+        listed["unavailable"]
+            .as_str()
+            .unwrap()
+            .contains("protected")
+    );
+    exec(&pool, "UPDATE sessions SET protection_level = NULL").await;
+
+    // The owner sees the link and turns it off.
+    let (_, listed) = call(&app, "GET", &links_of(CHAT), Some("alice")).await;
+    assert_eq!(listed["links"][0]["id"], json!(link), "{listed}");
+    assert!(listed["links"][0]["lastReadAt"].is_string(), "{listed}");
+    assert!(!listed.to_string().contains(&token));
+    let (status, body) = send(
+        &app,
+        "DELETE",
+        &format!("{}/{link}", links_of(CHAT)),
+        "alice",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(read(&app, &token).await.0, StatusCode::NOT_FOUND);
+    let (_, listed) = call(&app, "GET", &links_of(CHAT), Some("alice")).await;
+    assert_eq!(listed["links"], json!([]));
+
+    // A link goes with its session, and so does what waits.
+    let (_, token) = new_link(&app, CHAT).await;
+    assert_eq!(leave(&app, &token, "still here?").await.0, StatusCode::OK);
+    let (status, body) = send(
+        &app,
+        "DELETE",
+        &format!("/api/sessions/{CHAT}"),
+        "alice",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(read(&app, &token).await.0, StatusCode::NOT_FOUND);
+    for table in ["session_guest_links", "session_guest_messages"] {
+        assert_eq!(
+            count(&pool, &format!("SELECT count(*) FROM {table}")).await,
+            0,
+            "{table}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn only_the_owner_in_person_opens_a_chat_to_a_guest() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    // An admin acting as Alice, and an API token of hers.
+    sqlx::query(
+        "INSERT INTO impersonation_sessions (actor_user_id, target_user_id, actor_session_hash, expires_at)
+         VALUES ($1::uuid, $2::uuid, $3, now() + interval '1 hour')",
+    )
+    .bind(ADMIN)
+    .bind(ALICE)
+    .bind(sha256_hex(b"acting"))
+    .execute(&pool)
+    .await
+    .unwrap();
+    session(&pool, "acting", ADMIN, true).await;
+    let api_token = "octi_guestGuestGuestGuestGuestGuestGuest";
+    sqlx::query(
+        "INSERT INTO api_tokens (user_id, name, token_hash, prefix, scopes)
+         VALUES ($1::uuid, 't', $2, 'octi_g', '{}')",
+    )
+    .bind(ALICE)
+    .bind(octipus_security::tokens::hash_api_token(api_token))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = app(&pool, &["sessions"]);
+    let links = links_of(CHAT);
+
+    for (who, expected) in [
+        ("bob", StatusCode::NOT_FOUND),
+        // An admin reads other chats by id; that is not owning them.
+        ("admin", StatusCode::NOT_FOUND),
+        ("acting", StatusCode::FORBIDDEN),
+        (api_token, StatusCode::FORBIDDEN),
+        ("nobody", StatusCode::UNAUTHORIZED),
+    ] {
+        let (status, body) = send(&app, "POST", &links, who, json!({})).await;
+        assert_eq!(status, expected, "{who} {body}");
+    }
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM session_guest_links").await,
+        0
+    );
+
+    let (link, token) = new_link(&app, CHAT).await;
+    assert_eq!(
+        leave(&app, &token, "please send me").await.0,
+        StatusCode::OK
+    );
+    let waiting: String = sqlx::query_scalar("SELECT id::text FROM session_guest_messages")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let one = format!("{}/{waiting}", waiting_of(CHAT));
+    for who in ["bob", "admin"] {
+        for uri in [&links, &waiting_of(CHAT)] {
+            assert_eq!(
+                call(&app, "GET", uri, Some(who)).await.0,
+                StatusCode::NOT_FOUND,
+                "{who} {uri}"
+            );
+        }
+        for (method, uri) in [
+            ("DELETE", format!("{links}/{link}")),
+            ("POST", format!("{one}/send")),
+            ("DELETE", one.clone()),
+        ] {
+            let (status, body) = send(&app, method, &uri, who, json!({})).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{who} {method} {uri} {body}");
+        }
+    }
+    for who in ["acting", api_token] {
+        for (method, uri) in [("POST", format!("{one}/send")), ("DELETE", one.clone())] {
+            let (status, body) = send(&app, method, &uri, who, json!({})).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{who} {method} {uri} {body}");
+        }
+    }
+    assert_eq!(read(&app, &token).await.0, StatusCode::OK);
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM session_guest_messages").await,
+        1
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // one link: left, dismissed, sent
+async fn a_guest_message_reaches_no_model_until_the_owner_sends_it() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "remote-model", "cloud", true).await;
+    let mut chat = Chat::open(&pool).await;
+    chat.say("first-question", json!({})).await;
+    let before = fake.calls().len();
+    let (_, token) = new_link(&chat.app, CHAT).await;
+
+    // A command from a guest is words too.
+    assert_eq!(leave(&chat.app, &token, "/clear").await.0, StatusCode::OK);
+    assert_eq!(
+        leave(&chat.app, &token, "throw-me-away").await.0,
+        StatusCode::OK
+    );
+    // One notification for the batch, naming the chat.
+    assert_eq!(
+        count(
+            &pool,
+            &format!(
+                "SELECT count(*) FROM notifications WHERE user_id = '{ALICE}'
+                  AND type = 'guest_message' AND metadata->>'sessionId' = '{CHAT}'"
+            )
+        )
+        .await,
+        1
+    );
+    let (_, listed) = call(&chat.app, "GET", &waiting_of(CHAT), Some("alice")).await;
+    assert_eq!(listed["linked"], true);
+    let ids: Vec<String> = listed["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(listed["messages"][0]["content"], "/clear");
+    let (_, view) = read(&chat.app, &token).await;
+    assert_eq!(view["waiting"][1]["text"], "throw-me-away", "{view}");
+    assert_eq!(
+        fake.calls().len(),
+        before,
+        "a waiting message reached a model"
+    );
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM messages WHERE content LIKE '%throw-me-away%'"
+        )
+        .await,
+        0
+    );
+
+    let dismiss = format!("{}/{}", waiting_of(CHAT), ids[1]);
+    let (status, body) = send(&chat.app, "DELETE", &dismiss, "alice", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let send_first = format!("{}/{}/send", waiting_of(CHAT), ids[0]);
+    let (status, body) = send(&chat.app, "POST", &send_first, "alice", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let response = loop {
+        let (kind, payload) = chat.next().await;
+        if kind == "chat.response" {
+            break payload;
+        }
+    };
+    let reply = response["response"]["response"].as_str().unwrap();
+    // It ran as a turn, not as the /clear command, and the model was told who wrote it.
+    let asked = sent_text(fake.calls().last().unwrap());
+    assert!(
+        asked.contains(PREFIX) && asked.contains("/clear"),
+        "{asked}"
+    );
+    assert!(
+        !fake
+            .calls()
+            .iter()
+            .any(|c| sent_text(c).contains("throw-me-away")),
+        "a dismissed message reached a model"
+    );
+    let shown = chat.shown().await;
+    assert!(
+        shown
+            .iter()
+            .any(|(role, text)| role == "user" && text.starts_with(PREFIX)),
+        "{shown:?}"
+    );
+    assert!(
+        shown.iter().any(|(_, text)| text == "first-question"),
+        "{shown:?}"
+    );
+    let (_, view) = read(&chat.app, &token).await;
+    assert_eq!(view["waiting"], json!([]));
+    let messages = view["messages"].as_array().unwrap();
+    let [.., said, answered] = messages.as_slice() else {
+        panic!("{view}");
+    };
+    assert_eq!(
+        (&said["from"], &said["text"]),
+        (&json!("guest"), &json!("/clear"))
+    );
+    assert_eq!(answered["text"], reply, "{view}");
+    // Once.
+    let (status, _) = send(&chat.app, "POST", &send_first, "alice", json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_guest_message_stopped_before_it_ran_waits_again() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "remote-model", "cloud", true).await;
+    let mut chat = Chat::open(&pool).await;
+    let (_, token) = new_link(&chat.app, CHAT).await;
+    assert_eq!(
+        leave(&chat.app, &token, "queued-words").await.0,
+        StatusCode::OK
+    );
+    let id: String = sqlx::query_scalar("SELECT id::text FROM session_guest_messages")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+    // A turn is running and the guest's message queues behind it; then stop.
+    let held = fake.hold().await;
+    chat.frame(
+        json!({"type": "chat.send", "sessionId": CHAT, "content": "running", "turnId": "running"}),
+    )
+    .await;
+    fake.asked(1).await;
+    let uri = format!("{}/{id}/send", waiting_of(CHAT));
+    let (status, body) = send(&chat.app, "POST", &uri, "alice", json!({})).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    chat.frame(json!({"type": "session.stop", "sessionId": CHAT}))
+        .await;
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        while count(&pool, "SELECT count(*) FROM session_guest_messages").await == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the stopped guest message did not come back");
+    drop(held);
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM messages WHERE content LIKE '%queued-words%'"
+        )
+        .await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn links_and_guest_messages_are_limited() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["sessions"]);
+    let mut tokens = Vec::new();
+    for _ in 0..10 {
+        tokens.push(new_link(&app, CHAT).await.1);
+    }
+    let (status, body) = send(&app, "POST", &links_of(CHAT), "alice", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    for content in ["", "  \n ", &"x".repeat(4001)] {
+        let (status, body) = leave(&app, &tokens[9], content).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{} {body}", content.len());
+    }
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM session_guest_messages").await,
+        0
+    );
+    // Five a minute through one link, ten waiting on one chat.
+    for token in &tokens[..2] {
+        for _ in 0..5 {
+            assert_eq!(
+                leave(&app, token, &"é".repeat(4000)).await.0,
+                StatusCode::OK
+            );
+        }
+        let (status, body) = leave(&app, token, "one more").await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+    }
+    let (status, body) = leave(&app, &tokens[2], "one more").await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+    assert!(
+        body["error"].as_str().unwrap().contains("waiting"),
+        "{body}"
+    );
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM session_guest_messages").await,
+        10
+    );
+
+    // One address may not try tokens without end.
+    let wrong = "A".repeat(43);
+    let mut limited = false;
+    for _ in 0..121 {
+        limited |= read(&app, &wrong).await.0 == StatusCode::TOO_MANY_REQUESTS;
+    }
+    assert!(limited);
+}

@@ -101,7 +101,11 @@ pub fn is_public_route(method: &Method, path: &str) -> bool {
     if matches!(*method, Method::GET | Method::HEAD) && one_segment("/api/feeds/calendar/") {
         return true;
     }
+    // A guest holds only the link's token, sent in a header
+    // (`routes::guest_links`).
     match *method {
+        Method::GET if path == "/api/guest/session" => true,
+        Method::POST if path == "/api/guest/messages" => true,
         Method::GET => {
             one_segment("/api/invites/")
                 || path == "/api/auth/registration"
@@ -404,6 +408,10 @@ mod tests {
         assert!(!is_public_route(&Method::POST, feed));
         assert!(!is_public_route(&Method::GET, "/api/feeds/calendar/"));
         assert!(!is_public_route(&Method::GET, "/api/me/calendar-feed"));
+        assert!(is_public_route(&Method::GET, "/api/guest/session"));
+        assert!(is_public_route(&Method::POST, "/api/guest/messages"));
+        assert!(!is_public_route(&Method::DELETE, "/api/guest/messages"));
+        assert!(!is_public_route(&Method::GET, "/api/guest/other"));
     }
 
     #[test]

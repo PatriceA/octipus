@@ -32,6 +32,9 @@ mod search;
 #[path = "agents_dark/reply_push.rs"]
 mod reply_push;
 
+#[path = "agents_dark/guest_links.rs"]
+mod guest_links;
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 

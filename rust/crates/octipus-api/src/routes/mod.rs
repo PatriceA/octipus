@@ -31,6 +31,7 @@ pub(crate) mod email;
 pub(crate) mod evaluations;
 pub(crate) mod gateway_routes;
 pub(crate) mod graph;
+pub(crate) mod guest_links;
 pub(crate) mod health;
 pub(crate) mod health_checker;
 pub(crate) mod heartbeat;

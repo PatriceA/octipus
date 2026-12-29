@@ -67,6 +67,7 @@ export const CasesPage = lazy(() => import('./app/cases/page'));
 export const ContactsPage = lazy(() => import('./app/contacts/page'));
 export const RecordsPage = lazy(() => import('./app/records/page'));
 export const PublicFormPage = lazy(() => import('./app/forms/page'));
+export const GuestPage = lazy(() => import('./app/guest/page'));
 export const MyWorkPage = lazy(() => import('./app/my-work/page'));
 export const ToolsPage = lazy(() => import('./app/tools/page'));
 export const TopicsPage = lazy(() => import('./app/topics/page'));
