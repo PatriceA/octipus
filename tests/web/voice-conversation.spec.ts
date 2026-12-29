@@ -103,6 +103,7 @@ test.describe('voice conversation in the chat', () => {
     voice.send({ type: 'speech_start' });
     voice.send({ type: 'transcript', text: 'what is the', final: false });
     await expect(status).toHaveText('what is the');
+    expect(gateway.sent.some((m) => m.type === 'chat.send')).toBe(false);
     voice.send({ type: 'utterance', text: 'What is the weather tomorrow?' });
     await expect.poll(() => gateway.sent.find((m) => m.type === 'chat.send')).toMatchObject({
       sessionId: 'sess-1', content: 'What is the weather tomorrow?', spoken: true,

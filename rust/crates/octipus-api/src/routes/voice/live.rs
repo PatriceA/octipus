@@ -5,7 +5,7 @@
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use serde_json::{Map, Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue};
@@ -21,7 +21,26 @@ const REALTIME_RATE: u32 = 16_000;
 enum Wire {
     Mistral,
     OpenAi,
+    OpenAiManual,
     Nemo,
+}
+
+pub(crate) enum Input {
+    Audio(Vec<u8>),
+    Commit(oneshot::Sender<String>),
+    Discard,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Text {
+    Delta(String),
+    Final(String),
+}
+
+impl Protocol {
+    pub(crate) fn manual_turns(&self) -> bool {
+        self.wire == Wire::OpenAiManual
+    }
 }
 
 /// `RealtimeWsProtocol`.
@@ -87,6 +106,21 @@ pub(crate) fn mistral(base: &str, key: &str, model: &str) -> Protocol {
     }
 }
 
+pub(crate) fn mistral_cloud(base: &str, key: &str, model: &str, language: &str) -> Protocol {
+    let mut protocol = mistral(base, key, model);
+    if model.starts_with("voxtral-mini-transcribe-realtime-3") {
+        let mut session = json!({
+            "audio_format": { "encoding": "pcm_s16le", "sample_rate": REALTIME_RATE }
+        });
+        if let Some(language) = speech_language(Some(language)) {
+            session["language"] = language.into();
+        }
+        protocol.on_open = Some(json!({ "type": "session.update", "session": session }));
+        protocol.finals = vec![json!({ "type": "input_audio.end" })];
+    }
+    protocol
+}
+
 /// `openAiRealtimeProtocol`: GA `session.update`, server VAD, resampled input.
 fn openai(
     url: String,
@@ -121,14 +155,27 @@ fn openai(
 
 /// `OpenAIRealtimeSTTEngine.streamTranscribe`: `OpenAI` wants 24 kHz.
 pub(crate) fn openai_cloud(base: &str, key: &str, model: &str, language: &str) -> Protocol {
-    openai(
+    let mut protocol = openai(
         format!("{}/v1/realtime?intent=transcription", ws_of(base)),
         vec![("Authorization".into(), format!("Bearer {key}"))],
         "OpenAI",
         model,
         language,
         24_000,
-    )
+    );
+    let language_list = super::speech::openai_uses_language_list(model);
+    if model == "gpt-realtime-whisper" || language_list {
+        protocol.wire = Wire::OpenAiManual;
+        protocol.finish_on_input_end = false;
+        if let Some(open) = &mut protocol.on_open {
+            let input = &mut open["session"]["audio"]["input"];
+            input["turn_detection"] = Value::Null;
+            if language_list && let Some(language) = speech_language(Some(language)) {
+                input["transcription"] = json!({ "model": model, "languages": [language] });
+            }
+        }
+    }
+    protocol
 }
 
 /// `nemoEndpointingMs`.
@@ -249,7 +296,7 @@ impl Protocol {
                     .as_str()
                     .filter(|m| !m.is_empty())
                     .map_or_else(|| "unknown error".into(), str::to_owned),
-                Wire::OpenAi => e["error"]["message"]
+                Wire::OpenAi | Wire::OpenAiManual => e["error"]["message"]
                     .as_str()
                     .filter(|m| !m.is_empty())
                     .map_or_else(
@@ -268,9 +315,10 @@ impl Protocol {
             }
             (Wire::Mistral, "transcription.done")
             | (Wire::Nemo, "input_audio_buffer.committed") => Event::Done,
-            (Wire::OpenAi, "conversation.item.input_audio_transcription.delta") => {
-                Event::Delta(present(&e["delta"]).map(js_string).unwrap_or_default())
-            }
+            (
+                Wire::OpenAi | Wire::OpenAiManual,
+                "conversation.item.input_audio_transcription.delta",
+            ) => Event::Delta(present(&e["delta"]).map(js_string).unwrap_or_default()),
             (Wire::Nemo, "conversation.item.input_audio_transcription.completed") => {
                 let text = present(&e["transcript"])
                     .or_else(|| present(&e["text"]))
@@ -316,8 +364,8 @@ fn resample(pcm: &[u8], r: &mut Resampler) -> Vec<u8> {
 /// input ends when every sender of `pcm` is dropped.
 pub(crate) fn open(
     proto: Protocol,
-    pcm: mpsc::UnboundedReceiver<Vec<u8>>,
-) -> mpsc::UnboundedReceiver<Result<String, String>> {
+    pcm: mpsc::UnboundedReceiver<Input>,
+) -> mpsc::UnboundedReceiver<Result<Text, String>> {
     let (tx, rx) = mpsc::unbounded_channel();
     tokio::spawn(async move {
         if let Err(e) = run(proto, pcm, &tx).await {
@@ -327,12 +375,50 @@ pub(crate) fn open(
     rx
 }
 
+async fn wait_for_session_event(
+    proto: &Protocol,
+    events: &mut (
+             impl futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
+             + Unpin
+         ),
+    expected: &str,
+) -> Result<(), String> {
+    let name = proto.name;
+    tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        while let Some(Ok(message)) = events.next().await {
+            if message.is_close() {
+                break;
+            }
+            let Ok(text) = message.to_text() else {
+                continue;
+            };
+            let Ok(event) = serde_json::from_str::<Value>(text) else {
+                continue;
+            };
+            if event["type"] == expected {
+                return Ok(());
+            }
+            if let Event::Error(error) = proto.read(&event, &mut true) {
+                return Err(format!("{name} realtime transcription error: {error}"));
+            }
+        }
+        Err(format!("{name} closed before {expected}"))
+    })
+    .await
+    .map_err(|_| format!("{name} timed out waiting for {expected}"))?
+}
+
 #[allow(clippy::too_many_lines)] // connect, pump and read as streamRealtimeWs
 async fn run(
     proto: Protocol,
-    mut pcm: mpsc::UnboundedReceiver<Vec<u8>>,
-    out: &mpsc::UnboundedSender<Result<String, String>>,
+    mut pcm: mpsc::UnboundedReceiver<Input>,
+    out: &mpsc::UnboundedSender<Result<Text, String>>,
 ) -> Result<(), String> {
+    enum Upstream {
+        Frame(Message),
+        Commit(Option<oneshot::Sender<String>>),
+    }
+
     let name = proto.name;
     let refused = || format!("{name} realtime websocket failed to connect");
     let mut req = proto
@@ -352,58 +438,90 @@ async fn run(
         .await
         .map_err(|_| refused())?;
     let (mut sink, mut events) = socket.split();
+    let mistral_settings = proto.wire == Wire::Mistral && proto.on_open.is_some();
+    if mistral_settings {
+        wait_for_session_event(&proto, &mut events, "session.created").await?;
+    }
     if let Some(open) = &proto.on_open {
         sink.send(Message::Text(open.to_string().into()))
             .await
             .map_err(|_| format!("{name} realtime websocket error"))?;
     }
+    if proto.manual_turns() || mistral_settings {
+        wait_for_session_event(&proto, &mut events, "session.updated").await?;
+    }
     // Pump audio up while events are read down.
     let (pump_done_tx, mut pump_done) = tokio::sync::oneshot::channel::<Result<(), String>>();
     let wire = proto.wire;
+    let manual = proto.manual_turns();
     let finals = proto.finals.clone();
     let rate = proto.rate;
-    let (up_tx, mut up_rx) = mpsc::unbounded_channel::<Message>();
+    let (up_tx, mut up_rx) = mpsc::unbounded_channel::<Upstream>();
     let pump = tokio::spawn(async move {
         let mut resampler = (rate != REALTIME_RATE).then(|| Resampler::new(REALTIME_RATE, rate));
-        let mut send = |bytes: &[u8]| -> Result<(), String> {
+        let mut send = |bytes: &[u8]| -> Result<usize, String> {
             let out = match &mut resampler {
                 Some(r) => resample(bytes, r),
                 None => bytes.to_vec(),
             };
             if out.is_empty() {
-                return Ok(());
+                return Ok(0);
             }
             let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &out);
             let frame = match wire {
                 Wire::Mistral => json!({ "type": "input_audio.append", "audio": b64 }),
-                Wire::OpenAi | Wire::Nemo => {
+                Wire::OpenAi | Wire::OpenAiManual | Wire::Nemo => {
                     json!({ "type": "input_audio_buffer.append", "audio": b64 })
                 }
             };
             up_tx
-                .send(Message::Text(frame.to_string().into()))
-                .map_err(|_| format!("{name} realtime websocket error"))
+                .send(Upstream::Frame(Message::Text(frame.to_string().into())))
+                .map_err(|_| format!("{name} realtime websocket error"))?;
+            Ok(out.len())
         };
         // A WAV header spans the first 44 bytes, which may arrive split.
         let mut preamble: Option<Vec<u8>> = Some(vec![]);
         let result = async {
-            while let Some(chunk) = pcm.recv().await {
+            let mut audio_bytes = 0;
+            while let Some(input) = pcm.recv().await {
+                let chunk = match input {
+                    Input::Audio(chunk) => chunk,
+                    Input::Discard => {
+                        if manual && audio_bytes > 0 {
+                            let frame = json!({"type": "input_audio_buffer.clear"});
+                            let _ = up_tx
+                                .send(Upstream::Frame(Message::Text(frame.to_string().into())));
+                            audio_bytes = 0;
+                        }
+                        continue;
+                    }
+                    Input::Commit(reply) => {
+                        if manual && audio_bytes >= rate as usize / 5 {
+                            let _ = up_tx.send(Upstream::Commit(Some(reply)));
+                            audio_bytes = 0;
+                        }
+                        continue;
+                    }
+                };
                 if let Some(mut pre) = preamble.take() {
                     pre.extend_from_slice(&chunk);
                     if pre.len() < 44 {
                         preamble = Some(pre);
                         continue;
                     }
-                    send(strip_wav_header(&pre)?)?;
+                    audio_bytes += send(strip_wav_header(&pre)?)?;
                 } else {
-                    send(&chunk)?;
+                    audio_bytes += send(&chunk)?;
                 }
             }
             if let Some(pre) = preamble.take() {
-                send(strip_wav_header(&pre)?)?;
+                audio_bytes += send(strip_wav_header(&pre)?)?;
+            }
+            if manual && audio_bytes >= rate as usize / 5 {
+                let _ = up_tx.send(Upstream::Commit(None));
             }
             for f in finals {
-                let _ = up_tx.send(Message::Text(f.to_string().into()));
+                let _ = up_tx.send(Upstream::Frame(Message::Text(f.to_string().into())));
             }
             Ok(())
         }
@@ -415,10 +533,30 @@ async fn run(
     let mut socket_error: Option<String> = None;
     let mut pump_open = true;
     let mut up_open = true;
+    let mut commits = std::collections::VecDeque::new();
+    let mut committed = std::collections::HashMap::new();
+    let mut completed = std::collections::HashMap::new();
+    let mut deadline = None;
     let result = loop {
+        if manual && !pump_open && !up_open && commits.is_empty() && committed.is_empty() {
+            break Ok(());
+        }
         tokio::select! {
+            () = async {
+                if let Some(at) = deadline {
+                    tokio::time::sleep_until(at).await;
+                }
+            }, if deadline.is_some() => break Err(format!("{name} did not finish transcription")),
             m = up_rx.recv(), if up_open => match m {
-                Some(m) => {
+                Some(upstream) => {
+                    let m = match upstream {
+                        Upstream::Frame(m) => m,
+                        Upstream::Commit(reply) => {
+                            commits.push_back(reply);
+                            deadline.get_or_insert_with(|| tokio::time::Instant::now() + std::time::Duration::from_secs(8));
+                            Message::Text(json!({"type": "input_audio_buffer.commit"}).to_string().into())
+                        }
+                    };
                     if sink.send(m).await.is_err() {
                         socket_error = Some(format!("{name} realtime websocket error"));
                         break Ok(());
@@ -432,7 +570,7 @@ async fn run(
                     Ok(Ok(())) if proto.finish_on_input_end => {
                         // No session-end event: the input's end is the end.
                         // Frames the pump queued last still go up first.
-                        while let Ok(m) = up_rx.try_recv() {
+                        while let Ok(Upstream::Frame(m)) = up_rx.try_recv() {
                             let _ = sink.send(m).await;
                         }
                         break Ok(());
@@ -453,10 +591,40 @@ async fn run(
                     };
                     // An unknown frame: the protocol is forward-compatible.
                     let Ok(event) = serde_json::from_str::<Value>(&text) else { continue };
+                    if manual {
+                        let kind = event["type"].as_str().unwrap_or_default();
+                        let item = event["item_id"].as_str().unwrap_or_default();
+                        let final_text = match kind {
+                            "input_audio_buffer.committed" => {
+                                if let Some(reply) = commits.pop_front() {
+                                    committed.insert(item.to_owned(), reply);
+                                }
+                                completed.remove(item)
+                            }
+                            "conversation.item.input_audio_transcription.completed" => {
+                                Some(event["transcript"].as_str().unwrap_or_default().to_owned())
+                            }
+                            "conversation.item.input_audio_transcription.failed" => {
+                                break Err(format!("{name} failed to transcribe a committed turn"));
+                            }
+                            _ => None,
+                        };
+                        if let Some(text) = final_text {
+                            match committed.remove(item) {
+                                Some(Some(reply)) => { let _ = reply.send(text); }
+                                Some(None) => { let _ = out.send(Ok(Text::Final(text))); }
+                                None if !commits.is_empty() => { completed.insert(item.to_owned(), text); }
+                                None => {}
+                            }
+                        }
+                        if commits.is_empty() && committed.is_empty() {
+                            deadline = None;
+                        }
+                    }
                     match proto.read(&event, &mut first) {
                         Event::Error(m) => break Err(format!("{name} realtime transcription error: {m}")),
                         Event::Delta(d) => {
-                            if out.send(Ok(d)).is_err() {
+                            if out.send(Ok(Text::Delta(d))).is_err() {
                                 break Ok(()); // nobody listens any more
                             }
                         }
