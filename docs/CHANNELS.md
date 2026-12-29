@@ -100,18 +100,28 @@ Telegram, Discord, WhatsApp, Teams or email. In Slack and Mattermost, answer in
 the message's thread. A reply to Octipus's answer keeps the original session
 attached. Replies work for 30 days after delivery.
 
-When Companion is enabled in the routine's workspace, it can read and coordinate
-the original session. With Companion off, the reply goes directly to that session.
-Protected sessions, attachments and slash commands also go directly to the
-original session. Permission questions raised by an attended turn go to the
-chat you replied from. A new message without a reply goes to your default
-workspace's Companion when enabled, or to your normal chat session.
+When Companion is enabled in the original session's workspace (a routine's
+session is in your default workspace) with coordination or repair, it can read
+and coordinate that session. If it hands your reply on to the session, the
+session's answer is sent to the chat you wrote in, and you can reply to it. A
+reply to a session's notification can start only that session's saved plan.
+With Companion off or observing, the reply goes directly to the session. Replies
+to protected sessions, replies with attachments, slash commands and replies by
+email go directly to it too.
+
+Permission questions and approvals raised while your reply is being worked on,
+Companion's own included, are asked in the chat you replied from, never by mail.
+A new chat message without a reply goes to your default workspace's Companion
+when enabled, or to your normal chat session. New mail never goes to Companion:
+it starts or continues its own mail conversation, as described under
+[Email](#email).
 
 This applies to run results sent by **Notify me** and messages sent by the
 routine's agent. Fixed-text **Notify** hooks have no run session. For an older
 notification that Octipus cannot identify safely, open the original session.
 Email results use the linked sender's existing thread after they have sent a
-message to Octipus.
+message to Octipus. In draft mode you can reply once the draft has been sent from
+**Mail**.
 
 #### When a send fails
 
@@ -937,8 +947,10 @@ session (clients keep the original in `References`, so this also holds after
 a draft was sent by hand); any other mail starts a new one. Only the answer
 goes out: no "Working on it" or stage notes.
 
-The channel only *answers*: hooks, notifications and agents cannot address
-email as an outbound target.
+Octipus does not start a mail conversation. A message for your linked address (a
+routine's result, a notification) goes out as an answer in the thread of your
+newest accepted mail, drafted or sent as the reply mode says, and only once you
+have mailed the channel. Approval and permission prompts are never mailed.
 
 ### Privacy: the mailbox owner reads everything
 
@@ -1055,8 +1067,13 @@ monitor's wake-up, a resumed pipeline) and on Teams:
   a Teams group chat or channel), as a prompt without the details, which can
   quote your files or mail. Only a bare `yes` / `no` from you answers it;
 - in a [group channel](#group-channels) thread, by that section's rules;
+- never by email, to a mail conversation or to your linked address;
 - anywhere else not at all: the approval waits in the web app, which shows
   every approval along with notifications and push.
+
+While a chat message is being worked on in a conversation that has no chat of
+its own, such as [Companion](COMPANION-SUPERVISION.md), its approvals are posted
+in the chat you wrote in.
 
 An agent's request for a key (`request_secret`) is announced the same way, but
 the key itself is only entered on the card in the web app. In the chat you can
