@@ -28,9 +28,10 @@ other things it read for you. Read the chat before you share it.
 
 They do not see tool calls, their arguments or output, system prompts, memory,
 attached files, the sources list under an answer, commands such as `/model` and
-their replies, or your other chats. Addresses that are a key in themselves (a
-media, form, invite or calendar link, or another guest link) are removed from
-the text.
+their replies, or your other chats. Addresses that are a key in themselves (an
+invite, media, form, calendar or artifact link, or another guest link) are
+removed from the text and the title. A token written on its own, without its
+address, is not recognised.
 
 A link stops working when 24 hours have passed, when you turn it off, when the
 chat is deleted, and while the chat may not be shared:

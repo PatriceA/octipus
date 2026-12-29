@@ -552,6 +552,7 @@ pub(crate) async fn guest_session(
             .bind(&link.session)
             .fetch_one(db)
             .await?;
+    let title = title.as_deref().map(redacted).transpose()?;
     let (messages, truncated) = transcript(db, &link.session).await?;
     let waiting: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT json_build_object('text', content, 'at', {})::text
@@ -699,8 +700,14 @@ struct Patterns {
     /// Files named in the text by an older client (`Attached file: <path>`).
     attached_line: Regex,
     thinking: Regex,
-    /// Addresses that are themselves the key to a file, form or account.
+    /// Addresses that are themselves the key to a file, form, space or
+    /// account, up to the key: an invite is `/join/<token>`, also inside a
+    /// sign-in address's `returnTo`.
     secret_address: Regex,
+    /// A live artifact's address: whoever has the rest of it may open it.
+    artifact_address: Regex,
+    /// A share link's token in a query, whatever the address before it.
+    share_token: Regex,
 }
 
 static PATTERNS: LazyLock<Result<Patterns, regex::Error>> = LazyLock::new(|| {
@@ -708,10 +715,32 @@ static PATTERNS: LazyLock<Result<Patterns, regex::Error>> = LazyLock::new(|| {
         attached_line: Regex::new(r"(?m)^Attached file: [^\n]*\.octipus/attachments/[^\n]*$")?,
         thinking: Regex::new(r"(?is)<think(?:ing)?>.*?</think(?:ing)?>")?,
         secret_address: Regex::new(
-            r"(/api/media/public/|/api/feeds/calendar/|/invites/|/forms/|/guest#|/a/)[A-Za-z0-9._~%+=-]{16,}",
+            r"(/api/media/public/|/api/feeds/calendar/|/invites/|/join/|%2[Ff]join%2[Ff]|/forms/|/guest#)[A-Za-z0-9._~%+=-]{16,}",
         )?,
+        // After a host (and the path an installation may sit under), or at
+        // the start of a relative address: not the `a` folder of a file path.
+        artifact_address: Regex::new(
+            r#"(?m)((?:://[^\s/?#]+(?:/[^\s?#)\]>"'`*]*?)??|__artifacts__|(?:^|[\s(\[<"'`*]))/a/)[A-Za-z0-9][^\s)\]>"'`*]*"#,
+        )?,
+        share_token: Regex::new(r"([?&](?:t|vt)=)[A-Za-z0-9._~%+=-]{16,}")?,
     })
 });
+
+fn patterns() -> Result<&'static Patterns, Failure> {
+    PATTERNS
+        .as_ref()
+        .map_err(|e| Failure::internal(format!("guest patterns: {e}")))
+}
+
+/// `text` without the addresses a guest could open something with.
+fn redacted(text: &str) -> Result<String, Failure> {
+    let p = patterns()?;
+    let mut text = text.to_owned();
+    for address in [&p.secret_address, &p.artifact_address, &p.share_token] {
+        text = address.replace_all(&text, "${1}[removed]").into_owned();
+    }
+    Ok(text)
+}
 
 /// One message as a guest reads it: who wrote it and its text, without what
 /// Octipus added to it. `None`: nothing of it is shown.
@@ -720,9 +749,7 @@ fn shown_text(
     content: &str,
     metadata: &Value,
 ) -> Result<Option<(&'static str, String)>, Failure> {
-    let p = PATTERNS
-        .as_ref()
-        .map_err(|e| Failure::internal(format!("guest patterns: {e}")))?;
+    let p = patterns()?;
     let (from, text) = if role == "assistant" {
         // The sources footer Octipus appends names files and addresses.
         let text = match content.rfind("\n\n_Sources: ") {
@@ -751,7 +778,7 @@ fn shown_text(
             None => ("owner", text),
         }
     };
-    let text = p.secret_address.replace_all(&text, "$1[removed]");
+    let text = redacted(&text)?;
     let text = text.trim();
     if text.is_empty() {
         return Ok(None);

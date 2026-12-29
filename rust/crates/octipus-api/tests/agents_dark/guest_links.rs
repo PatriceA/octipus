@@ -602,3 +602,89 @@ async fn a_guest_post_is_read_only_up_to_a_small_size() {
         StatusCode::OK
     );
 }
+
+/// What a guest is shown of these messages, after a chat titled `title`.
+async fn shown_of(title: &str, messages: &[(&str, &str, Value)]) -> (Value, Vec<String>) {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    sqlx::query("UPDATE sessions SET title = $1 WHERE id = $2::uuid")
+        .bind(title)
+        .bind(CHAT)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (at, (role, content, metadata)) in messages.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO messages (session_id, role, content, agent_id, metadata, created_at)
+             VALUES ($1::uuid, $2::message_role, $3, 'n-a', $4::jsonb, now() - make_interval(mins => $5))",
+        )
+        .bind(CHAT)
+        .bind(role)
+        .bind(content)
+        .bind(metadata.to_string())
+        .bind(i32::try_from(messages.len() - at).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let app = app(&pool, &["sessions"]);
+    let (_, token) = new_link(&app, CHAT).await;
+    let (status, body) = read(&app, &token).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let texts = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["text"].as_str().unwrap().to_owned())
+        .collect();
+    (body["title"].clone(), texts)
+}
+
+#[tokio::test]
+async fn no_address_that_opens_something_reaches_a_guest() {
+    let key = "0123456789abcdef".repeat(4);
+    let addresses = [
+        // An invite, as it is copied: here, for another installation, after a sign-in.
+        format!("https://o.example/join/{key}"),
+        format!("https://o.example/base/join/{key}#octipus=abcdefghij"),
+        format!("https://o.example/login?returnTo=%2Fjoin%2F{key}"),
+        format!("https://o.example/api/invites/{key}"),
+        // Live artifacts: the share token, and a short name.
+        format!("https://o.example/a/plan?t={key}"),
+        format!("https://o.example/base/a/q3/embed?t={key}"),
+        format!("/__artifacts__/a/q3?t={key}"),
+        format!("o.example/a/q3?x=1&t={key}"),
+        "[the board](https://art.example/a/secretboard)".to_owned(),
+        "open /a/secretboard now".to_owned(),
+    ]
+    .join("\n");
+    let harmless = "See src/a/lib.rs, https://example.com/watch?t=120 and join the call.";
+    let said = json!({"trigger": "user"});
+    let (title, texts) = shown_of(
+        &format!("Invite https://o.example/join/{key}"),
+        &[
+            ("user", &addresses, said.clone()),
+            ("assistant", &addresses, json!({})),
+            ("user", harmless, said),
+        ],
+    )
+    .await;
+    assert_eq!(title, "Invite https://o.example/join/[removed]");
+    for text in &texts[..2] {
+        // Without a scheme the name may stay; its token does not.
+        for secret in [
+            key.as_str(),
+            "secretboard",
+            "/a/plan",
+            "base/a/q3",
+            "__/a/q3",
+        ] {
+            assert!(!text.contains(secret), "{secret} in {text}");
+        }
+        assert!(
+            text.contains("[the board](https://art.example/a/[removed])"),
+            "{text}"
+        );
+    }
+    assert_eq!(texts[2], harmless);
+}
