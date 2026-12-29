@@ -787,6 +787,8 @@ async fn everything_of_the_workspace_goes_and_nothing_else() {
         if !matches!(
             table.as_str(),
             "audit_log" | "cost_log" | "cleanup_audit_log" | "workspace_deletions"
+                // The deleted chat's id and level.
+                | "deleted_session_levels"
         ) {
             assert!(
                 left.iter()

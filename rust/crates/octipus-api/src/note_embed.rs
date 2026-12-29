@@ -7,6 +7,7 @@
 use std::collections::HashSet;
 use std::sync::{Arc, PoisonError, RwLock, Weak};
 
+use octipus_models::content::Content;
 use octipus_models::embed::{EmbedContext, EmbedHost, NO_EMBEDDING_MODEL, embed};
 use octipus_models::image_lane::ModelRow;
 use octipus_rag::{
@@ -48,6 +49,70 @@ async fn bound() -> Result<(InstallHost, ModelRow), String> {
     Ok((host, row))
 }
 
+/// The `metadata` of a row in `index_backlog` that waits for an embedding model
+/// that may read it, not for another attempt.
+pub(crate) const REFUSED: &str = r#"{"refused": true}"#;
+
+/// Why the bound embedding model may not read `content` at the level it has
+/// now; `None`: it may, or there is no model to ask.
+pub(crate) async fn refused(content: &Content) -> Option<String> {
+    let (host, row) = bound().await.ok()?;
+    host.may_embed(&row, content).await.err()
+}
+
+/// Removes the chunks of a document no embedding model may read now, when they
+/// hold text it no longer has: deleted text must not stay findable.
+pub(crate) async fn forget_outdated(
+    db: &PgPool,
+    owner: &KnowledgeOwner,
+    purpose: &str,
+    source: &str,
+    text: &str,
+    file_path: Option<&str>,
+) -> Result<(), octipus_rag::Error> {
+    if octipus_rag::is_outdated(db, source, text, file_path).await? {
+        octipus_rag::delete_by_source(db, owner, purpose, source).await?;
+    }
+    Ok(())
+}
+
+/// Records the document `id` for the catch-up indexing; `refused`: until an
+/// embedding model may read it, and why none may now.
+pub(crate) async fn document_later(
+    db: impl sqlx::PgExecutor<'_>,
+    id: &str,
+    (user, workspace): (&str, Option<&str>),
+    purpose: &str,
+    metadata: &Map<String, Value>,
+    refused: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    if let Some(why) = refused {
+        tracing::info!(%why, document_id = id, "Document not indexed: its protection level keeps it from the embedding model (indexed once a local one is bound)");
+    }
+    sqlx::query(
+        "INSERT INTO index_backlog (kind, source_id, owner_user_id, workspace_id, purpose, metadata, last_error)
+         VALUES ('document', $1, $2::uuid, $3::uuid, $4, $5::jsonb || $6::jsonb, $7)
+         ON CONFLICT (kind, source_id) DO UPDATE SET owner_user_id = EXCLUDED.owner_user_id,
+           workspace_id = EXCLUDED.workspace_id, purpose = EXCLUDED.purpose, metadata = EXCLUDED.metadata,
+           attempts = 0, last_error = EXCLUDED.last_error",
+    )
+    .bind(id)
+    .bind(user)
+    .bind(workspace)
+    .bind(purpose)
+    .bind(Value::Object(metadata.clone()).to_string())
+    .bind(if refused.is_some() { REFUSED } else { "{}" })
+    .bind(refused)
+    .execute(db)
+    .await
+    .map(drop)
+}
+
+/// Whether the bound embedding model may read content of every level.
+pub(crate) async fn reads_all() -> bool {
+    bound().await.is_ok() && refused(&Content::of_level(None)).await.is_none()
+}
+
 /// The state bound by [`bind`].
 pub(crate) fn bound_state() -> Option<Arc<AppState>> {
     STATE
@@ -60,11 +125,14 @@ pub(crate) fn bound_state() -> Option<Arc<AppState>> {
 /// agent) summarizing one chunk as install work billed to `user` in `ws`.
 /// `None`: nothing bound, abstracts stay off as in Node. A model the
 /// workspace sets but nobody can use is an error of the first chunk that
-/// needs it, logged once: many turns index nothing.
+/// needs it, logged once: many turns index nothing. So is a chunk of
+/// `content` that no model may summarize; a local model does it where the
+/// level keeps the content from the bound one.
 pub(crate) async fn summarizer(
     state: &Arc<AppState>,
     user: &str,
     ws: Option<&str>,
+    content: Content,
 ) -> Option<Arc<octipus_tools::Summarize>> {
     use octipus_agent::ChatModel;
     use octipus_models::registry::{ModelRegistry, UsageCall};
@@ -72,29 +140,38 @@ pub(crate) async fn summarizer(
     let db = state.db().ok()?.clone();
     let registry = Arc::new(ModelRegistry::new(db.clone()));
     let found = octipus_memory::background::background_model(&db, user, ws).await;
+    let logged = Arc::new(std::sync::Once::new());
+    let unsummarized = move |why: &str| {
+        logged.call_once(|| tracing::warn!(%why, "Chunks get no summaries"));
+    };
     let row = match found {
         Ok(row) => row,
         Err(err) => {
-            let (why, logged) = (err.to_string(), std::sync::Once::new());
+            let why = err.to_string();
             return Some(Arc::new(move |_| {
-                logged.call_once(|| tracing::warn!(%why, "Chunks get no summaries"));
+                unsummarized(&why);
                 let why = why.clone();
                 Box::pin(async move { Err(why) })
             }));
         }
     };
     let row = row.filter(|r| r.provider != "cli" && !r.model_id.is_empty())?;
-    let model = crate::agent_host::KeyedProvider::new(state, row.clone());
-    let (user, ws) = (user.to_owned(), ws.map(str::to_owned));
+    let (state, user, ws) = (
+        Arc::downgrade(state),
+        user.to_owned(),
+        ws.map(str::to_owned),
+    );
     Some(Arc::new(move |text: String| {
-        let (model, row, registry, user, ws) = (
-            model.clone(),
-            row.clone(),
-            Arc::clone(&registry),
-            user.clone(),
-            ws.clone(),
-        );
+        let (state, content, unsummarized) = (state.clone(), content.clone(), unsummarized.clone());
+        let (row, registry, user, ws) =
+            (row.clone(), Arc::clone(&registry), user.clone(), ws.clone());
         Box::pin(async move {
+            // Per chunk: a turn's session can hold more than when it began.
+            let state = state.upgrade().ok_or("front shut down")?;
+            let (row, model) =
+                crate::agent_host::KeyedProvider::for_job(&state, row, content, &user)
+                    .await
+                    .inspect_err(|why| unsummarized(why))?;
             let request = Request {
                 model: row.model_id.clone(),
                 messages: vec![
@@ -147,8 +224,9 @@ fn prefix(row: &ModelRow, side: &str) -> String {
         .to_owned()
 }
 
-fn context(row: &ModelRow, user: &str, ws: Option<&str>) -> EmbedContext {
+fn context(row: &ModelRow, user: &str, ws: Option<&str>, content: Content) -> EmbedContext {
     EmbedContext {
+        content,
         model_config_name: Some(row.name.clone()),
         user_id: Some(user.to_owned()),
         workspace_id: ws.map(str::to_owned),
@@ -157,37 +235,30 @@ fn context(row: &ModelRow, user: &str, ws: Option<&str>) -> EmbedContext {
 }
 
 /// `EmbeddingService.generateEmbedding(text, 'document')` on the bound
-/// `embedding` row: one vector, the row's document prefix applied.
+/// `embedding` row: one vector, the row's document prefix applied. A remote
+/// embedder is refused when the level of `content` keeps it on local models.
 ///
 /// # Errors
-/// No install state or embedding row ([`NO_EMBEDDING_MODEL`]), or the
-/// provider failed.
-pub(crate) async fn embed_document(text: &str) -> Result<Vec<f64>, String> {
-    embed_side(text, "document", None).await
-}
-
-/// [`embed_document`] for a text of `session`: a remote embedder is refused
-/// when the session's protection level keeps its content on local models.
-///
-/// # Errors
-/// As [`embed_document`], or the refusal.
-pub(crate) async fn embed_in_session(text: &str, session: &str) -> Result<Vec<f64>, String> {
-    embed_side(text, "document", Some(session)).await
+/// No install state or embedding row ([`NO_EMBEDDING_MODEL`]), the refusal,
+/// or the provider failed.
+pub(crate) async fn embed_document(text: &str, content: Content) -> Result<Vec<f64>, String> {
+    embed_side(text, "document", content).await
 }
 
 /// [`embed_document`] for a search query (`'query'` side, its prefix).
 ///
 /// # Errors
 /// As [`embed_document`].
-pub(crate) async fn embed_query(text: &str) -> Result<Vec<f64>, String> {
-    embed_side(text, "query", None).await
+pub(crate) async fn embed_query(text: &str, content: Content) -> Result<Vec<f64>, String> {
+    embed_side(text, "query", content).await
 }
 
-async fn embed_side(text: &str, side: &str, session: Option<&str>) -> Result<Vec<f64>, String> {
+async fn embed_side(text: &str, side: &str, content: Content) -> Result<Vec<f64>, String> {
     let (host, row) = bound().await?;
     let ctx = EmbedContext {
         model_config_name: Some(row.name.clone()),
-        session_id: session.map(str::to_owned),
+        session_id: content.session().map(str::to_owned),
+        content,
         ..EmbedContext::default()
     };
     let texts = [format!("{}{text}", prefix(&row, side))];
@@ -199,7 +270,8 @@ async fn embed_side(text: &str, side: &str, session: Option<&str>) -> Result<Vec
 
 /// `getFileIndexer()` on the bound `embedding` row, embedding for `user`
 /// in `ws` (usage is billed there). Abstracts as [`index_source`] makes
-/// them: only with a non-CLI `background` row, short chunks only.
+/// them: only with a non-CLI `background` row, short chunks only. For files
+/// a user indexes outside any conversation, which carry no level.
 ///
 /// # Errors
 /// No install state or embedding row ([`NO_EMBEDDING_MODEL`]).
@@ -213,7 +285,7 @@ pub(crate) async fn file_indexer(
         document_prefix: prefix(&row, "document"),
         query_prefix: prefix(&row, "query"),
     };
-    let ctx = context(&row, user, ws);
+    let ctx = context(&row, user, ws, Content::unprotected());
     let (doc, model_id) = (model.document_prefix.clone(), row.model_id.clone());
     let embedder: Arc<octipus_tools::BatchEmbedding> = Arc::new(move |texts: Vec<String>| {
         let (host, ctx, model_id) = (host.clone(), ctx.clone(), model_id.clone());
@@ -226,7 +298,7 @@ pub(crate) async fn file_indexer(
         })
     });
     let summarize = match bound_state() {
-        Some(state) => summarizer(&state, user, ws).await,
+        Some(state) => summarizer(&state, user, ws, Content::unprotected()).await,
         None => None,
     };
     Ok(octipus_tools::FileIndexer {
@@ -238,11 +310,17 @@ pub(crate) async fn file_indexer(
 
 /// `indexChunks` after its `deleteChunks`: the note's non-empty body
 /// chunked and embedded under `purpose`, with `{ title }` on every chunk.
-/// The caller has removed the earlier chunks.
+/// The caller has removed the earlier chunks. `content`: what the note
+/// carries ([`note_content`]).
 ///
 /// # Errors
 /// No install state or embedding row, or no chunk stored.
-pub(crate) async fn index_note(db: &PgPool, note: &Value, purpose: &str) -> Result<(), String> {
+pub(crate) async fn index_note(
+    db: &PgPool,
+    note: &Value,
+    purpose: &str,
+    content: Content,
+) -> Result<(), String> {
     let owner = KnowledgeOwner::User {
         owner_user_id: text(note, "userId").to_owned(),
         workspace_id: note
@@ -264,15 +342,59 @@ pub(crate) async fn index_note(db: &PgPool, note: &Value, purpose: &str) -> Resu
         text(note, "body"),
         &metadata,
         None,
+        content,
     )
     .await
 }
 
+/// What a stored note carries: the conversations its text came from, as its
+/// saves recorded them, and the sessions a lesson lists. One an agent made
+/// before they were recorded is unclear once that agent is gone too. A note
+/// written by hand has none and no level.
+pub(crate) async fn note_content(db: &PgPool, note: &Value) -> Content {
+    // Origins, level, whether an agent made it, and that agent's conversation.
+    type Origin = (Vec<String>, Option<i16>, bool, Option<String>);
+    let frontmatter = note.get("frontmatter").unwrap_or(&Value::Null);
+    let listed = frontmatter["sessions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(frontmatter.get("sessionId"))
+        .filter_map(Value::as_str)
+        .map(str::to_owned);
+    let content = Content::written_in(listed);
+    let stored: Result<Origin, _> = sqlx::query_as(
+        "SELECT n.written_in::text[], n.written_level, coalesce(n.created_by_agent_id, '') <> '',
+                (SELECT a.session_id::text FROM agents a WHERE a.id = n.created_by_agent_id)
+           FROM notes n WHERE n.id::text = $1",
+    )
+    .bind(text(note, "id"))
+    .fetch_one(db)
+    .await;
+    match stored {
+        Ok((ids, level, by_agent, session)) => {
+            match crate::protection_policy::written(ids, level) {
+                Some(written) => content.and(written),
+                None if !by_agent => content,
+                None => content.and(
+                    session.map_or_else(|| Content::of_level(None), |id| Content::written_in([id])),
+                ),
+            }
+        }
+        Err(err) => {
+            tracing::warn!(%err, note_id = text(note, "id"), "Where a note comes from could not be read; it counts as unclear");
+            Content::of_level(None)
+        }
+    }
+}
+
 /// `EmbeddingService.indexText(owner, purpose, sourceId, content, metadata, documentId)`
 /// on the bound `embedding` row. The caller has removed the earlier chunks.
+/// The level of `carries` decides which models read it.
 ///
 /// # Errors
 /// No install state or embedding row, or no chunk stored.
+#[allow(clippy::too_many_arguments)] // the source's whole shape
 pub(crate) async fn index_source(
     db: &PgPool,
     owner: &KnowledgeOwner,
@@ -281,6 +403,7 @@ pub(crate) async fn index_source(
     content: &str,
     metadata: &Map<String, Value>,
     document_id: Option<&str>,
+    carries: Content,
 ) -> Result<(), String> {
     index_request(
         db,
@@ -293,11 +416,16 @@ pub(crate) async fn index_source(
             document_id,
             repo_id: None,
         },
+        carries,
     )
     .await
 }
 
-pub(crate) async fn index_request(db: &PgPool, request: IndexRequest<'_>) -> Result<(), String> {
+pub(crate) async fn index_request(
+    db: &PgPool,
+    request: IndexRequest<'_>,
+    carries: Content,
+) -> Result<(), String> {
     let (host, row) = bound().await?;
     let (user, ws) = match request.owner {
         KnowledgeOwner::User {
@@ -311,7 +439,7 @@ pub(crate) async fn index_request(db: &PgPool, request: IndexRequest<'_>) -> Res
         document_prefix: prefix(&row, "document"),
         query_prefix: prefix(&row, "query"),
     };
-    let ctx = context(&row, user, ws);
+    let ctx = context(&row, user, ws, carries.clone());
     let (embedder, doc, model_id) = (
         host.clone(),
         model.document_prefix.clone(),
@@ -329,7 +457,7 @@ pub(crate) async fn index_request(db: &PgPool, request: IndexRequest<'_>) -> Res
         .map_err(|e| e.to_string())?;
     // `generateAbstracts`, opt-in by a non-CLI `background` row; Node does not wait.
     let summarize = match bound_state() {
-        Some(state) => summarizer(&state, user, ws).await,
+        Some(state) => summarizer(&state, user, ws, carries).await,
         None => None,
     };
     if let Some(summarize) = summarize {
@@ -346,10 +474,12 @@ pub(crate) async fn index_request(db: &PgPool, request: IndexRequest<'_>) -> Res
 }
 
 /// `EmbeddingService.hybridSearch(knowledge, query, limit, NOTE_PURPOSES,
-/// 0.6, min_similarity)`: keyword-only when the query cannot be embedded.
+/// 0.6, min_similarity)`: keyword-only when the query cannot be embedded, or
+/// may not be sent to the embedder at the level it `carries`.
 ///
 /// # Errors
 /// A failed search query.
+#[allow(clippy::too_many_arguments)] // `hybridSearch`'s own arguments
 pub(crate) async fn hybrid(
     db: &PgPool,
     knowledge: &KnowledgeScope,
@@ -357,6 +487,7 @@ pub(crate) async fn hybrid(
     limit: i64,
     min_similarity: f64,
     skip_access: bool,
+    carries: Content,
 ) -> Result<Vec<SearchResult>, String> {
     let (user, ws) = match knowledge {
         KnowledgeScope::Personal {
@@ -373,7 +504,7 @@ pub(crate) async fn hybrid(
                 &host,
                 &[text],
                 Some(&row.model_id),
-                &context(&row, user, ws),
+                &context(&row, user, ws, carries),
             )
             .await
             .and_then(|v| {
@@ -432,7 +563,9 @@ pub(crate) async fn suggest(
     s: Scope<'_>,
     note: &Value,
     limit: usize,
+    carries: Content,
 ) -> Result<Vec<Value>, Failure> {
+    let carries = carries.and(note_content(db, note).await);
     let id = text(note, "id");
     let linked: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT k.to_id::text FROM knowledge_links k WHERE {}
@@ -458,7 +591,7 @@ pub(crate) async fn suggest(
         workspace_id: s.ws.map(str::to_owned),
     };
     let limit_i = i64::try_from(limit.saturating_mul(4)).unwrap_or(i64::MAX);
-    let hits = match hybrid(db, &knowledge, &query, limit_i, 0.3, true).await {
+    let hits = match hybrid(db, &knowledge, &query, limit_i, 0.3, true, carries).await {
         Ok(hits) => hits,
         Err(err) => {
             tracing::warn!(%err, note_id = id, "Link suggestions unavailable (no embedding model?)");

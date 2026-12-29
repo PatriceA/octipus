@@ -20,6 +20,7 @@ use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, StatusCode};
+use octipus_models::content::Content;
 use octipus_models::js;
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -1642,7 +1643,7 @@ async fn journal_closed_goal(state: &AppState, s: &Scope, goal: &Value) {
         user: &s.user,
         ws: Some(&s.ws),
     };
-    match notes_write::capture_line(db, scope, &day, &line, false).await {
+    match notes_write::capture_line(db, scope, &day, &line, false, Content::unprotected()).await {
         Ok(notes_write::Captured::Note(_)) => {}
         // An archived or refused daily note is the owner's choice.
         Ok(_) => tracing::debug!("The day's note did not take the goal's journal line"),

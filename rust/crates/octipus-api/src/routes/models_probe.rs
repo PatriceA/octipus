@@ -7,6 +7,7 @@ use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use octipus_models::content::Content;
 use octipus_models::registry::{ModelConfigRow, ModelRegistry};
 use octipus_models::{
     Completion, CustomEndpoint, Dialect, Message, Provider, Request, ToolSpec, js,
@@ -325,8 +326,11 @@ async fn cli_connection(state: &Arc<AppState>, model: &str) -> Result<Value, Str
     };
     // ponytail: a personal CLI row's owner login is not probed here (chat
     // refuses personal CLI rows too, so this matches it).
-    let chat =
-        crate::agent_host::KeyedProvider::new(state, crate::agent_host::raw_row("cli", model));
+    let chat = crate::agent_host::KeyedProvider::new(
+        state,
+        crate::agent_host::raw_row("cli", model),
+        Content::unprotected(),
+    );
     Ok(
         match tokio::time::timeout(
             Duration::from_mins(1),

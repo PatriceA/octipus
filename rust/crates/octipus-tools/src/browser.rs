@@ -197,10 +197,11 @@ pub trait BrowserHost: Send + Sync + 'static {
     ) -> impl Future<Output = Result<Option<SavedLogin>, String>> + Send;
     /// `decisionModelBound()`.
     fn decision_model_bound(&self) -> impl Future<Output = bool> + Send;
-    /// `decide(BROWSER_SITE, state, PAGE_QUESTIONS)`: the answers by
-    /// question (`{ type, p }`), or `None`.
+    /// `decide(BROWSER_SITE, state, PAGE_QUESTIONS)` for the caller's
+    /// conversation: the answers by question (`{ type, p }`), or `None`.
     fn decide_page_state(
         &self,
+        ctx: &ToolContext,
         state: Value,
         questions: Value,
     ) -> impl Future<Output = Option<Value>> + Send;
@@ -687,7 +688,7 @@ impl<H: BrowserHost> Browser<H> {
             },
         );
         let mut out = json!({ "pageId": page_id, "url": url_of(&page).await?, "title": title_of(&page).await? });
-        self.add_hints(state, cid, &page, &mut out).await;
+        self.add_hints(state, cid, &page, ctx, &mut out).await;
         Ok(out)
     }
 
@@ -730,14 +731,21 @@ impl<H: BrowserHost> Browser<H> {
             Ok(None) => {
                 let mut out =
                     json!({ "url": url_of(&page).await?, "title": title_of(&page).await? });
-                self.add_hints(state, cid, &page, &mut out).await;
+                self.add_hints(state, cid, &page, ctx, &mut out).await;
                 Ok(out)
             }
         }
     }
 
     /// `pageStateHints`, skipped for a protected context.
-    async fn add_hints(&self, state: &State, cid: u64, page: &Page, out: &mut Value) {
+    async fn add_hints(
+        &self,
+        state: &State,
+        cid: u64,
+        page: &Page,
+        ctx: &ToolContext,
+        out: &mut Value,
+    ) {
         if state
             .contexts
             .get(&cid)
@@ -771,7 +779,7 @@ impl<H: BrowserHost> Browser<H> {
         let state = json!({ "url": url, "title": title, "text": text });
         let Some(Value::Object(answers)) = self
             .host
-            .decide_page_state(state, Value::Object(questions))
+            .decide_page_state(ctx, state, Value::Object(questions))
             .await
         else {
             return;

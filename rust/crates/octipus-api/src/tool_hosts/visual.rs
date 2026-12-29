@@ -1,7 +1,10 @@
 //! `visual`'s completion (`getLiteLLMClient().complete`): an OpenAI-style
 //! chat completion through the `LiteLLM` proxy.
 
+use octipus_models::content::Content;
+use octipus_models::image_lane::ModelRow;
 use octipus_models::vision::VisionHost;
+use octipus_tools::ToolContext;
 use octipus_tools::visual::VisualHost;
 use serde_json::{Value, json};
 
@@ -10,10 +13,13 @@ use crate::install_host::InstallHost;
 impl VisualHost for InstallHost {
     async fn complete(
         &self,
-        model: &str,
+        row: &ModelRow,
+        ctx: &ToolContext,
         messages: Value,
         temperature: f64,
     ) -> Result<Option<String>, String> {
+        self.may_leave_via_proxy(row, &Content::of_session(&ctx.session_id))
+            .await?;
         let proxy = self.litellm();
         let key = proxy
             .api_key
@@ -28,7 +34,9 @@ impl VisualHost for InstallHost {
                 proxy.url.trim_end_matches('/')
             ))
             .bearer_auth(key)
-            .json(&json!({ "model": model, "messages": messages, "temperature": temperature }))
+            .json(
+                &json!({ "model": row.model_id, "messages": messages, "temperature": temperature }),
+            )
             .send()
             .await
             .map_err(|e| e.to_string())?;

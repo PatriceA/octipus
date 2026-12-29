@@ -17,6 +17,7 @@ use octipus_agent::service::compose::{
 };
 use octipus_agent::service::{ChatStore, NewMessage, PgChatStore};
 use octipus_models::ToolCall;
+use octipus_models::content::Content;
 use octipus_tools::ToolError;
 use octipus_tools::codemode::{
     Codemode, CodemodeHost, HostTool, NestedResult, ToolSummary, keyword_rank,
@@ -64,6 +65,7 @@ struct Host {
     tools: Arc<Mutex<Vec<HostTool>>>,
     // Weak: the executor owns `Shared`, which owns this host.
     outer: Outer,
+    session: String,
 }
 
 impl CodemodeHost for Host {
@@ -80,7 +82,8 @@ impl CodemodeHost for Host {
         query: String,
         limit: usize,
     ) -> BoxFuture<'static, Option<Vec<ToolSummary>>> {
-        Box::pin(async move { embed_rank(&tools, &query, limit).await })
+        let session = self.session.clone();
+        Box::pin(async move { embed_rank(&tools, &query, limit, &session).await })
     }
 
     fn call(&self, call: ToolCall) -> BoxFuture<'static, Result<NestedResult, ToolError>> {
@@ -187,14 +190,21 @@ async fn offered(caller: &Caller) -> Vec<CatalogTool> {
 
 /// `rankToolsByQuery`: the tools by embedding similarity to `query` (the bound
 /// embedding row), the top `limit`; `None` without a query, a model or on any
-/// failure.
-async fn embed_rank(tools: &[ToolSummary], query: &str, limit: usize) -> Option<Vec<ToolSummary>> {
+/// failure, such as a query of `session` that may not reach the embedder.
+async fn embed_rank(
+    tools: &[ToolSummary],
+    query: &str,
+    limit: usize,
+    session: &str,
+) -> Option<Vec<ToolSummary>> {
     static CACHE: LazyLock<Mutex<HashMap<String, Vec<f64>>>> = LazyLock::new(Mutex::default);
     let q = octipus_models::js::trim(query);
     if q.is_empty() || tools.is_empty() {
         return None;
     }
-    let query_vec = crate::note_embed::embed_query(q).await.ok()?;
+    let query_vec = crate::note_embed::embed_query(q, Content::of_session(session))
+        .await
+        .ok()?;
     let mut scored = Vec::with_capacity(tools.len());
     for t in tools {
         let text = format!("{}\n{}", t.name, t.description);
@@ -206,7 +216,9 @@ async fn embed_rank(tools: &[ToolSummary], query: &str, limit: usize) -> Option<
         let vec = if let Some(v) = cached {
             v
         } else {
-            let v = crate::note_embed::embed_document(&text).await.ok()?;
+            let v = crate::note_embed::embed_document(&text, Content::unprotected())
+                .await
+                .ok()?;
             CACHE
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -304,7 +316,7 @@ pub(crate) async fn call(
                 .collect();
             let query = args.get("query").and_then(Value::as_str).unwrap_or("");
             // Embedding ranking, else keyword ranking; no match lists everything.
-            let ranked = match embed_rank(&all, query, SEARCH_LIMIT).await {
+            let ranked = match embed_rank(&all, query, SEARCH_LIMIT, &caller.session_id).await {
                 Some(r) => r,
                 None if !query.trim().is_empty() => keyword_rank(&all, query, SEARCH_LIMIT),
                 None => Vec::new(),
@@ -400,6 +412,7 @@ async fn codemode(caller: &Caller, args: Value, shared: &Shared) -> Result<Strin
         let host = Host {
             tools: Arc::clone(&tools),
             outer,
+            session: caller.session_id.clone(),
         };
         Cm {
             tools,

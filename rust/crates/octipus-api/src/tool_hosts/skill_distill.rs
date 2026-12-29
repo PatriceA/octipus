@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use octipus_models::content::Content;
 use octipus_tools::permissions::{Level, Permission};
 use octipus_tools::{Handler, ToolContext, ToolError, ToolGroup, parameter_schema};
 use serde_json::{Map, Value, json};
@@ -87,7 +88,15 @@ impl SkillDistill {
                 Ok(if material.is_empty() {
                     Err(json!({ "error": "source='text' requires a non-empty `content`" }))
                 } else {
-                    Ok((material, "text".into()))
+                    // The agent wrote it in this conversation.
+                    Ok((
+                        material,
+                        if ctx.session_id.is_empty() {
+                            "text".into()
+                        } else {
+                            format!("text:session:{}", ctx.session_id)
+                        },
+                    ))
                 })
             }
             "run" => Ok(Err(
@@ -257,6 +266,7 @@ impl ToolGroup for SkillDistill {
                 &source_ref,
                 &ctx.user_id,
                 ctx.workspace_id.as_deref(),
+                Content::of_session(&ctx.session_id),
             )
             .await
             .map_err(|e| {

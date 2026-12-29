@@ -33,6 +33,7 @@ use octipus_agent::agent_manager::SpawnOptions;
 use octipus_agent::service::compose::{CatalogTool, registered_root_tools, worker_global_tools};
 use octipus_agent::service::{ToolExecutor, UsageContext, executed_tools, tool_sink};
 use octipus_agent::{Agent, AgentError, LoopConfig};
+use octipus_models::content::Content;
 use octipus_models::js;
 use octipus_models::registry::ModelRegistry;
 use octipus_models::resolve::{Requester, resolve_by_topic};
@@ -2533,7 +2534,7 @@ async fn run_worker(
     let store = Arc::clone(&host.store);
     let sink = tool_sink(Arc::clone(&store), usage.clone());
     let mut agent = Agent::new(
-        KeyedProvider::new(state, row.clone()),
+        KeyedProvider::new(state, row.clone(), Content::of_session(session)),
         config,
         system,
         tools,
