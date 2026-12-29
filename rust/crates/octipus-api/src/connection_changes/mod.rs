@@ -637,7 +637,7 @@ pub(crate) async fn resolve(
     }
     sqlx::query(
         "UPDATE space_changes SET resolved_by = $2::uuid, resolved_at = now(), happened = $3,
-           resolution_note = $4 WHERE id = $1::uuid",
+           resolution_note = $4, told_at = NULL WHERE id = $1::uuid",
     )
     .bind(id)
     .bind(user)
@@ -645,6 +645,24 @@ pub(crate) async fn resolve(
     .bind(note)
     .execute(&mut *tx)
     .await?;
+    let requester = change.requester_id.as_deref();
+    if requester != Some(user) {
+        let was = if happened { "was" } else { "was not" };
+        tell(
+            &mut tx,
+            &change,
+            "space_change_cleared_up",
+            (
+                &format!("Change #{} {was} done", change.number),
+                &format!(
+                    "Somebody looked in \"{}\" and noted it. The page Changes has the note.",
+                    change.connection_name
+                ),
+            ),
+            |member, _| Some(member) == requester,
+        )
+        .await?;
+    }
     audit(&mut tx, user, &change, "change cleared up").await?;
     tx.commit().await?;
     Ok(change)
@@ -683,41 +701,82 @@ fn word(state: &str) -> &str {
 
 // ── the requester's next turn ────────────────────────────────────────────
 
-/// What became of the changes that `user` proposed from this conversation
-/// since the last turn, once. Numbers and states only: what a server or
-/// another member wrote is read with the tool, which marks it.
-pub(crate) async fn news(db: &PgPool, user: &str, session: &str) -> String {
-    let told: Result<Vec<(i32, String, String, i32, i32)>, sqlx::Error> = sqlx::query_as(AssertSqlSafe(format!(
-        "UPDATE space_changes SET told_at = now()
+/// What a turn tells the requester's agent. It counts as told once the turn
+/// has its answer ([`News::told`]); a turn that fails leaves it for the next.
+#[derive(Default)]
+pub(crate) struct News {
+    pub(crate) text: String,
+    /// The changes in it, and whether a person had cleared each up by then.
+    seen: Vec<(String, bool)>,
+}
+
+impl News {
+    pub(crate) async fn told(&self, db: &PgPool) {
+        if self.seen.is_empty() {
+            return;
+        }
+        let (ids, resolved): (Vec<&str>, Vec<bool>) =
+            self.seen.iter().map(|(id, r)| (id.as_str(), *r)).unzip();
+        // One that was cleared up since then is told once more.
+        let done = sqlx::query(
+            "UPDATE space_changes c SET told_at = now() FROM unnest($1::text[], $2::boolean[]) seen (id, resolved)
+              WHERE c.id::text = seen.id AND (c.resolved_at IS NOT NULL) = seen.resolved AND c.told_at IS NULL",
+        )
+        .bind(ids)
+        .bind(resolved)
+        .execute(db)
+        .await;
+        if let Err(err) = done {
+            tracing::error!(%err, "That proposed changes were told could not be noted");
+        }
+    }
+}
+
+/// What became of the changes that `user` proposed from this conversation and
+/// was not told yet. Numbers and states only: what a server or another member
+/// wrote is read with the tool, which marks it.
+pub(crate) async fn news(db: &PgPool, user: &str, session: &str) -> News {
+    type Told = (String, i32, String, String, i32, i32, Option<bool>);
+    let found: Result<Vec<Told>, sqlx::Error> = sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT id::text, number, connection_name, state, {MADE}, {PLANNED}, happened FROM space_changes
           WHERE session_id::text = $1 AND requester_id::text = $2 AND finished_at IS NOT NULL AND told_at IS NULL
-          RETURNING number, connection_name, state, {MADE}, {PLANNED}"
+          ORDER BY number"
     )))
     .bind(session)
     .bind(user)
     .fetch_all(db)
     .await;
-    match told {
-        Ok(mut told) if !told.is_empty() => {
-            told.sort();
-            let lines: Vec<String> = told
-                .iter()
-                .map(|(number, name, state, made, planned)| {
-                    format!(
-                        "- #{number} in \"{name}\": {}",
-                        ending(state, *made, *planned)
-                    )
-                })
-                .collect();
-            format!(
-                "\n\n## Changes you proposed\nSince the last message these changes that you proposed here have ended. Tell the person. project_connections__changes shows what was answered.\n{}\n",
-                lines.join("\n")
-            )
-        }
-        Ok(_) => String::new(),
-        Err(err) => {
-            tracing::error!(%err, "What became of proposed changes could not be read");
-            String::new()
-        }
+    let found = found.unwrap_or_else(|err| {
+        tracing::error!(%err, "What became of proposed changes could not be read");
+        Vec::new()
+    });
+    if found.is_empty() {
+        return News::default();
+    }
+    let lines: Vec<String> = found
+        .iter()
+        .map(|(_, number, name, state, made, planned, happened)| {
+            let end = match happened {
+                Some(true) => {
+                    "it was unclear; a person looked and noted that it was done".to_owned()
+                }
+                Some(false) => {
+                    "it was unclear; a person looked and noted that it was not done".to_owned()
+                }
+                None => ending(state, *made, *planned),
+            };
+            format!("- #{number} in \"{name}\": {end}")
+        })
+        .collect();
+    News {
+        text: format!(
+            "\n\n## Changes you proposed\nSince the last message these changes that you proposed here have ended or were cleared up. Tell the person. project_connections__changes shows what was answered or noted.\n{}\n",
+            lines.join("\n")
+        ),
+        seen: found
+            .into_iter()
+            .map(|(id, .., happened)| (id, happened.is_some()))
+            .collect(),
     }
 }
 

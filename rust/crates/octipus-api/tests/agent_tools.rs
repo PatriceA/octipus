@@ -3453,3 +3453,50 @@ async fn a_chat_turn_asks_before_an_mcp_tool_that_needs_it() {
     pool.close().await;
     drop(pg);
 }
+
+/// What became of a proposed change is told with the first turn that has an
+/// answer: one that fails does not use it up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_turn_does_not_use_up_the_news_of_a_change() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![
+        json!({"when": "FAILS-HERE", "status": 400, "content": "no"}),
+        json!({"when": "FAILS-HERE", "status": 400, "content": "no"}),
+        json!({"when": "FAILS-HERE", "status": 400, "content": "no"}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO space_changes (workspace_id, number, connection_id, connection_name, endpoint_revision, protection_level,
+               requester_id, session_id, reason, digest, expires_at, state, finished_at)
+             VALUES ('{WS_A}', 7, gen_random_uuid(), 'Plants', 1, 1, '{ALICE}', '{CHAT}', 'r', 'd', now(), 'rejected', now())"
+        ),
+    )
+    .await;
+    let app = router(state(&pool));
+    let told = || {
+        let chats = fake.chats.lock().unwrap();
+        // The message itself: earlier ones keep what they were sent with.
+        let sent = chats.last().unwrap()["messages"].as_array().unwrap();
+        let sent = sent.last().unwrap().to_string();
+        sent.contains("Changes you proposed") && sent.contains("- #7 in")
+    };
+    let _ = chat(&app, "FAILS-HERE").await;
+    assert!(told());
+    let untold = "SELECT told_at IS NULL FROM space_changes";
+    let open: bool = sqlx::query_scalar(untold).fetch_one(&pool).await.unwrap();
+    assert!(open, "the turn failed");
+    let (status, body) = chat(&app, "and now").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let open: bool = sqlx::query_scalar(untold).fetch_one(&pool).await.unwrap();
+    assert!(!open, "the turn had an answer");
+    let (status, body) = chat(&app, "once more").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!told());
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}

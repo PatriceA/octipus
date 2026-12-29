@@ -125,7 +125,8 @@ a gateway in front of the server. Only an error that says that the request was n
 understood counts as failed, and an answer of the tool that says so.
 Octipus never sends it again by itself. The change is marked as unclear and the
 other changes of that connection wait. An owner or editor looks in the system
-itself and notes on the page whether it was done.
+itself and notes on the page whether it was done. The requester gets a notification,
+and their agent learns it too.
 
 **Times.** A change waits a week for an answer; an owner sets 1 to 720 hours under
 **Edit**. While a connection is paused, approved changes wait until it is on again,

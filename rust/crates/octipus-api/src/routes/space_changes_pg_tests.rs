@@ -317,10 +317,17 @@ async fn a_change_is_made_once_and_only_as_approved() {
 
     // The conversation it came from learns of it, once.
     let session = session_of("cora");
-    assert!(news(&w.db, id_of("ed"), &session).await.is_empty());
+    assert_eq!(news(&w.db, id_of("ed"), &session).await.text, "");
     let told = news(&w.db, id_of("cora"), &session).await;
-    assert!(told.contains("- #1 in \"Plants\": done"), "{told}");
-    assert!(news(&w.db, id_of("cora"), &session).await.is_empty());
+    assert!(
+        told.text.contains("- #1 in \"Plants\": done"),
+        "{}",
+        told.text
+    );
+    // Not before a turn has said so.
+    assert_eq!(news(&w.db, id_of("cora"), &session).await.text, told.text);
+    told.told(&w.db).await;
+    assert_eq!(news(&w.db, id_of("cora"), &session).await.text, "");
     // Its content is as protected as the connection, the list is not.
     let all = w
         .tool_call(turn("olga", "user"), "changes", json!({}))
@@ -726,12 +733,28 @@ async fn an_unclear_change_is_never_sent_again() {
     for who in ["cora", "vic"] {
         assert_eq!(w.send(who, "POST", &resolve, note()).await.0, 403, "{who}");
     }
+    let before = news(&w.db, id_of("cora"), &session_of("cora")).await;
     let cleared = w.ok("ed", "POST", &resolve, note()).await;
     assert_eq!(
         (&cleared["happened"], &cleared["state"]),
         (&json!(true), &json!("unclear"))
     );
     assert_eq!(cleared["resolvedBy"]["name"], "ed");
+    // Whoever proposed it learns what was noted, also if their agent has said
+    // meanwhile that it is unclear.
+    let session = session_of("cora");
+    assert!(before.text.contains("#1 in \"Plants\": unclear"));
+    before.told(&w.db).await;
+    let after = news(&w.db, id_of("cora"), &session).await;
+    assert!(
+        after.text.contains("noted that it was done"),
+        "{}",
+        after.text
+    );
+    after.told(&w.db).await;
+    assert_eq!(news(&w.db, id_of("cora"), &session).await.text, "");
+    let told = w.told("cora").await;
+    assert!(told.contains(&"Change #1 was done".to_owned()), "{told:?}");
     assert_eq!(w.send("ed", "POST", &resolve, note()).await.0, 409);
     w.until(&next, "done").await;
     assert_eq!(
@@ -846,7 +869,7 @@ async fn a_change_that_is_made_in_part_goes_on_or_says_so() {
         told.contains(&"Change #2 was stopped after 1 of 2 calls".to_owned()),
         "{told:?}"
     );
-    let news = news(&w.db, id_of("cora"), &session_of("cora")).await;
+    let news = news(&w.db, id_of("cora"), &session_of("cora")).await.text;
     assert!(
         news.contains("#2 in \"Plants\": stopped after 1 of 2 calls"),
         "{news}"

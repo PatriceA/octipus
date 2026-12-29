@@ -697,7 +697,7 @@ async fn answer(
     let news = if req.asked == Asked::Person {
         crate::connection_changes::news(sp.db, &req.requester_id, room).await
     } else {
-        String::new()
+        crate::connection_changes::News::default()
     };
     let host = state
         .agents
@@ -713,7 +713,7 @@ async fn answer(
             workspace_id: Some(access.room.workspace_id.clone()),
             topic: topic.to_owned(),
             row: row.clone(),
-            system_prompt: Some(format!("{ROOM_PROMPT}\n\n{transcript}{news}")),
+            system_prompt: Some(format!("{ROOM_PROMPT}\n\n{transcript}{}", news.text)),
             asked: req.asked,
         })
         .await
@@ -758,6 +758,7 @@ async fn answer(
     }
     let text = ended.data["result"].as_str().unwrap_or_default().to_owned();
     store_answer(&sp, &access.room, req, &agent_id, &text).await?;
+    news.told(sp.db).await;
     Ok(())
 }
 

@@ -419,6 +419,9 @@ pub(crate) struct KeyedProvider {
     media: Option<Arc<crate::chat_media::Scope>>,
     /// A read-only hook turn's mark, ended when the last clone is dropped.
     read_only: Option<Arc<ReadOnlyMark>>,
+    /// What the prompt says about proposed changes, told once the turn has its
+    /// answer.
+    news: Option<Arc<crate::connection_changes::News>>,
 }
 
 /// `beginReadOnlyTurn` for the life of the value (`endReadOnlyTurn` on drop).
@@ -448,6 +451,7 @@ impl KeyedProvider {
             cli: None,
             media: None,
             read_only: None,
+            news: None,
         }
     }
 
@@ -475,6 +479,11 @@ impl KeyedProvider {
     /// Read the images its messages refer to from `scope`'s files.
     fn with_media(mut self, scope: crate::chat_media::Scope) -> Self {
         self.media = Some(Arc::new(scope));
+        self
+    }
+
+    fn with_news(mut self, news: crate::connection_changes::News) -> Self {
+        self.news = Some(Arc::new(news));
         self
     }
 
@@ -563,7 +572,17 @@ impl ChatModel for KeyedProvider {
         // clients' types in it the runs' futures are too large, and too deep
         // for the compiler to prove `Send`.
         let call: crate::gateway::BoxFut<'_, _> = Box::pin(self.dispatch(req));
-        call.await
+        let done = call.await?;
+        // The turn's answer: not a call of tools, nor a summary, which has none.
+        if let Some(news) = &self.news
+            && done.tool_calls.is_empty()
+            && (self.row.provider == "cli" || !req.tools.is_empty())
+            && let Some(state) = self.state.upgrade()
+            && let Ok(db) = state.db()
+        {
+            news.told(db).await;
+        }
+        Ok(done)
     }
 }
 
@@ -1484,11 +1503,11 @@ async fn root_setup(
     } else {
         String::new()
     };
-    // Once, for the person who proposed them here.
+    // For the person who proposed them here, until a turn has told them.
     let news = if companion.trigger == "user" && !companion.unattended && !email && !group {
         crate::connection_changes::news(&db, &user, &session_id).await
     } else {
-        String::new()
+        crate::connection_changes::News::default()
     };
     let extra_context = if let Some(room) = &remote {
         crate::federation::remote_spaces::agent::turn_context(&state, &user, room).await?
@@ -1521,7 +1540,7 @@ async fn root_setup(
                 &state, &scope, &row, &files, &message,
             ))
             .await?;
-            memory + &hooks.text + &context + &news
+            memory + &hooks.text + &context + &news.text
         }
     };
     // A steer's files are read as this turn read its own (S4 step 5): only
@@ -1543,8 +1562,9 @@ async fn root_setup(
                 row: row.clone(),
             }) as Arc<dyn octipus_agent::SteerFiles>
         });
-    let client =
-        KeyedProvider::new(&state, row.clone(), Content::of_session(&session_id)).with_media(scope);
+    let client = KeyedProvider::new(&state, row.clone(), Content::of_session(&session_id))
+        .with_media(scope)
+        .with_news(news);
     let executor = if group {
         None
     } else if let Some(room) = remote {
