@@ -1054,6 +1054,12 @@ native installer no longer has to build from source.
   stayed broken.
 - An answer of a model that breaks off halfway is asked for again, as after a refused
   connection. It ended the turn.
+
+- **MCP servers may log.** A local MCP server that wrote a line to its error output
+  failed every call in progress. Such lines are now ignored unless you switch on
+  "Treat stderr output as an error" for the server, which was the default. Servers
+  you added on the MCP page before have it switched on: add them again without it
+  if their calls fail.
 - **The setup import no longer copies some secrets.** A key in the query of a
   web address given as a command argument, and passwords or keys written in
   `CLAUDE.md` or `AGENTS.md`, were taken over. Such lines are now left out and

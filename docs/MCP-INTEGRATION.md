@@ -77,6 +77,11 @@ MCP_AUTO_START=true
 | **sse** | Remote/containerized MCP servers (legacy SSE transport) | `sseUrl`, `postUrl`, `headers` |
 | **streamable-http** | Modern remote MCP servers | `sseUrl` (the MCP HTTP endpoint), `headers` |
 
+What a stdio server writes to its error output is ignored, as servers log there.
+With `stderrAsError: true` ("Treat stderr output as an error") any output there
+fails the calls in progress. A server that exits with an error is reported with
+its last lines.
+
 ### Tool exposure
 
 Each server decides how its tools reach the model, after
@@ -534,4 +539,4 @@ curl -X POST -H "Authorization: Bearer $OCTIPUS_API_TOKEN" \
 
 Reset the breaker after you've fixed the underlying issue (restarted the server, fixed auth, etc.). The reset is not a workaround — if failures continue, the breaker will trip again.
 
-**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.
+**Last updated 2026-12-28.** Checked against the Rust source and local documentation links. Runtime examples were not executed.

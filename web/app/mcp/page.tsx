@@ -57,7 +57,7 @@ function AddServerModal({ open, onClose, onAdded }: AddServerModalProps) {
   const [args, setArgs] = useState('');
   const [cwd, setCwd] = useState('');
   const [requestTimeoutSeconds, setRequestTimeoutSeconds] = useState('30');
-  const [stderrAsError, setStderrAsError] = useState(true);
+  const [stderrAsError, setStderrAsError] = useState(false);
   const [serverUrl, setServerUrl] = useState('');
   const [authHeader, setAuthHeader] = useState('');
   const [showAuth, setShowAuth] = useState(false);

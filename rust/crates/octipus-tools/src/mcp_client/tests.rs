@@ -167,10 +167,37 @@ async fn concurrent_reconnects_keep_the_first_connection() {
     assert!(Arc::ptr_eq(&first, &current));
 }
 
+/// A server's log lines are no answer: they fail nothing in flight, unless it
+/// is configured to report its errors there.
 #[tokio::test]
-async fn stderr_during_initialize_fails_the_connect() {
+async fn log_lines_on_stderr_fail_nothing() {
+    let noisy = format!("echo starting >&2; sleep 0.2\n{SERVER}").replace(
+        "while IFS= read -r line; do",
+        "while IFS= read -r line; do echo log >&2; sleep 0.1",
+    );
+    let server = |errors: Option<bool>| {
+        let mut server = json!({"id": "noisy", "name": "N", "command": "sh", "args": ["-c", noisy], "isEnabled": true});
+        if let Some(errors) = errors {
+            server["stderrAsError"] = json!(errors);
+        }
+        server.as_object().cloned().unwrap()
+    };
     let bridge = Arc::new(Bridge::default());
-    let server = json!({"id": "noisy", "name": "N", "command": "sh", "args": ["-c", "sleep 0.3; echo boom >&2; sleep 5"], "isEnabled": true});
+    bridge.connect(server(None)).await.map(|_| ()).unwrap();
+    let answer = bridge.call_tool("noisy", "a", json!({})).await.unwrap();
+    assert_eq!(answer["content"][0]["text"], "ok");
+    bridge.disconnect_all().await;
+
+    let bridge = Arc::new(Bridge::default());
+    let refused = bridge.connect(server(Some(true))).await.err().unwrap();
+    assert_eq!(refused, "starting\n");
+}
+
+/// A server that gives up while connecting is reported with its last words.
+#[tokio::test]
+async fn a_server_that_gives_up_says_why() {
+    let bridge = Arc::new(Bridge::default());
+    let server = json!({"id": "noisy", "name": "N", "command": "sh", "args": ["-c", "sleep 0.3; echo boom >&2; exit 3"], "isEnabled": true});
     let err = bridge
         .connect(server.as_object().cloned().unwrap())
         .await

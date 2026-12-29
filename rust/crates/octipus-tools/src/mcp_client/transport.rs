@@ -460,29 +460,37 @@ impl Stdio {
                 }
             }
         });
-        let stderr_as_error = server.get("stderrAsError").and_then(Value::as_bool) != Some(false);
+        // A server logs to stderr as it likes: only one configured so reports
+        // its errors there.
+        let stderr_as_error = server.get("stderrAsError") == Some(&Value::Bool(true));
         let err_events = events.clone();
         let err = tokio::spawn(async move {
             let mut buf = vec![0u8; 8192];
+            let mut last = String::new();
             while let Ok(n) = stderr.read(&mut buf).await {
                 if n == 0 {
                     break;
                 }
+                last = String::from_utf8_lossy(&buf[..n]).into_owned();
                 if stderr_as_error {
-                    let text = String::from_utf8_lossy(&buf[..n]).into_owned();
-                    let _ = err_events.send(Event::Error(text));
+                    let _ = err_events.send(Event::Error(last.clone()));
                 }
             }
+            last
         });
         let (etx, erx) = watch::channel(false);
         tokio::spawn(async move {
             // `exit` of the program and its children (what closeAndWait waits
             // for), then `close` once the pipes end.
-            let _ = child.wait().await;
+            let failed = child.wait().await.is_ok_and(|status| !status.success());
             end_group(pid).await;
             let _ = etx.send(true);
             let _ = out.await;
-            let _ = err.await;
+            let last = err.await.unwrap_or_default();
+            // A server that gave up said why last.
+            if failed && !stderr_as_error && !last.is_empty() {
+                let _ = events.send(Event::Error(last));
+            }
             let _ = events.send(Event::Close);
         });
         Ok(Self {
