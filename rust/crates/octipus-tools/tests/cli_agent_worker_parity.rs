@@ -15,6 +15,7 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
+use crate::cli_agent_run_parity::{codex_app_spawn, exec_launch_dropped};
 use crate::saved;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -201,10 +202,8 @@ fn scenarios() -> Vec<Value> {
             "systemMessages": ["Codex agent."], "maxIterations": 10, "maxTokenBudget": 0, "timeoutMs": 60_000,
             "codexMcp": [{ "name": "github" }], "codexInfo": { "model": "gpt-5", "contextWindow": 272_000 },
             "turns": [user("do it", "m-1", 1)],
-            "spawns": [[r#"{"type":"thread.started","thread_id":"th-1"}"#,
-                r#"{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"Done."}}"#,
-                r#"{"type":"turn.completed","usage":{"input_tokens":40,"cached_input_tokens":10,"output_tokens":7}}"#,
-                "@exit 0"]] }),
+            "spawns": [codex_app_spawn("th-1", &[json!({ "method": "item/completed", "params": { "turnId": "t1",
+                "item": { "id": "i1", "type": "agentMessage", "text": "Done." } } })])] }),
     ];
     for (name, cap, finish) in [
         ("claude-budget-exact", 17, "@hang"),
@@ -482,8 +481,6 @@ fn process_env(root: &Path, scenario: &str) -> Vec<(String, String)> {
             root.join("tmp").to_string_lossy().into_owned(),
         ),
         ("NODE_ENV".into(), "test".into()),
-        // Node ran `codex exec`; its recordings are compared with that.
-        ("OCTIPUS_CODEX_TRANSPORT".into(), "exec".into()),
         ("LOG_LEVEL".into(), "fatal".into()),
     ]
 }
@@ -995,6 +992,11 @@ fn assert_same(expected: &[Value], got: &[Value], what: &str) {
     }
 }
 
+/// Node recorded this Codex case over `codex exec`, which was removed on
+/// 2026-12-29. It now runs over the app-server; everything but the launch is
+/// still compared with Node's trace (see `cli_agent_run_parity`).
+const EXEC_RECORDED: [&str; 1] = ["codex-thread"];
+
 fn recorded() -> Vec<Value> {
     serde_json::from_str(&fs::read_to_string(fixture()).expect("fixtures/cli-agent-worker.json"))
         .unwrap()
@@ -1028,8 +1030,20 @@ async fn rust_worker_matches_the_recorded_fixture() {
         .await
         .iter()
         .map(|t| normalise(t, &root, true))
+        .map(|mut t| {
+            if EXEC_RECORDED.iter().any(|n| t["name"] == *n) {
+                exec_launch_dropped(&mut t);
+            }
+            t
+        })
         .collect();
-    assert_same(&recorded(), &rust, "recorded fixture");
+    let mut recorded = recorded();
+    for t in &mut recorded {
+        if EXEC_RECORDED.iter().any(|n| t["name"] == *n) {
+            exec_launch_dropped(t);
+        }
+    }
+    assert_same(&recorded, &rust, "recorded fixture");
 }
 
 /// Every behaviour the scenarios pin shows up in the fixture.

@@ -725,6 +725,9 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **A failed Antigravity model call no longer ends as an empty answer.** From
+  `agy` 1.6.5 a failed step sends no text over ACP; a turn without any answer
+  now fails and says to run `agy` for the reason.
 - **Settings that hold lists or objects.** Advanced configuration showed some
   as "[object Object]", and typing in one turned the rules into plain text. They
   are now edited as JSON and checked first, and a value the server refuses no
@@ -1172,6 +1175,10 @@ labels reflect blast radius, not contract guarantees.
 
 ### Removed
 
+- **`codex exec`.** Codex runs, one-shot completions included, use only
+  `codex app-server`. The `OCTIPUS_CODEX_TRANSPORT` switch is gone, and a Codex
+  run whose Octipus bridge did not start is refused instead of starting
+  unscoped.
 - **CocoIndex Code.** The optional code index on the Knowledge page, its
   `/api/code-index/cocoindex` routes and embedding proxy, and the managed
   `cocoindex-code` MCP server are gone. Upgrading removes that server from the

@@ -24,8 +24,8 @@ use octipus_tools::cli_agent::vendors::{
     MuseRun, MuseSetup, dispose_muse_home, muse_workspace_for, prepare_muse_home,
 };
 use octipus_tools::cli_agent::{
-    BuildEnv, BuildRequest, CliConnection, CliOutputParser, CliSettings, McpLaunch, PermissionFn,
-    Resume, RunResult, RunSpec, build, run_cli, shell_guard,
+    BuildEnv, BuildRequest, BuiltCommand, CliConnection, CliOutputParser, CliSettings, McpLaunch,
+    PermissionFn, Resume, RunResult, RunSpec, build, run_cli, shell_guard,
 };
 use regex::Regex;
 use serde_json::{Value, json};
@@ -549,8 +549,7 @@ async fn rust_scenario(root: &Path, bin: &Path, s: &Value) -> Value {
         .get("resume")
         .map(|r| serde_json::from_value(r.clone()).unwrap());
     let system_messages: Vec<String> = serde_json::from_value(s["systemMessages"].clone()).unwrap();
-    // Node ran `codex exec`; its recordings are compared with that.
-    let no_var = |k: &str| (k == "OCTIPUS_CODEX_TRANSPORT").then(|| "exec".to_owned());
+    let no_var = |_: &str| None;
     let env = BuildEnv {
         tmp_dir: tmp.clone(),
         home: home.clone(),
@@ -623,8 +622,14 @@ async fn rust_scenario(root: &Path, bin: &Path, s: &Value) -> Value {
             max_token_budget: s.get("maxTokenBudget").and_then(Value::as_f64),
         },
     );
-    let built = match built {
+    let exec_recorded = EXEC_RECORDED.contains(&name);
+    let mut built = match built {
         Ok(b) => b,
+        // Recorded without the bridge, which Codex now needs to start.
+        Err(_) if exec_recorded => BuiltCommand {
+            binary: "codex".into(),
+            ..BuiltCommand::default()
+        },
         Err(e) => {
             if let Some(h) = &muse_home {
                 dispose_muse_home(h, &muse_env, &home);
@@ -632,6 +637,9 @@ async fn rust_scenario(root: &Path, bin: &Path, s: &Value) -> Value {
             return json!({ "name": name, "buildError": e });
         }
     };
+    if exec_recorded {
+        built.codex_app = None;
+    }
     let mut files = Vec::new();
     snapshot(&tmp, &tmp, "tmp", &mut files);
     snapshot(&home, &home, "home", &mut files);
@@ -707,7 +715,7 @@ async fn rust_scenario(root: &Path, bin: &Path, s: &Value) -> Value {
     let argv = read(&out.join("argv"));
     let mut argv: Vec<&str> = argv.split('\0').collect();
     argv.pop();
-    json!({
+    let mut trace = json!({
         "name": name,
         "built": {
             "binary": built.binary, "args": built.args, "stdinPrompt": built.stdin_prompt,
@@ -723,7 +731,31 @@ async fn rust_scenario(root: &Path, bin: &Path, s: &Value) -> Value {
         "stderr": outcome.stderr,
         "counters": outcome.counters,
         "fake": { "argv": argv, "cwd": read(&out.join("cwd")), "env": read(&out.join("env")), "stdin": read(&out.join("stdin")) },
-    })
+    });
+    if exec_recorded {
+        exec_launch_dropped(&mut trace);
+    }
+    trace
+}
+
+/// Node recorded these Codex cases over `codex exec`, which was removed on
+/// 2026-12-29. Their run half still holds: the fake prints the recorded event
+/// lines, which is the shape the app-server client (`CodexApp`) turns Codex's
+/// messages into, so the parser, signals, outcome and counters are compared
+/// with the app-server transport bypassed. Their exec command line is not;
+/// `cli_agent_lifecycle` and `codex_app` test the app-server launch.
+const EXEC_RECORDED: [&str; 4] = [
+    "codex-basic",
+    "codex-bridge-resume",
+    "codex-timeout",
+    "codex-shell-guard",
+];
+
+fn exec_launch_dropped(trace: &mut Value) {
+    if let Some(t) = trace.as_object_mut() {
+        t.remove("built");
+        t.remove("fake");
+    }
 }
 
 /// Drops members JSON.stringify drops (`null` here stands for undefined) only
@@ -838,7 +870,13 @@ fn guard_fixture() -> PathBuf {
 
 fn recorded() -> Vec<Value> {
     let text = fs::read_to_string(fixture()).expect("fixtures/cli-agent.json");
-    serde_json::from_str(&text).unwrap()
+    let mut all: Vec<Value> = serde_json::from_str(&text).unwrap();
+    for s in &mut all {
+        if EXEC_RECORDED.iter().any(|n| s["name"] == *n) {
+            exec_launch_dropped(s);
+        }
+    }
+    all
 }
 
 fn assert_same(expected: &[Value], got: &[Value], what: &str) {
@@ -889,7 +927,6 @@ fn fixture_is_not_degenerate() {
         "exited with code 3",
         "hit the max-turns limit (3 turns)",
         "mcp-config-agent-7.json",
-        "octipus_run_",
         "claude-space.json",
         "octipus-managed.md",
         "\"buildError\"",
@@ -898,7 +935,6 @@ fn fixture_is_not_degenerate() {
         "claude-shell-guard.json",
         "claude-space-guarded.json",
         "--dangerously-bypass-hook-trust",
-        "hooks.PreToolUse",
         "Grok Build did not honour scoped tool isolation",
         "Grok Build did not provide verified scoped tool isolation before output.",
         "managed_config.toml",

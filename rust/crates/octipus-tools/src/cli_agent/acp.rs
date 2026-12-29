@@ -554,7 +554,20 @@ impl AcpClient {
             return step;
         }
         let reason = result["stopReason"].as_str().unwrap_or("nothing");
+        let flavor = self.launch.flavor;
         if let Some(reason) = self.failure.take() {
+            step.events.push(self.failed(&reason));
+        } else if reason == "end_turn"
+            && flavor.failure_text.is_some()
+            && self.steers.is_empty()
+            && self.answer.trim().is_empty()
+        {
+            // Antigravity 1.6.5 and newer send no text for a model step that
+            // failed, so its error prefix never arrives.
+            let reason = format!(
+                "{} ended the turn without an answer. A failed model call, such as a quota limit, sends no reason from agy 1.6.5 on; run `agy` on this machine to see it.",
+                flavor.name
+            );
             step.events.push(self.failed(&reason));
         } else if reason == "end_turn" {
             if self.steers.is_empty() {
@@ -1112,6 +1125,27 @@ mod tests {
             assert_eq!(sent(&step.write)[0]["method"], "session/new");
             assert!(step.events.is_empty());
         }
+    }
+
+    /// Antigravity 1.6.5 sends nothing for a failed model step: a turn that
+    /// ends with no answer at all is a failure, not an empty success. Copilot
+    /// reports failures itself.
+    #[test]
+    fn an_antigravity_turn_without_an_answer_has_failed() {
+        let step = running().step(&ended(4, "end_turn"));
+        let (status, reason) = outcome(&step.events);
+        assert_eq!(status, "ERROR");
+        assert!(
+            reason.starts_with("Antigravity ended the turn without an answer."),
+            "{reason}"
+        );
+
+        let mut app = running();
+        app.step(&said("a", "Done."));
+        assert_eq!(
+            outcome(&app.step(&ended(4, "end_turn")).events).0,
+            "SUCCESS"
+        );
     }
 
     #[test]

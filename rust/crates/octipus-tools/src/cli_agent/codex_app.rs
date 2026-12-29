@@ -1,10 +1,10 @@
 //! A Codex run over `codex app-server` (JSON-RPC lines on stdio), which takes
-//! messages while a turn runs; `codex exec` does not.
+//! messages while a turn runs. It is Codex's only transport.
 //!
 //! [`CodexApp`] is the client side of one run: it opens the thread, starts the
 //! turn, steers it, and turns the server's notifications into the events of
-//! `codex exec --json`. Everything behind it (parser, usage, budgets) reads
-//! one format for both transports.
+//! `codex exec --json`, the format Octipus first read Codex in. Everything
+//! behind it (parser, usage, budgets) reads that one format.
 //!
 //! A steered message is read once Codex reports it as a `userMessage` item
 //! with our id ([`STEER_READ`]). A message whose turn ended without that was

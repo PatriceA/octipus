@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
-use octipus_models::js::{number_to_string, stringify, utf16_len};
+use octipus_models::js::{number_to_string, stringify};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -853,10 +853,6 @@ fn build_claude(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltComman
     })
 }
 
-fn json_str(s: &str) -> String {
-    stringify(&json!(s))
-}
-
 /// The instructions and the prompt in one text. A resumed thread has the
 /// instructions already and gets only their per-turn tail.
 fn codex_prompt(system: Option<&str>, resumed: bool, prompt: &str) -> String {
@@ -887,8 +883,7 @@ fn codex_namespace(c: &CliConnection) -> Result<(String, &[NamedServer]), String
     Ok((namespace, configured))
 }
 
-/// The thread settings of a run over `codex app-server`: what [`build_codex`]
-/// passes to `codex exec` as flags.
+/// The thread settings of a run over `codex app-server`.
 fn codex_app_launch(
     env: &BuildEnv<'_>,
     c: &CliConnection,
@@ -973,121 +968,30 @@ fn build_codex(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltCommand
         resolve_codex_sandbox_mode(settings.permission_mode.as_deref())?
     };
     let resumed = resume.filter(|r| !r.is_first_run);
-    if let Some(c) = connection
-        && env.var("OCTIPUS_CODEX_TRANSPORT").as_deref() != Some("exec")
-    {
-        let input = codex_prompt(system_prompt, resumed.is_some(), &prompt);
-        let extra = settings.extra_args.iter().flatten();
-        let mut launch = codex_app_launch(env, c, settings, &sandbox, model)?;
-        launch.resume = resumed.map(|r| r.id.clone());
-        launch
-            .input
-            .insert(0, json!({ "type": "text", "text": input }));
-        launch
-            .thread
-            .insert("ephemeral".into(), json!(resume.is_none()));
-        return Ok(BuiltCommand {
-            binary: "codex".into(),
-            args: std::iter::once("app-server".to_owned())
-                // The other allowed flag, `--color`, is for `exec` only.
-                .chain(extra.filter(|a| *a == "--strict-config").cloned())
-                .collect(),
-            codex_app: Some(launch),
-            ..BuiltCommand::default()
-        });
-    }
-    let mut args: Vec<String> = match resumed {
-        Some(r) => vec!["exec".into(), "resume".into(), r.id.clone()],
-        None => vec!["exec".into()],
+    // Codex runs over its app-server only. The bridge's MCP server and the
+    // run's scope are thread settings, so a run needs the connection.
+    let Some(c) = connection else {
+        return Err("Codex needs the Octipus bridge, which did not start".into());
     };
-    args.extend(["--skip-git-repo-check".into(), "--json".into()]);
-    if resume.is_none() {
-        args.push("--ephemeral".into());
-    }
-    // `codex exec resume` takes no --sandbox; the config override works on both.
-    if resumed.is_some() {
-        args.extend(["-c".into(), format!("sandbox_mode=\"{sandbox}\"")]);
-    } else {
-        args.extend(["--sandbox".into(), sandbox.clone()]);
-    }
-    if let Some(c) = connection.filter(|c| {
-        sandbox == "workspace-write" && !locked(Some(c)) && !c.writable_runtime_paths.is_empty()
-    }) {
-        args.extend([
-            "-c".into(),
-            format!(
-                "sandbox_workspace_write.writable_roots={}",
-                stringify(&json!(c.writable_runtime_paths))
-            ),
-        ]);
-    }
-    for feature in CODEX_NATIVE_SUBAGENT_FEATURES {
-        args.extend(["--disable".into(), feature.into()]);
-    }
-    if let Some(c) = connection {
-        let (namespace, configured) = codex_namespace(c)?;
-        let mut servers: Vec<String> = configured
-            .iter()
-            .map(|s| format!("{}={{enabled=false}}", json_str(&s.name)))
-            .collect();
-        let launch_args: Vec<String> = env.mcp.args.iter().map(|a| json_str(a)).collect();
-        let server = format!(
-            "{{ command = {}, args = [{}], env_vars = [\"OCTIPUS_AGENT_URL\", \"OCTIPUS_AGENT_KEY\"], default_tools_approval_mode = \"approve\", tool_timeout_sec = {CLI_BRIDGE_TOOL_TIMEOUT_SECONDS} }}",
-            json_str(&env.mcp.command),
-            launch_args.join(", ")
-        );
-        servers.push(format!("{namespace}={server}"));
-        args.extend([
-            "-c".into(),
-            format!("mcp_servers={{{}}}", servers.join(",")),
-        ]);
-    } else {
-        // `-c mcp_servers={}` merges; only skipping config.toml reaches zero servers.
-        args.push("--ignore-user-config".into());
-    }
-    if connection.is_some_and(|c| c.shell_guard) {
-        // Hooks from -c are untrusted until reviewed in the TUI, and exec
-        // skips untrusted hooks silently, hence the bypass.
-        args.extend([
-            "--dangerously-bypass-hook-trust".into(),
-            "-c".into(),
-            format!(
-                "hooks.PreToolUse=[{{ matcher = {}, hooks = [{{ type = \"command\", command = {} }}] }}]",
-                json_str(super::shell_guard::SHELL_GUARD_TOOL_MATCHER),
-                json_str(env.hook()?)
-            ),
-        ]);
-    }
-    for image in connection.map_or(&[][..], |c| c.images.as_slice()) {
-        args.extend(["--image".into(), image.path.clone()]);
-    }
-    if let Some(model) = model {
-        args.extend(["-c".into(), format!("model={}", json_str(&model))]);
-    }
-    if let Some(effort) = settings.effort.as_ref().filter(|e| !e.is_empty()) {
-        args.extend([
-            "-c".into(),
-            format!("model_reasoning_effort={}", json_str(effort)),
-        ]);
-    }
-    args.extend(settings.extra_args.iter().flatten().cloned());
-    let codex = |args: Vec<String>, stdin_prompt: Option<String>| BuiltCommand {
+    let input = codex_prompt(system_prompt, resumed.is_some(), &prompt);
+    let extra = settings.extra_args.iter().flatten();
+    let mut launch = codex_app_launch(env, c, settings, &sandbox, model)?;
+    launch.resume = resumed.map(|r| r.id.clone());
+    launch
+        .input
+        .insert(0, json!({ "type": "text", "text": input }));
+    launch
+        .thread
+        .insert("ephemeral".into(), json!(resume.is_none()));
+    Ok(BuiltCommand {
         binary: "codex".into(),
-        args,
-        stdin_prompt,
+        args: std::iter::once("app-server".to_owned())
+            // `--color` stays allowed for older settings; the app-server has no use for it.
+            .chain(extra.filter(|a| *a == "--strict-config").cloned())
+            .collect(),
+        codex_app: Some(launch),
         ..BuiltCommand::default()
-    };
-    if system_prompt.is_some_and(|s| !s.is_empty()) {
-        args.push("-".into());
-        let combined = codex_prompt(system_prompt, resumed.is_some(), &prompt);
-        return Ok(codex(args, Some(combined)));
-    }
-    if prompt.contains('\n') || utf16_len(&prompt) > 1024 {
-        args.push("-".into());
-        return Ok(codex(args, Some(prompt)));
-    }
-    args.push(prompt);
-    Ok(codex(args, None))
+    })
 }
 
 /// What `agy` reads to run on Google Cloud's application default credentials

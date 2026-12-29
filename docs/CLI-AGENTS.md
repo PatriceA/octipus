@@ -703,10 +703,11 @@ next request; a running command finishes first. `steering_delivered` means that
 Codex reported the message as read. A message that arrives as the turn ends starts
 a second turn in the same process. **Stop** asks Codex to interrupt its active
 turn and waits briefly for the final receipt before cleaning up the process.
-Resume uses the same vendor thread ID. Set the environment variable
-`OCTIPUS_CODEX_TRANSPORT=exec` and restart to go back to `codex exec`, where
-messages wait as described next. This switch goes away once the app-server has
-proven itself.
+Resume uses the same vendor thread ID. The app-server is the only Codex
+transport: `codex exec` and the `OCTIPUS_CODEX_TRANSPORT` switch were removed on
+2026-12-29. A Codex run needs the Octipus bridge, because the bridge's MCP
+server and the run's scope are thread settings; when the bridge does not start,
+the run ends with that reason instead of starting unscoped.
 
 Antigravity can do the same over the
 [Agent Client Protocol](https://agentclientprotocol.com); see
@@ -997,7 +998,7 @@ argument with a line break:
 
 | CLI | How the prompt arrives | Source |
 |---|---|---|
-| Codex | `codex exec … -` reads it from stdin | codex CLI |
+| Codex | `codex app-server`: an ephemeral thread (`thread/start`, approval policy `never`, the host's MCP servers off by name; when they cannot be listed, the call is refused) and one `turn/start` with the prompt as text input; the answer is the last agent message, with the turn's token usage | codex CLI |
 | Mistral Vibe | `vibe -p --output json …`: a bare `-p` reads the prompt from stdin | Vibe README ("With `-p` and no text, the prompt is read from stdin") |
 | Muse Code | Always tool-less (`run.toolset: []` in a config home of its own, no MCP server, nothing trusted). muse reads no prompt from stdin (`--prompt-file /dev/stdin` is refused as not a regular file), so the prompt goes in a 0600 file in a fresh directory, removed afterwards | muse 1.4.18, verified live: "unknown tool … Session tool ids: (none)" |
 | Antigravity | `agy --input-format stream-json --output-format stream-json`: one line `{"event":"user","message":{"content":"…"}}` on stdin; the answer is the `result` event's `response`, with token usage. `--print` takes the prompt only as its value and ignores stdin, so it is not used for these calls. | [Antigravity headless mode](https://antigravity.google/docs/cli/headless) |
@@ -1089,6 +1090,21 @@ Antigravity does not report which agent it loaded, so Octipus refuses every
 permission request for a tool that is not its own, and ends the run at the first
 such call. If Antigravity asks for a sign-in, run `agy acp --login` on the
 machine as the user Octipus runs as.
+
+`agy` 1.6.5 (checked against its changelog, not yet run here) changes these
+for Octipus:
+
+- **A failed model call sends no text over ACP.** Before 1.6.5 the reason came
+  as an answer starting with `⚠ agent executor error:`, and Octipus failed the
+  run with it. From 1.6.5 such a step sends nothing, so a turn that ends
+  without any answer now fails with "Antigravity ended the turn without an
+  answer"; run `agy` on the machine to see the reason. A turn that fails after
+  an earlier step answered can still look successful.
+- **Children that start together share the MCP schema cache safely.** Older
+  versions could lose the Octipus server's instructions when several `agy`
+  processes started at once, as parallel child agents do.
+- **stream-json** streams answer text as it arrives, and a cancelled run
+  reports the cancellation instead of ending as if the input had closed.
 
 ### What invalidates a stored session
 
@@ -1577,7 +1593,7 @@ times. The install's login is shown in the status panel. A personal ChatGPT
 account has its own quota record, separate from the user's API-key model.
 A recorded subscription reset can delay a run on that account. The numbers
 reflect the last report and can miss usage elsewhere. API-key sessions
-and the legacy `codex exec` path may provide no subscription windows.
+may provide no subscription windows.
 
 Separately, quota badges indicate blocks recorded by Octipus, not a remaining
 subscription balance. Grok, z.ai and Kimi use their actual quota-provider IDs,
