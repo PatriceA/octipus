@@ -44,8 +44,10 @@ It never shows:
 - the agent's thoughts, system messages or internal notes. In an answer,
   what `<think>`, `<thinking>` or `<reasoning>` tags enclose is left out, and so
   is everything before a closing tag that has no opening one, or after an
-  opening tag never closed. An answer that writes about these tags keeps its
-  words if it puts them in backticks or a code block;
+  opening tag never closed (if a closing tag stands inside such a block, what
+  follows the last one is shown). A tag counts as only written about, and is
+  ignored, when a backtick stands directly before and after it. Code blocks are
+  no exception: a tag in one is treated like any other;
 - settings, models, the workspace, or who you are;
 - addresses that are keys: invite, form, calendar feed, public media and other
   guest links, artifact share tokens and the name in an artifact's address are

@@ -1092,36 +1092,68 @@ async fn a_prompt_nobody_typed_is_not_shown() {
 async fn thoughts_with_one_tag_or_nested_tags_are_not_shown() {
     let (_pg, pool, app) = setup().await;
     let (_, guest) = link(&app, Value::Null).await;
-    // Answers that show the tags as code keep every word.
-    let kept = [
-        "Models write `</think>` after their thoughts.",
-        "A parser:\n```\n<think>\nexample\n</think>\n```\nDone.",
-        "~~~xml\n</thinking>\n~~~",
-        "Write ``a ` </think>`` to close, then go on.",
-    ];
-    for content in [
+    let answers = [
         // The opening tag was in the prompt.
-        "private-reasoning with `code`.</think>Answer one.",
-        "Answer two.\n\n<think>private-late",
-        "<think>a<think>private-nested</think>private-after</think>Answer three.",
-        "<reasoning>private-why</reasoning>Answer four.",
-        "Answer `five`. <thinking>private `tick</thinking>",
-    ]
-    .iter()
-    .chain(&kept)
-    {
+        (
+            "private-reasoning with `code`.</think>Answer one.",
+            "Answer one.",
+        ),
+        ("Answer two.\n\n<think>private-late", "Answer two."),
+        (
+            "<think>a<think>private-nested</think>private-after</think>Answer three.",
+            "Answer three.",
+        ),
+        (
+            "<reasoning>private-why</reasoning>Answer four.",
+            "Answer four.",
+        ),
+        (
+            "Answer `five`. <thinking>private `tick</thinking>",
+            "Answer `five`.",
+        ),
+        // A tag between backticks is written about, also inside a thought.
+        (
+            "<think>about the `<think>` tag</think>Answer six.",
+            "Answer six.",
+        ),
+        (
+            "Models write `<think>` and `</think>` around thoughts.",
+            "Models write `<think>` and `</think>` around thoughts.",
+        ),
+        // A tag written bare inside a thought: what follows its end shows,
+        // up to a next block.
+        (
+            "<think>should I write <think> literally? no.</think>Answer seven.",
+            "Answer seven.",
+        ),
+        (
+            "<think><think>private</think>Answer eight.<think>private-next",
+            "Answer eight.",
+        ),
+        // Backticks and fences pair nothing up.
+        (
+            "PRIVATE the file `config is off.</think>\nRun `make` now.",
+            "Run `make` now.",
+        ),
+        (
+            "PRIVATE:\n```sh\nprivate-cmd\n</think>\nUse this:\n```\nmake\n```",
+            "Use this:\n```\nmake\n```",
+        ),
+        (
+            "Press the ` key. <think>PRIVATE `secret` PRIVATE</think> Done.",
+            "Press the ` key.  Done.",
+        ),
+        // Code blocks get no exception.
+        (
+            "A parser:\n```\n<think>\nexample\n</think>\n```\nDone.",
+            "A parser:\n```\n\n```\nDone.",
+        ),
+    ];
+    for (content, _) in answers {
         message(&pool, CHAT, "assistant", content, Some("a"), json!({})).await;
     }
-    let mut shown = vec![
-        BEFORE[0],
-        BEFORE[1],
-        "Answer one.",
-        "Answer two.",
-        "Answer three.",
-        "Answer four.",
-        "Answer `five`.",
-    ];
-    shown.extend(kept);
+    let mut shown = BEFORE.to_vec();
+    shown.extend(answers.map(|(_, shown)| shown));
     assert_eq!(words(&app, &guest).await, shown);
 }
 
