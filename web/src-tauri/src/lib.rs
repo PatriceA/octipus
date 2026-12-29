@@ -7,6 +7,8 @@ mod away;
 #[cfg(desktop)]
 mod companion;
 #[cfg(desktop)]
+mod desk_pet;
+#[cfg(desktop)]
 mod links;
 #[cfg(desktop)]
 mod quick_ask;
@@ -103,6 +105,12 @@ pub fn run() {
             Some(vec![STARTED_AT_LOGIN_ARG]),
         ))
         .on_window_event(|window, event| {
+            if window.label() == desk_pet::LABEL {
+                if let tauri::WindowEvent::Moved(to) = event {
+                    desk_pet::moved(window, *to);
+                }
+                return;
+            }
             // Closing the window keeps the companion in the tray, still notifying.
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() != companion::MAIN_WINDOW {
@@ -113,6 +121,7 @@ pub fn run() {
                     companion::hide_main(window.app_handle());
                 } else {
                     quick_ask::discard(window.app_handle());
+                    desk_pet::quit(window.app_handle());
                 }
             }
         })
@@ -128,7 +137,13 @@ pub fn run() {
             quick_ask::quick_ask_hide,
             quick_ask::quick_ask_show,
             quick_ask::quick_ask_focus,
-            quick_ask::quick_ask_open
+            quick_ask::quick_ask_open,
+            desk_pet::desk_pet_update,
+            desk_pet::desk_pet_status,
+            desk_pet::desk_pet_set,
+            desk_pet::desk_pet_view,
+            desk_pet::desk_pet_open,
+            desk_pet::desk_pet_drag
         ]);
     #[cfg(mobile)]
     let builder = builder.invoke_handler(tauri::generate_handler![get_backend_url, set_backend_url]);
@@ -156,6 +171,7 @@ pub fn run() {
             {
                 companion::setup(app.handle())?;
                 away::setup(app.handle());
+                desk_pet::setup(app.handle());
                 links_setup(app.handle());
                 // Started at login: straight to the tray.
                 if std::env::args().any(|arg| arg == STARTED_AT_LOGIN_ARG) {

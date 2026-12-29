@@ -24,6 +24,7 @@ export const ArtifactsViewPage = lazy(() => import('./app/artifacts/view/page'))
 export const ChatPage = lazy(() => import('./app/chat/page'));
 export const CompanionPage = lazy(() => import('./app/companion/page'));
 export const QuickAskPage = lazy(() => import('./app/quick-ask/page'));
+export const DeskPetPage = lazy(() => import('./app/desk-pet/page'));
 export const DocumentsPage = lazy(() => import('./app/documents/page'));
 export const EmailPage = lazy(() => import('./app/email/page'));
 export const MailPage = lazy(() => import('./app/mail/page'));

@@ -9,6 +9,13 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Desk pet.** The desktop app can keep your companion on screen in a small
+  window on top of the others: a badge shows what waits for you and a click
+  opens it, it sleeps in a corner when the companion dozes, and there is no
+  window while an app is full-screen. Off until you switch it on in the tray
+  menu or on the Persona page. On Wayland it cannot stay on top or keep its
+  place. Tried on Linux under a virtual display only. See
+  [DESKTOP.md](docs/DESKTOP.md#desk-pet).
 - **Guest links.** Session tools → Share makes a read-only link to one of your
   chats for someone without an account, for 24 hours. Anyone who has it can read
   the title and the text of your and the assistant's messages. A guest can leave
