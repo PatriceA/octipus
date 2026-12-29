@@ -777,21 +777,31 @@ fn found_at(found: &regex::Captures<'_>) -> usize {
     found.get(0).map_or(0, |all| all.start())
 }
 
-/// The word `before` ends with.
-fn last_word(before: &str) -> &str {
-    before
-        .rsplit(|c: char| {
-            !c.is_ascii() || c.is_ascii_whitespace() || "()<>[]{}\"'`|,;=*!".contains(c)
-        })
-        .next()
-        .unwrap_or_default()
-        .trim_start_matches('_')
+/// The longest word looked at: a scheme and a host fit well in it.
+const MAX_WORD: usize = 300;
+
+/// The word `before` ends with, or `None` for one longer than [`MAX_WORD`]:
+/// an answer may hold any number of addresses in one word, and each is looked
+/// at, so none may cost the whole word.
+fn last_word(before: &str) -> Option<&str> {
+    let mut from = before.len().saturating_sub(MAX_WORD);
+    while !before.is_char_boundary(from) {
+        from += 1;
+    }
+    let mut words = before[from..].rsplit(|c: char| {
+        !c.is_ascii() || c.is_ascii_whitespace() || "()<>[]{}\"'`|,;=*!".contains(c)
+    });
+    let word = words.next().unwrap_or_default();
+    (from == 0 || words.next().is_some()).then(|| word.trim_start_matches('_'))
 }
 
 /// Whether a route after `before` stands in an address and not in a file's
 /// path: from the root, under `api`, or after a scheme or a host.
 fn in_address(before: &str) -> bool {
-    let word = last_word(before);
+    // A word too long to look through is taken for an address.
+    let Some(word) = last_word(before) else {
+        return true;
+    };
     let first = word.split('/').next().unwrap_or_default();
     word.is_empty()
         || word.starts_with('/')
@@ -804,7 +814,9 @@ fn in_address(before: &str) -> bool {
 /// Whether a `/` after `before` begins an address's path: at a word's start,
 /// after a host, or under `__artifacts__`; not inside a file's path.
 fn opens_path(before: &str) -> bool {
-    let word = last_word(before);
+    let Some(word) = last_word(before) else {
+        return true;
+    };
     if word.is_empty() || word.ends_with(':') || word.ends_with("__artifacts__") {
         return true;
     }
@@ -1104,6 +1116,18 @@ mod tests {
         ] {
             assert_eq!(shown_title(path).as_deref(), Some(path));
         }
+    }
+
+    /// A guest reads with no sign-in: an answer must not cost its square.
+    #[test]
+    fn many_addresses_in_one_word_are_redacted_in_linear_time() {
+        let text = "/a/b?".repeat(40_000);
+        let started = std::time::Instant::now();
+        let shown = without_artifact_names(&text);
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(10), "{took:?}");
+        // Also in a word too long to look through.
+        assert!(shown.starts_with("/a/[removed]?") && shown.ends_with("/a/[removed]?"));
     }
 
     #[test]
