@@ -81,6 +81,7 @@ Excel attachments include the workbook name, worksheet names and original
 row numbers and column letters. When a worksheet cannot be read, the chat
 receives an incomplete-workbook error naming that sheet. The same check
 applies when `vision__read_document_text` reads the attachment on demand.
+Formulas without a stored result are reported by cell address.
 
 All files of one message share a text budget: about a quarter of the model's
 context window, between 8 KB and 256 KB. Small files stay whole and the large

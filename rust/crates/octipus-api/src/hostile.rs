@@ -306,9 +306,7 @@ fn a_small_spreadsheet_does_not_take_much_memory() {
     let far = documents_worker::office_texts(&workbook(&sheet(&[("A1", "1"), ("CQ1048576", "2")])));
     let far = far[2].as_ref().unwrap();
     assert!(
-        far.contains("Source row (header row 1) | 1 [A]")
-            && far.contains("| 1048576 |")
-            && far.ends_with("| 2 |"),
+        far.contains("A1: 1") && far.ends_with("CQ1048576: 2"),
         "{far:.200}"
     );
     let blown_up = workbook(&format!(

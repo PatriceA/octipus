@@ -124,10 +124,14 @@ Extracted tables identify the workbook and sheet, use the first populated row
 as the table header, and keep the original Excel row numbers and column letters.
 Blank rows can be omitted from the table without renumbering later rows. Empty
 worksheets and non-worksheet tabs such as charts are identified separately.
+Wide sheets and long rows use individually addressed cells so the coordinates
+stay with the values in search results.
 
 If the worker cannot read a worksheet, the upload reports the workbook as
 incomplete and names the unreadable sheet. The original file stays available
-for download. Repair the workbook and upload it again to make it searchable.
+for download. A formula with no cached result also reports its cell address.
+Recalculate and save a workbook with missing formula results before uploading
+it again.
 This applies to new extraction. Files indexed before this change need to be
 uploaded again to get worksheet coverage checks and source coordinates.
 

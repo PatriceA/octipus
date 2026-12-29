@@ -8,8 +8,8 @@ labels reflect blast radius, not contract guarantees.
 ## Unreleased
 
 - Documents and chat attachments report incomplete Excel workbooks and name
-  unreadable worksheets. Extracted tables retain their source worksheet, row
-  numbers and column letters.
+  unreadable worksheets or formulas without a stored result. Extracted text
+  retains source worksheet names and cell coordinates, including in wide sheets.
 
 ## v0.9.0 — The Rust backend (2026-12-29)
 

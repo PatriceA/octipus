@@ -32,6 +32,14 @@ fn unreadable(e: impl std::fmt::Display) -> SheetError {
     SheetError::Unreadable(e.to_string())
 }
 
+fn missing_formula_result((row, col): (u32, u32)) -> SheetError {
+    unreadable(format!(
+        "Formula at {}{} has no cached result. Recalculate and save the workbook",
+        column_letters(col as usize),
+        u64::from(row) + 1
+    ))
+}
+
 /// What is left of the limits.
 struct Left {
     cells: usize,
@@ -122,7 +130,7 @@ impl Book {
     /// and column stays within the limits too.
     ///
     /// # Errors
-    /// It cannot be read, or is too large.
+    /// It cannot be read, is too large, or has a formula without a cached result.
     pub fn rows(&mut self, name: &str) -> Result<Rows, SheetError> {
         let mut rows = Rows::new();
         let left = &mut self.left;
@@ -141,8 +149,14 @@ impl Book {
         match &mut self.sheets {
             Sheets::Xlsx(book) => {
                 let mut cells = book.worksheet_cells_reader(name).map_err(unreadable)?;
-                while let Some(cell) = cells.next_cell().map_err(unreadable)? {
-                    add(cell.get_position(), cell.get_value().clone())?;
+                while let Some(cell) = cells
+                    .next_cell_with_formula_metadata()
+                    .map_err(unreadable)?
+                {
+                    if cell.formula.is_some() && cell.value == DataRef::Empty {
+                        return Err(missing_formula_result(cell.pos));
+                    }
+                    add(cell.pos, cell.value)?;
                 }
             }
             Sheets::Xlsb(book) => {
@@ -154,12 +168,22 @@ impl Book {
             // `check_xls` counted these.
             Sheets::Xls(book) => {
                 let range = book.worksheet_range(name).map_err(unreadable)?;
+                let formulas = book.worksheet_formula(name).map_err(unreadable)?;
+                let absolute = |row: usize, col: usize, (top, first): (u32, u32)| {
+                    let place = |at, from| u32::try_from(at).unwrap_or(u32::MAX) + from;
+                    (place(row, top), place(col, first))
+                };
+                let origin = formulas.start().unwrap_or_default();
+                for (row, col, _) in formulas.used_cells() {
+                    let pos = absolute(row, col, origin);
+                    if matches!(range.get_value(pos), None | Some(Data::Empty)) {
+                        return Err(missing_formula_result(pos));
+                    }
+                }
                 let (top, first) = range.start().unwrap_or_default();
                 for (row, col, value) in range.used_cells() {
-                    let place = |at: usize, from: u32| u32::try_from(at).unwrap_or(u32::MAX) + from;
-                    rows.entry(place(row, top))
-                        .or_default()
-                        .insert(place(col, first), value.clone());
+                    let (row, col) = absolute(row, col, (top, first));
+                    rows.entry(row).or_default().insert(col, value.clone());
                 }
                 return Ok(rows);
             }

@@ -1031,6 +1031,8 @@ fn sheet_text(bytes: Vec<u8>, filename: &str) -> Result<String, String> {
     Ok(sections.join("\n").trim_end().to_owned())
 }
 
+type RenderedRow = (u64, BTreeMap<u32, String>);
+
 fn sheet_table(rows: octipus_tools::data::sheets::Rows) -> Option<String> {
     use octipus_tools::data::sheets::column_letters;
     use std::fmt::Write as _;
@@ -1057,6 +1059,12 @@ fn sheet_table(rows: octipus_tools::data::sheets::Rows) -> Option<String> {
         .max()
         .copied()?;
     let ((header_row, header), body) = rows.split_first()?;
+    let columns = (last - first) as usize + 1;
+    let separator = 1 + " --- |".len() * (columns + 1);
+    let header_budget = octipus_rag::SOFT_MAX_CHARS / 4;
+    if separator >= header_budget {
+        return Some(sheet_cells(&rows));
+    }
     let mut table = format!("| Source row (header row {header_row}) |");
     for col in first..=last {
         let letter = column_letters(col as usize);
@@ -1066,9 +1074,23 @@ fn sheet_table(rows: octipus_tools::data::sheets::Rows) -> Option<String> {
             let _ = write!(table, " {letter} |");
         }
     }
+    // The chunker only repeats headers up to a quarter of a chunk. A row
+    // that exceeds the space below the header can also lose its coordinates.
+    let header_size = table.len() + 1 + separator;
+    let fits = header_size <= header_budget
+        && body.iter().all(|(row_number, cells)| {
+            let row_size = 4
+                + row_number.to_string().len()
+                + 3 * columns
+                + cells.values().map(String::len).sum::<usize>();
+            header_size + 1 + row_size <= octipus_rag::SOFT_MAX_CHARS / 2
+        });
+    if !fits {
+        return Some(sheet_cells(&rows));
+    }
     table.push('\n');
     table.push('|');
-    for _ in 0..=(last - first + 1) {
+    for _ in 0..=columns {
         table.push_str(" --- |");
     }
     table.push('\n');
@@ -1081,6 +1103,34 @@ fn sheet_table(rows: octipus_tools::data::sheets::Rows) -> Option<String> {
         table.push('\n');
     }
     Some(table)
+}
+
+/// Each cell or fragment fits in a search chunk with its own address.
+fn sheet_cells(rows: &[RenderedRow]) -> String {
+    use octipus_tools::data::sheets::column_letters;
+    use std::fmt::Write as _;
+
+    let fragment_bytes = octipus_rag::SOFT_MAX_CHARS / 2 - 64;
+    let mut text = String::new();
+    for (row, cells) in rows {
+        for (&col, value) in cells {
+            let col = column_letters(col as usize);
+            let mut rest = value.as_str();
+            let mut part = 1;
+            while !rest.is_empty() {
+                let end = rest.floor_char_boundary(fragment_bytes);
+                let (fragment, remainder) = rest.split_at(end);
+                if part == 1 {
+                    let _ = write!(text, "{col}{row}: {fragment}\n\n");
+                } else {
+                    let _ = write!(text, "{col}{row} (part {part}): {fragment}\n\n");
+                }
+                rest = remainder;
+                part += 1;
+            }
+        }
+    }
+    text
 }
 
 /// What each reader makes of one Office file, for `crate::hostile`.
@@ -1773,18 +1823,32 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn finance_workbook(actuals_readable: bool) -> Vec<u8> {
-        let worksheet = |marketing, travel| {
+        finance_workbook_with_actuals(actuals_readable.then_some("<f>SUM(C1:C4)</f><v>12000</v>"))
+    }
+
+    fn finance_workbook_with_actuals(marketing_cell: Option<&str>) -> Vec<u8> {
+        let worksheet = |marketing_cell, travel| {
             format!(
                 r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
                 <row r="3"><c r="B3" t="inlineStr"><is><t>Category</t></is></c><c r="C3" t="inlineStr"><is><t>EUR</t></is></c></row>
-                <row r="5"><c r="B5" t="inlineStr"><is><t>Marketing</t></is></c><c r="C5"><v>{marketing}</v></c></row>
+                <row r="5"><c r="B5" t="inlineStr"><is><t>Marketing</t></is></c><c r="C5">{marketing_cell}</c></row>
                 <row r="9"><c r="B9" t="inlineStr"><is><t>Travel</t></is></c><c r="C9"><v>{travel}</v></c></row>
                 </sheetData></worksheet>"#
             )
         };
-        let budget = worksheet(10_000, 5_000);
-        let actuals = worksheet(12_000, 4_500);
+        let budget = worksheet("<v>10000</v>", 5_000);
+        let actuals = marketing_cell.map(|cell| worksheet(cell, 4_500));
         let mut files = vec![
+            (
+                "[Content_Types].xml",
+                r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>"#,
+            ),
+            (
+                "_rels/.rels",
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                <Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+                </Relationships>"#,
+            ),
             (
                 "xl/workbook.xml",
                 r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>
@@ -1808,10 +1872,70 @@ pub(crate) mod tests {
             ),
             ("xl/chartsheets/sheet1.xml", "<chartsheet/>"),
         ];
-        if actuals_readable {
-            files.push(("xl/worksheets/sheet2.xml", actuals.as_str()));
+        if let Some(actuals) = actuals.as_deref() {
+            files.push(("xl/worksheets/sheet2.xml", actuals));
         }
         zip_of(&files)
+    }
+
+    #[test]
+    fn an_uncalculated_formula_makes_a_mixed_workbook_incomplete() {
+        for formula in [
+            "<f>SUM(C1:C4)</f>",
+            "<f>SUM(C1:C4)</f><v/>",
+            r#"<f t="shared" si="0"/>"#,
+        ] {
+            let bytes = finance_workbook_with_actuals(Some(formula));
+            let error = sheet_text(bytes, "Finance.xlsx").unwrap_err();
+            assert!(error.contains("is incomplete"), "{error}");
+            assert!(
+                error.contains("\"Actuals\" (Formula at C5 has no cached result"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn wide_sheet_chunks_keep_the_address_of_every_value() {
+        use calamine::Data;
+        use octipus_tools::data::sheets::{Rows, column_letters};
+
+        let rows: Rows = (0..35)
+            .map(|row| {
+                let cells = (0..12)
+                    .map(|col| {
+                        let value = if row == 0 {
+                            "Duplicate Category".to_owned()
+                        } else {
+                            format!("value-{row}-{col}")
+                        };
+                        (col, Data::String(value))
+                    })
+                    .collect();
+                (row, cells)
+            })
+            .collect();
+        let table = sheet_table(rows).unwrap();
+        let chunks = octipus_rag::chunk_markdown(&format!(
+            "# Workbook: \"Finance.xlsx\"\n\n## Sheet: \"Wide\"\n\n{table}"
+        ));
+        assert!(chunks.len() > 2);
+        let lines: std::collections::HashSet<_> = chunks
+            .iter()
+            .flat_map(|chunk| {
+                assert_eq!(
+                    chunk.section_path,
+                    ["Workbook: \"Finance.xlsx\"", "Sheet: \"Wide\""]
+                );
+                chunk.content.lines()
+            })
+            .collect();
+        for row in 1..35 {
+            for col in 0..12 {
+                let address = format!("{}{}", column_letters(col), row + 1);
+                assert!(lines.contains(format!("{address}: value-{row}-{col}").as_str()));
+            }
+        }
     }
 
     #[test]
