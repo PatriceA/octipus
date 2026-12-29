@@ -3046,7 +3046,7 @@ export default function ChatPage() {
             <ScheduleProposal key={activeSessionId} sessionId={activeSessionId} refreshKey={distillNudgeRefresh[activeSessionId] ?? 0} />
           )}
           {activeSessionId && !remoteWorkspace && (
-            <GuestWaiting key={activeSessionId} sessionId={activeSessionId} readOnly={impersonating} />
+            <GuestWaiting key={`guest:${activeSessionId}`} sessionId={activeSessionId} readOnly={impersonating} />
           )}
           {attachedFiles.length > 0 && <div className="mb-2 flex flex-wrap items-center gap-1.5">
             {attachedFiles.map(file => <span key={file.path} title={file.path}
