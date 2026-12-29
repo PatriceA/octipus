@@ -9,8 +9,7 @@
 //! stopped before the test ends (and spawned `kill_on_drop`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-#[path = "../../octipus-tools/tests/common/saved.rs"]
-mod saved;
+use crate::saved;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};

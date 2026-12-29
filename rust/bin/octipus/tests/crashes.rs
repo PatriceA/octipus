@@ -4,12 +4,9 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../../crates/octipus-api/tests/common/mod.rs"]
-mod common;
-#[path = "../../../crates/octipus-models/tests/common/fake_provider.rs"]
-mod fake_provider;
-#[path = "server/mod.rs"]
-mod server;
+use crate::common;
+use crate::fake_provider;
+use crate::server;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};

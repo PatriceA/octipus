@@ -16,9 +16,8 @@
     clippy::needless_pass_by_value
 )]
 
-mod gateway_common;
-#[path = "../../octipus-tools/tests/common/saved.rs"]
-mod saved;
+use crate::gateway_common;
+use crate::saved;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;

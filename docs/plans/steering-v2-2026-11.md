@@ -218,11 +218,25 @@ the events of `codex exec --json`, so parser, usage and budgets are unchanged.
 - **Model and effort** are fixed when the thread opens; a steer carries text only.
 - **`/stop`** ends the process as before; `turn/interrupt` is not used.
 
-Open:
-- the acceptance workflows with a real account, then step 4 (remove `exec`);
-- step 5, limits and login. A spent limit already arrives with an error code
-  (`usageLimitExceeded`), without a reset time;
-- Codex's own approval requests in the Octipus approval dialog.
+### Remaining S3 work, 2026-12-28
+
+- **Stop:** the runner sends `turn/interrupt` for the active turn and waits
+  up to two seconds for its final event before process cleanup. Unread
+  steering is kept for the caller.
+- **Approvals:** eligible native command and file requests reach the attended
+  install administrator through Octipus approvals. Isolated and read-only
+  turns use the scoped bridge.
+- **Limits and sign-in:** the app-server supplies current windows and reset
+  times. My models starts personal ChatGPT device sign-in in the owner's
+  isolated Codex home. That login has a separate quota key from API-key rows.
+- **Local subscription smoke:** Codex 0.179.0 returned a quota window, read
+  steering in the existing turn on `gpt-6.2-sol`, reported an interrupted
+  turn after cancellation, and recalled prior context after a new process
+  resumed the same thread. Protocol and subprocess regressions exercise
+  approvals and unread steering.
+- **Compatibility fallback:** keep `OCTIPUS_CODEX_TRANSPORT=exec` until the
+  full linked acceptance workflows run against the managed Rust integration
+  with a live account.
 
 ## S4. Claude delivery without an interrupt (fixes G2, eases G3)
 
@@ -876,8 +890,7 @@ flavors in `octipus-tools/src/cli_agent/acp.rs`):
 - Strategy 1: Copilot (`MidTurn::Steering`, since 1.0.129) sends
   `_session/steering`. When the answer is not `injected`, the message goes
   again as a prompt once no turn runs, so nothing is lost.
-- Strategy 2: Antigravity (`MidTurn::Prompt`, since 1.5), behind
-  `OCTIPUS_ANTIGRAVITY_TRANSPORT=acp` (F4). Measured with `agy` 1.6.3, the
+- Strategy 2: Antigravity (`MidTurn::Prompt`, since 1.5). Measured with `agy` 1.6.3, the
   first prompt is answered at once and the second one joins the running turn
   and answers for it. While a permission question is open the prompt is
   refused, and Octipus sends it again.
@@ -892,22 +905,21 @@ flavors in `octipus-tools/src/cli_agent/acp.rs`):
 
 What is still open belongs to F3 and F4, not here:
 
-- The minimum version (`Flavor::since`) is only named in the error shown when
-  no session opens. Nothing checks it at start.
+- The general ACP adapter names `Flavor::since` when no session opens. The
+  Antigravity default uses the separate verified private-MCP threshold below.
 - Cursor and OpenCode are not added yet.
-- Antigravity on ACP is off by default because of its 3-minute limit on a
-  tool call. A lead, to try in a local session with a Google account
-  (2026-12-28): Antigravity's MCP documentation has `timeoutSeconds` per
-  server in `mcp_config.json` (a positive value replaces the 180 s per-call
-  limit, a negative one turns it off), and users report that it works
-  (antigravity-cli issue #780). Over ACP, Octipus passes its server in
-  `session/new`, which has no such field. Registering it instead in the
-  private home's `<ANTIGRAVITY_GEMINI_DIR>/config/mcp_config.json` with
-  `timeoutSeconds: 7200` (the stream-json limit) may lift the limit. To
-  check: whether `agy acp` loads that file next to the session's servers,
-  whether the `octipus-managed` agent then sees the server, and whether a
-  tool call of more than 3 minutes comes back. If all three hold, the
-  `wait_for_tool` workaround and the default-off switch can go.
+- Antigravity defaults to the private MCP configuration in ACP for stable
+  `agy` 1.6.4 and newer. A local `agy` 1.6.4 run using its existing Google
+  login loaded the managed agent with an empty `session/new.mcpServers` list.
+  A 185-second MCP tool started at 3.7 seconds and completed at 188.7 seconds
+  with `timeoutSeconds: 7200`. A 2-second control interrupted a 3-second call
+  exactly 2 seconds after it began. In separate turns using the same private
+  configuration, a second prompt sent during an active tool reached the model
+  after that tool completed, and `session/cancel` ended an active tool turn
+  with `stopReason: cancelled`. These were direct, bounded ACP probes with a
+  local test tool. The Octipus browser-to-backend acceptance remains part of F4.
+  Older or unrecognized versions keep stream-json by default and the legacy
+  ACP `wait_for_tool` flow when explicitly opted in.
 
 ## S11. Steering in group channels and rooms (decided 2026-12-27)
 

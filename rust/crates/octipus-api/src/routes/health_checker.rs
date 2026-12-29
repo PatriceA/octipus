@@ -419,8 +419,7 @@ impl<'a> Probes<'a> {
             }
             "local-engine" => {
                 let installed = super::local_engine::supervisor()
-                    .ok()
-                    .and_then(|engine| engine.engine_binary_path())
+                    .engine_binary_path()
                     .is_some_and(|b| b.exists());
                 if installed {
                     Health::up(None)
@@ -1005,7 +1004,7 @@ pub(crate) async fn detailed(
             json!({ "error": "Authentication required" }),
         ));
     };
-    let version = super::plugin_market::index::app_version();
+    let version = octipus_core::install::version();
     if !user.is_admin {
         return Ok(Reply::ok(json!({ "status": "ok", "version": version })));
     }

@@ -11,8 +11,7 @@
 // Test-only helpers outside #[test] fns panic on setup failure by design.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../../crates/octipus-db/tests/common/mod.rs"]
-mod common;
+use crate::db_common as common;
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};

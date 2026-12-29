@@ -7,7 +7,7 @@
 //! (nextest), so the in-memory markers start at 0 like Node's.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-mod common;
+use crate::common;
 
 use std::collections::HashMap;
 use std::io::Read as _;

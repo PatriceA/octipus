@@ -5,7 +5,7 @@
 //! `octipus-rust-test=1` and is removed at the end of the test.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use std::net::SocketAddr;
 use std::sync::Arc;

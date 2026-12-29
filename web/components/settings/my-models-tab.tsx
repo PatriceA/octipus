@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Cpu, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
 import { personalCliCredential, PROVIDER_TERMS_URL } from '@/lib/subscription-login';
 import type { PersonalModelSummary, PersonalModelsResponse } from '../../../src/shared/types';
 
@@ -19,6 +20,43 @@ import type { PersonalModelSummary, PersonalModelsResponse } from '../../../src/
 
 const CUSTOM_PROVIDERS = new Set(['custom-openai', 'custom-anthropic', 'custom-gemini']);
 const SLUG = /^[a-z0-9-]{1,40}$/;
+
+type CodexLogin =
+  | { status: 'idle' | 'starting' | 'cancelling' | 'ready' }
+  | { status: 'pending'; verificationUrl: string; userCode: string }
+  | { status: 'failed'; message: string };
+
+function activeLogin(login: CodexLogin | undefined): boolean {
+  return login?.status === 'starting' || login?.status === 'pending' || login?.status === 'cancelling';
+}
+
+function CodexSignIn({ login, error, busy, onStart, onCancel }: {
+  login?: CodexLogin;
+  error: Error | null;
+  busy: boolean;
+  onStart: () => void;
+  onCancel: () => void;
+}) {
+  const active = activeLogin(login);
+  return <section aria-label="Personal Codex account" className="space-y-2 rounded-lg border border-outline-variant p-3 text-sm">
+    <h4 className="font-medium">Personal Codex account</h4>
+    <p className="text-xs text-on-surface-variant">This sign-in applies to your personal Codex models that use ChatGPT.</p>
+    {login?.status === 'pending' && <div className="space-y-2">
+      <p>Enter this code on the OpenAI verification page:</p>
+      <code className="block select-all font-mono font-semibold">{login.userCode}</code>
+      <a href="https://auth.openai.com/codex/device" target="_blank" rel="noreferrer" className="text-primary underline">Open verification page</a>
+    </div>}
+    {login?.status === 'ready' && <p role="status">Signed in to Codex.</p>}
+    {login?.status === 'starting' && <p role="status">Starting Codex sign-in…</p>}
+    {login?.status === 'cancelling' && <p role="status">Cancelling Codex sign-in…</p>}
+    {login?.status === 'failed' && <p role="alert" className="text-error">{login.message}</p>}
+    {error && <p role="alert" className="text-error">{error.message}</p>}
+    <button type="button" className="rounded border border-outline-variant px-3 py-1.5 text-primary disabled:opacity-50" disabled={busy || login?.status === 'cancelling'}
+      onClick={active ? onCancel : onStart}>
+      {active ? 'Cancel sign-in' : login?.status === 'ready' ? 'Sign in again' : 'Sign in with ChatGPT'}
+    </button>
+  </section>;
+}
 
 function LaneCheckboxes({ topics, value, onChange, idPrefix }: {
   topics: string[];
@@ -78,6 +116,7 @@ function ModelRow({ model, topics, onError }: { model: PersonalModelSummary; top
           {model.label || model.slug}
           <span className="text-on-surface-variant"> · {model.provider} · {model.modelId}</span>
           {model.endpoint && <span className="text-on-surface-variant"> · {model.endpoint}</span>}
+          {model.codexChatGpt && <span className="text-on-surface-variant"> · ChatGPT account</span>}
           {!model.isEnabled && <span className="text-on-surface-variant"> · disabled</span>}
         </span>
         <label className="flex items-center gap-1.5 text-xs text-on-surface-variant">
@@ -91,7 +130,7 @@ function ModelRow({ model, topics, onError }: { model: PersonalModelSummary; top
         </label>
         <button
           type="button"
-          onClick={() => { if (confirm(`Delete ${model.label || model.slug}? Its key is deleted too.`)) remove.mutate(); }}
+          onClick={() => { if (confirm(`Delete ${model.label || model.slug}?${model.hasKey ? " Its key is deleted too." : ""}`)) remove.mutate(); }}
           aria-label={`Delete ${model.slug}`}
           title="Delete model"
           className="text-on-surface-variant/60 hover:text-error cursor-pointer"
@@ -142,6 +181,8 @@ export function MyModelsTab() {
   const [endpoint, setEndpoint] = useState('');
   const [key, setKey] = useState('');
   const [lanes, setLanes] = useState<string[]>([]);
+  const [useChatGpt, setUseChatGpt] = useState(false);
+  const userId = useAuth().user?.id;
 
   const { data, isLoading } = useQuery({
     queryKey: ['me', 'models'],
@@ -152,26 +193,46 @@ export function MyModelsTab() {
   const models = data?.models ?? [];
   const chosenProvider = provider || providers[0] || '';
   const isCustom = CUSTOM_PROVIDERS.has(chosenProvider);
+  const codexModel = chosenProvider === 'cli' && /^cli\/codex(?:-cli)?(?:\/|$)/.test(modelId.trim());
+  const codexChatGpt = codexModel && useChatGpt;
+  const showCodexLogin = codexChatGpt || models.some(model => model.codexChatGpt);
+  const loginKey = ['me', 'codex-login', userId];
+  const login = useQuery({
+    queryKey: loginKey,
+    queryFn: () => api.get<CodexLogin>('/me/models/codex/login'),
+    enabled: !!userId && showCodexLogin,
+    gcTime: 0,
+    refetchInterval: query => activeLogin(query.state.data) ? 1500 : false,
+  });
+  const beginLogin = useMutation({
+    mutationFn: () => api.post<CodexLogin>('/me/models/codex/login'),
+    onSuccess: status => queryClient.setQueryData(loginKey, status),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: loginKey }),
+  });
+  const cancelLogin = useMutation({
+    mutationFn: () => api.delete<CodexLogin>('/me/models/codex/login'),
+    onSuccess: status => queryClient.setQueryData(loginKey, status),
+  });
 
   const create = useMutation({
     mutationFn: () => api.post('/me/models', {
       slug,
       provider: chosenProvider,
       modelId: modelId.trim(),
-      key,
+      ...(codexChatGpt ? { codexChatGpt: true } : { key }),
       ...(label.trim() ? { label: label.trim() } : {}),
       ...(isCustom ? { endpoint: endpoint.trim() } : {}),
       topics: lanes,
     }),
     onSuccess: () => {
       setError(null);
-      setSlug(''); setModelId(''); setLabel(''); setEndpoint(''); setKey(''); setLanes([]);
+      setSlug(''); setModelId(''); setLabel(''); setEndpoint(''); setKey(''); setLanes([]); setUseChatGpt(false);
       queryClient.invalidateQueries({ queryKey: ['me', 'models'] });
     },
     onError: (err: Error) => setError(err.message),
   });
 
-  const canCreate = SLUG.test(slug) && !!chosenProvider && !!modelId.trim() && !!key && (!isCustom || !!endpoint.trim());
+  const canCreate = SLUG.test(slug) && !!chosenProvider && !!modelId.trim() && (codexChatGpt ? login.data?.status === 'ready' : !!key) && (!isCustom || !!endpoint.trim());
 
   const cliCredential = chosenProvider === 'cli' ? personalCliCredential(modelId) : null;
 
@@ -241,7 +302,17 @@ export function MyModelsTab() {
               />
             </label>
           )}
-          <label className="text-xs text-on-surface-variant space-y-1 @3xl:col-span-2">
+          {codexModel && <label className="space-y-1 text-xs text-on-surface-variant @3xl:col-span-2">
+            <span>Codex authentication</span>
+            <select value={codexChatGpt ? 'chatgpt' : 'key'} onChange={event => {
+              setUseChatGpt(event.target.value === 'chatgpt');
+              setKey('');
+            }} className="w-full rounded-xs border border-outline-variant bg-surface-container-high px-3 py-2 text-sm text-on-surface">
+              <option value="key">OpenAI API key</option>
+              <option value="chatgpt">ChatGPT account</option>
+            </select>
+          </label>}
+          {!codexChatGpt && <label className="text-xs text-on-surface-variant space-y-1 @3xl:col-span-2">
             <span>{cliCredential?.label ?? 'API key'}</span>
             <input
               type="password"
@@ -251,7 +322,7 @@ export function MyModelsTab() {
               aria-describedby={cliCredential ? 'cli-credential-note' : undefined}
               className="w-full px-3 py-2 bg-surface-container-high border border-outline-variant rounded-xs text-sm text-on-surface"
             />
-          </label>
+          </label>}
           {cliCredential && (
             <p id="cli-credential-note" className="text-xs text-on-surface-variant @3xl:col-span-2">
               {cliCredential.note}{' '}
@@ -259,6 +330,8 @@ export function MyModelsTab() {
             </p>
           )}
         </div>
+        {showCodexLogin && <CodexSignIn login={login.data} error={beginLogin.error ?? cancelLogin.error ?? login.error}
+          busy={beginLogin.isPending || cancelLogin.isPending} onStart={() => beginLogin.mutate()} onCancel={() => cancelLogin.mutate()} />}
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-xs text-on-surface-variant">Use for my</span>
           <LaneCheckboxes topics={topics} value={lanes} onChange={setLanes} idPrefix="new-lane" />

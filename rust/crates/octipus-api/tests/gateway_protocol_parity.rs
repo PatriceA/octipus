@@ -13,12 +13,9 @@
 //! answers are unchanged.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-#[path = "../../octipus-db/tests/common/mod.rs"]
-mod common;
-
 use std::path::PathBuf;
 
-use common::repo_root;
+use crate::common::repo as repo_root;
 use octipus_api::gateway::protocol::{CLIENT_MESSAGE_TYPES, parse_client_message};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};

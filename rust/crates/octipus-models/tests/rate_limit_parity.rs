@@ -7,8 +7,7 @@
 //! be equal.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../octipus-tools/tests/common/saved.rs"]
-mod saved;
+use crate::saved;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};

@@ -10,7 +10,7 @@
 //! `octipus-rust-test=1` and is removed at the end of the test.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use std::net::SocketAddr;
 use std::path::Path;
@@ -202,7 +202,10 @@ fn run_in_isolated_home() {
     let mut cmd = Command::new(std::env::current_exe().unwrap());
     cmd.args([
         "--exact",
-        "legacy_plugins_list_read_and_reload_stay_native",
+        &common::test_name(
+            module_path!(),
+            "legacy_plugins_list_read_and_reload_stay_native",
+        ),
         "--nocapture",
         "--test-threads=1",
     ])

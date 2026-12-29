@@ -21,7 +21,7 @@
     clippy::needless_pass_by_value
 )]
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -624,7 +624,7 @@ async fn rust_matches_the_recorded_fixture() {
         );
         let status = tokio::process::Command::new(std::env::current_exe().unwrap())
             .args([
-                "rust_matches_the_recorded_fixture",
+                &common::test_name(module_path!(), "rust_matches_the_recorded_fixture"),
                 "--exact",
                 "--nocapture",
             ])

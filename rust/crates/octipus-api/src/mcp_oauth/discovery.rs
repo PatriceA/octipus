@@ -300,7 +300,7 @@ async fn probe(
 ) -> Result<(Option<String>, Option<String>), String> {
     let hello = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocolVersion": "2024-11-05", "capabilities": {},
-        "clientInfo": { "name": "octipus", "version": env!("CARGO_PKG_VERSION") } } });
+        "clientInfo": { "name": "octipus", "version": octipus_core::install::version() } } });
     let headers = [
         ("accept", "application/json, text/event-stream"),
         ("content-type", "application/json"),

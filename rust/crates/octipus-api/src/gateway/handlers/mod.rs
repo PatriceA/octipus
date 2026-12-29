@@ -24,6 +24,7 @@
 //! installed; `router` installs the agent host's (c9764a53).
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
@@ -96,6 +97,9 @@ const ROOM_FRAMES: [&str; 7] = [
     "room.typing",
     "room.cancel_queued",
 ];
+
+/// Sends a frame to the connection a message came from.
+type Reply = Box<dyn Fn(Value) + Send + Sync>;
 
 /// The chat half of the handler: the process's [`AgentService`].
 pub trait ChatFrames: Send + Sync {
@@ -310,6 +314,47 @@ pub struct Dispatcher {
     /// Each connection's last `doc.*` frame: the next one waits for it
     /// (Node's per-note mutex queues them in arrival order).
     doc_tails: Mutex<HashMap<String, tokio::sync::oneshot::Receiver<()>>>,
+    /// Each connection's last message per chat: the next one waits until it
+    /// is taken in (queued, steered or refused), not until its turn ends.
+    chat_tails: Mutex<HashMap<String, ChatTails>>,
+}
+
+/// Per chat of one connection: the last message on its way.
+type ChatTails = HashMap<String, ChatTail>;
+
+struct ChatTail {
+    /// Told when it is taken in, or gone.
+    taken_in: tokio::sync::oneshot::Receiver<()>,
+    user: String,
+    /// The stops of the chat while messages were on their way.
+    stops: Arc<AtomicU64>,
+}
+
+/// A message's place among those its connection sent to the chat.
+#[derive(Default)]
+struct ChatPlace {
+    before: Option<tokio::sync::oneshot::Receiver<()>>,
+    /// The chat's stops, and how many there were when it was sent.
+    stops: (Arc<AtomicU64>, u64),
+}
+
+/// How long a message waits for the one before it: a chat with a message
+/// that hangs goes on.
+const TAKEN_IN_WITHIN: Duration = Duration::from_secs(10);
+
+impl ChatPlace {
+    async fn wait(&mut self) {
+        // Err inside: the earlier message ended without an answer; go on.
+        if let Some(before) = self.before.take()
+            && tokio::time::timeout(TAKEN_IN_WITHIN, before).await.is_err()
+        {
+            tracing::warn!("A chat message goes ahead of one that is not taken in yet");
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.stops.0.load(Ordering::SeqCst) != self.stops.1
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -350,6 +395,7 @@ impl Dispatcher {
             docs_enabled: state.is_dark("gateway") && state.is_dark("notes"),
             gateway: OnceLock::new(),
             doc_tails: Mutex::default(),
+            chat_tails: Mutex::default(),
         })
     }
 
@@ -514,6 +560,12 @@ impl Dispatcher {
     /// Drop the user's waiting turns of the session, and cancel their kept
     /// messages when the chat service keeps them (S5).
     pub(crate) fn drop_queued(&self, session: &str, user: &str) -> usize {
+        // First: a message still on its way then drops itself.
+        for chats in lock(&self.chat_tails).values() {
+            if let Some(tail) = chats.get(session).filter(|t| t.user == user) {
+                tail.stops.fetch_add(1, Ordering::SeqCst);
+            }
+        }
         self.chat
             .get()
             .and_then(|chat| Arc::clone(chat).stop_queued(session, user))
@@ -772,7 +824,62 @@ impl Dispatcher {
         }
     }
 
-    fn reply_to(gw: &Arc<Gateway>, id: &str) -> Box<dyn Fn(Value) + Send + Sync> {
+    /// The place of a `chat.send` or `chat.steer` behind the connection's
+    /// message before it in the same chat, and its `reply`, which lets the
+    /// next one go on once the message is taken in, or when it is dropped. A
+    /// command that reaches the chat at once and a side question neither wait
+    /// nor hold.
+    fn after_earlier_messages(
+        &self,
+        conn: &ChatConnection,
+        message: &Value,
+        reply: Reply,
+    ) -> (ChatPlace, Reply) {
+        let content = message["content"].as_str().unwrap_or_default();
+        if message["type"] == "chat.interject"
+            || octipus_agent::service::is_session_control_message(content)
+        {
+            return (ChatPlace::default(), reply);
+        }
+        let session = message["sessionId"].as_str().unwrap_or_default();
+        let (done, next) = tokio::sync::oneshot::channel::<()>();
+        let place = {
+            let mut tails = lock(&self.chat_tails);
+            let chats = tails.entry(conn.connection_id.clone()).or_default();
+            // Only chats with a message still on its way are kept.
+            chats.retain(|_, tail| {
+                matches!(
+                    tail.taken_in.try_recv(),
+                    Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+                )
+            });
+            let earlier = chats.remove(session);
+            let (before, stops) = earlier.map(|t| (t.taken_in, t.stops)).unzip();
+            let stops = stops.unwrap_or_default();
+            let tail = ChatTail {
+                taken_in: next,
+                user: conn.user_id.clone(),
+                stops: Arc::clone(&stops),
+            };
+            chats.insert(session.to_owned(), tail);
+            let so_far = stops.load(Ordering::SeqCst);
+            ChatPlace {
+                before,
+                stops: (stops, so_far),
+            }
+        };
+        let done = Mutex::new(Some(done));
+        let reply: Reply = Box::new(move |v| {
+            let taken_in = v["type"] == "chat.delivery";
+            reply(v);
+            if taken_in && let Some(done) = lock(&done).take() {
+                let _ = done.send(());
+            }
+        });
+        (place, reply)
+    }
+
+    fn reply_to(gw: &Arc<Gateway>, id: &str) -> Reply {
         let gw = Arc::downgrade(gw);
         let id = id.to_owned();
         Box::new(move |v| {
@@ -952,7 +1059,11 @@ impl MessageHandler for Dispatcher {
                 let reply = Self::reply_to(gateway, connection_id);
                 let state = self.state.clone();
                 let workspace = context.workspace_id.clone();
+                // Taken now, in frame order: the message's place in its chat.
+                let (mut place, reply) = self.after_earlier_messages(&conn, &message, reply);
+                let gw = Arc::downgrade(gateway);
                 return Some(Box::pin(async move {
+                    place.wait().await;
                     if kind == "chat.send"
                         && let Some(state) = state.upgrade()
                         && let Err((code, why)) =
@@ -961,6 +1072,22 @@ impl MessageHandler for Dispatcher {
                     {
                         let extra = super::protocol::chat_send_echo(Some(&message));
                         reply(error_frame(code, &why, extra));
+                        return Ok(());
+                    }
+                    if place.stopped() {
+                        // As one dropped from the queue: its sender, then every
+                        // client of the user.
+                        let why = "Dropped by /stop before it ran";
+                        let extra = super::protocol::chat_send_echo(Some(&message));
+                        reply(error_frame("CHAT_CANCELLED", why, extra));
+                        if let Some(gw) = gw.upgrade() {
+                            let session = message["sessionId"].as_str().unwrap_or_default();
+                            let mut payload = json!({"error": why, "cancelled": true});
+                            if let Some(turn) = message.get("turnId") {
+                                payload["turnId"] = turn.clone();
+                            }
+                            Self::publish(&gw, "chat.error", &conn.user_id, session, payload);
+                        }
                         return Ok(());
                     }
                     if kind == "chat.interject" {
@@ -1194,6 +1321,7 @@ impl Dispatcher {
         // its queued `doc.*` frames: a join still in flight would otherwise
         // register the closed connection as a peer after the cleanup.
         let tail = lock(&self.doc_tails).remove(&ctx.connection_id);
+        lock(&self.chat_tails).remove(&ctx.connection_id);
         if self.docs_enabled {
             let me = self.me.clone();
             let conn = ctx.connection_id.clone();

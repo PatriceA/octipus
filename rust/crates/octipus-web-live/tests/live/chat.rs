@@ -75,3 +75,25 @@ async fn an_edit_is_kept_when_its_message_stops_waiting() {
     assert_eq!(tab.value(COMPOSER).await.trim(), "Greet me at sea");
     tab.assert_no_errors();
 }
+
+/// The image holds the program and the manual, and no source code.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "run by scripts/web-live.sh"]
+async fn the_image_knows_its_version_and_has_the_manual() {
+    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../package.json");
+    let source = std::fs::read_to_string(source).unwrap();
+    let source: serde_json::Value = serde_json::from_str(&source).unwrap();
+    let version = format!("Octipus: {} ", source["version"].as_str().unwrap());
+    let tab = Tab::launch(&env("OCTIPUS_LIVE_URL")).await;
+    sign_in(&tab).await;
+    tab.open("/chat?new=1").await;
+    tab.click("button", "Create Session").await;
+    tab.fill(COMPOSER, "/docs Telegram").await;
+    tab.click("button[title='Send message']", "").await;
+    tab.wait("li", "docs/").await;
+    tab.click("button[aria-label='admin']", "").await;
+    tab.click("button", "report a problem").await;
+    tab.wait("label", "Details").await;
+    let details = tab.value("[role=dialog] textarea[rows='8']").await;
+    assert!(details.starts_with(&version), "{details}");
+}

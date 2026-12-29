@@ -18,8 +18,7 @@
     clippy::large_enum_variant
 )]
 
-#[path = "common/saved.rs"]
-mod saved;
+use crate::saved;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

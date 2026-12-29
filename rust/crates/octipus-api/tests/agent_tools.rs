@@ -10,7 +10,7 @@
 
 #[path = "agent_tools/aside.rs"]
 mod aside;
-mod common;
+use crate::common;
 #[path = "agent_tools/full_traces.rs"]
 mod full_traces;
 #[path = "agent_tools/project_folder.rs"]
@@ -39,6 +39,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::{ConnectInfo, Request};
 use axum::http::StatusCode;
+use chrono::TimeDelta;
 use octipus_api::pipeline::Native;
 use octipus_api::turn_tools::{AgentRef, Turn, executor};
 use octipus_api::{AppState, router};
@@ -927,7 +928,8 @@ async fn rest_worker_runs_native_tools_and_query_embedding() {
         call("im", "imagegen__generate_image", &json!({"prompt": "no configured image model"})),
     ]})]).await;
     seed(&pool, &fake, root.path()).await;
-    let app = router(state(&pool));
+    let app_state = state(&pool);
+    let app = router(Arc::clone(&app_state));
     let (status, body) = request(
         &app,
         "POST",
@@ -950,8 +952,30 @@ async fn rest_worker_runs_native_tools_and_query_embedding() {
     })
     .await;
     // Always stop/remove the worker, including on timeout, before assertions.
-    let removed = request(&app, "DELETE", &path, Value::Null).await;
-    assert_eq!(removed.0, StatusCode::OK, "{}", removed.1);
+    if completed.is_ok() {
+        // A client that reads on finds its place in the stored events.
+        let events = async |after: &Value| {
+            let path = format!("{path}/events?after={after}");
+            request(&app, "GET", &path, Value::Null).await.1
+        };
+        let live = events(&json!(0)).await;
+        assert_eq!(live["source"], "live");
+        let seen = live["events"].as_array().unwrap().clone();
+        assert!(seen.len() > 3, "{live}");
+        // As the server does by itself after a while.
+        assert_eq!(app_state.forget_finished_agents(TimeDelta::minutes(1)), 1);
+        assert_eq!(app_state.forget_finished_agents(TimeDelta::zero()), 0);
+        let stored = events(&seen[1]["seq"]).await;
+        assert_eq!(stored["source"], "persisted");
+        let stored = stored["events"].as_array().unwrap();
+        assert_eq!(stored.len(), seen.len() - 2);
+        assert_eq!(stored[0]["data"], seen[2]["data"]);
+        let text = json!({"message": "again"});
+        let again = request(&app, "POST", &format!("{path}/message"), text).await;
+        assert_eq!(again.1["error"], "Agent not found");
+    } else {
+        request(&app, "DELETE", &path, Value::Null).await;
+    }
     let completed = completed.expect("REST worker did not finish");
     assert_eq!(completed["status"], "completed", "{completed}");
     let chats = fake.chats.lock().unwrap().clone();
@@ -2786,6 +2810,26 @@ async fn companion_dispatch_runs_delegated_turns_and_keeps_its_journal() {
     .unwrap();
 
     let goal_id = goal["id"].as_str().unwrap();
+    sqlx::query(
+        "UPDATE sessions SET context = context || '{\"planMode\":true}'::jsonb,
+                metadata = jsonb_build_object('workPlan', $2::jsonb)
+          WHERE id = $1::uuid",
+    )
+    .bind(&sid)
+    .bind(
+        json!({
+            "revision": 3, "previous": [],
+            "current": {
+                "id": "tabs-plan", "revision": 3, "kind": "proposal",
+                "title": "Tabs", "goal": "Reindent the project", "steps": [],
+                "updatedAt": "2026-01-01T00:00:00Z", "feedback": []
+            }
+        })
+        .to_string(),
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     sqlx::query("UPDATE companion_goals SET token_budget = 1000 WHERE id = $1::uuid")
         .bind(goal_id)
         .execute(&pool)
@@ -2809,7 +2853,53 @@ async fn companion_dispatch_runs_delegated_turns_and_keeps_its_journal() {
         .execute(&pool)
         .await
         .unwrap();
-    octipus_api::companion_dispatch::tick(&st).await.unwrap();
+    let action_id = started["id"].as_str().unwrap();
+    for revision in [2, 3] {
+        let mut proof = json!({
+            "source": "owner_message", "quote": "Start the tabs plan", "startPlanRevision": revision,
+        });
+        proof["messageId"] = json!(uuid::Uuid::new_v4().to_string());
+        sqlx::query(
+            "UPDATE companion_actions SET basis = $2::jsonb, status = 'queued', result = NULL
+             WHERE id = $1::uuid",
+        )
+        .bind(action_id)
+        .bind(proof.to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+        octipus_api::companion_dispatch::tick(&st).await.unwrap();
+        if revision == 2 {
+            let mut receipt = String::new();
+            for _ in 0..150 {
+                let (status, result): (String, Option<String>) = sqlx::query_as(
+                    "SELECT status, result FROM companion_actions WHERE id = $1::uuid",
+                )
+                .bind(action_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+                if status == "cancelled" {
+                    receipt = result.unwrap_or_default();
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            assert!(
+                receipt.contains("The approved plan or its session changed"),
+                "{receipt}"
+            );
+            let mode: bool = sqlx::query_scalar(
+                "SELECT context->'planMode' = 'true'::jsonb FROM sessions WHERE id = $1::uuid",
+            )
+            .bind(&sid)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert!(mode);
+            assert!(fake.chats.lock().unwrap().is_empty());
+        }
+    }
     let mut journal: Vec<(String, String, Option<String>)> = Vec::new();
     for _ in 0..150 {
         journal = sqlx::query_as(
@@ -2855,7 +2945,20 @@ async fn companion_dispatch_runs_delegated_turns_and_keeps_its_journal() {
         turn.contains("[From Companion, the owner's coordinator."),
         "{turn}"
     );
-    assert!(turn.contains("Companion goal: Tabs"), "{turn}");
+    assert!(
+        turn.contains("Continue that plan within its original scope."),
+        "{turn}"
+    );
+    assert!(!turn.contains("Companion goal: Tabs"), "{turn}");
+    assert!(turn.contains("Start the tabs plan"), "{turn}");
+    let mode: bool = sqlx::query_scalar(
+        "SELECT context->'planMode' = 'true'::jsonb FROM sessions WHERE id = $1::uuid",
+    )
+    .bind(&sid)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(!mode);
     let trigger: String = sqlx::query_scalar(
         "SELECT metadata->>'trigger' FROM messages WHERE session_id = $1::uuid AND role = 'user'",
     )

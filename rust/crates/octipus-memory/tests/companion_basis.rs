@@ -1,8 +1,7 @@
 //! Companion authority checks against the migrated `PostgreSQL` schema.
 #![allow(clippy::unwrap_used)]
 
-#[path = "../../octipus-db/tests/common/mod.rs"]
-mod common;
+use crate::common;
 
 use common::{Pg, repo_root};
 use octipus_memory::companion_basis::{BasisError, verify_companion_basis};

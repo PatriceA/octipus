@@ -48,6 +48,26 @@ jobs:
         if: failure()
         run: head -c 5000 "$RUNNER_TEMP/last-input.txt" || true
 
+  long-run:
+    name: An hour with twenty people and a lot of data
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          targets: wasm32-wasip2
+
+      - name: Long run
+        run: cargo test --locked -p octipus --test it long_run -- --ignored --nocapture
+
   web-live:
     name: Web app on the real backend
     runs-on: ubuntu-latest

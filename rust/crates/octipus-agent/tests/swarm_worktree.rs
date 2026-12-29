@@ -631,7 +631,7 @@ fn with_operator_config(name: &str) -> bool {
     let config = dir.path().join("gitconfig");
     std::fs::write(&config, "").unwrap();
     let run = Command::new(std::env::current_exe().unwrap())
-        .args([name, "--exact", "--nocapture"])
+        .args([&format!("swarm_worktree::{name}"), "--exact", "--nocapture"])
         .env("GIT_CONFIG_GLOBAL", &config)
         .env(SET, "1")
         .status()

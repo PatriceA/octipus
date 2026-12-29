@@ -1,7 +1,7 @@
 //! Two Rust installs exchange a signed federation link with Node unreachable.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;

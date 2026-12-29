@@ -172,10 +172,7 @@ impl Challenge {
             eph,
             public,
             nonce,
-            app_version: crate::routes::plugin_market::index::app_version()
-                .chars()
-                .take(64)
-                .collect(),
+            app_version: octipus_core::install::version().chars().take(64).collect(),
         })
     }
 

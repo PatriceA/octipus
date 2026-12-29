@@ -12,9 +12,8 @@
 //! `fixtures/node-answers/oauth.json`. Needs Docker.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-mod common;
-#[path = "../../octipus-tools/tests/common/saved.rs"]
-mod saved;
+use crate::common;
+use crate::saved;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};

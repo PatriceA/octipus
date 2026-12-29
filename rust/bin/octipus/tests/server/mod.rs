@@ -81,6 +81,10 @@ impl Server {
         }
     }
 
+    pub fn id(&self) -> u32 {
+        self.process.id()
+    }
+
     /// Whether it ended well.
     pub fn finish(mut self) -> bool {
         self.process.wait().unwrap().success()

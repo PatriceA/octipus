@@ -9,10 +9,8 @@
 //! must list disabled with its reason.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-#[path = "../../octipus-db/tests/common/mod.rs"]
-mod common;
-#[path = "../../octipus-tools/tests/common/saved.rs"]
-mod saved;
+use crate::db_common as common;
+use crate::saved;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

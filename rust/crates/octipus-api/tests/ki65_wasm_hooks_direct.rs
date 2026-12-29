@@ -6,7 +6,7 @@
 //! arguments and wraps its result; disabling the package stops both.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-mod common;
+use crate::common;
 
 use std::net::SocketAddr;
 use std::path::Path;
