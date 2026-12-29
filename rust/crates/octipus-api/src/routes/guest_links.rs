@@ -814,6 +814,22 @@ fn redacted(text: &str) -> Result<String, Failure> {
         .into_owned())
 }
 
+/// A title may stop inside `/embed`, `/export/` or `/data/` after an artifact's
+/// name, which would then not be seen as one. The cut-off part goes.
+fn without_cut_route(title: &str) -> &str {
+    match title.rfind('/') {
+        Some(at)
+            if at + 1 < title.len()
+                && ["embed", "export", "data"]
+                    .iter()
+                    .any(|route| route.starts_with(&title[at + 1..])) =>
+        {
+            &title[..=at]
+        }
+        _ => title,
+    }
+}
+
 /// The chat's title as a guest reads it. It may be the start of the first
 /// message, so what Octipus added to that one is taken out here too.
 fn shown_title(title: &str) -> Result<Option<String>, Failure> {
@@ -826,7 +842,7 @@ fn shown_title(title: &str) -> Result<Option<String>, Failure> {
     let title = title
         .split_once("Attached file: ")
         .map_or(title.as_str(), |(before, _)| before);
-    let title = redacted(title)?;
+    let title = redacted(without_cut_route(title))?;
     let title = title.trim();
     Ok((!title.is_empty()).then(|| title.to_owned()))
 }
@@ -914,5 +930,18 @@ mod tests {
             &none,
         );
         assert!(shown.is_some_and(|(_, t)| !t.contains(&token) && t.contains("[removed]")));
+    }
+
+    #[test]
+    fn a_title_cut_inside_an_artifact_route_still_loses_the_name() {
+        for cut in ["e", "emb", "exp", "da"] {
+            let title = format!("see https://o.example/a/quarterly-board/{cut}");
+            let shown = shown_title(&title).unwrap_or(None).unwrap_or_default();
+            assert!(!shown.contains("quarterly-board"), "{title} gave {shown}");
+        }
+        assert_eq!(
+            shown_title("why does src/a/lib.rs fail").unwrap_or(None),
+            Some("why does src/a/lib.rs fail".to_owned())
+        );
     }
 }
