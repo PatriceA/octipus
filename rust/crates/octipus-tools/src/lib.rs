@@ -44,6 +44,7 @@ pub mod messaging;
 pub mod microsoft365;
 pub mod middleware;
 pub mod monitor;
+pub mod own_address;
 pub mod paths;
 pub mod permissions;
 pub mod plan;

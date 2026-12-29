@@ -319,6 +319,12 @@ native installer no longer has to build from source.
 - **A tool called through the API works again after a call that was cut off.** Every
   later call of the same person that way failed until an admin cleaned the database.
 
+- **Browser tools keep off Octipus itself.** The tools that work in your own
+  signed-in browser refuse every tab, frame and address that shows Octipus, also
+  after a redirect and whatever you allowed, and never return its session cookie.
+  Update, then reload the browser extension (2.3.0, Chrome 106 or newer). See
+  [BROWSER-EXTENSION.md](docs/BROWSER-EXTENSION.md#security).
+
 - **Background work on protected content stays on local models.** With protection levels
   on, some calls beside the chat's own answer did not know the level of what they sent:
   the `/intake` brief, distilling and merging skills and lessons, the category, summary

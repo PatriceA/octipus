@@ -72,6 +72,11 @@ impl BrowserExtHost for Host {
             }))
     }
 
+    /// None: the recorded calls are the browser's own pages.
+    async fn own_addresses(&self) -> Result<octipus_tools::own_address::OwnAddresses, String> {
+        Ok(octipus_tools::own_address::OwnAddresses::default())
+    }
+
     async fn redact_login_diagnostics(
         &self,
         user_id: &str,

@@ -17,6 +17,9 @@ services:
     environment:
       # Database — hardcoded to Docker service names (overrides .env.docker)
       - DATABASE_URL=postgresql://octipus:${POSTGRES_PASSWORD:-octipus}@octipus-db:5432/octipus
+      # The ports published above, so that the browser tools know Octipus there
+      - OCTIPUS_API_PORT=${OCTIPUS_API_PORT:-3015}
+      - OCTIPUS_WEB_PORT=${OCTIPUS_WEB_PORT:-3017}
       # Security
       - MASTER_KEY=${MASTER_KEY}
       - JWT_SECRET=${JWT_SECRET}

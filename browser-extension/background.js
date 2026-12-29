@@ -165,9 +165,9 @@ async function handleBackendMessage(msg) {
   }
 
   if (msg.type === 'command') {
-    const { id, command, params } = msg;
+    const { id, command, params, own } = msg;
     try {
-      const result = await executeCommand(command, params || {});
+      const result = await executeCommand(command, params || {}, own);
       sendResult(id, result);
     } catch (err) {
       sendResult(id, null, err.message || String(err));
@@ -188,12 +188,14 @@ function sendResult(commandId, result, error) {
 // The queue survives WebSocket reconnects in this service worker. Credential
 // protection checks and execution must be atomic with respect to other commands.
 let browserCommandTail=Promise.resolve();
-function executeCommand(command,params){
-  const run=browserCommandTail.catch(()=>{}).then(()=>executeCommandNow(command,params));
+function executeCommand(command,params,own){
+  const run=browserCommandTail.catch(()=>{}).then(()=>executeCommandNow(command,params,own));
   browserCommandTail=run;
   return run;
 }
-async function executeCommandNow(command, params) {
+async function executeCommandNow(command, params, own) {
+  ownAddresses = own || { ports: [], origins: [] };
+  if (isOwn(params.url) || (command === 'set_cookies' && isSessionCookie(params.name))) throw new Error(OWN_PAGE);
   const protection=await chrome.storage.local.get(['octipusLoginProtected','octipusLoginUnsafe','octipusLoginWorkspaceId']);
   const unsafe=command==='evaluate'||(command==='navigate'&&!/^https?:/i.test(params.url||''));
   if(protection.octipusLoginProtected&&(unsafe||['screenshot','get_cookies','set_cookies','get_storage','set_storage','get_network','get_console'].includes(command)))throw new Error('Saved Login browser protection refuses scripts and raw captures');
@@ -247,13 +249,78 @@ async function executeCommandNow(command, params) {
 
 // ── Command Implementations ────────────────────────────────────────
 
+// Octipus itself is off limits: there a click is the person's own, also on an
+// approval. The server names its addresses with each command; the address this
+// extension connects to is one of them. Commands run one at a time.
+const OWN_PAGE = 'This is Octipus itself. The browser tools do not act on it, whatever is allowed: only a person uses it there. For another page open a new tab, or name the tabId.';
+let ownAddresses = { ports: [], origins: [] };
+
+/** The host in its one spelling and the port, or null for no web address. */
+function addressOf(text) {
+  let url;
+  try {
+    url = new URL(String(text || '').trim().replace(/^((blob|view-source|filesystem):)+/i, ''));
+  } catch {
+    return null;
+  }
+  const port = { 'http:': 80, 'ws:': 80, 'https:': 443, 'wss:': 443 }[url.protocol];
+  if (!port) return null;
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  return { host, port: Number(url.port) || port };
+}
+
+function isLoopback(host) {
+  return host === 'localhost' || host.endsWith('.localhost') || /^127\.\d+\.\d+\.\d+$/.test(host)
+    || host === '0.0.0.0' || host === '::' || host === '::1' || /^::ffff:7f[0-9a-f]{2}:/.test(host);
+}
+
+function isOwn(text) {
+  const at = addressOf(text);
+  if (!at) return false;
+  const web = at.port === 80 || at.port === 443;
+  if (ownAddresses.ports.includes(at.port) && (!web || isLoopback(at.host))) return true;
+  const origins = [...ownAddresses.origins, addressOf(backendUrl)].filter(Boolean);
+  return origins.some((own) => isLoopback(own.host)
+    ? isLoopback(at.host) && at.port === own.port
+    : at.host === own.host && (web || at.port === own.port));
+}
+
+function isSessionCookie(name) {
+  return String(name || '').toLowerCase().includes('session_token');
+}
+
+/** Refuse a tab that shows Octipus, in a frame too. The checked document is
+ *  kept: what the tab shows later is not what was checked. */
+async function keepOffOwn(tab) {
+  if (isOwn(tab.url) || isOwn(tab.pendingUrl)) throw new Error(OWN_PAGE);
+  let frames = [];
+  try {
+    frames = await chrome.scripting.executeScript({
+      target: { tabId: tab.id, allFrames: true },
+      injectImmediately: true,
+      func: () => [location.href, self.origin],
+    });
+  } catch {
+    // A page no script may enter (chrome://, an error page).
+  }
+  if (frames.some((f) => (f.result || []).some(isOwn))) throw new Error(OWN_PAGE);
+  tab.checkedDocument = frames.find((f) => f.frameId === 0)?.documentId;
+  return tab;
+}
+
+/** Where a script of a command runs: the document that was checked. */
+function scriptTarget(tab) {
+  if (!tab.checkedDocument) throw new Error('No script can run on this page');
+  return { tabId: tab.id, documentIds: [tab.checkedDocument] };
+}
+
 async function getTargetTab(params) {
   if (params.tabId) {
-    return await chrome.tabs.get(params.tabId);
+    return keepOffOwn(await chrome.tabs.get(params.tabId));
   }
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab) throw new Error('No active tab found');
-  return tab;
+  return keepOffOwn(tab);
 }
 
 // ── Original Commands ──
@@ -277,6 +344,11 @@ async function cmdNavigate({ url, tabId }) {
     }, 30000);
   });
   const finalTab = await chrome.tabs.get(tab.id);
+  if (isOwn(finalTab.url) || isOwn(finalTab.pendingUrl)) {
+    // The page asked for sent the browser on to Octipus.
+    await chrome.tabs.update(tab.id, { url: 'about:blank' });
+    throw new Error(OWN_PAGE);
+  }
   return { url: finalTab.url, title: finalTab.title, tabId: tab.id };
 }
 
@@ -289,6 +361,10 @@ async function cmdScreenshot({ tabId, format }) {
     format: format || 'png',
     quality: 80,
   });
+  // The page may have moved on, or another tab come to the front, before the picture was taken.
+  const [shown] = await chrome.tabs.query({ active: true, windowId: tab.windowId });
+  if (!shown || shown.id !== tab.id) throw new Error('Another tab came to the front');
+  await keepOffOwn(shown);
   return { image: dataUrl, tabId: tab.id, url: tab.url, title: tab.title };
 }
 
@@ -296,7 +372,7 @@ async function cmdExtractContent({ tabId, selector }) {
   const protection=await chrome.storage.local.get('octipusLoginProtected');
   const tab = await getTargetTab({ tabId });
   const results = await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
+    target: scriptTarget(tab),
     func: extractPageContent,
     args: [selector || null,protection.octipusLoginProtected===true],
   });
@@ -308,7 +384,7 @@ async function cmdClick({ selector, tabId, doubleClick }) {
   if (!selector) throw new Error('Missing selector parameter');
   const tab = await getTargetTab({ tabId });
   const results = await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
+    target: scriptTarget(tab),
     func: clickElement,
     args: [selector, !!doubleClick],
   });
@@ -321,7 +397,7 @@ async function cmdFill({ selector, value, tabId }) {
   if (value === undefined) throw new Error('Missing value parameter');
   const tab = await getTargetTab({ tabId });
   const results = await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
+    target: scriptTarget(tab),
     func: fillElement,
     args: [selector, value],
   });
@@ -333,7 +409,7 @@ async function cmdEvaluate({ expression, tabId }) {
   if (!expression) throw new Error('Missing expression parameter');
   const tab = await getTargetTab({ tabId });
   const results = await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
+    target: scriptTarget(tab),
     func: evaluateExpression,
     args: [expression],
   });
@@ -358,7 +434,7 @@ async function cmdGetCookies({ domain }) {
   if (!domain) throw new Error('Missing domain parameter');
   const cookies = await chrome.cookies.getAll({ domain });
   return {
-    cookies: cookies.map(c => ({
+    cookies: cookies.filter(c => !isSessionCookie(c.name)).map(c => ({
       name: c.name,
       value: c.value,
       domain: c.domain,
@@ -394,6 +470,10 @@ async function cmdNewTab({ url, active }) {
     });
   }
   const finalTab = await chrome.tabs.get(tab.id);
+  if (isOwn(finalTab.url) || isOwn(finalTab.pendingUrl)) {
+    await chrome.tabs.remove(tab.id);
+    throw new Error(OWN_PAGE);
+  }
   return { tabId: finalTab.id, url: finalTab.url, title: finalTab.title };
 }
 
@@ -405,8 +485,8 @@ async function cmdCloseTab({ tabId }) {
 
 async function cmdSelectTab({ tabId }) {
   if (!tabId) throw new Error('Missing tabId parameter');
-  await chrome.tabs.update(tabId, { active: true });
-  const tab = await chrome.tabs.get(tabId);
+  const tab = await getTargetTab({ tabId });
+  await chrome.tabs.update(tab.id, { active: true });
   await chrome.windows.update(tab.windowId, { focused: true });
   return { tabId: tab.id, url: tab.url, title: tab.title };
 }
@@ -417,7 +497,7 @@ async function cmdHover({ selector, tabId }) {
   if (!selector) throw new Error('Missing selector parameter');
   const tab = await getTargetTab({ tabId });
   const results = await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
+    target: scriptTarget(tab),
     func: hoverElement,
     args: [selector],
   });
@@ -430,7 +510,7 @@ async function cmdSelect({ selector, value, tabId }) {
   if (value === undefined) throw new Error('Missing value parameter');
   const tab = await getTargetTab({ tabId });
   const results = await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
+    target: scriptTarget(tab),
     func: selectOption,
     args: [selector, value],
   });
@@ -442,7 +522,7 @@ async function cmdPressKey({ key, tabId, modifiers }) {
   if (!key) throw new Error('Missing key parameter');
   const tab = await getTargetTab({ tabId });
   const results = await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
+    target: scriptTarget(tab),
     func: pressKey,
     args: [key, modifiers || {}],
   });
@@ -453,7 +533,7 @@ async function cmdPressKey({ key, tabId, modifiers }) {
 async function cmdScroll({ direction, amount, selector, tabId }) {
   const tab = await getTargetTab({ tabId });
   const results = await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
+    target: scriptTarget(tab),
     func: scrollPage,
     args: [direction || 'down', amount || 500, selector || null],
   });
@@ -466,7 +546,7 @@ async function cmdDrag({ sourceSelector, targetSelector, tabId }) {
   if (!targetSelector) throw new Error('Missing targetSelector parameter');
   const tab = await getTargetTab({ tabId });
   const results = await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
+    target: scriptTarget(tab),
     func: dragElement,
     args: [sourceSelector, targetSelector],
   });
@@ -482,7 +562,7 @@ async function cmdWaitFor({ selector, text, timeout, tabId }) {
   const timeoutMs = timeout || 10000;
 
   const results = await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
+    target: scriptTarget(tab),
     func: waitForElement,
     args: [selector || null, text || null, timeoutMs],
   });
@@ -500,12 +580,12 @@ async function cmdHighlight({ selector, color, duration, tabId }) {
       selector,
       color: color || 'rgba(66, 133, 244, 0.3)',
       duration: duration || 2000,
-    });
+    }, { documentId: scriptTarget(tab).documentIds[0] });
     return { success: true, selector };
   } catch {
     // Fallback via executeScript if content script not loaded
     const results = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
+      target: scriptTarget(tab),
       func: highlightElementInPage,
       args: [selector, color || 'rgba(66, 133, 244, 0.3)', duration || 2000],
     });
@@ -519,7 +599,7 @@ async function cmdHighlight({ selector, color, duration, tabId }) {
 async function cmdGetStorage({ storageType, key, tabId }) {
   const tab = await getTargetTab({ tabId });
   const results = await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
+    target: scriptTarget(tab),
     func: getStorage,
     args: [storageType || 'local', key || null],
   });
@@ -531,7 +611,7 @@ async function cmdSetStorage({ storageType, key, value, tabId }) {
   if (!key) throw new Error('Missing key parameter');
   const tab = await getTargetTab({ tabId });
   const results = await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
+    target: scriptTarget(tab),
     func: setStorage,
     args: [storageType || 'local', key, value],
   });
@@ -558,7 +638,7 @@ async function cmdSetCookies({ name, value, url, domain, path, secure, httpOnly,
 async function cmdGetConsole({ level, clear, tabId }) {
   const tab = await getTargetTab({ tabId });
   const results = await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
+    target: scriptTarget(tab),
     func: getConsoleLogs,
     args: [level || null, !!clear],
   });
@@ -569,7 +649,7 @@ async function cmdGetConsole({ level, clear, tabId }) {
 async function cmdGetNetwork({ filter, clear, tabId }) {
   const tab = await getTargetTab({ tabId });
   const results = await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
+    target: scriptTarget(tab),
     func: getNetworkRequests,
     args: [filter || null, !!clear],
   });
@@ -582,7 +662,7 @@ async function cmdGetNetwork({ filter, clear, tabId }) {
 async function cmdHandleDialog({ action, text, tabId }) {
   const tab = await getTargetTab({ tabId });
   const results = await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
+    target: scriptTarget(tab),
     func: setupDialogHandler,
     args: [action || 'accept', text || null],
   });
@@ -1144,9 +1224,9 @@ loadSettings().then((data) => {
 // Read-only monitor probe: navigation/login and missing elements are failures, not completion.
 async function cmdObserve({ tabId, url, selector }) {
   if (!Number.isInteger(tabId) || !url || !selector) throw new Error('Monitor requires tabId, url and selector');
-  const tab = await chrome.tabs.get(tabId);
+  const tab = await getTargetTab({ tabId });
   const results = await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
+    target: scriptTarget(tab),
     func: (expectedUrl, css) => {
       if (location.href !== expectedUrl) return { error: 'Monitored tab changed URL or requires login' };
       const element = document.querySelector(css);
@@ -1164,10 +1244,10 @@ async function cmdFillLogin({tabId,workspaceId=null,origin,username,password,use
     if(!Number.isInteger(tabId))throw new Error();
     const state=await chrome.storage.local.get(['octipusLoginUnsafe','octipusLoginProtected','octipusLoginWorkspaceId']);
     if(state.octipusLoginUnsafe||(state.octipusLoginProtected&&state.octipusLoginWorkspaceId!==workspaceId))throw new Error();
-    const tab=await chrome.tabs.get(tabId);
+    const tab=await getTargetTab({tabId});
     if(new URL(tab.url).origin!==origin)throw new Error();
     await chrome.storage.local.set({octipusLoginProtected:true,octipusLoginWorkspaceId:workspaceId});
-    const results=await chrome.scripting.executeScript({target:{tabId},func:fillSavedLogin,args:[{origin,username,password,usernameSelector,passwordSelector}]});
+    const results=await chrome.scripting.executeScript({target:scriptTarget(tab),func:fillSavedLogin,args:[{origin,username,password,usernameSelector,passwordSelector}]});
     if(results.length!==1||results[0].result!==true)throw new Error();
     return {filled:true};
   }catch{throw new Error('Login fill refused: check domain and visible same-origin login fields');}
