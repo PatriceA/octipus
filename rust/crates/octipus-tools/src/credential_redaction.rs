@@ -194,19 +194,20 @@ pub fn redact_credential_data(value: &Value, secrets: &[String]) -> Value {
 /// strings, keys included.
 #[must_use]
 pub fn mask_credential_data(value: &Value, variants: &[String]) -> Value {
-    fn visit(v: &Value, mask: &dyn Fn(&str) -> String) -> Value {
-        match v {
-            Value::String(s) => Value::String(mask(s)),
-            Value::Array(a) => Value::Array(a.iter().map(|c| visit(c, mask)).collect()),
-            Value::Object(o) => Value::Object(
-                o.iter()
-                    .map(|(k, c)| (mask(k), visit(c, mask)))
-                    .collect::<Map<_, _>>(),
-            ),
-            other => other.clone(),
-        }
+    let mask = |s: &str| mask_credentials(s, variants);
+    let each = |v: &Value| mask_credential_data(v, variants);
+    match value {
+        Value::String(s) => Value::String(mask(s)),
+        Value::Array(a) => Value::Array(a.iter().map(each).collect()),
+        Value::Object(o) => Value::Object(
+            o.iter()
+                .map(|(k, c)| (mask(k), each(c)))
+                .collect::<Map<_, _>>(),
+        ),
+        // A login of digits that comes back as a number.
+        Value::Number(n) if variants.contains(&n.to_string()) => MASK.into(),
+        other => other.clone(),
     }
-    visit(value, &|s| mask_credentials(s, variants))
 }
 
 /// `text` with every one of `variants` ([`credential_variants`]) masked.

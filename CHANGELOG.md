@@ -97,7 +97,8 @@ labels reflect blast radius, not contract guarantees.
 - **Errors of MCP servers are short and name only the host.** Logs and messages
   held the whole address of a server, with a key in it, and what the server sent
   back. They now name scheme and host, mask the login from the server's settings,
-  and give the length of a line that is no message instead of the line. Update
+  and give the length of a line that is no message instead of the line. Short
+  logins count when their name says so (`DB_PW`, `PIN`, `-p`). Update
   installs with MCP servers, and replace a key that is part of a server's address
   if others can read your logs.
 

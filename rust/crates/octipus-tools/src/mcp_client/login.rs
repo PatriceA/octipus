@@ -22,7 +22,7 @@ pub(super) fn variants(server: &Server) -> Vec<String> {
             .flatten()
         {
             if let Some(value) = value.as_str() {
-                found.named(name, value);
+                found.setting(name, value);
             }
         }
     }
@@ -48,14 +48,25 @@ struct Found(Vec<String>);
 
 impl Found {
     /// `value`, if masking it leaves other text readable: "1" or "true" would
-    /// go everywhere, and protects nothing. A folder is no login.
+    /// go everywhere, and protects nothing.
     fn add(&mut self, value: &str, named: bool) {
         let least = if named { MIN_NAMED_PART } else { MIN_PART };
-        let word = value.len() < 6 && value.chars().all(char::is_alphabetic);
-        let folder = !named && value.starts_with('/');
-        if value.len() >= least && !word && !folder {
+        let switch = ["true", "false", "null", "none"]
+            .iter()
+            .any(|w| value.eq_ignore_ascii_case(w));
+        if value.len() >= least && !switch {
             self.0.push(value.to_owned());
         }
+    }
+
+    /// An environment variable or a header. One whose name says nothing is a
+    /// login unless it is a folder or reads like words.
+    fn setting(&mut self, name: &str, value: &str) {
+        let value = value.trim();
+        if !says_login(name) && !value.starts_with('/') && !words(value) {
+            self.add(value, false);
+        }
+        self.named(name, value);
     }
 
     /// The secrets inside `value`, not `value` itself.
@@ -72,12 +83,18 @@ impl Found {
         let value = value.trim();
         let lower = name.to_lowercase();
         let secret = says_login(name);
-        self.add(value, secret);
+        if secret {
+            self.add(value, true);
+        }
         self.parts(value);
         self.address(value);
         if lower.contains("cookie") {
             for (_, v) in value.split(';').filter_map(|c| c.split_once('=')) {
-                self.add(v.trim(), true);
+                let v = v.trim();
+                // `theme=dark`
+                if v.len() >= 6 || !v.chars().all(char::is_alphabetic) {
+                    self.add(v, true);
+                }
             }
         }
         // `Bearer <token>`, `Basic <base64 of user:password>`.
@@ -109,7 +126,7 @@ impl Found {
             self.add(&format!("{}:{password}", url.username()), true);
         }
         for (name, value) in url.query_pairs() {
-            self.add(&value, says_secret(&name));
+            self.add(&value, says_login(&name));
         }
         for part in url.path().split('/').filter(|p| random(p, 16)) {
             self.add(part, false);
@@ -128,22 +145,41 @@ impl Found {
             && says_login(name)
         {
             self.named(name, value);
-        } else if arg.starts_with('-')
-            && says_login(arg)
+        } else if (arg == "-p" || arg.starts_with('-') && says_login(arg))
             && let Some(value) = next.filter(|n| !n.starts_with('-'))
         {
+            self.add(value, true);
             self.named(arg, value);
         }
     }
 }
 
-/// [`says_secret`], and the names of headers.
+/// [`says_secret`], the names of headers, and `pw` and `pin` as words of their
+/// own.
 fn says_login(name: &str) -> bool {
     let lower = name.to_lowercase();
     says_secret(name)
+        || lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| matches!(w, "pw" | "pin"))
         || ["auth", "cookie", "login", "session"]
             .iter()
             .any(|n| lower.contains(n))
+}
+
+/// Whether `text` is only words and short numbers, such as `application/json`
+/// or `garden-tracker`. A password made of words looks the same.
+fn words(text: &str) -> bool {
+    text.split(|c: char| c.is_whitespace() || c.is_ascii_punctuation())
+        .all(|part| {
+            let lower = |s: &str| s.chars().all(|c| c.is_alphabetic() && !c.is_uppercase());
+            let capital = part.chars().next().map_or(0, char::len_utf8);
+            let number = part.len() <= 4 && part.bytes().all(|b| b.is_ascii_digit());
+            let word = part.chars().count() <= 12
+                && (lower(&part[capital..]) || part.chars().all(char::is_uppercase))
+                && part.chars().all(char::is_alphabetic);
+            number || word
+        })
 }
 
 /// Whether `text` reads like a token: long, with letters and digits.
@@ -161,7 +197,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::credential_redaction::mask_credentials;
+    use crate::credential_redaction::{mask_credential_data, mask_credentials};
 
     fn masked(server: &Value, text: &str) -> String {
         let variants = variants(server.as_object().unwrap());
@@ -197,8 +233,9 @@ mod tests {
         let basic = json!({"headers": {"authorization": "Basic YW5uOnBhNTV3b3Jk"}});
         assert_eq!(masked(&basic, "ann pa55word"), "ann #");
         let program = json!({
-            "env": {"API_TOKEN": "t0ken", "DSN": "postgres://u:dbPassw0rd@db/x"},
-            "args": ["-y", "@scope/server-9-with-a-long-name", "--api-key", "opt1on", "--password=0ther",
+            "env": {"API_TOKEN": "t0ken", "DSN": "postgres://u:dbPassw0rd@db/x", "DB_PW": "rose",
+                "PIN": "4711", "SEED": "correct1horse2", "OTHER": "XkPqRtYuWzAb"},
+            "args": ["-p", "tulip", "-y", "@scope/server-9-with-a-long-name", "--api-key", "opt1on", "--password=0ther",
                 "--header", "X-Key: he4der", "ghp_0123456789abcdefghij", "https://u:arg5ecret@h/"],
         });
         for secret in [
@@ -209,6 +246,11 @@ mod tests {
             "he4der",
             "ghp_0123456789abcdefghij",
             "arg5ecret",
+            "rose",
+            "4711",
+            "tulip",
+            "correct1horse2",
+            "XkPqRtYuWzAb",
         ] {
             assert_eq!(
                 masked(&program, &format!("a {secret} b")),
@@ -219,14 +261,28 @@ mod tests {
     }
 
     #[test]
+    fn a_login_of_digits_is_masked_as_a_number_too() {
+        let server = json!({"env": {"PIN": "4711"}});
+        let variants = variants(server.as_object().unwrap());
+        let answer = json!({"pin": 4711, "all": [47110, 4711], "text": "is 4711", "ok": true});
+        let mask = "[REDACTED_CREDENTIAL]";
+        assert_eq!(
+            mask_credential_data(&answer, &variants),
+            json!({"pin": mask, "all": [47110, mask], "text": format!("is {mask}"), "ok": true})
+        );
+    }
+
+    #[test]
     fn ordinary_values_stay_readable() {
         let server = json!({
-            "env": {"DEBUG": "1", "TOKEN_CHECK": "true", "KEY_MODE": "json", "PIN_KEY": "123", "REGION": "eu-west",
+            "env": {"DEBUG": "1", "TOKEN_CHECK": "true", "PIN_KEY": "123", "REGION": "eu-west",
+                "TEAM": "garden-tracker", "SHIPPING": "spinning top", "LOCALE": "en_GB.UTF-8",
                 "ROOT": "/srv/projects/plants"},
             "args": ["-c", "run", "--root=/srv/projects/plants", "--view=all-the-plants", "--key-file", "-v", "practice-server"],
-            "headers": {"Accept-Language": "de"},
+            "headers": {"Accept-Language": "de", "Accept": "application/json", "Content-Type": "application/json; charset=utf-8"},
         });
-        let text = "1 true json 123 eu-west run practice-server de \
+        let text = "1 true 123 eu-west run practice-server de application/json garden-tracker \
+                    spinning top en_GB.UTF-8 application/json; charset=utf-8 \
                     /srv/projects/plants all-the-plants";
         assert_eq!(masked(&server, text), text);
     }
