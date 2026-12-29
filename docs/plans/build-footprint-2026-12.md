@@ -118,6 +118,31 @@ changes, which cuts both the 172 s critical path and the 8.7 GB single-process
 peak. This is several days of work and is planned separately: first measure
 which modules are the largest and have the fewest inbound dependencies.
 
+**Outcome of the first cut (2026-12-29): not merged.** A trial moved 43.5k lines
+(14 %) of `octipus-api` into a new `octipus-api-core` crate behind a `Host`
+trait (`AppState = dyn Host`), including about 35 database-only route groups,
+and registered their 134 handlers inside the new crate. Measured A/B against
+`main` 36534662d on the same machine:
+
+| Step | `main` | Split | Change |
+| --- | --- | --- | --- |
+| `cargo check -p octipus-api` after a touch | 76 s, 4.6 GB | 70 s, 4.3 GB | −8 % |
+| `cargo build -p octipus-api` | 163 s, 200 s CPU, 8.87 GB | 158 s, 181 s CPU, 7.76 GB | −3 % wall, −9.5 % CPU, −12.5 % RAM |
+| `cargo build -p octipus` after a touch | 166 s, 8.69 GB | 153 s, 7.77 GB | −8 % wall, −11 % RAM |
+
+That fell short of the 20 % bar set for the change, so the branch was dropped.
+Cost does not follow line count: the moved code costs about 15 s and 1.6 GB on
+its own, and removing it saves only about 20 s of CPU and 1.1 GB from
+`octipus-api`. The remaining 180 s and 7.7 GB come from the code that stays:
+the domains that use most of `AppState` (gateway, agents, channels, voice,
+plugin host, tasks) and their roughly 350 handlers, where generic and async
+instantiation dominates (monomorphization 73 s and crate metadata 76 s in
+`-Z time-passes`). Touching a file in the extracted crate still rebuilds all
+of `octipus-api`, since it depends on that crate. A worthwhile split would have
+to cut out those heavy domains behind narrow traits, so that `octipus-api` no
+longer needs to be rebuilt when they change; a dynamic `Host` indirection over
+the light domains alone does not pay for itself.
+
 ### Separate track: the mobile start screen
 
 Tracked in the mobile repository: shorten the LAN probe connect timeout (up to
