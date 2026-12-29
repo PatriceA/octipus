@@ -148,6 +148,10 @@ jobs:
 
   release:
     needs: [windows-sandbox, backend]
+    # An optional target whose job is cancelled (no hosted macOS runner free)
+    # marks `backend` cancelled, which continue-on-error does not cover. Run
+    # anyway; the required archive is checked before publishing.
+    if: ${{ !cancelled() && needs.windows-sandbox.result == 'success' && contains(fromJSON('["success","cancelled"]'), needs.backend.result) }}
     permissions:
       contents: write # create the GitHub Release
     name: Release ${{ inputs.tag || github.ref_name }}
@@ -242,6 +246,9 @@ jobs:
           pattern: octipus-*
           path: dist
           merge-multiple: true
+
+      - name: Require the x86_64 Linux archive
+        run: test -s dist/octipus-x86_64-unknown-linux-gnu.tar.gz && test -s dist/octipus-x86_64-unknown-linux-gnu.tar.gz.sha256
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3

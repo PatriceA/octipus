@@ -25,6 +25,7 @@ import MessageTimeline, {
   type MessageMetadata,
   type TrackedAgent,
 } from '@/components/chat/message-timeline';
+import { createSession } from '@/components/chat/create-session';
 import { NewSessionDialog, type NewSessionOptions } from '@/components/chat/new-session-dialog';
 import PromptInput, { type Attachment, type PromptInputHandle } from '@/components/chat/prompt-input';
 import { QueuedMessages } from '@/components/chat/queued-messages';
@@ -2287,17 +2288,7 @@ export default function ChatPage() {
     const revision = destinationRef.current.revision;
     creatingSession.current = true;
     try {
-      const title = opts.devMode ? `Dev: ${opts.projectName || 'project'}` : 'New Chat';
-      const context = opts.devMode
-        ? { devMode: true, projectPath: opts.projectPath, projectName: opts.projectName }
-        : {};
-
-      const result = await api.post<{ id: string; title: string; updatedAt: string; messageCount: number; status: string }>('/sessions', {
-        channelType: 'webchat',
-        channelId: `chat-${Date.now().toString(36)}`,
-        title,
-        context,
-      });
+      const result = await createSession(opts);
       if (result?.id) void queryClient.invalidateQueries({
         queryKey: launcherSessionsKey(creatingWorkspace),
         refetchType: api.getWorkspaceId() === creatingWorkspace ? 'active' : 'none',
@@ -2306,7 +2297,7 @@ export default function ChatPage() {
         && destinationRef.current.revision === revision && visibleCurrentPane()) {
         const item: SessionInfo = {
           id: result.id,
-          title: result.title || title,
+          title: result.title,
           updatedAt: result.updatedAt || new Date().toISOString(),
           messageCount: 0,
           tokenCount: 0,

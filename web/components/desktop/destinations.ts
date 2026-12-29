@@ -34,6 +34,7 @@ export const destinationGroups: DestinationGroup[] = [
   ] },
   { title: 'Messages & calendar', description: 'Mail, calendar and rooms', entries: [
     { id: 'mail', title: 'Mail', href: '/mail', aliases: 'email inbox mailboxes', space: 'local' },
+    { id: 'personal-inbox', title: 'Mail', href: '/email', space: 'personal', contextOnly: true },
     { id: 'calendar', title: 'Calendar', href: '/calendar', aliases: 'appointments events', space: 'personal' },
     { id: 'rooms', title: 'Rooms', href: '/rooms', aliases: 'shared remote messages', space: 'rooms' },
   ] },
@@ -70,7 +71,7 @@ export const destinationGroups: DestinationGroup[] = [
 
 export const settingsDestinations: Destination[] = [
   { id: 'settings', title: 'All settings', href: '/settings', aliases: 'preferences' },
-  ...desktopSettingsGroups.flatMap(group => group.entries.map(entry => ({
+  ...desktopSettingsGroups.flatMap(group => group.entries.map((entry): Destination => ({
       id: entry.href === '/recall' ? 'recall' : entry.tab ?? entry.href!,
       title: entry.title,
       href: entry.href ?? `/settings?tab=${entry.tab}`,
@@ -79,6 +80,7 @@ export const settingsDestinations: Destination[] = [
       admin: entry.admin,
       module: entry.module,
       adminWhenOff: entry.adminWhenOff,
+      space: entry.tab === 'mailboxes' ? 'local' : undefined,
     }))),
   { id: 'remote-spaces', title: 'Spaces on other installations', href: '/settings?tab=remote-spaces', aliases: 'remote federation team', section: 'Connections' },
 ];

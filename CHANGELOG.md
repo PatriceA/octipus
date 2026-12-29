@@ -7,6 +7,10 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+- Searchable Help in the workspace header offers guides for the current page
+  and links to the destinations the user can open.
+- On the desktop, **Start a chat** opens a general draft directly. **Development options** keeps the project picker available. A **Needs you** count links to Today.
+
 ### Changed
 
 - **Guest links.** **Send** now runs a guest's message on the server, marked to
