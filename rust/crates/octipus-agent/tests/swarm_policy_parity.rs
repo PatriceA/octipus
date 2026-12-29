@@ -638,9 +638,19 @@ fn recorded() -> Vec<Value> {
 #[test]
 fn rust_matches_the_recorded_fixture() {
     let ops = ops();
-    let recorded = recorded();
+    let mut recorded = recorded();
     assert_eq!(recorded.len(), ops.len(), "fixture and ops out of step");
     for (i, op) in ops.iter().enumerate() {
+        // Not as Node: it took an MCP tool's name for what the tool does.
+        if op["fn"] == "space"
+            && op["call"]["toolId"] == "mcp"
+            && op["call"]["action"] != "mcp_list_tools"
+        {
+            recorded[i]["read"] = json!(false);
+            recorded[i]["reason"] = json!(
+                "mcp writes through your personal connection, so it is not available in a shared space"
+            );
+        }
         assert_eq!(
             rust(op),
             recorded[i],
@@ -675,5 +685,28 @@ fn fixture_is_not_degenerate() {
         "cache unavailable",
     ] {
         assert!(text.contains(needle), "fixture lacks {needle}");
+    }
+}
+
+/// No name and no hint makes an MCP tool a read: every one counts as a write.
+#[test]
+fn an_mcp_tool_is_never_a_read_by_its_name() {
+    for action in [
+        "server.get_and_delete",
+        "server.get_issue",
+        "server.list",
+        "server.delete.read",
+        "server.search_read",
+        "plugin-bank.list_accounts",
+        "server.mcp_list_tools",
+    ] {
+        let call = SpaceToolCall {
+            tool_id: "mcp",
+            action,
+            tool_name: Some(action),
+        };
+        assert!(!is_read_call(&call), "{action}");
+        assert!(personal_only_reason(&call).is_some(), "{action}");
+        assert!(!commenter_may_run(&call), "{action}");
     }
 }

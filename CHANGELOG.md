@@ -325,6 +325,12 @@ native installer no longer has to build from source.
   Update, then reload the browser extension (2.3.0, Chrome 106 or newer). See
   [BROWSER-EXTENSION.md](docs/BROWSER-EXTENSION.md#security).
 
+- **No MCP tool counts as reading by its name.** In a shared space, a tool of the
+  install's MCP servers ran for owners and editors when its name began like a read,
+  such as `get_…`. Its name and its own hints prove nothing, so all of them are
+  refused there now. Commenters, guests and viewers could not call them before
+  either. See [SPACES.md](docs/SPACES.md).
+
 - **Background work on protected content stays on local models.** With protection levels
   on, some calls beside the chat's own answer did not know the level of what they sent:
   the `/intake` brief, distilling and merging skills and lessons, the category, summary
