@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use crate::AppState;
+use crate::learning::{NOT_A_GUESTS, guest_agents};
 use crate::swarm_host::Caller;
 
 /// `REMEMBERED_THIS_SESSION`: an exact repeat within 30 minutes is a NOOP.
@@ -332,6 +333,29 @@ pub(crate) async fn learn_after_turn(state: Arc<AppState>, db: PgPool, session_i
     }
 }
 
+/// Up to three messages before the owner's (`owner`), oldest first, as
+/// `(role, content)`: what the extractor reads for context, never as evidence.
+/// Nothing of a guest's turn.
+pub(crate) async fn recent_context(
+    db: &PgPool,
+    session_id: &str,
+    owner: &str,
+) -> Result<Vec<(String, String)>, sqlx::Error> {
+    let mut context: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{} SELECT role::text, content FROM messages WHERE session_id::text = $1 AND id::text <> $2
+            AND role IN ('user','assistant') AND coalesce(metadata->>'kind','') <> 'progress'
+            AND {NOT_A_GUESTS}
+          ORDER BY created_at DESC LIMIT 3",
+        guest_agents("$1")
+    )))
+    .bind(session_id)
+    .bind(owner)
+    .fetch_all(db)
+    .await?;
+    context.reverse();
+    Ok(context)
+}
+
 #[allow(clippy::too_many_lines)] // one port of `updateMemoriesAfterTurn`
 async fn learn(state: &Arc<AppState>, db: &PgPool, session_id: &str) -> Result<(), String> {
     let cadence = match &state.native {
@@ -386,17 +410,7 @@ async fn learn(state: &Arc<AppState>, db: &PgPool, session_id: &str) -> Result<(
     {
         return Ok(());
     }
-    let mut context: Vec<(String, String)> = sqlx::query_as(
-        "SELECT role::text, content FROM messages WHERE session_id::text = $1 AND id::text <> $2
-            AND role IN ('user','assistant') AND coalesce(metadata->>'kind','') <> 'progress'
-          ORDER BY created_at DESC LIMIT 3",
-    )
-    .bind(session_id)
-    .bind(&owner.id)
-    .fetch_all(db)
-    .await
-    .map_err(e)?;
-    context.reverse();
+    let context = recent_context(db, session_id, &owner.id).await.map_err(e)?;
     let models = Models {
         state: Arc::clone(state),
         session: session_id.to_owned(),
