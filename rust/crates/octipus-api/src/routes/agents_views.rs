@@ -1659,7 +1659,7 @@ async fn read_vault_values(
         {
             if audited
                 && active
-                && !(owner == "system" && name == "federation.identity")
+                && !(owner == "system" && super::vault::reserved(&name))
                 && let Some(value) =
                     super::vault::get_by_name_scoped(&native.db, &keys, owner, ws, &name).await?
             {

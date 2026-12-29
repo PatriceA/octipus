@@ -10,7 +10,7 @@ use octipus_security::vault::VaultKeys;
 use octipus_tools::data::{CONNECTION_TAG, Connection, DataHost};
 use sqlx::PgPool;
 
-use crate::routes::vault::{get_by_name, infer_scope};
+use crate::routes::vault::{RESERVED, get_by_name, infer_scope, reserved};
 
 /// `getVault()` for the `data` group.
 #[derive(Clone)]
@@ -27,7 +27,7 @@ impl VaultDataHost {
 
     /// `canAccessByName(owner, name, { toolId: 'data', agentId })`.
     async fn can_access(&self, owner: &str, name: &str, agent: &str) -> Result<bool, String> {
-        if owner == "system" && name == RESERVED {
+        if owner == "system" && reserved(name) {
             return Ok(false);
         }
         let ok: Option<bool> = sqlx::query_scalar(
@@ -47,9 +47,6 @@ impl VaultDataHost {
     }
 }
 
-/// `RESERVED_SECRET_NAMES`: never listed, never readable here.
-const RESERVED: &str = "federation.identity";
-
 impl DataHost for VaultDataHost {
     async fn connections(
         &self,
@@ -65,11 +62,11 @@ impl DataHost for VaultDataHost {
                     WHERE user_id = $1 AND is_active AND $3 = ANY(tags)
                       AND (scope = $2::vault_scope
                            OR ($4::uuid IS NOT NULL AND scope = 'workspace' AND workspace_id = $4::uuid))
-                      AND ($2 <> 'system' OR name <> $5)
+                      AND ($2 <> 'system' OR name <> ALL($5))
                    UNION ALL
                    SELECT name, description, scope, 1 FROM vault
                     WHERE user_id = 'system' AND scope = 'system' AND is_active AND $3 = ANY(tags)
-                      AND name <> $5
+                      AND name <> ALL($5)
                  ) s ORDER BY name, ord
                ) d ORDER BY name COLLATE "und-x-icu""#,
         )
@@ -77,7 +74,7 @@ impl DataHost for VaultDataHost {
         .bind(infer_scope(user_id))
         .bind(CONNECTION_TAG)
         .bind(workspace_id)
-        .bind(RESERVED)
+        .bind(&RESERVED[..])
         .fetch_all(&self.db)
         .await
         .map_err(|e| e.to_string())?;
@@ -114,3 +111,7 @@ impl DataHost for VaultDataHost {
         Ok(None)
     }
 }
+
+#[cfg(test)]
+#[path = "data_host_pg_tests.rs"]
+mod pg_tests;

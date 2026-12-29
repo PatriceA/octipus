@@ -29,13 +29,18 @@ const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyl
 export function RelayTab() {
   const queryClient = useQueryClient();
   const [invite, setInvite] = useState('');
+  const [confirmLeave, setConfirmLeave] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const status = useQuery({ queryKey: ['admin-relay'], queryFn: () => api.get<RelayStatus>('/admin/relay'), refetchInterval: 15_000 });
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['admin-relay'] });
   const enroll = useMutation({
     mutationFn: () => api.post('/admin/relay/enroll', { invite: invite.trim() }),
-    onSuccess: () => { setInvite(''); return refresh(); },
+    onSuccess: () => { setInvite(''); setNotice(null); return refresh(); },
   });
-  const leave = useMutation({ mutationFn: () => api.post('/admin/relay/leave', {}), onSuccess: refresh });
+  const leave = useMutation({
+    mutationFn: () => api.post<{ message: string | null }>('/admin/relay/leave', {}),
+    onSuccess: (left) => { setConfirmLeave(false); setNotice(left.message); return refresh(); },
+  });
   const toggle = useMutation({
     mutationFn: ([key, value]: [Feature, boolean]) => api.put(`/settings/relay.${key}`, { value }),
     onSuccess: refresh,
@@ -56,6 +61,7 @@ export function RelayTab() {
       </div>
 
       {failed && <p role="alert" className="text-sm text-error">{failed.message}</p>}
+      {notice && <p role="status" className="text-sm text-on-surface">{notice}</p>}
       {status.isLoading && <Loader2 className="w-4 h-4 animate-spin text-on-surface-variant" aria-label="Loading" />}
 
       {relay?.policyDisabled && (
@@ -83,10 +89,22 @@ export function RelayTab() {
             {relay.lastPollOk ? `Last fetched ${when(relay.lastPollOk)}.` : relay.running ? 'Connecting…' : 'Not connected.'}
             {relay.lastError && <span className="text-error"> {relay.lastError}</span>}
           </p>
-          <button type="button" disabled={busy} onClick={() => leave.mutate()}
-            className="px-3 py-1.5 rounded-lg border border-outline-variant hover:bg-surface-container text-sm disabled:opacity-50">
-            {leave.isPending ? 'Leaving…' : 'Leave'}
-          </button>
+          {confirmLeave ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span>Leave the relay? Features that use it stop working.</span>
+              <button type="button" disabled={busy} onClick={() => leave.mutate()}
+                className="px-3 py-1.5 rounded-lg bg-error text-on-error text-sm disabled:opacity-50">
+                {leave.isPending ? 'Leaving…' : 'Leave'}
+              </button>
+              <button type="button" disabled={busy} onClick={() => setConfirmLeave(false)}
+                className="px-3 py-1.5 rounded-lg border border-outline-variant hover:bg-surface-container text-sm">Cancel</button>
+            </div>
+          ) : (
+            <button type="button" disabled={busy} onClick={() => setConfirmLeave(true)}
+              className="px-3 py-1.5 rounded-lg border border-outline-variant hover:bg-surface-container text-sm disabled:opacity-50">
+              Leave…
+            </button>
+          )}
         </div>
       )}
 

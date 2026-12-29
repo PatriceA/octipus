@@ -27,8 +27,9 @@ The switches are on the Relay settings page. Turning on one that is marked
 
 ## What the relay sees
 
-- **Routing data.** Which install a message is for, its kind, its size and
-  when it arrived. This is what the relay logs; it never logs message bodies.
+- **Routing data.** Which install a message is for, its kind and when it
+  arrived. The relay logs install ids and message kinds, never message
+  bodies.
 - **Message contents, briefly.** Chat platforms have no end-to-end option for
   bots: Telegram and Slack already see every message, and a relay in the
   middle sees the text of the messages it forwards. Webhook bodies pass
@@ -40,6 +41,24 @@ The switches are on the Relay settings page. Turning on one that is marked
 
 The relay stores a hash of your install's token, never the token itself. The
 token is kept in your install's vault as the system secret `relay_token`.
+
+## Delivery
+
+Each message for an install gets the next number in that install's
+sequence. Octipus fetches messages in order and acknowledges a message only
+after it has handled it, by passing its number on the next fetch; only then
+does the relay delete it. Delivery is therefore at least once: after a crash
+between handling and acknowledging, a message comes again, and handlers skip
+numbers they have already seen. A message of a kind this version of Octipus
+cannot handle stays at the relay, and everything after it waits, until an
+update handles it or the relay drops it after 24 hours. If the relay's
+database is restored from a backup, Octipus notices that its position is
+ahead of the relay and starts again from the beginning of the queue.
+
+The relay address must start with `https://`, because Octipus sends its
+token there; plain `http://` is accepted only for `localhost`, or for any
+address when the server runs with `OCTIPUS_RELAY_ALLOW_HTTP=1` (for testing a
+relay on your own network).
 
 ## Enroll
 
@@ -62,11 +81,13 @@ curl -H "Authorization: Bearer $TOKEN" https://octipus.example/api/admin/relay
 
 ## Leave
 
-Select Leave on the Relay page (or `POST /api/admin/relay/leave`). Octipus
-asks the relay to delete the install with everything queued for it, then
-deletes the token from the vault. When the relay cannot be reached, the
-token is deleted here anyway and the relay drops the install's queue after
-24 hours.
+Select Leave on the Relay page and confirm (or `POST /api/admin/relay/leave`).
+Octipus asks the relay to delete the install with everything queued for it,
+then deletes the token from the vault. When the relay cannot be reached, the
+token is deleted here anyway and the page says so with the install's id: the
+install stays registered at the relay until its operator removes it
+(`octipus-relay delete <id>`), and anything still queued for it is dropped
+after 24 hours.
 
 If the relay operator disables your install, the page says so and Octipus
 keeps retrying once a minute.

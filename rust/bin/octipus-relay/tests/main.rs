@@ -76,18 +76,19 @@ async fn enroll_poll_enqueue_ack_and_disable() {
     let waiting = tokio::spawn(get("/v1/poll?timeout=20", &token));
     tokio::time::sleep(Duration::from_millis(300)).await;
     let t = Instant::now();
-    let first = octipus_relay::enqueue(&relay.db, &id, "test", br#"{"n":1}"#)
+    let first = octipus_relay::enqueue_json(&relay.db, &id, "test", &json!({"n": 1}))
         .await
         .unwrap();
     let woke: Value = waiting.await.unwrap().unwrap().json().await.unwrap();
     assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
     assert_eq!(
         woke,
-        json!({"rows": [{"id": first, "kind": "test", "body": {"n": 1}}]})
+        json!({"rows": [{"seq": first, "kind": "test", "body": {"n": 1}}]})
     );
 
-    // Raw bytes come as base64; `after` acknowledges (deletes) what came before.
-    let second = octipus_relay::enqueue(&relay.db, &id, "raw", &[0xff, 0x00])
+    // Raw bytes come as base64, even when they parse as JSON; `after`
+    // acknowledges (deletes) what came before.
+    let second = octipus_relay::enqueue(&relay.db, &id, "raw", b"{}")
         .await
         .unwrap();
     let next: Value = get(&format!("/v1/poll?after={first}&timeout=1"), &token)
@@ -98,7 +99,7 @@ async fn enroll_poll_enqueue_ack_and_disable() {
         .unwrap();
     assert_eq!(
         next,
-        json!({"rows": [{"id": second, "kind": "raw", "body_b64": "/wA="}]})
+        json!({"rows": [{"seq": second, "kind": "raw", "body_b64": "e30="}]})
     );
     let left: i64 = sqlx::query_scalar("SELECT count(*) FROM queue")
         .fetch_one(&relay.db)
@@ -106,8 +107,62 @@ async fn enroll_poll_enqueue_ack_and_disable() {
         .unwrap();
     assert_eq!(left, 1, "the first row is acknowledged");
 
+    // A cursor past the relay's last seq (a restored relay database) is
+    // refused instead of deleting rows the instance never saw.
+    let stale = get("/v1/poll?after=999&timeout=0", &token).await.unwrap();
+    assert_eq!(stale.status(), 409);
+
+    // An enqueue that took its seq first holds the instance row until it
+    // commits, so a later enqueue cannot commit a higher seq before it.
+    let mut held = relay.db.begin().await.unwrap();
+    let third: i64 = sqlx::query_scalar(
+        "UPDATE instances SET next_seq = next_seq + 1 WHERE id = $1::uuid RETURNING next_seq",
+    )
+    .bind(&id)
+    .fetch_one(&mut *held)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO queue (instance_id, seq, kind, body) VALUES ($1::uuid, $2, 'slow', '')",
+    )
+    .bind(&id)
+    .bind(third)
+    .execute(&mut *held)
+    .await
+    .unwrap();
+    let later = tokio::spawn({
+        let (db, id) = (relay.db.clone(), id.clone());
+        async move { octipus_relay::enqueue(&db, &id, "fast", b"").await }
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(
+        !later.is_finished(),
+        "the later enqueue waits for the earlier one"
+    );
+    held.commit().await.unwrap();
+    let fourth = later.await.unwrap().unwrap();
+    assert_eq!(fourth, third + 1);
+    let both: Value = get(&format!("/v1/poll?after={second}&timeout=0"), &token)
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let seqs: Vec<i64> = both["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["seq"].as_i64().unwrap())
+        .collect();
+    assert_eq!(seqs, [third, fourth]);
+    sqlx::query("DELETE FROM queue WHERE seq > $1")
+        .bind(second)
+        .execute(&relay.db)
+        .await
+        .unwrap();
+
     // A full queue refuses.
-    sqlx::query("UPDATE instances SET limits = '{\"queue_depth\": 1}'")
+    sqlx::query("UPDATE instances SET limits = '{\"queue_depth\": 0}'")
         .execute(&relay.db)
         .await
         .unwrap();

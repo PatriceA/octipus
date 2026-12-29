@@ -35,6 +35,9 @@ enum Cmd {
     Disable { id: String },
     /// Undo `disable`.
     Enable { id: String },
+    /// Remove an instance with everything queued for it (when its own Leave
+    /// could not reach the relay).
+    Delete { id: String },
     /// List instances: id, name, created, last poll, disabled, queued.
     List,
     /// Exit 0 when the relay on the port of `RELAY_LISTEN` answers `/healthz`.
@@ -138,6 +141,13 @@ async fn main() -> anyhow::Result<()> {
                 bail!("no instance {id}");
             }
             println!("enabled {id}");
+        }
+        Cmd::Delete { id } => {
+            let relay = relay().await?;
+            if !octipus_relay::delete_instance(&relay.db, &id).await? {
+                bail!("no instance {id}");
+            }
+            println!("deleted {id}");
         }
         Cmd::List => {
             let relay = relay().await?;

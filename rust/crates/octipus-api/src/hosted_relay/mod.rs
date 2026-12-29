@@ -30,6 +30,7 @@ const KV_AFTER: &str = "hosted_relay:after";
 /// The relay holds a poll up to 25 s.
 const POLL_TIMEOUT: Duration = Duration::from_secs(40);
 const MAX_BACKOFF: Duration = Duration::from_mins(1);
+const MIN_POLL: Duration = Duration::from_millis(250);
 
 struct Runtime {
     task: Option<tokio::task::AbortHandle>,
@@ -80,7 +81,7 @@ async fn enrollment(native: &Native) -> Result<Option<Enrollment>, Failure> {
         return Ok(None);
     };
     let keys = native.vault_keys().await?;
-    let token = vault::get_by_name(&native.db, &keys, "system", VAULT_NAME).await?;
+    let token = vault::install_secret(&native.db, &keys, VAULT_NAME).await?;
     Ok(token.map(|token| Enrollment {
         url: e["url"].as_str().unwrap_or(DEFAULT_URL).to_owned(),
         token,
@@ -122,24 +123,42 @@ async fn run(weak: Weak<AppState>) {
     let Some((e, mut after)) = start.await else {
         return;
     };
-    let http = match reqwest::Client::builder().timeout(POLL_TIMEOUT).build() {
+    let http = match client(POLL_TIMEOUT) {
         Ok(c) => c,
-        Err(err) => return record(Err(err.to_string())),
+        Err(err) => return record(Err(err)),
     };
     tracing::info!(url = %e.url, "hosted relay: polling");
     let mut backoff = Duration::from_secs(1);
     loop {
-        match poll_once(&http, &e, after).await {
-            Ok(rows) => {
+        let started = tokio::time::Instant::now();
+        let failure = match poll_once(&http, &e, after).await {
+            Ok(Poll::Reset) => {
+                // The relay's database was reset or restored: start over.
+                tracing::warn!(
+                    after,
+                    "hosted relay: cursor ahead of the relay, starting from 0"
+                );
+                after = 0;
+                if let Some(state) = weak.upgrade()
+                    && let Ok(db) = state.db()
+                {
+                    let _ = octipus_db::kv::delete(db, KV_AFTER).await;
+                }
+                None
+            }
+            Ok(Poll::Rows(rows)) => {
                 record(Ok(()));
-                backoff = Duration::from_secs(1);
                 let Some(state) = weak.upgrade() else {
                     return;
                 };
-                let last = after;
+                let (last, mut stuck) = (after, None);
                 for row in &rows {
-                    dispatch(&state, row).await;
-                    after = after.max(row["id"].as_i64().unwrap_or(after));
+                    // At-least-once: a row is acknowledged only once handled.
+                    if !dispatch(&state, row).await {
+                        stuck = Some(row["kind"].as_str().unwrap_or_default().to_owned());
+                        break;
+                    }
+                    after = after.max(row["seq"].as_i64().unwrap_or(after));
                 }
                 if after != last
                     && let Ok(db) = state.db()
@@ -147,8 +166,19 @@ async fn run(weak: Weak<AppState>) {
                 {
                     tracing::warn!(%err, "hosted relay: cannot store the poll position");
                 }
+                if rows.is_empty() {
+                    // An empty answer that came at once must not spin.
+                    tokio::time::sleep_until(started + MIN_POLL).await;
+                }
+                stuck.map(|kind| {
+                    format!("no handler for relay messages of kind {kind}; they wait at the relay")
+                })
             }
-            Err(err) => {
+            Err(err) => Some(err),
+        };
+        match failure {
+            None => backoff = Duration::from_secs(1),
+            Some(err) => {
                 tracing::warn!(error = %err, "hosted relay: poll failed");
                 record(Err(err));
                 tokio::time::sleep(backoff).await;
@@ -161,12 +191,24 @@ async fn run(weak: Weak<AppState>) {
     }
 }
 
+/// No redirects: the token must only ever go to the relay's own address.
+fn client(timeout: Duration) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Debug, PartialEq)]
+enum Poll {
+    Rows(Vec<Value>),
+    /// 409: `after` is past the relay's last seq.
+    Reset,
+}
+
 /// One `GET /v1/poll`: the rows after `after`, or why not.
-async fn poll_once(
-    http: &reqwest::Client,
-    e: &Enrollment,
-    after: i64,
-) -> Result<Vec<Value>, String> {
+async fn poll_once(http: &reqwest::Client, e: &Enrollment, after: i64) -> Result<Poll, String> {
     let res = http
         .get(format!("{}/v1/poll?after={after}", e.url))
         .bearer_auth(&e.token)
@@ -178,22 +220,29 @@ async fn poll_once(
             return Err("the relay does not know this install: leave and enroll again".into());
         }
         StatusCode::FORBIDDEN => return Err("the relay operator disabled this install".into()),
+        StatusCode::CONFLICT => return Ok(Poll::Reset),
         s if !s.is_success() => return Err(format!("relay answered {s}")),
         _ => {}
     }
     let body = res.bytes().await.map_err(|err| err.to_string())?;
     let v: Value = serde_json::from_slice(&body).map_err(|_| "relay answer is not JSON")?;
-    match v.get("rows") {
-        Some(Value::Array(rows)) => Ok(rows.clone()),
+    match v {
+        Value::Object(mut m) => match m.remove("rows") {
+            Some(Value::Array(rows)) => Ok(Poll::Rows(rows)),
+            _ => Err("relay answer has no rows".into()),
+        },
         _ => Err("relay answer has no rows".into()),
     }
 }
 
-/// One queued row, by kind. Never log bodies.
+/// One queued row, by kind; `false` when nothing handles it yet, which stops
+/// the batch there (the row stays unacknowledged). Handlers dedupe by `seq`:
+/// delivery is at least once. Never log bodies.
 #[allow(clippy::match_single_binding, clippy::unused_async)] // later phases add awaiting arms
-async fn dispatch(_state: &AppState, row: &Value) {
+async fn dispatch(_state: &AppState, row: &Value) -> bool {
     match row["kind"].as_str().unwrap_or_default() {
-        kind => tracing::info!(kind, "hosted relay: no handler for this kind, skipped"),
+        // Later phases: "link" => …, "ingress" => …,
+        _ => false,
     }
 }
 
@@ -274,6 +323,25 @@ fn trimmed<'a>(
     }
 }
 
+/// The relay gets the bearer token, so plain http only for this machine.
+/// ponytail: `OCTIPUS_RELAY_ALLOW_HTTP=1` admits any http address, for a relay
+/// on the LAN before its DNS name exists; drop it once nobody needs that.
+fn relay_url_ok(url: &str, allow_http: bool) -> Result<(), &'static str> {
+    let parsed = url::Url::parse(url).map_err(|_| "The relay address is not a URL")?;
+    let loopback = match parsed.host() {
+        Some(url::Host::Domain(d)) => d == "localhost",
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    };
+    match parsed.scheme() {
+        "https" => Ok(()),
+        "http" if loopback || allow_http => Ok(()),
+        "http" => Err("The relay address must use https://"),
+        _ => Err("The relay address must start with https://"),
+    }
+}
+
 /// `POST /api/admin/relay/enroll` `{ invite, url?, name? }`.
 async fn enroll(
     State(state): State<Arc<AppState>>,
@@ -308,17 +376,17 @@ async fn enroll(
             .unwrap_or_else(|| DEFAULT_URL.into()),
     };
     let url = url.trim_end_matches('/').to_owned();
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Err(Failure::Validation("url".into()));
+    let allow_http = state
+        .env()
+        .get("OCTIPUS_RELAY_ALLOW_HTTP")
+        .is_some_and(|v| v.trim() == "1");
+    if let Err(why) = relay_url_ok(&url, allow_http) {
+        return Ok(refused(StatusCode::UNPROCESSABLE_ENTITY, why));
     }
-    let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|e| Failure::internal(e.to_string()))?;
+    let http = client(Duration::from_secs(15)).map_err(Failure::internal)?;
     let Ok(res) = http
         .post(format!("{url}/v1/enroll"))
-        .header("content-type", "application/json")
-        .body(json!({ "invite": invite, "name": name }).to_string())
+        .json(&json!({ "invite": invite, "name": name }))
         .send()
         .await
     else {
@@ -378,12 +446,14 @@ async fn leave(
     }
     stop();
     let native = native(&state)?;
+    let instance = enrolled(&native.db).await?.map(|e| e["instanceId"].clone());
     let mut notified = false;
-    if let Some(e) = enrollment(native).await? {
-        let res = reqwest::Client::new()
+    if let Some(e) = enrollment(native).await?
+        && let Ok(http) = client(Duration::from_secs(15))
+    {
+        let res = http
             .delete(format!("{}/v1/me", e.url))
             .bearer_auth(&e.token)
-            .timeout(Duration::from_secs(15))
             .send()
             .await;
         // 401: the relay already forgot this install.
@@ -410,9 +480,16 @@ async fn leave(
         rt.last_error = None;
     }
     tracing::info!(notified, "hosted relay: left");
-    Ok(Reply::ok(
-        json!({ "left": true, "relayNotified": notified }),
-    ))
+    let message = match (&instance, notified) {
+        (Some(id), false) => Some(format!(
+            "The relay was not notified. Ask its operator to remove instance {}.",
+            id.as_str().unwrap_or_default()
+        )),
+        _ => None,
+    };
+    Ok(Reply::ok(json!({
+        "left": true, "relayNotified": notified, "instanceId": instance, "message": message,
+    })))
 }
 
 #[cfg(test)]
@@ -437,6 +514,19 @@ mod tests {
         url
     }
 
+    #[test]
+    fn the_token_goes_over_https_or_to_this_machine() {
+        assert!(relay_url_ok("https://relay.octipus.cc", false).is_ok());
+        assert!(relay_url_ok("http://localhost:8100", false).is_ok());
+        assert!(relay_url_ok("http://127.0.0.1:8100", false).is_ok());
+        assert!(relay_url_ok("http://[::1]:8100", false).is_ok());
+        assert!(relay_url_ok("http://192.168.1.10:8100", false).is_err());
+        assert!(relay_url_ok("http://localhost.evil.example", false).is_err());
+        assert!(relay_url_ok("http://192.168.1.10:8100", true).is_ok());
+        assert!(relay_url_ok("ftp://relay.octipus.cc", true).is_err());
+        assert!(relay_url_ok("relay.octipus.cc", false).is_err());
+    }
+
     #[tokio::test]
     async fn a_poll_returns_rows_or_says_why_not() {
         let http = reqwest::Client::new();
@@ -446,11 +536,13 @@ mod tests {
         };
         let rows = poll_once(
             &http,
-            &e(fake(200, r#"{"rows":[{"id":8,"kind":"x","body":{}}]}"#).await),
+            &e(fake(200, r#"{"rows":[{"seq":8,"kind":"x","body":{}}]}"#).await),
             7,
         )
         .await;
-        assert_eq!(rows.map(|r| r.len()), Ok(1));
+        assert!(matches!(rows, Ok(Poll::Rows(r)) if r.len() == 1));
+        let stale = poll_once(&http, &e(fake(409, "{}").await), 7).await;
+        assert_eq!(stale, Ok(Poll::Reset));
         let disabled = poll_once(&http, &e(fake(403, "{}").await), 7).await;
         assert!(disabled.is_err_and(|m| m.contains("disabled")));
         let unknown = poll_once(&http, &e(fake(401, "{}").await), 7).await;

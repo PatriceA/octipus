@@ -8,6 +8,9 @@ CREATE TABLE instances (
     created_at timestamptz NOT NULL DEFAULT now(),
     disabled_at timestamptz,
     last_poll_at timestamptz,
+    -- Last queue seq handed out; taken under this row's lock, so an
+    -- instance's rows commit in seq order and `after` never skips one.
+    next_seq bigint NOT NULL DEFAULT 0,
     -- Overrides of the defaults in code, e.g. {"queue_depth": 1000}.
     limits jsonb NOT NULL DEFAULT '{}'
 );
@@ -44,12 +47,16 @@ CREATE TABLE pending_links (
 CREATE TABLE queue (
     id bigserial PRIMARY KEY,
     instance_id uuid NOT NULL REFERENCES instances (id) ON DELETE CASCADE,
+    -- The instance's cursor: polled and acknowledged by seq, not id.
+    seq bigint NOT NULL,
     kind text NOT NULL,
     body bytea NOT NULL,
+    -- Built by the relay as JSON; otherwise raw bytes, handed out as base64.
+    is_json boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
-    reply_to text
+    reply_to text,
+    UNIQUE (instance_id, seq)
 );
-CREATE INDEX queue_instance ON queue (instance_id, id);
 CREATE INDEX queue_created ON queue (created_at);
 
 -- Wakes the instance's long poll (`LISTEN relay_queue`, payload = instance id)

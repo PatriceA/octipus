@@ -7,7 +7,7 @@
 use std::future::Future;
 use std::time::Duration;
 
-use axum::extract::{Query, Request, State};
+use axum::extract::{DefaultBodyLimit, Query, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -29,6 +29,8 @@ pub const DEFAULT_QUEUE_DEPTH: i64 = 1000;
 /// Longest hold of `GET /v1/poll`, below Cloudflare's 100 s.
 pub const MAX_WAIT_SECS: u64 = 25;
 const BATCH: i64 = 100;
+/// Request bodies; a module with larger uploads sets its own limit.
+pub const MAX_BODY: usize = 2 * 1024 * 1024;
 const CHANNEL: &str = "relay_queue";
 
 /// Shared state of every route.
@@ -73,6 +75,7 @@ pub enum Error {
     Forbidden(&'static str),
     NotFound(&'static str),
     TooMany(&'static str),
+    Conflict(&'static str),
     BadRequest(&'static str),
     Internal(String),
 }
@@ -87,9 +90,11 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unauthorized => f.write_str("missing or unknown token"),
-            Self::Forbidden(m) | Self::NotFound(m) | Self::TooMany(m) | Self::BadRequest(m) => {
-                f.write_str(m)
-            }
+            Self::Forbidden(m)
+            | Self::NotFound(m)
+            | Self::TooMany(m)
+            | Self::Conflict(m)
+            | Self::BadRequest(m) => f.write_str(m),
             Self::Internal(m) => write!(f, "internal error: {m}"),
         }
     }
@@ -104,6 +109,7 @@ impl IntoResponse for Error {
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::TooMany(_) => StatusCode::TOO_MANY_REQUESTS,
+            Self::Conflict(_) => StatusCode::CONFLICT,
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
             Self::Internal(e) => {
                 tracing::error!(error = %e, "request failed");
@@ -181,6 +187,7 @@ pub fn router(relay: Relay) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .route("/v1/enroll", post(enroll))
         .merge(authed)
+        .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(relay)
 }
 
@@ -246,8 +253,8 @@ async fn sweep(db: PgPool) {
     }
 }
 
-/// Appends a row to an instance's queue and wakes its poll (by trigger).
-/// `body` is JSON for structured kinds, raw bytes otherwise.
+/// Appends raw bytes (a forwarded webhook, an upload) to an instance's
+/// queue; the poll hands them out as `body_b64`, byte for byte.
 ///
 /// # Errors
 /// [`Error::NotFound`] unknown instance, [`Error::Forbidden`] disabled,
@@ -258,34 +265,91 @@ pub async fn enqueue(
     kind: &str,
     body: &[u8],
 ) -> Result<i64, Error> {
-    // ponytail: count per insert, fine at ≤ 1000 rows per instance on an
-    // index; keep a counter column if depth limits grow large.
-    let state: Option<(bool, i64, i64)> = sqlx::query_as(
-        "SELECT disabled_at IS NOT NULL, COALESCE((limits->>'queue_depth')::bigint, $2),
-                (SELECT count(*) FROM queue q WHERE q.instance_id = i.id)
-         FROM instances i WHERE id = $1::uuid",
+    insert(db, instance_id, kind, body, false).await
+}
+
+/// [`enqueue`] of a JSON value the relay built; the poll hands it out as `body`.
+///
+/// # Errors
+/// As [`enqueue`].
+pub async fn enqueue_json(
+    db: &PgPool,
+    instance_id: &str,
+    kind: &str,
+    body: &Value,
+) -> Result<i64, Error> {
+    insert(db, instance_id, kind, body.to_string().as_bytes(), true).await
+}
+
+/// Returns the row's seq. The instance row stays locked until commit, so the
+/// depth check is exact and an instance's rows commit in seq order (a poll's
+/// `after` can never acknowledge a row that commits later).
+async fn insert(
+    db: &PgPool,
+    instance_id: &str,
+    kind: &str,
+    body: &[u8],
+    is_json: bool,
+) -> Result<i64, Error> {
+    let mut tx = db.begin().await?;
+    let state: Option<(bool, i64)> = sqlx::query_as(
+        "SELECT disabled_at IS NOT NULL, COALESCE((limits->>'queue_depth')::bigint, $2)
+         FROM instances WHERE id = $1::uuid FOR UPDATE",
     )
     .bind(instance_id)
     .bind(DEFAULT_QUEUE_DEPTH)
-    .fetch_optional(db)
+    .fetch_optional(&mut *tx)
     .await?;
-    match state {
+    let max = match state {
         None => return Err(Error::NotFound("unknown instance")),
-        Some((true, ..)) => return Err(Error::Forbidden("instance disabled")),
-        Some((_, max, n)) if n >= max => {
-            tracing::warn!(instance_id, kind, "queue full");
-            return Err(Error::TooMany("queue full"));
-        }
-        Some(_) => {}
+        Some((true, _)) => return Err(Error::Forbidden("instance disabled")),
+        Some((false, max)) => max,
+    };
+    // ponytail: count per insert, fine at ≤ 1000 rows per instance on the
+    // (instance_id, seq) index; keep a counter column if limits grow large.
+    let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM queue WHERE instance_id = $1::uuid")
+        .bind(instance_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if queued >= max {
+        tracing::warn!(instance_id, kind, "queue full");
+        return Err(Error::TooMany("queue full"));
     }
-    Ok(sqlx::query_scalar(
-        "INSERT INTO queue (instance_id, kind, body) VALUES ($1::uuid, $2, $3) RETURNING id",
+    let seq: i64 = sqlx::query_scalar(
+        "UPDATE instances SET next_seq = next_seq + 1 WHERE id = $1::uuid RETURNING next_seq",
     )
     .bind(instance_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO queue (instance_id, seq, kind, body, is_json) VALUES ($1::uuid, $2, $3, $4, $5)",
+    )
+    .bind(instance_id)
+    .bind(seq)
     .bind(kind)
     .bind(body)
-    .fetch_one(db)
-    .await?)
+    .bind(is_json)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(seq)
+}
+
+/// Removes an instance with its routes, links, queue and replies; `false`
+/// when there is none.
+///
+/// # Errors
+/// The database error (an id that is no UUID included).
+pub async fn delete_instance(db: &PgPool, id: &str) -> Result<bool, Error> {
+    let n = sqlx::query("DELETE FROM instances WHERE id = $1::uuid")
+        .bind(id)
+        .execute(db)
+        .await?
+        .rows_affected();
+    if n > 0 {
+        tracing::info!(instance_id = id, "instance removed");
+    }
+    Ok(n > 0)
 }
 
 #[derive(Deserialize)]
@@ -294,6 +358,8 @@ struct EnrollBody {
     name: String,
 }
 
+// ponytail: no rate limit on enroll; codes are 128-bit random and Cloudflare
+// rate-limits in front. Add a per-IP limit when the relay leaves Cloudflare.
 async fn enroll(
     State(relay): State<Relay>,
     Json(b): Json<EnrollBody>,
@@ -357,27 +423,26 @@ async fn leave(
     State(relay): State<Relay>,
     Extension(i): Extension<Instance>,
 ) -> Result<StatusCode, Error> {
-    sqlx::query("DELETE FROM instances WHERE id = $1::uuid")
-        .bind(&i.id)
-        .execute(&relay.db)
-        .await?;
-    tracing::info!(instance_id = %i.id, "instance left");
+    delete_instance(&relay.db, &i.id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]
 struct PollQuery {
-    /// Last id the instance processed: it and everything before is deleted.
+    /// Last seq the instance processed: it and everything before is deleted.
     after: Option<i64>,
     /// Seconds to hold an empty answer, at most [`MAX_WAIT_SECS`].
     timeout: Option<u64>,
 }
 
-/// One row: `body` when it is JSON, else `body_b64` (standard base64).
-fn row_json((id, kind, body): (i64, String, Vec<u8>)) -> Value {
-    match serde_json::from_slice::<Value>(&body) {
-        Ok(v) => json!({"id": id, "kind": kind, "body": v}),
-        Err(_) => json!({"id": id, "kind": kind, "body_b64": STANDARD.encode(body)}),
+/// One row: `body` for JSON the relay built, else `body_b64` (standard base64).
+fn row_json((seq, kind, body, is_json): (i64, String, Vec<u8>, bool)) -> Value {
+    match is_json
+        .then(|| serde_json::from_slice::<Value>(&body).ok())
+        .flatten()
+    {
+        Some(v) => json!({"seq": seq, "kind": kind, "body": v}),
+        None => json!({"seq": seq, "kind": kind, "body_b64": STANDARD.encode(body)}),
     }
 }
 
@@ -389,12 +454,21 @@ async fn poll(
     // Subscribed before the first look, so a row queued in between wakes us.
     let mut wake = relay.wake.subscribe();
     let after = q.after.unwrap_or(0);
-    sqlx::query("UPDATE instances SET last_poll_at = now() WHERE id = $1::uuid")
-        .bind(&i.id)
-        .execute(&relay.db)
-        .await?;
+    let last: i64 = sqlx::query_scalar(
+        "UPDATE instances SET last_poll_at = now() WHERE id = $1::uuid RETURNING next_seq",
+    )
+    .bind(&i.id)
+    .fetch_one(&relay.db)
+    .await?;
+    // A cursor from before a restore of the relay's database would delete
+    // rows the instance never saw.
+    if after > last {
+        return Err(Error::Conflict(
+            "cursor ahead of the relay: poll again with after=0",
+        ));
+    }
     if after > 0 {
-        sqlx::query("DELETE FROM queue WHERE instance_id = $1::uuid AND id <= $2")
+        sqlx::query("DELETE FROM queue WHERE instance_id = $1::uuid AND seq <= $2")
             .bind(&i.id)
             .bind(after)
             .execute(&relay.db)
@@ -403,9 +477,9 @@ async fn poll(
     let wait = Duration::from_secs(q.timeout.unwrap_or(MAX_WAIT_SECS).min(MAX_WAIT_SECS));
     let deadline = tokio::time::Instant::now() + wait;
     loop {
-        let rows: Vec<(i64, String, Vec<u8>)> = sqlx::query_as(
-            "SELECT id, kind, body FROM queue WHERE instance_id = $1::uuid AND id > $2
-             ORDER BY id LIMIT $3",
+        let rows: Vec<(i64, String, Vec<u8>, bool)> = sqlx::query_as(
+            "SELECT seq, kind, body, is_json FROM queue WHERE instance_id = $1::uuid AND seq > $2
+             ORDER BY seq LIMIT $3",
         )
         .bind(&i.id)
         .bind(after)
