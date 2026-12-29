@@ -964,7 +964,9 @@ pub(crate) fn senders_words(stored: &str) -> String {
         Some(told) => told.rfind("]\n\n").map_or("", |at| &told[at + 3..]),
         None => &text,
     };
-    if [NO_CAPTION, IMAGE_ONLY].contains(&words.trim()) {
+    // The stand-in for an image also when cut: a title ends before it does.
+    let said = words.trim();
+    if said == NO_CAPTION || (said.starts_with("(The user sent") && IMAGE_ONLY.starts_with(said)) {
         String::new()
     } else {
         words.to_owned()

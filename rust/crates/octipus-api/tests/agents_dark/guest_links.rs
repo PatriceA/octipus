@@ -885,3 +885,13 @@ async fn an_artifact_name_goes_and_a_file_path_stays() {
     );
     assert_eq!(texts[1], files);
 }
+
+/// The words standing in for an image without a caption are longer than a
+/// title, which is their start.
+#[tokio::test]
+async fn the_stand_in_for_an_image_titles_no_chat() {
+    let kept = "(The user sent an image without a message. Respond to what it shows, or ask what \
+                they want.)";
+    let (title, _) = shown_of(&kept[..80], &[]).await;
+    assert_eq!(title, Value::Null);
+}
