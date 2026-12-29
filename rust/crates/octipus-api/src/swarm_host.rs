@@ -2567,3 +2567,43 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod plugin_executor_tests {
+    use super::*;
+    use crate::run_protection_tests::{USER, rig};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_planned_child_runs_on_the_lanes_plugin_executor() {
+        let rig = rig(false).await;
+        rig.exec(
+            "INSERT INTO model_config (name, provider, model_id, is_enabled)
+             VALUES ('plugin/demo/m', 'plugin', 'm', true);
+             INSERT INTO topics_config (topic, executor_model) VALUES ('build', 'plugin/demo/m')
+             ON CONFLICT (topic) DO UPDATE SET executor_model = 'plugin/demo/m';",
+        )
+        .await;
+        let registry = ModelRegistry::new(rig.db.clone());
+        let host = ApiRouteHost::load(&rig.state, &rig.db).await;
+        let who = Requester {
+            user_id: Some(USER.into()),
+            in_space: false,
+            space_role: None,
+            sponsor: None,
+            workspace_id: None,
+            role: Some("coding".into()),
+        };
+        let pre_spawn = PreSpawn {
+            allow_backup: false,
+            skip: true,
+        };
+        let routed = resolve_child_model(&registry, &host, &who, "build", true, None, pre_spawn)
+            .await
+            .unwrap();
+        assert!(routed.via_executor);
+        let row = row_for(&registry, &host, &who, USER, &routed.model)
+            .await
+            .unwrap();
+        assert_eq!(row.name, "plugin/demo/m");
+    }
+}

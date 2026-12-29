@@ -572,6 +572,27 @@ async fn room_sponsor(
 // prompt, not the full root composition (persona, space memory, skills,
 // flow labels, federation audience); those follow
 // when `AgentService` gets its room entry (octipus-agent).
+/// The model of a room's agent: its chat's own, which no plugin model runs.
+async fn room_model(
+    registry: &octipus_models::registry::ModelRegistry,
+    who: octipus_models::resolve::Requester<'_>,
+    topic: &str,
+) -> Result<octipus_models::registry::ModelConfigRow, Fault> {
+    let row =
+        octipus_models::resolve::resolve_by_topic(registry, &|_| false, who, topic, false, true)
+            .await
+            .map_err(|e| Fault::Failed(e.to_string()))?
+            .ok_or_else(|| {
+                Fault::Failed("No model configured. Please add one in the Models page.".into())
+            })?;
+    if row.provider != octipus_models::registry::PLUGIN_PROVIDER {
+        return Ok(row);
+    }
+    crate::agent_host::default_instead(registry, who, topic, &row)
+        .await
+        .map_err(Fault::Failed)
+}
+
 async fn answer(
     state: &Arc<AppState>,
     room: &str,
@@ -666,21 +687,7 @@ async fn answer(
         workspace: None,
         role: None,
     };
-    let row =
-        octipus_models::resolve::resolve_by_topic(&registry, &|_| false, who, topic, false, true)
-            .await
-            .map_err(|e| Fault::Failed(e.to_string()))?
-            .ok_or_else(|| {
-                Fault::Failed("No model configured. Please add one in the Models page.".into())
-            })?;
-    // The room's agent is its chat's own: no plugin model runs it.
-    let row = if row.provider == octipus_models::registry::PLUGIN_PROVIDER {
-        crate::agent_host::default_instead(&registry, who, topic, &row)
-            .await
-            .map_err(Fault::Failed)?
-    } else {
-        row
-    };
+    let row = room_model(&registry, who, topic).await?;
     drop(c);
     let host = state
         .agents
@@ -1189,5 +1196,34 @@ mod tests {
         let waiting = [r("anna", true), r("ben", false)];
         assert_eq!(take_next(&waiting, Some("anna")), 0);
         assert_eq!(take_next(&[r("ben", false), r("anna", false)], None), 0);
+    }
+}
+
+#[cfg(test)]
+mod plugin_model_tests {
+    use super::*;
+    use crate::run_protection_tests::{USER, rig};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_rooms_agent_is_never_run_by_a_plugin_model() {
+        let rig = rig(false).await;
+        rig.exec(
+            "INSERT INTO model_config (name, provider, model_id, topic_roles, is_enabled)
+             VALUES ('plugin/demo/m', 'plugin', 'm', '{\"everyday\":\"primary\"}', true);",
+        )
+        .await;
+        let registry = octipus_models::registry::ModelRegistry::new(rig.db.clone());
+        let who = octipus_models::resolve::Requester {
+            user_id: Some(USER),
+            in_space: false,
+            space_role: None,
+            sponsor: None,
+            workspace: None,
+            role: None,
+        };
+        let Ok(row) = room_model(&registry, who, "general").await else {
+            panic!("no model for the room");
+        };
+        assert_eq!(row.name, "remote");
     }
 }

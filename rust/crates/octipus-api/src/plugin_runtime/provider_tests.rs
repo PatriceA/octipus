@@ -835,3 +835,32 @@ async fn a_lowered_level_holds_for_the_next_request_and_a_running_agent() {
     assert!(refused.contains("protection level 2"), "{refused}");
     assert_eq!(rig.hits(), 1);
 }
+
+#[tokio::test]
+async fn a_plugin_model_is_no_chat_model_and_its_tool_is_no_agent_tool() {
+    let rig = rig(None).await;
+    assert!(
+        !rig.bind("everyday", json!({ "primaryModel": MODEL }))
+            .await
+            .is_error()
+    );
+    // The router of a chat message passes the bound lane over.
+    let routed = crate::agent_host::route(&rig.db, ADMIN, "hello", None, None).await;
+    assert!(!format!("{routed:?}").contains(MODEL), "{routed:?}");
+    // The provider tool is the host's to call, never an agent's.
+    let refused = rig
+        .runtime
+        .servers
+        .call(
+            &rig.runtime.svc,
+            &octipus_plugins::registry::server_id("example-provider"),
+            "complete",
+            &json!({}),
+            None,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("is not a tool"), "{refused}");
+    assert_eq!(rig.hits(), 0);
+}

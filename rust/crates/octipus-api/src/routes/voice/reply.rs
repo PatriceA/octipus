@@ -604,3 +604,33 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod plugin_model_tests {
+    use super::*;
+    use crate::run_protection_tests::rig;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_call_is_never_answered_by_a_plugin_model() {
+        let rig = rig(false).await;
+        rig.exec(
+            "INSERT INTO model_config (name, provider, model_id, topic_roles, is_enabled)
+             VALUES ('plugin/demo/m', 'plugin', 'm', '{\"everyday\":\"primary\"}', true);",
+        )
+        .await;
+        let Ok(sp) = Speech::new(&rig.state) else {
+            panic!("no speech without a database");
+        };
+        assert_eq!(phone_model(&sp).await.unwrap().name, "remote");
+        let plugin = sp
+            .registry
+            .get_model_any_state("plugin/demo/m")
+            .await
+            .unwrap()
+            .unwrap();
+        let Err(refused) = provider_for(&sp, &plugin).await else {
+            panic!("a provider for a plugin model");
+        };
+        assert!(refused.contains("is a plugin's"), "{refused}");
+    }
+}
