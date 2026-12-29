@@ -989,33 +989,35 @@ fn selector(c: char) -> bool {
     matches!(c, '\u{fe00}'..='\u{fe0f}' | '\u{180b}'..='\u{180d}' | '\u{180f}' | '\u{e0100}'..='\u{e01ef}')
 }
 
-/// Whether the unseen `c` belongs to the text kept so far: a joiner (Persian,
-/// Indic scripts, emoji), one variant selector on a sign that has variants, or
-/// a direction mark. Never two of a kind, and nothing on a space.
-fn needed(c: char, before: &str) -> bool {
+/// Whether the unseen `c` belongs where it stands, between the text kept so
+/// far and `after`: a joiner (Persian, Indic scripts, emoji), one variant
+/// selector on a sign that has variants, or a direction mark (also first, before
+/// a letter). Never two of a kind, and no joiner or selector on a space.
+fn needed(c: char, before: &str, after: &str) -> bool {
+    let mark = matches!(c, '\u{200e}' | '\u{200f}' | '\u{61c}');
     let Some(last) = before.chars().next_back() else {
-        return false;
+        let next = after.chars().next();
+        return mark && next.is_some_and(|next| next.is_alphabetic() && !unseen(next));
     };
     let sign = !last.is_whitespace() && !unseen(last);
     match c {
         '\u{200c}' | '\u{200d}' => sign || selector(last),
         '\u{e0100}'..='\u{e01ef}' => HAN.is_match(last.encode_utf8(&mut [0; 4])),
         c if selector(c) => sign && !last.is_ascii_alphabetic(),
-        '\u{200e}' | '\u{200f}' | '\u{61c}' => !unseen(last),
-        _ => false,
+        _ => mark && !unseen(last),
     }
 }
 
-/// A guest's words as the owner can review them: a model reads nothing that
-/// the owner does not see. Of the characters that show nothing, only those a
-/// script or an emoji is written with stay: no tags outside a flag, no
-/// direction overrides or isolates, no runs.
+/// A guest's words as the owner can review them. Of the characters that show
+/// nothing, only those a script or an emoji is written with stay: no tags
+/// outside a flag, no direction overrides or isolates, no runs. What stays can
+/// still carry a little data the owner does not see.
 fn seen(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(c) = rest.chars().next() {
         rest = &rest[c.len_utf8()..];
-        if !unseen(c) || needed(c, &out) {
+        if !unseen(c) || needed(c, &out, rest) {
             out.push(c);
         }
         if c == '\u{1f3f4}'

@@ -64,13 +64,15 @@ not reach other sites through it. Search engines are asked not to index it.
 
 Under the chat, a guest can leave a name (optional, up to 60 characters) and a
 message (up to 4,000 characters of text; every kind of line break is kept as
-an ordinary one, and other control characters are refused). Characters that
-show as nothing or reorder the text are taken out of the name and the message,
-so that nothing is hidden in what the agent would read: zero-width spaces,
-direction overrides and isolates, Unicode tags and runs of invisible
-characters. Those that writing needs stay, one at a time: joiners (Persian,
-Indic scripts, emoji), variation selectors, direction marks and the flags of
-England, Scotland and Wales. A link holds at most 20 messages waiting for you.
+an ordinary one, and other control characters are refused). Most characters
+that show as nothing or reorder the text are taken out of the name and the
+message: zero-width spaces, direction overrides and isolates, Unicode tags and
+runs of invisible characters. Those that writing needs stay, one at a time:
+joiners (Persian, Indic scripts, emoji), variation selectors, direction marks
+and the flags of England, Scotland and Wales. This does not make a message
+free of hidden content: a small amount of data can still be carried by the
+characters that stay, so send a guest's message to the agent only if you trust
+who has the link. A link holds at most 20 messages waiting for you.
 
 When one arrives, the chat's header shows **1 guest message**. The button opens
 **Guest links**, where each message offers:

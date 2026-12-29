@@ -1164,7 +1164,12 @@ async fn a_guests_text_keeps_the_signs_it_is_written_with() {
     let stored = |content: String| {
         let (app, pool, guest) = (&app, &pool, &guest);
         async move {
-            exec(pool, "DELETE FROM session_guest_messages").await;
+            // An address may leave ten messages a minute: count each as its first.
+            exec(
+                pool,
+                "DELETE FROM session_guest_messages; DELETE FROM kv_store WHERE key LIKE 'ratecount:%'",
+            )
+            .await;
             let (status, body, _) =
                 send(app, "POST", guest, None, json!({ "content": content })).await;
             assert_eq!(status, StatusCode::OK, "{body}");
@@ -1179,6 +1184,10 @@ async fn a_guests_text_keeps_the_signs_it_is_written_with() {
         "می\u{200c}روم क्\u{200d}ष עברית \u{200f}(1)",
         // A family, a rainbow flag, a keycap, an ideograph's variant.
         "👨\u{200d}👩\u{200d}👧 🏳\u{fe0f}\u{200d}🌈 1\u{fe0f}\u{20e3} 葛\u{e0100}",
+        // A direction mark before the first letter.
+        "\u{200f}مرحبا",
+        "\u{200e}abc",
+        "\u{61c}مرحبا",
         // The flag of Scotland.
         "🏴\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
     ] {
@@ -1191,6 +1200,9 @@ async fn a_guests_text_keeps_the_signs_it_is_written_with() {
         ("x\u{fe00}\u{fe01}\u{e0101}y", "xy"),
         ("❤\u{fe0f}\u{fe01}\u{fe02}", "❤\u{fe0f}"),
         ("go\u{e0141}\u{e0142} \u{200d}on", "go on"),
+        ("\u{200f}\u{200f}ש", "\u{200f}ש"),
+        ("\u{200f}1", "1"),
+        ("\u{200f}\u{3164}x", "x"),
     ] {
         assert_eq!(stored(sent.to_owned()).await, kept, "{sent:?}");
     }
