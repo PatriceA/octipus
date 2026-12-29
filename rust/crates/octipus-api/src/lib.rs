@@ -82,6 +82,7 @@ pub mod session_settle;
 mod settings_registry;
 mod skill_script;
 mod skill_tools;
+mod space_bridge;
 mod swarm_ext;
 mod swarm_host;
 pub use octipus_models::ssrf;
@@ -2442,7 +2443,7 @@ pub async fn stop_background() {
         tracing::warn!("Background webhook runs still in flight at shutdown");
     }
     routes::channels::stop();
-    routes::mcp::stop().await;
+    tokio::join!(routes::mcp::stop(), space_bridge::stop());
 }
 
 /// The module sweeps of Node's `startModuleSweeps` for the cron owner's
@@ -2521,6 +2522,33 @@ const CUTOVER_ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/api/spaces/{id}/github", "spaces"),
     ("PUT", "/api/spaces/{id}/github", "spaces"),
     ("DELETE", "/api/spaces/{id}/github", "spaces"),
+    ("GET", "/api/spaces/{id}/connections", "spaces"),
+    ("POST", "/api/spaces/{id}/connections", "spaces"),
+    (
+        "PATCH",
+        "/api/spaces/{id}/connections/{connectionId}",
+        "spaces",
+    ),
+    (
+        "DELETE",
+        "/api/spaces/{id}/connections/{connectionId}",
+        "spaces",
+    ),
+    (
+        "PUT",
+        "/api/spaces/{id}/connections/{connectionId}/endpoint",
+        "spaces",
+    ),
+    (
+        "GET",
+        "/api/spaces/{id}/connections/{connectionId}/tools",
+        "spaces",
+    ),
+    (
+        "PUT",
+        "/api/spaces/{id}/connections/{connectionId}/tools",
+        "spaces",
+    ),
     ("GET", "/api/spaces/{id}/file-leases", "spaces"),
     ("POST", "/api/spaces/{id}/file-leases", "spaces"),
     ("DELETE", "/api/spaces/{id}/file-leases", "spaces"),
@@ -2767,6 +2795,7 @@ const CUTOVER_ROUTES: &[(&str, &str, &str)] = &[
 fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppState>>)> {
     let mut dark_api: Vec<(&'static str, MethodRouter<Arc<AppState>>)> = vec![];
     if state.native.is_some() && state.is_dark("spaces") {
+        use routes::space_connections as sc;
         use routes::spaces as s;
         dark_api.extend([
             ("/api/spaces", get(s::list).post(s::create)),
@@ -2796,6 +2825,22 @@ fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppS
             (
                 "/api/spaces/{id}/github",
                 get(s::github).put(s::set_github).delete(s::remove_github),
+            ),
+            (
+                "/api/spaces/{id}/connections",
+                get(sc::list).post(sc::create),
+            ),
+            (
+                "/api/spaces/{id}/connections/{connectionId}",
+                patch(sc::update).delete(sc::remove),
+            ),
+            (
+                "/api/spaces/{id}/connections/{connectionId}/endpoint",
+                put(sc::set_endpoint),
+            ),
+            (
+                "/api/spaces/{id}/connections/{connectionId}/tools",
+                get(sc::tools).put(sc::release),
             ),
             (
                 "/api/spaces/{id}/file-leases",

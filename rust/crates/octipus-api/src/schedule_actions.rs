@@ -1219,6 +1219,7 @@ pub(crate) async fn spawn_agent(
         topic,
         row,
         system_prompt: Some(prompt),
+        by_person: false,
     };
     if stop.is_cancelled() {
         return dropped(&hook.id, &session, STOPPED.into());
@@ -1407,6 +1408,7 @@ pub(crate) async fn execute_tool(
         model_name: Some("default".into()),
         funding: Some("own".into()),
         trigger: "schedule".into(),
+        by_person: false,
         companion_revision: None,
     };
     if crate::routes::tools::trusted_extensions(native, &settings.service) {

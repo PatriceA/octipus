@@ -224,7 +224,7 @@ async fn streamable_http_binds_rotates_revokes_and_masks() {
     session
         .send(json!({"jsonrpc":"2.0","id":3,"method":"tools/list"}).to_string())
         .unwrap();
-    let Event::Error(e) = next(&mut rx).await else {
+    let Event::Failed { id: 3, error: e } = next(&mut rx).await else {
         panic!("expected an error");
     };
     assert!(e.contains("denied by vault policy"), "{e}");
@@ -286,7 +286,7 @@ async fn http_binding_refuses_unbound_servers_and_foreign_origins() {
     session
         .send(json!({"jsonrpc":"2.0","id":1,"method":"initialize"}).to_string())
         .unwrap();
-    let Event::Error(e) = next(&mut rx).await else {
+    let Event::Failed { id: 1, error: e } = next(&mut rx).await else {
         panic!("expected an error");
     };
     assert!(e.contains("controlled by the connection"), "{e}");

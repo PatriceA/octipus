@@ -2498,6 +2498,7 @@ async fn run_worker(
             model_name: Some(row.name.clone()),
             funding: Some("own".into()),
             trigger: "schedule".into(),
+            by_person: false,
             companion_revision: None,
         },
     )

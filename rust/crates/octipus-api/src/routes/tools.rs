@@ -273,6 +273,7 @@ async fn execute_group(
         model_name: Some("api".into()),
         funding: Some("own".into()),
         trigger: "user".into(),
+        by_person: false,
         companion_revision: None,
     };
     let not_found = || Reply::ok(json!({"error":format!("Tool '{id}__{name}' not found")}));

@@ -12,6 +12,7 @@ pub(crate) mod email;
 pub(crate) mod inline_ui;
 pub(crate) mod mcp_admin;
 pub(crate) mod plugin_dev;
+pub(crate) mod project_connections;
 pub(crate) mod protection;
 pub(crate) mod records;
 pub(crate) mod repo_registry;

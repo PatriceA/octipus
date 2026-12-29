@@ -61,6 +61,13 @@ labels reflect blast radius, not contract guarantees.
   goes straight to the run's session. Run results also reach your linked mail
   address as an answer in your newest thread; approval prompts are never mailed.
   See [CHANNELS.md](docs/CHANNELS.md#replying-to-a-routine).
+- **Connections of a shared space.** An administrator who is an owner of a shared
+  space can connect an MCP server to it, under Space settings → Connections. An
+  owner then releases its tools one by one for reading, and the agent of every
+  owner, editor and commenter can read with them, each on their own model. Address
+  and login stay on the Octipus that hosts the space and are never shown.
+  `octipus-mcp practice-server` has invented entries to try it with. See
+  [PROJECT-CONNECTIONS.md](docs/PROJECT-CONNECTIONS.md).
 - **Import from OpenClaw.** The import dialog also reads an OpenClaw setup on
   the Octipus machine or a pasted `openclaw.json`: MCP servers (switched off,
   without credentials) and the instruction and memory files of its agents.
@@ -86,6 +93,14 @@ labels reflect blast radius, not contract guarantees.
   [CHANNELS.md](docs/CHANNELS.md#mattermost).
 
 ### Security
+
+- **Errors of MCP servers are short and name only the host.** Logs and messages
+  held the whole address of a server, with a key in it, and what the server sent
+  back. They now name scheme and host, mask the login from the server's settings,
+  and give the length of a line that is no message instead of the line. Short
+  logins count when their name says so (`DB_PW`, `PIN`, `-p`). Update
+  installs with MCP servers, and replace a key that is part of a server's address
+  if others can read your logs.
 
 - **One mail to the email channel could stop the server,** again after each start.
   An unusual space character in a header that everybody can write filled the memory.
@@ -767,6 +782,21 @@ labels reflect blast radius, not contract guarantees.
 - **Live updates with several tabs.** Pages you had left kept their live
   connection for the Back button and used up the 20 per person. They now close
   it, and connect again when you go back.
+
+- **Programs of MCP servers end completely.** A server started through `npx` or
+  `sh -c` could go on running after it was stopped, removed or restarted. Octipus
+  now ends the program with everything it started.
+
+- **One failed request to an MCP server no longer ends the others.** When a
+  server at an address failed one request, all requests that were waiting for it
+  failed as well. Requests that a server refuses, for example because of wrong
+  arguments, no longer count as failures that switch it off for a minute.
+
+- **An MCP server can no longer fill the memory.** One message of a server, a
+  line of a program or a body or event of an address, may have 64 MiB, and so may
+  all pages of a list together. A larger message ends the request with an error; a
+  longer list is cut and logged.
+
 - **Two messages sent quickly after each other run in the order you sent them.** On a busy
   server the second could overtake the first and was answered before it.
 - A waiting message no longer disappears from the list above the composer while it still

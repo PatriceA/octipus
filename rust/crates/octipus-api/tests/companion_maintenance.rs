@@ -44,6 +44,7 @@ fn turn(agent: &str, root: bool) -> Turn {
         model_name: None,
         funding: Some("own".into()),
         trigger: "monitor".into(),
+        by_person: false,
         companion_revision: None,
     }
 }

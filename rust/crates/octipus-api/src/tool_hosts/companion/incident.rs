@@ -365,6 +365,7 @@ impl Companion {
             model_name: ctx.model_name.clone(),
             funding: ctx.funding.clone(),
             trigger: ctx.trigger.clone(),
+            by_person: false,
             companion_revision: ctx.companion_authority_revision,
         };
         // The route allows the call before the incident moves to `verifying`.

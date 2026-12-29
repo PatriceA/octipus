@@ -9,6 +9,7 @@ use chromiumoxide::cdp::browser_protocol::browser::{
     SetDownloadBehaviorBehavior, SetDownloadBehaviorParams,
 };
 use chromiumoxide::cdp::browser_protocol::dom::SetFileInputFilesParams;
+use chromiumoxide::cdp::browser_protocol::input::InsertTextParams;
 use chromiumoxide::cdp::browser_protocol::page::{
     EventJavascriptDialogOpening, HandleJavaScriptDialogParams,
 };
@@ -235,7 +236,13 @@ impl Tab {
     pub async fn fill(&self, css: &str, value: &str) {
         self.click(css, "").await;
         let field = self.page.find_element(css).await.unwrap();
-        field.type_str(value).await.unwrap();
+        if value.contains('\n') {
+            // No key types a line break.
+            let text = InsertTextParams::new(value);
+            self.page.execute(text).await.unwrap();
+        } else {
+            field.type_str(value).await.unwrap();
+        }
         let script = format!(
             "document.querySelector({}) === document.activeElement && document.activeElement.value === {}",
             json!(css),

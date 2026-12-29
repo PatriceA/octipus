@@ -8,6 +8,7 @@
 //! octipus-mcp --toolset compact                 # 3 tools that search, describe and call the rest
 //! octipus-mcp agent-bridge-client tools         # shell fallback of the agent bridge
 //! octipus-mcp agent-bridge-client call <tool> '<JSON arguments>'
+//! octipus-mcp practice-server --data plants.json   # invented entries to try project connections with
 //! ```
 //!
 //! Environment: `OCTIPUS_URL` (default `http://localhost:3005`),
@@ -22,6 +23,7 @@ mod catalog;
 mod client;
 mod groups;
 mod http;
+mod practice;
 mod server;
 mod tools;
 mod v8_json;
@@ -78,7 +80,22 @@ fn arg<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     args.get(at + 1).map(String::as_str)
 }
 
+async fn practice(args: &[String]) -> Result<(), String> {
+    let file = arg(args, "data")
+        .filter(|f| !f.is_empty())
+        .ok_or("practice-server needs --data <file>")?;
+    let server = practice::Practice::open(std::path::Path::new(file))?;
+    let (io, pump) = stdio();
+    let service = server.serve(io).await.map_err(|e| e.to_string())?;
+    let _ = service.waiting().await;
+    let _ = pump.await;
+    Ok(())
+}
+
 async fn run(args: &[String]) -> Result<(), String> {
+    if args.first().map(String::as_str) == Some("practice-server") {
+        return practice(args).await;
+    }
     let toolset = parse_toolset(
         arg(args, "toolset")
             .map(str::to_owned)

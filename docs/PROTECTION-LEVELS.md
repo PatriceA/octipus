@@ -109,6 +109,7 @@ models gets their own local ones only.
 | Recall (passages handed to the agent as it starts) | the same, before the model is chosen |
 | A file attached in the chat | the sensitivity selected by the user before sending (1–4); unclassified files ask for a choice before reading |
 | `raise_protection_level` | the new level |
+| Reading through a [connection of a shared space](PROJECT-CONNECTIONS.md#protection-level) | the level an owner gave the connection |
 
 Notes, tasks and contacts carry no level of their own yet and raise nothing
 when they are read. The level is
