@@ -36,7 +36,8 @@ It never shows:
   a wake-up is an answer like any other);
 - slash commands (`/models`, `/cost`, `/status` …) and their replies, nor a
   usage limit's refusal or a Companion report;
-- the agent's thoughts, system messages or internal notes;
+- the agent's thoughts (`<think>` blocks included), system messages or
+  internal notes;
 - settings, models, the workspace, or who you are;
 - addresses that are keys: invite, form, calendar feed, public media and other
   guest links, artifact share tokens and the name in an artifact's address are

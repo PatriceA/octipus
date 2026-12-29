@@ -517,11 +517,13 @@ fn shown(rows: &str) -> Result<Vec<Value>, Failure> {
 fn shown_text(role: &str, content: &str, files: bool) -> Option<String> {
     let text = if role == "assistant" {
         // The sources footer Octipus appends names files and addresses.
-        match content.rfind("\n\n_Sources: ") {
+        let text = match content.rfind("\n\n_Sources: ") {
             Some(at) if content.ends_with('_') => &content[..at],
             _ => content,
-        }
-        .to_owned()
+        };
+        let text = THINKING.replace_all(text, "");
+        // A turn stopped while it thought leaves the block open.
+        UNCLOSED_THINKING.replace(&text, "").into_owned()
     } else {
         // A message of files only says their names, as the client knew them:
         // not always as the stored files are called.
@@ -551,6 +553,17 @@ fn shown_title(title: &str) -> Option<String> {
     let title = title.trim();
     (!title.is_empty()).then(|| title.to_owned())
 }
+
+static THINKING: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?is)<think(?:ing)?>.*?</think(?:ing)?>")
+        .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+});
+
+/// A block never closed, only at the start: an answer may name the tag.
+static UNCLOSED_THINKING: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?is)^\s*<think(?:ing)?>.*")
+        .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+});
 
 /// Files named in the text by an older client (`Attached file: <path>`).
 static ATTACHED_LINE: LazyLock<Regex> = LazyLock::new(|| {

@@ -830,3 +830,31 @@ async fn addresses_that_are_keys_are_removed() {
         "{text}"
     );
 }
+
+#[tokio::test]
+async fn thinking_is_not_shown() {
+    let (_pg, pool, app) = setup().await;
+    let (_, guest) = link(&app, Value::Null).await;
+    for (role, content) in [
+        ("assistant", "<think>private-one</think>Yes."),
+        ("assistant", "<THINKING>\nprivate-two\n</thinking>\n\nNo."),
+        // A turn stopped while it thought.
+        ("assistant", "<think>private-three"),
+        ("assistant", "The `<think>` tag opens reasoning."),
+        ("user", "what is <think>x</think>?"),
+    ] {
+        let agent = (role == "assistant").then_some("a");
+        message(&pool, CHAT, role, content, agent, json!({})).await;
+    }
+    assert_eq!(
+        words(&app, &guest).await,
+        [
+            BEFORE[0],
+            BEFORE[1],
+            "Yes.",
+            "No.",
+            "The `<think>` tag opens reasoning.",
+            "what is <think>x</think>?"
+        ]
+    );
+}
