@@ -134,9 +134,8 @@ export interface Section {
   intro: string;
   /** Which use cases bring it in; 'all' = always. */
   useCases: 'all' | UseCaseId[];
-  /** Only for admins (install-wide settings). Others see `nonAdminNote` instead, when set. */
+  /** Only for admins (install-wide settings). */
   adminOnly?: boolean;
-  nonAdminNote?: string;
   questions: Question[];
 }
 
@@ -178,6 +177,7 @@ export type PlanStep =
     kind: 'verify';
     modules: Array<{ id: string; title: string }>;
     bindings: Record<string, string>;
+    requireChat: boolean;
     documentSearch: boolean;
     heartbeat: boolean;
     tasksWrite: boolean;

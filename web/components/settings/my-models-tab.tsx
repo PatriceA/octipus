@@ -93,7 +93,10 @@ function ModelRow({ model, topics, onError }: { model: PersonalModelSummary; top
     setSyncedLanes(savedLanes);
     setLanes(model.topics);
   }
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['me', 'models'] });
+  const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: ['me', 'models'] });
+    void queryClient.invalidateQueries({ queryKey: ['onboarding'] });
+  };
 
   const update = useMutation({
     mutationFn: (body: Record<string, unknown>) => api.patch(`/me/models/${model.slug}`, body),
@@ -228,6 +231,7 @@ export function MyModelsTab() {
       setError(null);
       setSlug(''); setModelId(''); setLabel(''); setEndpoint(''); setKey(''); setLanes([]); setUseChatGpt(false);
       queryClient.invalidateQueries({ queryKey: ['me', 'models'] });
+      void queryClient.invalidateQueries({ queryKey: ['onboarding'] });
     },
     onError: (err: Error) => setError(err.message),
   });

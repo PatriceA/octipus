@@ -1,6 +1,7 @@
 'use client';
 
 import { CompanionAvatar, type CompanionState } from '@/components/companion/companion-avatar';
+import type { Ref } from 'react';
 import type { CompanionAppearance } from '../../../src/shared/companion';
 
 /**
@@ -10,12 +11,13 @@ import type { CompanionAppearance } from '../../../src/shared/companion';
  * while it sets things up, waiting when it needs you, cheering when
  * something is added. The avatar's CSS already honours reduced motion.
  */
-export function GuideCompanion({ state, line, name, appearance, heading }: {
+export function GuideCompanion({ state, line, name, appearance, heading, headingRef }: {
   state: CompanionState;
   line: string;
   name: string;
   appearance?: CompanionAppearance;
   heading: string;
+  headingRef: Ref<HTMLHeadingElement>;
 }) {
   return (
     <div className="flex items-start gap-3 sm:gap-4 min-w-0">
@@ -25,7 +27,7 @@ export function GuideCompanion({ state, line, name, appearance, heading }: {
       </div>
       <div className="min-w-0 flex-1 pt-0.5">
         <p className="text-xs font-medium text-secondary">{name} · your companion</p>
-        <h2 className="text-lg font-semibold leading-snug">{heading}</h2>
+        <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold leading-snug">{heading}</h2>
         <p
           role="status"
           aria-live="polite"

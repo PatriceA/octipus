@@ -3,10 +3,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, BookOpen, Building2, Check, ClipboardList, Code2, X } from 'lucide-react';
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CompanionState } from '@/components/companion/companion-avatar';
 import { ImportSetup } from '@/components/mcp/import-setup';
 import { api } from '@/lib/api';
+import { onboardingQuery, readOnboarding } from '@/lib/onboarding';
 import { promptHref } from '@/lib/prompt-link';
 import type { CompanionAppearance } from '../../../src/shared/companion';
 import { firstTasks } from '../../../src/shared/onboarding/first-tasks';
@@ -81,8 +82,9 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
  * On the home page (`variant="home"`) it shows until it is finished or put
  * away; `/onboarding` always shows it, to set up more later.
  */
-export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
+export function OnboardingGuide({ variant, onDismissed }: { variant: 'home' | 'page' | 'personal'; onDismissed?: () => void }) {
   const queryClient = useQueryClient();
+  const personal = variant === 'personal';
   // Set by anything the person does here: from then on the guide stays, even once finished.
   const [engaged, setEngaged] = useState(false);
   // The home page first asks only whether the guide is wanted; the full state read
@@ -94,15 +96,9 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
     retry: false,
   });
   const hidden = variant === 'home' && Boolean(saved?.dismissed || (saved?.completedAt && !engaged));
-  const { data: state, error } = useQuery({
-    queryKey: ['onboarding'],
-    enabled: variant === 'page' || (saved !== undefined && !hidden),
-    // An older server (or anything that is not the guide's state) shows no guide.
-    queryFn: async () => {
-      const s = await api.get<OnboardingState>('/onboarding');
-      return s && typeof s === 'object' && 'models' in s && 'heartbeat' in s ? { ...s, progress: s.progress ?? {} } : null;
-    },
-    retry: false,
+  const { data: state, error, isFetching, refetch } = useQuery({
+    ...onboardingQuery,
+    enabled: variant !== 'home' || (saved !== undefined && !hidden),
   });
   const { data: persona } = useQuery({
     queryKey: ['persona', 'me'],
@@ -111,7 +107,7 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
   });
   const name = persona?.name || 'Octipus';
   const [notice, setNotice] = useState<string | null>(null);
-  const [formProblem, setFormProblem] = useState<string | null>(null);
+  const [formProblem, setFormProblem] = useState<ReturnType<typeof modelSetupProblem>>(null);
   const [phase, setPhase] = useState<Phase>('choose');
   const [sectionIndex, setSectionIndex] = useState(0);
   const [validatedSections, setValidatedSections] = useState<string[]>([]);
@@ -125,6 +121,8 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
   const [running, setRunning] = useState<{ title: string; waiting: boolean; done: number } | null>(null);
   const [flash, setFlash] = useState<CompanionState | null>(null);
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const errorRef = useRef<HTMLParagraphElement>(null);
   const loaded = useRef(false);
   /** Receipts for successful writes the summary cannot confirm by name or content. */
   const doneBefore = useRef<Set<string>>(new Set());
@@ -145,12 +143,12 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
 
   // Pick up where the person left off last time.
   useEffect(() => {
-    if (!state || loaded.current) return;
+    if (!state || state.isAdmin === personal || loaded.current) return;
     loaded.current = true;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- restore the saved progress once, when the server's answer arrives
     if (state.progress.useCases?.length) setUseCases(state.progress.useCases);
     if (state.progress.answers) setAnswers(state.progress.answers);
-  }, [state]);
+  }, [state, personal]);
 
   // Save the answers as they go (secrets stay in this page only).
   useEffect(() => {
@@ -163,6 +161,18 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
 
   const basicsOnly = answers._basicsOnly === true;
   const sections = useMemo(() => sectionsFor(useCases, basicsOnly), [useCases, basicsOnly]);
+  // Only sections with an actual question belong in the plan navigation.
+  const shown = state ? sections.filter((sec) => visibleQuestions(sec, answers, state).length > 0) : [];
+  const currentIndex = Math.min(sectionIndex, shown.length - 1);
+  const currentSection = shown[currentIndex];
+  const view = phase === 'questions' ? currentSection?.id ?? phase : phase;
+  const previousView = useRef(view);
+  useLayoutEffect(() => {
+    const changed = previousView.current !== view;
+    previousView.current = view;
+    if (formProblem) errorRef.current?.focus();
+    else if (changed) headingRef.current?.focus();
+  }, [formProblem, view]);
 
   const onStep = useCallback((step: PlanStep, status: StepStatus, done: number) => {
     if (status === 'running') setRunning({ title: step.title, waiting: false, done });
@@ -174,20 +184,21 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
     }
   }, [react]);
 
-  if (hidden) {
-    return (
-      <p className="text-xs text-on-surface-variant">
-        <Link href="/onboarding" className="text-primary underline">Set up Octipus for something else</Link>
-      </p>
-    );
-  }
-  if (error && !state) return variant === 'page' ? <p className="text-sm text-error">{(error as Error).message}</p> : null;
-  if (!state) return variant === 'page' ? <p role="status" className="text-sm text-on-surface-variant">Checking what is already set up…</p> : null;
+  if (hidden) return null;
+  if (error && !state) return variant !== 'home' ? <div className="space-y-2">
+    <p role="alert" className="text-sm text-error">Octipus could not load the setup guide. {error.message}</p>
+    <button type="button" disabled={isFetching} onClick={() => void refetch()} className="text-sm text-primary underline disabled:opacity-50">
+      {isFetching ? 'Checking setup…' : 'Try again'}
+    </button>
+  </div> : null;
+  if (!state) return variant !== 'home' ? <p role="status" className="text-sm text-on-surface-variant">Checking what is already set up…</p> : null;
+  if (state.isAdmin === personal) return variant !== 'home' ? <p role="alert" className="text-sm text-error">Your setup access has changed. Sign in again to refresh your access.</p> : null;
 
   const dismiss = async () => {
     try {
       await api.put('/onboarding/progress', { dismissed: true });
       await queryClient.invalidateQueries({ queryKey: ['onboarding'] });
+      onDismissed?.();
     } catch (err) { setNotice(`Could not put the guide away: ${(err as Error).message}`); }
   };
 
@@ -258,12 +269,13 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
     setRefreshing(true);
     let fresh: OnboardingState;
     try {
-      fresh = await api.get<OnboardingState>('/onboarding');
+      fresh = await readOnboarding();
+      if (fresh.isAdmin === personal) throw new Error('Your setup access has changed. Sign in again to refresh your access.');
       await queryClient.cancelQueries({ queryKey: ['onboarding'], exact: true });
       queryClient.setQueryData(['onboarding'], fresh);
     } catch (err) { setNotice(`Could not check the current setup: ${(err as Error).message}. Try again when the server is reachable.`); return; }
     finally { setRefreshing(false); }
-    replan(answers, { ...fresh, progress: fresh.progress ?? {} });
+    replan(answers, fresh);
     setOutcome({});
     setPhase('review');
   };
@@ -295,14 +307,15 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
       await api.put('/onboarding/progress', { useCases, answers: storableAnswers(answers), ...(phase === 'done' ? { completed: isComplete(outcome) } : {}) });
       setNotice(null);
       await queryClient.invalidateQueries({ queryKey: ['onboarding', 'progress'] });
+      headingRef.current?.focus();
     } catch (err) { setNotice(`Your choices could not be saved: ${(err as Error).message}. Keep this page open and try again.`); }
   };
 
   const shell = (mood: CompanionState, heading: string, line: string, children: React.ReactNode, progress?: { at: number; of: number; label: string }) => (
-    <section aria-label="Set up Octipus" data-testid="onboarding" className="onboarding-guide @container rounded-2xl border border-outline-variant/60 bg-surface-container p-4 sm:p-6 space-y-6 font-sans">
+    <section aria-label={personal ? 'Set up your account' : 'Set up Octipus'} data-testid="onboarding" className="onboarding-guide @container rounded-2xl border border-outline-variant/60 bg-surface-container p-4 sm:p-6 space-y-6 font-sans">
       <header className="flex items-start gap-3">
         <div className="flex-1 min-w-0">
-          <GuideCompanion state={flash ?? mood} line={line} name={name} appearance={persona?.appearance} heading={heading} />
+          <GuideCompanion state={flash ?? mood} line={line} name={name} appearance={persona?.appearance} heading={heading} headingRef={headingRef} />
         </div>
         {variant === 'home' && phase !== 'run' && (
           <button type="button" onClick={dismiss} aria-label="Put the setup guide away" className="text-on-surface-variant hover:text-on-surface">
@@ -319,7 +332,6 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
         </div>
       )}
       {notice && <p role="alert" className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-on-surface">{notice}{notice.includes('could not be saved') && <button type="button" onClick={() => void retrySaving()} className="ml-2 font-semibold underline">Retry saving</button>}</p>}
-      {formProblem && <p role="alert" className="rounded-lg border border-error/40 bg-error/10 p-3 text-sm text-error">{formProblem}</p>}
       {children}
     </section>
   );
@@ -331,15 +343,15 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
       : `${chosen.map((u) => u.title).join(' and ')}, lovely. I'll ask a few questions about ${chosen.length === 1 ? 'it' : 'each'}, then show you my plan before I change anything.`;
     return shell(
       chosen.length ? 'listening' : 'idle',
-      state.progress.completedAt ? 'Shall we set up something else?' : "Let's set up Octipus together",
+      personal ? 'What would you like to set up?' : state.progress.completedAt ? 'Shall we set up something else?' : "Let's set up Octipus together",
       line,
       <>
-        <div className="rounded-xl border border-secondary/30 bg-secondary-container p-4 sm:p-5">
+        {!personal && <div className="rounded-xl border border-secondary/30 bg-secondary-container p-4 sm:p-5">
           <p className="text-sm font-semibold text-on-surface">Start with the basics</p>
           <p className="mt-1 text-sm text-on-surface-variant">You only need one AI model to chat and ask for help. Mail, project folders and background work can wait.</p>
           <button type="button" onClick={() => start(true)} className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-on-primary hover:bg-primary-dim focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">Start with the basics <ArrowRight className="h-4 w-4" /></button>
-        </div>
-        <div><h3 className="text-sm font-semibold text-on-surface">Or tailor Octipus to your work</h3><p className="mt-1 text-sm text-on-surface-variant">Optional. Pick what fits; you can add more later.</p></div>
+        </div>}
+        {!personal && <div><h3 className="text-sm font-semibold text-on-surface">Or tailor Octipus to your work</h3><p className="mt-1 text-sm text-on-surface-variant">Optional. Pick what fits; you can add more later.</p></div>}
         <div className="grid gap-3 @lg:grid-cols-2">
           {USE_CASES.map((u) => {
             const on = useCases.includes(u.id);
@@ -359,20 +371,18 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
                   {on && <Check className="w-4 h-4 text-primary ml-auto" aria-hidden />}
                 </span>
                 <span className="block mt-1 text-xs text-on-surface-variant">{u.summary}</span>
-                <span className="block mt-2 text-[11px] text-on-surface-variant">Sets up: {u.sets.join(' · ')}</span>
+                {!personal && <span className="block mt-2 text-[11px] text-on-surface-variant">Sets up: {u.sets.join(' · ')}</span>}
               </button>
             );
           })}
         </div>
-        {state.isAdmin && (
-          <p className="text-sm text-on-surface-variant">
-            Already using Claude Code, Codex, Cursor or OpenClaw?{' '}
-            <button type="button" onClick={() => setImporting(true)} className="text-primary underline">Import your setup</button>
-          </p>
-        )}
-        <ImportSetup open={importing} onClose={() => setImporting(false)} />
+        {!personal && <p className="text-sm text-on-surface-variant">
+          Already using Claude Code, Codex, Cursor or OpenClaw?{' '}
+          <button type="button" onClick={() => setImporting(true)} className="text-primary underline">Import your setup</button>
+        </p>}
+        {!personal && <ImportSetup open={importing} onClose={() => setImporting(false)} />}
         <div className="flex justify-end">
-          <button type="button" disabled={useCases.length === 0} onClick={() => start()} className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-on-primary disabled:opacity-40">
+          <button type="button" disabled={useCases.length === 0} onClick={() => start()} className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-on-primary transition-none! disabled:bg-surface-container-high disabled:text-on-surface-variant">
             Continue <ArrowRight className="w-4 h-4" />
           </button>
         </div>
@@ -381,15 +391,10 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
   }
 
   if (phase === 'questions') {
-    // One section at a time; a section with nothing to ask (an admin-only one
-    // for someone else, with no note) is left out.
-    const shown = sections.filter((sec) => visibleQuestions(sec, answers, state).length > 0 || (sec.adminOnly && !state.isAdmin && sec.nonAdminNote));
-    const i = Math.min(sectionIndex, shown.length - 1);
-    const section = shown[i];
+    const i = currentIndex;
+    const section = currentSection;
     const last = i >= shown.length - 1;
-    const line = !section ? 'Nothing to ask here.'
-      : section.adminOnly && !state.isAdmin ? section.nonAdminNote ?? section.intro
-        : SECTION_LINES[section.id] ?? section.intro;
+    const line = section ? SECTION_LINES[section.id] ?? section.intro : 'Review your choices.';
     const reviewed = shown.filter((sec) => validatedSections.includes(sec.id)).length;
     return shell(
       'listening',
@@ -401,7 +406,7 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
             <button
               key={sec.id}
               type="button"
-              onClick={() => setSectionIndex(n)}
+              onClick={() => { setFormProblem(null); setSectionIndex(n); }}
               aria-current={n === i ? 'step' : undefined}
               className={`rounded-full px-3 py-1 text-xs border ${n === i ? 'border-primary bg-primary/10 text-on-surface' : validatedSections.includes(sec.id) ? 'border-tertiary/40 text-on-surface-variant' : 'border-outline-variant/40 text-on-surface-variant'}`}
             >
@@ -413,19 +418,20 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
           <fieldset key={section.id} aria-label={section.title} className="rounded-xl border border-outline-variant/30 p-4 space-y-5" data-section={section.id}>
             {section.id === 'models' && <Readiness state={state} />}
             {visibleQuestions(section, answers, state).map((q) => (
-                <QuestionField key={q.id} q={q} value={answers[q.id]} answers={answers} state={state} onChange={(v) => answer(q, v)} />
+                <QuestionField key={q.id} q={q} value={answers[q.id]} answers={answers} state={state} onChange={(v) => answer(q, v)}
+                  error={formProblem?.question === q.id ? formProblem.message : undefined} errorRef={errorRef} />
               ))}
           </fieldset>
         )}
         <div className="flex justify-between">
-          <button type="button" onClick={() => (i === 0 ? setPhase('choose') : setSectionIndex(i - 1))} className="inline-flex items-center gap-1.5 text-sm text-on-surface-variant hover:text-on-surface">
+          <button type="button" onClick={() => { setFormProblem(null); if (i <= 0) setPhase('choose'); else setSectionIndex(i - 1); }} className="inline-flex items-center gap-1.5 text-sm text-on-surface-variant hover:text-on-surface">
             <ArrowLeft className="w-4 h-4" /> Back
           </button>
           <button type="button" onClick={() => {
             const problem = section?.id === 'models' ? modelSetupProblem(answers, state) : null;
             if (problem) { setFormProblem(problem); return; }
             setFormProblem(null);
-            if (section && (!section.adminOnly || state.isAdmin)) setValidatedSections((old) => [...new Set([...old, section.id])]);
+            if (section) setValidatedSections((old) => [...new Set([...old, section.id])]);
             if (last) review(); else setSectionIndex(i + 1);
           }} className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-on-primary">
             {last ? 'See my plan' : 'Next'} <ArrowRight className="w-4 h-4" />
@@ -471,7 +477,7 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
             ))}
           </ol>
         )}
-        {state.isAdmin && !basicsOnly && (state.modules?.available?.length ?? 0) > 0 && (
+        {!personal && !basicsOnly && (state.modules?.available?.length ?? 0) > 0 && (
           <ModulePicker
             modules={state.modules.available ?? []}
             enabled={state.modules.enabled}
@@ -526,7 +532,7 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
   if (testStatus === 'failed') connection = 'Model connection check failed.';
   if (testStatus === 'done') connection = 'The selected model answered its connection test.';
   if (verified?.chatConnectionChanged) connection = 'The assigned connection changed during setup.';
-  const chatAvailable = verified?.state.models.chatAssigned === true && !verified.chatConnectionChanged && !['failed', 'skipped'].includes(testStatus ?? '');
+  const chatAvailable = !personal && verified?.state.models.chatAssigned === true && !verified.chatConnectionChanged && !['failed', 'skipped'].includes(testStatus ?? '');
   const tasks = chatAvailable && verified ? firstTasks(verified.state, useCases) : [];
   const incomplete = failed + later + blocked > 0;
   const remaining = [failed ? plural(failed, 'failed step') : '', later ? plural(later, 'skipped step') : '', blocked ? plural(blocked, 'blocked step') : ''].filter(Boolean).join(', ');
@@ -537,7 +543,7 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
     incomplete ? 'Nearly there' : 'Done',
     line,
     <>
-      {verified && <Readiness state={verified.state} connection={connection} searchReady={verified.searchReady} />}
+      {!personal && verified && <Readiness state={verified.state} connection={connection} searchReady={verified.searchReady} />}
       <ul className="space-y-1 text-sm" aria-label="Setup results">
         {plan.map((step) => {
           const r = outcome[step.id];
@@ -548,6 +554,7 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
             <li key={step.id} data-step={step.id} data-status={status} className="flex gap-2">
               <span aria-hidden className={`w-4 shrink-0 text-center ${status === 'done' ? 'text-tertiary' : status === 'failed' ? 'text-error' : 'text-on-surface-variant'}`}>{mark}</span>
               <span className="min-w-0">
+                <span className="sr-only">{status}: </span>
                 <span className={before ? 'text-on-surface-variant' : 'text-on-surface'}>{step.title}</span>
                 {step.kind === 'blocked' && <><BlockedAction step={step} /><span className="block text-xs text-on-surface-variant">{step.detail}</span></>}
                 {r?.message && !before && !(step.kind === 'api' && step.reveal) && <span className="block text-xs text-on-surface-variant">{r.message}</span>}
@@ -580,6 +587,7 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
       )}
       <div className="flex flex-wrap gap-3 text-sm">
         {chatAvailable && <Link href="/chat?new=1" className="rounded-full bg-primary px-4 py-2 font-semibold text-on-primary">{tasks.length > 0 ? 'Ask something else' : 'Try your first chat'}</Link>}
+        {personal && <Link href="/onboarding" className="rounded-full bg-primary px-4 py-2 font-semibold text-on-primary">Getting started</Link>}
         {incomplete && <button type="button" disabled={refreshing} onClick={() => { setFormProblem(null); setPhase('questions'); setSectionIndex(0); }} className="rounded-full border border-outline-variant px-4 py-2 disabled:opacity-50">Change answers</button>}
         {incomplete && (
           <button type="button" disabled={refreshing} onClick={() => void tryAgain()} className="rounded-full border border-primary/50 px-4 py-2 text-on-surface disabled:opacity-50">{refreshing ? 'Checking setup…' : 'Finish the rest'}</button>

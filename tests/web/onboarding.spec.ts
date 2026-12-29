@@ -2,8 +2,8 @@ import AxeBuilder from '@axe-core/playwright';
 import { MODULES } from '../../src/modules';
 import { buildPlan, TEXT_LANES } from '../../src/shared/onboarding/plan';
 import type { OnboardingState } from '../../src/shared/onboarding/types';
-import { test, expect } from './fixtures/auth';
-import { stubAllDefaults } from './fixtures/api-stubs';
+import { test, expect, STUB_USER } from './fixtures/auth';
+import { json, stubAllDefaults, workspaceProject } from './fixtures/api-stubs';
 
 /** A fresh install, as its admin sees it. */
 const fresh = (): OnboardingState => ({
@@ -182,7 +182,7 @@ test.describe('onboarding guide', () => {
     const fullReads: string[] = [];
     page.on('request', (r) => { if (new URL(r.url()).pathname === '/api/onboarding') fullReads.push(r.url()); });
     await page.goto('/');
-    await expect(page.getByRole('link', { name: 'Set up Octipus for something else' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Setup guide' })).toBeVisible();
     expect(fullReads).toEqual([]);
   });
 
@@ -234,8 +234,8 @@ test.describe('onboarding guide', () => {
     await guide.getByRole('button', { name: 'Continue' }).click();
     await guide.getByRole('button', { name: 'Images & audio' }).click();
     const section = guide.locator('[data-section="media"]');
-    await expect(section.locator('[data-question="media.images"]').getByRole('radio', { name: 'No' })).toHaveAttribute('aria-checked', 'true');
-    await expect(section.getByRole('radio', { name: 'Not now' })).toHaveAttribute('aria-checked', 'true');
+    await expect(section.locator('[data-question="media.images"]').getByRole('radio', { name: 'No' })).toBeChecked();
+    await expect(section.getByRole('radio', { name: 'Not now' })).toBeChecked();
     await guide.getByRole('button', { name: 'Issue tracker' }).click();
     await guide.getByRole('button', { name: 'See my plan' }).click();
     const skipped = guide.getByRole('list', { name: 'What the guide will do' });
@@ -245,7 +245,7 @@ test.describe('onboarding guide', () => {
     await guide.getByRole('button', { name: 'Change answers' }).click();
     await guide.getByRole('button', { name: 'Images & audio' }).click();
     await section.locator('[data-question="media.images"]').getByRole('radio', { name: 'Yes' }).click();
-    await expect(section.getByRole('radio', { name: /OpenAI \(gpt-image-1\)/ })).toHaveAttribute('aria-checked', 'true');
+    await expect(section.getByRole('radio', { name: /OpenAI \(gpt-image-1\)/ })).toBeChecked();
     // The OpenAI key is already stored: no key asked.
     await expect(section.locator('[data-question="media.imageKey"]')).toHaveCount(0);
     await section.getByRole('radio', { name: /Yes, on this server/ }).click();
@@ -261,7 +261,7 @@ test.describe('onboarding guide', () => {
   test('putting it away leaves a link on the home page', async ({ authenticatedPage: page }) => {
     await page.goto('/');
     await page.getByRole('button', { name: 'Put the setup guide away' }).click();
-    await expect(page.getByRole('link', { name: 'Set up Octipus for something else' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Setup guide' })).toBeVisible();
     expect(progress).toContainEqual({ dismissed: true });
   });
   for (const theme of ['light', 'dark']) {
@@ -307,10 +307,25 @@ test.describe('onboarding guide', () => {
     const bounds = await guide.boundingBox();
     expect(bounds!.width).toBeLessThan(1000);
     expect(Math.abs((bounds!.x + bounds!.width / 2) - (parent!.x + parent!.width / 2))).toBeLessThan(2);
-    await guide.getByRole('button', { name: 'Start with the basics' }).click();
+    await guide.getByRole('button', { name: 'Start with the basics' }).focus();
+    await page.keyboard.press('Space');
+    await expect(guide.getByRole('heading', { name: 'AI models' })).toBeFocused();
     await expect(guide.getByRole('button', { name: 'Areas of work' })).toHaveCount(0);
+    const apiSource = guide.getByRole('radio', { name: 'With an API key' });
+    const cliSource = guide.getByRole('radio', { name: /^Through a coding CLI/ });
+    await apiSource.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(cliSource).toBeFocused();
+    await expect(cliSource).toBeChecked();
+    await page.keyboard.press('ArrowLeft');
+    await expect(apiSource).toBeChecked();
     await guide.getByRole('button', { name: 'See my plan' }).click();
-    await expect(guide.getByRole('alert')).toContainText('API key');
+    const error = guide.getByRole('alert');
+    await expect(error).toContainText('API key');
+    await expect(error).toBeFocused();
+    const keyInput = guide.getByLabel('Paste the API key', { exact: true });
+    await expect(keyInput).toHaveAttribute('aria-invalid', 'true');
+    await expect(keyInput).toHaveAccessibleDescription(/Add your provider’s API key/);
     await guide.locator('[data-question="models.key"] input').fill('old-provider-key');
     await guide.getByRole('radio', { name: 'OpenAI', exact: true }).click();
     await expect(guide.locator('[data-question="models.key"] input')).toHaveValue('');
@@ -461,34 +476,166 @@ test.describe('onboarding guide', () => {
     expect(calls.find((call) => call.path === '/topics/assign-all')?.body).toEqual({ model: name });
   });
 
-  test('a member with a personal model can continue with an untested chat connection', async ({ authenticatedPage: page }) => {
+  test('a member goes directly to a draft and can reopen the guide from Home', async ({ authenticatedPage: page }) => {
     state.isAdmin = false;
     state.models.chatAssigned = true;
-    await page.goto('/onboarding');
+    await page.route('**/api/auth/me', (route) => json(route, 200, { ...STUB_USER, isAdmin: false, installModels: true }));
+    let created = false;
+    const session = { id: 'first-task', title: 'New Chat', status: 'active', updatedAt: new Date().toISOString(), messageCount: 0 };
+    await page.route('**/api/sessions', (route) => {
+      if (route.request().method() === 'POST') {
+        created = true;
+        return json(route, 200, session);
+      }
+      return json(route, 200, { sessions: created ? [session] : [] });
+    });
+    const sent: string[] = [];
+    page.on('request', (request) => { if (request.method() === 'POST' && /\/api\/(chat|sessions\/[^/]+\/messages)/.test(request.url())) sent.push(request.url()); });
+    page.on('websocket', (socket) => socket.on('framesent', ({ payload }) => { if (String(payload).includes('chat.send')) sent.push(String(payload)); }));
+    // A laptop viewport and the effective CSS viewport at 150% browser zoom.
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.goto('/');
+    const start = page.getByRole('button', { name: 'Start a chat' });
+    const reopen = page.getByRole('link', { name: 'Getting started', exact: true });
+    await expect(start).toBeInViewport({ ratio: 1 });
+    await expect(reopen).toBeInViewport({ ratio: 1 });
+    await page.setViewportSize({ width: 911, height: 512 });
+    await expect(start).toBeInViewport({ ratio: 1 });
+    await expect(reopen).toBeInViewport({ ratio: 1 });
+    await reopen.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { name: 'Getting started' })).toBeFocused();
     const guide = page.getByTestId('onboarding');
-    await guide.getByRole('button', { name: 'Start with the basics' }).click();
-    await guide.getByRole('button', { name: 'See my plan' }).click();
-    await guide.getByRole('button', { name: 'Recheck setup' }).click();
-    await expect(guide.getByRole('heading', { name: 'Done' })).toBeVisible();
-    await expect(guide).toContainText('Model assigned. Chat connection untested in this run.');
-    await expect(guide.getByRole('list', { name: 'First tasks' })).toBeVisible();
+    await expect(guide.getByRole('heading', { name: 'Try your first task' })).toBeVisible();
+    await expect(guide).toContainText('Your account has a chat model assigned.');
+    await expect(guide.getByRole('button', { name: 'Start with the basics' })).toHaveCount(0);
+    await expect(guide.getByRole('link', { name: 'Topic assignments' })).toHaveCount(0);
+    await expect(guide.getByRole('link', { name: 'Accounts & services' })).toHaveAttribute('href', '/settings?tab=integrations');
+    await expect(guide.getByRole('link', { name: 'Workspace setup' })).toHaveAttribute('href', '/workspace-setup');
+    const first = guide.getByRole('list', { name: 'First tasks' }).getByRole('link', { name: /^Plan my week/ });
+    const href = new URL(await first.getAttribute('href') ?? '', 'http://x');
+    expect(href.pathname).toBe('/chat');
+    expect(href.searchParams.get('new')).toBe('1');
+    expect(href.searchParams.get('prompt')).toMatch(/^Help me plan my week/);
+    await first.click();
+    await page.getByRole('button', { name: 'Create Session', exact: true }).click();
+    await expect(page.getByRole('textbox', { name: /message/i })).toHaveValue(/^Help me plan my week/);
+    expect(sent).toEqual([]);
     expect(calls).toEqual([]);
+    expect(progress).toEqual([]);
   });
 
-  test('a member with no model sees who can help and cannot finish', async ({ authenticatedPage: page }) => {
+  test('a member with no model sees who can help and rechecks after access is granted', async ({ authenticatedPage: page }) => {
     state.isAdmin = false;
+    await page.route('**/api/auth/me', (route) => json(route, 200, { ...STUB_USER, isAdmin: false, installModels: true }));
+    await page.setViewportSize({ width: 911, height: 512 });
+    await page.goto('/');
+    const help = page.getByRole('link', { name: 'Get help starting a chat' });
+    await expect(help).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('button', { name: 'Start a chat' })).toHaveCount(0);
+    await help.click();
+    const guide = page.getByTestId('onboarding');
+    await expect(guide).toContainText('Ask your Octipus administrator to give your account a chat model.');
+    const models = guide.getByRole('link', { name: 'My models' });
+    await expect(models).toHaveAttribute('href', '/settings?tab=my-models');
+    await expect(guide.getByRole('list', { name: 'First tasks' })).toHaveCount(0);
+    await models.click();
+    await expect(page.getByRole('heading', { name: 'My models' })).toBeVisible();
+    await page.goBack();
+    await expect(guide.getByRole('heading', { name: 'Chat needs a model' })).toBeVisible();
+    state.models.chatAssigned = true;
+    await guide.getByRole('button', { name: 'Recheck chat access' }).click();
+    await expect(guide.getByRole('heading', { name: 'Try your first task' })).toBeFocused();
+    await expect(guide.getByRole('list', { name: 'First tasks' })).toBeVisible();
+    expect(calls).toEqual([]);
+    expect(progress).toEqual([]);
+  });
+
+  test('a member restricted to personal models gets their own setup action', async ({ authenticatedPage: page }) => {
+    state.isAdmin = false;
+    await page.route('**/api/auth/me', (route) => json(route, 200, { ...STUB_USER, isAdmin: false, installModels: false }));
     await page.goto('/onboarding');
     const guide = page.getByTestId('onboarding');
-    await guide.getByRole('button', { name: 'Start with the basics' }).click();
-    await guide.getByRole('button', { name: 'See my plan' }).click();
-    const action = guide.getByRole('list', { name: 'Needs action' });
-    await expect(action).toContainText('Administrator action');
-    await expect(action.getByRole('link', { name: 'My models' })).toHaveAttribute('href', '/settings?tab=my-models');
-    await guide.getByRole('button', { name: 'Recheck setup' }).click();
-    await expect(guide.locator('[data-step="models:chat"]')).toHaveAttribute('data-status', 'blocked');
-    await expect(guide.getByRole('heading', { name: 'Nearly there' })).toBeVisible();
+    await expect(guide).toContainText('Add a model in My models and select the everyday lane');
+    await expect(guide.getByRole('link', { name: 'My models' })).toHaveAttribute('href', '/settings?tab=my-models');
+    await expect(guide).not.toContainText('Ask your Octipus administrator');
+  });
+
+  test('a new sign-in loads personal model access before showing recovery advice', async ({ unauthenticatedPage: page }) => {
+    let signedIn = false;
+    const user = { ...STUB_USER, isAdmin: false };
+    await page.route('**/api/**', (route) => json(route, 200, {}));
+    await stubAllDefaults(page);
+    await page.route('**/api/auth/me', (route) => signedIn ? json(route, 200, { ...user, installModels: false }) : json(route, 401, { error: 'Not authenticated' }));
+    await page.route('**/api/auth/login', (route) => {
+      signedIn = true;
+      return json(route, 200, { token: 'member-session', user, returnTo: '/onboarding' });
+    });
+    await page.route('**/api/onboarding', (route) => json(route, 200, { ...fresh(), isAdmin: false }));
+    await page.goto('/login?returnTo=%2Fonboarding');
+    await page.getByPlaceholder('alice').fill(user.username);
+    await page.getByPlaceholder('••••••••').first().fill('Test password from fixture');
+    await page.locator('form').getByRole('button', { name: /sign in/i }).click();
+    const guide = page.getByTestId('onboarding');
+    await expect(guide).toContainText('Your account uses its own models.');
+    await expect(guide).not.toContainText('Ask your Octipus administrator to give your account a chat model');
+  });
+
+  test('personal mailboxes opened from a shared space use the personal workspace', async ({ authenticatedPage: page }) => {
+    state.isAdmin = false;
+    const space = { id: 'team', slug: 'team', name: 'Team', role: 'editor', memberCount: 2, archivedAt: null, createdBy: null, createdAt: '2026-12-01T00:00:00Z', funding: 'own', sponsorUserId: null, sponsorModels: [] };
+    await page.addInitScript(() => localStorage.setItem('octipus.activeWorkspace', 'team'));
+    await page.route('**/api/auth/me', (route) => json(route, 200, { ...STUB_USER, isAdmin: false }));
+    await page.route('**/api/spaces', (route) => json(route, 200, { spaces: [space] }));
+    await page.route('**/api/spaces/team', (route) => json(route, 200, space));
+    const mailScopes: Array<string | undefined> = [];
+    await page.route('**/api/mail/accounts', (route) => {
+      mailScopes.push(route.request().headers()['x-octipus-workspace']);
+      return json(route, 200, []);
+    });
+    await page.goto('/onboarding');
+    const mail = page.getByTestId('onboarding').getByRole('link', { name: 'Mailboxes' });
+    await expect(mail).toHaveAttribute('href', '/settings?tab=mailboxes&workspace=ws-1');
+    await mail.click();
+    await expect(page.getByRole('heading', { name: 'Mailboxes' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add mailbox' })).toBeVisible();
+    expect(mailScopes).toEqual(['ws-1']);
+  });
+
+  test('ordinary chat uses the workspace role model before its everyday default', async ({ authenticatedPage: page }) => {
+    state.isAdmin = false;
+    await page.route('**/api/auth/me', (route) => json(route, 200, { ...STUB_USER, isAdmin: false }));
+    let modelAvailable = true;
+    await page.route('**/api/me/workspaces/ws-1/project', (route) => json(route, 200, workspaceProject('ws-1', { models: [
+      { scope: 'topic', name: 'everyday', slot: 'primary', modelName: 'Workspace everyday', available: true, reason: null },
+      { scope: 'role', name: 'general', slot: 'primary', modelName: 'Workspace chat', available: modelAvailable, reason: modelAvailable ? null : 'The model was disabled.' },
+    ] })));
+    await page.goto('/');
+    await expect(page.getByRole('button', { name: 'Start a chat' })).toBeVisible();
+    await page.getByRole('link', { name: 'Getting started', exact: true }).click();
+    const guide = page.getByTestId('onboarding');
+    await expect(guide).toContainText('Your workspace has a chat model assigned.');
+    await expect(guide.getByRole('list', { name: 'First tasks' })).toBeVisible();
+    modelAvailable = false;
+    state.models.chatAssigned = true;
+    await page.reload();
+    const error = guide.getByRole('alert');
+    await expect(error).toContainText('The model was disabled.');
+    await expect(error.getByRole('link', { name: 'Workspace setup' })).toHaveAttribute('href', '/workspace-setup');
     await expect(guide.getByRole('list', { name: 'First tasks' })).toHaveCount(0);
-    await expect.poll(() => progress.at(-1)).toMatchObject({ completed: false });
+    await expect(guide.getByRole('link', { name: 'Open chat' })).toBeVisible();
+  });
+
+  test('a failed workspace model read keeps chat reachable', async ({ authenticatedPage: page }) => {
+    state.isAdmin = false;
+    await page.route('**/api/auth/me', (route) => json(route, 200, { ...STUB_USER, isAdmin: false }));
+    await page.route('**/api/me/workspaces/ws-1/project', (route) => json(route, 500, { error: 'Workspace models are unavailable' }));
+    await page.goto('/');
+    await expect(page.getByRole('button', { name: 'Start a chat' })).toBeVisible();
+    await page.getByRole('link', { name: 'Getting started', exact: true }).click();
+    const guide = page.getByTestId('onboarding');
+    await expect(guide.getByRole('alert')).toContainText('Workspace models are unavailable');
+    await expect(guide.getByRole('link', { name: 'Open chat' })).toBeVisible();
   });
 
   test('an assigned model with expired credentials cannot make setup complete', async ({ authenticatedPage: page }) => {
@@ -530,6 +677,7 @@ test.describe('onboarding guide', () => {
     await guide.getByRole('checkbox', { name: /Research and knowledge/ }).click();
     await guide.getByRole('button', { name: 'Continue' }).click();
     await guide.getByRole('button', { name: 'Research', exact: true }).click();
+    await expect(guide.getByRole('heading', { name: 'Research', exact: true })).toBeFocused();
     await expect(guide.getByRole('navigation', { name: 'Setup steps' })).not.toContainText('✓');
     await expect(guide).toContainText('0 sections reviewed');
     await guide.getByRole('button', { name: 'See my plan' }).click();
@@ -537,10 +685,28 @@ test.describe('onboarding guide', () => {
     await expect(action).toContainText('A required service is offline.');
     await expect(action.getByRole('link', { name: 'Modules' })).toHaveAttribute('href', '/settings?tab=modules');
     await expect(guide.getByRole('list', { name: 'Already set up' })).not.toContainText('Live artifacts');
-    await guide.getByRole('button', { name: 'Recheck setup' }).click();
+    let release = () => {};
+    const response = new Promise<void>((resolve) => { release = resolve; });
+    const failCheck = async (route: Parameters<typeof json>[0]) => {
+      await response;
+      return json(route, 503, { error: 'Could not read the current setup' });
+    };
+    await page.route('**/api/onboarding', failCheck);
+    try {
+      await guide.getByRole('button', { name: 'Recheck setup' }).click();
+      await expect(guide.locator('[data-step="check:setup"]')).toHaveAttribute('data-status', 'running');
+      await expect(guide.locator('[data-step="modules:artifacts"]')).toHaveAttribute('data-status', 'blocked');
+      const done = await guide.locator('[data-step][data-status="done"]').count();
+      await expect(guide.getByText(new RegExp(`^${done} of \\d+ done$`))).toBeVisible();
+    } finally {
+      release();
+    }
     await expect(guide.getByRole('heading', { name: 'Nearly there' })).toBeVisible();
     await expect(guide.locator('[data-step="modules:artifacts"]')).toHaveAttribute('data-status', 'blocked');
+    await expect(guide.locator('[data-step="check:setup"]')).toContainText('Could not read the current setup');
+    await expect.poll(() => progress.at(-1)).toMatchObject({ completed: false });
     expect(calls.some((call) => call.path === '/modules/enable' || call.path === '/settings/setup-complete')).toBe(false);
+    await page.unroute('**/api/onboarding', failCheck);
     state.modules.available = [{ id: 'artifacts', title: 'Live artifacts', description: 'Compose artifacts' }];
     await guide.getByRole('button', { name: 'Finish the rest' }).click();
     await guide.getByRole('button', { name: 'Go, set it up' }).click();
@@ -548,27 +714,25 @@ test.describe('onboarding guide', () => {
     await expect.poll(() => progress.at(-1)).toMatchObject({ completed: true });
   });
 
-  test('a member cannot mark a disabled inbox module or its dependent watch done', async ({ authenticatedPage: page }) => {
+  test('the member guide respects the disabled mailbox and chat channels', async ({ authenticatedPage: page }) => {
     state.isAdmin = false;
     state.models = configuredModels();
-    state.heartbeat.serverEnabled = true;
     state.mailbox = 'google';
-    state.modules.enabled = state.modules.enabled.filter((id) => id !== 'inbox');
+    const disabled = new Set(['inbox', 'mail', 'channels']);
+    const modules = MODULES.map((module) => ({ ...module, on: !disabled.has(module.id), requiredBy: [] }));
+    state.modules.enabled = modules.filter((module) => module.on).map((module) => module.id);
+    await page.route('**/api/auth/me', (route) => json(route, 200, { ...STUB_USER, isAdmin: false }));
+    await page.route('**/api/modules', (route) => json(route, 200, { modules, enabled: state.modules.enabled, capabilities: [] }));
     await page.goto('/onboarding');
     const guide = page.getByTestId('onboarding');
-    await guide.getByRole('checkbox', { name: /Run my company/ }).click();
-    await guide.getByRole('button', { name: 'Continue' }).click();
-    await guide.getByRole('button', { name: 'Mailbox and calendar' }).click();
-    await guide.getByRole('button', { name: 'See my plan' }).click();
-    const action = guide.getByRole('list', { name: 'Needs action' });
-    await expect(action).toContainText('Ask your administrator to enable this module');
-    await expect(action.getByRole('link', { name: 'Modules' })).toHaveCount(0);
-    await guide.getByRole('button', { name: 'Go, set it up' }).click();
-    await expect(guide.getByRole('heading', { name: 'Nearly there' })).toBeVisible();
-    await expect(guide.locator('[data-step="modules:inbox"]')).toHaveAttribute('data-status', 'blocked');
-    await expect(guide.locator('[data-step="heartbeat:me"]')).toHaveAttribute('data-status', 'skipped');
-    await expect(guide.getByRole('list', { name: 'First tasks' })).not.toContainText('Brief me on today');
-    expect(calls.some((call) => call.path === '/modules/enable' || call.path === '/heartbeat/me')).toBe(false);
+    const tasks = guide.getByRole('list', { name: 'First tasks' });
+    await expect(tasks.getByRole('link')).toHaveCount(2);
+    await expect(tasks).not.toContainText('Brief me on today');
+    await expect(guide.getByRole('link', { name: 'Mailboxes' })).toHaveCount(0);
+    await expect(guide.getByRole('link', { name: 'Channels' })).toHaveCount(0);
+    await expect(guide.getByRole('link', { name: 'Modules' })).toHaveCount(0);
+    expect(calls).toEqual([]);
+    expect(progress).toEqual([]);
   });
 
   for (const keepChat of [false, true]) {
@@ -620,8 +784,13 @@ test.describe('onboarding guide', () => {
     state.mailbox = 'google';
     state.modules.enabled = state.modules.enabled.filter((id) => id !== 'inbox');
     state.progress.answers = { 'product.roleAgent': false, 'product.calendar': true };
+    await page.route('**/api/auth/me', (route) => json(route, 200, { ...STUB_USER, isAdmin: false }));
     await page.goto('/onboarding');
     const guide = page.getByTestId('onboarding');
+    await expect(guide.getByRole('list', { name: 'First tasks' })).not.toContainText('Brief me on today');
+    await guide.getByRole('link', { name: 'Personal setup guide' }).click();
+    await expect(guide.getByRole('button', { name: 'Start with the basics' })).toHaveCount(0);
+    await expect(guide.getByRole('button', { name: 'Import your setup' })).toHaveCount(0);
     await guide.getByRole('checkbox', { name: /Product management/ }).click();
     await guide.getByRole('button', { name: 'Continue' }).click();
     await guide.getByRole('button', { name: 'Mailbox and calendar' }).click();
@@ -630,7 +799,7 @@ test.describe('onboarding guide', () => {
     await guide.getByRole('button', { name: 'Go, set it up' }).click();
     await expect(guide.getByRole('heading', { name: 'Nearly there' })).toBeVisible();
     await expect(guide.locator('[data-step="heartbeat:me"]')).toHaveAttribute('data-status', 'skipped');
-    await expect(guide.getByRole('list', { name: 'First tasks' })).not.toContainText('Brief me on today');
+    await expect(guide.getByTestId('module-picker')).toHaveCount(0);
     expect(calls.some((call) => call.path === '/heartbeat/me')).toBe(false);
   });
 
@@ -741,7 +910,8 @@ test.describe('onboarding guide', () => {
     state.progress.completedAt = '2026-10-01T09:00:00Z';
     await page.route('**/api/models/test', (route) => route.fulfill({ json: { success: false, error: 'Credentials expired' } }));
     await page.goto('/');
-    await page.getByRole('link', { name: 'Set up Octipus for something else' }).click();
+    await expect(page.getByTestId('onboarding')).toHaveCount(0);
+    await page.getByRole('link', { name: 'Setup guide' }).click();
     const guide = page.getByTestId('onboarding');
     await guide.getByRole('button', { name: 'Start with the basics' }).click();
     await guide.getByRole('button', { name: 'See my plan' }).click();
@@ -750,31 +920,24 @@ test.describe('onboarding guide', () => {
     await expect.poll(() => progress.at(-1)).toMatchObject({ completed: false });
     await page.goto('/');
     await expect(guide).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Set up Octipus for something else' })).toHaveCount(0);
   });
 
-  test('a failed live recheck leaves setup incomplete and never counts a blocked step as done', async ({ authenticatedPage: page }) => {
+  test('an unavailable status is announced and can be retried without assuming a model is missing', async ({ authenticatedPage: page }) => {
     state.isAdmin = false;
+    await page.route('**/api/auth/me', (route) => json(route, 200, { ...STUB_USER, isAdmin: false }));
+    await page.route('**/api/onboarding', (route) => json(route, 503, { error: 'Could not read the current setup' }));
     await page.goto('/onboarding');
     const guide = page.getByTestId('onboarding');
-    await guide.getByRole('button', { name: 'Start with the basics' }).click();
-    await guide.getByRole('button', { name: 'See my plan' }).click();
-    let release = () => {};
-    const response = new Promise<void>((resolve) => { release = resolve; });
-    await page.route('**/api/onboarding', async (route) => {
-      await response;
-      await route.fulfill({ status: 500, json: { error: 'Could not read the current setup' } });
-    });
-    try {
-      await guide.getByRole('button', { name: 'Recheck setup' }).click();
-      await expect(guide.locator('[data-step="check:setup"]')).toHaveAttribute('data-status', 'running');
-      await expect(guide.getByText('0 of 2 done')).toBeVisible();
-    } finally {
-      release();
-    }
-    await expect(guide.getByRole('heading', { name: 'Nearly there' })).toBeVisible();
-    await expect(guide.locator('[data-step="check:setup"]')).toContainText('Could not read the current setup');
-    await expect.poll(() => progress.at(-1)).toMatchObject({ completed: false });
+    await expect(guide.getByRole('alert')).toContainText('Could not read the current setup');
+    await expect(guide.getByRole('heading', { name: 'Chat needs a model' })).toHaveCount(0);
+    await expect(guide.getByRole('list', { name: 'First tasks' })).toHaveCount(0);
+    state.models.chatAssigned = true;
+    await page.route('**/api/onboarding', (route) => json(route, 200, state));
+    await guide.getByRole('button', { name: 'Recheck chat access' }).click();
+    await expect(guide.getByRole('heading', { name: 'Try your first task' })).toBeFocused();
+    await expect(guide.getByRole('alert')).toHaveCount(0);
+    expect(calls).toEqual([]);
+    expect(progress).toEqual([]);
   });
 
   test('partial setting failures are shown and stop dependent setup', async ({ authenticatedPage: page }) => {
