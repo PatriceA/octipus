@@ -13,7 +13,9 @@ labels reflect blast radius, not contract guarantees.
   is linked to its chat, and you can link or unlink one in the session list
   (**pull requests**). Octipus checks GitHub with your API connection to
   `api.github.com` (in a space, the space's connection; an administrator can
-  also rely on the server's `gh` login) and says when it cannot. Kept chats stay.
+  also rely on the server's `gh` login) and says when it cannot. Kept chats stay,
+  as do chats that are still working or waiting for you, and ones you wrote in
+  or brought back after the merge.
   See [API.md](docs/API.md#pull-requests-and-settle-actions).
 - **Settle actions for a workspace.** In a workspace's setup, choose whether a
   settling chat also stops the background commands it started and removes the
