@@ -198,7 +198,8 @@ pub fn classify(tool_id: &str, action: &str, args: Option<&Map<String, Value>>) 
             }
         }
         "shell" | "docker" => shell_like(&command(args), Vec::new()),
-        "websearch" => contract(&["suspicious"], R),
+        // A shared space's own server: outside text, and arguments leave.
+        "websearch" | "project_connections" => contract(&["suspicious"], R),
         "browser" | "browser-ext" => match action {
             "cookies" => contract(&["secret"], None),
             "screenshot" | "tabs" => contract(&["suspicious"], None),

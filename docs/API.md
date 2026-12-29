@@ -1060,6 +1060,13 @@ Shared workspaces ([SPACES.md](SPACES.md)). A caller who is not a member gets
 | GET | `/api/spaces/:id/github` | member | Whether the space has a GitHub token: `{connected, connectedBy, connectedAt}`; never the value |
 | PUT | `/api/spaces/:id/github` | owner | `{token}`: store the space's GitHub token (replaces the previous one) |
 | DELETE | `/api/spaces/:id/github` | owner | Remove it → `{removed}` |
+| GET | `/api/spaces/:id/connections` | member | [Project connections](PROJECT-CONNECTIONS.md): `{connections, canSetUp}`, each `{id, name, transport: "stdio" \| "http", protectionLevel, callTimeoutSeconds, state, tools}`. `state`: `active`, `paused`, `archived` (the space), `orphaned` (whoever set it up is no longer administrator and owner); `tools`: the names released for reading. A guest gets an empty list. No answer contains the address or login; 409 `connection_unavailable` tells an administrator who is owner the kind of problem and at most the host |
+| POST | `/api/spaces/:id/connections` | administrator who is owner | `{name, protectionLevel: 1-4, callTimeoutSeconds?, endpoint}` → the connection, all tools blocked. `endpoint`: `{transport: "stdio", command, args?, env?}` or `{transport: "http", url, headers?}`. All changes of connections need a signed-in session (403 `in_person_required`) |
+| PATCH | `/api/spaces/:id/connections/:connectionId` | owner | `{name?, protectionLevel?, callTimeoutSeconds?, paused?}` |
+| DELETE | `/api/spaces/:id/connections/:connectionId` | owner | Remove it with its address and login |
+| PUT | `/api/spaces/:id/connections/:connectionId/endpoint` | administrator who is owner | `{endpoint}`: replace the program or address and the login |
+| GET | `/api/spaces/:id/connections/:connectionId/tools` | owner | Connects and lists what the server offers: `{tools: [{name, state, hash, definition, releasedDefinition}]}`. `state`: `blocked`, `read`, `changed` (blocked, the server changed it), `gone`. 409 `connection_unavailable` when it cannot be used |
+| PUT | `/api/spaces/:id/connections/:connectionId/tools` | owner | `{name, mode: "read", hash}` releases the tool as listed with that `hash` (409 `tool_changed` when it differs now); `{name, mode: "blocked"}` blocks it |
 | GET | `/api/spaces/:id/rooms` | member | Rooms I can enter, with `unreadCount` and `muted` |
 | POST | `/api/spaces/:id/rooms` | editor, owner | `{title, visibility: "space" \| "private", memberIds?}` |
 | GET | `/api/spaces/:id/rooms/:roomId/messages` | room access | `?before=&after=&limit=` (message ids); posts and replies with `authorUserId`, `authorName` |

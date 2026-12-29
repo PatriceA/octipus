@@ -597,9 +597,35 @@ pub(crate) struct Caller {
     /// nothing in any case: they have no tool for it, and an ASK of theirs is
     /// background work's.
     pub unattended: bool,
+    /// See [`crate::turn_tools::Turn::by_person`]: its children too.
+    pub by_person: bool,
 }
 
 impl Caller {
+    /// The turn of a child it starts.
+    fn child_turn(
+        &self,
+        id: &str,
+        role: &str,
+        topic: &str,
+        model: &str,
+    ) -> crate::turn_tools::Turn {
+        crate::turn_tools::Turn {
+            agent: crate::turn_tools::AgentRef::Fixed(id.to_owned()),
+            user_id: self.user_id.clone(),
+            session_id: self.session_id.clone(),
+            workspace_id: self.workspace_id.clone(),
+            role: role.to_owned(),
+            root: false,
+            topic: Some(topic.to_owned()),
+            model_name: Some(model.to_owned()),
+            funding: Some("own".into()),
+            trigger: if self.monitor { "monitor" } else { "user" }.into(),
+            by_person: self.by_person,
+            companion_revision: None,
+        }
+    }
+
     pub(crate) fn parent_id(&self, state: &AppState) -> Option<String> {
         match &self.parent {
             crate::turn_tools::AgentRef::Fixed(id) => Some(id.clone()),
@@ -1332,19 +1358,7 @@ async fn run_child(
             node.cancelled().await;
             flag.store(true, Ordering::SeqCst);
         }));
-        let turn = crate::turn_tools::Turn {
-            agent: crate::turn_tools::AgentRef::Fixed(request.id.clone()),
-            user_id: caller.user_id.clone(),
-            session_id: caller.session_id.clone(),
-            workspace_id: caller.workspace_id.clone(),
-            role: params.role.to_owned(),
-            root: false,
-            topic: Some(child.topic.clone()),
-            model_name: Some(row.name.clone()),
-            funding: Some("own".into()),
-            trigger: if caller.monitor { "monitor" } else { "user" }.into(),
-            companion_revision: None,
-        };
+        let turn = caller.child_turn(&request.id, params.role, &child.topic, &row.name);
         match crate::turn_tools::scorer_host(
             &state,
             turn,
@@ -1902,24 +1916,12 @@ impl ChildRun<'_> {
             .map(|t| crate::turn_tools::tree_scope(&id, t));
         let inner = crate::agent_host::tools(
             self.state,
-            crate::turn_tools::Turn {
-                agent: crate::turn_tools::AgentRef::Fixed(id.clone()),
-                user_id: self.caller.user_id.clone(),
-                session_id: self.caller.session_id.clone(),
-                workspace_id: self.caller.workspace_id.clone(),
-                role: fork.map_or_else(|| self.role.to_owned(), |f| f.parent_role.clone()),
-                root: false,
-                topic: Some(self.topic.clone()),
-                model_name: Some(row.name.clone()),
-                funding: Some("own".into()),
-                trigger: if self.caller.monitor {
-                    "monitor"
-                } else {
-                    "user"
-                }
-                .into(),
-                companion_revision: None,
-            },
+            self.caller.child_turn(
+                &id,
+                fork.map_or(self.role, |f| &f.parent_role),
+                &self.topic,
+                &row.name,
+            ),
         )
         .await;
         let executor = executor(
@@ -2435,6 +2437,28 @@ async fn record_outcome(db: &PgPool, session_id: &str, role: &str, r: &ChildResu
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn a_child_is_asked_by_a_person_only_if_its_parent_is() {
+        let mut caller = super::Caller {
+            state: std::sync::Weak::new(),
+            db: sqlx::PgPool::connect_lazy("postgres://127.0.0.1:9/none").unwrap(),
+            user_id: "u".into(),
+            session_id: "s".into(),
+            workspace_id: None,
+            parent: crate::turn_tools::AgentRef::RootOf("s".into()),
+            original_request: String::new(),
+            monitor: false,
+            unattended: true,
+            by_person: false,
+        };
+        let child = |caller: &super::Caller| caller.child_turn("c", "coding", "coding", "m");
+        // The trigger alone does not tell.
+        assert_eq!(child(&caller).trigger, "user");
+        assert!(!child(&caller).by_person);
+        caller.by_person = true;
+        assert!(child(&caller).by_person);
+    }
+
     #[test]
     fn a_read_only_turn_refuses_all_but_the_reads() {
         let (session, user) = ("ro-gate-test", "u");

@@ -570,6 +570,7 @@ async fn spawn_inner(
             topic,
             row,
             system_prompt,
+            by_person: false,
         })
         .await
     {

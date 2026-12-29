@@ -38,6 +38,9 @@
     {"match": {"lastUser": "Answer after a while"}, "reply": {"text": "The answer after the break.", "delayMs": 4000}},
     {"match": {"lastUser": "Which model answers me", "model": "harbour-model"}, "reply": {"text": "The model of this workspace."}},
     {"match": {"lastUser": "Which model answers me"}, "reply": {"text": "The general model."}},
+    {"match": {"lastUser": "Which plants do we have", "tool": "project_connections__read", "afterTool": false}, "reply": {"toolCalls": [{"name": "project_connections__read", "arguments": {"connection": "Plants", "tool": "list_entries"}}]}},
+    {"match": {"lastUser": "Which plants do we have", "afterTool": true, "anyText": "Basil"}, "reply": {"text": "The basil is on the list."}},
+    {"match": {"lastUser": "Which plants do we have"}, "reply": {"text": "I cannot see any plants."}},
     {"match": {"lastUser": "Which greeting is right here", "anyText": "Workspace instructions.*Always greet with ahoy"}, "reply": {"text": "Ahoy, as this workspace asks."}},
     {"match": {"lastUser": "Which greeting is right here"}, "reply": {"text": "No workspace rule about greetings."}},
     {"match": {"lastUser": "Greet me"}, "reply": {"text": "Hello from the scripted model."}}

@@ -510,6 +510,8 @@ The [Rust MCP client](../rust/crates/octipus-tools/src/mcp_client/breaker.rs) wr
 
 Behaviour:
 - **3 consecutive failures** on a server flip the breaker from `closed` to `open`.
+  A request that the server refuses, for example because of wrong arguments, is
+  an answer and no failure.
 - **Exponential backoff** governs when the breaker tries a half-open probe.
 - The web UI shows a **state badge** per server in Settings → MCP.
 - Admins can **force a reset** via API.

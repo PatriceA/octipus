@@ -170,6 +170,8 @@ fn special(s: Scope, table: &str, column: &str) -> Option<String> {
         ("skill_selections", "scope") => q(&s.id("sessions")),
         ("skill_selections", "mode") => q("session"),
         ("space_member_notices" | "spend_budgets", "period") => q("month"),
+        ("space_connections", "transport") => q("stdio"),
+        ("space_connections", "protection_level") => Some("1".into()),
         ("space_memory", "author_kind") => q("member"),
         ("spend_budgets", "limit_usd") => Some("5".into()),
         ("spend_budgets", "scope_kind") => q("workspace"),

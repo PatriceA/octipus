@@ -2792,8 +2792,7 @@ export default function ChatPage() {
     setRealtimeMode(value => !value);
   };
 
-  // Tell the backend when this session enters/leaves voice mode, so the
-  // root agent's propose-then-confirm gate + lifecycle narration apply. On a
+  // Tell the backend which session should receive voice playback events. On a
   // session switch, turn voice OFF for the previous session first so its flag
   // isn't left set in the root agent. Only a session this tab turned on is
   // ever turned off: a tab without voice must not end another tab's.

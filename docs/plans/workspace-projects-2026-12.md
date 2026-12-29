@@ -442,18 +442,20 @@ data or configure a system.
 
 ### 6a: project connections and proposed changes (first, can be tried alone)
 
-**Connections.**
+**Connections (built, see [PROJECT-CONNECTIONS.md](../PROJECT-CONNECTIONS.md)).**
 
-- An owner adds an MCP server to the space. It runs on, or is reached from, the
-  host install. The login is stored for the space, never for a member, and members
-  see neither the address nor the login.
-- The owner releases tools one by one: run directly, ask first, or blocked. New
-  tools start as blocked. The owner, not the server, says which tools only read.
-- Members who may read can use released reading tools at the same time.
-- Personal workspaces can have connections of their own in the same way.
+- An administrator who is an owner of the space adds an MCP server to it. It runs
+  on, or is reached from, the host install. The login is stored for the space, never
+  for a member, and members see neither the address nor the login.
+- An owner releases tools one by one: read, ask first (with the proposals below),
+  or blocked. New tools start as blocked. The owner, not the server, says which
+  tools only read. Only reading runs directly; no tool that writes does.
+- Owners, editors and commenters can use released reading tools at the same time.
+- Connections of personal workspaces come later.
 
-**Working and writing are separate.** By default the agent of the member who asked
-does the work on that member's model and prepares the exact calls.
+**Proposed changes (next).** Working and writing are separate. By default the agent
+of the member who asked does the work on that member's model and prepares the exact
+calls.
 
 1. The server checks the tool and the arguments. Mistakes go back to the agent.
 2. The calls are stored as a proposal: tool, arguments, reason, requester, task and
@@ -471,8 +473,8 @@ does the work on that member's model and prepares the exact calls.
 8. The result goes to the requester's agent and to a log every member can read.
    Agents see that log and the open proposals before they propose.
 
-Tools that run directly use the same queue and log. A proposal survives the end of
-the agent that made it and a restart, and expires after a time the owner sets.
+Reading does not wait for this queue. A proposal survives the end of the agent that
+made it and a restart, and expires after a time the owner sets.
 
 **Done when** two members on two models propose changes to one test server: nothing
 runs before approval, exactly the approved arguments arrive once, two changes to one

@@ -42,6 +42,7 @@ fn turn(session: &str, trigger: &str) -> Turn {
         model_name: None,
         funding: Some("own".into()),
         trigger: trigger.into(),
+        by_person: false,
         companion_revision: None,
     }
 }

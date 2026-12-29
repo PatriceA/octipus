@@ -57,6 +57,8 @@ const WORKSPACE_TABLES: &[&str] = &[
     "scan_folders",
     "space_memory",
     "space_member_notices",
+    "space_connection_tools",
+    "space_connections",
     "swarm_nodes",
     "task_state",
     "tasks",
