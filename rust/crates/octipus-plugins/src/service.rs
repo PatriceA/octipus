@@ -549,7 +549,7 @@ fn default_max_protection(m: &Value) -> u8 {
     }
 }
 
-const EGRESS_HOST_SCOPES: [&str; 6] = [
+pub(crate) const EGRESS_HOST_SCOPES: [&str; 6] = [
     "web:read",
     "model:complete",
     "agent:run",

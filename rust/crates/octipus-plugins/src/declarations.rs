@@ -606,19 +606,21 @@ pub fn declaration_items(
         } else {
             format!("and from it to {}", hosts.join(", "))
         };
-        // What a plugin model receives: a remote model, so never level 3 or 4.
-        let level = if p.get("maxProtection").and_then(Value::as_u64) > Some(1) {
-            2
-        } else {
-            1
-        };
+        // What a plugin model receives: it is a remote model, so never level 3
+        // or 4, and only level 1 where the package's level is 1.
+        let public_only = !pages.is_empty()
+            || host_scopes
+                .iter()
+                .any(|x| crate::service::EGRESS_HOST_SCOPES.contains(&x.as_str()))
+            || p.get("maxProtection").and_then(Value::as_u64) <= Some(1);
+        let level = if public_only { 1 } else { 2 };
         items.push(item(
             &format!("provider:{}", s(provider, "id")),
             "provider",
             &format!("Provides AI models: {models}"),
             &format!("Conversations sent to these models go to this plugin, {onward}"),
             Some(&format!(
-                "These models serve only the lanes an administrator binds them to (never the chat's own agent, never as a backup). They receive content up to protection level {level}."
+                "These models serve only the lanes an administrator binds them to (never the chat's own agent, never as a backup). They receive content up to protection level {level}, never Confidential or Restricted content (3 and 4), whatever level the package itself may see."
             )),
         ));
     }
@@ -782,5 +784,43 @@ mod tests {
                 "With web:read and notes:read together, this package can send what it reads anywhere. These outbound capabilities limit it to protection level 1."
             )
         );
+    }
+}
+
+#[cfg(test)]
+mod provider_consent_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn the_consent_says_what_a_plugin_model_receives() {
+        let says = |extra: Value, level: u8| {
+            let mut manifest = json!({
+                "name": "acme", "version": "1.0.0", "runtime": "wasm",
+                "providers": [{ "id": "acme", "tool": "complete", "models": [{ "id": "m" }] }],
+            });
+            let fields = manifest.as_object_mut().unwrap();
+            fields.extend(extra.as_object().unwrap().clone());
+            let permissions =
+                crate::signing::package_permissions(&manifest, std::path::Path::new("."));
+            let items = declaration_items(&permissions, &manifest, None);
+            let provider = items.iter().find(|i| i["id"] == "provider:acme").unwrap();
+            let text = provider["guidance"].as_str().unwrap();
+            assert!(
+                text.contains(&format!("up to protection level {level},")),
+                "{extra}: {text}"
+            );
+            assert!(text.contains("(3 and 4)"), "{extra}: {text}");
+        };
+        // No host, nothing declared: the package's level is 4, its models' 2.
+        says(json!({}), 2);
+        says(json!({ "network": ["api.example.com"] }), 1);
+        says(
+            json!({ "network": ["api.example.com"], "maxProtection": 4 }),
+            2,
+        );
+        // A host scope that sends data out limits the package to 1.
+        says(json!({ "host": ["connections:read"] }), 1);
     }
 }

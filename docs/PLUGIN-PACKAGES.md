@@ -1490,7 +1490,9 @@ tool, without calling it.
   [protection levels](PROTECTION-LEVELS.md#plugin-calls-c6d). There is no
   `local: true`. With `network` hosts and no `maxProtection`, it receives Public
   content only; `maxProtection: 2` or higher adds Internal content, as
-  placeholders. Confidential and Restricted content never reaches it, whatever
+  placeholders. With no `network` hosts and nothing else that sends data out, the
+  package's level is 4, and its models receive Internal content without declaring
+  it. Confidential and Restricted content never reaches a plugin's model, whatever
   the manifest or the `remoteAtLevel3` setting says.
 - The consent screen lists the models and says that conversations sent to them
   go to the plugin and on to its hosts.
