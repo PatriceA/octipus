@@ -1,6 +1,7 @@
 //! Feeds and pages fetched for an artifact, and scripts a model wrote.
 
 use octipus_hostile::{check, text};
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 
@@ -21,6 +22,11 @@ fn feeds() {
         "]]>",
         "<",
     ];
+    let many = "<entry></entry>".repeat(6_000);
+    let start = Instant::now();
+    assert_eq!(source::parse_rss(&many).len(), 6_000);
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(5), "6,000 entries took {took:?}");
     check(text(&pieces, &[sample]), |t| {
         let _ = source::parse_rss(&t);
     });

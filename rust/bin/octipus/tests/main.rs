@@ -15,6 +15,7 @@ mod fake_provider;
 mod saved;
 mod server;
 
+mod code_symbols;
 mod crashes;
 mod cron_startup;
 mod embedded;

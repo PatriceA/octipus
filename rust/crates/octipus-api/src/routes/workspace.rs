@@ -627,7 +627,7 @@ pub(crate) async fn scan(
                remote_url = EXCLUDED.remote_url, default_branch = EXCLUDED.default_branch, kind = EXCLUDED.kind,
                languages = EXCLUDED.languages, package_name = EXCLUDED.package_name,
                dependencies = EXCLUDED.dependencies, repo_map = EXCLUDED.repo_map,
-               symbol_index = EXCLUDED.symbol_index, has_agents_md = EXCLUDED.has_agents_md,
+               symbol_index = COALESCE(EXCLUDED.symbol_index, workspace_repos.symbol_index), has_agents_md = EXCLUDED.has_agents_md,
                last_scanned_at = EXCLUDED.last_scanned_at, updated_at = now()
              RETURNING id::text",
         )
@@ -642,7 +642,7 @@ pub(crate) async fn scan(
         .bind(&r.package_name)
         .bind(js::stringify(&Value::Array(deps)))
         .bind(&r.repo_map)
-        .bind(js::stringify(&index))
+        .bind(index.as_ref().map(js::stringify))
         .bind(r.has_agents_md)
         .fetch_one(db)
         .await?;
