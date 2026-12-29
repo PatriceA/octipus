@@ -29,10 +29,11 @@ pub fn should_audit(method: &Method, path: &str) -> bool {
         && !SKIP_PREFIXES.iter().any(|p| path.starts_with(p))
 }
 
-/// `auditedPath`: a space invite or calendar feed token never lands in the log.
+/// `auditedPath`: a space invite, calendar feed or guest link token never lands
+/// in the log.
 #[must_use]
 pub fn audited_path(path: &str) -> String {
-    if path.starts_with("/api/feeds/calendar/") {
+    if path.starts_with("/api/feeds/calendar/") || path.starts_with("/api/guest/") {
         return octipus_core::telemetry::redact_path(path);
     }
     match path.strip_prefix("/api/invites/") {
@@ -138,6 +139,9 @@ mod tests {
             "/api/invites/[token]/accept"
         );
         assert_eq!(audited_path("/api/invites/secret"), "/api/invites/[token]");
+        // A tab opened on 0.9.0 still asks with the token in the path.
+        assert_eq!(audited_path("/api/guest/secret"), "/api/guest/[REDACTED]");
+        assert_eq!(audited_path("/api/guest/session"), "/api/guest/session");
         assert_eq!(
             audited_path("/api/notifications/x/read"),
             "/api/notifications/x/read"
