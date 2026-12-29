@@ -1,0 +1,19 @@
+[package]
+name = "octipus-plugin-example-provider"
+version = "1.0.0"
+description = "Example of a plugin that provides AI models (docs/PLUGIN-PACKAGES.md#model-providers), for an HTTP API of its own"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "example-provider"
+path = "src/main.rs"
+
+[dependencies]
+octipus-plugin-sdk = { path = "../../crates/octipus-plugin-sdk" }
+serde_json = { workspace = true, features = ["preserve_order"] }
+
+[lints]
+workspace = true

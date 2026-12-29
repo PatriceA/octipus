@@ -27,6 +27,7 @@ pub mod marketplace;
 mod mcp;
 pub mod pack;
 pub mod package;
+pub mod provider;
 pub mod registry;
 pub mod remote;
 pub mod service;

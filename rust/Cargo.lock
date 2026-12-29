@@ -3027,6 +3027,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "octipus-plugin-example-provider"
+version = "1.0.0"
+dependencies = [
+ "octipus-plugin-sdk",
+ "serde_json",
+]
+
+[[package]]
 name = "octipus-plugin-greeter-fixture"
 version = "0.1.0"
 dependencies = [

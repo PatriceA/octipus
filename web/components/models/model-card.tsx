@@ -58,18 +58,20 @@ export { HealthBadge, ProviderBadge };
 export function ModelCard({ model, onEdit, onToggleEnabled, onDelete, readOnly = false }: ModelCardProps) {
   // The redacted row carries no metadata, so it cannot say what the CLI runs on.
   const login = readOnly ? null : subscriptionLogin(model);
+  // Its package says what it is: it can be enabled and bound, not edited.
+  const fromPlugin = model.provider === 'plugin';
   return (
     <div
       className={`bg-surface-container min-w-0 rounded-2xl border border-outline-variant/60${model.isEnabled ? '' : ' opacity-60'} p-4 relative group`}
     >
       {!readOnly && <div className="absolute top-2 right-2 flex gap-1 pointer-fine:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
-        <button
+        {!fromPlugin && <button
           onClick={() => onEdit(model)}
           className="p-1.5 text-on-surface-variant hover:text-primary hover:bg-primary/10 rounded cursor-pointer"
           title="Edit model"
         >
           <Pencil className="w-4 h-4" />
-        </button>
+        </button>}
         <button
           onClick={() => onToggleEnabled(model)}
           className="p-1.5 text-on-surface-variant hover:text-warning hover:bg-warning/10 rounded cursor-pointer"
@@ -81,13 +83,13 @@ export function ModelCard({ model, onEdit, onToggleEnabled, onDelete, readOnly =
             <XCircle className="w-4 h-4" />
           )}
         </button>
-        <button
+        {!fromPlugin && <button
           onClick={() => onDelete(model.name)}
           className="p-1.5 text-on-surface-variant hover:text-error hover:bg-error/10 rounded cursor-pointer"
           title="Delete model"
         >
           <Trash2 className="w-4 h-4" />
-        </button>
+        </button>}
       </div>}
 
       <div className={readOnly ? "mb-3" : "mb-3 pr-24"}>

@@ -40,7 +40,8 @@ use octipus_agent::trajectories::trace::{RunInfo, TraceRun};
 use octipus_agent::trajectories::{Outcome, RunLog, TurnLog};
 use octipus_agent::{Agent, AgentError, LoopConfig, Steering};
 use octipus_models::content::Content;
-use octipus_models::registry::{ModelConfigRow, ModelRegistry};
+use octipus_models::registry::{ModelConfigRow, ModelRegistry, is_plugin_model_name};
+use octipus_models::resolve::resolve_bound_plugin;
 use octipus_models::{Message, ToolSpec};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -847,8 +848,14 @@ async fn row_for(
     } else {
         &m.name
     };
-    resolve_by_name(registry, host, who, user, key)
-        .await
+    // A plugin row is not found by name: the route that named it is a binding.
+    let found = if is_plugin_model_name(key) {
+        let payer = who.sponsor.as_ref().map_or(user, |s| s.user_id.as_str());
+        resolve_bound_plugin(registry, Some(payer), key).await
+    } else {
+        resolve_by_name(registry, host, who, user, key).await
+    };
+    found
         .map_err(|e| e.to_string())?
         .map(|row| ModelConfigRow {
             from_workspace: m.from_workspace,
@@ -2563,5 +2570,45 @@ mod tests {
         assert!(m.ends_with(
             "Expected output: summary (max 2000 tokens). Return only the deliverable — no preamble."
         ));
+    }
+}
+
+#[cfg(test)]
+mod plugin_executor_tests {
+    use super::*;
+    use crate::run_protection_tests::{USER, rig};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_planned_child_runs_on_the_lanes_plugin_executor() {
+        let rig = rig(false).await;
+        rig.exec(
+            "INSERT INTO model_config (name, provider, model_id, is_enabled)
+             VALUES ('plugin/demo/m', 'plugin', 'm', true);
+             INSERT INTO topics_config (topic, executor_model) VALUES ('build', 'plugin/demo/m')
+             ON CONFLICT (topic) DO UPDATE SET executor_model = 'plugin/demo/m';",
+        )
+        .await;
+        let registry = ModelRegistry::new(rig.db.clone());
+        let host = ApiRouteHost::load(&rig.state, &rig.db).await;
+        let who = Requester {
+            user_id: Some(USER.into()),
+            in_space: false,
+            space_role: None,
+            sponsor: None,
+            workspace_id: None,
+            role: Some("coding".into()),
+        };
+        let pre_spawn = PreSpawn {
+            allow_backup: false,
+            skip: true,
+        };
+        let routed = resolve_child_model(&registry, &host, &who, "build", true, None, pre_spawn)
+            .await
+            .unwrap();
+        assert!(routed.via_executor);
+        let row = row_for(&registry, &host, &who, USER, &routed.model)
+            .await
+            .unwrap();
+        assert_eq!(row.name, "plugin/demo/m");
     }
 }

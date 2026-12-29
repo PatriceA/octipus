@@ -22,6 +22,12 @@
 //!
 //! The pure parts ([`handle_line`], [`Host::from_meta`]) build and test on any
 //! target; only the HTTP transport needs `wasm32-wasip2`.
+//!
+//! [`fetch`] reaches the manifest's `network` hosts, [`setting`] and
+//! [`secret`] read what the admin configured, and [`provider`] serves AI
+//! models (`docs/PLUGIN-PACKAGES.md#model-providers`).
+
+pub mod provider;
 
 use std::io::{BufRead, Write};
 
@@ -59,6 +65,56 @@ impl std::fmt::Display for ToolError {
 }
 
 impl std::error::Error for ToolError {}
+
+/// The value of the declared setting `key`, if the admin set it.
+#[must_use]
+pub fn setting(key: &str) -> Option<String> {
+    std::env::var(format!("OCTIPUS_SETTING_{}", key.to_uppercase()))
+        .ok()
+        .filter(|v| !v.is_empty())
+}
+
+/// The value of the declared secret `key`, if the admin set it.
+#[must_use]
+pub fn secret(key: &str) -> Option<String> {
+    std::env::var(key).ok().filter(|v| !v.is_empty())
+}
+
+/// The answer to a [`fetch`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpResponse {
+    pub status: u16,
+    /// Names in lower case.
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl HttpResponse {
+    /// The first header `name` (any case).
+    #[must_use]
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+/// One HTTP request to a host the manifest declares under `network` (the
+/// host refuses every other one, and follows no redirect). Only in a
+/// `wasm32-wasip2` build.
+///
+/// # Errors
+/// A URL that is not `http(s)://…`, a refused or unreachable host, or no
+/// transport (another target). A non-2xx answer is not an error.
+pub fn fetch(
+    method: &str,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: Option<&[u8]>,
+) -> Result<HttpResponse, String> {
+    http::request(method, url, headers, body)
+}
 
 /// The host API grant a tool call carries (`_meta["octipus/host"]`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,9 +166,20 @@ impl Host {
             )));
         }
         let payload = body.map(Value::to_string);
-        let (status, raw) = http::request(self, method, path, payload.as_deref()).map_err(|e| {
-            ToolError::new(format!("The Octipus host API could not be reached: {e}"))
-        })?;
+        let token = format!("Bearer {}", self.token);
+        let mut headers = vec![("authorization", token.as_str())];
+        if payload.is_some() {
+            headers.push(("content-type", "application/json"));
+        }
+        let url = format!("{}/api/plugin-host{path}", self.url);
+        let answer = fetch(
+            method,
+            &url,
+            &headers,
+            payload.as_deref().map(str::as_bytes),
+        )
+        .map_err(|e| ToolError::new(format!("The Octipus host API could not be reached: {e}")))?;
+        let (status, raw) = (answer.status, answer.body);
         let parsed: Value = serde_json::from_slice(&raw).unwrap_or_else(|_| {
             let text = String::from_utf8_lossy(&raw);
             json!({ "error": text.chars().take(500).collect::<String>() })
@@ -241,10 +308,10 @@ where
     }
 }
 
-/// The `wasi:http` transport of [`Host::call`].
+/// The `wasi:http` transport of [`fetch`].
 #[cfg(target_os = "wasi")]
 mod http {
-    use super::Host;
+    use super::HttpResponse;
     use wasi::http::outgoing_handler;
     use wasi::http::types::{Fields, Method, OutgoingBody, OutgoingRequest, Scheme};
     use wasi::io::streams::StreamError;
@@ -253,28 +320,27 @@ mod http {
     const WRITE_CHUNK: usize = 4096;
 
     pub(super) fn request(
-        host: &Host,
         method: &str,
-        path: &str,
-        body: Option<&str>,
-    ) -> Result<(u16, Vec<u8>), String> {
-        let (scheme, rest) = host
-            .url
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<&[u8]>,
+    ) -> Result<HttpResponse, String> {
+        let (scheme, rest) = url
             .split_once("://")
-            .ok_or_else(|| format!("bad host url {}", host.url))?;
-        let (authority, base) = rest.split_once('/').map_or((rest, ""), |(a, b)| (a, b));
-        let base = if base.is_empty() {
-            String::new()
+            .filter(|(s, _)| matches!(*s, "http" | "https"))
+            .ok_or_else(|| format!("bad url {url}"))?;
+        let (authority, target) = rest
+            .find(['/', '?'])
+            .map_or((rest, ""), |i| rest.split_at(i));
+        let target = if target.starts_with('/') {
+            target.to_owned()
         } else {
-            format!("/{base}")
+            format!("/{target}")
         };
-        let mut headers: Vec<(String, Vec<u8>)> = vec![(
-            "authorization".into(),
-            format!("Bearer {}", host.token).into_bytes(),
-        )];
-        if body.is_some() {
-            headers.push(("content-type".into(), b"application/json".to_vec()));
-        }
+        let headers: Vec<(String, Vec<u8>)> = headers
+            .iter()
+            .map(|(n, v)| ((*n).to_owned(), v.as_bytes().to_vec()))
+            .collect();
         let fields = Fields::from_list(&headers).map_err(|e| format!("{e:?}"))?;
         let req = OutgoingRequest::new(fields);
         let method = match method {
@@ -290,7 +356,6 @@ mod http {
         } else {
             Scheme::Http
         };
-        let target = format!("{base}/api/plugin-host{path}");
         let bad = |what: &str| format!("invalid request {what}");
         req.set_method(&method).map_err(|()| bad("method"))?;
         req.set_scheme(Some(&scheme)).map_err(|()| bad("scheme"))?;
@@ -304,7 +369,7 @@ mod http {
         let pending = outgoing_handler::handle(req, None).map_err(|e| format!("{e:?}"))?;
         if let Some(body) = body {
             let stream = out_body.write().map_err(|()| bad("body stream"))?;
-            for chunk in body.as_bytes().chunks(WRITE_CHUNK) {
+            for chunk in body.chunks(WRITE_CHUNK) {
                 stream
                     .blocking_write_and_flush(chunk)
                     .map_err(|e| format!("{e:?}"))?;
@@ -318,6 +383,17 @@ mod http {
             .map_err(|()| "response taken twice".to_owned())?
             .map_err(|e| format!("{e:?}"))?;
         let status = response.status();
+        let headers = response
+            .headers()
+            .entries()
+            .into_iter()
+            .map(|(n, v)| {
+                (
+                    n.to_ascii_lowercase(),
+                    String::from_utf8_lossy(&v).into_owned(),
+                )
+            })
+            .collect();
         let incoming = response.consume().map_err(|()| "no response body")?;
         let stream = incoming.stream().map_err(|()| "no response stream")?;
         let mut raw = Vec::new();
@@ -328,7 +404,11 @@ mod http {
                 Err(e) => return Err(format!("{e:?}")),
             }
         }
-        Ok((status, raw))
+        Ok(HttpResponse {
+            status,
+            headers,
+            body: raw,
+        })
     }
 }
 
@@ -336,16 +416,16 @@ mod http {
 /// from inside the component, under the host's `wasi:http` rules.
 #[cfg(not(target_os = "wasi"))]
 mod http {
-    use super::Host;
+    use super::HttpResponse;
 
     #[allow(clippy::unnecessary_wraps)]
     pub(super) fn request(
-        _host: &Host,
         _method: &str,
-        _path: &str,
-        _body: Option<&str>,
-    ) -> Result<(u16, Vec<u8>), String> {
-        Err("the host API is only reachable from a wasm32-wasip2 build".into())
+        _url: &str,
+        _headers: &[(&str, &str)],
+        _body: Option<&[u8]>,
+    ) -> Result<HttpResponse, String> {
+        Err("HTTP is only reachable from a wasm32-wasip2 build".into())
     }
 }
 
