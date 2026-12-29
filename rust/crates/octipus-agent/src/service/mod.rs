@@ -524,8 +524,9 @@ pub struct ReplyOrigin {
 /// turn unstarted (`handleMessage`'s `beforeStart`).
 pub type BeforeStart = Arc<dyn Fn() -> BoxFuture<'static, Result<(), String>> + Send + Sync>;
 
-/// A resource that exists only while this turn owns the session queue.
-pub type BeginAttendance = Arc<dyn Fn() -> Box<dyn Send> + Send + Sync>;
+/// A resource that exists only while this turn owns the session queue. It is
+/// taken at the head of the queue, from what holds then.
+pub type BeginAttendance = Arc<dyn Fn() -> BoxFuture<'static, Box<dyn Send>> + Send + Sync>;
 
 /// A read-only session briefing: the model it runs on (`settings.modelName`,
 /// never a topic lane) and its token budget (`settings.turnTokenBudget`).
@@ -1215,7 +1216,10 @@ impl<F: RootAgentFactory> AgentService<F> {
     ) -> MessageResult {
         // Admitted: the caller's last check, before anything is read or stored.
         let internal = &opts.internal;
-        let _attendance = internal.attendance.as_ref().map(|begin| begin());
+        let _attendance = match &internal.attendance {
+            Some(begin) => Some(begin().await),
+            None => None,
+        };
         for check in [&internal.before_start, &internal.prepare]
             .into_iter()
             .flatten()

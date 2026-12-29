@@ -451,7 +451,7 @@ async fn run(state: &AppState, db: &PgPool, id: &str, token: &str) -> Result<(),
     }
     let reply_to = reply_origin(reply_to, &session, id);
     if let Some(origin) = reply_to.clone() {
-        internal.attendance = Some(attendance(origin));
+        internal.attendance = Some(attendance(db.clone(), user.clone(), origin));
     }
     // A briefing's request is sent as written; delegated work carries the header.
     let text = if briefing {
@@ -528,13 +528,37 @@ fn reply_origin(stored: Option<String>, session: &str, action: &str) -> Option<R
         .filter(|origin| origin.session == session)
 }
 
-fn attendance(origin: ReplyOrigin) -> octipus_agent::service::BeginAttendance {
+/// Attends the reply's chat only while it is still the owner's: it may have
+/// been unlinked since, while the action waited.
+fn attendance(
+    db: PgPool,
+    user: String,
+    origin: ReplyOrigin,
+) -> octipus_agent::service::BeginAttendance {
     Arc::new(move || {
-        Box::new(crate::routes::channels::approvals::attend_chat_from(
-            &origin.session,
-            &origin.channel,
-            &origin.chat,
-        ))
+        let (db, user, origin) = (db.clone(), user.clone(), origin.clone());
+        Box::pin(async move {
+            let owned = crate::routes::channels::delivery::owns_chat(
+                &db,
+                &user,
+                &origin.channel,
+                &origin.chat,
+            )
+            .await
+            .inspect_err(|error| {
+                tracing::warn!(%error, channel = origin.channel, "Reply chat ownership unknown");
+            });
+            let held: Box<dyn Send> = if matches!(owned, Ok(true)) {
+                Box::new(crate::routes::channels::approvals::attend_chat_from(
+                    &origin.session,
+                    &origin.channel,
+                    &origin.chat,
+                ))
+            } else {
+                Box::new(())
+            };
+            held
+        })
     })
 }
 

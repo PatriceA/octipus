@@ -524,6 +524,34 @@ async fn approvals_of_a_delegated_turn_are_asked_in_the_replys_chat() {
     world.stop();
 }
 
+/// A chat unlinked after the reply is no longer the owner's: the handed-on
+/// turn does not attend it, and nothing is posted there.
+#[tokio::test]
+async fn a_chat_unlinked_since_the_reply_is_not_asked() {
+    let (world, gate) = World::gated("coordinate").await;
+    world.delegate("Rerun the brief (Bridged question)").await;
+    sqlx::query(
+        "DELETE FROM channel_identities WHERE channel_type = 'telegram' AND external_id = '42'",
+    )
+    .execute(&world.db)
+    .await
+    .unwrap();
+    crate::companion_dispatch::tick(&world.rig.state)
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(20), gate.0.notified())
+        .await
+        .expect("the delegated turn did not reach the model");
+    let waiting = world.ask(&world.routine, "Send the rerun brief?");
+    let posts = world.approval_posts().await;
+    let chats: Vec<&str> = posts.iter().map(|(chat, _)| chat.as_str()).collect();
+    // The owner's other chat gets it, as for any background run.
+    assert_eq!(chats, ["77"], "{posts:?}");
+    gate.1.notify_one();
+    waiting.abort();
+    world.stop();
+}
+
 /// A reply is looked up before anything answers it; a prompt posted during
 /// that lookup was not on screen when the user wrote, and stays open.
 #[tokio::test]

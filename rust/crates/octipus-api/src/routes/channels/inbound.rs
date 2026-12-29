@@ -494,11 +494,12 @@ fn attendance(
     }
     let (session, chat) = (session.to_owned(), chat.to_owned());
     Some(Arc::new(move || {
-        Box::new(if routed {
+        let held: Box<dyn Send> = Box::new(if routed {
             super::approvals::attend_chat_from(&session, kind, &chat)
         } else {
             super::approvals::attend_chat(&session)
-        })
+        });
+        Box::pin(std::future::ready(held))
     }))
 }
 
