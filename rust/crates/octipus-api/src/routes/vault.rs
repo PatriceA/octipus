@@ -41,8 +41,14 @@ const TELEPHONY_SECRET_NAMES: [&str; 10] = [
     "plivo_phone_number",
 ];
 
-/// `RESERVED_SECRET_NAMES`.
-const RESERVED: &str = "federation.identity";
+/// `RESERVED_SECRET_NAMES`: the install's own secrets. No route, agent tool
+/// or reference by name reads them; only [`install_secret`].
+/// Also spelled out in `RESERVED_HIDDEN`.
+pub(crate) const RESERVED: [&str; 2] = ["federation.identity", "relay_token"];
+
+pub(crate) fn reserved(name: &str) -> bool {
+    RESERVED.contains(&name)
+}
 const RESERVED_ERROR: &str = "This secret is reserved for the install itself";
 const CREDENTIAL_TYPES: [&str; 7] = [
     "api_key",
@@ -261,7 +267,7 @@ async fn reserved_id(db: &PgPool, id: &str) -> Result<bool, Failure> {
     .bind(id)
     .fetch_optional(db)
     .await?;
-    Ok(name.as_deref() == Some(RESERVED))
+    Ok(name.as_deref().is_some_and(reserved))
 }
 
 /// The columns `readEntry` needs.
@@ -303,6 +309,24 @@ pub(crate) async fn get_by_name(
     )
     .await?;
     read_entry(db, keys, owner, row).await
+}
+
+/// [`get_by_name`] of a reserved system secret, for the install's own code
+/// (the hosted relay's token).
+pub(crate) async fn install_secret(
+    db: &PgPool,
+    keys: &VaultKeys,
+    name: &str,
+) -> Result<Option<String>, Failure> {
+    let row = stored_any(
+        db,
+        "name = $1 AND user_id = $2 AND scope = $3::vault_scope AND is_active",
+        name,
+        "system",
+        None,
+    )
+    .await?;
+    read_entry(db, keys, "system", row).await
 }
 
 /// [`get_by_name`], but a reference as it is stored, not what it leads to.
@@ -414,8 +438,34 @@ pub(crate) async fn get_by_id(
 
 /// The first row matching `filter` (`$1` the key, `$2` the owner, `$3` its
 /// scope, `$4` a workspace id or null).
+/// [`stored_any`] without the install's reserved system secrets, by name or
+/// by id.
 async fn stored(
     db: &PgPool,
+    filter: &str,
+    key: &str,
+    owner: &str,
+    workspace_id: Option<&str>,
+) -> Result<Option<Stored>, Failure> {
+    stored_from(db, RESERVED_HIDDEN, filter, key, owner, workspace_id).await
+}
+
+const RESERVED_HIDDEN: &str = "(SELECT * FROM vault
+    WHERE NOT (user_id = 'system' AND name IN ('federation.identity', 'relay_token'))) vault";
+
+async fn stored_any(
+    db: &PgPool,
+    filter: &str,
+    key: &str,
+    owner: &str,
+    workspace_id: Option<&str>,
+) -> Result<Option<Stored>, Failure> {
+    stored_from(db, "vault", filter, key, owner, workspace_id).await
+}
+
+async fn stored_from(
+    db: &PgPool,
+    from: &str,
     filter: &str,
     key: &str,
     owner: &str,
@@ -442,7 +492,7 @@ async fn stored(
                 encrypted_value, encryption_iv, encryption_auth_tag, key_version,
                 coalesce(expires_at < clock_timestamp(), false) AS expired, access_count,
                 allowed_skills, allowed_agents, metadata->'login'->>'origin'
-         FROM vault WHERE {filter} LIMIT 1"
+         FROM {from} WHERE {filter} LIMIT 1"
     )))
     .bind(key)
     .bind(owner)
@@ -902,7 +952,7 @@ pub(crate) async fn save_login(
             .ok_or(LoginError::Invalid)?
             .to_owned(),
     };
-    if name == RESERVED {
+    if reserved(&name) {
         return Err(LoginError::Failed("reserved secret name".into()));
     }
     if old.is_none() {
@@ -1260,7 +1310,7 @@ pub(crate) async fn list(
         });
     let credentials: Vec<Value> = rows(&texts)?
         .into_iter()
-        .filter(|r| r.get("name").and_then(Value::as_str) != Some(RESERVED))
+        .filter(|r| !r.get("name").and_then(Value::as_str).is_some_and(reserved))
         .map(|mut r| {
             let field = |k: &str| r.get(k).and_then(Value::as_str);
             let workspace = (field("scope") == Some("workspace"))
@@ -1336,7 +1386,7 @@ pub(crate) async fn create(
             json!({ "error": "Admin access required to write a system-scoped secret" }),
         ));
     }
-    if name == RESERVED {
+    if reserved(name) {
         return Ok(Reply::status(
             StatusCode::FORBIDDEN,
             json!({ "error": RESERVED_ERROR }),

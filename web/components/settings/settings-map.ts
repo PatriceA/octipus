@@ -37,6 +37,7 @@ export const desktopSettingsGroups: Array<{
     { title: 'Calendar feed', tab: 'calendar-feed', scope: 'Account', keywords: 'ics ical icalendar subscribe link todos goals schedules google apple outlook' },
     { title: 'Channels', tab: 'channels', scope: ['Account', 'Installation'], keywords: 'telegram teams slack discord mattermost whatsapp', module: 'channels' },
     { title: 'MCP servers', href: '/mcp', scope: 'Installation', keywords: 'extensions plugins tools', admin: true },
+    { title: 'Relay', tab: 'relay', scope: 'Installation', keywords: 'hosted relay enroll invite telegram push webhook ingress tunnel', admin: true },
   ] },
   { id: 'access', name: 'Access', description: 'Folders, environments, credentials and recovery', icon: 'shield', entries: [
     { title: 'Workspace folders', tab: 'folders', scope: 'Installation', keywords: 'paths project roots directories files' },

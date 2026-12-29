@@ -27,7 +27,8 @@
     "models",
     "media",
     "learning",
-    "heartbeat"
+    "heartbeat",
+    "relay"
   ],
   "registry": [
     {
@@ -4526,6 +4527,50 @@
       "description": "Heartbeat probe: wake for new inbox mail no agent has handled yet. Applies only to users who turned on \"Watch my inbox\" on their heartbeat settings.",
       "isSecret": false,
       "envVar": "HEARTBEAT_PROBE_EMAIL",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "relay.url",
+      "category": "relay",
+      "valueType": "string",
+      "defaultValue": "https://relay.octipus.cc",
+      "description": "Address of the hosted relay this install enrolls with (docs/RELAY.md). Used for the next enrollment; an enrolled install keeps the address it enrolled with.",
+      "isSecret": false,
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "relay.telegram",
+      "category": "relay",
+      "valueType": "boolean",
+      "defaultValue": false,
+      "description": "Use the relay's shared Telegram bot instead of an own bot (coming).",
+      "isSecret": false,
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "relay.push",
+      "category": "relay",
+      "valueType": "boolean",
+      "defaultValue": false,
+      "description": "Send mobile app pushes through the relay when no own Firebase or Appwrite push is set up (coming).",
+      "isSecret": false,
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "relay.ingress",
+      "category": "relay",
+      "valueType": "boolean",
+      "defaultValue": false,
+      "description": "Receive public webhooks through a relay address instead of an own tunnel (coming).",
+      "isSecret": false,
       "check": {
         "kind": "plain"
       }

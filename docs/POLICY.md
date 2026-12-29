@@ -14,6 +14,7 @@ inside Octipus, an administrator of Octipus included.
 [disable]
 channels = true  # no Telegram, Slack, Discord, Mattermost, Teams, WhatsApp or email chat
 browser = true   # no browser tools for agents
+relay = true     # no hosted relay (docs/RELAY.md): enrolling is refused, polling never starts
 
 [vendor_cli]
 max_mode = "workspace"  # or "safe"; see below

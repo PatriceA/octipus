@@ -48,6 +48,8 @@ struct Disable {
     channels: bool,
     #[serde(default)]
     browser: bool,
+    #[serde(default)]
+    relay: bool,
 }
 
 /// A checked policy. The default limits nothing.
@@ -56,6 +58,7 @@ pub struct Policy {
     settings: BTreeMap<String, Value>,
     pub channels_off: bool,
     pub browser_off: bool,
+    pub relay_off: bool,
     pub max_cli_mode: Option<ModeCap>,
 }
 
@@ -87,6 +90,9 @@ impl Policy {
         }
         if self.browser_off {
             lines.push("turns off the browser tools".into());
+        }
+        if self.relay_off {
+            lines.push("turns off the hosted relay".into());
         }
         if let Some(cap) = self.max_cli_mode {
             lines.push(format!(
@@ -143,6 +149,7 @@ pub fn parse(text: &str) -> Result<Policy, Vec<String>> {
             settings,
             channels_off: file.disable.channels,
             browser_off: file.disable.browser,
+            relay_off: file.disable.relay,
             max_cli_mode: file.vendor_cli.max_mode,
         })
     } else {
@@ -245,7 +252,9 @@ mod tests {
         assert_eq!(problems.len(), 3, "{problems:?}");
         // A limit this version does not know is refused, not skipped.
         assert!(parse("[permissions]\nmax = \"ask\"\n").is_err());
-        assert!(parse("[disable]\nrelay = true\n").is_err());
+        let relay = parse("[disable]\nrelay = true\n").unwrap_or_else(|p| unreachable!("{p:?}"));
+        assert!(relay.relay_off && relay.summary() == ["turns off the hosted relay"]);
+        assert!(parse("[disable]\ntunnel = true\n").is_err());
         let capped = parse("[vendor_cli]\nmax_mode = \"safe\"\n").map(|p| p.max_cli_mode);
         assert_eq!(capped, Ok(Some(ModeCap::Safe)));
         // `full` caps nothing; writing it is a mistake worth naming.

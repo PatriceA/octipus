@@ -20,12 +20,12 @@
   "openapi": {
     "adminHeuristic": 198,
     "fileFields": 4,
-    "operations": 797,
-    "paths": 640,
+    "operations": 800,
+    "paths": 643,
     "public": 73,
-    "session": 715,
+    "session": 718,
     "unguarded": 9,
-    "unvalidated": 228,
+    "unvalidated": 231,
     "validated": 569
   },
   "persona": {
