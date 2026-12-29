@@ -1365,6 +1365,11 @@ native installer no longer has to build from source.
   `codex app-server`. The `OCTIPUS_CODEX_TRANSPORT` switch is gone, and a Codex
   run whose Octipus bridge did not start is refused instead of starting
   unscoped.
+- **Codex guidance ids.** Guidance a Codex run reads from its run context is
+  handed over as for every other CLI: `get_cli_run_context` no longer takes
+  `acknowledgeGuidanceIds` and the context no longer lists `guidanceItems`.
+  Over the app-server a message goes into the running turn anyway. Codex
+  sessions stored before keep resuming.
 - **CocoIndex Code.** The optional code index on the Knowledge page, its
   `/api/code-index/cocoindex` routes and embedding proxy, and the managed
   `cocoindex-code` MCP server are gone. Upgrading removes that server from the
