@@ -13,5 +13,6 @@ mod pipelines;
 mod plugins;
 mod secrets;
 mod settings;
+mod space_connections;
 mod todos;
 mod two_users;

@@ -3628,6 +3628,43 @@ CREATE TABLE public.skills (
 
 
 --
+-- Name: space_connection_tools; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.space_connection_tools (
+    connection_id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    name text NOT NULL,
+    hash text NOT NULL,
+    definition jsonb NOT NULL,
+    released_by uuid,
+    released_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: space_connections; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.space_connections (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    workspace_id uuid NOT NULL,
+    name text NOT NULL,
+    transport text NOT NULL,
+    protection_level smallint NOT NULL,
+    call_timeout_seconds integer DEFAULT 60 NOT NULL,
+    revision integer DEFAULT 1 NOT NULL,
+    set_up_by uuid,
+    paused_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT space_connections_level_chk CHECK (((protection_level >= 1) AND (protection_level <= 4))),
+    CONSTRAINT space_connections_timeout_chk CHECK (((call_timeout_seconds >= 5) AND (call_timeout_seconds <= 600))),
+    CONSTRAINT space_connections_transport_chk CHECK ((transport = ANY (ARRAY['stdio'::text, 'http'::text])))
+);
+
+
+--
 -- Name: space_member_notices; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -5391,6 +5428,22 @@ ALTER TABLE ONLY public.skill_topic_assignments
 
 ALTER TABLE ONLY public.skills
     ADD CONSTRAINT skills_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: space_connection_tools space_connection_tools_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.space_connection_tools
+    ADD CONSTRAINT space_connection_tools_pkey PRIMARY KEY (connection_id, name);
+
+
+--
+-- Name: space_connections space_connections_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.space_connections
+    ADD CONSTRAINT space_connections_pkey PRIMARY KEY (id);
 
 
 --
@@ -7640,6 +7693,20 @@ CREATE INDEX skills_org_id_idx ON public.skills USING btree (org_id);
 
 
 --
+-- Name: space_connection_tools_workspace_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX space_connection_tools_workspace_idx ON public.space_connection_tools USING btree (workspace_id);
+
+
+--
+-- Name: space_connections_name_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX space_connections_name_idx ON public.space_connections USING btree (workspace_id, lower(name));
+
+
+--
 -- Name: space_memory_ws_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -9808,6 +9875,46 @@ ALTER TABLE ONLY public.skills
 
 ALTER TABLE ONLY public.skills
     ADD CONSTRAINT skills_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: space_connection_tools space_connection_tools_connection_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.space_connection_tools
+    ADD CONSTRAINT space_connection_tools_connection_id_fkey FOREIGN KEY (connection_id) REFERENCES public.space_connections(id) ON DELETE CASCADE;
+
+
+--
+-- Name: space_connection_tools space_connection_tools_released_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.space_connection_tools
+    ADD CONSTRAINT space_connection_tools_released_by_fkey FOREIGN KEY (released_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: space_connection_tools space_connection_tools_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.space_connection_tools
+    ADD CONSTRAINT space_connection_tools_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: space_connections space_connections_set_up_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.space_connections
+    ADD CONSTRAINT space_connections_set_up_by_fkey FOREIGN KEY (set_up_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: space_connections space_connections_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.space_connections
+    ADD CONSTRAINT space_connections_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
 
 
 --

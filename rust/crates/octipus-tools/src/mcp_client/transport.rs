@@ -23,8 +23,49 @@ use super::config::Server;
 #[derive(Debug)]
 pub enum Event {
     Message(String),
+    /// The connection itself is in doubt: nothing in flight gets an answer.
     Error(String),
+    /// Only the request with this id got no answer.
+    Failed {
+        id: u64,
+        error: String,
+    },
     Close,
+}
+
+/// The largest message a server may send, unless its config says less
+/// (`maxMessageBytes`): one line of a program, one body or event of an address.
+pub const MAX_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
+
+pub(super) fn max_message(server: &Server) -> usize {
+    let own = server.get("maxMessageBytes").and_then(Value::as_u64);
+    own.and_then(|n| usize::try_from(n).ok())
+        .map_or(MAX_MESSAGE_BYTES, |n| n.min(MAX_MESSAGE_BYTES))
+}
+
+fn too_large(max: usize) -> String {
+    format!("The MCP server sent more than {max} bytes in one message")
+}
+
+/// What an error says of an address: its scheme and host. The rest can hold a
+/// login, and errors are logged.
+#[must_use]
+pub fn place(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(u) => format!("{}://{}", u.scheme(), u.host_str().unwrap_or_default()),
+        Err(_) => "an invalid address".to_owned(),
+    }
+}
+
+/// A message that could not be delivered: that is about its request only. One
+/// that is no request leaves the connection in doubt.
+#[must_use]
+pub fn undelivered(message: &str, error: String) -> Event {
+    let message = serde_json::from_str::<Value>(message).unwrap_or_default();
+    match message["id"].as_u64() {
+        Some(id) => Event::Failed { id, error },
+        None => Event::Error(error),
+    }
 }
 
 pub type Events = mpsc::UnboundedSender<Event>;
@@ -132,7 +173,7 @@ fn header_map(
         let name = HeaderName::from_bytes(k.as_bytes())
             .map_err(|_| format!("Headers.append: \"{k}\" is an invalid header name."))?;
         let value = HeaderValue::from_str(v)
-            .map_err(|_| format!("Headers.append: \"{v}\" is an invalid header value."))?;
+            .map_err(|_| format!("The value of the header \"{k}\" is invalid."))?;
         map.insert(name, value);
     }
     Ok(map)
@@ -190,21 +231,34 @@ async fn send_with(
     }
 }
 
-/// Calls `line` for every `\n`-terminated line of a streamed body.
+/// Calls `line` for every `\n`-terminated line of a streamed body; the rest
+/// after the last one is the answer.
 async fn lines(
     mut response: reqwest::Response,
+    max: usize,
     mut line: impl FnMut(&str),
-) -> Result<Vec<u8>, reqwest::Error> {
+) -> Result<Vec<u8>, String> {
     let mut buf: Vec<u8> = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
-        buf.extend_from_slice(&chunk);
-        while let Some(i) = buf.iter().position(|b| *b == b'\n') {
-            let rest = buf.split_off(i + 1);
-            line(String::from_utf8_lossy(&buf[..i]).as_ref());
-            buf = rest;
+    while let Some(chunk) = response.chunk().await.map_err(broken)? {
+        let mut parts = chunk.split(|b| *b == b'\n').peekable();
+        while let Some(part) = parts.next() {
+            if buf.len() + part.len() > max {
+                return Err(too_large(max));
+            }
+            buf.extend_from_slice(part);
+            if parts.peek().is_some() {
+                line(String::from_utf8_lossy(&buf).as_ref());
+                buf.clear();
+            }
         }
     }
     Ok(buf)
+}
+
+/// reqwest names the whole address in its errors.
+#[allow(clippy::needless_pass_by_value)] // a `map_err` argument
+fn broken(err: reqwest::Error) -> String {
+    err.without_url().to_string()
 }
 
 impl Transport {
@@ -230,12 +284,16 @@ impl Transport {
             str_of(server, "postUrl"),
         ) {
             (Some("sse"), Some(sse), Some(post)) if !sse.is_empty() && !post.is_empty() => {
-                Ok(Self::Sse(Sse::start(sse, post, headers, bearer, events)?))
+                let max = max_message(server);
+                Ok(Self::Sse(Sse::start(
+                    sse, post, headers, bearer, max, events,
+                )?))
             }
             (Some("streamable-http"), Some(url), _) if !url.is_empty() => Ok(Self::Http(Http {
                 url: url.to_owned(),
                 headers,
                 bearer,
+                max: max_message(server),
                 client: client()?,
                 cancel: CancellationToken::new(),
                 events,
@@ -281,6 +339,9 @@ impl Transport {
 
 // ── stdio ────────────────────────────────────────────────────────────────
 
+/// How long the children of a program that has exited have to end.
+const GROUP_GRACE: Duration = Duration::from_secs(1);
+
 pub struct Stdio {
     writer: Mutex<Option<mpsc::UnboundedSender<String>>>,
     pid: Option<u32>,
@@ -295,6 +356,30 @@ fn spawn_error(command: &str, err: &std::io::Error) -> String {
         _ => return err.to_string(),
     };
     format!("spawn {command} {code}")
+}
+
+/// The process group of a server's program: its id is the program's.
+fn group_of(pid: Option<u32>) -> Option<rustix::process::Pid> {
+    pid.and_then(|p| i32::try_from(p).ok())
+        .and_then(rustix::process::Pid::from_raw)
+}
+
+/// Ends what a program that has exited left running in its group. The group's
+/// id stays taken as long as one of them lives.
+async fn end_group(pid: Option<u32>) {
+    use rustix::process::{Signal, kill_process_group, test_kill_process_group};
+    let Some(group) = group_of(pid) else { return };
+    if kill_process_group(group, Signal::TERM).is_err() {
+        return;
+    }
+    let until = tokio::time::Instant::now() + GROUP_GRACE;
+    while tokio::time::Instant::now() < until {
+        if test_kill_process_group(group).is_err() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let _ = kill_process_group(group, Signal::KILL);
 }
 
 impl Stdio {
@@ -327,7 +412,9 @@ impl Stdio {
             .envs(env)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped());
+            .stderr(std::process::Stdio::piped())
+            // `npx` and `sh -c` start the server as a child of their own.
+            .process_group(0);
         if let Some(cwd) = str_of(server, "cwd") {
             cmd.current_dir(cwd);
         }
@@ -347,18 +434,26 @@ impl Stdio {
             }
         });
         let out_events = events.clone();
+        let max = max_message(server);
         let out = tokio::spawn(async move {
             let mut reader = BufReader::new(stdout);
             let mut buf = Vec::new();
             loop {
                 buf.clear();
-                match reader.read_until(b'\n', &mut buf).await {
+                let mut line = (&mut reader).take(max as u64 + 1);
+                match line.read_until(b'\n', &mut buf).await {
                     Ok(0) | Err(_) => break,
                     Ok(_) if buf.last() == Some(&b'\n') => {
                         let line = String::from_utf8_lossy(&buf[..buf.len() - 1]).into_owned();
                         if !line.trim().is_empty() {
                             let _ = out_events.send(Event::Message(line));
                         }
+                    }
+                    Ok(_) if buf.len() > max => {
+                        // The rest of the line is not read: the program ends
+                        // on its closed output, or with the connection.
+                        let _ = out_events.send(Event::Error(too_large(max)));
+                        break;
                     }
                     // A last line without its newline stays in Node's buffer.
                     Ok(_) => break,
@@ -381,8 +476,10 @@ impl Stdio {
         });
         let (etx, erx) = watch::channel(false);
         tokio::spawn(async move {
-            // `exit` (what closeAndWait waits for), then `close` once the pipes end.
+            // `exit` of the program and its children (what closeAndWait waits
+            // for), then `close` once the pipes end.
             let _ = child.wait().await;
+            end_group(pid).await;
             let _ = etx.send(true);
             let _ = out.await;
             let _ = err.await;
@@ -407,12 +504,8 @@ impl Stdio {
         if *self.exited.borrow() {
             return;
         }
-        if let Some(pid) = self
-            .pid
-            .and_then(|p| i32::try_from(p).ok())
-            .and_then(rustix::process::Pid::from_raw)
-        {
-            let _ = rustix::process::kill_process(pid, sig);
+        if let Some(group) = group_of(self.pid) {
+            let _ = rustix::process::kill_process_group(group, sig);
         }
     }
 
@@ -499,6 +592,7 @@ pub struct Http {
     url: String,
     headers: Vec<(String, String)>,
     bearer: Option<Arc<dyn Bearer>>,
+    max: usize,
     client: reqwest::Client,
     cancel: CancellationToken,
     events: Events,
@@ -520,44 +614,25 @@ impl Http {
         self.session.headers(&mut extra);
         let session = Arc::clone(&self.session);
         let bearer = self.bearer.clone();
+        let max = self.max;
         tokio::spawn(async move {
-            let post = Self::post(
-                &url,
-                &client,
-                &extra,
-                bearer.as_ref(),
-                message,
-                &events,
-                &session,
-            );
+            let post = async {
+                let base = [
+                    (CONTENT_TYPE, "application/json"),
+                    (ACCEPT, "application/json, text/event-stream"),
+                ];
+                let request = || client.post(&url).body(message.clone());
+                let response = send_with(bearer.as_ref(), &extra, &base, request)
+                    .await
+                    .map_err(|e| format!("MCP POST to {} failed: {e}", place(&url)))?;
+                session.initialize(initializes_session(&message), &response);
+                deliver_post(&url, response, max, &events).await
+            };
             tokio::select! {
                 () = cancel.cancelled() => {}
-                outcome = post => if let Err(e) = outcome { let _ = events.send(Event::Error(e)); },
+                outcome = post => if let Err(e) = outcome { let _ = events.send(undelivered(&message, e)); },
             }
         });
-    }
-
-    async fn post(
-        url: &str,
-        client: &reqwest::Client,
-        extra: &[(String, String)],
-        bearer: Option<&Arc<dyn Bearer>>,
-        message: String,
-        events: &Events,
-        session: &StreamableSession,
-    ) -> Result<(), String> {
-        let failed = |m: &str| format!("MCP POST to {url} failed: {m}");
-        let base = [
-            (CONTENT_TYPE, "application/json"),
-            (ACCEPT, "application/json, text/event-stream"),
-        ];
-        let initializes = initializes_session(&message);
-        let request = || client.post(url).body(message.clone());
-        let response = send_with(bearer, extra, &base, request)
-            .await
-            .map_err(|e| failed(&e))?;
-        session.initialize(initializes, &response);
-        deliver_post(url, response, events).await
     }
 
     fn close(&self) {
@@ -567,26 +642,24 @@ impl Http {
 }
 
 /// A Streamable HTTP POST answer as `send` reports it: the error for a
-/// non-2xx status, else each SSE `data:` line or the JSON body.
+/// non-2xx status, else each SSE `data:` line or the JSON body. The body of an
+/// error is not repeated: it can hold what was sent.
 ///
 /// # Errors
-/// A non-2xx status or an unreadable body.
+/// A non-2xx status, or a body that cannot be read or is larger than `max`.
 pub async fn deliver_post(
     url: &str,
-    response: reqwest::Response,
+    mut response: reqwest::Response,
+    max: usize,
     events: &Events,
 ) -> Result<(), String> {
     let status = response.status();
     if !status.is_success() {
-        let body = response.text().await.unwrap_or_default();
-        let text = if body.is_empty() {
-            status.canonical_reason().unwrap_or_default().to_owned()
-        } else {
-            body
-        };
         return Err(format!(
-            "MCP POST to {url} failed ({}): {text}",
-            status.as_u16()
+            "MCP POST to {} failed ({}): {}",
+            place(url),
+            status.as_u16(),
+            status.canonical_reason().unwrap_or_default()
         ));
     }
     let content_type = response
@@ -605,16 +678,19 @@ pub async fn deliver_post(
         }
     };
     if content_type.contains("text/event-stream") {
-        match lines(response, data).await {
-            Ok(rest) => data(String::from_utf8_lossy(&rest).as_ref()),
-            Err(e) => {
-                let _ = events.send(Event::Error(e.to_string()));
-            }
-        }
+        let rest = lines(response, max, data).await?;
+        data(String::from_utf8_lossy(&rest).as_ref());
     } else {
-        let text = response.text().await.map_err(|e| e.to_string())?;
+        let mut body: Vec<u8> = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(broken)? {
+            if body.len() + chunk.len() > max {
+                return Err(too_large(max));
+            }
+            body.extend_from_slice(&chunk);
+        }
+        let text = String::from_utf8_lossy(&body);
         if !text.trim().is_empty() {
-            let _ = events.send(Event::Message(text));
+            let _ = events.send(Event::Message(text.into_owned()));
         }
     }
     Ok(())
@@ -637,6 +713,7 @@ impl Sse {
         post_url: &str,
         headers: Vec<(String, String)>,
         bearer: Option<Arc<dyn Bearer>>,
+        max: usize,
         events: Events,
     ) -> Result<Self, String> {
         let t = Self {
@@ -658,7 +735,7 @@ impl Sse {
         tokio::spawn(async move {
             let listen = async {
                 let response = send_with(bearer.as_ref(), &extra, &[], || client.get(&url)).await?;
-                deliver_sse(response, &events).await
+                deliver_sse(response, max, &events).await
             };
             tokio::select! {
                 () = cancel.cancelled() => {}
@@ -690,7 +767,7 @@ impl Sse {
             };
             tokio::select! {
                 () = cancel.cancelled() => {}
-                outcome = post => if let Err(e) = outcome { let _ = events.send(Event::Error(e)); },
+                outcome = post => if let Err(e) = outcome { let _ = events.send(undelivered(&message, e)); },
             }
         });
     }
@@ -699,8 +776,12 @@ impl Sse {
 /// An SSE stream's `data:` lines until it ends, then `Close`.
 ///
 /// # Errors
-/// A non-2xx status or a broken stream.
-pub async fn deliver_sse(response: reqwest::Response, events: &Events) -> Result<(), String> {
+/// A non-2xx status, a broken stream or an event larger than `max`.
+pub async fn deliver_sse(
+    response: reqwest::Response,
+    max: usize,
+    events: &Events,
+) -> Result<(), String> {
     let status = response.status();
     if !status.is_success() {
         return Err(format!(
@@ -709,13 +790,12 @@ pub async fn deliver_sse(response: reqwest::Response, events: &Events) -> Result
             status.canonical_reason().unwrap_or_default()
         ));
     }
-    lines(response, |line| {
+    lines(response, max, |line| {
         if let Some(d) = line.strip_prefix("data: ").filter(|d| !d.trim().is_empty()) {
             let _ = events.send(Event::Message(d.to_owned()));
         }
     })
-    .await
-    .map_err(|e| e.to_string())?;
+    .await?;
     let _ = events.send(Event::Close);
     Ok(())
 }

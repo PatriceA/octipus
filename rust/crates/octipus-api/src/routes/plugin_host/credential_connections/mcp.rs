@@ -21,10 +21,13 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use octipus_tools::ToolContext;
-use octipus_tools::credential_redaction::redact_credential_data;
+use octipus_tools::credential_redaction::{
+    credential_variants, mask_credentials, redact_credential_data,
+};
 use octipus_tools::mcp_client::config::Server;
 use octipus_tools::mcp_client::transport::{
-    self, BoundSession, Event, Events, StreamableSession, Transport, TrustedConnector,
+    self, BoundSession, Event, Events, MAX_MESSAGE_BYTES, StreamableSession, Transport,
+    TrustedConnector,
 };
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
@@ -122,6 +125,7 @@ fn forward(mut inner: mpsc::UnboundedReceiver<Event>, outer: Events, masks: Mask
     tokio::spawn(async move {
         while let Some(event) = inner.recv().await {
             let secrets = all_secrets(&masks);
+            let masked = |text: &str| mask_credentials(text, &credential_variants(&secrets));
             let event = match event {
                 Event::Message(m) => match serde_json::from_str::<Value>(&m) {
                     Ok(v) => Event::Message(redact_credential_data(&v, &secrets).to_string()),
@@ -129,12 +133,11 @@ fn forward(mut inner: mpsc::UnboundedReceiver<Event>, outer: Events, masks: Mask
                         "MCP credential response could not be safely decoded".to_owned(),
                     ),
                 },
-                Event::Error(e) => Event::Error(
-                    redact_credential_data(&Value::String(e), &secrets)
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_owned(),
-                ),
+                Event::Error(e) => Event::Error(masked(&e)),
+                Event::Failed { id, error } => Event::Failed {
+                    id,
+                    error: masked(&error),
+                },
                 Event::Close => {
                     let _ = outer.send(Event::Close);
                     break;
@@ -217,6 +220,7 @@ impl Remote {
         }
         let this = Arc::clone(self);
         tokio::spawn(async move {
+            let undelivered = |e| transport::undelivered(&message, e);
             let (url, path) = &this.post;
             let mut headers = this.headers.clone();
             headers.push(("content-type".into(), "application/json".into()));
@@ -231,21 +235,21 @@ impl Remote {
                 let initializes = transport::initializes_session(&message);
                 let response = tokio::time::timeout(
                     this.timeout,
-                    this.request(path, "POST", headers, Some(message.into_bytes())),
+                    this.request(path, "POST", headers, Some(message.clone().into_bytes())),
                 )
                 .await
                 .map_err(|_| "The operation was aborted due to timeout".to_owned())
                 .and_then(|r| r)
-                .map_err(|e| format!("MCP POST to {url} failed: {e}"))?;
+                .map_err(|e| format!("MCP POST to {} failed: {e}", transport::place(url)))?;
                 if this.sse {
                     return Ok(());
                 }
                 this.session.initialize(initializes, &response);
-                transport::deliver_post(url, response, &this.events).await
+                transport::deliver_post(url, response, MAX_MESSAGE_BYTES, &this.events).await
             };
             tokio::select! {
                 () = this.cancel.cancelled() => {}
-                outcome = post => if let Err(e) = outcome { let _ = this.events.send(Event::Error(e)); },
+                outcome = post => if let Err(e) = outcome { let _ = this.events.send(undelivered(e)); },
             }
         });
     }
@@ -257,7 +261,7 @@ impl Remote {
                 let response = this
                     .request(&path, "GET", this.headers.clone(), None)
                     .await?;
-                transport::deliver_sse(response, &this.events).await
+                transport::deliver_sse(response, MAX_MESSAGE_BYTES, &this.events).await
             };
             tokio::select! {
                 () = this.cancel.cancelled() => {}

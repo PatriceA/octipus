@@ -1828,10 +1828,10 @@ mod tests {
             unreachable!()
         }
         fn work_plan(&self) -> Answer<'_, Value> {
-            unreachable!()
+            Box::pin(async { Ok(Value::Null) })
         }
         fn permission_run(&self) -> Answer<'_, Option<PermissionRun>> {
-            unreachable!()
+            Box::pin(async { Ok(None) })
         }
         fn detached_count(&self) -> usize {
             0
@@ -1875,10 +1875,14 @@ mod tests {
 
     /// A run in progress, on the test's own clock.
     fn running(quiet: &Arc<Quiet>) -> Arc<CliAgentRun> {
+        running_on(quiet, "claude-code-sonnet")
+    }
+
+    fn running_on(quiet: &Arc<Quiet>, model: &str) -> Arc<CliAgentRun> {
         let worker = WorkerSetup {
             agent_id: "a1".into(),
             session_id: "s1".into(),
-            model: "claude-code-sonnet".into(),
+            model: model.into(),
             role: "general".into(),
             root: true,
             resume_key: None,
@@ -1966,6 +1970,39 @@ mod tests {
         let error = approval_wait_reason(APPROVAL_TIMEOUT_REASON, Some("shell-3"));
         assert_eq!(run.worker.snapshot().run_error, Some(error.clone()));
         assert_eq!(*quiet.1.lock().unwrap(), [error]);
+    }
+
+    /// Guidance Codex is shown outside its live input is tracked by id until
+    /// it is acknowledged; an unknown id is refused and changes nothing.
+    /// Node recorded this over `codex exec` (`codex-guidance-ack`); over the
+    /// app-server a message normally goes into the running turn instead.
+    #[tokio::test]
+    async fn codex_acknowledges_guidance_from_its_context_by_id() {
+        let quiet = Arc::new(Quiet::default());
+        let run = running_on(&quiet, "cli/codex");
+        assert!(run.worker.steer(steer("Use the v2 API.", Some("1"))));
+        let context = |text: &str| -> Value {
+            let body = text.find('{').map_or(text, |at| &text[at..]);
+            serde_json::from_str(body).unwrap()
+        };
+        let read = context(&run.run_context_tool(&Map::new()).await.unwrap());
+        assert_eq!(read["guidance"], json!(["Use the v2 API."]));
+        let id = read["guidanceItems"][0]["id"].clone();
+        assert!(id.is_string(), "{read}");
+        assert_eq!(run.pending_guidance_count(), 1);
+
+        let unknown = Map::from_iter([("acknowledgeGuidanceIds".into(), json!(["nope"]))]);
+        let refused = run.run_context_tool(&unknown).await.unwrap_err();
+        assert!(
+            refused.starts_with("Unknown guidance acknowledgement"),
+            "{refused}"
+        );
+        assert_eq!(run.pending_guidance_count(), 1);
+
+        let known = Map::from_iter([("acknowledgeGuidanceIds".into(), json!([id]))]);
+        let after = context(&run.run_context_tool(&known).await.unwrap());
+        assert_eq!(after["guidanceItems"], json!([]));
+        assert_eq!(run.pending_guidance_count(), 0);
     }
 
     fn steer(content: &str, id: Option<&str>) -> Message {

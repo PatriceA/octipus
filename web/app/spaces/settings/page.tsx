@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { BudgetSection, FundingSection, fundingSummary } from '@/components/spaces/funding-budget';
+import { SpaceConnections } from '@/components/spaces/space-connections';
 import { SpaceGithubToken } from '@/components/spaces/space-github';
 import { RoleBadge } from '@/components/workspace-picker';
 import { PageHeader } from '@/components/ui/page-header';
@@ -88,7 +89,7 @@ function activityLabel(action: string): string {
 
 /**
  * `/spaces/:id/settings`: a space's name, members, funding and budget
- * (§9.1, §9.2), invites, GitHub token, activity, archive and purge. Every member reads it; the controls that change the
+ * (§9.1, §9.2), invites, GitHub token, connections, activity, archive and purge. Every member reads it; the controls that change the
  * space (owner only, as the server enforces) are shown to owners only.
  */
 export default function SpaceSettingsPage() {
@@ -322,6 +323,8 @@ export default function SpaceSettingsPage() {
 
       <SpaceGithubToken spaceId={id} canManage={isOwner && !archived} />
 
+      <SpaceConnections spaceId={id} role={space.role} archived={archived} />
+
       <section aria-label="Activity" className="space-y-2">
         <h2 className="section-label">activity</h2>
         <div className="term-frame rounded-xs divide-y divide-outline-variant/20" data-testid="space-activity">
@@ -333,6 +336,11 @@ export default function SpaceSettingsPage() {
               <time dateTime={a.createdAt} className="text-on-surface-variant">{new Date(a.createdAt).toLocaleString()}</time>
               <span className="text-on-surface">{a.username ?? 'someone'}</span>
               <span className="text-on-surface-variant">{activityLabel(a.action)}</span>
+              {typeof a.details?.connection === 'string' && (
+                <span className="text-on-surface-variant">
+                  connection {a.details.connection}: {String(a.details.tool ?? '')} {String(a.details.change)}
+                </span>
+              )}
               {typeof a.details?.role === 'string' && <span className="text-primary">{a.details.role}</span>}
             </div>
           ))}

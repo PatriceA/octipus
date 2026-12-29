@@ -282,7 +282,7 @@ async fn seed(pool: &PgPool, fake: SocketAddr) {
             None,
             "transcription",
             json!({}),
-            json!({ "direction": "stt" }),
+            json!({ "direction": "stt", "streamingModel": "gpt-4o-transcribe" }),
         ),
         (
             "live mistral",
@@ -291,7 +291,7 @@ async fn seed(pool: &PgPool, fake: SocketAddr) {
             None,
             "transcription",
             json!({}),
-            json!({ "direction": "stt" }),
+            json!({ "direction": "stt", "streamingModel": "voxtral-mini-transcribe-realtime-2602" }),
         ),
         (
             "local fw",

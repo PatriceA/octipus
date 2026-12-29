@@ -13,15 +13,18 @@
 //! space or protected later stops being shared. `sessions.guestLinks` turns
 //! the feature off (also for links already made); a policy can lock it.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use octipus_agent::service::BRANCH_SUFFIX;
 use octipus_models::js;
 use octipus_security::crypto::{base64url, random_bytes, sha256_hex};
+use octipus_tools::session_level::raised_level;
+use regex::Regex;
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
 
@@ -29,6 +32,7 @@ use crate::AppState;
 use crate::companion_supervisor::reports::external_chats_allowed;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply};
+use crate::routes::channels::media::senders_words;
 use crate::routes::sessions::{find_scoped, is_shared_workspace, may_act};
 
 /// The public API path; the app's page is [`PAGE`].
@@ -42,9 +46,19 @@ const MAX_LINKS: i64 = 5;
 const MAX_WAITING: i64 = 20;
 const MAX_CONTENT: usize = 4_000;
 const MAX_NAME: usize = 60;
+/// Bytes of the request that leaves one, read before the token is looked at:
+/// the longest message fits, also with every character escaped.
+pub(crate) const MAX_BODY: usize = 64 * 1024;
+/// A read's caps: the size of all its messages together and of one.
+const MAX_SHOWN_BYTES: usize = 500_000;
+const MAX_SHOWN_CHARS: usize = 40_000;
 /// Messages a read returns: the latest on the first, the next ones after.
 const FIRST_PAGE: i64 = 100;
 const NEXT_PAGE: i64 = 200;
+/// How the web app and quick ask word a message made of files only.
+const FILES_ONLY: &str = "Attached: ";
+/// How a routine's prompt with the away digest begins.
+const AWAY_DIGEST: &str = "## While you were away (since ";
 
 fn iso(column: &str) -> String {
     format!(r#"to_char({column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')"#)
@@ -78,7 +92,9 @@ fn signed_in(p: &Principal) -> Result<&str, Reply> {
         .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "Authentication required"))
 }
 
-/// The owner of the chat `sid`, or the answer for someone who is not.
+/// The owner of the chat `sid`, in person, or the answer for anyone else.
+/// Guests' messages are read and decided as links are made: not with an API
+/// token, by an agent or by an admin acting as the owner.
 async fn owner<'p>(
     db: &PgPool,
     p: &'p Principal,
@@ -88,6 +104,12 @@ async fn owner<'p>(
         Ok(user) => user,
         Err(reply) => return Ok(Err(reply)),
     };
+    if !p.is_in_person_write() {
+        return Ok(Err(error(
+            StatusCode::FORBIDDEN,
+            "Sign in to the app to see guest links and messages",
+        )));
+    }
     let session = find_scoped(db, p, sid).await?;
     if !may_act(session.as_ref(), user) {
         return Ok(Err(not_found()));
@@ -181,7 +203,12 @@ pub(crate) async fn create(
             "A space's chats cannot be shared with a guest link",
         ));
     }
-    if !external_chats_allowed(s["protectionLevel"].as_i64(), &s["flowLabel"]) {
+    // The stored level, or a higher one the running process has raised the
+    // chat to and not yet written.
+    let level = s["protectionLevel"]
+        .as_i64()
+        .max(s["id"].as_str().and_then(raised_level));
+    if !external_chats_allowed(level, &s["flowLabel"]) {
         return Ok(error(
             StatusCode::FORBIDDEN,
             "This chat is protected and cannot be shared",
@@ -191,21 +218,27 @@ pub(crate) async fn create(
     // The chat's row is held while counting, so two requests at once cannot
     // both pass the limit.
     let mut tx = db.begin().await?;
-    let one_person: Option<bool> = sqlx::query_scalar(AssertSqlSafe(format!(
-        "SELECT {ONE_PERSON} FROM sessions s WHERE s.id = $1::uuid FOR UPDATE"
+    let kind: Option<(bool, bool)> = sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT {ONE_PERSON}, {NOT_COMPANION} FROM sessions s WHERE s.id = $1::uuid FOR UPDATE"
     )))
     .bind(&sid)
     .fetch_optional(&mut *tx)
     .await?;
-    match one_person {
+    match kind {
         None => return Ok(not_found()),
-        Some(false) => {
+        Some((false, _)) => {
             return Ok(error(
                 StatusCode::FORBIDDEN,
                 "A group's or a room's chat cannot be shared with a guest link",
             ));
         }
-        Some(true) => {}
+        Some((true, false)) => {
+            return Ok(error(
+                StatusCode::FORBIDDEN,
+                "Companion's own chat cannot be shared with a guest link",
+            ));
+        }
+        Some((true, true)) => {}
     }
     let live: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM session_guest_links
@@ -341,6 +374,27 @@ pub(crate) async fn decide(
     })
 }
 
+/// The rows of chat `$1` a guest is shown, an allow-list: the owner's own
+/// messages and the answers of an agent or a side question. Not a prompt
+/// marked `automated`, as a schedule's is, nor one that starts with the away
+/// digest, as rows stored before the mark do. No slash command and no reply to
+/// one (nor a limit's refusal or a Companion report, which no agent wrote
+/// either). Never a monitor's wake-up or notice, which carry what its tools
+/// observed; a wake-up stopped by a limit or the input guard is stored without
+/// its trigger, so its opening words are matched too.
+const WORDS: &str = r"m.session_id = $1::uuid AND m.role IN ('user', 'assistant')
+    AND coalesce(m.metadata->>'visibility', 'visible') <> 'internal'
+    AND coalesce(m.content, '') <> ''
+    AND NOT coalesce(m.metadata, '{}'::jsonb) ? 'monitorNotice'
+    AND ((m.role = 'user' AND coalesce(m.metadata->>'trigger', 'user') = 'user'
+              AND coalesce(m.metadata->>'automated', 'false') <> 'true'
+              AND m.metadata->>'synthetic' IS NULL
+              AND m.content !~ '^## While you were away \(since '
+              AND m.content !~ '^Monitor wake-up \([0-9a-f-]{36}\)'
+              AND m.content !~ '^\s*/[A-Za-z][A-Za-z0-9_-]*(\s|$)')
+         OR (m.role = 'assistant'
+              AND (m.agent_id IS NOT NULL OR m.metadata->>'directReply' = 'true')))";
+
 /// A live link: `(link id, session id, title, expiresAt)`.
 type Live = (String, String, Option<String>, String);
 
@@ -350,6 +404,16 @@ type Live = (String, String, Option<String>, String);
 const ONE_PERSON: &str = "s.group_channel_id IS NULL
     AND coalesce(s.context->'remoteRoom', 'null'::jsonb)
         IN ('null'::jsonb, 'false'::jsonb, '0'::jsonb, '\"\"'::jsonb)";
+
+/// Not Companion's supervisor chat, now or before (as its threads tell them
+/// apart), nor one of its maintenance sessions: they hold what Companion
+/// watched across the owner's work.
+const NOT_COMPANION: &str = "NOT EXISTS (SELECT 1 FROM companion_settings c
+        WHERE c.supervisor_session_id = s.id)
+    AND coalesce(s.context->'companionSupervisor', 'false'::jsonb)
+        IN ('false'::jsonb, 'null'::jsonb)
+    AND coalesce(s.context->'companionMaintenance', 'false'::jsonb)
+        IN ('false'::jsonb, 'null'::jsonb)";
 
 /// The link `token` while it may be used. A link that was never made, was
 /// revoked or has expired, of a chat no longer shareable or of an account
@@ -363,7 +427,7 @@ async fn live(db: &PgPool, token: &str, read: bool) -> Result<Option<Live>, Fail
         return Ok(None);
     }
     let touch = if read { "now()" } else { "l.last_read_at" };
-    Ok(sqlx::query_as(AssertSqlSafe(format!(
+    let found: Option<Live> = sqlx::query_as(AssertSqlSafe(format!(
         "UPDATE session_guest_links l SET last_read_at = {touch}
            FROM sessions s JOIN users u ON u.id = s.user_id
            LEFT JOIN workspaces w ON w.id = s.workspace_id
@@ -372,13 +436,15 @@ async fn live(db: &PgPool, token: &str, read: bool) -> Result<Option<Live>, Fail
             AND u.is_active AND u.kind = 'local' AND coalesce(w.kind, 'personal') = 'personal'
             AND coalesce(s.protection_level, 1) < 3
             AND coalesce(s.flow_label ->> 'secret', '') IN ('', 'false', '0')
-            AND {ONE_PERSON}
+            AND {ONE_PERSON} AND {NOT_COMPANION}
           RETURNING l.id::text, l.session_id::text, s.title, {}",
         iso("l.expires_at")
     )))
     .bind(sha256_hex(token.as_bytes()))
     .fetch_optional(db)
-    .await?)
+    .await?;
+    // A level raised in this process may not be in the row yet.
+    Ok(found.filter(|(_, sid, _, _)| raised_level(sid).is_none_or(|level| level < 3)))
 }
 
 /// A guest's answer: never cached, never indexed, and no referrer that would
@@ -424,25 +490,49 @@ pub(crate) async fn read(
             .find(|(k, _)| k == "after")
             .map(|(_, v)| v.into_owned())
     });
-    let after = after.filter(|a| is_uuid(a));
-    let words = "m.session_id = $1::uuid AND m.role IN ('user', 'assistant')
-        AND coalesce(m.metadata->>'visibility', 'visible') <> 'internal'
-        AND coalesce(m.content, '') <> ''";
-    let row = |m: &str| {
+    let mut after = after.filter(|a| is_uuid(a));
+    // The message a page reads on from may be gone, replaced or cleared by the
+    // owner: then it gets the latest again, not nothing for good.
+    if let Some(id) = &after {
+        let there: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM messages WHERE id = $1::uuid AND session_id = $2::uuid)",
+        )
+        .bind(id)
+        .bind(&sid)
+        .fetch_one(db)
+        .await?;
+        if !there {
+            after = None;
+        }
+    }
+    // Both come in the order they are kept in when a page is full ([`shown`]):
+    // the latest first, or after `after` the new ones from the oldest, so that
+    // the next read goes on from them, then the minute before it again.
+    let item = |new: &str| {
         format!(
-            "json_build_object('id', {m}.id, 'role', {m}.role, 'content', {m}.content, 'createdAt', {})",
-            iso(&format!("{m}.created_at"))
+            "json_build_object('id', m.id, 'role', m.role, 'content', left(m.content, 200000),
+                'createdAt', {}, 'files', coalesce(m.metadata->>'attachments', '[]') <> '[]',
+                'new', {new})",
+            iso("m.created_at")
         )
     };
+    let newer = "(m.created_at, m.id) > (a.created_at, a.id)";
     let messages: String = if let Some(after) = &after {
         sqlx::query_scalar(AssertSqlSafe(format!(
-            "SELECT coalesce(json_agg({} ORDER BY x.created_at, x.id), '[]')::text FROM (
-               SELECT m.* FROM messages m, messages a
-                WHERE {words} AND a.id = $2::uuid AND a.session_id = m.session_id
+            "SELECT coalesce(json_agg(x.item ORDER BY x.new DESC,
+                       CASE WHEN x.new THEN x.sent END, CASE WHEN x.new THEN x.id END,
+                       x.sent DESC, x.id DESC), '[]')::text FROM (
+               SELECT {} AS item, m.created_at AS sent, m.id, {newer} AS new
+                 FROM messages m, messages a
+                WHERE {WORDS} AND a.id = $2::uuid AND a.session_id = m.session_id
                   AND (m.created_at, m.id) > (a.created_at - interval '1 minute', a.id)
                   AND m.id <> a.id
-                ORDER BY m.created_at, m.id LIMIT {NEXT_PAGE}) x",
-            row("x")
+                ORDER BY new DESC,
+                      CASE WHEN {newer} THEN m.created_at END,
+                      CASE WHEN {newer} THEN m.id END,
+                      m.created_at DESC, m.id DESC
+                LIMIT {NEXT_PAGE}) x",
+            item(newer)
         )))
         .bind(&sid)
         .bind(after)
@@ -450,10 +540,10 @@ pub(crate) async fn read(
         .await?
     } else {
         sqlx::query_scalar(AssertSqlSafe(format!(
-            "SELECT coalesce(json_agg({} ORDER BY x.created_at, x.id), '[]')::text FROM (
-               SELECT m.* FROM messages m WHERE {words}
+            "SELECT coalesce(json_agg(x.item ORDER BY x.sent DESC, x.id DESC), '[]')::text FROM (
+               SELECT {} AS item, m.created_at AS sent, m.id FROM messages m WHERE {WORDS}
                 ORDER BY m.created_at DESC, m.id DESC LIMIT {FIRST_PAGE}) x",
-            row("x")
+            item("false")
         )))
         .bind(&sid)
         .fetch_one(db)
@@ -465,12 +555,355 @@ pub(crate) async fn read(
     .bind(&link)
     .fetch_one(db)
     .await?;
+    let messages = shown(&messages)?;
     Ok(private(Reply::ok(json!({
-        "title": title,
+        "title": title.as_deref().and_then(shown_title),
         "expiresAt": expires,
-        "messages": serde_json::from_str::<Value>(&messages).unwrap_or_default(),
+        "messages": messages,
         "waiting": waiting,
     }))))
+}
+
+/// The rows of a read as a guest sees them, oldest first: each with its
+/// [`shown_text`], without those of which nothing is left, and no more of
+/// `rows` (the ones to keep first) than fits.
+fn shown(rows: &str) -> Result<Vec<Value>, Failure> {
+    let rows: Vec<Value> =
+        serde_json::from_str(rows).map_err(|e| Failure::internal(format!("messages: {e}")))?;
+    let mut size = 0;
+    let kept: Vec<Value> = rows
+        .into_iter()
+        .filter_map(|mut row| {
+            let files = row.as_object_mut()?.remove("files") == Some(Value::Bool(true));
+            let text = shown_text(row["role"].as_str()?, row["content"].as_str()?, files)?;
+            row["content"] = text.into();
+            Some(row)
+        })
+        .take_while(|row| {
+            size += row["content"].as_str().map_or(0, str::len);
+            size <= MAX_SHOWN_BYTES
+        })
+        .collect();
+    // The new ones are already oldest first; the rest came latest first.
+    let (mut new, mut messages): (Vec<Value>, Vec<Value>) = kept
+        .into_iter()
+        .partition(|row| row["new"] == Value::Bool(true));
+    messages.reverse();
+    messages.append(&mut new);
+    for row in &mut messages {
+        if let Some(row) = row.as_object_mut() {
+            row.remove("new");
+        }
+    }
+    Ok(messages)
+}
+
+/// One message without what names a file, or what Octipus added to it.
+/// `None`: nothing of it is shown.
+fn shown_text(role: &str, content: &str, files: bool) -> Option<String> {
+    let text = if role == "assistant" {
+        // The sources footer Octipus appends names files and addresses.
+        let text = match content.rfind("\n\n_Sources: ") {
+            Some(at) if content.ends_with('_') => &content[..at],
+            _ => content,
+        };
+        without_thoughts(text)
+    } else {
+        // A message of files only says their names, as the client knew them:
+        // not always as the stored files are called.
+        if files && content.starts_with(FILES_ONLY) && !content.contains('\n') {
+            return None;
+        }
+        senders_words(&ATTACHED_LINE.replace_all(content, ""))
+    };
+    let text = redacted(&text, false);
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.chars().take(MAX_SHOWN_CHARS).collect())
+}
+
+/// The chat's title as a guest reads it. It may be the start of the first
+/// message, so what Octipus added to that one is taken out here too.
+fn shown_title(title: &str) -> Option<String> {
+    // A branch adds its mark after the cut: redacted without it, so that what
+    // was cut ends the title again.
+    let mut body = title;
+    let mut marks = 0;
+    while let Some(rest) = body.strip_suffix(BRANCH_SUFFIX) {
+        (body, marks) = (rest, marks + 1);
+    }
+    let body = shown_body(body)?;
+    Some(body + &BRANCH_SUFFIX.repeat(marks))
+}
+
+fn shown_body(title: &str) -> Option<String> {
+    // Made from a message of files only, it lists their names, cut off or not.
+    if title.starts_with(FILES_ONLY) || title.starts_with(AWAY_DIGEST) {
+        return None;
+    }
+    let title = senders_words(title);
+    // A file an older client named in the message: the line breaks are gone.
+    let title = title
+        .split_once("Attached file: ")
+        .map_or(title.as_str(), |(before, _)| before);
+    let title = redacted(without_cut_route(title), true);
+    let title = title.trim();
+    (!title.is_empty()).then(|| title.to_owned())
+}
+
+/// A thought's opening or closing tag.
+static THOUGHT_TAG: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)<(/?)(?:think|thinking|reasoning)\s*>")
+        .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+});
+
+/// An answer without the thoughts a model wrote into it, failing closed: what
+/// its tags enclose, nested ones too; all before a closing tag with no opening
+/// one (the prompt held that); all after one never closed (a stopped turn),
+/// but for what follows the last closing tag inside it (a thought that only
+/// named the tag), up to a further opening one. A tag with a backtick directly
+/// before and after it is written about, and counts nowhere. Code gets no
+/// other exception: a thought's backticks would hide its end.
+fn without_thoughts(text: &str) -> String {
+    let mut out = String::new();
+    let (mut depth, mut copied) = (0_usize, 0);
+    // What may still show of a block that is open: after its last closing tag.
+    let mut tail: Option<(usize, usize)> = None;
+    for found in THOUGHT_TAG.captures_iter(text) {
+        let (start, end) = found.get(0).map_or((0, 0), |tag| (tag.start(), tag.end()));
+        if text[..start].ends_with('`') && text[end..].starts_with('`') {
+            continue;
+        }
+        if found[1].is_empty() {
+            if depth == 0 {
+                out.push_str(&text[copied..start]);
+                tail = None;
+            } else if let Some((_, to)) = &mut tail {
+                *to = (*to).min(start);
+            }
+            depth += 1;
+            continue;
+        }
+        if depth == 0 {
+            out.clear();
+        } else {
+            depth -= 1;
+        }
+        tail = Some((end, text.len()));
+        copied = end;
+    }
+    if depth == 0 {
+        out.push_str(&text[copied..]);
+    } else if let Some((from, to)) = tail {
+        out.push_str(&text[from..to]);
+    }
+    out
+}
+
+/// Files named in the text by an older client (`Attached file: <path>`).
+static ATTACHED_LINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^Attached file: [^\n]*\.octipus/attachments/[^\n]*$")
+        .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+});
+
+/// Addresses that are themselves the key to a file, form, space, chat or
+/// account, up to the key: an invite is `/join/<token>`, also inside a sign-in
+/// address's `returnTo`. Only a key of the route's own shape ([`is_key`]) is
+/// taken for one, so `app/forms/registration_form.rb` stays a path.
+static SECRET_ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(/api/media/public/|/api/feeds/calendar/|/invites/|/join/|%2[Ff]join%2[Ff]|/forms/|/guest/)([A-Za-z0-9_-]{16,})",
+    )
+    .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+});
+
+/// A share link's token in a query, whatever the address before it.
+static SHARE_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"([?&](?:t|vt)=)([A-Za-z0-9._-]{16,})")
+        .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+});
+
+/// Whether `run` is a key of `length` characters (hexadecimal ones, with
+/// `hex`), `after` which only punctuation that a key may hold follows. With
+/// `cut`, the start of one counts too.
+fn is_key(run: &str, length: usize, hex: bool, after: &str, cut: bool) -> bool {
+    let fits = |key: &str| !hex || key.bytes().all(|c| c.is_ascii_hexdigit());
+    match run.split_at_checked(length) {
+        Some((key, rest)) => fits(key) && rest.bytes().all(|c| after.as_bytes().contains(&c)),
+        None => cut && fits(run),
+    }
+}
+
+/// `text` without the keys in its addresses. A space's invite and an
+/// artifact's share link hold 64 hexadecimal characters, a form's and a public
+/// file's 32 of base64url, a calendar feed's and a guest link's 43; a view
+/// token is a JWT. `cut`: `text` may have been cut off (a title, also one
+/// trimmed to less after the cut), so the start of a key that ends it counts
+/// too: hexadecimal anywhere, another key in an address ([`in_address`]).
+fn without_keys(text: &str, cut: bool) -> String {
+    let at_end =
+        |found: &regex::Captures<'_>| cut && found_at(found) + found[0].len() == text.len();
+    let text_keys = SECRET_ADDRESS.replace_all(text, |found: &regex::Captures<'_>| {
+        let route = &found[1];
+        let (length, hex) = match route {
+            "/forms/" | "/api/media/public/" => (32, false),
+            "/api/feeds/calendar/" | "/guest/" => (43, false),
+            _ => (64, true),
+        };
+        // No file's path holds hexadecimal that long; the start of another
+        // key counts only where the route stands in an address.
+        let cut = at_end(found) && (hex || in_address(&text[..found_at(found)]));
+        if is_key(&found[2], length, hex, "_-", cut) {
+            format!("{route}[removed]")
+        } else {
+            found[0].to_owned()
+        }
+    });
+    let end = text_keys.len();
+    SHARE_TOKEN
+        .replace_all(&text_keys, |found: &regex::Captures<'_>| {
+            let (query, run) = (&found[1], &found[2]);
+            let cut = cut && found_at(found) + found[0].len() == end;
+            let view = run.starts_with("eyJ") && (cut || run.matches('.').count() >= 2);
+            if view || is_key(run, 64, true, "._-", cut) {
+                format!("{query}[removed]")
+            } else {
+                found[0].to_owned()
+            }
+        })
+        .into_owned()
+}
+
+fn found_at(found: &regex::Captures<'_>) -> usize {
+    found.get(0).map_or(0, |all| all.start())
+}
+
+/// The longest word looked at: a scheme and a host fit well in it.
+const MAX_WORD: usize = 300;
+
+/// The word `before` ends with, or `None` for one longer than [`MAX_WORD`]:
+/// an answer may hold any number of addresses in one word, and each is looked
+/// at, so none may cost the whole word.
+fn last_word(before: &str) -> Option<&str> {
+    let mut from = before.len().saturating_sub(MAX_WORD);
+    while !before.is_char_boundary(from) {
+        from += 1;
+    }
+    let mut words = before[from..].rsplit(|c: char| {
+        !c.is_ascii() || c.is_ascii_whitespace() || "()<>[]{}\"'`|,;=*!".contains(c)
+    });
+    let word = words.next().unwrap_or_default();
+    (from == 0 || words.next().is_some()).then(|| word.trim_start_matches('_'))
+}
+
+/// Whether a route after `before` stands in an address and not in a file's
+/// path: from the root, under `api`, or after a scheme or a host.
+fn in_address(before: &str) -> bool {
+    // A word too long to look through is taken for an address.
+    let Some(word) = last_word(before) else {
+        return true;
+    };
+    let first = word.split('/').next().unwrap_or_default();
+    word.is_empty()
+        || word.starts_with('/')
+        || word.contains("://")
+        || first == "api"
+        || first.ends_with(':')
+        || HOST.is_match(first)
+}
+
+/// Whether a `/` after `before` begins an address's path: at a word's start,
+/// after a host, or under `__artifacts__`; not inside a file's path.
+fn opens_path(before: &str) -> bool {
+    let Some(word) = last_word(before) else {
+        return true;
+    };
+    if word.is_empty() || word.ends_with(':') || word.ends_with("__artifacts__") {
+        return true;
+    }
+    match word.split_once("//") {
+        Some((scheme, host)) if scheme.is_empty() || scheme.ends_with(':') => {
+            !host.trim_end_matches('/').contains('/')
+        }
+        _ => HOST.is_match(word),
+    }
+}
+
+/// A host named without a scheme, maybe after a label (`see:o.example`).
+static HOST: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^(?:[^/]*:)?(?:localhost|[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)(?::[0-9]+)?$|^[A-Za-z0-9-]+:[0-9]+$",
+    )
+    .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+});
+
+/// Whether `/a/<name>` followed by `rest` is an artifact's address. A name
+/// holds no dot and no capital and only `/embed`, `/export/…` and `/data/…`
+/// lie under it, so `src/a/lib.rs` is a file.
+fn opens_artifact(rest: &str) -> bool {
+    let mut after = rest.chars();
+    match after.next() {
+        None | Some('?' | '#') => true,
+        Some('/') => {
+            // What is not plain ASCII ends the part: "/…" after a sentence.
+            let part = after.as_str();
+            let end = part.find(|c: char| !(c.is_ascii_alphanumeric() || "._-".contains(c)));
+            let part = &part[..end.unwrap_or(part.len())];
+            ["", "embed", "export", "data"]
+                .contains(&part.trim_end_matches(|c: char| c.is_ascii_punctuation()))
+        }
+        // The name goes on: `myFile`, `lib.rs`, `a_b`.
+        Some(c) if c.is_ascii_alphanumeric() => false,
+        Some('.' | '_' | '%' | '~' | '+' | '=') => {
+            !after.next().is_some_and(|c| c.is_ascii_alphanumeric())
+        }
+        Some(_) => true,
+    }
+}
+
+/// `text` with the name in every artifact address replaced. Each `/a/` is
+/// looked at by itself ([`opens_path`]).
+fn without_artifact_names(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    for (at, _) in text.match_indices('/') {
+        let Some(after) = text[at..].strip_prefix("/a/") else {
+            continue;
+        };
+        let rest = after
+            .trim_start_matches(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        let name = after.len() - rest.len();
+        if name == 0 || after.starts_with('-') || !opens_artifact(rest) || !opens_path(&text[..at])
+        {
+            continue;
+        }
+        let start = at + "/a/".len();
+        out.push_str(&text[copied..start]);
+        out.push_str("[removed]");
+        copied = start + name;
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
+/// `text` without the addresses a guest could open something with.
+fn redacted(text: &str, cut: bool) -> String {
+    without_artifact_names(&without_keys(text, cut))
+}
+
+/// A title may stop inside `/embed`, `/export/` or `/data/` after an artifact's
+/// name, which would then not be seen as one. The cut-off part goes.
+fn without_cut_route(title: &str) -> &str {
+    match title.rfind('/') {
+        Some(at)
+            if at + 1 < title.len()
+                && ["embed", "export", "data"]
+                    .iter()
+                    .any(|route| route.starts_with(&title[at + 1..])) =>
+        {
+            &title[..=at]
+        }
+        _ => title,
+    }
 }
 
 /// `POST /api/guest/{token}` `{ name?, content }`: a guest's message, kept for
@@ -490,6 +923,7 @@ pub(crate) async fn leave(
     let parsed: Value =
         serde_json::from_slice(&body).map_err(|_| Failure::Validation("body".into()))?;
     let content = lines(parsed["content"].as_str().unwrap_or_default());
+    let content = seen(&content);
     let content = content.trim();
     if content
         .chars()
@@ -506,7 +940,8 @@ pub(crate) async fn leave(
             &format!("A message has 1 to {MAX_CONTENT} characters"),
         )));
     }
-    let name = parsed["name"].as_str().map(str::trim).unwrap_or_default();
+    let name = seen(parsed["name"].as_str().unwrap_or_default());
+    let name = name.trim();
     let name = if name.is_empty() { "Guest" } else { name };
     if name.chars().count() > MAX_NAME
         || name
@@ -563,4 +998,148 @@ pub(crate) async fn leave(
 fn lines(text: &str) -> String {
     text.replace("\r\n", "\n")
         .replace(['\r', '\u{85}', '\u{2028}', '\u{2029}'], "\n")
+}
+
+/// Characters that show as nothing or reorder what is around them: zero
+/// width, direction controls, variation selectors, Unicode tags.
+static UNSEEN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[\p{Default_Ignorable_Code_Point}\x{FFF9}-\x{FFFB}]")
+        .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+});
+
+/// A Chinese character, the one base of the variants past the first sixteen.
+static HAN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\p{Han}").unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+});
+
+/// What follows the black flag in the flags of England, Scotland and Wales:
+/// the only tag characters that show as anything.
+const FLAG_TAGS: [&str; 3] = [
+    "\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+    "\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
+    "\u{e0067}\u{e0062}\u{e0077}\u{e006c}\u{e0073}\u{e007f}",
+];
+
+fn unseen(c: char) -> bool {
+    UNSEEN.is_match(c.encode_utf8(&mut [0; 4]))
+}
+
+fn selector(c: char) -> bool {
+    matches!(c, '\u{fe00}'..='\u{fe0f}' | '\u{180b}'..='\u{180d}' | '\u{180f}' | '\u{e0100}'..='\u{e01ef}')
+}
+
+/// Whether the unseen `c` belongs where it stands, between the text kept so
+/// far and `after`: a joiner (Persian, Indic scripts, emoji), one variant
+/// selector on a sign that has variants, or a direction mark (also first, before
+/// a letter). Never two of a kind, and no joiner or selector on a space.
+fn needed(c: char, before: &str, after: &str) -> bool {
+    let mark = matches!(c, '\u{200e}' | '\u{200f}' | '\u{61c}');
+    let Some(last) = before.chars().next_back() else {
+        let next = after.chars().next();
+        return mark && next.is_some_and(|next| next.is_alphabetic() && !unseen(next));
+    };
+    let sign = !last.is_whitespace() && !unseen(last);
+    match c {
+        '\u{200c}' | '\u{200d}' => sign || selector(last),
+        '\u{e0100}'..='\u{e01ef}' => HAN.is_match(last.encode_utf8(&mut [0; 4])),
+        c if selector(c) => sign && !last.is_ascii_alphabetic(),
+        _ => mark && !unseen(last),
+    }
+}
+
+/// A guest's words as the owner can review them. Of the characters that show
+/// nothing, only those a script or an emoji is written with stay: no tags
+/// outside a flag, no direction overrides or isolates, no runs. What stays can
+/// still carry a little data the owner does not see.
+fn seen(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        rest = &rest[c.len_utf8()..];
+        if !unseen(c) || needed(c, &out, rest) {
+            out.push(c);
+        }
+        if c == '\u{1f3f4}'
+            && let Some(tags) = FLAG_TAGS.iter().find(|tags| rest.starts_with(**tags))
+        {
+            out.push_str(tags);
+            rest = &rest[tags.len()..];
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_branch_of_a_chat_keeps_no_cut_key_or_name_in_its_title() {
+        let key = "0f9a".repeat(5);
+        for title in [
+            format!("join https://o.example/join/{key} (branch)"),
+            format!("join https://o.example/join/{key} (branch) (branch)"),
+            "see https://o.example/a/quarterly-board/emb (branch)".to_owned(),
+        ] {
+            let shown = shown_title(&title).unwrap_or_default();
+            assert!(
+                !shown.contains(&key) && !shown.contains("quarterly-board"),
+                "{title} gave {shown}"
+            );
+            assert!(shown.ends_with(" (branch)"), "{shown}");
+        }
+        assert_eq!(
+            shown_title("Pricing page (branch)").as_deref(),
+            Some("Pricing page (branch)")
+        );
+    }
+
+    #[test]
+    fn a_cut_key_is_removed_from_an_address_with_no_scheme() {
+        let key = "0f9a".repeat(5);
+        for address in [
+            "o.example/api/invites/",
+            "GET /api/invites/",
+            "api/invites/",
+            "o.example/api/forms/",
+            "GET /api/media/public/",
+            "localhost:3000/api/feeds/calendar/",
+            "POST api/guest/",
+        ] {
+            let title = format!("{address}{key}");
+            let shown = shown_title(&title).unwrap_or_default();
+            assert_eq!(shown, format!("{address}[removed]"));
+        }
+        for path in [
+            "fix app/forms/registration_form",
+            "open components/guest/GuestLinkSettings",
+        ] {
+            assert_eq!(shown_title(path).as_deref(), Some(path));
+        }
+    }
+
+    /// A guest reads with no sign-in: an answer must not cost its square.
+    #[test]
+    fn many_addresses_in_one_word_are_redacted_in_linear_time() {
+        let text = "/a/b?".repeat(40_000);
+        let started = std::time::Instant::now();
+        let shown = without_artifact_names(&text);
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(10), "{took:?}");
+        // Also in a word too long to look through.
+        assert!(shown.starts_with("/a/[removed]?") && shown.ends_with("/a/[removed]?"));
+    }
+
+    #[test]
+    fn a_title_cut_inside_an_artifact_route_still_loses_the_name() {
+        for cut in ["e", "emb", "exp", "da"] {
+            let title = format!("see https://o.example/a/quarterly-board/{cut}");
+            let shown = shown_title(&title).unwrap_or_default();
+            assert!(!shown.contains("quarterly-board"), "{title} gave {shown}");
+        }
+        assert_eq!(
+            shown_title("why does src/a/lib.rs fail").as_deref(),
+            Some("why does src/a/lib.rs fail")
+        );
+    }
 }

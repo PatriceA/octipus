@@ -216,20 +216,12 @@ fn benchmark_stream_parser_preserves_every_answer() {
 }
 
 fn native_launch(root: &std::path::Path, adapter: &str) -> (BuiltCommand, String) {
-    launch_with(root, adapter, &|_| None)
-}
-
-fn launch_with(
-    root: &std::path::Path,
-    adapter: &str,
-    var: &dyn Fn(&str) -> Option<String>,
-) -> (BuiltCommand, String) {
     let settings = CliSettings {
         extra_args: (adapter == "Codex CLI")
             .then(|| vec!["--strict-config".into(), "--color=never".into()]),
         ..CliSettings::default()
     };
-    let (built, command) = launch(root, adapter, &settings, var);
+    let (built, command) = launch(root, adapter, &settings, &|_| None);
     (built.unwrap(), command)
 }
 
@@ -375,24 +367,6 @@ fn claude_bridge_config_launches_native_mcp_without_node_arguments() {
         std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
         0o600
     );
-}
-
-#[test]
-fn codex_bridge_config_quotes_native_mcp_path_with_spaces() {
-    let root = tempfile::tempdir().unwrap();
-    let exec = |k: &str| (k == "OCTIPUS_CODEX_TRANSPORT").then(|| "exec".to_owned());
-    let (built, command) = launch_with(root.path(), "Codex CLI", &exec);
-    let config = built
-        .args
-        .iter()
-        .find(|a| a.contains("tool_timeout_sec"))
-        .unwrap();
-    assert!(config.contains(&format!(
-        "command = {}",
-        serde_json::to_string(&command).unwrap()
-    )));
-    assert!(config.contains("args = []"));
-    assert!(config.contains("env_vars = [\"OCTIPUS_AGENT_URL\", \"OCTIPUS_AGENT_KEY\"]"));
 }
 
 /// Over the app-server the same settings go into the thread. The guard hook

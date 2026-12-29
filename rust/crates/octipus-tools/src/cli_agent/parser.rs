@@ -1451,7 +1451,7 @@ impl CliOutputParser {
                 self.signal(CliSignal::Turn);
                 None
             }
-            // Only over the app-server (`CodexApp`); `codex exec` has none.
+            // Reported by the app-server (`CodexApp`).
             "rate_limits.updated" => {
                 let windows = event
                     .get("rate_limits")

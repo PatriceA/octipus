@@ -130,6 +130,31 @@ test.describe('Settings → Voice', () => {
     await expect.poll(() => bound).toEqual({ primaryModel: 'mistral voxtral-mini', backupModel: 'local faster-whisper small' });
   });
 
+  test('a hosted realtime model can be overridden and reset', async ({ authenticatedPage: page }) => {
+    const engine = { ...VOXTRAL_STT, speech: { ...VOXTRAL_STT.speech, streamingModel: 'voxtral-mini-transcribe-realtime-3' } };
+    await stubVoice(page, { overview: overviewOf({ engines: [engine] }) });
+    const updates: unknown[] = [];
+    await page.route(/\/api\/voice\/engines\/mistral%20voxtral-mini$/, (route) => {
+      updates.push(route.request().postDataJSON());
+      return json(route, 200, { ok: true });
+    });
+    await page.goto('/settings?tab=voice');
+    const row = page.locator('[data-testid="engine-row"][data-engine="mistral voxtral-mini"]');
+    await row.getByRole('button', { name: 'Edit', exact: true }).click();
+    await row.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(row.getByLabel('Realtime model ID')).toHaveCount(0);
+    expect(updates).toHaveLength(0);
+    for (const [value, expected] of [['voxtral-mini-transcribe-realtime-3-1', 'voxtral-mini-transcribe-realtime-3-1'], ['', null]]) {
+      await row.getByRole('button', { name: 'Edit', exact: true }).click();
+      const input = row.getByLabel('Realtime model ID');
+      await expect(input).toHaveValue('voxtral-mini-transcribe-realtime-3');
+      await input.fill(value ?? '');
+      await row.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(input).toHaveCount(0);
+      expect(updates.at(-1)).toEqual({ speech: { streamingModel: expected } });
+    }
+  });
+
   test('adding your own speech server posts it, and a refusal is shown in the form', async ({ authenticatedPage: page }) => {
     await stubVoice(page, { overview: overviewOf() });
     const posted: Array<Record<string, unknown>> = [];

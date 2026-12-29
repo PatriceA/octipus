@@ -83,12 +83,82 @@ fn bash_use(marker: &str) -> String {
     .to_string()
 }
 
-fn codex_reply(text: &str) -> Vec<String> {
-    vec![
-        json!({ "type": "item.completed", "item": { "id": "a1", "type": "agent_message", "text": text } }).to_string(),
-        r#"{"type":"turn.completed","usage":{"input_tokens":40,"cached_input_tokens":10,"output_tokens":7}}"#.into(),
+/// A Codex process over its app-server, for `fake-cli-worker.sh`: it answers
+/// requests 1, 2 and 3 in the order Octipus sends them, opens `thread`, plays
+/// `turn` (notifications of turn `t1`, answers, or fake directives such as
+/// `@wait`),
+/// then reports 40 input tokens (10 cached) and 7 output and ends the turn.
+pub(crate) fn codex_app_spawn(thread: &str, turn: &[Value]) -> Vec<String> {
+    let note = |method: &str, params: &Value| {
+        let mut params = params.clone();
+        params["threadId"] = json!(thread);
+        json!({ "method": method, "params": params }).to_string()
+    };
+    let tokens = json!({ "inputTokens": 40, "cachedInputTokens": 10, "outputTokens": 7 });
+    let mut lines: Vec<String> = vec![
+        "@read".into(),
+        json!({ "id": 1, "result": {} }).to_string(),
+        "@read".into(),
+        "@read".into(),
+        json!({ "id": 2, "result": { "thread": { "id": thread } } }).to_string(),
+        "@read".into(),
+        json!({ "id": 3, "result": { "turn": { "id": "t1" } } }).to_string(),
+        // Best-effort account/rateLimits/read. No `turn/started`: Node's
+        // recorded `codex exec` lines had no `turn.started` either.
+        "@read".into(),
+    ];
+    lines.extend(turn.iter().map(|l| match l.as_str() {
+        Some(directive) => directive.to_owned(),
+        None => match l["method"].as_str() {
+            Some(method) => note(method, &l["params"]),
+            None => l.to_string(),
+        },
+    }));
+    lines.extend([
+        note(
+            "thread/tokenUsage/updated",
+            &json!({ "turnId": "t1", "tokenUsage": { "total": tokens, "last": tokens } }),
+        ),
+        note(
+            "turn/completed",
+            &json!({ "turn": { "id": "t1", "status": "completed" } }),
+        ),
         "@exit 0".into(),
-    ]
+    ]);
+    lines
+}
+
+/// A reasoning summary of turn `t1` over the app-server.
+pub(crate) fn codex_app_thought(text: &str) -> Value {
+    json!({ "method": "item/completed", "params": { "turnId": "t1",
+        "item": { "type": "reasoning", "id": "r1", "summary": [text], "content": [] } } })
+}
+
+/// Node recorded these Codex cases over `codex exec`, which was removed on
+/// 2026-12-29. They now run over the app-server; everything but the launch
+/// (the command line, what went to stdin, the prompt dump) is still compared
+/// with Node's trace. `cli_agent_lifecycle` tests the app-server launch.
+const EXEC_RECORDED: [&str; 1] = ["codex-live-context"];
+
+/// Drops the launch from a trace of an [`EXEC_RECORDED`] case: the command
+/// line and stdin of each spawn, and the dump sections that show them. The
+/// prompts in the dumps do not depend on the transport and stay.
+pub(crate) fn exec_launch_dropped(trace: &mut Value) {
+    for dump in trace["log"]["dumps"].as_array_mut().into_iter().flatten() {
+        if let Some(body) = dump["body"].as_str() {
+            let kept = body
+                .find("\n\n## stdinPrompt")
+                .or_else(|| body.find("\n\n## CLI args"))
+                .map_or(body, |at| &body[..at]);
+            dump["body"] = json!(kept);
+        }
+    }
+    for spawn in trace["spawns"].as_array_mut().into_iter().flatten() {
+        if let Some(spawn) = spawn.as_object_mut() {
+            spawn.remove("argv");
+            spawn.remove("stdin");
+        }
+    }
 }
 
 /// The live-context scenario's Codex thread and its rollout log, under the root.
@@ -120,28 +190,15 @@ fn scenarios() -> Vec<Value> {
         }
         base
     };
-    let marker = |text: &str| {
-        json!({ "type": "item.completed", "item": { "id": "r1", "type": "reasoning", "text": text } })
-            .to_string()
-    };
-    let mut ack_spawn = vec![
-        r#"{"type":"thread.started","thread_id":"th-1"}"#.to_owned(),
-        marker("ack-marker"),
-        "@wait go".into(),
-    ];
-    ack_spawn.extend(codex_reply("Done with the v2 API."));
-    let mut unacked = vec![
-        r#"{"type":"thread.started","thread_id":"th-2"}"#.to_owned(),
-        marker("steer-marker"),
-        "@wait go".into(),
-    ];
-    unacked.extend(codex_reply("Done."));
-    let mut live_context = vec![
-        json!({ "type": "thread.started", "thread_id": CODEX_THREAD }).to_string(),
-        marker("ctx-marker"),
-        "@wait go".into(),
-    ];
-    live_context.extend(codex_reply("Context read."));
+    let live_context = codex_app_spawn(
+        CODEX_THREAD,
+        &[
+            codex_app_thought("ctx-marker"),
+            json!("@wait go"),
+            json!({ "method": "item/completed", "params": { "turnId": "t1",
+                "item": { "type": "agentMessage", "id": "a1", "text": "Context read." } } }),
+        ],
+    );
     vec![
         // Pending plan feedback after the CLI finished: two bounded follow-up
         // turns, then the item is reported unhandled.
@@ -153,26 +210,6 @@ fn scenarios() -> Vec<Value> {
                 "steps": [{ "id": "s1", "title": "Step", "status": "working", "evidence": "x" }],
                 "feedback": [{ "id": "f1", "status": "pending", "text": "Please add tests." }, { "id": "f0", "status": "applied", "text": "Old." }] } },
             "spawns": [ok_spawn("First pass."), ok_spawn("Handled feedback."), ok_spawn("Handled again.")] }),
-        ),
-        // Codex reads guidance with ids from get_cli_run_context and
-        // acknowledges it by id; an unknown id is refused.
-        codex(
-            "codex-guidance-ack",
-            json!({
-            "triggers": [{ "when": "ack-marker", "steer": "Use the v2 API.", "touch": "go", "bridge": [
-                { "name": "get_cli_run_context", "args": {} },
-                { "name": "get_cli_run_context", "args": {}, "ackLast": true },
-                { "name": "get_cli_run_context", "args": { "acknowledgeGuidanceIds": ["nope"] } },
-                { "name": "notes", "args": { "text": "v2" } }] }],
-            "spawns": [ack_spawn] }),
-        ),
-        // Guidance Codex never acknowledges: two follow-up turns that carry
-        // its id, then reported unhandled.
-        codex(
-            "codex-guidance-unacked",
-            json!({
-            "triggers": [{ "when": "steer-marker", "steer": "Also cover the edge case.", "touch": "go" }],
-            "spawns": [unacked, codex_reply("Follow-up one."), codex_reply("Follow-up two.")] }),
         ),
         // A detached child the CLI never collected: auto-collected, one merge turn.
         claude(
@@ -968,10 +1005,6 @@ async fn rust_trace(root: &Path, s: &Value, paths: &Paths) -> Value {
         workspace_root: root.join("workspace"),
         process_env: {
             let mut env = process_env(root, name);
-            if s["appServer"] != json!(true) {
-                // Node ran `codex exec`; its recordings are compared with that.
-                env.push(("OCTIPUS_CODEX_TRANSPORT".into(), "exec".into()));
-            }
             env.push(("OCTIPUS_ANTIGRAVITY_TRANSPORT".into(), "acp".into()));
             env
         },
@@ -1181,8 +1214,20 @@ async fn rust_run_matches_the_recorded_fixture() {
         .await
         .iter()
         .map(|t| normalise(t, &root, &paths, true))
+        .map(|mut t| {
+            if EXEC_RECORDED.iter().any(|n| t["name"] == *n) {
+                exec_launch_dropped(&mut t);
+            }
+            t
+        })
         .collect();
-    assert_same(&recorded(), &rust, "recorded fixture");
+    let mut recorded = recorded();
+    for t in &mut recorded {
+        if EXEC_RECORDED.iter().any(|n| t["name"] == *n) {
+            exec_launch_dropped(t);
+        }
+    }
+    assert_same(&recorded, &rust, "recorded fixture");
 }
 
 /// Regression (09298024): auto-collect-merge differed by `runningMs` 1 vs 0
@@ -1336,9 +1381,6 @@ fn run_fixture_is_not_degenerate() {
     for needle in [
         "New guidance: ",
         "follow-up limit was reached",
-        "steering_presented",
-        "steering_acknowledged",
-        "Unknown guidance acknowledgement",
         "guidanceItems",
         "Your detached subagents reported",
         "Merged answer.",
@@ -1361,18 +1403,6 @@ fn run_fixture_is_not_degenerate() {
             .unwrap()
             .len(),
         3
-    );
-    assert_eq!(case("codex-guidance-ack")["state"]["pendingGuidance"], 0);
-    assert_eq!(
-        case("codex-guidance-ack")["spawns"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(
-        case("codex-guidance-unacked")["state"]["pendingGuidance"],
-        1
     );
     assert_eq!(
         case("auto-collect-merge")["outcome"]["result"],

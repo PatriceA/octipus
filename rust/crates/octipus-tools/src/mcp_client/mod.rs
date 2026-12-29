@@ -11,6 +11,7 @@ pub mod apps;
 pub mod breaker;
 pub mod config;
 pub mod dispatch;
+mod login;
 pub mod rpc;
 pub mod transport;
 
@@ -28,8 +29,8 @@ use tokio_util::sync::CancellationToken;
 
 use self::breaker::Breaker;
 use self::config::{ConfigError, Server, resolve_tool_exposure};
-use self::rpc::{PROTOCOL_VERSION, Rpc};
-use self::transport::{Event, Transport, TrustedConnector};
+use self::rpc::{PROTOCOL_VERSION, Rpc, is_answer};
+use self::transport::{Event, Transport, TrustedConnector, max_message};
 
 /// `PLUGIN_SERVER_PREFIX`.
 pub const PLUGIN_SERVER_PREFIX: &str = "plugin-";
@@ -176,6 +177,15 @@ impl Connection {
         Ok(())
     }
 
+    /// Read the server's tool list again, for a caller that must know what the
+    /// server offers now. Not every server announces a changed list.
+    ///
+    /// # Errors
+    /// The server's error, the timeout or the connection's end.
+    pub async fn reload_tools(&self) -> Result<(), String> {
+        self.load_tools().await
+    }
+
     fn app_only(&self, tool: &str) -> bool {
         lock(&self.catalog)
             .app_only
@@ -190,15 +200,28 @@ impl Connection {
         listed.any(|t| t["name"] == tool && apps::app_visible(t))
     }
 
-    /// `drainPages`: every page of a paginated list.
+    /// `drainPages`: every page of a paginated list, together no larger than
+    /// one message may be.
     async fn drain(&self, method: &str, key: &str) -> Result<Vec<Value>, String> {
         let mut items = Vec::new();
         let mut cursor: Option<Value> = None;
+        let mut room = max_message(&self.server());
         for _ in 0..MAX_LIST_PAGES {
             let params = cursor.take().map(|c| json!({ "cursor": c }));
             let result = self.request(method, params).await?;
             if let Some(batch) = result.get(key).and_then(Value::as_array) {
-                items.extend(batch.iter().cloned());
+                for item in batch {
+                    let Some(rest) = room.checked_sub(item.to_string().len()) else {
+                        tracing::warn!(
+                            method,
+                            items = items.len(),
+                            "MCP list is too large — the rest of it is left out"
+                        );
+                        return Ok(items);
+                    };
+                    room = rest;
+                    items.push(item.clone());
+                }
             }
             match result.get("nextCursor").filter(|c| js::truthy(c)) {
                 Some(c) => cursor = Some(c.clone()),
@@ -271,6 +294,7 @@ pub struct Bridge {
     initial: Mutex<Option<(Instant, watch::Receiver<()>)>>,
     shutdown: CancellationToken,
     connector: OnceLock<Arc<dyn TrustedConnector>>,
+    breaker: Breaker,
 }
 
 /// `getMCPBridge()`.
@@ -279,10 +303,10 @@ pub fn bridge() -> &'static Arc<Bridge> {
     BRIDGE.get_or_init(|| Arc::new(Bridge::default()))
 }
 
-/// `getMcpCircuitBreaker()`.
+/// `getMcpCircuitBreaker()`: the circuits of the install's own servers.
+#[must_use]
 pub fn circuit_breaker() -> &'static Breaker {
-    static BREAKER: OnceLock<Breaker> = OnceLock::new();
-    BREAKER.get_or_init(Breaker::default)
+    bridge().breaker()
 }
 
 impl Bridge {
@@ -295,6 +319,12 @@ impl Bridge {
         connector: Arc<dyn TrustedConnector>,
     ) -> Result<(), Arc<dyn TrustedConnector>> {
         self.connector.set(connector)
+    }
+
+    /// The circuits of this bridge's servers.
+    #[must_use]
+    pub fn breaker(&self) -> &Breaker {
+        &self.breaker
     }
 
     fn inner(&self) -> MutexGuard<'_, Inner> {
@@ -754,6 +784,19 @@ impl Bridge {
     /// # Errors
     /// Why the server could not be started or initialized.
     pub async fn connect(self: &Arc<Self>, server: Server) -> Result<Arc<Connection>, String> {
+        self.connect_until(server, &CancellationToken::new()).await
+    }
+
+    /// [`Self::connect`], given up once `stop` is cancelled. A program it
+    /// started has ended on return.
+    ///
+    /// # Errors
+    /// Why the server could not be started or initialized.
+    pub async fn connect_until(
+        self: &Arc<Self>,
+        server: Server,
+        stop: &CancellationToken,
+    ) -> Result<Arc<Connection>, String> {
         let id = server
             .get("id")
             .and_then(Value::as_str)
@@ -771,7 +814,7 @@ impl Bridge {
         if let Some(existing) = self.inner().connection(&id) {
             return Ok(existing);
         }
-        self.start_connection(&id, server).await
+        self.start_connection(&id, server, stop).await
     }
 
     /// `startConnection`, under the server's lock.
@@ -779,6 +822,7 @@ impl Bridge {
         self: &Arc<Self>,
         id: &str,
         server: Server,
+        stop: &CancellationToken,
     ) -> Result<Arc<Connection>, String> {
         if self.shutdown.is_cancelled() {
             return Err("MCP bridge is shutting down".into());
@@ -822,7 +866,7 @@ impl Bridge {
         .inspect_err(|err| {
             tracing::error!(server_id = id, err, "Failed to connect to MCP server");
         })?;
-        let (rpc, inbound) = Rpc::new();
+        let (rpc, inbound) = Rpc::new(&server);
         let timeout = server.get("requestTimeoutMs").cloned();
         let conn = Arc::new(Connection {
             id: id.to_owned(),
@@ -845,6 +889,7 @@ impl Bridge {
         let initialized = tokio::select! {
             biased;
             () = self.shutdown.cancelled() => Err("MCP bridge is shutting down".into()),
+            () = stop.cancelled() => Err("The connection was given up".into()),
             result = initialize(&conn, timeout) => result,
         };
         match initialized {
@@ -886,7 +931,18 @@ impl Bridge {
         while let Some(event) = events.recv().await {
             match event {
                 Event::Message(line) => conn.rpc.handle(&line),
+                Event::Failed { id, error } => {
+                    let err = conn.rpc.error(&error);
+                    tracing::error!(server_id = conn.id, err, "MCP request failed");
+                    // Requests of others go on. Without any, the connection is
+                    // in doubt, and its next use opens it anew.
+                    if conn.rpc.alone(id) {
+                        conn.set_status(Status::Error, Some(err.clone()));
+                    }
+                    conn.rpc.fail(id, &err);
+                }
                 Event::Error(err) => {
+                    let err = conn.rpc.error(&err);
                     tracing::error!(server_id = conn.id, err, "MCP transport error");
                     conn.set_status(Status::Error, Some(err.clone()));
                     conn.rpc.cleanup(&err);
@@ -994,7 +1050,8 @@ impl Bridge {
         if self.inner().intentional.contains(id) {
             return Err(format!("MCP server {id} was disconnected while restarting"));
         }
-        self.start_connection(id, server).await
+        self.start_connection(id, server, &CancellationToken::new())
+            .await
     }
 
     /// `retire`: unregister and close, waiting for the process (server lock held).
@@ -1021,13 +1078,9 @@ impl Bridge {
         };
         // ponytail: Node also sends `shutdown` to a dead connection and waits out its 30 s timeout; skipped here.
         if conn.status() == Status::Connected {
+            // A server that never answers must not keep its process alive.
             let shutdown = conn.request("shutdown", None);
-            let result = if self.shutdown.is_cancelled() {
-                tokio::time::timeout(EXIT_GRACE, shutdown).await.ok()
-            } else {
-                Some(shutdown.await)
-            };
-            if let Some(Err(err)) = result {
+            if let Ok(Err(err)) = tokio::time::timeout(EXIT_GRACE, shutdown).await {
                 tracing::error!(err, "background task failed in bridge");
             }
         }
@@ -1060,7 +1113,7 @@ impl Bridge {
             }
         };
         match self.restart(id, server).await {
-            Ok(_) => circuit_breaker().reset(id),
+            Ok(_) => self.breaker.reset(id),
             Err(err) => tracing::warn!(server_id = id, err, "On-demand MCP reconnect failed"),
         }
     }
@@ -1192,24 +1245,13 @@ impl Bridge {
         if let Some(refusal) = crate::middleware::credential_refusal("mcp", tool, &wrapped) {
             return Err(ToolError::NotExecuted(refusal));
         }
-        let hidden = || {
-            ToolError::NotExecuted(format!(
-                "MCP tool '{tool}' on server '{id}' is hidden by the server's exposure setting."
-            ))
-        };
         if resolve_tool_exposure(&self.config_of(id), tool) == "hidden" {
-            return Err(hidden());
+            return Err(hidden(id, tool));
         }
         self.check_access(id, context).await?;
         self.ensure_connected(id).await;
-        let breaker = circuit_breaker();
-        if !breaker.can_call(id) {
-            let st = breaker.state(id);
-            return Err(ToolError::NotExecuted(format!(
-                "MCP server circuit open: {id} (cooldown {}ms remaining)",
-                st["cooldownRemainingMs"]
-            )));
-        }
+        let breaker = &self.breaker;
+        self.circuit_closed(id)?;
         let Some(conn) = self
             .connection(id)
             .filter(|c| c.status() == Status::Connected)
@@ -1219,14 +1261,59 @@ impl Bridge {
                 "MCP server not connected: {id}"
             )));
         };
-        self.check_current(&conn, context).await?;
+        self.call_on(&conn, tool, args, context, from_app).await
+    }
+
+    /// Calls a tool on `conn` and no other connection of its server: for a
+    /// caller that has checked what this one offers.
+    ///
+    /// # Errors
+    /// The request was refused or failed, or `conn` is no longer open.
+    pub async fn call_tool_on(
+        &self,
+        conn: &Arc<Connection>,
+        tool: &str,
+        args: Value,
+    ) -> Result<Value, String> {
+        let wrapped = serde_json::Map::from_iter([("arguments".to_owned(), args.clone())]);
+        if let Some(refusal) = crate::middleware::credential_refusal("mcp", tool, &wrapped) {
+            return Err(refusal);
+        }
+        self.circuit_closed(&conn.id).map_err(|e| e.to_string())?;
+        self.call_on(conn, tool, args, None, false)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    fn circuit_closed(&self, id: &str) -> Result<(), crate::ToolError> {
+        if self.breaker.can_call(id) {
+            return Ok(());
+        }
+        Err(crate::ToolError::NotExecuted(format!(
+            "MCP server circuit open: {id} (cooldown {}ms remaining)",
+            self.breaker.state(id)["cooldownRemainingMs"]
+        )))
+    }
+
+    async fn call_on(
+        &self,
+        conn: &Arc<Connection>,
+        tool: &str,
+        args: Value,
+        context: Option<&crate::ToolContext>,
+        from_app: bool,
+    ) -> Result<Value, crate::ToolError> {
+        use crate::ToolError;
+
+        self.check_current(conn, context).await?;
+        let (id, breaker) = (&conn.id, &self.breaker);
         let other_audience = if from_app {
             !conn.app_may_call(tool)
         } else {
             conn.app_only(tool)
         };
         if resolve_tool_exposure(&conn.server(), tool) == "hidden" || other_audience {
-            return Err(hidden());
+            return Err(hidden(id, tool));
         }
         match conn
             .request(
@@ -1240,7 +1327,12 @@ impl Bridge {
                 Ok(result)
             }
             Err(err) => {
-                breaker.record_failure(id);
+                // A refused request is an answer: the server works.
+                if is_answer(&err) {
+                    breaker.record_success(id);
+                } else {
+                    breaker.record_failure(id);
+                }
                 Err(ToolError::Failed(err))
             }
         }
@@ -1283,9 +1375,19 @@ impl Bridge {
     }
 }
 
+fn hidden(id: &str, tool: &str) -> crate::ToolError {
+    crate::ToolError::NotExecuted(format!(
+        "MCP tool '{tool}' on server '{id}' is hidden by the server's exposure setting."
+    ))
+}
+
 /// The handshake and the catalog (`startConnection`'s try block).
 async fn initialize(conn: &Connection, timeout: Option<Value>) -> Result<(), String> {
     conn.assert_initializing()?;
+    // Whoever gives the whole start a limit does not want a shorter one here.
+    if let Some(ms) = conn.server().get("startTimeoutMs") {
+        conn.rpc.set_timeout(ms)?;
+    }
     let init = conn
         .request(
             "initialize",
@@ -1388,3 +1490,5 @@ async fn read_file(path: &str) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod trouble_tests;
