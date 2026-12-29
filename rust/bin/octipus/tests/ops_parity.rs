@@ -369,7 +369,29 @@ fn doctor_json_matches_node() {
         json!({ "code": o.status.code(), "ok": report["ok"], "checks": report["checks"] })
     };
     let b = sb.rust(&["doctor", "--json"], &vars);
-    assert_eq!(shared(&b), saved::saved("ops", "doctor"));
+    // Node defaulted to `SHELL_SANDBOX=off`; since 2026-12-29 unset means
+    // `auto`, so that one row is checked on its own and left out of the
+    // comparison with the saved answer.
+    let sandbox_row = |report: &mut Value| -> Value {
+        let checks = report["checks"].as_array_mut().unwrap();
+        let at = checks
+            .iter()
+            .position(|c| c["name"] == "Shell sandbox")
+            .unwrap();
+        checks.remove(at)
+    };
+    let (mut rust, mut node) = (shared(&b), saved::saved("ops", "doctor"));
+    let row = sandbox_row(&mut rust);
+    assert_eq!(
+        (&row["status"], &row["detail"]),
+        (&json!("ok"), &json!("auto, using bwrap")),
+        "{row}"
+    );
+    assert_eq!(
+        sandbox_row(&mut node)["detail"],
+        "off — but bwrap is installed, so commands could be confined"
+    );
+    assert_eq!(rust, node);
     // Unknown positional argument.
     assert_eq!(sb.rust(&["doctor", "x"], &vars).status.code(), Some(2));
 }
