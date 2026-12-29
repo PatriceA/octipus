@@ -647,6 +647,54 @@ $$;
 
 
 --
+-- Name: space_change_call_guard(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.space_change_call_guard() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+  moving text[] := ARRAY['state', 'result', 'started_at', 'finished_at'];
+BEGIN
+  IF to_jsonb(NEW) - moving IS DISTINCT FROM to_jsonb(OLD) - moving THEN
+    RAISE EXCEPTION 'The content of a proposed change cannot be changed';
+  END IF;
+  IF NEW.state <> OLD.state AND NOT (OLD.state || '>' || NEW.state = ANY (ARRAY[
+      'pending>started', 'started>done', 'started>failed', 'started>unclear'])) THEN
+    RAISE EXCEPTION 'A call cannot go from % to %', OLD.state, NEW.state;
+  END IF;
+  RETURN NEW;
+END $$;
+
+
+--
+-- Name: space_change_guard(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.space_change_guard() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+  moving text[] := ARRAY['requester_id', 'state', 'state_reason', 'decided_by', 'decided_at', 'comment', 'lease',
+    'lease_until', 'finished_at', 'told_at', 'resolved_by', 'resolved_at', 'happened', 'resolution_note'];
+BEGIN
+  IF to_jsonb(NEW) - moving IS DISTINCT FROM to_jsonb(OLD) - moving
+     OR (NEW.requester_id IS DISTINCT FROM OLD.requester_id AND NEW.requester_id IS NOT NULL)
+     OR (OLD.decided_at IS NOT NULL AND (NEW.decided_at, NEW.comment) IS DISTINCT FROM (OLD.decided_at, OLD.comment))
+     OR (OLD.decided_at IS NOT NULL AND NEW.decided_by IS DISTINCT FROM OLD.decided_by AND NEW.decided_by IS NOT NULL) THEN
+    RAISE EXCEPTION 'The content of a proposed change cannot be changed';
+  END IF;
+  IF NEW.state <> OLD.state AND NOT (OLD.state || '>' || NEW.state = ANY (ARRAY[
+      'waiting>approved', 'waiting>rejected', 'waiting>returned', 'waiting>withdrawn', 'waiting>expired',
+      'waiting>stopped', 'approved>running', 'approved>stopped', 'running>approved', 'running>done',
+      'running>failed', 'running>unclear', 'running>stopped'])) THEN
+    RAISE EXCEPTION 'A change cannot go from % to %', OLD.state, NEW.state;
+  END IF;
+  RETURN NEW;
+END $$;
+
+
+--
 -- Name: task_state_notify(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -3628,6 +3676,66 @@ CREATE TABLE public.skills (
 
 
 --
+-- Name: space_change_calls; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.space_change_calls (
+    change_id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    seq integer NOT NULL,
+    tool text NOT NULL,
+    tool_hash text NOT NULL,
+    arguments text NOT NULL,
+    check_tool text,
+    check_hash text,
+    check_arguments text,
+    before_text text,
+    before_hash text,
+    state text DEFAULT 'pending'::text NOT NULL,
+    result text,
+    started_at timestamp with time zone,
+    finished_at timestamp with time zone,
+    CONSTRAINT space_change_calls_state_chk CHECK ((state = ANY (ARRAY['pending'::text, 'started'::text, 'done'::text, 'failed'::text, 'unclear'::text])))
+);
+
+
+--
+-- Name: space_changes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.space_changes (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    workspace_id uuid NOT NULL,
+    number integer NOT NULL,
+    connection_id uuid NOT NULL,
+    connection_name text NOT NULL,
+    endpoint_revision integer NOT NULL,
+    protection_level smallint NOT NULL,
+    requester_id uuid,
+    session_id uuid NOT NULL,
+    reason text NOT NULL,
+    replaces integer,
+    digest text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    state text DEFAULT 'waiting'::text NOT NULL,
+    state_reason text,
+    decided_by uuid,
+    decided_at timestamp with time zone,
+    comment text,
+    lease uuid,
+    lease_until timestamp with time zone,
+    finished_at timestamp with time zone,
+    told_at timestamp with time zone,
+    resolved_by uuid,
+    resolved_at timestamp with time zone,
+    happened boolean,
+    resolution_note text,
+    CONSTRAINT space_changes_state_chk CHECK ((state = ANY (ARRAY['waiting'::text, 'approved'::text, 'running'::text, 'done'::text, 'failed'::text, 'unclear'::text, 'stopped'::text, 'rejected'::text, 'returned'::text, 'withdrawn'::text, 'expired'::text])))
+);
+
+
+--
 -- Name: space_connection_tools; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -3638,7 +3746,12 @@ CREATE TABLE public.space_connection_tools (
     hash text NOT NULL,
     definition jsonb NOT NULL,
     released_by uuid,
-    released_at timestamp with time zone DEFAULT now() NOT NULL
+    released_at timestamp with time zone DEFAULT now() NOT NULL,
+    mode text DEFAULT 'read'::text NOT NULL,
+    check_tool text,
+    check_arguments jsonb,
+    CONSTRAINT space_connection_tools_check_chk CHECK ((((check_tool IS NULL) = (check_arguments IS NULL)) AND ((mode = 'propose'::text) OR (check_tool IS NULL)))),
+    CONSTRAINT space_connection_tools_mode_chk CHECK ((mode = ANY (ARRAY['read'::text, 'propose'::text])))
 );
 
 
@@ -3658,6 +3771,9 @@ CREATE TABLE public.space_connections (
     paused_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    endpoint_revision integer DEFAULT 1 NOT NULL,
+    change_ttl_hours integer DEFAULT 168 NOT NULL,
+    CONSTRAINT space_connections_change_ttl_chk CHECK (((change_ttl_hours >= 1) AND (change_ttl_hours <= 720))),
     CONSTRAINT space_connections_level_chk CHECK (((protection_level >= 1) AND (protection_level <= 4))),
     CONSTRAINT space_connections_timeout_chk CHECK (((call_timeout_seconds >= 5) AND (call_timeout_seconds <= 600))),
     CONSTRAINT space_connections_transport_chk CHECK ((transport = ANY (ARRAY['stdio'::text, 'http'::text])))
@@ -5428,6 +5544,22 @@ ALTER TABLE ONLY public.skill_topic_assignments
 
 ALTER TABLE ONLY public.skills
     ADD CONSTRAINT skills_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: space_change_calls space_change_calls_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.space_change_calls
+    ADD CONSTRAINT space_change_calls_pkey PRIMARY KEY (change_id, seq);
+
+
+--
+-- Name: space_changes space_changes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.space_changes
+    ADD CONSTRAINT space_changes_pkey PRIMARY KEY (id);
 
 
 --
@@ -7693,6 +7825,41 @@ CREATE INDEX skills_org_id_idx ON public.skills USING btree (org_id);
 
 
 --
+-- Name: space_change_calls_workspace_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX space_change_calls_workspace_idx ON public.space_change_calls USING btree (workspace_id);
+
+
+--
+-- Name: space_changes_number_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX space_changes_number_idx ON public.space_changes USING btree (workspace_id, number);
+
+
+--
+-- Name: space_changes_one_running_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX space_changes_one_running_idx ON public.space_changes USING btree (connection_id) WHERE ((state = 'running'::text) OR ((state = 'unclear'::text) AND (resolved_at IS NULL)));
+
+
+--
+-- Name: space_changes_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX space_changes_open_idx ON public.space_changes USING btree (connection_id, state) WHERE (state = ANY (ARRAY['waiting'::text, 'approved'::text, 'running'::text]));
+
+
+--
+-- Name: space_changes_untold_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX space_changes_untold_idx ON public.space_changes USING btree (session_id) WHERE ((finished_at IS NOT NULL) AND (told_at IS NULL));
+
+
+--
 -- Name: space_connection_tools_workspace_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -8166,6 +8333,20 @@ CREATE TRIGGER sessions_unsettle BEFORE UPDATE OF message_count ON public.sessio
 --
 
 CREATE TRIGGER skill_topic_assignments_cleanup AFTER DELETE ON public.skills FOR EACH ROW EXECUTE FUNCTION public.delete_skill_topic_assignments();
+
+
+--
+-- Name: space_change_calls space_change_calls_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER space_change_calls_guard BEFORE UPDATE ON public.space_change_calls FOR EACH ROW EXECUTE FUNCTION public.space_change_call_guard();
+
+
+--
+-- Name: space_changes space_changes_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER space_changes_guard BEFORE UPDATE ON public.space_changes FOR EACH ROW EXECUTE FUNCTION public.space_change_guard();
 
 
 --
@@ -9875,6 +10056,54 @@ ALTER TABLE ONLY public.skills
 
 ALTER TABLE ONLY public.skills
     ADD CONSTRAINT skills_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: space_change_calls space_change_calls_change_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.space_change_calls
+    ADD CONSTRAINT space_change_calls_change_id_fkey FOREIGN KEY (change_id) REFERENCES public.space_changes(id) ON DELETE CASCADE;
+
+
+--
+-- Name: space_change_calls space_change_calls_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.space_change_calls
+    ADD CONSTRAINT space_change_calls_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: space_changes space_changes_decided_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.space_changes
+    ADD CONSTRAINT space_changes_decided_by_fkey FOREIGN KEY (decided_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: space_changes space_changes_requester_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.space_changes
+    ADD CONSTRAINT space_changes_requester_id_fkey FOREIGN KEY (requester_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: space_changes space_changes_resolved_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.space_changes
+    ADD CONSTRAINT space_changes_resolved_by_fkey FOREIGN KEY (resolved_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: space_changes space_changes_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.space_changes
+    ADD CONSTRAINT space_changes_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
 
 
 --
