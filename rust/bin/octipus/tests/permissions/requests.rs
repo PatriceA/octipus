@@ -93,6 +93,8 @@ const FIELDS: &[(&str, &str)] = &[
     ("changeId", "self_changes"),
     ("createdByAgentId", "agents"),
     ("entryId", "embeddings"),
+    ("guestLinkId", "session_guest_links"),
+    ("guestMessageId", "session_guest_messages"),
     ("id", "documents"),
     ("incidentId", "companion_incidents"),
     ("intoId", "tasks"),

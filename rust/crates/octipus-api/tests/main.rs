@@ -39,6 +39,7 @@ mod gateway_protocol_parity;
 mod gateway_socket_parity;
 mod gateway_ws;
 mod guard_edges;
+mod guest_links;
 mod health_without_node;
 mod ki65_space_turn_tools;
 mod ki65_wasm_hooks_direct;

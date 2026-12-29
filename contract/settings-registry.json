@@ -2522,6 +2522,18 @@
       }
     },
     {
+      "key": "sessions.guestLinks",
+      "category": "sessions",
+      "valueType": "boolean",
+      "defaultValue": true,
+      "description": "Whether owners may share one of their personal chats with a read-only guest link that ends after at most 24 hours. Guests' messages wait for the owner. Off: no link can be made, and links already made stop working.",
+      "isSecret": false,
+      "envVar": "SESSION_GUEST_LINKS",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
       "key": "sessions.retentionDays",
       "category": "sessions",
       "valueType": "number",

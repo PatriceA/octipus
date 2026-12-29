@@ -168,6 +168,8 @@ pub(super) const TABLES: &[(&str, Rule)] = &[
     ("self_changes", Cascade),
     ("session_file_products", Cascade),
     ("session_followups", Cascade),
+    ("session_guest_links", Cascade),
+    ("session_guest_messages", Cascade),
     ("session_instructions", Cascade),
     ("session_pull_requests", Cascade),
     ("session_settle_log", Cascade),

@@ -738,6 +738,7 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let permissions = Some("permissions");
     let auth = Some("auth");
     let calendar = Some("calendar");
+    let guest = Some("guest-links");
     let spend_budgets = Some("spend-budgets");
     let protection = Some("protection");
     let graph = Some("graph");
@@ -1423,6 +1424,38 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("GET", "/api/feeds/calendar/{file}", calendar),
             get(routes::calendar_feed::feed),
+        ),
+        (
+            route("GET", "/api/sessions/{id}/guest-links", guest),
+            get(routes::guest_links::list),
+        ),
+        (
+            route("POST", "/api/sessions/{id}/guest-links", guest),
+            post(routes::guest_links::create),
+        ),
+        (
+            route(
+                "DELETE",
+                "/api/sessions/{id}/guest-links/{guestLinkId}",
+                guest,
+            ),
+            delete(routes::guest_links::revoke),
+        ),
+        (
+            route(
+                "POST",
+                "/api/sessions/{id}/guest-messages/{guestMessageId}",
+                guest,
+            ),
+            post(routes::guest_links::decide),
+        ),
+        (
+            route("GET", "/api/guest/{token}", guest),
+            get(routes::guest_links::read),
+        ),
+        (
+            route("POST", "/api/guest/{token}", guest),
+            post(routes::guest_links::leave),
         ),
         (
             route("POST", "/api/me/workspaces", workspaces),

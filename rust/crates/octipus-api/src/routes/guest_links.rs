@@ -1,0 +1,566 @@
+//! Guest links for a session (ecosystem plan E3): a read-only link to one of
+//! the owner's chats, at `/guest/<token>` in the app, that ends after at most
+//! 24 hours. Whoever has it reads the chat's words, never its tools, files,
+//! thoughts or settings (`GET /api/guest/{token}`), and can leave a message
+//! (`POST /api/guest/{token}`). A guest's message never reaches the agent: it
+//! waits until the owner sends it on as their own or dismisses it.
+//!
+//! The link is the only credential, so only its hash is stored and only the
+//! owner in person makes or revokes one. It covers the owner's personal
+//! chats below protection level 3 and not labelled secret: a space's chat
+//! would keep going to someone who has left the space, and a room is not
+//! one person's to share. Every read checks that again, so a chat moved to a
+//! space or protected later stops being shared. `sessions.guestLinks` turns
+//! the feature off (also for links already made); a policy can lock it.
+
+use std::sync::Arc;
+
+use axum::Extension;
+use axum::body::Bytes;
+use axum::extract::{Path, RawQuery, State};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use octipus_models::js;
+use octipus_security::crypto::{base64url, random_bytes, sha256_hex};
+use serde_json::{Value, json};
+use sqlx::{AssertSqlSafe, PgPool};
+
+use crate::AppState;
+use crate::companion_supervisor::reports::external_chats_allowed;
+use crate::pipeline::workspace::is_uuid;
+use crate::pipeline::{Failure, Principal, Reply};
+use crate::routes::sessions::{find_scoped, is_shared_workspace, may_act};
+
+/// The public API path; the app's page is [`PAGE`].
+pub(crate) const PATH: &str = "/api/guest/";
+const PAGE: &str = "/guest/";
+const SETTING: &str = "sessions.guestLinks";
+/// The longest a link lasts (24 hours), and the most live links one chat has.
+const MAX_MINUTES: i32 = 24 * 60;
+const MAX_LINKS: i64 = 5;
+/// What a guest may leave: the most messages waiting per link, and their size.
+const MAX_WAITING: i64 = 20;
+const MAX_CONTENT: usize = 4_000;
+const MAX_NAME: usize = 60;
+/// Messages a read returns: the latest on the first, the next ones after.
+const FIRST_PAGE: i64 = 100;
+const NEXT_PAGE: i64 = 200;
+
+fn iso(column: &str) -> String {
+    format!(r#"to_char({column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')"#)
+}
+
+fn error(status: StatusCode, message: &str) -> Reply {
+    Reply::status(status, json!({ "error": message }))
+}
+
+fn not_found() -> Reply {
+    error(StatusCode::NOT_FOUND, "Not found")
+}
+
+/// Whether guest links are on (`sessions.guestLinks`, on by default).
+async fn enabled(state: &AppState) -> bool {
+    let Some(native) = state.native.as_ref() else {
+        return false;
+    };
+    native
+        .settings()
+        .current()
+        .await
+        .and_then(|s| s.service.get(SETTING).cloned())
+        .is_none_or(|v| js::truthy(&v))
+}
+
+fn signed_in(p: &Principal) -> Result<&str, Reply> {
+    p.user
+        .as_ref()
+        .map(|u| u.id.as_str())
+        .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "Authentication required"))
+}
+
+/// The owner of the chat `sid`, or the answer for someone who is not.
+async fn owner<'p>(
+    db: &PgPool,
+    p: &'p Principal,
+    sid: &str,
+) -> Result<Result<&'p str, Reply>, Failure> {
+    let user = match signed_in(p) {
+        Ok(user) => user,
+        Err(reply) => return Ok(Err(reply)),
+    };
+    let session = find_scoped(db, p, sid).await?;
+    if !may_act(session.as_ref(), user) {
+        return Ok(Err(not_found()));
+    }
+    Ok(Ok(user))
+}
+
+/// `GET /api/sessions/{id}/guest-links`: the chat's live links (never the
+/// links themselves, which cannot be read back) and the guests' messages
+/// waiting for the owner.
+pub(crate) async fn list(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(sid): Path<String>,
+) -> Result<Reply, Failure> {
+    let db = state.db()?;
+    if let Err(reply) = owner(db, &p, &sid).await? {
+        return Ok(reply);
+    }
+    let links: String = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT coalesce(json_agg(json_build_object('id', l.id, 'createdAt', {}, 'expiresAt', {},
+                  'lastReadAt', {}) ORDER BY l.created_at DESC), '[]')::text
+           FROM session_guest_links l
+          WHERE l.session_id = $1::uuid AND l.revoked_at IS NULL AND l.expires_at > now()",
+        iso("l.created_at"),
+        iso("l.expires_at"),
+        iso("l.last_read_at"),
+    )))
+    .bind(&sid)
+    .fetch_one(db)
+    .await?;
+    let messages = waiting(db, &sid).await?;
+    Ok(Reply::ok(json!({
+        "enabled": enabled(&state).await,
+        "links": serde_json::from_str::<Value>(&links).unwrap_or_default(),
+        "messages": messages,
+    })))
+}
+
+async fn waiting(db: &PgPool, sid: &str) -> Result<Value, Failure> {
+    let rows: String = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT coalesce(json_agg(json_build_object('id', g.id, 'linkId', g.link_id,
+                  'guestName', g.guest_name, 'content', g.content, 'createdAt', {})
+                  ORDER BY g.created_at, g.id), '[]')::text
+           FROM session_guest_messages g
+          WHERE g.session_id = $1::uuid AND g.status = 'waiting'",
+        iso("g.created_at"),
+    )))
+    .bind(sid)
+    .fetch_one(db)
+    .await?;
+    Ok(serde_json::from_str(&rows).unwrap_or_default())
+}
+
+/// `POST /api/sessions/{id}/guest-links` `{ hours? }`: a new link, shown once.
+pub(crate) async fn create(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(sid): Path<String>,
+    body: Bytes,
+) -> Result<Reply, Failure> {
+    let user = match signed_in(&p) {
+        Ok(user) => user,
+        Err(reply) => return Ok(reply),
+    };
+    // The link reads the chat with no sign-in: not an API token, an agent or
+    // an admin acting as the owner.
+    if !p.is_in_person_write() {
+        return Ok(error(
+            StatusCode::FORBIDDEN,
+            "Sign in to the app to share a chat",
+        ));
+    }
+    if !enabled(&state).await {
+        return Ok(error(
+            StatusCode::FORBIDDEN,
+            "Guest links are turned off on this server",
+        ));
+    }
+    let db = state.db()?;
+    let Some(session) = find_scoped(db, &p, &sid)
+        .await?
+        .filter(|s| may_act(Some(s), user))
+    else {
+        return Ok(not_found());
+    };
+    let s = &session.0;
+    if is_shared_workspace(db, s["workspaceId"].as_str()).await? {
+        return Ok(error(
+            StatusCode::FORBIDDEN,
+            "A space's chats cannot be shared with a guest link",
+        ));
+    }
+    if !external_chats_allowed(s["protectionLevel"].as_i64(), &s["flowLabel"]) {
+        return Ok(error(
+            StatusCode::FORBIDDEN,
+            "This chat is protected and cannot be shared",
+        ));
+    }
+    let minutes = minutes(&body)?;
+    // The chat's row is held while counting, so two requests at once cannot
+    // both pass the limit.
+    let mut tx = db.begin().await?;
+    let one_person: Option<bool> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT {ONE_PERSON} FROM sessions s WHERE s.id = $1::uuid FOR UPDATE"
+    )))
+    .bind(&sid)
+    .fetch_optional(&mut *tx)
+    .await?;
+    match one_person {
+        None => return Ok(not_found()),
+        Some(false) => {
+            return Ok(error(
+                StatusCode::FORBIDDEN,
+                "A group's or a room's chat cannot be shared with a guest link",
+            ));
+        }
+        Some(true) => {}
+    }
+    let live: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM session_guest_links
+          WHERE session_id = $1::uuid AND revoked_at IS NULL AND expires_at > now()",
+    )
+    .bind(&sid)
+    .fetch_one(&mut *tx)
+    .await?;
+    if live >= MAX_LINKS {
+        return Ok(error(
+            StatusCode::CONFLICT,
+            "This chat has as many guest links as it may; revoke one first",
+        ));
+    }
+    let token = base64url(&random_bytes::<32>().map_err(|e| Failure::internal(e.to_string()))?);
+    let row: (String, String) = sqlx::query_as(AssertSqlSafe(format!(
+        "INSERT INTO session_guest_links (session_id, created_by, token_hash, expires_at)
+         VALUES ($1::uuid, $2::uuid, $3, now() + make_interval(mins => $4::int))
+         RETURNING id::text, {}",
+        iso("expires_at")
+    )))
+    .bind(&sid)
+    .bind(user)
+    .bind(sha256_hex(token.as_bytes()))
+    .bind(minutes)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let path = format!("{PAGE}{token}");
+    let url = super::calendar_feed::public_url(&state)
+        .await
+        .map(|base| format!("{}{path}", base.trim_end_matches('/')));
+    Ok(Reply::ok(json!({
+        "id": row.0, "expiresAt": row.1, "path": path, "url": url,
+    })))
+}
+
+/// How long a new link lasts, from the body's `hours`: 1 minute to 24
+/// hours, 24 when not given.
+fn minutes(body: &Bytes) -> Result<i32, Failure> {
+    let hours = if body.is_empty() {
+        None
+    } else {
+        let parsed: Value =
+            serde_json::from_slice(body).map_err(|_| Failure::Validation("body".into()))?;
+        match &parsed["hours"] {
+            Value::Null => None,
+            Value::Number(n) => Some(
+                n.as_f64()
+                    .ok_or_else(|| Failure::Validation("hours".into()))?,
+            ),
+            _ => return Err(Failure::Validation("hours".into())),
+        }
+    };
+    #[allow(clippy::cast_possible_truncation)]
+    Ok(hours.map_or(MAX_MINUTES, |h| {
+        (h * 60.0).round().clamp(1.0, f64::from(MAX_MINUTES)) as i32
+    }))
+}
+
+/// `DELETE /api/sessions/{id}/guest-links/{guestLinkId}`: the link stops working.
+/// Its guests' waiting messages stay for the owner.
+pub(crate) async fn revoke(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path((sid, link)): Path<(String, String)>,
+) -> Result<Reply, Failure> {
+    let user = match signed_in(&p) {
+        Ok(user) => user,
+        Err(reply) => return Ok(reply),
+    };
+    if !p.is_in_person_write() {
+        return Ok(error(
+            StatusCode::FORBIDDEN,
+            "Sign in to the app to change a guest link",
+        ));
+    }
+    let db = state.db()?;
+    let session = find_scoped(db, &p, &sid).await?;
+    if !may_act(session.as_ref(), user) || !is_uuid(&link) {
+        return Ok(not_found());
+    }
+    let done = sqlx::query(
+        "UPDATE session_guest_links SET revoked_at = now()
+          WHERE id = $1::uuid AND session_id = $2::uuid AND revoked_at IS NULL",
+    )
+    .bind(&link)
+    .bind(&sid)
+    .execute(db)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Ok(not_found());
+    }
+    Ok(Reply::ok(json!({ "success": true })))
+}
+
+/// `POST /api/sessions/{id}/guest-messages/{guestMessageId}` `{ status }`: the
+/// owner took a guest's message (`sent`, then sends it as their own) or
+/// dismissed it. A message already decided is a 404.
+pub(crate) async fn decide(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path((sid, message)): Path<(String, String)>,
+    body: Bytes,
+) -> Result<Reply, Failure> {
+    let db = state.db()?;
+    if let Err(reply) = owner(db, &p, &sid).await? {
+        return Ok(reply);
+    }
+    let parsed: Value =
+        serde_json::from_slice(&body).map_err(|_| Failure::Validation("body".into()))?;
+    let Some(status @ ("sent" | "dismissed")) = parsed["status"].as_str() else {
+        return Err(Failure::Validation("status".into()));
+    };
+    if !is_uuid(&message) {
+        return Ok(not_found());
+    }
+    let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "UPDATE session_guest_messages SET status = $3, decided_at = now()
+          WHERE id = $1::uuid AND session_id = $2::uuid AND status = 'waiting'
+          RETURNING json_build_object('id', id, 'guestName', guest_name, 'content', content,
+                    'status', status, 'createdAt', {})::text",
+        iso("created_at")
+    )))
+    .bind(&message)
+    .bind(&sid)
+    .bind(status)
+    .fetch_optional(db)
+    .await?;
+    Ok(match row {
+        Some(row) => Reply::ok(serde_json::from_str(&row).unwrap_or_default()),
+        None => not_found(),
+    })
+}
+
+/// A live link: `(link id, session id, title, expiresAt)`.
+type Live = (String, String, Option<String>, String);
+
+/// A chat of one person only: not a group channel's conversation and not a
+/// remote space's room (as `learning::session_audience` tells them apart),
+/// whose words belong to more people than the owner.
+const ONE_PERSON: &str = "s.group_channel_id IS NULL
+    AND coalesce(s.context->'remoteRoom', 'null'::jsonb)
+        IN ('null'::jsonb, 'false'::jsonb, '0'::jsonb, '\"\"'::jsonb)";
+
+/// The link `token` while it may be used. A link that was never made, was
+/// revoked or has expired, of a chat no longer shareable or of an account
+/// turned off, is the same `None`.
+async fn live(db: &PgPool, token: &str, read: bool) -> Result<Option<Live>, Failure> {
+    if token.len() != 43
+        || !token
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+    {
+        return Ok(None);
+    }
+    let touch = if read { "now()" } else { "l.last_read_at" };
+    Ok(sqlx::query_as(AssertSqlSafe(format!(
+        "UPDATE session_guest_links l SET last_read_at = {touch}
+           FROM sessions s JOIN users u ON u.id = s.user_id
+           LEFT JOIN workspaces w ON w.id = s.workspace_id
+          WHERE l.token_hash = $1 AND l.revoked_at IS NULL AND l.expires_at > now()
+            AND s.id = l.session_id AND s.user_id = l.created_by AND s.kind = 'chat'
+            AND u.is_active AND u.kind = 'local' AND coalesce(w.kind, 'personal') = 'personal'
+            AND coalesce(s.protection_level, 1) < 3
+            AND coalesce(s.flow_label ->> 'secret', '') IN ('', 'false', '0')
+            AND {ONE_PERSON}
+          RETURNING l.id::text, l.session_id::text, s.title, {}",
+        iso("l.expires_at")
+    )))
+    .bind(sha256_hex(token.as_bytes()))
+    .fetch_optional(db)
+    .await?)
+}
+
+/// A guest's answer: never cached, never indexed, and no referrer that would
+/// carry the link to another site.
+fn private(reply: Reply) -> Response {
+    let mut res = reply.into_response();
+    for (name, value) in [
+        (header::CACHE_CONTROL, "private, no-store"),
+        (header::REFERRER_POLICY, "no-referrer"),
+        (
+            header::HeaderName::from_static("x-robots-tag"),
+            "noindex, nofollow",
+        ),
+    ] {
+        res.headers_mut()
+            .insert(name, HeaderValue::from_static(value));
+    }
+    res
+}
+
+fn gone() -> Response {
+    private(not_found())
+}
+
+/// `GET /api/guest/{token}?after=<messageId>`: the chat's title and words.
+/// Without `after`, its latest messages; with it, the ones that came since.
+/// Only the user's and the agent's text: no tool calls, tool output, system
+/// rows, files or metadata.
+pub(crate) async fn read(
+    State(state): State<Arc<AppState>>,
+    Path(token): Path<String>,
+    RawQuery(query): RawQuery,
+) -> Result<Response, Failure> {
+    if !enabled(&state).await {
+        return Ok(gone());
+    }
+    let db = state.db()?;
+    let Some((link, sid, title, expires)) = live(db, &token, true).await? else {
+        return Ok(gone());
+    };
+    let after = query.as_deref().and_then(|q| {
+        url::form_urlencoded::parse(q.as_bytes())
+            .find(|(k, _)| k == "after")
+            .map(|(_, v)| v.into_owned())
+    });
+    let after = after.filter(|a| is_uuid(a));
+    let words = "m.session_id = $1::uuid AND m.role IN ('user', 'assistant')
+        AND coalesce(m.metadata->>'visibility', 'visible') <> 'internal'
+        AND coalesce(m.content, '') <> ''";
+    let row = |m: &str| {
+        format!(
+            "json_build_object('id', {m}.id, 'role', {m}.role, 'content', {m}.content, 'createdAt', {})",
+            iso(&format!("{m}.created_at"))
+        )
+    };
+    let messages: String = if let Some(after) = &after {
+        sqlx::query_scalar(AssertSqlSafe(format!(
+            "SELECT coalesce(json_agg({} ORDER BY x.created_at, x.id), '[]')::text FROM (
+               SELECT m.* FROM messages m, messages a
+                WHERE {words} AND a.id = $2::uuid AND a.session_id = m.session_id
+                  AND (m.created_at, m.id) > (a.created_at - interval '1 minute', a.id)
+                  AND m.id <> a.id
+                ORDER BY m.created_at, m.id LIMIT {NEXT_PAGE}) x",
+            row("x")
+        )))
+        .bind(&sid)
+        .bind(after)
+        .fetch_one(db)
+        .await?
+    } else {
+        sqlx::query_scalar(AssertSqlSafe(format!(
+            "SELECT coalesce(json_agg({} ORDER BY x.created_at, x.id), '[]')::text FROM (
+               SELECT m.* FROM messages m WHERE {words}
+                ORDER BY m.created_at DESC, m.id DESC LIMIT {FIRST_PAGE}) x",
+            row("x")
+        )))
+        .bind(&sid)
+        .fetch_one(db)
+        .await?
+    };
+    let waiting: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM session_guest_messages WHERE link_id = $1::uuid AND status = 'waiting'",
+    )
+    .bind(&link)
+    .fetch_one(db)
+    .await?;
+    Ok(private(Reply::ok(json!({
+        "title": title,
+        "expiresAt": expires,
+        "messages": serde_json::from_str::<Value>(&messages).unwrap_or_default(),
+        "waiting": waiting,
+    }))))
+}
+
+/// `POST /api/guest/{token}` `{ name?, content }`: a guest's message, kept for
+/// the owner. It never reaches the agent on its own.
+pub(crate) async fn leave(
+    State(state): State<Arc<AppState>>,
+    Path(token): Path<String>,
+    body: Bytes,
+) -> Result<Response, Failure> {
+    if !enabled(&state).await {
+        return Ok(gone());
+    }
+    let db = state.db()?;
+    let Some((link, sid, _, _)) = live(db, &token, false).await? else {
+        return Ok(gone());
+    };
+    let parsed: Value =
+        serde_json::from_slice(&body).map_err(|_| Failure::Validation("body".into()))?;
+    let content = lines(parsed["content"].as_str().unwrap_or_default());
+    let content = content.trim();
+    if content
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return Ok(private(error(
+            StatusCode::BAD_REQUEST,
+            "A message is text only",
+        )));
+    }
+    if content.is_empty() || content.chars().count() > MAX_CONTENT {
+        return Ok(private(error(
+            StatusCode::BAD_REQUEST,
+            &format!("A message has 1 to {MAX_CONTENT} characters"),
+        )));
+    }
+    let name = parsed["name"].as_str().map(str::trim).unwrap_or_default();
+    let name = if name.is_empty() { "Guest" } else { name };
+    if name.chars().count() > MAX_NAME
+        || name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+    {
+        return Ok(private(error(
+            StatusCode::BAD_REQUEST,
+            &format!("A name has at most {MAX_NAME} characters"),
+        )));
+    }
+    // The link's row is held while counting, so two guests posting at once
+    // cannot both pass the limit.
+    let mut tx = db.begin().await?;
+    sqlx::query("SELECT 1 FROM session_guest_links WHERE id = $1::uuid FOR UPDATE")
+        .bind(&link)
+        .execute(&mut *tx)
+        .await?;
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM session_guest_messages WHERE link_id = $1::uuid AND status = 'waiting'",
+    )
+    .bind(&link)
+    .fetch_one(&mut *tx)
+    .await?;
+    let id: Option<String> = if count < MAX_WAITING {
+        Some(
+            sqlx::query_scalar(
+                "INSERT INTO session_guest_messages (link_id, session_id, guest_name, content)
+                 VALUES ($1::uuid, $2::uuid, $3, $4) RETURNING id::text",
+            )
+            .bind(&link)
+            .bind(&sid)
+            .bind(name)
+            .bind(content)
+            .fetch_one(&mut *tx)
+            .await?,
+        )
+    } else {
+        None
+    };
+    tx.commit().await?;
+    let Some(id) = id else {
+        return Ok(private(error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Enough messages are waiting for the owner; try again once they have read them",
+        )));
+    };
+    Ok(private(Reply::ok(json!({ "id": id, "status": "waiting" }))))
+}
+
+/// `text` with every line ending as `\n`: CR LF, a lone CR, NEL and the
+/// Unicode line and paragraph separators. The owner's page quotes a guest's
+/// message line by line, so no line may end in a way it does not see.
+fn lines(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace(['\r', '\u{85}', '\u{2028}', '\u{2029}'], "\n")
+}
