@@ -39,6 +39,7 @@ interface Document {
   ocrText?: string;
   storagePath?: string;
   metadata?: Record<string, unknown>;
+  processingError?: string;
   createdAt: string;
   processedAt?: string | null;
 }
@@ -76,7 +77,7 @@ function getStatusColor(status: string): string {
 }
 
 function DocumentFailure({ document, className }: { document: Document; className?: string }) {
-  const reason = document.metadata?.error;
+  const reason = document.processingError ?? document.metadata?.error;
   if (document.status !== 'failed' || typeof reason !== 'string' || !reason) return null;
   return <p className={cn('text-sm text-error break-words', className)}>{reason}</p>;
 }

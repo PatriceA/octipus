@@ -31,7 +31,7 @@ test.describe('documents page', () => {
         size: 1024,
         status: 'failed',
         createdAt: '2026-12-29T12:00:00Z',
-        metadata: { error: 'Spreadsheet "Finance.xlsx" is incomplete. Unreadable sheets: "Actuals".' },
+        processingError: 'Spreadsheet "Finance.xlsx" is incomplete. Unreadable sheets: "Actuals".',
       }],
       queue: { queueLength: 0, isProcessing: false },
     }));
