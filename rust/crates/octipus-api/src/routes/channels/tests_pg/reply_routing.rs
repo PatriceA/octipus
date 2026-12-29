@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::super::inbound::{Inbound, route};
 use super::super::registry::{self, Channel, Outbound};
-use super::{Rig, USER, common, rig, seed};
+use super::{ReplyGate, Rig, USER, common, rig_with_reply_gate, seed};
 use crate::approvals::Ask;
 
 const MAIL: &str = "u@example.test";
@@ -56,13 +56,24 @@ struct World {
 
 impl World {
     async fn start(autonomy: &str) -> Self {
+        Self::start_with(autonomy, None).await
+    }
+
+    /// The model holds its first answer to a message containing "Bridged
+    /// question" until the returned gate is released: the turn is running.
+    async fn gated(autonomy: &str) -> (Self, ReplyGate) {
+        let gate = ReplyGate::default();
+        (Self::start_with(autonomy, Some(gate.clone())).await, gate)
+    }
+
+    async fn start_with(autonomy: &str, gate: Option<ReplyGate>) -> Self {
         let (pg, _, db) = common::start_pg().await;
         seed(&db).await;
         sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('modules.enabled', '[\"channels\"]', 'json', 'test')")
             .execute(&db)
             .await
             .unwrap();
-        let rig = rig(&db).await;
+        let rig = rig_with_reply_gate(&db, gate).await;
         registry::register(Arc::clone(&rig.channel));
         let ws = crate::pipeline::workspace::ensure_personal_default(&db, USER)
             .await
@@ -177,6 +188,72 @@ impl World {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         None
+    }
+
+    /// Queues Companion's work for the routine: the owner's reply from
+    /// Telegram chat 42, handed on.
+    async fn delegate(&self, message: &str) {
+        let goal: String = sqlx::query_scalar(
+            "INSERT INTO companion_goals (user_id, workspace_id, request_key, title, request, outcome,
+               acceptance_criteria, state)
+             SELECT user_id, workspace_id, gen_random_uuid(), 'Brief', 'Brief', 'Brief', '[\"done\"]', 'active'
+               FROM sessions WHERE id = $1::uuid RETURNING id::text",
+        )
+        .bind(&self.routine)
+        .fetch_one(&self.db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO companion_session_links (goal_id, session_id, purpose) VALUES ($1::uuid, $2::uuid, 'work')",
+        )
+        .bind(&goal)
+        .bind(&self.routine)
+        .execute(&self.db)
+        .await
+        .unwrap();
+        let basis = json!({
+            "source": "owner_message", "quote": "rerun the brief",
+            "replyTo": { "session": self.routine, "channel": "telegram", "chat": "42" },
+        });
+        sqlx::query(
+            "INSERT INTO companion_actions (goal_id, request_key, session_id, kind, message, basis)
+             VALUES ($1::uuid, gen_random_uuid(), $2::uuid, 'message_session', $3, $4::jsonb)",
+        )
+        .bind(&goal)
+        .bind(&self.routine)
+        .bind(message)
+        .bind(basis.to_string())
+        .execute(&self.db)
+        .await
+        .unwrap();
+    }
+
+    /// The Telegram messages so far that ask for an approval: chat and text.
+    async fn approval_posts(&self) -> Vec<(String, String)> {
+        for _ in 0..100 {
+            let posts: Vec<(String, String)> = self
+                .rig
+                .sent
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(method, _)| method == "sendMessage")
+                .filter_map(|(_, body)| {
+                    let text = body["text"].as_str()?;
+                    text.to_lowercase().contains("approval").then(|| {
+                        let chat = body["chat_id"].to_string().replace('"', "");
+                        (chat, text.to_owned())
+                    })
+                })
+                .collect();
+            if !posts.is_empty() {
+                // Time for a second destination to be posted to.
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                return posts;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        Vec::new()
     }
 
     fn stop(self) {
@@ -394,38 +471,7 @@ async fn companions_row_records_what_the_owner_answered() {
 #[tokio::test]
 async fn a_delegated_replys_answer_reaches_the_chat() {
     let world = World::start("coordinate").await;
-    let goal: String = sqlx::query_scalar(
-        "INSERT INTO companion_goals (user_id, workspace_id, request_key, title, request, outcome,
-           acceptance_criteria, state)
-         SELECT user_id, workspace_id, gen_random_uuid(), 'Brief', 'Brief', 'Brief', '[\"done\"]', 'active'
-           FROM sessions WHERE id = $1::uuid RETURNING id::text",
-    )
-    .bind(&world.routine)
-    .fetch_one(&world.db)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO companion_session_links (goal_id, session_id, purpose) VALUES ($1::uuid, $2::uuid, 'work')",
-    )
-    .bind(&goal)
-    .bind(&world.routine)
-    .execute(&world.db)
-    .await
-    .unwrap();
-    let basis = json!({
-        "source": "owner_message", "quote": "rerun the brief",
-        "replyTo": { "session": world.routine, "channel": "telegram", "chat": "42" },
-    });
-    sqlx::query(
-        "INSERT INTO companion_actions (goal_id, request_key, session_id, kind, message, basis)
-         VALUES ($1::uuid, gen_random_uuid(), $2::uuid, 'message_session', 'Rerun the brief', $3::jsonb)",
-    )
-    .bind(&goal)
-    .bind(&world.routine)
-    .bind(basis.to_string())
-    .execute(&world.db)
-    .await
-    .unwrap();
+    world.delegate("Rerun the brief").await;
     crate::companion_dispatch::tick(&world.rig.state)
         .await
         .unwrap();
@@ -454,6 +500,27 @@ async fn a_delegated_replys_answer_reaches_the_chat() {
             world.routine.clone()
         ))
     );
+    world.stop();
+}
+
+/// While Companion's handed-on reply runs, the session's approvals are asked
+/// in the chat the reply came from, and only there.
+#[tokio::test]
+async fn approvals_of_a_delegated_turn_are_asked_in_the_replys_chat() {
+    let (world, gate) = World::gated("coordinate").await;
+    world.delegate("Rerun the brief (Bridged question)").await;
+    crate::companion_dispatch::tick(&world.rig.state)
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(20), gate.0.notified())
+        .await
+        .expect("the delegated turn did not reach the model");
+    let waiting = world.ask(&world.routine, "Send the rerun brief?");
+    let posts = world.approval_posts().await;
+    let chats: Vec<&str> = posts.iter().map(|(chat, _)| chat.as_str()).collect();
+    assert_eq!(chats, ["42"], "{posts:?}");
+    gate.1.notify_one();
+    waiting.abort();
     world.stop();
 }
 
