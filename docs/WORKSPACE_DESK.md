@@ -6,6 +6,12 @@ session, a recent conversation and Today when available. **Project home** shows
 the Companion conversation and your threads. Shared and remote workspaces respect the
 current space and its permissions.
 
+**Start a chat** opens an empty conversation. Type or attach a file there and
+check your draft before sending. Use **Development options** to choose a project
+for a new conversation. An unsent session appears as **Continue your draft**.
+When work is waiting, **Needs you** opens Today with requests from across your
+personal workspaces.
+
 Use the window placement controls to preview a position before committing.
 On smaller screens the window switcher keeps other views available.
 Notes uses the width of its own window to switch between the list and editor.
