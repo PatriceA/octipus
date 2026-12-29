@@ -6,6 +6,7 @@ without forcing strict semver — Octipus is pre-1.0; "minor" / "major"
 labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
+
 ### Documents
 
 - Documents and chat attachments report incomplete Excel workbooks and name
@@ -19,6 +20,8 @@ labels reflect blast radius, not contract guarantees.
 
 - Searchable Help in the workspace header offers guides for the current page
   and links to the destinations the user can open.
+- Open a practice report from the budget guide in Help. Chat export downloads
+  use the selected workspace and show an error if the download fails.
 - Workspace search shows existing content, permitted pages and help before creation actions. Use the arrow keys to move through results.
 - On the desktop, **Start a chat** opens a general draft directly. **Development options** keeps the project picker available. A **Needs you** count links to Today.
 - Run history now distinguishes queued notifications from sent messages and links to the agent that started. Failed history loads and unconfirmed automation changes show an error.
@@ -44,7 +47,6 @@ labels reflect blast radius, not contract guarantees.
   focuses the current step or its validation error. Host setup distinguishes
   an incomplete installation from an unavailable status check.
 - Try sample tasks from Getting started. Seven examples include expected results and a monthly finance draft with practice CSV files.
-
 - The setup guide reports blocked work and who can resolve it, checks server
   state before saving completion, and reports chat assignment, connection
   tests, document search and background prerequisites separately.

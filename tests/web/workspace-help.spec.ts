@@ -173,7 +173,7 @@ test('every guide link opens an existing page in a fully enabled personal worksp
   const hrefs = await help.getByRole('link').evaluateAll(links => [...new Set(links.map(link => link.getAttribute('href') ?? ''))].sort());
   expect(hrefs).toEqual([
     '/agents/history', '/agents/triggers', '/cases', '/chat', '/contacts', '/documents', '/email', '/hooks', '/knowledge',
-    '/models', '/notifications', '/permissions', '/records', '/settings?tab=environments', '/settings?tab=health',
+    '/models', '/notifications', '/onboarding?view=examples&task=finance', '/permissions', '/records', '/settings?tab=environments', '/settings?tab=health',
     '/settings?tab=integrations', '/settings?tab=mailboxes', '/settings?tab=modules', '/settings?tab=security', '/topics',
   ]);
   await help.getByRole('button', { name: 'Close Help' }).click();
@@ -181,7 +181,8 @@ test('every guide link opens an existing page in a fully enabled personal worksp
     await test.step(href, async () => {
       await page.goto(href);
       await expect(page.getByRole('main', { name: 'Page content' })).toBeVisible();
-      const marker = href === '/chat' ? page.getByRole('button', { name: 'Attach files' })
+      const marker = href.includes('view=examples') ? page.getByRole('heading', { name: 'Try a sample task' })
+        : href === '/chat' ? page.getByRole('button', { name: 'Attach files' })
         : page.getByRole('navigation', { name: 'Page location' });
       await expect(marker).toBeAttached();
       if (href === '/chat') await expect(page).toHaveURL(url => url.pathname === href);

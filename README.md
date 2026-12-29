@@ -111,6 +111,8 @@ use `octi update` for subsequent updates.
   related to the current page. Search for tasks like “compare budget and
   actuals”, “connect Outlook” or “why is this waiting?” Links follow the
   current workspace, your access and the features enabled on the installation.
+  [Practice a monthly report](docs/DAILY-WORK.md) with sample files and learn
+  how to check the result and find it again.
 
 The [roadmap](ROADMAP.md) tracks upcoming work. The
 [changelog](CHANGELOG.md) covers shipped changes and upgrade notes.

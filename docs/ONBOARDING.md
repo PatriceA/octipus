@@ -7,7 +7,8 @@ unavailable status gives you a way to retry the check.
 
 ## Getting started as a member
 
-From the Desktop or the launcher, open **Getting started** (`/onboarding`).
+Open **Getting started** from the Desktop or the launcher (`/onboarding`).
+When chat needs attention the Desktop link can say **Get help starting a chat**.
 If your account or personal workspace has a chat model assigned, choose a first task, such as
 **Plan my week**, or **Ask something else**. Choosing a task fills in a draft.
 Review or edit the request before you send it. Model assignment is checked
@@ -15,14 +16,20 @@ when the guide opens. If the workspace's model is unavailable, you can
 change it in **Workspace setup**. The first message uses the model
 selected for the conversation.
 
-If chat needs a model, ask your Octipus administrator for access to a shared
-model. If you have your own provider credentials, open **My models** to add
-a personal model and assign it to the everyday lane. Once you have access,
+If chat needs a model, follow the instructions for your account. For shared
+models, ask your Octipus administrator for access. If your account uses
+its own models, open **My models** to add a personal model with your
+provider credentials and assign it to the everyday lane. Once you have access,
 use **Recheck chat access**. The personal setup links take you to account
 connections, workspace setup and any enabled mail or channel settings.
 Open **Personal setup guide** to review optional connections, workspaces
 and agents for your account.
 Use the Desktop's workspace switcher to create or switch workspaces.
+
+Choose **Try a sample task in finance, office work or another area** to
+see an example and check the expected answer even before you have chat
+access. [Practice a monthly report](DAILY-WORK.md) walks through the files,
+draft and review.
 
 ## Setup guide for administrators
 
