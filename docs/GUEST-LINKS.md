@@ -80,6 +80,7 @@ Your own personal chats. These cannot be shared:
   someone who has left it;
 - rooms, a group channel's conversation (a Telegram group, for example) and a
   remote space's room, since their words are not only yours;
+- Companion's own supervisor chat;
 - chats at protection level 3 or higher, or labelled secret
   ([PROTECTION-LEVELS.md](PROTECTION-LEVELS.md)).
 

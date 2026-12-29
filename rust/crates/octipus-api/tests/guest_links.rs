@@ -858,3 +858,35 @@ async fn thinking_is_not_shown() {
         ]
     );
 }
+
+#[tokio::test]
+async fn companions_supervisor_chat_is_not_shared() {
+    let (_pg, pool, app) = setup().await;
+    let (_, guest) = link(&app, Value::Null).await;
+    let get = || async { send(&app, "GET", &guest, None, Value::Null).await.0 };
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO companion_settings (user_id, workspace_id, enabled, supervisor_session_id)
+             VALUES ('{ALICE}', '{HOME}', true, '{CHAT}')"
+        ),
+    )
+    .await;
+    assert_eq!(get().await, StatusCode::NOT_FOUND);
+    let (status, _, _) = send(&app, "POST", &guest, None, json!({ "content": "hi" })).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body, _) = send(&app, "POST", &links(CHAT), Some("alice"), Value::Null).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    // A former one still holds what it supervised.
+    exec(
+        &pool,
+        &format!(
+            "DELETE FROM companion_settings;
+             UPDATE sessions SET context = '{{\"companionSupervisor\":{{}}}}' WHERE id = '{CHAT}'"
+        ),
+    )
+    .await;
+    assert_eq!(get().await, StatusCode::NOT_FOUND);
+    let (status, body, _) = send(&app, "POST", &links(CHAT), Some("alice"), Value::Null).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}

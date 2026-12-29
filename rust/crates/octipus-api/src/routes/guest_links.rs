@@ -198,21 +198,27 @@ pub(crate) async fn create(
     // The chat's row is held while counting, so two requests at once cannot
     // both pass the limit.
     let mut tx = db.begin().await?;
-    let one_person: Option<bool> = sqlx::query_scalar(AssertSqlSafe(format!(
-        "SELECT {ONE_PERSON} FROM sessions s WHERE s.id = $1::uuid FOR UPDATE"
+    let kind: Option<(bool, bool)> = sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT {ONE_PERSON}, {NOT_COMPANION} FROM sessions s WHERE s.id = $1::uuid FOR UPDATE"
     )))
     .bind(&sid)
     .fetch_optional(&mut *tx)
     .await?;
-    match one_person {
+    match kind {
         None => return Ok(not_found()),
-        Some(false) => {
+        Some((false, _)) => {
             return Ok(error(
                 StatusCode::FORBIDDEN,
                 "A group's or a room's chat cannot be shared with a guest link",
             ));
         }
-        Some(true) => {}
+        Some((true, false)) => {
+            return Ok(error(
+                StatusCode::FORBIDDEN,
+                "Companion's own chat cannot be shared with a guest link",
+            ));
+        }
+        Some((true, true)) => {}
     }
     let live: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM session_guest_links
@@ -375,6 +381,13 @@ const ONE_PERSON: &str = "s.group_channel_id IS NULL
     AND coalesce(s.context->'remoteRoom', 'null'::jsonb)
         IN ('null'::jsonb, 'false'::jsonb, '0'::jsonb, '\"\"'::jsonb)";
 
+/// Not Companion's supervisor chat, now or before (as its threads tell them
+/// apart): it holds what Companion watched across the owner's work.
+const NOT_COMPANION: &str = "NOT EXISTS (SELECT 1 FROM companion_settings c
+        WHERE c.supervisor_session_id = s.id)
+    AND coalesce(s.context->'companionSupervisor', 'false'::jsonb)
+        IN ('false'::jsonb, 'null'::jsonb)";
+
 /// The link `token` while it may be used. A link that was never made, was
 /// revoked or has expired, of a chat no longer shareable or of an account
 /// turned off, is the same `None`.
@@ -396,7 +409,7 @@ async fn live(db: &PgPool, token: &str, read: bool) -> Result<Option<Live>, Fail
             AND u.is_active AND u.kind = 'local' AND coalesce(w.kind, 'personal') = 'personal'
             AND coalesce(s.protection_level, 1) < 3
             AND coalesce(s.flow_label ->> 'secret', '') IN ('', 'false', '0')
-            AND {ONE_PERSON}
+            AND {ONE_PERSON} AND {NOT_COMPANION}
           RETURNING l.id::text, l.session_id::text, s.title, {}",
         iso("l.expires_at")
     )))
