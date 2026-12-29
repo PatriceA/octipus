@@ -645,7 +645,7 @@ Wake-gate: a task in the background task queue can carry a `wakeGate` (`command`
 
 ## Checking a run
 
-In **Schedules & hooks**, choose **Executions** or open the execution log beside a schedule. Expand a run to see its recorded result or failure. **Agent started** links to the agent when available. Check there for progress, approvals and output. A successful start alone says nothing about the final report.
+In **Schedules & hooks**, choose **Execution Log** or open the execution log beside a schedule. Expand a run to see its recorded result or failure. **Agent started** links to the agent when available. Check there for progress, approvals and output. A successful start alone says nothing about the final report.
 
 Notification counts describe the original attempt. A queued target can receive the message later. Check the destination before sending again. A skipped target may need a new linked chat or administrator approval. **Reload history** only reads the log.
 

@@ -78,3 +78,39 @@ for (const status of [200, 403]) test(`a refused pause stays visible (HTTP ${sta
   await expect(page.getByText(/Couldn’t confirm the change/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Pause Morning check' })).toBeVisible();
 });
+
+for (const action of ['create', 'edit', 'delete', 'add suggestion']) {
+  test(`an HTTP 200 refusal does not confirm a schedule change: ${action}`, async ({ authenticatedPage: page }) => {
+    await stubAllDefaults(page);
+    const refusal = { error: 'Access denied' };
+    await page.route('**/api/hooks', route => json(route, 200, route.request().method() === 'GET' ? { hooks: [hook] } : refusal));
+    await page.route('**/api/hooks/h1', route => json(route, 200, refusal));
+    await page.route('**/api/hooks/suggestions', route => json(route, 200, {
+      suggestions: [{ id: 's1', name: 'Weekly summary', category: 'productivity' }],
+    }));
+    await page.route('**/api/hooks/suggestions/s1/apply', route => json(route, 200, refusal));
+    await page.goto('/hooks?view=tasks');
+    if (action === 'create') {
+      await page.getByRole('button', { name: 'New Automation' }).click();
+      const name = page.getByPlaceholder('e.g., GitHub PR Review');
+      await name.fill('Weekly check');
+      await page.getByRole('button', { name: 'Create Hook', exact: true }).click();
+      await expect(page.getByText(/Couldn’t confirm creation/)).toBeVisible();
+      await expect(name).toHaveValue('Weekly check');
+    } else if (action === 'edit') {
+      await page.getByTitle('Edit', { exact: true }).first().click();
+      await page.getByRole('button', { name: 'Save Changes' }).click();
+      await expect(page.getByText(/Couldn’t confirm this edit/)).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Edit Hook' })).toBeVisible();
+    } else {
+      if (action === 'delete') {
+        page.once('dialog', dialog => dialog.accept());
+        await page.getByRole('button', { name: 'Delete Morning check' }).click();
+      } else {
+        await page.getByRole('button', { name: 'Add', exact: true }).click();
+      }
+      await expect(page.getByText(/Couldn’t confirm the change/)).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Pause Morning check' })).toBeVisible();
+    }
+  });
+}
