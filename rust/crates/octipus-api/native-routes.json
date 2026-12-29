@@ -24,6 +24,7 @@
     "evaluations",
     "gateway",
     "graph",
+    "guest-links",
     "health:/api/health",
     "health:/api/health/browser-bridge",
     "health:/api/health/channels",
@@ -853,6 +854,36 @@
       "method": "GET",
       "path": "/api/feeds/calendar/{file}",
       "group": "calendar"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/{id}/guest-links",
+      "group": "guest-links"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sessions/{id}/guest-links",
+      "group": "guest-links"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/sessions/{id}/guest-links/{linkId}",
+      "group": "guest-links"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sessions/{id}/guest-messages/{messageId}",
+      "group": "guest-links"
+    },
+    {
+      "method": "GET",
+      "path": "/api/guest/{token}",
+      "group": "guest-links"
+    },
+    {
+      "method": "POST",
+      "path": "/api/guest/{token}",
+      "group": "guest-links"
     },
     {
       "method": "POST",

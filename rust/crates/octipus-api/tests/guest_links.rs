@@ -1,0 +1,444 @@
+//! Guest links (ecosystem plan E3) against a throwaway Postgres: who may make
+//! one, what a guest reads and what stays out, that a guest's message waits
+//! for the owner, and when a link stops working. Needs Docker; the container
+//! is removed on drop.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use crate::common;
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::extract::{ConnectInfo, Request};
+use axum::http::StatusCode;
+use octipus_api::pipeline::Native;
+use octipus_api::{AppState, router};
+use octipus_core::config::Env;
+use octipus_security::tokens::{hash_api_token, session_cache_key};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+
+const ALICE: &str = "11111111-1111-4111-8111-111111111111";
+const BOB: &str = "22222222-2222-4222-8222-222222222222";
+const HOME: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
+const SPACE: &str = "aaaaaaaa-0000-4000-8000-0000000000ff";
+const CHAT: &str = "cccccccc-0000-4000-8000-00000000000a";
+const TEAM_CHAT: &str = "cccccccc-0000-4000-8000-0000000000ff";
+const TOKEN: &str = "octi_aliceAliceAliceAliceAliceAliceAlice";
+
+/// A request as `who` (a session token or an API token), or with no sign-in.
+async fn send(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    who: Option<&str>,
+    body: Value,
+) -> (StatusCode, Value, axum::http::HeaderMap) {
+    let mut req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", "application/json");
+    if let Some(who) = who {
+        req = req.header("authorization", format!("Bearer {who}"));
+    }
+    let mut req = req
+        .body(if body.is_null() {
+            Body::empty()
+        } else {
+            Body::from(body.to_string())
+        })
+        .unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let headers = res.headers().clone();
+    let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    let body = serde_json::from_slice(&bytes)
+        .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
+    (status, body, headers)
+}
+
+async fn exec(pool: &PgPool, sql: &str) {
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+async fn setup() -> (common::Pg, PgPool, Router) {
+    let (pg, _url, pool) = common::start_pg().await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO users (id, username, is_admin) VALUES ('{ALICE}', 'alice', false), ('{BOB}', 'bob', false);
+             INSERT INTO workspaces (id, user_id, slug, name, files_dir, is_default, kind) VALUES
+               ('{HOME}', '{ALICE}', 'default', 'Default', 'a', true, 'personal');
+             INSERT INTO workspaces (id, slug, name, files_dir, kind) VALUES ('{SPACE}', 'team', 'Team', 'team', 'shared');
+             INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ('{SPACE}', '{ALICE}', 'owner');
+             INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, kind, title) VALUES
+               ('{CHAT}', '{ALICE}', '{HOME}', 'webchat', 'c1', 'chat', 'Pricing page'),
+               ('{TEAM_CHAT}', '{ALICE}', '{SPACE}', 'webchat', 'c2', 'chat', 'Team plans');
+             INSERT INTO messages (session_id, role, content, created_at) VALUES
+               ('{CHAT}', 'user', 'Draft the pricing page', now() - interval '3 minutes'),
+               ('{CHAT}', 'assistant', 'Here is a draft.', now() - interval '2 minutes');
+             INSERT INTO messages (session_id, role, content, tool_calls, created_at) VALUES
+               ('{CHAT}', 'assistant', '', '[{{\"name\":\"shell\",\"arguments\":\"cat ~/.ssh/id_rsa\"}}]', now() - interval '110 seconds');
+             INSERT INTO messages (session_id, role, content, tool_name, created_at) VALUES
+               ('{CHAT}', 'tool', 'secret tool output', 'shell', now() - interval '100 seconds'),
+               ('{CHAT}', 'system', 'secret system prompt', NULL, now() - interval '90 seconds');
+             INSERT INTO messages (session_id, role, content, metadata, created_at) VALUES
+               ('{CHAT}', 'assistant', 'internal note', '{{\"visibility\":\"internal\"}}', now() - interval '80 seconds');"
+        ),
+    )
+    .await;
+    for (token, user) in [("alice", ALICE), ("bob", BOB)] {
+        let now = chrono::Utc::now();
+        let iso = |d: chrono::DateTime<chrono::Utc>| {
+            d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+        };
+        let value = json!({
+            "userId": user, "username": token, "isAdmin": false, "createdAt": iso(now),
+            "expiresAt": iso(now + chrono::Duration::hours(1)), "lastActivityAt": iso(now),
+        });
+        sqlx::query("INSERT INTO kv_store (key, value, expires_at) VALUES ($1, $2, now() + interval '1 day')")
+            .bind(session_cache_key(token))
+            .bind(value.to_string())
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO api_tokens (user_id, name, token_hash, prefix, scopes)
+         VALUES ($1::uuid, 't', $2, 'octi_a', '{}')",
+    )
+    .bind(ALICE)
+    .bind(hash_api_token(TOKEN))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = app_on(&pool);
+    (pg, pool, app)
+}
+
+/// A server on `pool`, reading its settings from there.
+fn app_on(pool: &PgPool) -> Router {
+    let state = AppState::new(None, None).unwrap().with_native(Native::new(
+        pool.clone(),
+        Env::from([
+            (
+                "MASTER_KEY".to_owned(),
+                "test-only-master-key-0123456789abcdef".to_owned(),
+            ),
+            ("PUBLIC_URL".to_owned(), "https://o.example/".to_owned()),
+        ]),
+    ));
+    router(Arc::new(state))
+}
+
+fn links(chat: &str) -> String {
+    format!("/api/sessions/{chat}/guest-links")
+}
+
+/// Alice's new link to her chat: `(link id, the API path a guest reads)`.
+async fn link(app: &Router, body: Value) -> (String, String) {
+    let (status, body, _) = send(app, "POST", &links(CHAT), Some("alice"), body).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let path = body["path"].as_str().unwrap();
+    let token = path.strip_prefix("/guest/").expect("an app page");
+    assert_eq!(body["url"], format!("https://o.example{path}"));
+    (
+        body["id"].as_str().unwrap().to_owned(),
+        format!("/api/guest/{token}"),
+    )
+}
+
+#[tokio::test]
+async fn a_guest_reads_the_words_only_and_its_messages_wait_for_the_owner() {
+    let (_pg, pool, app) = setup().await;
+
+    // Only Alice in person: not her API token, not Bob, not a space's chat.
+    let (status, body, _) = send(&app, "POST", &links(CHAT), Some(TOKEN), Value::Null).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, _, _) = send(&app, "POST", &links(CHAT), Some("bob"), Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = send(&app, "GET", &links(CHAT), Some("bob"), Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // A space's chat: not one of her personal chats, so no link.
+    let (status, body, _) = send(&app, "POST", &links(TEAM_CHAT), Some("alice"), Value::Null).await;
+    assert!(
+        matches!(status, StatusCode::NOT_FOUND | StatusCode::FORBIDDEN),
+        "{status} {body}"
+    );
+
+    let (_, guest) = link(&app, json!({ "hours": 2 })).await;
+    let stored: String = sqlx::query_scalar("SELECT token_hash FROM session_guest_links")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(!guest.contains(&stored), "only the hash is stored");
+    let hours: f64 = sqlx::query_scalar(
+        "SELECT extract(epoch FROM expires_at - created_at)::float8 / 3600 FROM session_guest_links",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!((hours - 2.0).abs() < 0.01, "{hours}");
+
+    // With no sign-in: the title and the two messages' words, nothing else.
+    let (status, body, headers) = send(&app, "GET", &guest, None, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(headers["cache-control"], "private, no-store");
+    assert_eq!(headers["referrer-policy"], "no-referrer");
+    assert_eq!(body["title"], "Pricing page");
+    let words: Vec<(&str, &str)> = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| (m["role"].as_str().unwrap(), m["content"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        words,
+        [
+            ("user", "Draft the pricing page"),
+            ("assistant", "Here is a draft.")
+        ]
+    );
+    let text = body.to_string();
+    for hidden in [
+        "id_rsa",
+        "secret",
+        "internal note",
+        ALICE,
+        HOME,
+        "toolCalls",
+        "metadata",
+    ] {
+        assert!(!text.contains(hidden), "{hidden} in {text}");
+    }
+
+    // Later messages, after the last one the page has.
+    let last = body["messages"][1]["id"].as_str().unwrap().to_owned();
+    exec(
+        &pool,
+        &format!("INSERT INTO messages (session_id, role, content) VALUES ('{CHAT}', 'assistant', 'Now with a table.')"),
+    )
+    .await;
+    let (_, body, _) = send(
+        &app,
+        "GET",
+        &format!("{guest}?after={last}"),
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(body["messages"].as_array().unwrap().len(), 1, "{body}");
+    assert_eq!(body["messages"][0]["content"], "Now with a table.");
+}
+
+#[tokio::test]
+async fn a_guests_message_waits_for_the_owner() {
+    let (_pg, pool, app) = setup().await;
+    let (id, guest) = link(&app, Value::Null).await;
+
+    // A guest's message waits for Alice; it is not a chat message.
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &guest,
+        None,
+        json!({ "name": "Dana", "content": "  Can the table show yearly prices?  " }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "waiting");
+    let in_chat: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM messages WHERE content LIKE '%yearly%'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(in_chat, 0, "never in the chat by itself");
+    for bad in [
+        json!({ "content": "" }),
+        json!({ "content": "x".repeat(4001) }),
+        json!({ "name": "n".repeat(61), "content": "hi" }),
+    ] {
+        let (status, _, _) = send(&app, "POST", &guest, None, bad.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    let (_, body, _) = send(&app, "GET", &guest, None, Value::Null).await;
+    assert_eq!(body["waiting"], 1);
+
+    let (status, body, _) = send(&app, "GET", &links(CHAT), Some("alice"), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["enabled"], true);
+    assert_eq!(body["links"].as_array().unwrap().len(), 1);
+    assert_eq!(body["links"][0]["id"], id.as_str());
+    assert!(body["links"][0]["lastReadAt"].is_string(), "{body}");
+    let waiting = &body["messages"][0];
+    assert_eq!(waiting["guestName"], "Dana");
+    assert_eq!(waiting["content"], "Can the table show yearly prices?");
+    let message = format!(
+        "/api/sessions/{CHAT}/guest-messages/{}",
+        waiting["id"].as_str().unwrap()
+    );
+    let (status, _, _) = send(
+        &app,
+        "POST",
+        &message,
+        Some("bob"),
+        json!({ "status": "sent" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &message,
+        Some("alice"),
+        json!({ "status": "sent" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "sent");
+    let (status, _, _) = send(
+        &app,
+        "POST",
+        &message,
+        Some("alice"),
+        json!({ "status": "dismissed" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "decided once");
+    let (_, body, _) = send(&app, "GET", &links(CHAT), Some("alice"), Value::Null).await;
+    assert_eq!(body["messages"], json!([]));
+
+    // A guest leaves at most 20 waiting messages (kept here directly: one
+    // address may post only 10 a minute).
+    exec(
+        &pool,
+        "INSERT INTO session_guest_messages (link_id, session_id, guest_name, content)
+         SELECT l.id, l.session_id, 'Guest', 'm' || n FROM session_guest_links l, generate_series(1, 20) n",
+    )
+    .await;
+    let (status, body, _) =
+        send(&app, "POST", &guest, None, json!({ "content": "one more" })).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(
+        body["error"].as_str().unwrap().contains("waiting"),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn a_link_stops_when_revoked_expired_protected_or_turned_off() {
+    let (_pg, pool, app) = setup().await;
+    let ok = |app: Router, path: String| async move {
+        send(&app, "GET", &path, None, Value::Null).await.0
+    };
+
+    // Revoked by Alice in person; a bad token is the same 404.
+    let (id, guest) = link(&app, Value::Null).await;
+    assert_eq!(ok(app.clone(), guest.clone()).await, StatusCode::OK);
+    let revoke = format!("{}/{id}", links(CHAT));
+    let (status, _, _) = send(&app, "DELETE", &revoke, Some(TOKEN), Value::Null).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, _) = send(&app, "DELETE", &revoke, Some("alice"), Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    for gone in [
+        guest.clone(),
+        format!("/api/guest/{}", "a".repeat(43)),
+        "/api/guest/short".to_owned(),
+    ] {
+        assert_eq!(
+            ok(app.clone(), gone.clone()).await,
+            StatusCode::NOT_FOUND,
+            "{gone}"
+        );
+    }
+    let (status, _, _) = send(&app, "POST", &guest, None, json!({ "content": "hi" })).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // At most 24 hours, whatever is asked; expired is gone.
+    let (_, guest) = link(&app, json!({ "hours": 1000 })).await;
+    let hours: f64 = sqlx::query_scalar(
+        "SELECT max(extract(epoch FROM expires_at - created_at))::float8 / 3600 FROM session_guest_links",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(hours <= 24.0 + 1e-6, "{hours}");
+    exec(
+        &pool,
+        "UPDATE session_guest_links SET expires_at = now() - interval '1 second'",
+    )
+    .await;
+    assert_eq!(ok(app.clone(), guest).await, StatusCode::NOT_FOUND);
+
+    // A chat protected later, or moved to a space, stops being shared.
+    let (_, guest) = link(&app, Value::Null).await;
+    exec(
+        &pool,
+        &format!("UPDATE sessions SET protection_level = 3 WHERE id = '{CHAT}'"),
+    )
+    .await;
+    assert_eq!(ok(app.clone(), guest.clone()).await, StatusCode::NOT_FOUND);
+    let (status, _, _) = send(&app, "POST", &links(CHAT), Some("alice"), Value::Null).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    exec(&pool, &format!("UPDATE sessions SET protection_level = 1, flow_label = '{{\"secret\":true}}' WHERE id = '{CHAT}'")).await;
+    assert_eq!(ok(app.clone(), guest.clone()).await, StatusCode::NOT_FOUND);
+    exec(
+        &pool,
+        &format!(
+            "UPDATE sessions SET flow_label = NULL, workspace_id = '{SPACE}' WHERE id = '{CHAT}'"
+        ),
+    )
+    .await;
+    assert_eq!(ok(app.clone(), guest.clone()).await, StatusCode::NOT_FOUND);
+    exec(
+        &pool,
+        &format!("UPDATE sessions SET workspace_id = '{HOME}' WHERE id = '{CHAT}'"),
+    )
+    .await;
+    assert_eq!(ok(app.clone(), guest.clone()).await, StatusCode::OK);
+
+    // A disabled account's links stop.
+    exec(
+        &pool,
+        &format!("UPDATE users SET is_active = false WHERE id = '{ALICE}'"),
+    )
+    .await;
+    assert_eq!(ok(app.clone(), guest.clone()).await, StatusCode::NOT_FOUND);
+    exec(
+        &pool,
+        &format!("UPDATE users SET is_active = true WHERE id = '{ALICE}'"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn turned_off_no_link_is_made_and_none_works() {
+    let (_pg, pool, app) = setup().await;
+    let (_, guest) = link(&app, Value::Null).await;
+    // A second server on the same database, started with the setting off.
+    exec(
+        &pool,
+        "INSERT INTO settings (key, value, value_type, category)
+         VALUES ('sessions.guestLinks', 'false', 'boolean', 'sessions')",
+    )
+    .await;
+    let off = app_on(&pool);
+    assert_eq!(
+        send(&off, "GET", &guest, None, Value::Null).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let (status, _, _) = send(&off, "POST", &guest, None, json!({ "content": "hi" })).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body, _) = send(&off, "POST", &links(CHAT), Some("alice"), Value::Null).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (_, body, _) = send(&off, "GET", &links(CHAT), Some("alice"), Value::Null).await;
+    assert_eq!(body["enabled"], false);
+}
