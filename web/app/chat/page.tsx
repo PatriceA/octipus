@@ -46,7 +46,7 @@ import { launcherSessionsKey, launcherSessionsQuery, useLauncherSessions } from 
 import MonitorPanel from '@/components/chat/monitor-panel';
 import LearningPanel from '@/components/chat/learning-panel';
 import { HandOver } from '@/components/chat/hand-over';
-import { GuestLinksPanel, guestLinksKey, useGuestLinks } from '@/components/chat/guest-links';
+import { GuestLinksPanel, guestLinksKey, guestRowShown, useGuestLinks } from '@/components/chat/guest-links';
 import DistillNudge from '@/components/chat/distill-nudge';
 import { ScheduleProposal } from '@/components/chat/schedule-proposal';
 import WorkPlanPanel from '@/components/chat/work-plan-panel';
@@ -209,10 +209,11 @@ function welcomeMessage(): ChatMessageData {
 }
 
 function historyMessage(m: HistoryRow): ChatMessageData {
+  const content = m.metadata?.guest ? guestRowShown(m.content) : m.content;
   return {
     id: m.id,
     role: m.role as ChatMessageData['role'],
-    content: m.content,
+    content,
     timestamp: new Date(m.createdAt),
     ...(m.metadata?.kind === 'progress' && { activityOnly: true }),
     ...(m.metadata?.limit && { metadata: { limit: m.metadata.limit } }),
@@ -226,7 +227,7 @@ function historyMessage(m: HistoryRow): ChatMessageData {
     ...withMedia(mediaFromAttachments(m.metadata?.attachments)),
     apps: mcpAppsFrom(m.metadata?.mcpApps),
     // What the person attached: shown as files, not as text.
-    ...(m.role === 'user' && userMessageView(m.content, m.metadata?.attachments)),
+    ...(m.role === 'user' && userMessageView(content, m.metadata?.attachments)),
   };
 }
 

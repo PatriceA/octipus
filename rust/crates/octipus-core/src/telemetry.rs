@@ -120,11 +120,17 @@ pub fn fail(span: &Span, class: &str) {
 /// `redactUrlForLog` does (`PATH_TOKEN_RE`). Spans never carry the query.
 #[must_use]
 pub fn redact_path(path: &str) -> String {
+    // The guest API's routes carry no token; anything else under
+    // `/api/guest/` is a tab opened on 0.9.0, with its link's token.
+    if matches!(path, "/api/guest/session" | "/api/guest/messages") {
+        return path.to_owned();
+    }
     for prefix in [
         "/api/media/public/",
         "/api/feeds/calendar/",
         "/api/invites/",
         "/api/forms/",
+        "/api/guest/",
     ] {
         if let Some(rest) = path.strip_prefix(prefix) {
             let tail = rest.find('/').map_or("", |at| &rest[at..]);
@@ -433,6 +439,14 @@ mod tests {
             redact_path("/api/media/public/tok/file.png"),
             "/api/media/public/[REDACTED]/file.png"
         );
+        // A tab opened on 0.9.0 still asks with the token in the path.
+        assert_eq!(redact_path("/api/guest/tok"), "/api/guest/[REDACTED]");
+        assert_eq!(
+            redact_path("/api/guest/tok/messages"),
+            "/api/guest/[REDACTED]/messages"
+        );
+        assert_eq!(redact_path("/api/guest/session"), "/api/guest/session");
+        assert_eq!(redact_path("/api/guest/messages"), "/api/guest/messages");
         assert_eq!(redact_path("/api/invites/"), "/api/invites/");
         assert_eq!(redact_path("/api/sessions/1"), "/api/sessions/1");
     }

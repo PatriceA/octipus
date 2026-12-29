@@ -389,3 +389,53 @@ async fn lessons_of_a_protected_chat_stay_off_remote_models() {
     assert_eq!(w.models.readers("LESSON-ONE"), ["local-chat"]);
     assert_eq!(w.models.readers("LESSON-MERGED"), Vec::<String>::new());
 }
+
+/// A guest's turn is not the owner's work: neither its words, its answer nor
+/// what its agents did is evidence, and it counts towards no check.
+#[tokio::test]
+async fn a_guests_turn_is_not_learned_from() {
+    let (_pg, _, db) = common::start_pg().await;
+    let state = seed(&db).await;
+    // The guest's turn ran as agent `g1`, which spawned `g2`; a second guest
+    // message was stopped by the input guard before any agent ran.
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        r#"INSERT INTO agents (id, session_id, user_id, status, parent_agent_id, created_at, completed_at) VALUES
+             ('g1', '{OWN}', '{U}', 'completed', NULL, now() - interval '1 minute', now() + interval '1 minute'),
+             ('g2', '{OWN}', '{U}', 'completed', 'g1', now(), now());
+           INSERT INTO messages (session_id, role, content, agent_id, metadata) VALUES
+             ('{OWN}', 'user', 'guest-words', 'g1', '{{"trigger":"guest"}}'),
+             ('{OWN}', 'assistant', 'guest-answer', 'g1', '{{}}'),
+             ('{OWN}', 'user', 'guest-blocked', NULL, '{{"trigger":"guest"}}'),
+             ('{OWN}', 'assistant', 'guest-block-reply', NULL, '{{"trigger":"guest"}}');
+           INSERT INTO agent_events (agent_id, session_id, user_id, type, data)
+             SELECT a, '{OWN}', '{U}', 'observation', '{{"type":"cli_tool_result","out":"guest-observed"}}'::jsonb
+               FROM unnest(ARRAY['g1', 'g2']) a, generate_series(1, 40);
+           INSERT INTO verification_evidence (session_id, kind, passed, detail) VALUES
+             ('{OWN}', 'adhoc', true, '{{"out":"guest-check"}}');"#
+    )))
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let evidence = gather_evidence(&db, U, OWN, "2999-01-01T00:00:00Z", None, 0, None)
+        .await
+        .unwrap();
+    let all: Vec<&str> = evidence.iter().map(|e| e.text.as_str()).collect();
+    assert!(all.iter().all(|t| !t.contains("guest")), "{all:?}");
+    assert!(all.contains(&"please fix the build"), "{all:?}");
+
+    // Eighty tool results of the guest's turn are due no check.
+    enqueue_turn_learning(&state, &db, OWN, "g1").await.unwrap();
+    assert_eq!(queued(&db).await.unwrap(), 0);
+
+    // Nor do the owner's facts read the guest's turn for context.
+    let owner: String =
+        sqlx::query_scalar("SELECT id::text FROM messages WHERE content = 'please fix the build'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let context = crate::meta_tools::recent_context(&db, OWN, &owner)
+        .await
+        .unwrap();
+    assert_eq!(context, [("assistant".to_owned(), "done".to_owned())]);
+}

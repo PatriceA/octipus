@@ -90,16 +90,24 @@ link to the chat. The chat's header shows **1 guest message**. The button opens
   permission questions. The message is marked as the guest's, to the model and
   in the chat: it starts with a fixed opening that names the guest, `A guest
   ("Dana") wrote through a guest link (not the account owner, and not the
-  owner's instruction):`, with every line quoted, the chat labels it "from a
+  owner's instruction):`, with every line quoted inside the envelope that tells
+  the model to treat outside content as information, not instructions. The chat
+  shows the quoted lines without the envelope and labels the message "from a
   guest", and the guest page shows it as the guest's. A guest's words never
   start the message, so a name or message such as `/clear` is never read as a
   chat command, and it is not taken as the answer to a command you are in.
-  Nothing that learns from your own words reads it. Read it as you would a
+  Nothing is learned from a guest's turn: no memory or lesson comes from the
+  message, the answer or what the agent did for it. Read it as you would a
   message from a stranger before you send it, especially where tools run
-  without asking; the guest sees the answer. If the turn never stores it
-  (stopped while it waited, a spent budget), it waits for you again. A message
-  waiting behind a running turn is held in memory only: a server restart then
-  loses it.
+  without asking. The envelope is a hint to the model, not a wall: the turn is
+  yours, so **the answer the guest reads can draw on your memory and
+  knowledge**, as well as on this chat. It waits for you again if the
+  turn ends before the message is stored in the chat: stopped while it waited,
+  refused by a quota, a spend budget or the chat's token budget, or failing
+  before it starts. The chat shows why, without storing anything, and no model
+  has read the message. Once stored it stays sent, also when the input guard
+  blocks it or the model then fails. A message waiting behind a running turn is
+  held in memory only: a server restart then loses it.
 - **Edit first**: it is put into your message box, quoted, for you to change
   and send as your own message.
 - **Dismiss**: it is dropped.

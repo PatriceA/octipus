@@ -870,7 +870,8 @@ pub enum UnreadSteers {
     #[default]
     Left,
     /// They go back into the queue (when there is one) and run as their own
-    /// messages, which the caller runs after the turn (`run_returned`).
+    /// messages, which the caller runs after the turn
+    /// ([`AgentService::take_untasked`], [`AgentService::run_put_back`]).
     Requeued,
 }
 
@@ -2052,6 +2053,13 @@ impl<F: RootAgentFactory> AgentService<F> {
         // ponytail: the structured reason (limit, spend, reset) is the
         // provider's text only until the quota/spend providers are ported.
         let limit = json!({"code": code});
+        // A guest's message is stored only once it runs: refused, it waits
+        // for the owner again (docs/GUEST-LINKS.md), so nothing is stored.
+        if opts.guest.is_some() && !saved {
+            let mut r = MessageResult::plain(text, Some(session_id), fixed).failed();
+            r.limit = Some(limit);
+            return r;
+        }
         let mut rows = Vec::new();
         if !saved {
             let mut asked = sent_meta(opts);
@@ -2730,9 +2738,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         self.publish_turn_end(&conn.user_id, sid, send.turn_id.as_deref(), false, &ended)
             .await;
         self.notify_turn_end(send.notify, &conn.user_id, sid, &ended);
-        if let Some(store) = self.followups.clone() {
-            self.run_returned(&*store, sid, returned).await;
-        }
+        self.run_put_back(sid, returned).await;
     }
 
     /// What every connection of the user is told when a turn ends, whichever
@@ -2860,6 +2866,14 @@ impl<F: RootAgentFactory> AgentService<F> {
         self.run_returned(store, sid, returned).await;
         ran?;
         Ok(())
+    }
+
+    /// Run what [`Self::take_untasked`] gave the caller, once it has told the
+    /// person how its own turn ended.
+    pub async fn run_put_back(&self, sid: &str, returned: Vec<String>) {
+        if let Some(store) = self.followups.clone() {
+            self.run_returned(&*store, sid, returned).await;
+        }
     }
 
     /// Run the steers a turn put back in the queue (S8): a place each, taken
@@ -3055,8 +3069,10 @@ impl<F: RootAgentFactory> AgentService<F> {
     }
 
     /// The session's rows put back without a task, now the caller's: one
-    /// owner per row.
-    fn take_untasked(&self, sid: &str) -> Vec<String> {
+    /// owner per row. A caller of [`UnreadSteers::Requeued`] takes them once
+    /// its turn ended and hands them to [`Self::run_put_back`].
+    #[must_use]
+    pub fn take_untasked(&self, sid: &str) -> Vec<String> {
         let mut out = Vec::new();
         for ((s, owner), m) in self.marks().iter_mut() {
             if s == sid {
