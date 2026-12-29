@@ -45,6 +45,7 @@ export interface SpeechEngineRow {
     sampleRate: number | null;
     formats: string[];
     realtime: string | null;
+    streamingModel?: string;
     upload: 'any' | 'wav';
     device: string | null;
   };
@@ -88,6 +89,7 @@ export interface SpeechOverview {
  * stored one, so `{ protocol: 'off' }` keeps a stored URL and rate.
  */
 export interface SpeechSettingsInput {
+  streamingModel?: string | null;
   sampleRate?: number | null;
   instructions?: VoiceDescriptionMode | null;
   cloning?: boolean | null;

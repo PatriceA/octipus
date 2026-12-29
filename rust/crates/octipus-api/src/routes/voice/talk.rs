@@ -107,6 +107,7 @@ impl Deps {
                 let (up, up_rx) = mpsc::unbounded_channel();
                 LiveIo {
                     up,
+                    manual_turns: proto.manual_turns(),
                     pieces: super::live::open(proto, up_rx),
                 }
             });

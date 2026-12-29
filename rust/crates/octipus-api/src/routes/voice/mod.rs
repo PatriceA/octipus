@@ -1592,7 +1592,7 @@ async fn dictate(state: Arc<AppState>, socket: WebSocket, d: Dictation) {
                         Some(c) => {
                             buffered.fetch_sub(c.len(), Ordering::SeqCst);
                             if let Some(u) = &up {
-                                let _ = u.send(c);
+                                let _ = u.send(live::Input::Audio(c));
                             }
                         }
                         None => up = None,
@@ -1602,7 +1602,10 @@ async fn dictate(state: Arc<AppState>, socket: WebSocket, d: Dictation) {
                             if closed.load(Ordering::SeqCst) {
                                 return Ok(full);
                             }
-                            full.push_str(&p);
+                            match p {
+                                live::Text::Delta(delta) => full.push_str(&delta),
+                                live::Text::Final(text) => full = text,
+                            }
                             let _ = tx
                                 .send(send(json!({ "type": "transcript", "text": full, "final": false })))
                                 .await;

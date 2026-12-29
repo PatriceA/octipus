@@ -60,13 +60,19 @@ Every place that hears or speaks resolves its engine from the lane
 |--------|------|-----|-------|
 | faster-whisper | Transcription | `local-audio` / `faster-whisper:<model>` | On this machine. `<model>` is a size (`small`), a release (`large-v3-turbo`, `distil-large-v3`) or a CTranslate2 repository on Hugging Face. Needs `uv` and ffmpeg. Uses a GPU when it finds one (`metadata.speech.device`). |
 | whisper.cpp | Transcription | `local-audio` / `whisper.cpp:base` | On this machine, no Python; built from source on install (git, cmake, a compiler). The row's *Model file* names another ggml model. |
-| Voxtral | Transcription | `mistral` / `voxtral-mini-latest` | Cloud; streams live. Mistral key (or the row's own key). |
-| OpenAI | Transcription | `openai` / `gpt-4o-transcribe` | Cloud; streams live (`gpt-realtime-whisper`). OpenAI key. |
+| Voxtral | Transcription | `mistral` / `voxtral-mini-transcribe-3` | Cloud. Realtime defaults to `voxtral-mini-transcribe-realtime-3`. |
+| OpenAI | Transcription | `openai` / `gpt-transcribe` | Cloud. Realtime defaults to `gpt-live-transcribe`. |
 | Kokoro | Speech | `local-audio` / `kokoro:<voice>` | On this machine, 54 voices in nine languages. Needs `uv`. |
 | Piper | Speech | `local-audio` / `piper:<voice>` | On this machine, very small. Install the Piper binary, then keep the voice's `.onnx.json` beside its `.onnx`. Set the row's *Model file* to the `.onnx`. Existing `.json` sidecars still take precedence. |
-| Voxtral | Speech | `mistral` / `voxtral-mini-tts-2603` | Cloud. Preset voices or a reference clip. |
+| Voxtral | Speech | `mistral` / `voxtral-mini-tts-3` | Cloud. Preset voices or a reference clip. |
 | OpenAI | Speech | `openai` / `gpt-4o-mini-tts` | Cloud. Preset voices, a style description, speed; streams. |
 | **Your own speech server** | either | a row with an `endpoint` (`custom-openai`) / any model id | Any OpenAI-compatible server — see below. |
+
+For a hosted transcription engine, open its settings in **Settings → Voice**
+and edit **Realtime model ID**. This changes live listening for that engine.
+The model row still controls file transcription, and its topic binding
+controls whether Octipus uses the engine. Clear the realtime model ID to
+use the provider default. An existing explicit selection is kept.
 
 **Old engine names still work as requests:** `?engine=` on the `/voice`
 socket and `model` on `/api/voice/transcribe` accept a row name or `auto`,
@@ -291,15 +297,15 @@ Query: `speak=0` (listen only), `audio=wav`, `silence=<ms>` (300–3000),
 (the speech-to-text engine) and `tts=<row>` (the text-to-speech engine);
 anyone else gets the lanes' bindings.
 
-### The propose-then-confirm gate and the narrator (web)
+### Using tools by voice
 
-Unchanged, and on top of the pipeline. With the web's voice mode on
-(`voice.set`), a work request is not dispatched at once: Octipus proposes an
-approach out loud — or asks one clarifying question — and waits for "yes". Long turns are narrated
-(`rust/crates/octipus-agent/src/narration.rs`): an agent the root agent starts is announced, and
-its finish too, unless the answer is already being spoken. The root agent's
-own start is not announced. The model registry resolves the legacy
-`voice` topic name to **Everyday**.
+The final transcript is a normal message in the current chat. Ask for
+research or a knowledge-base lookup as you would in text. The chat agent
+uses the tools available in that session. To request a separate work session,
+ask for one explicitly. Starting it depends on the session's available
+tools and approvals. If an approval appears, respond using the chat's
+approval controls. Interim captions are displayed while you speak and do
+not start work.
 
 ## Other surfaces
 

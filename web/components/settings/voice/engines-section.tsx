@@ -98,7 +98,8 @@ function EngineRow({ engine, lane, primary, onChanged }: { engine: SpeechEngineR
   const [error, setError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [editing, setEditing] = useState(false);
-  const editable = engine.kind === 'compatible' || engine.kind === 'fasterwhisper';
+  const editable = engine.kind === 'compatible' || engine.kind === 'fasterwhisper'
+    || engine.speech.streamingModel !== undefined;
 
   const run = async (what: 'primary' | 'remove', action: () => Promise<unknown>) => {
     setBusy(what);

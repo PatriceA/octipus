@@ -680,6 +680,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **Hosted voice transcription.** OpenAI's current streaming transcription
+  models commit audio at turn boundaries and use the provider's final text.
+  New Voxtral setups use the current audio catalog, and the realtime model
+  is editable per hosted transcription engine in Settings → Voice.
+
 - **Piper voice files.** Downloaded Piper voices load their standard
   `.onnx.json` configuration alongside the model. Existing `.json` sidecars
   still take precedence.

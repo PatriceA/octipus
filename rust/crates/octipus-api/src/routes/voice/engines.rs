@@ -588,7 +588,12 @@ impl Engine {
                     ("file", MultipartValue::File(file_name, audio)),
                 ];
                 if let Some(l) = lang.as_deref() {
-                    fields.push(("language", MultipartValue::Text(l)));
+                    let field = if speech::openai_uses_language_list(model) {
+                        "languages[]"
+                    } else {
+                        "language"
+                    };
+                    fields.push((field, MultipartValue::Text(l)));
                 }
                 let (ct, body) = multipart(&fields);
                 let res = send(
@@ -606,7 +611,10 @@ impl Engine {
                 let raw: Value = res.json().await.map_err(net_err)?;
                 Ok(Transcript {
                     text: raw["text"].as_str().unwrap_or_default().trim().to_owned(),
-                    language: language.to_owned(),
+                    language: raw["languages"][0]["code"]
+                        .as_str()
+                        .unwrap_or(language)
+                        .to_owned(),
                     duration: elapsed(),
                 })
             }
@@ -1636,21 +1644,17 @@ impl Speech<'_> {
         silence_ms: Option<f64>,
     ) -> Result<Option<super::live::Protocol>, String> {
         let lang = self.language().await.map_err(|e| e.to_string())?;
-        let speech = row.metadata.get("speech");
-        let streaming = speech
-            .and_then(|s| s.get("streamingModel"))
-            .and_then(Value::as_str)
-            .filter(|m| !m.is_empty());
         Ok(match self.engine_for(row, Dir::Stt).await? {
-            Engine::Mistral { key, .. } => Some(super::live::mistral(
+            Engine::Mistral { key, .. } => Some(super::live::mistral_cloud(
                 &mistral_base(),
                 &key,
-                streaming.unwrap_or("voxtral-mini-transcribe-realtime-2602"),
+                speech::streaming_model(row, Kind::Mistral),
+                &lang,
             )),
             Engine::OpenAi { key, .. } => Some(super::live::openai_cloud(
                 &openai_base(),
                 &key,
-                streaming.unwrap_or(&row.model_id),
+                speech::streaming_model(row, Kind::Openai),
                 &lang,
             )),
             Engine::Compatible { ep, model, config } => {

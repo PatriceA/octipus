@@ -17,9 +17,49 @@ const asRealtime = (value: string | null): Realtime => (value === 'openai' || va
  * is and what it takes. faster-whisper: which processor it runs on.
  */
 export function EngineEdit({ engine, onSaved }: { engine: SpeechEngineRow; onSaved: () => void }) {
+  if (engine.speech.streamingModel !== undefined) {
+    return <HostedTranscriptionEdit engine={engine} onSaved={onSaved} />;
+  }
   return engine.kind === 'fasterwhisper'
     ? <FasterWhisperEdit engine={engine} onSaved={onSaved} />
     : <ServerEdit engine={engine} onSaved={onSaved} />;
+}
+
+function HostedTranscriptionEdit({ engine, onSaved }: { engine: SpeechEngineRow; onSaved: () => void }) {
+  const [model, setModel] = useState(engine.speech.streamingModel ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const selected = model.trim();
+    if (selected === engine.speech.streamingModel) {
+      onSaved();
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await api.patch(`/voice/engines/${encodeURIComponent(engine.name)}`, {
+        speech: { streamingModel: selected || null } satisfies SpeechSettingsInput,
+      });
+      onSaved();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={save} className="space-y-3 border-t border-outline-variant/20 pt-3" data-testid="engine-edit">
+      <Field label="Realtime model ID" hint="Leave empty to use the provider default.">
+        <input className={inputCls} value={model} maxLength={200} onChange={(event) => setModel(event.target.value)} />
+      </Field>
+      <button type="submit" className={primaryBtn} disabled={busy}><Busy on={busy} /> Save</button>
+      <InlineError message={error} />
+    </form>
+  );
 }
 
 function FasterWhisperEdit({ engine, onSaved }: { engine: SpeechEngineRow; onSaved: () => void }) {
