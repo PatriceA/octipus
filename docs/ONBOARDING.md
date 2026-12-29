@@ -246,3 +246,21 @@ Host and provider requirements:
 
 **Last updated 2026-12-29.** Checked the member and admin flows in Chromium
 with stubbed API responses.
+
+## Practice before connecting real data
+
+Open **Getting started** and choose **Try a sample task**. The examples at
+`/onboarding?view=examples` use fictional data. Choose Finance, Office work,
+Customer service, HR, Projects, Research or Development. Check the expected
+answer directly on the page even if no model is connected.
+
+In a writable personal workspace with a chat model, open a sample draft.
+Choose **Normal** if asked, read the whole draft, edit it and send it when
+ready. Opening a draft does not send the request. Sending uses the configured
+model and may incur costs.
+
+For a monthly report, download both practice CSVs, open the monthly draft
+and attach them in chat. Ask for actual minus budget in EUR. Check Marketing
+(+2,000), Travel (−500) and the total (+1,500) against the source rows.
+The reusable draft asks for a review before export. It does not configure a
+schedule. Find previous conversations under **Browse sessions** on the desktop.

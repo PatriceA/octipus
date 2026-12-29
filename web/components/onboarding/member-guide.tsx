@@ -64,6 +64,7 @@ export function MemberGuide() {
           : needsModel ? 'Chat needs a model' : 'Chat is unavailable';
 
   return <section aria-label="Getting started guide" data-testid="onboarding" className="space-y-5 rounded-2xl border border-outline-variant/60 bg-surface-container p-4 sm:p-6">
+    <Link href="/onboarding?view=examples" className={secondary}>Try a sample task in finance, office work or another area</Link>
     <div className="space-y-2">
       <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold">{heading}</h2>
       {checking ? <p role="status" className="text-sm text-on-surface-variant">Checking what your account can use…</p>
