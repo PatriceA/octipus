@@ -238,7 +238,7 @@ pub struct Routed {
 }
 
 /// `canPromptHuman`.
-fn can_prompt(caller: &Caller) -> bool {
+pub(crate) fn can_prompt(caller: &Caller) -> bool {
     caller.attended.unwrap_or(caller.root)
 }
 

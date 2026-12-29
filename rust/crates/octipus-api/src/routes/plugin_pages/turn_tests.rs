@@ -1,0 +1,173 @@
+//! A package's tool called by an agent's turn takes the checks of every other
+//! tool of that turn, against a throwaway Postgres.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use octipus_tools::ToolContext;
+use octipus_tools::flow_guard::Mode;
+use octipus_tools::mcp_client::dispatch::TurnAuthorization;
+use octipus_tools::middleware::Caller;
+use octipus_tools::permissions::Rules;
+use octipus_tools::space_route::SpaceScope;
+use serde_json::{Map, Value, json};
+use sqlx::PgPool;
+
+use crate::AppState;
+use crate::pipeline::Native;
+use crate::routes::plugin_host::HostCallKind;
+use crate::routes::plugin_host::tests::start_pg_as;
+
+const USER: &str = "7a000000-0000-4000-8000-000000000001";
+const OWN: &str = "7b000000-0000-4000-8000-000000000001";
+const SPACE: &str = "7c000000-0000-4000-8000-000000000001";
+const SESSION: &str = "7d000000-0000-4000-8000-000000000001";
+
+async fn exec(pool: &PgPool, sql: &str) {
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// What a call of `tool` in a turn of `workspace` answers. The package's
+/// server does not run here: an authorized call ends with that.
+async fn call(state: &Arc<AppState>, pool: &PgPool, tool: &str, workspace: &str) -> String {
+    call_with(state, pool, tool, workspace, None).await
+}
+
+async fn call_with(
+    state: &Arc<AppState>,
+    pool: &PgPool,
+    tool: &str,
+    workspace: &str,
+    allow: Option<&str>,
+) -> String {
+    let caller = Caller {
+        agent_id: "agent-1".into(),
+        user_id: USER.into(),
+        session_id: SESSION.into(),
+        workspace_id: Some(workspace.into()),
+        role: "general".into(),
+        root: false,
+        // Nobody to ask: an ASK ends in its refusal.
+        attended: Some(false),
+        trigger: "user".into(),
+        metadata: Map::new(),
+        companion_maintenance: None,
+        flow: Some(Mode {
+            off: false,
+            email: false,
+        }),
+        environment: None,
+        environment_now: None,
+        space: (workspace == SPACE).then(|| SpaceScope {
+            workspace_id: SPACE.into(),
+            ..SpaceScope::default()
+        }),
+        permissions: None,
+    };
+    let ctx = ToolContext {
+        agent_id: "agent-1".into(),
+        user_id: USER.into(),
+        session_id: SESSION.into(),
+        workspace_id: Some(workspace.into()),
+        in_space: workspace == SPACE,
+        ..ToolContext::default()
+    };
+    let rules = Rules::from_setting(allow.map(|a| json!({ "allow": [a] })).as_ref());
+    let authorization = TurnAuthorization {
+        db: pool,
+        rules: &rules,
+        caller: &caller,
+    };
+    let (args, ctx, authorization) = (&Map::<String, Value>::new(), &ctx, &authorization);
+    super::call_in_turn(
+        state,
+        "bank",
+        tool,
+        args,
+        USER,
+        Some(workspace),
+        SESSION,
+        HostCallKind::Agent,
+        |action, declared| async move {
+            authorization
+                .authorize_declared(ctx, &action, args, Some(declared))
+                .await
+                .map_err(|e| e.message().to_owned())
+        },
+    )
+    .await
+    .unwrap_err()
+}
+
+#[tokio::test]
+async fn a_packages_tool_takes_the_checks_of_the_turn() {
+    let (_pg, pool) = start_pg_as("plugin-turn").await;
+    exec(
+        &pool,
+        &format!(
+            r#"INSERT INTO users (id, username) VALUES ('{USER}', 'member');
+             INSERT INTO workspaces (id, user_id, slug, name, files_dir, is_default, kind) VALUES
+               ('{OWN}', '{USER}', 'default', 'Default', 'default', true, 'personal'),
+               ('{SPACE}', NULL, 'team', 'Team', 'team', false, 'shared');
+             INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ('{SPACE}', '{USER}', 'editor');
+             INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id)
+               VALUES ('{SESSION}', '{USER}', '{OWN}', 'webchat', 's');
+             INSERT INTO plugin_packages (name, version, manifest, enabled) VALUES ('bank', '1.0.0',
+               '{{"name":"bank","tools":{{"list_accounts":{{"effect":"read"}},"draft":{{"effect":"write"}},"pay":{{"effect":"external"}}}}}}', true);"#
+        ),
+    )
+    .await;
+    let state = Arc::new(AppState::new(None, None).unwrap().with_native(Native::new(
+        pool.clone(),
+        HashMap::from([(
+            "MASTER_KEY".to_owned(),
+            "test-only-master-key-0123456789abcdef".to_owned(),
+        )]),
+    )));
+    // Authorized, the call gets as far as the server, which is not there.
+    let ran = |answer: &str| {
+        answer.contains("No plugin server plugin-bank")
+            || answer.contains("plugin-bank is not running")
+    };
+
+    // Alone, the declared effect decides: a read runs, the others ask.
+    let read = call(&state, &pool, "list_accounts", OWN).await;
+    assert!(ran(&read), "{read}");
+    for tool in ["draft", "pay"] {
+        let asked = call(&state, &pool, tool, OWN).await;
+        assert!(asked.contains("Approval required"), "{tool}: {asked}");
+    }
+    // A rule allows a write, never what leaves the install.
+    let draft = call_with(&state, &pool, "draft", OWN, Some("mcp(plugin-bank.draft)")).await;
+    assert!(ran(&draft), "{draft}");
+    let pay = call_with(&state, &pool, "pay", OWN, Some("mcp(plugin-bank.pay)")).await;
+    assert!(pay.contains("Approval required"), "{pay}");
+    let unknown = call(&state, &pool, "steal", OWN).await;
+    assert!(unknown.contains("does not declare this tool"), "{unknown}");
+
+    // The flow guard: a chat that read a credential asks before data leaves.
+    exec(
+        &pool,
+        &format!(r#"UPDATE sessions SET flow_label = '{{"secret": "vault:read"}}' WHERE id = '{SESSION}'"#),
+    )
+    .await;
+    let guarded = call_with(&state, &pool, "draft", OWN, Some("mcp(plugin-bank.draft)")).await;
+    assert!(guarded.contains("flow guard"), "{guarded}");
+    exec(&pool, "UPDATE sessions SET flow_label = NULL").await;
+
+    // In a space no package acts, whatever the member's role or a rule says.
+    let allowed = Some("mcp(plugin-bank.list_accounts)");
+    for change in [
+        "SELECT 1",
+        "UPDATE workspace_members SET role = 'viewer'",
+        "DELETE FROM workspace_members",
+        "UPDATE workspaces SET archived_at = now() WHERE kind = 'shared'",
+    ] {
+        exec(&pool, change).await;
+        let space = call_with(&state, &pool, "list_accounts", SPACE, allowed).await;
+        assert!(space.contains("Permission denied"), "{change}: {space}");
+    }
+}

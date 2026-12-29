@@ -14,6 +14,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use octipus_plugins::registry::server_id;
 use octipus_plugins::service::PackageRow;
+use octipus_tools::mcp_client::dispatch::Declared;
 use octipus_tools::permissions::{Level, Permission, Rules, Scope, check};
 use serde_json::{Map, Value, json};
 
@@ -43,6 +44,15 @@ impl CallError {
         match self {
             Self::Approval(m) | Self::Other(m) => m,
         }
+    }
+}
+
+/// The level of a tool nobody set a rule for, by its declared effect.
+fn default_level(effect: &str) -> Level {
+    if effect == "read" {
+        Level::Allow
+    } else {
+        Level::Ask
     }
 }
 
@@ -89,11 +99,7 @@ pub(super) async fn call_tool(
     let manifest = Permission {
         action: "call",
         description: "",
-        default_level: if effect == "read" {
-            Level::Allow
-        } else {
-            Level::Ask
-        },
+        default_level: default_level(effect),
         dangerous: false,
     };
     let checked = check(
@@ -143,6 +149,27 @@ pub(super) async fn call_tool(
     )
     .await
     .map_err(other)?;
+    run_tool(
+        state, rt, &row.name, tool, args, user, workspace, kind, session,
+    )
+    .await
+    .map_err(CallError::Other)
+}
+
+/// The authorized call itself, with the host token of `kind`.
+#[allow(clippy::too_many_arguments)] // the bridge's call context, field by field
+async fn run_tool(
+    state: &Arc<AppState>,
+    rt: &PluginRuntime,
+    package: &str,
+    tool: &str,
+    args: &Map<String, Value>,
+    user: &str,
+    workspace: Option<&str>,
+    kind: HostCallKind,
+    session: Option<&str>,
+) -> Result<Value, String> {
+    let server = server_id(package);
     let ctx = HostCallContext {
         user_id: user,
         workspace_id: workspace,
@@ -150,7 +177,7 @@ pub(super) async fn call_tool(
         kind,
     };
     // A token that cannot be issued sends the call without it, never fails it.
-    let grant = issue_host_call_meta(state, rt, &row.name, tool, &ctx)
+    let grant = issue_host_call_meta(state, rt, package, tool, &ctx)
         .await
         .unwrap_or_else(|err| {
             tracing::error!(
@@ -165,13 +192,58 @@ pub(super) async fn call_tool(
     rt.servers
         .call(&rt.svc, &server, tool, &Value::Object(args.clone()), meta)
         .await
-        .map_err(|e| CallError::Other(e.to_string()))
+        .map_err(|e| e.to_string())
+}
+
+/// A tool call of an agent's turn in `session`: `authorize` judges it as any
+/// other tool call of that turn, by the action and what the package's manifest
+/// declares. `Err`: why it did not run or failed.
+#[allow(clippy::too_many_arguments)] // the acting context, field by field
+pub(crate) async fn call_in_turn<F>(
+    state: &Arc<AppState>,
+    pkg: &str,
+    tool: &str,
+    args: &Map<String, Value>,
+    user: &str,
+    workspace: Option<&str>,
+    session: &str,
+    kind: HostCallKind,
+    authorize: impl FnOnce(String, Declared) -> F + Send,
+) -> Result<Value, String>
+where
+    F: Future<Output = Result<(), String>> + Send,
+{
+    let rt = runtime(state).await.map_err(|f| f.to_string())?;
+    let row = find_row(&rt, pkg)
+        .await
+        .map_err(|f| f.to_string())?
+        .ok_or_else(|| format!("Plugin package {pkg} is not installed"))?;
+    let action = format!("{}.{tool}", server_id(&row.name));
+    let effect = tool_effect(&row.manifest, tool).ok_or_else(|| {
+        format!("Permission denied for mcp.{action}: the plugin package does not declare this tool")
+    })?;
+    let declared = Declared {
+        default_level: default_level(effect),
+        external: effect == "external",
+    };
+    authorize(action, declared).await?;
+    run_tool(
+        state,
+        &rt,
+        &row.name,
+        tool,
+        args,
+        user,
+        workspace,
+        kind,
+        Some(session),
+    )
+    .await
 }
 
 /// `callPluginTool` of a call a user started outside the app's page: a
-/// slash command (`kind` Command) or a tool call of the user's own agent
-/// (Agent, in `session`). Authorized as `user`; an ASK refuses, as nobody can
-/// confirm it here. `Err`: why it did not run or failed.
+/// slash command (`kind` Command). Authorized as `user`; an ASK refuses, as
+/// nobody can confirm it here. `Err`: why it did not run or failed.
 #[allow(clippy::too_many_arguments)] // the acting context, field by field
 pub(crate) async fn call_as(
     state: &Arc<AppState>,

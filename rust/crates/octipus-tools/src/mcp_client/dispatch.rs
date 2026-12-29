@@ -65,16 +65,37 @@ impl TurnAuthorization<'_> {
 }
 
 impl Authorization for TurnAuthorization<'_> {
-    #[allow(clippy::too_many_lines)] // one port of the authorize hook
     fn authorize<'a>(
         &'a self,
         context: &'a ToolContext,
         action: &'a str,
         arguments: &'a Map<String, Value>,
     ) -> BoxFuture<'a, Result<(), ToolError>> {
+        self.authorize_declared(context, action, arguments, None)
+    }
+}
+
+/// What the manifest of a plugin package declares about one of its tools.
+pub struct Declared {
+    pub default_level: crate::permissions::Level,
+    /// The effect leaves this install: a person confirms each call.
+    pub external: bool,
+}
+
+impl TurnAuthorization<'_> {
+    /// [`Authorization::authorize`] of a tool whose effect the manifest of its
+    /// plugin package declares.
+    #[allow(clippy::too_many_lines)] // one port of the authorize hook
+    pub fn authorize_declared<'a>(
+        &'a self,
+        context: &'a ToolContext,
+        action: &'a str,
+        arguments: &'a Map<String, Value>,
+        declared: Option<Declared>,
+    ) -> BoxFuture<'a, Result<(), ToolError>> {
         Box::pin(async move {
             use crate::middleware::{ApprovalCall, Route, route_approval};
-            use crate::permissions::{Level, check};
+            use crate::permissions::{Level, Permission, check};
 
             let (caller, scope) = self.caller_and_scope(context).await?;
             // A read-only turn may not call MCP tools (security/read-only-turn.ts).
@@ -87,14 +108,31 @@ impl Authorization for TurnAuthorization<'_> {
             ) {
                 return Err(ToolError::NotExecuted(refused));
             }
+            let external = declared.as_ref().is_some_and(|d| d.external);
+            let manifest = declared.map(|d| Permission {
+                action: "call",
+                description: "",
+                default_level: d.default_level,
+                dangerous: false,
+            });
             let check_permission = |revalidate| {
                 check(
-                    self.db, self.rules, &scope, "mcp", action, arguments, None, revalidate,
+                    self.db,
+                    self.rules,
+                    &scope,
+                    "mcp",
+                    action,
+                    arguments,
+                    manifest.as_ref(),
+                    revalidate,
                 )
             };
             let mut checked = check_permission(false)
                 .await
                 .map_err(ToolError::NotExecuted)?;
+            if external && checked.level == Level::Allow {
+                checked.level = Level::Ask;
+            }
             if let Some(mode) = caller.flow {
                 let session = crate::flow_guard::session(self.db, &caller.session_id).await;
                 if let Some(reason) = crate::flow_guard::decide(
@@ -117,7 +155,7 @@ impl Authorization for TurnAuthorization<'_> {
                 args: Some(arguments.clone()),
                 scoped_args: arguments.clone(),
             };
-            let decision = route_approval(
+            let mut decision = route_approval(
                 self.db,
                 &caller,
                 &call,
@@ -127,6 +165,14 @@ impl Authorization for TurnAuthorization<'_> {
             )
             .await
             .map_err(|e| ToolError::NotExecuted(e.message().to_owned()))?;
+            // An environment's automatic approval does not cover it either.
+            if external && decision.route == Route::Execute && decision.level == Level::Allow {
+                decision.route = if crate::middleware::can_prompt(&caller) {
+                    Route::AskHuman
+                } else {
+                    Route::Blocked
+                };
+            }
             let source = match decision.route {
                 Route::Deny => {
                     return Err(ToolError::NotExecuted(format!(

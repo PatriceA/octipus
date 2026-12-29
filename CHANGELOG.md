@@ -325,6 +325,12 @@ native installer no longer has to build from source.
   Update, then reload the browser extension (2.3.0, Chrome 106 or newer). See
   [BROWSER-EXTENSION.md](docs/BROWSER-EXTENSION.md#security).
 
+- **Plugin tools take every check of a turn.** A plugin package's tool called by an
+  agent now also goes through the flow guard, the execution environment and the
+  rules of a shared space, and a tool that needs an approval asks you in the chat
+  instead of being refused. What plugins and MCP servers answer counts as text from
+  outside. See [PLUGIN-PACKAGES.md](docs/PLUGIN-PACKAGES.md#contributions).
+
 - **No MCP tool counts as reading by its name.** In a shared space, a tool of the
   install's MCP servers ran for owners and editors when its name began like a read,
   such as `get_…`. Its name and its own hints prove nothing, so all of them are

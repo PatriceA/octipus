@@ -1842,10 +1842,16 @@ pub(crate) async fn mcp_specs(
 }
 
 impl Tools {
-    /// A plugin package's tool called by this turn's agent: the bridge's
-    /// `callTool` for a plugin server, with the host token a tool call of the
+    /// A plugin package's tool called by this turn's agent, judged as every
+    /// other MCP tool of the turn, with the host token a tool call of the
     /// user's own agent gets (`hostCallKind` `agent`: trigger `user`, a session).
-    async fn plugin_call(&self, name: &str, args: &Map<String, Value>) -> Result<Value, String> {
+    async fn plugin_call(
+        &self,
+        name: &str,
+        args: &Map<String, Value>,
+        ctx: &ToolContext,
+        authorization: &TurnAuthorization<'_>,
+    ) -> Result<Value, String> {
         let state = self.state.upgrade().ok_or("server is shutting down")?;
         let rt = state.plugins().await.map_err(|f| f.to_string())?;
         let tool = rt
@@ -1855,29 +1861,26 @@ impl Tools {
             .find(|t| plugin_tool_name(t) == name)
             .ok_or_else(|| format!("Unknown direct MCP tool: {name}"))?;
         let t = &self.turn;
-        if let Some(refused) = octipus_tools::read_only_turn::refusal(
-            &t.session_id,
-            &t.user_id,
-            "mcp",
-            name,
-            Some(args),
-        ) {
-            return Err(refused);
-        }
         let kind = if t.trigger == "user" && !t.session_id.is_empty() {
             crate::routes::plugin_host::HostCallKind::Agent
         } else {
             crate::routes::plugin_host::HostCallKind::Unattended
         };
-        crate::routes::plugin_pages::call_as(
+        crate::routes::plugin_pages::call_in_turn(
             &state,
             &tool.package,
             &tool.name,
             args,
             &t.user_id,
             t.workspace_id.as_deref(),
-            Some(&t.session_id),
+            &t.session_id,
             kind,
+            |action, declared| async move {
+                authorization
+                    .authorize_declared(ctx, &action, args, Some(declared))
+                    .await
+                    .map_err(|error| error.message().to_owned())
+            },
         )
         .await
     }
@@ -2388,9 +2391,6 @@ impl Tools {
             Value::Object(o) => o,
             _ => Map::new(),
         };
-        if group.is_none() && name.starts_with("mcp__plugin_") {
-            return self.plugin_call(name, &args).await;
-        }
         let t = &self.turn;
         let agent_id = self.agent_id();
         // `executionEnvironmentFor(context)`, resolved for this call: an
@@ -2467,10 +2467,26 @@ impl Tools {
             rules: &self.rules,
             caller: &caller,
         };
-        bridge()
-            .dispatch(name, &args, &ctx, &authorization, false)
-            .await
-            .map_err(|error| error.message().to_owned())
+        let result = if name.starts_with("mcp__plugin_") {
+            self.plugin_call(name, &args, &ctx, &authorization).await
+        } else {
+            bridge()
+                .dispatch(name, &args, &ctx, &authorization, false)
+                .await
+                .map_err(|error| error.message().to_owned())
+        };
+        // What a server answers is text from outside, as a web page is.
+        if result.is_ok() && caller.flow.is_some() {
+            octipus_tools::flow_guard::observe(
+                &self.db,
+                &caller.session_id,
+                "mcp",
+                name,
+                Some(&args),
+            )
+            .await;
+        }
+        result
     }
 }
 

@@ -200,6 +200,11 @@ declared [effect](#tool-effects), the permission rules, approvals, the
 [protection level](PROTECTION-LEVELS.md#plugin-calls-c6d) and the circuit
 breaker all apply. Nothing a contribution does waves a call through.
 
+A call by an agent takes every check of that turn's other tools as well: the
+[flow guard](FLOW-GUARD.md), the execution environment, a read-only turn, and in
+a shared space the membership. A `write` or `external` tool asks the person of
+an attended chat.
+
 ```json
 {
   "commands": [{ "name": "balance", "tool": "list_accounts", "description": "Show balances", "input": { "account": "$args" } }],
