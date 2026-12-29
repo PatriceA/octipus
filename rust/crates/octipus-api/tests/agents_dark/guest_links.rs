@@ -512,8 +512,9 @@ async fn a_guest_message_stopped_before_it_ran_waits_again() {
     let uri = format!("{}/{id}/send", waiting_of(CHAT));
     let (status, body) = send(&chat.app, "POST", &uri, "alice", json!({})).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
-    chat.frame(json!({"type": "session.stop", "sessionId": CHAT}))
-        .await;
+    // Accepted is queued: a stop from then on finds it.
+    let stopped = chat.stop().await;
+    assert_eq!(stopped["droppedQueued"], 1, "{stopped}");
     tokio::time::timeout(std::time::Duration::from_secs(30), async {
         while count(&pool, "SELECT count(*) FROM session_guest_messages").await == 0 {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;

@@ -19,7 +19,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use octipus_agent::service::MessageOptions;
+use octipus_agent::service::{MessageOptions, TurnOptions};
 use octipus_security::crypto::{base64url, random_bytes, sha256_hex};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -388,7 +388,17 @@ pub(crate) async fn send(
             let turn = base64url(
                 &random_bytes::<16>().map_err(|e| Failure::internal(e.to_string()))?,
             );
+            // Its place in the session's queue, before the answer: a stop
+            // from then on finds it there.
+            let place = service.turns.reserve(
+                &id,
+                TurnOptions {
+                    owner: Some(user.clone()),
+                    ..TurnOptions::default()
+                },
+            );
             let opts = MessageOptions {
+                reservation: Some(place),
                 channel: Some("webchat".into()),
                 turn_id: Some(turn.clone()),
                 workspace_id: p.workspace_id().map(str::to_owned),
