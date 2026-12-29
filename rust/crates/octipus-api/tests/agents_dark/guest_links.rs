@@ -228,3 +228,30 @@ async fn a_guest_message_refused_by_a_limit_waits_again() {
         .unwrap();
     assert_eq!(stored, 0);
 }
+
+/// The id in the path may be in capitals: the message is still sent once.
+#[tokio::test]
+async fn a_guest_message_sent_by_an_id_in_capitals_is_sent_once() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "remote-model", "cloud", true).await;
+    let mut chat = Chat::open(&pool).await;
+    let (_, message) = left(&chat.app, &pool, "capital-words").await;
+    let (list, id) = message.rsplit_once('/').unwrap();
+    let capitals = format!("{list}/{}", id.to_uppercase());
+    assert_ne!(capitals, message);
+
+    let sent = json!({"status": "sent"});
+    let (status, body) = send(&chat.app, "POST", &capitals, "alice", sent.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    loop {
+        let (kind, _) = chat.next().await;
+        if kind == "chat.response" {
+            break;
+        }
+    }
+    assert_eq!(status_of(&pool).await, "sent");
+    let (status, _) = send(&chat.app, "POST", &message, "alice", sent).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

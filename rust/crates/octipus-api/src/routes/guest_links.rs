@@ -382,19 +382,23 @@ pub(crate) async fn decide(
         None
     };
     // Taken in one statement, so that it is sent once.
-    let row: Option<(String, String, String)> = sqlx::query_as(AssertSqlSafe(format!(
-        "UPDATE session_guest_messages SET status = $3, decided_at = now()
+    let row: Option<(String, String, String, String, String)> =
+        sqlx::query_as(AssertSqlSafe(format!(
+            "UPDATE session_guest_messages SET status = $3, decided_at = now()
           WHERE id = $1::uuid AND session_id = $2::uuid AND status = 'waiting'
-          RETURNING guest_name, content, json_build_object('id', id, 'guestName', guest_name,
+          RETURNING id::text, session_id::text, guest_name, content,
+                    json_build_object('id', id, 'guestName', guest_name,
                     'content', content, 'status', status, 'createdAt', {})::text",
-        iso("created_at")
-    )))
-    .bind(&message)
-    .bind(&sid)
-    .bind(status)
-    .fetch_optional(db)
-    .await?;
-    let Some((name, content, row)) = row else {
+            iso("created_at")
+        )))
+        .bind(&message)
+        .bind(&sid)
+        .bind(status)
+        .fetch_optional(db)
+        .await?;
+    // The ids as stored, not as the path wrote them: the chat's queue and the
+    // stored message are matched by their text.
+    let Some((message, sid, name, content, row)) = row else {
         return Ok(not_found());
     };
     if let Some(service) = service {
