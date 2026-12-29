@@ -955,6 +955,7 @@ pub async fn remove_if_nothing_lost(
             "it holds files git ignores, which removing it would delete (such as {file})"
         ));
     }
+    unseen_by_status(path).await?;
     let head = rev_parse(path, "HEAD")
         .await
         .ok_or("its HEAD could not be read")?;
@@ -998,6 +999,57 @@ pub async fn remove_if_nothing_lost(
     release_worktree(id);
     let _ = fs::remove_file(pid_file(root, id));
     Ok(())
+}
+
+/// What `git status` does not show of the worktree `path`: a repository
+/// inside it (a submodule, or one committed as a gitlink or around tracked
+/// files) has branches, stashes and ignored files of its own, and git does not
+/// look at a file marked skip-worktree or assume-unchanged.
+async fn unseen_by_status(path: &Path) -> Result<(), String> {
+    const REPOSITORY: &str =
+        "it holds another repository or submodules, whose work cannot be checked";
+    let index = read(path, &["ls-files", "--stage", "-v", "-z"]).await;
+    if !index.ok {
+        return Err(format!("git ls-files failed: {}", index.stderr.trim()));
+    }
+    // `<tag> <mode> <object> <stage>\t<file>`.
+    for entry in index.stdout.split('\0').filter(|e| !e.is_empty()) {
+        let (tag, rest) = entry.split_once(' ').unwrap_or((entry, ""));
+        if rest.starts_with("160000 ") {
+            return Err(REPOSITORY.to_owned());
+        }
+        if tag == "S" || tag.chars().any(|c| c.is_ascii_lowercase()) {
+            return Err(
+                "it has files git does not check for changes (skip-worktree or assume-unchanged)"
+                    .to_owned(),
+            );
+        }
+    }
+    let top = path.to_owned();
+    match tokio::task::spawn_blocking(move || has_repository_inside(&top)).await {
+        Ok(Ok(false)) => Ok(()),
+        Ok(Ok(true)) => Err(REPOSITORY.to_owned()),
+        Ok(Err(e)) => Err(format!("it could not be read through: {e}")),
+        Err(e) => Err(format!("it could not be read through: {e}")),
+    }
+}
+
+/// Whether a folder below `top` has its own `.git`. Symlinks are not followed.
+fn has_repository_inside(top: &Path) -> std::io::Result<bool> {
+    let mut folders = vec![top.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder)? {
+            let entry = entry?;
+            if entry.file_name().eq_ignore_ascii_case(".git") {
+                if folder != top {
+                    return Ok(true);
+                }
+            } else if entry.file_type()?.is_dir() {
+                folders.push(entry.path());
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// A mutating call that is neither commit nor merge (no identity lookup).

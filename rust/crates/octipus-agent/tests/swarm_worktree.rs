@@ -1122,3 +1122,75 @@ async fn a_worktree_with_a_submodule_is_kept() {
 fn branch_head(repo: &Path, branch: &str) -> String {
     git(repo, &["rev-parse", branch])
 }
+
+/// A repository inside the worktree has its own branches, stashes and ignored
+/// files, which removing the worktree would delete.
+#[tokio::test]
+async fn a_worktree_with_a_repository_inside_is_kept() {
+    let (_t, repo, root) = setup();
+    let inner = |dir: &Path| {
+        std::fs::create_dir_all(dir).unwrap();
+        git(dir, &["init", "-q", "-b", "main"]);
+        std::fs::write(dir.join("d.txt"), "d\n").unwrap();
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-q", "-m", "inner"]);
+        git(dir, &["branch", "only-here"]);
+    };
+
+    // Committed as a gitlink, as `finish_worktree`'s `git add -A` does: the
+    // status is clean and there is no `modules` folder.
+    let h = create_worktree(&repo, "s4", Some(&root), false, None)
+        .await
+        .unwrap();
+    release_worktree("s4");
+    inner(&h.path.join("dep"));
+    git(&h.path, &["add", "-A"]);
+    git(&h.path, &["commit", "-q", "-m", "work"]);
+    let head = branch_head(&repo, &h.branch);
+    let why = remove_if_nothing_lost(&h.path, &root, &[head])
+        .await
+        .unwrap_err();
+    assert!(why.contains("another repository"), "{why}");
+    assert!(h.path.join("dep/.git").exists());
+
+    // Around files the project already tracks, where git shows nothing at all.
+    let h = create_worktree(&repo, "s5", Some(&root), false, None)
+        .await
+        .unwrap();
+    release_worktree("s5");
+    std::fs::create_dir(h.path.join("lib")).unwrap();
+    std::fs::write(h.path.join("lib/d.txt"), "d\n").unwrap();
+    git(&h.path, &["add", "-A"]);
+    git(&h.path, &["commit", "-q", "-m", "work"]);
+    inner(&h.path.join("lib"));
+    assert_eq!(git(&h.path, &["status", "--porcelain", "--ignored"]), "");
+    let head = branch_head(&repo, &h.branch);
+    let why = remove_if_nothing_lost(&h.path, &root, &[head])
+        .await
+        .unwrap_err();
+    assert!(why.contains("another repository"), "{why}");
+    assert!(h.path.join("lib/.git").exists());
+}
+
+/// git does not look at a file marked so: its changes are in no status.
+#[tokio::test]
+async fn a_worktree_with_files_git_does_not_look_at_is_kept() {
+    let (_t, repo, root) = setup();
+    for (id, mark) in [("s6", "--assume-unchanged"), ("s7", "--skip-worktree")] {
+        let h = create_worktree(&repo, id, Some(&root), false, None)
+            .await
+            .unwrap();
+        release_worktree(id);
+        git(&h.path, &["update-index", mark, "a.txt"]);
+        std::fs::write(h.path.join("a.txt"), "only here\n").unwrap();
+        assert_eq!(git(&h.path, &["status", "--porcelain"]), "", "{mark}");
+        let why = remove_if_nothing_lost(&h.path, &root, &[])
+            .await
+            .unwrap_err();
+        assert!(why.contains("does not check"), "{mark}: {why}");
+        assert_eq!(
+            std::fs::read_to_string(h.path.join("a.txt")).unwrap(),
+            "only here\n"
+        );
+    }
+}
