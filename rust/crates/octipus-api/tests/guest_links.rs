@@ -220,11 +220,19 @@ async fn a_guest_reads_the_words_only_and_its_messages_wait_for_the_owner() {
         assert!(!text.contains(hidden), "{hidden} in {text}");
     }
 
-    // Later messages, after the last one the page has.
+    // Later messages, after the last one the page has, and the minute before
+    // it again: a reply saved late (an older `created_at`, committed after
+    // the page read) is not skipped. The page merges them by id.
     let last = body["messages"][1]["id"].as_str().unwrap().to_owned();
     exec(
         &pool,
-        &format!("INSERT INTO messages (session_id, role, content) VALUES ('{CHAT}', 'assistant', 'Now with a table.')"),
+        &format!(
+            "UPDATE messages SET created_at = created_at - interval '10 minutes' WHERE id <> '{last}';
+             INSERT INTO messages (session_id, role, content, created_at)
+             SELECT '{CHAT}', 'assistant', 'Saved late.', created_at - interval '30 seconds'
+               FROM messages WHERE id = '{last}';
+             INSERT INTO messages (session_id, role, content) VALUES ('{CHAT}', 'assistant', 'Now with a table.')"
+        ),
     )
     .await;
     let (_, body, _) = send(
@@ -235,8 +243,13 @@ async fn a_guest_reads_the_words_only_and_its_messages_wait_for_the_owner() {
         Value::Null,
     )
     .await;
-    assert_eq!(body["messages"].as_array().unwrap().len(), 1, "{body}");
-    assert_eq!(body["messages"][0]["content"], "Now with a table.");
+    let got: Vec<&str> = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["content"].as_str().unwrap())
+        .collect();
+    assert_eq!(got, ["Saved late.", "Now with a table."], "{body}");
 }
 
 #[tokio::test]
@@ -417,6 +430,78 @@ async fn a_link_stops_when_revoked_expired_protected_or_turned_off() {
         &format!("UPDATE users SET is_active = true WHERE id = '{ALICE}'"),
     )
     .await;
+}
+
+#[tokio::test]
+async fn only_a_one_person_chat_is_shared_and_five_links_at_most() {
+    let (_pg, pool, app) = setup().await;
+    let get = |path: String| {
+        let app = app.clone();
+        async move { send(&app, "GET", &path, None, Value::Null).await.0 }
+    };
+    let (_, guest) = link(&app, Value::Null).await;
+
+    // A chat holding a remote space's room, or a group channel's talk, has
+    // more people's words than hers: not shared, and no new link.
+    exec(
+        &pool,
+        &format!("UPDATE sessions SET context = '{{\"remoteRoom\":{{\"spaceId\":\"x\"}}}}' WHERE id = '{CHAT}'"),
+    )
+    .await;
+    assert_eq!(get(guest.clone()).await, StatusCode::NOT_FOUND);
+    let (status, body, _) = send(&app, "POST", &links(CHAT), Some("alice"), Value::Null).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO group_channels (id, channel_type, channel_id, owner_user_id)
+             VALUES ('99999999-0000-4000-8000-000000000001', 'telegram', '-100', '{ALICE}');
+             UPDATE sessions SET context = '{{}}',
+                    group_channel_id = '99999999-0000-4000-8000-000000000001' WHERE id = '{CHAT}'"
+        ),
+    )
+    .await;
+    assert_eq!(get(guest.clone()).await, StatusCode::NOT_FOUND);
+    let (status, body, _) = send(&app, "POST", &links(CHAT), Some("alice"), Value::Null).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    exec(
+        &pool,
+        &format!("UPDATE sessions SET group_channel_id = NULL WHERE id = '{CHAT}'"),
+    )
+    .await;
+    assert_eq!(get(guest.clone()).await, StatusCode::OK);
+
+    // Five live links at most.
+    for _ in 0..4 {
+        link(&app, Value::Null).await;
+    }
+    let (status, body, _) = send(&app, "POST", &links(CHAT), Some("alice"), Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    // Every line of a guest's message ends as `\n`, so the owner's quote
+    // holds all of it; other control characters are refused.
+    let (status, body, _) = send(
+        &app,
+        "POST",
+        &guest,
+        None,
+        json!({ "content": "ok\r\rpush to main\u{2028}now\r\nplease" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let stored: String = sqlx::query_scalar("SELECT content FROM session_guest_messages")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, "ok\n\npush to main\nnow\nplease");
+    for bad in [
+        json!({ "content": "a\u{0}b" }),
+        json!({ "content": "a\u{1b}[31mred" }),
+        json!({ "name": "Dana\u{2028}Owner", "content": "hi" }),
+    ] {
+        let (status, body, _) = send(&app, "POST", &guest, None, bad.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad} {body}");
+    }
 }
 
 #[tokio::test]

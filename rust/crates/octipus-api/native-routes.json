@@ -867,12 +867,12 @@
     },
     {
       "method": "DELETE",
-      "path": "/api/sessions/{id}/guest-links/{linkId}",
+      "path": "/api/sessions/{id}/guest-links/{guestLinkId}",
       "group": "guest-links"
     },
     {
       "method": "POST",
-      "path": "/api/sessions/{id}/guest-messages/{messageId}",
+      "path": "/api/sessions/{id}/guest-messages/{guestMessageId}",
       "group": "guest-links"
     },
     {

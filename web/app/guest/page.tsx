@@ -24,6 +24,13 @@ const NO_IMAGES = { image: () => null };
  * for the owner, who sends it on or dismisses it; it never reaches the agent
  * by itself.
  */
+function merge(known: GuestMessage[], more: GuestMessage[]): GuestMessage[] {
+  const byId = new Map(known.map(m => [m.id, m]));
+  for (const m of more) byId.set(m.id, m);
+  const key = (m: GuestMessage) => `${m.createdAt}\u0000${m.id}`;
+  return [...byId.values()].sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
+}
+
 export default function GuestPage() {
   const { token = '' } = useParams<{ token: string }>();
   const path = `/guest/${encodeURIComponent(token)}`;
@@ -58,12 +65,14 @@ export default function GuestPage() {
         const after = last.current ? `?after=${encodeURIComponent(last.current)}` : '';
         const next = await api.get<GuestView>(`${path}${after}`);
         if (stopped) return;
+        // A later read repeats the minute before its cursor (a reply saved
+        // late is not skipped), so messages merge by id, in the server's order.
         setView(prev => {
-          const messages = after && prev ? [...prev.messages, ...next.messages] : next.messages;
+          const messages = after && prev ? merge(prev.messages, next.messages) : next.messages;
+          const newest = messages.at(-1);
+          if (newest) last.current = newest.id;
           return { ...next, messages };
         });
-        const newest = next.messages.at(-1);
-        if (newest) last.current = newest.id;
         setState('open');
       } catch (err) {
         if (stopped) return;

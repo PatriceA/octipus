@@ -3142,7 +3142,7 @@ export default function ChatPage() {
         {tool === 'skills' && <SkillUsage sessionId={activeSessionId} running={isLoading} />}
         {tool === 'monitor' && <MonitorPanel sessionId={activeSessionId} />}
         {tool === 'guests' && <GuestLinksPanel sessionId={activeSessionId}
-          onSend={text => { closeTools(); void sendMessage(text); }}
+          onSend={text => { closeTools(); void sendMessage(text, undefined, { onUnsent: () => composerRef.current?.appendText(text) }); }}
           onEdit={text => { closeTools(); composerRef.current?.appendText(text); }} />}
         {tool === 'handover' && <HandOver key={activeSessionId} sessionId={activeSessionId} messages={messages} hasOlder={!!older} workspaceKind={activeWorkspace?.kind}
           running={isLoading} onSend={text => { closeTools(); void sendMessage(text); }} />}

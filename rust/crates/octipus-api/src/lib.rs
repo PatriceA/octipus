@@ -1394,13 +1394,17 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             post(routes::guest_links::create),
         ),
         (
-            route("DELETE", "/api/sessions/{id}/guest-links/{linkId}", guest),
+            route(
+                "DELETE",
+                "/api/sessions/{id}/guest-links/{guestLinkId}",
+                guest,
+            ),
             delete(routes::guest_links::revoke),
         ),
         (
             route(
                 "POST",
-                "/api/sessions/{id}/guest-messages/{messageId}",
+                "/api/sessions/{id}/guest-messages/{guestMessageId}",
                 guest,
             ),
             post(routes::guest_links::decide),

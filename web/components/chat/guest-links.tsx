@@ -35,10 +35,18 @@ export function useGuestLinks(sessionId: string | null) {
   });
 }
 
-/** How a guest's message reads once the owner sends it on. */
+/** Every way a line can end, so no line of a guest's message leaves the quote. */
+const LINE_END = /\r\n|[\n\r\u0085\u2028\u2029]/;
+
+/**
+ * How a guest's message reads once the owner sends it on: it starts with a
+ * fixed "A guest" (never the guest's own words, which could be a chat command
+ * such as `/clear`), names the guest in quotes, and quotes every line.
+ */
 export function fromGuest(message: Pick<WaitingGuestMessage, 'guestName' | 'content'>): string {
-  const quoted = message.content.split('\n').map(line => `> ${line}`).join('\n');
-  return `${message.guestName} (a guest) wrote:\n${quoted}`;
+  const name = message.guestName.split(LINE_END).join(' ').replace(/["“”]/g, "'");
+  const quoted = message.content.split(LINE_END).map(line => `> ${line}`).join('\n');
+  return `A guest ("${name}") wrote:\n${quoted}`;
 }
 
 const DURATIONS = [[1, '1 hour'], [4, '4 hours'], [24, '24 hours']] as const;

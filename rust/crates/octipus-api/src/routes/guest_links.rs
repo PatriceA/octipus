@@ -187,30 +187,32 @@ pub(crate) async fn create(
             "This chat is protected and cannot be shared",
         ));
     }
-    let hours = if body.is_empty() {
-        None
-    } else {
-        let parsed: Value =
-            serde_json::from_slice(&body).map_err(|_| Failure::Validation("body".into()))?;
-        match &parsed["hours"] {
-            Value::Null => None,
-            Value::Number(n) => Some(
-                n.as_f64()
-                    .ok_or_else(|| Failure::Validation("hours".into()))?,
-            ),
-            _ => return Err(Failure::Validation("hours".into())),
+    let minutes = minutes(&body)?;
+    // The chat's row is held while counting, so two requests at once cannot
+    // both pass the limit.
+    let mut tx = db.begin().await?;
+    let one_person: Option<bool> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT {ONE_PERSON} FROM sessions s WHERE s.id = $1::uuid FOR UPDATE"
+    )))
+    .bind(&sid)
+    .fetch_optional(&mut *tx)
+    .await?;
+    match one_person {
+        None => return Ok(not_found()),
+        Some(false) => {
+            return Ok(error(
+                StatusCode::FORBIDDEN,
+                "A group's or a room's chat cannot be shared with a guest link",
+            ));
         }
-    };
-    #[allow(clippy::cast_possible_truncation)]
-    let minutes = hours.map_or(MAX_MINUTES, |h| {
-        (h * 60.0).round().clamp(1.0, f64::from(MAX_MINUTES)) as i32
-    });
+        Some(true) => {}
+    }
     let live: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM session_guest_links
           WHERE session_id = $1::uuid AND revoked_at IS NULL AND expires_at > now()",
     )
     .bind(&sid)
-    .fetch_one(db)
+    .fetch_one(&mut *tx)
     .await?;
     if live >= MAX_LINKS {
         return Ok(error(
@@ -229,8 +231,9 @@ pub(crate) async fn create(
     .bind(user)
     .bind(sha256_hex(token.as_bytes()))
     .bind(minutes)
-    .fetch_one(db)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
     let path = format!("{PAGE}{token}");
     let url = super::calendar_feed::public_url(&state)
         .await
@@ -240,7 +243,30 @@ pub(crate) async fn create(
     })))
 }
 
-/// `DELETE /api/sessions/{id}/guest-links/{linkId}`: the link stops working.
+/// How long a new link lasts, from the body's `hours`: 1 minute to 24
+/// hours, 24 when not given.
+fn minutes(body: &Bytes) -> Result<i32, Failure> {
+    let hours = if body.is_empty() {
+        None
+    } else {
+        let parsed: Value =
+            serde_json::from_slice(body).map_err(|_| Failure::Validation("body".into()))?;
+        match &parsed["hours"] {
+            Value::Null => None,
+            Value::Number(n) => Some(
+                n.as_f64()
+                    .ok_or_else(|| Failure::Validation("hours".into()))?,
+            ),
+            _ => return Err(Failure::Validation("hours".into())),
+        }
+    };
+    #[allow(clippy::cast_possible_truncation)]
+    Ok(hours.map_or(MAX_MINUTES, |h| {
+        (h * 60.0).round().clamp(1.0, f64::from(MAX_MINUTES)) as i32
+    }))
+}
+
+/// `DELETE /api/sessions/{id}/guest-links/{guestLinkId}`: the link stops working.
 /// Its guests' waiting messages stay for the owner.
 pub(crate) async fn revoke(
     State(state): State<Arc<AppState>>,
@@ -276,7 +302,7 @@ pub(crate) async fn revoke(
     Ok(Reply::ok(json!({ "success": true })))
 }
 
-/// `POST /api/sessions/{id}/guest-messages/{messageId}` `{ status }`: the
+/// `POST /api/sessions/{id}/guest-messages/{guestMessageId}` `{ status }`: the
 /// owner took a guest's message (`sent`, then sends it as their own) or
 /// dismissed it. A message already decided is a 404.
 pub(crate) async fn decide(
@@ -318,6 +344,13 @@ pub(crate) async fn decide(
 /// A live link: `(link id, session id, title, expiresAt)`.
 type Live = (String, String, Option<String>, String);
 
+/// A chat of one person only: not a group channel's conversation and not a
+/// remote space's room (as `learning::session_audience` tells them apart),
+/// whose words belong to more people than the owner.
+const ONE_PERSON: &str = "s.group_channel_id IS NULL
+    AND coalesce(s.context->'remoteRoom', 'null'::jsonb)
+        IN ('null'::jsonb, 'false'::jsonb, '0'::jsonb, '\"\"'::jsonb)";
+
 /// The link `token` while it may be used. A link that was never made, was
 /// revoked or has expired, of a chat no longer shareable or of an account
 /// turned off, is the same `None`.
@@ -339,6 +372,7 @@ async fn live(db: &PgPool, token: &str, read: bool) -> Result<Option<Live>, Fail
             AND u.is_active AND u.kind = 'local' AND coalesce(w.kind, 'personal') = 'personal'
             AND coalesce(s.protection_level, 1) < 3
             AND coalesce(s.flow_label ->> 'secret', '') IN ('', 'false', '0')
+            AND {ONE_PERSON}
           RETURNING l.id::text, l.session_id::text, s.title, {}",
         iso("l.expires_at")
     )))
@@ -405,7 +439,8 @@ pub(crate) async fn read(
             "SELECT coalesce(json_agg({} ORDER BY x.created_at, x.id), '[]')::text FROM (
                SELECT m.* FROM messages m, messages a
                 WHERE {words} AND a.id = $2::uuid AND a.session_id = m.session_id
-                  AND (m.created_at, m.id) > (a.created_at, a.id)
+                  AND (m.created_at, m.id) > (a.created_at - interval '1 minute', a.id)
+                  AND m.id <> a.id
                 ORDER BY m.created_at, m.id LIMIT {NEXT_PAGE}) x",
             row("x")
         )))
@@ -454,10 +489,17 @@ pub(crate) async fn leave(
     };
     let parsed: Value =
         serde_json::from_slice(&body).map_err(|_| Failure::Validation("body".into()))?;
-    let content = parsed["content"]
-        .as_str()
-        .map(str::trim)
-        .unwrap_or_default();
+    let content = lines(parsed["content"].as_str().unwrap_or_default());
+    let content = content.trim();
+    if content
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return Ok(private(error(
+            StatusCode::BAD_REQUEST,
+            "A message is text only",
+        )));
+    }
     if content.is_empty() || content.chars().count() > MAX_CONTENT {
         return Ok(private(error(
             StatusCode::BAD_REQUEST,
@@ -466,7 +508,11 @@ pub(crate) async fn leave(
     }
     let name = parsed["name"].as_str().map(str::trim).unwrap_or_default();
     let name = if name.is_empty() { "Guest" } else { name };
-    if name.chars().count() > MAX_NAME || name.chars().any(char::is_control) {
+    if name.chars().count() > MAX_NAME
+        || name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+    {
         return Ok(private(error(
             StatusCode::BAD_REQUEST,
             &format!("A name has at most {MAX_NAME} characters"),
@@ -509,4 +555,12 @@ pub(crate) async fn leave(
         )));
     };
     Ok(private(Reply::ok(json!({ "id": id, "status": "waiting" }))))
+}
+
+/// `text` with every line ending as `\n`: CR LF, a lone CR, NEL and the
+/// Unicode line and paragraph separators. The owner's page quotes a guest's
+/// message line by line, so no line may end in a way it does not see.
+fn lines(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace(['\r', '\u{85}', '\u{2028}', '\u{2029}'], "\n")
 }

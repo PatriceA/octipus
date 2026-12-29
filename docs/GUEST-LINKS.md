@@ -37,14 +37,19 @@ not reach other sites through it. Search engines are asked not to index it.
 
 ## A guest's message
 
-Under the chat, a guest can leave a name (optional) and a message (up to
-4,000 characters). A link holds at most 20 messages waiting for you.
+Under the chat, a guest can leave a name (optional, up to 60 characters) and a
+message (up to 4,000 characters of text; every kind of line break is kept as
+an ordinary one, and other control characters are refused). A link holds at
+most 20 messages waiting for you.
 
 When one arrives, the chat's header shows **1 guest message**. The button opens
 **Guest links**, where each message offers:
 
-- **Send**: it goes to the agent as your message, quoted and naming the guest
-  ("Dana (a guest) wrote: …").
+- **Send**: it goes to the agent as your message, every line quoted, after a
+  fixed opening that names the guest: `A guest ("Dana") wrote:`. A guest's
+  words never start the message, so a name or message such as `/clear` is
+  never read as a chat command. If the chat cannot take the message just then,
+  it is put into your message box instead.
 - **Edit first**: it is put into your message box, quoted, for you to change
   before you send it.
 - **Dismiss**: it is dropped.
@@ -58,19 +63,22 @@ Your own personal chats. These cannot be shared:
 
 - chats in a shared space, since the link would keep giving a space's chat to
   someone who has left it;
-- rooms;
+- rooms, a group channel's conversation (a Telegram group, for example) and a
+  remote space's room, since their words are not only yours;
 - chats at protection level 3 or higher, or labelled secret
   ([PROTECTION-LEVELS.md](PROTECTION-LEVELS.md)).
 
-Every read checks this again. A link stops working when the chat is moved to a
-space or protected, when your account is turned off, when the link expires or
-is revoked, or when guest links are turned off.
+Every read checks this again: a link works only while the chat can be shared,
+your account is on and guest links are on. If the chat is moved to a space or
+protected, the link answers nothing; it works again if that is undone before it
+expires. **Revoke** a link to end it for good. Expired and revoked links never
+work again.
 
 ## Turning guest links off
 
 The setting **`sessions.guestLinks`** (on by default) turns the feature off for
-the whole server. Off, no link can be made, and the links already made stop
-working. An operator can lock it in the managed policy file
+the whole server. Off, no link can be made, and the links already made answer
+nothing until it is on again. An operator can lock it in the managed policy file
 ([POLICY.md](POLICY.md)):
 
 ```toml
