@@ -724,11 +724,9 @@ static PATTERNS: LazyLock<Result<Patterns, regex::Error>> = LazyLock::new(|| {
         secret_address: Regex::new(
             r"(/api/media/public/|/api/feeds/calendar/|/invites/|/join/|%2[Ff]join%2[Ff]|/forms/|/guest#)[A-Za-z0-9._~%+=-]{16,}",
         )?,
-        // After a host (and the path an installation may sit under), or at
-        // the start of a relative address: not the `a` folder of a file path.
-        artifact_address: Regex::new(
-            r#"(?m)((?:://[^\s/?#]+(?:/[^\s?#)\]>"'`*]*?)??|__artifacts__|(?:^|[\s(\[<"'`*]))/a/)[A-Za-z0-9][^\s)\]>"'`*]*"#,
-        )?,
+        // Whatever stands before it: a host with or without a scheme, a
+        // label, a table bar. [`opens_artifact`] looks at what follows.
+        artifact_address: Regex::new(r#"/a/[a-z0-9][a-z0-9-]*([^\s)\]<>"'`*|]*)"#)?,
         share_token: Regex::new(r"([?&](?:t|vt)=)[A-Za-z0-9._~%+=-]{16,}")?,
         unseen: Regex::new(r"[\p{Default_Ignorable_Code_Point}\x{FFF9}-\x{FFFB}]")?,
     })
@@ -752,14 +750,50 @@ fn reviewable(text: &str) -> Result<String, Failure> {
     Ok(patterns()?.unseen.replace_all(&text, "").trim().to_owned())
 }
 
+/// Whether `/a/<name>` followed by `rest` is an artifact's address. A name
+/// holds no dot and no capital and only `/embed`, `/export/…` and `/data/…`
+/// lie under it, so `src/a/lib.rs` is a file.
+fn opens_artifact(rest: &str) -> bool {
+    let mut after = rest.chars();
+    match after.next() {
+        None | Some('?' | '#') => true,
+        Some('/') => {
+            let part = after.as_str().split(['/', '?', '#']).next();
+            let part = part.unwrap_or_default();
+            ["", "embed", "export", "data"]
+                .contains(&part.trim_end_matches(|c: char| c.is_ascii_punctuation()))
+        }
+        // The name goes on: `myFile`, `lib.rs`, `a_b`.
+        Some(c) if c.is_ascii_alphanumeric() => false,
+        Some('.' | '_' | '%' | '~' | '+' | '=') => {
+            !after.next().is_some_and(|c| c.is_ascii_alphanumeric())
+        }
+        Some(_) => true,
+    }
+}
+
 /// `text` without the addresses a guest could open something with.
 fn redacted(text: &str) -> Result<String, Failure> {
     let p = patterns()?;
-    let mut text = text.to_owned();
-    for address in [&p.secret_address, &p.artifact_address, &p.share_token] {
-        text = address.replace_all(&text, "${1}[removed]").into_owned();
-    }
-    Ok(text)
+    let text = p.secret_address.replace_all(text, "${1}[removed]");
+    let text = p
+        .artifact_address
+        .replace_all(&text, |found: &regex::Captures| {
+            let rest = &found[1];
+            if !opens_artifact(rest) {
+                return found[0].to_owned();
+            }
+            // A sentence's end stays; a path or a query goes with the name.
+            let kept = if rest.starts_with(['/', '?', '#']) {
+                ""
+            } else {
+                rest
+            };
+            format!("/a/[removed]{kept}")
+        });
+    Ok(p.share_token
+        .replace_all(&text, "${1}[removed]")
+        .into_owned())
 }
 
 /// The chat's title as a guest reads it. It may be the start of the first

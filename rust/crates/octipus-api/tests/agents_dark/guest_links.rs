@@ -671,14 +671,7 @@ async fn no_address_that_opens_something_reaches_a_guest() {
     .await;
     assert_eq!(title, "Invite https://o.example/join/[removed]");
     for text in &texts[..2] {
-        // Without a scheme the name may stay; its token does not.
-        for secret in [
-            key.as_str(),
-            "secretboard",
-            "/a/plan",
-            "base/a/q3",
-            "__/a/q3",
-        ] {
+        for secret in [key.as_str(), "secretboard", "/a/plan", "/a/q3"] {
             assert!(!text.contains(secret), "{secret} in {text}");
         }
         assert!(
@@ -857,4 +850,38 @@ async fn a_files_only_message_names_no_file_to_a_guest() {
     .await;
     assert_eq!(title, Value::Null);
     assert_eq!(texts, ["Please read this"]);
+}
+
+/// A public artifact opens with its name alone and the guest knows the host, so
+/// the name goes however the address is written; a file's path stays.
+#[tokio::test]
+async fn an_artifact_name_goes_and_a_file_path_stays() {
+    let addresses = [
+        "host.example.com/a/long-secretboard-name",
+        "Link:/a/long-secretboard-name",
+        "|/a/long-secretboard-name|",
+        "localhost:3000/a/secretboard",
+        "see https://o.example/a/secretboard.",
+        "https://o.example/a/secretboard, then /a/secretboard/",
+        "_https://o.example/a/secretboard_",
+        "https://o.example/a/secretboard/export/e1 and https://o.example/a/secretboard#top",
+    ]
+    .join("\n");
+    let files = "https://github.com/org/repo/blob/main/src/a/lib.rs and src/a/b/c.ts, \
+                 https://example.com/docs/a/Guide and data/a/my_file";
+    let (_, texts) = shown_of(
+        "Links",
+        &[
+            ("assistant", &addresses, json!({})),
+            ("assistant", files, json!({})),
+        ],
+    )
+    .await;
+    assert!(!texts[0].contains("secretboard"), "{}", texts[0]);
+    assert!(
+        texts[0].contains("see https://o.example/a/[removed].\n"),
+        "{}",
+        texts[0]
+    );
+    assert_eq!(texts[1], files);
 }
