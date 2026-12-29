@@ -1300,3 +1300,38 @@ async fn an_answer_keeps_the_level_the_connection_had() {
     }
     w.end().await;
 }
+
+/// An approval that is about to be stored wins over the replacement.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_approved_meanwhile_is_not_replaced() {
+    let w = World::new().await;
+    let fake = Fake::start().await;
+    w.plants(&fake).await;
+    let first = w.propose("cora", &[(1, "wet")]).await;
+    let mut approval = w.db.begin().await.unwrap();
+    sqlx::query(
+        "UPDATE space_changes SET state = 'approved', decided_at = now(), decided_by = $1::uuid",
+    )
+    .bind(id_of("olga"))
+    .execute(&mut *approval)
+    .await
+    .unwrap();
+    let args = json!({"connection": "Plants", "reason": "r", "replaces": 1,
+        "calls": [{"tool": "update", "arguments": {"id": 1, "text": "dry"}}]});
+    let (answer, ()) = tokio::join!(w.tool_call(turn("cora", "user"), "propose", args), async {
+        let waits = "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()";
+        for _ in 0..200 {
+            let waiting: i64 = sqlx::query_scalar(waits).fetch_one(&w.db).await.unwrap();
+            if waiting > 0 {
+                break;
+            }
+            tokio::time::sleep(TICK).await;
+        }
+        approval.commit().await.unwrap();
+    });
+    let err = answer.unwrap_err();
+    assert!(err.contains("cannot be replaced"), "{err}");
+    assert_eq!(w.count("space_changes").await, 1);
+    assert_eq!(w.change(&first).await["state"], "approved");
+    w.end().await;
+}

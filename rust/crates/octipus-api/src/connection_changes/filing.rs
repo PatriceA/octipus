@@ -276,18 +276,23 @@ async fn replaced(
             (&row.workspace_id, &number),
         )
         .await?;
-        old = match named.into_iter().next() {
+        let own = named.into_iter().next().filter(|old| {
+            old.requester_id.as_deref() == Some(asker.user) && old.connection_id == row.id
+        });
+        // As it is once nobody else decides about it any more.
+        let now = match own {
+            Some(own) => locked(&mut *c, &own.id).await?,
+            None => None,
+        };
+        old = match now {
+            Some(old) if old.state == "waiting" => Some(old),
             Some(old)
-                if old.requester_id.as_deref() == Some(asker.user)
-                    && old.connection_id == row.id
-                    && matches!(
-                        old.state.as_str(),
-                        "waiting" | "returned" | "rejected" | "stopped" | "expired" | "withdrawn"
-                    ) =>
+                if matches!(
+                    old.state.as_str(),
+                    "returned" | "rejected" | "stopped" | "expired" | "withdrawn"
+                ) =>
             {
-                locked(&mut *c, &old.id)
-                    .await?
-                    .filter(|c| c.state == "waiting")
+                None
             }
             _ => {
                 return Ok(Err(format!(
