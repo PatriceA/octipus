@@ -890,3 +890,33 @@ async fn companions_supervisor_chat_is_not_shared() {
     let (status, body, _) = send(&app, "POST", &links(CHAT), Some("alice"), Value::Null).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 }
+
+#[tokio::test]
+async fn only_the_owner_in_person_reads_and_decides_guest_messages() {
+    let (_pg, pool, app) = setup().await;
+    let (_, guest) = link(&app, Value::Null).await;
+    let (status, body, _) = send(&app, "POST", &guest, None, json!({ "content": "hi" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = body["id"].as_str().unwrap().to_owned();
+    let message = format!("/api/sessions/{CHAT}/guest-messages/{id}");
+    let (status, body, _) = send(&app, "GET", &links(CHAT), Some(TOKEN), Value::Null).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    for decision in ["sent", "dismissed"] {
+        let (status, body, _) = send(
+            &app,
+            "POST",
+            &message,
+            Some(TOKEN),
+            json!({ "status": decision }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    }
+    let stored: String = sqlx::query_scalar("SELECT status FROM session_guest_messages")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, "waiting");
+    let (status, body, _) = send(&app, "GET", &links(CHAT), Some("alice"), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}

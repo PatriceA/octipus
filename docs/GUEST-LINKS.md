@@ -19,8 +19,9 @@ In the web chat, open **Session tools** (the ⋯ in the chat's header), then
 **Live links** lists each link with when it ends and when it was last opened.
 **Revoke** ends one at once. A chat has at most five live links.
 
-Only you, signed in to the app, can make or revoke a link: not an API token,
-not an agent, and not an administrator acting as you.
+Only you, signed in to the app, can make, list or revoke links and read, send
+or dismiss guests' messages: not an API token, not an agent, and not an
+administrator acting as you.
 
 ## What a guest sees
 
@@ -113,10 +114,10 @@ nothing until it is on again. An operator can lock it in the managed policy file
 
 | Request | Who | What |
 |---|---|---|
-| `GET /api/sessions/{id}/guest-links` | the chat's owner | `{ enabled, links, messages }`: live links (never the link itself) and the guests' waiting messages |
+| `GET /api/sessions/{id}/guest-links` | the owner, signed in to the app | `{ enabled, links, messages }`: live links (never the link itself) and the guests' waiting messages |
 | `POST /api/sessions/{id}/guest-links` `{ hours? }` | the owner, signed in to the app | a new link: `{ id, path, url, expiresAt }`. `hours` is clamped to 1 minute … 24 hours (default 24) |
 | `DELETE /api/sessions/{id}/guest-links/{linkId}` | the owner, signed in to the app | revokes the link |
-| `POST /api/sessions/{id}/guest-messages/{messageId}` `{ status: "sent" \| "dismissed" }` | the chat's owner | decides a waiting message; the client sends a `sent` one through the chat |
+| `POST /api/sessions/{id}/guest-messages/{messageId}` `{ status: "sent" \| "dismissed" }` | the owner, signed in to the app | decides a waiting message; the client sends a `sent` one through the chat |
 | `GET /api/guest/{token}?after={messageId}` | anyone with the link | `{ title, expiresAt, messages, waiting }`: the latest 100 messages, or up to 200 after `after` |
 | `POST /api/guest/{token}` `{ name?, content }` | anyone with the link | leaves a message for the owner |
 

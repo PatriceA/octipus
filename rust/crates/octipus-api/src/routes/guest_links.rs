@@ -85,7 +85,9 @@ fn signed_in(p: &Principal) -> Result<&str, Reply> {
         .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "Authentication required"))
 }
 
-/// The owner of the chat `sid`, or the answer for someone who is not.
+/// The owner of the chat `sid`, in person, or the answer for anyone else.
+/// Guests' messages are read and decided as links are made: not with an API
+/// token, by an agent or by an admin acting as the owner.
 async fn owner<'p>(
     db: &PgPool,
     p: &'p Principal,
@@ -95,6 +97,12 @@ async fn owner<'p>(
         Ok(user) => user,
         Err(reply) => return Ok(Err(reply)),
     };
+    if !p.is_in_person_write() {
+        return Ok(Err(error(
+            StatusCode::FORBIDDEN,
+            "Sign in to the app to see guest links and messages",
+        )));
+    }
     let session = find_scoped(db, p, sid).await?;
     if !may_act(session.as_ref(), user) {
         return Ok(Err(not_found()));
