@@ -181,3 +181,27 @@ test('every guide link opens an existing page in a fully enabled personal worksp
   }
   expectNoConsoleErrors(consoleErrors);
 });
+
+test('a shared editor can draft mail but cannot manage mailboxes', async ({ authenticatedPage: page }) => {
+  await page.route('**/api/auth/me', route => json(route, 200, { ...STUB_USER, isAdmin: false }));
+  await page.route('**/api/spaces', route => json(route, 200, { spaces: [{
+    id: 'help-shared', name: 'Office', slug: 'office', role: 'editor', memberCount: 2, archivedAt: null,
+    createdBy: 'owner', createdAt: '2026-12-29T00:00:00Z', funding: 'own', sponsorUserId: null, sponsorModels: [],
+  }] }));
+  await page.goto('/documents?workspace=help-shared');
+  await expect(page.getByRole('button', { name: /Switch workspace/ })).toContainText('Office');
+  const { help, search } = await openHelp(page);
+  await search.fill('IMAP');
+  await expect(help.getByText('Connect an IMAP or POP3 mailbox', { exact: true })).toHaveCount(0);
+  await search.fill('compose email draft');
+  await expect(help.getByRole('link', { name: 'Mail', exact: true })).toBeVisible();
+});
+
+test('Sessions in Help opens the searchable list', async ({ authenticatedPage: page }) => {
+  await page.goto('/');
+  const { help, search } = await openHelp(page);
+  await search.fill("find last month's report");
+  await help.getByRole('link', { name: 'Sessions', exact: true }).click();
+  await expect(help).toBeHidden();
+  await expect(page.getByRole('searchbox', { name: 'Search sessions' })).toBeVisible();
+});

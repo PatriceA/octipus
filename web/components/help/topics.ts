@@ -8,6 +8,7 @@ export interface HelpTopic {
   /** Additional pages where this guide is relevant. */
   context?: readonly string[];
   write?: boolean;
+  owner?: boolean;
   steps: readonly string[];
   example?: string;
   recovery: string;
@@ -86,6 +87,7 @@ export const helpTopics: readonly HelpTopic[] = [
   },
   {
     id: 'imap',
+    owner: true,
     title: 'Connect an IMAP or POP3 mailbox',
     summary: 'Add a personal or shared mailbox with the incoming server and, if needed, SMTP.',
     keywords: 'connect email imap pop pop3 smtp receive sync app password inbox',

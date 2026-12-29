@@ -1,3 +1,4 @@
+import type { WorkspaceAccess } from '@/lib/workspace-context';
 import { destinationForLocation, type Destination } from '../desktop/destinations';
 import { helpTopics, type HelpTopic } from './topics';
 
@@ -6,12 +7,13 @@ export interface AvailableHelpTopic {
   links: readonly Destination[];
 }
 
-export function availableHelpTopics(entries: readonly Destination[], canWrite: boolean): AvailableHelpTopic[] {
+export function availableHelpTopics(entries: readonly Destination[], access: WorkspaceAccess): AvailableHelpTopic[] {
   const destinations = new Map(entries.map(entry => [entry.id, entry]));
   return helpTopics.flatMap(topic => {
     const [main, ...related] = topic.destinations;
     const primary = destinations.get(main);
-    if (!primary || (topic.write && !canWrite)) return [];
+    if (!primary || (topic.write && !access.canWrite)) return [];
+    if (topic.owner && access.role !== null && access.role !== 'owner') return [];
     return [{ topic, links: [primary, ...related.flatMap(id => destinations.get(id) ?? [])] }];
   });
 }

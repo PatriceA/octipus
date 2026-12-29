@@ -1,3 +1,4 @@
+import { openSessionsLauncher } from '../desktop/launcher-navigation';
 import { ArrowRight, ChevronDown, CircleHelp, Search, X } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useId, useRef, useState, type MouseEvent } from 'react';
@@ -70,7 +71,7 @@ function HelpResults({ query, topicId, close }: { query: string; topicId?: strin
   const entries = groups.flatMap(group => group.entries);
   const pane = desktop?.panes.find(item => item.id === desktop.selected);
   const current = helpDestination(entries, pane?.href ?? pathname + search);
-  const topics = availableHelpTopics(entries, access.canWrite);
+  const topics = availableHelpTopics(entries, access);
   const requested = topics.find(({ topic }) => topic.id === topicId);
   const searching = query.trim().length > 0;
   const matching = searching ? searchHelpTopics(topics, query) : [];
@@ -80,6 +81,12 @@ function HelpResults({ query, topicId, close }: { query: string; topicId?: strin
 
   function follow(event: MouseEvent<HTMLAnchorElement>, href: string) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (href === '/chat') {
+      event.preventDefault();
+      close();
+      openSessionsLauncher();
+      return;
+    }
     if (desktop?.openCurrent(href)) event.preventDefault();
     close();
   }
