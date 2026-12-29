@@ -92,9 +92,20 @@ test('Help follows an active side window and can open a specific guide', async (
   await expect(help.getByRole('heading', { name: 'Help for Documents' })).toBeVisible();
   await page.keyboard.press('Escape');
 
+  await page.getByLabel('Session list density').focus();
+  await openHelp(page);
+  await expect(help.getByRole('heading', { name: 'Help for Documents' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.getByRole('region', { name: 'Documents pane' }).getByRole('heading', { name: 'Documents', exact: true }).click();
   await page.evaluate(event => window.dispatchEvent(new CustomEvent(event, { detail: 'finance' })), OPEN_HELP_TOPIC);
   await expect(help.getByText('Compare budget and actuals', { exact: true })).toBeVisible();
   await expect(help.getByText(/net \+€1,500/)).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await help.getByRole('searchbox').fill('why is this waiting?');
+  const approval = help.locator('details').filter({ hasText: 'Review a waiting approval' });
+  if (await approval.getByRole('link', { name: 'Activity' }).count() === 0) await approval.locator('summary').click();
+  await approval.getByRole('link', { name: 'Activity' }).click();
+  await expect(page.getByRole('heading', { name: 'Activity', exact: true })).toBeVisible();
 });
 
 test('members only see guides and links for enabled modules and configured capabilities', async ({ authenticatedPage: page }) => {

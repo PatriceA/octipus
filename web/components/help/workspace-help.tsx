@@ -1,4 +1,4 @@
-import { openSessionsLauncher } from '../desktop/launcher-navigation';
+import { useOpenDestination } from '../desktop/use-open-destination';
 import { ArrowRight, ChevronDown, CircleHelp, Search, X } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useId, useRef, useState, type MouseEvent } from 'react';
@@ -66,6 +66,7 @@ export function WorkspaceHelp() {
 function HelpResults({ query, topicId, close }: { query: string; topicId?: string; close: () => void }) {
   const { pathname, search } = useLocation();
   const desktop = useDesktopPanes();
+  const openDestination = useOpenDestination();
   const { access } = useWorkspace();
   const { groups } = useDestinationGroups();
   const entries = groups.flatMap(group => group.entries);
@@ -81,14 +82,8 @@ function HelpResults({ query, topicId, close }: { query: string; topicId?: strin
 
   function follow(event: MouseEvent<HTMLAnchorElement>, href: string) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    if (href === '/chat') {
-      event.preventDefault();
-      close();
-      openSessionsLauncher();
-      return;
-    }
-    if (desktop?.openCurrent(href)) event.preventDefault();
     close();
+    if (openDestination(href)) event.preventDefault();
   }
 
   function guides(list: readonly AvailableHelpTopic[], expand = false) {
