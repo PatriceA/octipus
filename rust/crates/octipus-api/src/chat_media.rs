@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 
 use crate::AppState;
 use crate::install_host::InstallHost;
-use crate::routes::documents_worker::{pdf_pages, stored_text};
+use crate::routes::documents_worker::{pdf_pages, spreadsheet_mime, stored_text};
 use crate::routes::voice::speech::{Speech, runs_locally};
 
 /// `MAX_ATTACHED_FILE_CONTEXT_BYTES`: the most text one file gives.
@@ -166,11 +166,9 @@ fn document_type(ext: &str) -> Option<&'static str> {
         "pdf" => "application/pdf",
         "doc" => "application/msword",
         "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "xls" => "application/vnd.ms-excel",
-        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "ppt" => "application/vnd.ms-powerpoint",
         "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        _ => return None,
+        _ => return spreadsheet_mime(ext),
     })
 }
 
@@ -1102,6 +1100,34 @@ mod tests {
             data: None,
         });
         m
+    }
+
+    #[tokio::test]
+    async fn workbook_attachments_keep_source_rows_or_report_an_incomplete_read() {
+        use crate::routes::documents_worker::tests::finance_workbook;
+
+        let (dir, _) = files();
+        let name = "finance.xlsm";
+        let file = dir.path().join(name);
+        let mime = document_type(extension(name).as_str()).unwrap();
+        for readable in [true, false] {
+            let bytes = finance_workbook(readable);
+            std::fs::write(&file, &bytes).unwrap();
+            let block = document(name, file.to_str().unwrap(), mime, bytes.len() as u64).await;
+            let context = block.render(MAX_ATTACHED_BYTES);
+            assert!(context.contains(name), "{context}");
+            if readable {
+                assert!(context.contains("## Sheet: \"Actuals\""), "{context}");
+                assert!(context.contains("| 9 | Travel | 4500 |"), "{context}");
+            } else {
+                assert!(context.contains("is incomplete"), "{context}");
+                assert!(
+                    context.contains("Unreadable sheets: \"Actuals\""),
+                    "{context}"
+                );
+                assert!(!context.contains("Marketing"), "{context}");
+            }
+        }
     }
 
     #[test]

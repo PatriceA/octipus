@@ -102,10 +102,19 @@ impl Book {
 
     #[must_use]
     pub fn names(&self) -> Vec<String> {
+        self.sheet_metadata()
+            .iter()
+            .map(|s| s.name.clone())
+            .collect()
+    }
+
+    /// The workbook's tabs in source order, including their types.
+    #[must_use]
+    pub fn sheet_metadata(&self) -> &[calamine::Sheet] {
         match &self.sheets {
-            Sheets::Xls(book) => book.sheet_names(),
-            Sheets::Xlsx(book) => book.sheet_names(),
-            Sheets::Xlsb(book) => book.sheet_names(),
+            Sheets::Xls(book) => book.sheets_metadata(),
+            Sheets::Xlsx(book) => book.sheets_metadata(),
+            Sheets::Xlsb(book) => book.sheets_metadata(),
         }
     }
 

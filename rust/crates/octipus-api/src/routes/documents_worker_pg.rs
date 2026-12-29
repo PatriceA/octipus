@@ -123,6 +123,65 @@ async fn jobs_finish_and_documents_are_filed_or_failed() {
 }
 
 #[tokio::test]
+async fn an_unreadable_sheet_fails_the_document_and_its_job_without_indexing() {
+    let (pg, _url, db) = common::start_pg().await;
+    sqlx::query("INSERT INTO users (id, username) VALUES ($1::uuid, 'd')")
+        .bind(USER)
+        .execute(&db)
+        .await
+        .unwrap();
+    let state = Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_native(Native::new(db.clone(), Env::new())),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("finance.xlsx");
+    std::fs::write(&file, super::tests::finance_workbook(false)).unwrap();
+    let (id, job_id) = doc(
+        &db,
+        file.to_str().unwrap(),
+        "application/octet-stream",
+        "finance.xlsx",
+    )
+    .await;
+
+    drain(&state, &db).await.unwrap();
+
+    let (status, error, text, summary): (String, String, Option<String>, Option<String>) =
+        sqlx::query_as("SELECT status::text, metadata->>'error', ocr_text, summary FROM documents WHERE id = $1::uuid")
+            .bind(&id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(status, "failed");
+    assert!(error.contains("finance.xlsx\" is incomplete"), "{error}");
+    assert!(error.contains("Unreadable sheets: \"Actuals\""), "{error}");
+    assert_eq!((text, summary), (None, None));
+    let (status, job_error, result_ref): (String, String, Option<String>) =
+        sqlx::query_as("SELECT status, error, result_ref FROM background_jobs WHERE id = $1::uuid")
+            .bind(job_id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(
+        (status.as_str(), job_error, result_ref),
+        ("error", error, None)
+    );
+    let (backlog, indexed): (bool, bool) = sqlx::query_as(
+        "SELECT EXISTS(SELECT 1 FROM index_backlog WHERE kind = 'document' AND source_id = $1),
+                EXISTS(SELECT 1 FROM embeddings WHERE source_id = 'doc:' || $1)",
+    )
+    .bind(id)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!((backlog, indexed), (false, false));
+    assert!(file.is_file());
+    drop(pg);
+}
+
+#[tokio::test]
 async fn document_completion_records_model_id_and_provider_metadata() {
     use axum::{Json, Router, routing::post};
     use octipus_models::registry::ModelRegistry;

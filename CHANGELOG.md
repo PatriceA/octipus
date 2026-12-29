@@ -7,6 +7,10 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+- Documents and chat attachments report incomplete Excel workbooks and name
+  unreadable worksheets. Extracted tables retain their source worksheet, row
+  numbers and column letters.
+
 ## v0.9.0 — The Rust backend (2026-12-29)
 
 **0.9.0 is the first release with the Rust backend.** The API, gateway,

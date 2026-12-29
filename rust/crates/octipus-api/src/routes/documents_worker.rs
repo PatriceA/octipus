@@ -73,11 +73,9 @@ const IMAGE_MIME_TYPES: [&str; 7] = [
     "image/avif",
 ];
 
-const STRUCTURED_MIME_TYPES: [&str; 6] = [
+const STRUCTURED_MIME_TYPES: [&str; 4] = [
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "application/msword",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    "application/vnd.ms-excel",
     "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     "application/vnd.ms-powerpoint",
 ];
@@ -196,8 +194,8 @@ async fn run_job(state: &Arc<AppState>, db: &PgPool, job: &Job) {
             tracing::info!(document_id = %job.document_id, "Document deleted during processing");
             return Ok(());
         };
-        if status == "failed" {
-            return Err(error.unwrap_or_else(|| "Document processing failed".into()));
+        if status != "completed" {
+            return Err(error.unwrap_or_else(|| format!("Document processing ended with status {status}")));
         }
         let closed = finish(db, &job.id, "done", Some(&job.document_id), None)
             .await
@@ -236,13 +234,32 @@ fn ext_of(name: &str) -> String {
     }
 }
 
+pub(crate) fn spreadsheet_mime(ext: &str) -> Option<&'static str> {
+    Some(match ext {
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "xlsm" => "application/vnd.ms-excel.sheet.macroenabled.12",
+        "xlsb" => "application/vnd.ms-excel.sheet.binary.macroenabled.12",
+        _ => return None,
+    })
+}
+
+fn is_spreadsheet(ext: &str, mime: &str) -> bool {
+    spreadsheet_mime(ext.trim_start_matches('.')).is_some()
+        || matches!(mime, "application/vnd.ms-excel")
+        || mime.starts_with("application/vnd.openxmlformats-officedocument.spreadsheetml.")
+        || mime.starts_with("application/vnd.ms-excel.sheet.")
+}
+
 /// `classifyFile(mimeType, filename)`.
 fn classify(mime: &str, filename: &str) -> Strategy {
     if IMAGE_MIME_TYPES.contains(&mime) {
         return Strategy::Ocr;
     }
+    let ext = ext_of(filename);
     if STRUCTURED_MIME_TYPES.contains(&mime)
-        || [".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt"].contains(&ext_of(filename).as_str())
+        || [".docx", ".doc", ".pptx", ".ppt"].contains(&ext.as_str())
+        || is_spreadsheet(&ext, &mime.to_ascii_lowercase())
     {
         return Strategy::Structured;
     }
@@ -691,6 +708,7 @@ async fn extract_structured(path: &FsPath, filename: &str, mime: &str) -> Result
     }
     let bytes = tokio::fs::read(path).await.map_err(|e| e.to_string())?;
     let display = path.display().to_string();
+    let filename = filename.to_owned();
     let mime = mime.to_owned();
     tokio::task::spawn_blocking(move || {
         if ext == ".doc" {
@@ -698,17 +716,8 @@ async fn extract_structured(path: &FsPath, filename: &str, mime: &str) -> Result
         } else if ext == ".docx" || mime.contains("wordprocessing") {
             docx_text(&bytes)
                 .and_then(|t| non_empty(&t, &format!("mammoth produced no text for {display}")))
-        } else if ext == ".xlsx"
-            || ext == ".xls"
-            || mime.contains("spreadsheet")
-            || mime.contains("excel")
-        {
-            sheet_text(bytes).and_then(|t| {
-                non_empty(
-                    &t,
-                    &format!("Spreadsheet {display} contains no readable data"),
-                )
-            })
+        } else if is_spreadsheet(&ext, &mime.to_ascii_lowercase()) {
+            sheet_text(bytes, &filename)
         } else if ext == ".pptx" || mime.contains("presentation") || mime.contains("powerpoint") {
             pptx_text(&bytes).and_then(|t| {
                 non_empty(
@@ -969,64 +978,119 @@ fn render_cell(c: &calamine::Data) -> String {
     };
     s.replace('\\', "\\\\")
         .replace('|', "\\|")
-        .replace('\n', " ")
+        .replace(['\n', '\r', '\u{2028}', '\u{2029}'], " ")
 }
 
-/// xlsx/xls: one markdown table per sheet (`extractExcel`).
-fn sheet_text(bytes: Vec<u8>) -> Result<String, String> {
+/// Extract every worksheet before releasing any of the workbook's text.
+fn sheet_text(bytes: Vec<u8>, filename: &str) -> Result<String, String> {
+    use calamine::SheetType;
     use octipus_tools::data::sheets::{Book, SheetError};
-    let mut book = Book::open(bytes).map_err(|e| e.to_string())?;
-    let mut sections: Vec<String> = Vec::new();
-    for name in book.names() {
-        let mut rows: Vec<BTreeMap<u32, String>> = match book.rows(&name) {
-            Ok(rows) => rows
-                .into_values()
-                .map(|row| {
-                    row.iter()
-                        .map(|(at, cell)| (*at, render_cell(cell)))
-                        .collect()
-                })
-                .collect(),
-            Err(SheetError::Unreadable(_)) => continue,
-            Err(e) => return Err(e.to_string()),
-        };
-        for row in &mut rows {
-            row.retain(|_, text| !text.is_empty());
-        }
-        rows.retain(|row| !row.is_empty());
-        let first = rows.iter().filter_map(|r| r.keys().next()).min().copied();
-        let last = rows
-            .iter()
-            .filter_map(|r| r.keys().next_back())
-            .max()
-            .copied();
-        let (Some(first), Some(last)) = (first, last) else {
+    let incomplete = |reason: &str| format!("Spreadsheet {filename:?} is incomplete. {reason}");
+    let mut book = Book::open(bytes).map_err(|e| incomplete(&e.to_string()))?;
+    let mut sections = vec![format!("# Workbook: {filename:?}\n")];
+    let mut failures = Vec::new();
+    let mut has_rows = false;
+    for sheet in book.sheet_metadata().to_vec() {
+        let name = &sheet.name;
+        sections.push(format!("## Sheet: {name:?}\n"));
+        if !matches!(sheet.typ, SheetType::WorkSheet | SheetType::MacroSheet) {
+            sections.push("Non-worksheet tab. Excluded from cell extraction.\n".to_owned());
             continue;
-        };
-        sections.push(format!("## Sheet: {name}"));
-        sections.push(String::new());
-        let header: Vec<String> = (first..=last)
-            .map(|at| {
-                rows[0]
-                    .get(&at)
-                    .cloned()
-                    .unwrap_or_else(|| format!("Col{}", at - first + 1))
-            })
-            .collect();
-        sections.push(format!("| {} |", header.join(" | ")));
-        sections.push(format!("| {} |", vec!["---"; header.len()].join(" | ")));
-        for r in &rows[1..] {
-            sections.push(format!(
-                "| {} |",
-                (first..=last)
-                    .map(|at| r.get(&at).map_or("", String::as_str))
-                    .collect::<Vec<_>>()
-                    .join(" | ")
-            ));
         }
-        sections.push(String::new());
+        let rows = match book.rows(name) {
+            Ok(rows) => rows,
+            Err(error) => {
+                failures.push(format!("{name:?} ({error})"));
+                if error == SheetError::TooLarge {
+                    return Err(incomplete(&format!(
+                        "Stopped at the workbook size limit. Unreadable sheets: {}.",
+                        failures.join(", ")
+                    )));
+                }
+                continue;
+            }
+        };
+        if let Some(table) = sheet_table(rows) {
+            has_rows = true;
+            sections.push(table);
+        } else {
+            sections.push("No populated rows.\n".to_owned());
+        }
     }
-    Ok(sections.join("\n"))
+    if !failures.is_empty() {
+        return Err(incomplete(&format!(
+            "Unreadable sheets: {}.",
+            failures.join(", ")
+        )));
+    }
+    if !has_rows {
+        return Err(format!(
+            "Spreadsheet {filename:?} contains no readable data"
+        ));
+    }
+    Ok(sections.join("\n").trim_end().to_owned())
+}
+
+fn sheet_table(rows: octipus_tools::data::sheets::Rows) -> Option<String> {
+    use std::fmt::Write as _;
+
+    let rows: Vec<_> = rows
+        .into_iter()
+        .filter_map(|(row_number, row)| {
+            let cells: BTreeMap<_, _> = row
+                .iter()
+                .map(|(&at, cell)| (at, render_cell(cell)))
+                .filter(|(_, text)| !text.is_empty())
+                .collect();
+            (!cells.is_empty()).then_some((u64::from(row_number) + 1, cells))
+        })
+        .collect();
+    let first = rows
+        .iter()
+        .filter_map(|(_, r)| r.keys().next())
+        .min()
+        .copied()?;
+    let last = rows
+        .iter()
+        .filter_map(|(_, r)| r.keys().next_back())
+        .max()
+        .copied()?;
+    let ((header_row, header), body) = rows.split_first()?;
+    let mut table = format!("| Source row (header row {header_row}) |");
+    for col in first..=last {
+        let letter = column_letter(col);
+        if let Some(value) = header.get(&col) {
+            let _ = write!(table, " {value} [{letter}] |");
+        } else {
+            let _ = write!(table, " {letter} |");
+        }
+    }
+    table.push('\n');
+    table.push('|');
+    for _ in 0..=(last - first + 1) {
+        table.push_str(" --- |");
+    }
+    table.push('\n');
+    for (row_number, cells) in body {
+        let _ = write!(table, "| {row_number} |");
+        for col in first..=last {
+            let value = cells.get(&col).map_or("", String::as_str);
+            let _ = write!(table, " {value} |");
+        }
+        table.push('\n');
+    }
+    Some(table)
+}
+
+fn column_letter(mut col: u32) -> String {
+    let mut letters = Vec::new();
+    loop {
+        letters.push(char::from(b'A' + (col % 26) as u8));
+        if col < 26 {
+            return letters.into_iter().rev().collect();
+        }
+        col = col / 26 - 1;
+    }
 }
 
 /// What each reader makes of one Office file, for `crate::hostile`.
@@ -1035,7 +1099,11 @@ pub(crate) fn office_texts(bytes: &[u8]) -> [Result<String, String>; 3] {
     let docx = docx_text(bytes);
     let pptx = pptx_text(bytes);
     let some = |t: Result<String, String>| t.and_then(|t| non_empty(&t, "empty"));
-    [some(docx), some(pptx), some(sheet_text(bytes.to_vec()))]
+    [
+        some(docx),
+        some(pptx),
+        sheet_text(bytes.to_vec(), "test.xlsx"),
+    ]
 }
 
 // ── PDF and images ───────────────────────────────────────────────────────
@@ -1696,7 +1764,7 @@ async fn move_to_category(current: &FsPath, category: &str) -> PathBuf {
 mod pg_tests;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::Write;
 
@@ -1712,6 +1780,85 @@ mod tests {
             z.finish().unwrap();
         }
         buf.into_inner()
+    }
+
+    pub(crate) fn finance_workbook(actuals_readable: bool) -> Vec<u8> {
+        let worksheet = |marketing, travel| {
+            format!(
+                r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+                <row r="3"><c r="B3" t="inlineStr"><is><t>Category</t></is></c><c r="C3" t="inlineStr"><is><t>EUR</t></is></c></row>
+                <row r="5"><c r="B5" t="inlineStr"><is><t>Marketing</t></is></c><c r="C5"><v>{marketing}</v></c></row>
+                <row r="9"><c r="B9" t="inlineStr"><is><t>Travel</t></is></c><c r="C9"><v>{travel}</v></c></row>
+                </sheetData></worksheet>"#
+            )
+        };
+        let budget = worksheet(10_000, 5_000);
+        let actuals = worksheet(12_000, 4_500);
+        let mut files = vec![
+            (
+                "xl/workbook.xml",
+                r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>
+              <sheet name="Budget" sheetId="1" r:id="r1"/><sheet name="Actuals" sheetId="2" r:id="r2"/>
+              <sheet name="Empty" sheetId="3" r:id="r3" state="hidden"/><sheet name="Chart" sheetId="4" r:id="r4"/>
+              </sheets></workbook>"#,
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+              <Relationship Id="r2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+              <Relationship Id="r3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/>
+              <Relationship Id="r4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet" Target="chartsheets/sheet1.xml"/>
+              </Relationships>"#,
+            ),
+            ("xl/worksheets/sheet1.xml", budget.as_str()),
+            (
+                "xl/worksheets/sheet3.xml",
+                "<worksheet><sheetData/></worksheet>",
+            ),
+            ("xl/chartsheets/sheet1.xml", "<chartsheet/>"),
+        ];
+        if actuals_readable {
+            files.push(("xl/worksheets/sheet2.xml", actuals.as_str()));
+        }
+        zip_of(&files)
+    }
+
+    #[test]
+    fn spreadsheet_text_preserves_source_coordinates_and_tab_coverage() {
+        let text = sheet_text(finance_workbook(true), "Finance.xlsx").unwrap();
+        assert!(
+            text.contains("## Sheet: \"Empty\"\n\nNo populated rows."),
+            "{text}"
+        );
+        assert!(
+            text.contains("## Sheet: \"Chart\"\n\nNon-worksheet tab."),
+            "{text}"
+        );
+        let chunks = octipus_rag::chunk_markdown(&text);
+        for (sheet, marketing, travel) in [("Budget", 10_000, 5_000), ("Actuals", 12_000, 4_500)] {
+            let heading = format!("Sheet: \"{sheet}\"");
+            let chunk = chunks
+                .iter()
+                .find(|c| c.section_path.contains(&heading))
+                .unwrap();
+            assert_eq!(chunk.section_path, ["Workbook: \"Finance.xlsx\"", &heading]);
+            assert!(
+                chunk
+                    .content
+                    .contains("| Source row (header row 3) | Category [B] | EUR [C] |")
+            );
+            assert!(
+                chunk
+                    .content
+                    .contains(&format!("| 5 | Marketing | {marketing} |"))
+            );
+            assert!(
+                chunk
+                    .content
+                    .contains(&format!("| 9 | Travel | {travel} |"))
+            );
+        }
     }
 
     #[test]
