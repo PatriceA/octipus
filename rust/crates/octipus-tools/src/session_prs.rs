@@ -62,39 +62,37 @@ fn printed(output: &str) -> Option<PullRequest> {
     PullRequest::parse(line).filter(|p| p.url().eq_ignore_ascii_case(line))
 }
 
-/// The words of each command of a shell line, quotes removed.
-fn commands(line: &str) -> Vec<Vec<String>> {
-    let mut commands = vec![Vec::new()];
+/// The words of the command `rest` goes on with, quotes removed.
+fn own_words(rest: &str) -> Vec<String> {
     let mut end = 0;
-    for (start, next, word) in words(line) {
-        // `>&`, `<&` and `&>` redirect: they end no command.
-        let between = line[end..start]
-            .replace(">&", "")
-            .replace("<&", "")
-            .replace("&>", "");
-        if between.contains([';', '&', '|', '\n']) {
-            commands.push(Vec::new());
-        }
-        if let Some(command) = commands.last_mut() {
-            command.push(word);
-        }
-        end = next;
-    }
-    commands
+    words(rest)
+        .into_iter()
+        .take_while(|&(start, next, _)| {
+            // `>&`, `<&` and `&>` redirect: they end no command.
+            let between = rest[end..start]
+                .replace(">&", "")
+                .replace("<&", "")
+                .replace("&>", "");
+            end = next;
+            !between.contains([';', '&', '|', '\n']) && !rest[start..].starts_with('#')
+        })
+        .map(|(_, _, word)| word)
+        .collect()
 }
 
 /// Whether `line` runs a `gh pr create` that opens one: `--dry-run` and
-/// `--help` among its own flags only show.
+/// `--help` among its own flags only show. Quotes are read from the command
+/// on, so one left open in a comment or a heredoc above hides nothing. In
+/// doubt it opens: only the address that ends the output is linked.
 fn creates(line: &str) -> bool {
-    commands(line).iter().any(|words| {
-        words
-            .windows(3)
-            .position(|w| w == ["gh", "pr", "create"])
-            .is_some_and(|at| {
-                !words[at + 3..]
-                    .iter()
-                    .any(|w| w == "--dry-run" || w.starts_with("--dry-run=") || w == "--help")
-            })
+    let words: Vec<&str> = line.split_whitespace().collect();
+    words.windows(3).any(|w| {
+        // Each word is a part of `line`.
+        let after = w[2].as_ptr().addr() - line.as_ptr().addr() + w[2].len();
+        w == ["gh", "pr", "create"]
+            && !own_words(&line[after..])
+                .iter()
+                .any(|w| w == "--dry-run" || w.starts_with("--dry-run=") || w == "--help")
     })
 }
 
@@ -285,5 +283,29 @@ mod tests {
         ] {
             assert_eq!(opened(shows), None, "{shows}");
         }
+    }
+
+    /// An apostrophe in a comment or a heredoc hides nothing after it.
+    #[test]
+    fn a_quote_left_open_above_the_command_does_not_hide_it() {
+        let url = "https://github.com/o/r/pull/3\n";
+        let opened = |command: &str| {
+            let args = json!({ "command": command });
+            opened_by(
+                "shell",
+                "run",
+                args.as_object().unwrap(),
+                &json!({ "exitCode": 0, "stdout": url }),
+            )
+        };
+        for opens in [
+            "# it's ready\ngh pr create --fill",
+            "cat > body.md <<'EOF'\nThe PR's body.\nEOF\ngh pr create --body-file body.md",
+            "gh pr create --fill # not a --dry-run",
+            "# gh pr create --dry-run first\ngh pr create --fill",
+        ] {
+            assert_eq!(opened(opens), Some(pr("o/r", 3)), "{opens}");
+        }
+        assert_eq!(opened("# it's a check\ngh pr create --dry-run"), None);
     }
 }
