@@ -7,6 +7,24 @@ const PICKER: &str = "button[aria-keyshortcuts*='Shift+O']";
 const SPACE: &str = "Greenhouse";
 const HERE: &str = "section[aria-label=Connections]";
 
+/// Where the practice server keeps its entries: a folder that Octipus also has
+/// when it runs in the image, whose files go with its container. Without an
+/// image the file is on this machine and goes with the test.
+struct Entries(String);
+
+impl Entries {
+    fn new() -> Self {
+        let id = std::process::id();
+        Self(format!("/tmp/octipus-live-plants-{id}.json"))
+    }
+}
+
+impl Drop for Entries {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 async fn ask(tab: &Tab, answer: &str) {
     tab.open("/chat?new=1").await;
     tab.click("button", "Create Session").await;
@@ -35,11 +53,10 @@ async fn the_agent_reads_with_a_released_tool_of_a_connection() {
     tab.fill(&here("[name=name]"), "Plants").await;
     tab.pick(&here("[name=protectionLevel]"), "1").await;
     tab.fill(&here("[name=command]"), "octipus-mcp").await;
-    let files = tempfile::tempdir().unwrap();
-    let data = files.path().join("plants.json");
+    let data = Entries::new();
     tab.fill(
         &here("[name=args]"),
-        &format!("practice-server\n--data\n{}", data.display()),
+        &format!("practice-server\n--data\n{}", data.0),
     )
     .await;
     tab.click(&here("form button[type=submit]"), "Add").await;
