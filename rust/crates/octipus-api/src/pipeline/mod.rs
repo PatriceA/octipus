@@ -777,6 +777,34 @@ pub(crate) async fn check(
 
 const TOO_MANY: &str = "Too many requests. Please try again later.";
 
+/// The extra per-address limits of the links a stranger holds: a public
+/// form, and a guest link, whose page reads every few seconds and whose
+/// guest writes far less often. `Some(retry)` when one is spent.
+async fn link_limit(
+    db: &sqlx::PgPool,
+    facts: &Facts,
+    ip: impl Fn() -> Result<String, Failure>,
+) -> Result<Option<i64>, Failure> {
+    let path = facts.path.as_str();
+    let mut limits: Vec<(&str, f64)> = Vec::new();
+    if path.starts_with("/api/forms/") {
+        limits.push(("form", 30.0));
+    }
+    if path.starts_with(crate::routes::guest_links::PATH) {
+        limits.push(("guest", 60.0));
+        if facts.method == axum::http::Method::POST {
+            limits.push(("guest-post", 10.0));
+        }
+    }
+    for (bucket, limit) in limits {
+        let (ok, _, retry) = check(db, &format!("{bucket}:ip:{}", ip()?), limit, 60).await?;
+        if !ok {
+            return Ok(Some(retry));
+        }
+    }
+    Ok(None)
+}
+
 /// The rate-limit before-hook (src/api/middleware/rate-limit.ts).
 async fn rate_limit(
     native: &Native,
@@ -809,11 +837,8 @@ async fn rate_limit(
         extra.push((remaining_name, js_num(remaining)));
         return Ok((!ok).then(|| limited(retry, extra)));
     }
-    if path.starts_with("/api/forms/") {
-        let (ok, _, retry) = check(db, &format!("form:ip:{}", ip()?), 30.0, 60).await?;
-        if !ok {
-            return Ok(Some(limited(retry, extra)));
-        }
+    if let Some(retry) = link_limit(db, facts, ip).await? {
+        return Ok(Some(limited(retry, extra)));
     }
     if !path.starts_with("/api/")
         || path.starts_with("/api/health")

@@ -32,7 +32,7 @@ pub fn should_audit(method: &Method, path: &str) -> bool {
 /// `auditedPath`: a space invite or calendar feed token never lands in the log.
 #[must_use]
 pub fn audited_path(path: &str) -> String {
-    if path.starts_with("/api/feeds/calendar/") {
+    if path.starts_with("/api/feeds/calendar/") || path.starts_with("/api/guest/") {
         return octipus_core::telemetry::redact_path(path);
     }
     match path.strip_prefix("/api/invites/") {
