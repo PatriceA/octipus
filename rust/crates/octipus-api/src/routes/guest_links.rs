@@ -601,7 +601,8 @@ pub(crate) async fn guest_message(
     let content = body_object(&body)?
         .get("content")
         .and_then(Value::as_str)
-        .map(|c| c.replace('\0', "").trim().to_owned())
+        .map(reviewable)
+        .transpose()?
         .unwrap_or_default();
     if content.is_empty() || content.chars().count() > MAX_MESSAGE_CHARS {
         return Ok(private(
@@ -708,6 +709,9 @@ struct Patterns {
     artifact_address: Regex,
     /// A share link's token in a query, whatever the address before it.
     share_token: Regex,
+    /// Characters that show as nothing or reorder what is around them: zero
+    /// width, direction controls, variation selectors, Unicode tags.
+    unseen: Regex,
 }
 
 static PATTERNS: LazyLock<Result<Patterns, regex::Error>> = LazyLock::new(|| {
@@ -723,6 +727,7 @@ static PATTERNS: LazyLock<Result<Patterns, regex::Error>> = LazyLock::new(|| {
             r#"(?m)((?:://[^\s/?#]+(?:/[^\s?#)\]>"'`*]*?)??|__artifacts__|(?:^|[\s(\[<"'`*]))/a/)[A-Za-z0-9][^\s)\]>"'`*]*"#,
         )?,
         share_token: Regex::new(r"([?&](?:t|vt)=)[A-Za-z0-9._~%+=-]{16,}")?,
+        unseen: Regex::new(r"[\p{Default_Ignorable_Code_Point}\x{FFF9}-\x{FFFB}]")?,
     })
 });
 
@@ -730,6 +735,18 @@ fn patterns() -> Result<&'static Patterns, Failure> {
     PATTERNS
         .as_ref()
         .map_err(|e| Failure::internal(format!("guest patterns: {e}")))
+}
+
+/// A guest's words as the owner can review them: a model reads nothing that
+/// the owner does not see. Lines and tabs stay.
+fn reviewable(text: &str) -> Result<String, Failure> {
+    let text: String = text
+        .replace("\r\n", "\n")
+        .replace(['\r', '\u{2028}', '\u{2029}'], "\n")
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect();
+    Ok(patterns()?.unseen.replace_all(&text, "").trim().to_owned())
 }
 
 /// `text` without the addresses a guest could open something with.

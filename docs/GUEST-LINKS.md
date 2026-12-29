@@ -44,6 +44,10 @@ chat is deleted, and while the chat may not be shared:
 
 ## Messages from a guest
 
+Characters that show as nothing or change the reading direction are removed
+from a guest's message, so that you read what the assistant would read; an
+emoji made of several may show as its parts.
+
 What a guest writes waits above your chat's message box. Nothing reaches a model
 until you press **Send to the assistant**; **Dismiss** throws it away. You get
 one notification when the first message of a batch arrives.

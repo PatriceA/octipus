@@ -688,3 +688,25 @@ async fn no_address_that_opens_something_reaches_a_guest() {
     }
     assert_eq!(texts[2], harmless);
 }
+
+/// The owner reads a guest's message before sending it to a model, so it holds
+/// nothing that the model reads and the owner cannot see.
+#[tokio::test]
+async fn a_guest_message_holds_only_what_can_be_seen() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["sessions"]);
+    let (_, token) = new_link(&app, CHAT).await;
+    // Tags that spell words, zero width, direction controls, variation
+    // selectors, a bell and a NUL.
+    let hidden = "\u{e0001}\u{e0064}\u{e006f}\u{e007f}\u{200b}\u{200d}\u{202e}\u{2066}\u{feff}\u{ad}\u{34f}\u{fe01}\u{e0100}\u{fffa}\u{7}\0";
+    let content = format!("Hel{hidden}lo \u{e9}\r\nsecond\u{2028}third\ttab{hidden}");
+    assert_eq!(leave(&app, &token, &content).await.0, StatusCode::OK);
+    let stored: String = sqlx::query_scalar("SELECT content FROM session_guest_messages")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, "Hello \u{e9}\nsecond\nthird\ttab");
+    // Nothing visible is no message.
+    assert_eq!(leave(&app, &token, hidden).await.0, StatusCode::BAD_REQUEST);
+}
