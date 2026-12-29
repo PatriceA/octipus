@@ -41,8 +41,11 @@ It never shows:
   away digest;
 - slash commands (`/models`, `/cost`, `/status` …) and their replies, nor a
   usage limit's refusal or a Companion report;
-- the agent's thoughts (`<think>` blocks included), system messages or
-  internal notes;
+- the agent's thoughts, system messages or internal notes. In an answer,
+  what `<think>`, `<thinking>` or `<reasoning>` tags enclose is left out, and so
+  is everything before a closing tag that has no opening one, or after an
+  opening tag never closed. An answer that writes about these tags keeps its
+  words if it puts them in backticks or a code block;
 - settings, models, the workspace, or who you are;
 - addresses that are keys: invite, form, calendar feed, public media and other
   guest links, artifact share tokens and the name in an artifact's address are

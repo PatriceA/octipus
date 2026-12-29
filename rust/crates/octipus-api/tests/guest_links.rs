@@ -1068,3 +1068,40 @@ async fn a_prompt_nobody_typed_is_not_shown() {
     let digest = digest.replace('\n', " ");
     assert_eq!(title(&app, &pool, &guest, &digest).await, Value::Null);
 }
+
+#[tokio::test]
+async fn thoughts_with_one_tag_or_nested_tags_are_not_shown() {
+    let (_pg, pool, app) = setup().await;
+    let (_, guest) = link(&app, Value::Null).await;
+    // Answers that show the tags as code keep every word.
+    let kept = [
+        "Models write `</think>` after their thoughts.",
+        "A parser:\n```\n<think>\nexample\n</think>\n```\nDone.",
+        "~~~xml\n</thinking>\n~~~",
+        "Write ``a ` </think>`` to close, then go on.",
+    ];
+    for content in [
+        // The opening tag was in the prompt.
+        "private-reasoning with `code`.</think>Answer one.",
+        "Answer two.\n\n<think>private-late",
+        "<think>a<think>private-nested</think>private-after</think>Answer three.",
+        "<reasoning>private-why</reasoning>Answer four.",
+        "Answer `five`. <thinking>private `tick</thinking>",
+    ]
+    .iter()
+    .chain(&kept)
+    {
+        message(&pool, CHAT, "assistant", content, Some("a"), json!({})).await;
+    }
+    let mut shown = vec![
+        BEFORE[0],
+        BEFORE[1],
+        "Answer one.",
+        "Answer two.",
+        "Answer three.",
+        "Answer four.",
+        "Answer `five`.",
+    ];
+    shown.extend(kept);
+    assert_eq!(words(&app, &guest).await, shown);
+}

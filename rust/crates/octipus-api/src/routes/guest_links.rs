@@ -603,9 +603,7 @@ fn shown_text(role: &str, content: &str, files: bool) -> Option<String> {
             Some(at) if content.ends_with('_') => &content[..at],
             _ => content,
         };
-        let text = THINKING.replace_all(text, "");
-        // A turn stopped while it thought leaves the block open.
-        UNCLOSED_THINKING.replace(&text, "").into_owned()
+        without_thoughts(text)
     } else {
         // A message of files only says their names, as the client knew them:
         // not always as the stored files are called.
@@ -636,16 +634,94 @@ fn shown_title(title: &str) -> Option<String> {
     (!title.is_empty()).then(|| title.to_owned())
 }
 
-static THINKING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?is)<think(?:ing)?>.*?</think(?:ing)?>")
+/// A thought's tag, or what may open code: a run of backticks or tildes.
+static THOUGHT_OR_CODE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)<(/?)(?:think|thinking|reasoning)\s*>|`+|~{3,}")
         .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
 });
 
-/// A block never closed, only at the start: an answer may name the tag.
-static UNCLOSED_THINKING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?is)^\s*<think(?:ing)?>.*")
-        .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
-});
+/// Where the code opened by `run` at `at` ends. A fence (three or more at the
+/// start of a line) ends at a line of as many or more; backticks elsewhere at
+/// the next run of as many in the same paragraph. `None`: nothing closes it.
+fn code_end(text: &str, at: usize, run: &str) -> Option<usize> {
+    let mark = run.chars().next()?;
+    let after = at + run.len();
+    let line_start = |at: usize| {
+        let before = &text[..at];
+        let line = &before[before.rfind('\n').map_or(0, |i| i + 1)..];
+        line.len() <= 3 && line.bytes().all(|b| b == b' ')
+    };
+    if run.len() >= 3 && line_start(at) {
+        for (i, _) in text[after..].match_indices(run) {
+            let close = after + i;
+            let rest = text[close..].trim_start_matches(mark);
+            let line_end = rest.split('\n').next().unwrap_or_default();
+            if line_start(close) && line_end.trim().is_empty() {
+                return Some(text.len() - rest.len());
+            }
+        }
+    }
+    if mark != '`' {
+        return None;
+    }
+    let mut from = after;
+    while let Some(i) = text[from..].find(mark) {
+        let close = from + i;
+        // A blank line holds no backtick, so it lies between two runs.
+        let between: Vec<&str> = text[from..close].split('\n').collect();
+        if between.len() > 2
+            && between[1..between.len() - 1]
+                .iter()
+                .any(|line| line.trim().is_empty())
+        {
+            return None;
+        }
+        from = text.len() - text[close..].trim_start_matches(mark).len();
+        if from - close == run.len() {
+            return Some(from);
+        }
+    }
+    None
+}
+
+/// An answer without the thoughts a model wrote into it: what its think tags
+/// enclose, nested ones too; all before a closing tag with no opening one (the
+/// prompt held that); all after one never closed (a stopped turn). Tags in
+/// code are the answer's own words.
+fn without_thoughts(text: &str) -> String {
+    let mut out = String::new();
+    let (mut depth, mut copied, mut at) = (0_usize, 0, 0);
+    while let Some(found) = THOUGHT_OR_CODE.captures_at(text, at) {
+        let Some(token) = found.get(0) else {
+            break;
+        };
+        at = token.end();
+        let Some(slash) = found.get(1) else {
+            // A thought's backticks hide nothing: its closing tag counts.
+            if depth == 0
+                && let Some(end) = code_end(text, token.start(), token.as_str())
+            {
+                at = end;
+            }
+            continue;
+        };
+        if slash.is_empty() {
+            if depth == 0 {
+                out.push_str(&text[copied..token.start()]);
+            }
+            depth += 1;
+        } else if depth == 0 {
+            out.clear();
+        } else {
+            depth -= 1;
+        }
+        copied = token.end();
+    }
+    if depth == 0 {
+        out.push_str(&text[copied..]);
+    }
+    out
+}
 
 /// Files named in the text by an older client (`Attached file: <path>`).
 static ATTACHED_LINE: LazyLock<Regex> = LazyLock::new(|| {
