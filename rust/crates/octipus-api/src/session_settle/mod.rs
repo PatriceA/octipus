@@ -306,7 +306,8 @@ async fn settle_merged(db: &PgPool) -> Result<(), sqlx::Error> {
         .await?;
         tx.commit().await?;
         tracing::info!(session, "Session settled: its pull request merged");
-        actions::run(db, &session).await;
+        // On their own task: a client that goes away cuts nothing short.
+        actions::spawn(db, vec![session]);
     }
     Ok(())
 }

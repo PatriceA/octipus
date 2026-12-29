@@ -975,3 +975,39 @@ async fn sessions_that_must_wait_do_not_crowd_out_a_finished_one() {
     w.sweep_in(0).await;
     assert!(w.settled(finished).await);
 }
+
+/// Check now answers without waiting for the settle actions, so that a client
+/// that goes away cannot cut them short.
+#[tokio::test(flavor = "multi_thread")]
+async fn check_now_does_not_wait_for_the_settle_actions() {
+    let w = world().await;
+    let session = w.chat(1, ALICE, HOME).await;
+    let (status, body) = w
+        .send(
+            "PUT",
+            &format!("/api/me/workspaces/{HOME}/settle-actions"),
+            "alice",
+            HOME,
+            Some(json!({ "cleanWorktrees": false, "stopProcesses": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    w.says(1, "open", false);
+    w.link(&session, "alice", HOME, 1).await;
+    // It ignores the request to end, so stopping it takes a few seconds.
+    let slow = spawned(
+        &session,
+        "server",
+        std::process::Command::new("sh").args(["-c", "trap '' TERM; exec sleep 60"]),
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    w.says(1, "closed", true);
+    w.link(&session, "alice", HOME, 1).await;
+    assert!(w.settled(&session).await);
+    assert!(
+        w.log(&session, 0).await.is_empty(),
+        "the request waited for the actions"
+    );
+    w.log(&session, 1).await;
+    assert!(!alive(slow));
+}

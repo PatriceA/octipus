@@ -31,7 +31,8 @@ async fn log(db: &PgPool, session: &str, action: &str, outcome: &str, detail: &s
     }
 }
 
-/// [`run`] on its own task, for a request that does not wait.
+/// [`run`] on its own task: whoever settled does not wait, and a request that
+/// is dropped does not stop a removal halfway.
 pub(crate) fn spawn(db: &PgPool, sessions: Vec<String>) {
     let db = db.clone();
     tokio::spawn(async move {
@@ -43,7 +44,7 @@ pub(crate) fn spawn(db: &PgPool, sessions: Vec<String>) {
 
 /// The settle actions of `session`, which just settled. A kept session has
 /// none. Failures are logged; settling stands whatever happens here.
-pub(crate) async fn run(db: &PgPool, session: &str) {
+async fn run(db: &PgPool, session: &str) {
     if let Err(err) = try_run(db, session).await {
         tracing::warn!(%err, session, "Settle actions failed");
     }
