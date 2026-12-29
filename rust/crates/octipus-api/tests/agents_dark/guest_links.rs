@@ -255,3 +255,58 @@ async fn a_guest_message_sent_by_an_id_in_capitals_is_sent_once() {
     let (status, _) = send(&chat.app, "POST", &message, "alice", sent).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+/// A refused guest send stores nothing, so there is nothing new to learn from:
+/// the owner's message before it is not read a second time.
+#[tokio::test]
+async fn a_refused_guest_message_teaches_nothing_again() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "remote-model", "cloud", true).await;
+    model_row(&pool, &fake, "vectors", "cloud", false).await;
+    sqlx::raw_sql(
+        "UPDATE model_config SET topics = ARRAY['background'] WHERE name = 'remote-model';
+         UPDATE model_config SET topics = ARRAY['embedding'], topic_roles = '{\"embedding\": \"primary\"}'
+          WHERE name = 'vectors';",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let extracted = || {
+        let calls = fake.calls();
+        calls
+            .iter()
+            .filter(|c| c.to_string().contains("OWNER MESSAGES"))
+            .count()
+    };
+    let mut chat = Chat::open(&pool).await;
+    chat.say("By the way, I prefer tabs for indentation.", json!({}))
+        .await;
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        while extracted() == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the owner's message was not read for facts");
+
+    let (_, message) = left(&chat.app, &pool, "refused-words").await;
+    sqlx::query("INSERT INTO user_quotas (user_id, max_concurrent_agents) VALUES ($1::uuid, 0)")
+        .bind(ALICE)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let sent = json!({"status": "sent"});
+    let (status, body) = send(&chat.app, "POST", &message, "alice", sent).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    loop {
+        let (kind, _) = chat.next().await;
+        if kind == "chat.response" {
+            break;
+        }
+    }
+    // Learning starts as the turn ends; give it time to reach the model.
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    assert_eq!(extracted(), 1);
+}
