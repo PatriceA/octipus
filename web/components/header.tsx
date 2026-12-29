@@ -15,12 +15,17 @@ import { SpacePresence } from './rooms/space-presence';
 import { WorkspacePicker } from './workspace-picker';
 import { useTheme } from '@/lib/theme';
 import { Moon, Sun } from 'lucide-react';
-import { useWorkspaceId } from '@/lib/workspace-context';
+import { useWorkspace, useWorkspaceId } from '@/lib/workspace-context';
 import { usePageOn } from '@/lib/modules';
 import { openQuickAddTodo } from './todos/quick-add-dialog';
 import { localDay } from './todos/model';
 import { useNeedsYou } from '@/lib/needs-you';
 import { NeedsYouList } from './needs-you-list';
+import { useOpenDestination } from './desktop/use-open-destination';
+import { matches } from './desktop/matches';
+import { useDestinationGroups } from './desktop/use-destinations';
+import { availableHelpTopics, searchHelpTopics } from './help/search';
+import { openHelpTopic } from './help/open-help-topic';
 import { Portal } from './ui/portal';
 import { WorkspaceHelp } from './help/workspace-help';
 
@@ -64,13 +69,16 @@ export function Header() {
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [showResults, setShowResults] = useState(false);
-  // The menu's actions (add a to-do) are offered as soon as anything is typed.
-  const [actionsOpen, setActionsOpen] = useState(false);
+  const { access, activeWorkspace } = useWorkspace();
+  // Local search and quick capture fall back to the default workspace for remote spaces.
+  const local = !!activeWorkspace && activeWorkspace.kind !== 'remote';
+  const catalog = useDestinationGroups();
+  const openDestination = useOpenDestination();
+  const [searchOpen, setSearchOpen] = useState(false);
   const pageOn = usePageOn();
-  const todosOn = pageOn('/tasks');
+  const todosOn = local && access.canWrite && pageOn('/tasks');
   // And one line into today's note, from anywhere (the notes page's capture).
-  const notesOn = pageOn('/notes');
+  const notesOn = local && access.canWrite && pageOn('/notes');
   const qc = useQueryClient();
   const [captured, setCaptured] = useState<{ text: string; error?: boolean } | null>(null);
   useEffect(() => {
@@ -139,8 +147,7 @@ export function Header() {
         setIsNotifOpen(false);
       }
       if (searchRef.current && !searchRef.current.contains(event.target as Node)) {
-        setShowResults(false);
-        setActionsOpen(false);
+        setSearchOpen(false);
       }
     }
     document.addEventListener('mousedown', handleClickOutside);
@@ -161,42 +168,38 @@ export function Header() {
     };
   }, [trimmedQuery]);
 
-  const searchEnabled = debouncedQuery.length >= 2;
-  const { data: searchData, isFetching: isSearching } = useQuery({
+  const searchEnabled = local && searchOpen && debouncedQuery === trimmedQuery && debouncedQuery.length >= 2;
+  const entries = searchOpen && trimmedQuery.length >= 2 && catalog.catalogReady
+    ? catalog.groups.flatMap(group => group.entries) : [];
+  const pages = entries.filter(entry => !entry.contextOnly && matches(entry, trimmedQuery)).slice(0, 5);
+  const guides = entries.length ? searchHelpTopics(availableHelpTopics(entries, access), trimmedQuery).slice(0, 3) : [];
+  const { data: searchData, isFetching: isSearching, isError: searchFailed } = useQuery({
     queryKey: ['header-search', debouncedQuery, workspaceId],
     queryFn: () =>
       api.get<{ results: SearchResult[] }>(`/search?q=${encodeURIComponent(debouncedQuery)}&limit=10`),
     enabled: searchEnabled,
+    retry: false,
   });
   const searchResults: SearchResult[] = searchEnabled ? searchData?.results ?? [] : [];
-
-  // Open the results dropdown once a search has produced data; close it when the
-  // query is too short to search.
-  const [resultsSeenFor, setResultsSeenFor] = useState<string | null>(null);
-  if (!searchEnabled && showResults) {
-    setShowResults(false);
-  } else if (searchEnabled && searchData && resultsSeenFor !== debouncedQuery) {
-    setResultsSeenFor(debouncedQuery);
-    setShowResults(true);
-  }
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
-        setShowResults(false);
-        setActionsOpen(false);
-        searchInputRef.current?.blur();
+        setSearchOpen(false);
+        if (searchRef.current?.contains(document.activeElement) && document.activeElement !== searchInputRef.current) {
+          searchInputRef.current?.focus();
+          setSearchOpen(false);
+        } else searchInputRef.current?.blur();
       }
     }
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const handleResultClick = (result: SearchResult) => {
-    setShowResults(false);
+  const clearSearch = () => {
+    setSearchOpen(false);
     setSearchQuery('');
     setDebouncedQuery('');
-    router.push(result.href);
   };
 
   const groupedResults = searchResults.reduce<Record<string, SearchResult[]>>((acc, result) => {
@@ -239,35 +242,87 @@ export function Header() {
   return (
     <header className="workspace-desktop-header relative z-40 flex shrink-0 items-center justify-between gap-2">
       {/* Search within workspace content. */}
-      <div className="workspace-search min-w-0" ref={searchRef}>
+      <div className="workspace-search min-w-0" ref={searchRef}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || !['ArrowDown', 'ArrowUp', 'Tab'].includes(event.key)) return;
+          const fields = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('input,button'));
+          const at = fields.indexOf(event.target as HTMLElement);
+          if (event.key === 'Tab') {
+            if (at === (event.shiftKey ? 0 : fields.length - 1)) setSearchOpen(false);
+            return;
+          }
+          if (at < 0 || fields.length < 2) return;
+          event.preventDefault();
+          fields[(at + (event.key === 'ArrowDown' ? 1 : -1) + fields.length) % fields.length].focus();
+        }}>
         <div className="relative">
           <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-on-surface-variant" />
           <input
             ref={searchInputRef}
             type="text"
             value={searchQuery}
-            onChange={(e) => { setSearchQuery(e.target.value); setActionsOpen(e.target.value.trim().length > 0); }}
-            onFocus={() => { if (searchResults.length > 0) setShowResults(true); if (trimmedQuery) setActionsOpen(true); }}
+            onChange={(e) => { setSearchQuery(e.target.value); setSearchOpen(e.target.value.trim().length > 0); }}
+            onFocus={() => { if (trimmedQuery) setSearchOpen(true); }}
             aria-label="Search workspace content"
-            placeholder="Search workspace content"
+            placeholder="Search work, pages and help"
             className="w-full h-8 pl-7 pr-9 bg-surface-container-low border border-outline-variant/60 rounded-lg text-[13px] text-on-surface placeholder-on-surface-variant/70 focus:outline-none focus:border-primary focus:ring-0 transition-colors"
           />
           {isSearching ? (
             <Loader2 className="absolute right-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-on-surface-variant animate-spin" />
           ) : null}
 
-          {(showResults || (actionsOpen && trimmedQuery && (todosOn || notesOn))) && (
+          {searchOpen && trimmedQuery && (trimmedQuery.length >= 2 || todosOn || notesOn) && (
             <div className="absolute top-full mt-1 w-full max-h-96 overflow-y-auto bg-surface-container border border-outline-variant rounded-lg shadow-xl z-50 animate-enter">
+              {Object.entries(groupedResults).map(([type, items]) => {
+                const meta = SEARCH_TYPE_META[type as SearchResult['type']];
+                if (!meta) return null;
+                const Icon = meta.icon;
+                return (
+                  <div key={type}>
+                    <div className="flex items-center px-3 py-1.5 border-b border-outline-variant/30 bg-surface-container-low">
+                      <span className="section-label text-[10px]">{meta.label}</span>
+                      <span className="ml-auto text-[10px] text-outline-variant">{items.length}</span>
+                    </div>
+                    {items.map((result) => (
+                      <button
+                        key={result.id}
+                        onClick={() => { clearSearch(); if (!openDestination(result.href)) router.push(result.href); }}
+                        className="w-full px-3 py-1.5 hover:bg-surface-container-high cursor-pointer transition-colors flex items-center gap-2.5 text-left border-l-2 border-transparent hover:border-primary"
+                      >
+                        <Icon className="w-3.5 h-3.5 text-on-surface-variant shrink-0" />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[13px] text-on-surface truncate">{result.title}</p>
+                          <p className="text-[11px] text-on-surface-variant truncate">{result.subtitle}</p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                );
+              })}
+              {pages.map(entry => (
+                <button key={entry.id} type="button" className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-surface-container-high"
+                  onClick={() => { clearSearch(); if (!openDestination(entry.href)) router.push(entry.href); }}>
+                  <span className="text-xs text-on-surface-variant">Open</span>{entry.title}
+                </button>
+              ))}
+              {guides.map(({ topic }) => (
+                <button key={topic.id} type="button" className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-surface-container-high"
+                  onClick={() => { searchInputRef.current?.focus(); clearSearch(); openHelpTopic(topic.id); }}>
+                  <span className="text-xs text-on-surface-variant">Help</span>{topic.title}
+                </button>
+              ))}
+              {!local && activeWorkspace && <p role="status" className="p-3 text-xs">In a remote space you can find pages and help here. Search for shared work inside its page.</p>}
+              {searchEnabled && searchFailed && <p role="status" className="p-3 text-xs">Couldn’t search workspace content. Try again later.</p>}
+              {searchEnabled && !searchFailed && !isSearching && catalog.catalogReady && !searchResults.length && !pages.length && !guides.length && (
+                <p role="status" className="p-3 text-xs">No matches. Try a shorter phrase or open Help.</p>
+              )}
               {todosOn && trimmedQuery && (
                 <button
                   type="button"
                   data-testid="search-add-todo"
                   onClick={() => {
                     openQuickAddTodo(trimmedQuery);
-                    setSearchQuery('');
-                    setDebouncedQuery('');
-                    setShowResults(false);
-                    setActionsOpen(false);
+                    clearSearch();
                   }}
                   className="w-full px-3 py-2 hover:bg-surface-container-high cursor-pointer flex items-center gap-2.5 text-left border-b border-outline-variant/30"
                 >
@@ -282,10 +337,7 @@ export function Header() {
                   data-testid="search-capture-note"
                   onClick={() => {
                     void captureToToday(trimmedQuery);
-                    setSearchQuery('');
-                    setDebouncedQuery('');
-                    setShowResults(false);
-                    setActionsOpen(false);
+                    clearSearch();
                   }}
                   className="w-full px-3 py-2 hover:bg-surface-container-high cursor-pointer flex items-center gap-2.5 text-left border-b border-outline-variant/30"
                 >
@@ -293,38 +345,6 @@ export function Header() {
                   <span className="min-w-0 flex-1 truncate text-[13px] text-on-surface">Add “{trimmedQuery}” to today’s note</span>
                   <span className="text-[11px] text-on-surface-variant">notes</span>
                 </button>
-              )}
-              {!showResults ? null : searchResults.length === 0 && !isSearching ? (
-                <div className="px-3 py-6 text-center text-[12px] text-on-surface-variant">
-                  -- no matches --
-                </div>
-              ) : (
-                Object.entries(groupedResults).map(([type, items]) => {
-                  const meta = SEARCH_TYPE_META[type as SearchResult['type']];
-                  if (!meta) return null;
-                  const Icon = meta.icon;
-                  return (
-                    <div key={type}>
-                      <div className="flex items-center px-3 py-1.5 border-b border-outline-variant/30 bg-surface-container-low">
-                        <span className="section-label text-[10px]">{meta.label}</span>
-                        <span className="ml-auto text-[10px] text-outline-variant">{items.length}</span>
-                      </div>
-                      {items.map((result) => (
-                        <button
-                          key={result.id}
-                          onClick={() => handleResultClick(result)}
-                          className="w-full px-3 py-1.5 hover:bg-surface-container-high cursor-pointer transition-colors flex items-center gap-2.5 text-left border-l-2 border-transparent hover:border-primary"
-                        >
-                          <Icon className="w-3.5 h-3.5 text-on-surface-variant shrink-0" />
-                          <div className="min-w-0 flex-1">
-                            <p className="text-[13px] text-on-surface truncate">{result.title}</p>
-                            <p className="text-[11px] text-on-surface-variant truncate">{result.subtitle}</p>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  );
-                })
               )}
             </div>
           )}

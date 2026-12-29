@@ -1,3 +1,4 @@
+import { matches } from './matches';
 import { ArrowLeft, Blocks, Briefcase, CalendarDays, ChevronRight, CircleHelp, Columns2, Cpu, Ellipsis, Grid2X2, History, House, Layers, ListTodo, Mail, MessageSquare, NotebookPen, PanelsTopLeft, Pin, PinOff, Plug, Plus, Search, Settings, Shield, Sparkles, Sun, UserRound, Workflow, X } from 'lucide-react';
 import Link from 'next/link';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -47,18 +48,6 @@ const SETTINGS_GROUP = 'Settings';
 const ADMIN_GROUP = 'Administration';
 const newSessionHref = '/chat?new=1';
 const sessionHref = (id: string, messageId?: string) => `/chat?session=${encodeURIComponent(id)}${messageId ? `&message=${encodeURIComponent(messageId)}` : ''}`;
-
-const commonWords = new Set(['a', 'an', 'the', 'to', 'do', 'i', 'me', 'my', 'where', 'what', 'how', 'can', 'from', 'for', 'in']);
-
-function matches(entry: Destination, query: string) {
-  const tokenize = (value: string) => value.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const words = tokenize(`${entry.title} ${entry.aliases ?? ''}`);
-  const queryWords = tokenize(query);
-  const meaningful = queryWords.filter(word => !commonWords.has(word));
-  // Match a literal term when the query consists of common words, e.g. “me”.
-  const terms = meaningful.length ? meaningful : queryWords;
-  return !!terms.length && terms.every(term => words.some(word => word.startsWith(term)));
-}
 
 export function WorkspaceDock() {
   const { activeWorkspace, access, workspaces, spaces, remoteSpaces, switchWorkspace, disabled } = useWorkspace();
