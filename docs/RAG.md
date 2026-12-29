@@ -203,6 +203,9 @@ Results carry the section path when the structural chunker produced
 them, so callers can render "you are reading under § A / § B"
 context next to a hit without a second query. `getAncestorHeadings`
 remains for callers that want the full ancestor chunk objects.
+For indexed Excel workbooks, `search_knowledge` and `read_knowledge` include
+`sectionPath` with the workbook and worksheet names. That path is available
+even when the matching chunk comes from the middle of a sheet.
 
 ### Freshness
 

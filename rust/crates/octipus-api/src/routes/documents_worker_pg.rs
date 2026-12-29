@@ -182,6 +182,75 @@ async fn an_unreadable_sheet_fails_the_document_and_its_job_without_indexing() {
 }
 
 #[tokio::test]
+async fn spreadsheet_knowledge_hits_keep_their_worksheet() {
+    use octipus_tools::{ToolContext, call, knowledge::Knowledge};
+    use serde_json::json;
+
+    let w = crate::protection_policy::pg_tests::World::start().await;
+    w.exec(&format!(
+        "INSERT INTO users (id, username) VALUES ('{USER}', 'd')"
+    ))
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("finance.xlsx");
+    std::fs::write(&source, super::tests::finance_workbook(true)).unwrap();
+    doc(
+        &w.db,
+        source.to_str().unwrap(),
+        "application/octet-stream",
+        "finance.xlsx",
+    )
+    .await;
+    let note = dir.path().join("memo.md");
+    std::fs::write(&note, "## Memo\n\nMarketing notes.").unwrap();
+    doc(&w.db, note.to_str().unwrap(), "text/markdown", "memo.md").await;
+    w.exec("UPDATE documents SET protection_level = 1").await;
+    drain(&w.state, &w.db).await.unwrap();
+
+    let knowledge = Knowledge::new(w.db.clone(), dir.path().to_owned(), true);
+    tokio::task::spawn_blocking(move || {
+        let ctx = ToolContext {
+            user_id: USER.into(),
+            ..ToolContext::default()
+        };
+        let run = |name, args: serde_json::Value| {
+            call(&knowledge, name, args.as_object().unwrap(), &ctx).unwrap()
+        };
+        let search = run(
+            "search_knowledge",
+            json!({"query": "Marketing", "mode": "keyword"}),
+        );
+        let hits = search["results"].as_array().unwrap();
+        let actuals = json!(["Workbook: \"finance.xlsx\"", "Sheet: \"Actuals\""]);
+        let hit = hits
+            .iter()
+            .find(|hit| hit["sectionPath"] == actuals)
+            .unwrap();
+        assert_eq!(hit["filePath"], "finance.xlsx");
+        let content = run("read_knowledge", json!({"id": hit["id"]}));
+        assert_eq!(content["sectionPath"], actuals);
+        assert!(
+            content["content"]
+                .as_str()
+                .unwrap()
+                .contains("| 5 | Marketing | 12000 |")
+        );
+        let memo = hits
+            .iter()
+            .find(|hit| hit["filePath"] == "memo.md")
+            .unwrap();
+        assert!(memo.get("sectionPath").is_none());
+        assert!(
+            run("read_knowledge", json!({"id": memo["id"]}))
+                .get("sectionPath")
+                .is_none()
+        );
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn document_completion_records_model_id_and_provider_metadata() {
     use axum::{Json, Router, routing::post};
     use octipus_models::registry::ModelRegistry;
