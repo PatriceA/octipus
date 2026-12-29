@@ -12,5 +12,6 @@ mod notes;
 mod pipelines;
 mod plugins;
 mod secrets;
+mod settings;
 mod todos;
 mod two_users;
