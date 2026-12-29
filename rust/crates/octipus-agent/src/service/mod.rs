@@ -1671,8 +1671,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             .collect();
         let hidden = opts.internal.hidden();
         let mut user_meta = json!({"trigger": trigger});
-        // A scheduled turn runs as its owner's, but nobody typed it.
-        if opts.internal.hook_id.is_some() {
+        if not_typed(opts) {
             user_meta["automated"] = json!(true);
         }
         hide(&mut user_meta, hidden);
@@ -3764,10 +3763,16 @@ fn hidden_meta(hidden: bool) -> Value {
     m
 }
 
+/// A turn that runs as its owner's with a message nobody typed: a schedule's,
+/// or the one a mention in a remote room stands for.
+fn not_typed(opts: &MessageOptions) -> bool {
+    opts.internal.hook_id.is_some() || opts.channel.as_deref() == Some("remote-room")
+}
+
 /// The metadata of rows stored outside a turn's own user row: says when nobody
-/// typed the message, as a schedule or a monitor sent it (`automated`).
+/// typed the message (`automated`), also a monitor's.
 fn sent_meta(opts: &MessageOptions) -> Value {
-    if opts.internal.hook_id.is_some() || turn_channel_trigger(opts).1 == "monitor" {
+    if not_typed(opts) || turn_channel_trigger(opts).1 == "monitor" {
         json!({"automated": true})
     } else {
         json!({})

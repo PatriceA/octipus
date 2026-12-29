@@ -3264,7 +3264,16 @@ async fn a_scheduled_turns_message_is_marked_as_not_typed() {
         },
         ..MessageOptions::default()
     };
-    for (opts, automated) in [(scheduled(), true), (MessageOptions::default(), false)] {
+    // The message of a remote room's mention is Octipus's own wording.
+    let mentioned = MessageOptions {
+        channel: Some("remote-room".into()),
+        ..MessageOptions::default()
+    };
+    for (opts, automated) in [
+        (scheduled(), true),
+        (mentioned, true),
+        (MessageOptions::default(), false),
+    ] {
         let model = Scripted {
             replies: Arc::new(Mutex::new(VecDeque::from(["done".to_owned()]))),
             ..Scripted::default()
