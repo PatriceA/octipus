@@ -38,7 +38,7 @@ use serde_json::{Map, Value, json};
 use tokio::time::{Duration, Instant};
 use tracing::Instrument as _;
 
-pub use branch::{BranchError, branch};
+pub use branch::{BranchError, SUFFIX as BRANCH_SUFFIX, branch};
 pub use compose::{
     ComposeInput, ComposedRoot, ComposingFactory, EMAIL_TOOLS, RootModel, ToolExecutor, TurnSetup,
     compose_root, default_persona_block, default_persona_fields, executed_tools,

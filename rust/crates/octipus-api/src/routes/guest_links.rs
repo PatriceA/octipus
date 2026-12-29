@@ -20,6 +20,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use octipus_agent::service::BRANCH_SUFFIX;
 use octipus_models::js;
 use octipus_security::crypto::{base64url, random_bytes, sha256_hex};
 use octipus_tools::session_level::raised_level;
@@ -623,6 +624,18 @@ fn shown_text(role: &str, content: &str, files: bool) -> Option<String> {
 /// The chat's title as a guest reads it. It may be the start of the first
 /// message, so what Octipus added to that one is taken out here too.
 fn shown_title(title: &str) -> Option<String> {
+    // A branch adds its mark after the cut: redacted without it, so that what
+    // was cut ends the title again.
+    let mut body = title;
+    let mut marks = 0;
+    while let Some(rest) = body.strip_suffix(BRANCH_SUFFIX) {
+        (body, marks) = (rest, marks + 1);
+    }
+    let body = shown_body(body)?;
+    Some(body + &BRANCH_SUFFIX.repeat(marks))
+}
+
+fn shown_body(title: &str) -> Option<String> {
     // Made from a message of files only, it lists their names, cut off or not.
     if title.starts_with(FILES_ONLY) || title.starts_with(AWAY_DIGEST) {
         return None;
@@ -1033,6 +1046,27 @@ fn seen(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_branch_of_a_chat_keeps_no_cut_key_or_name_in_its_title() {
+        let key = "0f9a".repeat(5);
+        for title in [
+            format!("join https://o.example/join/{key} (branch)"),
+            format!("join https://o.example/join/{key} (branch) (branch)"),
+            "see https://o.example/a/quarterly-board/emb (branch)".to_owned(),
+        ] {
+            let shown = shown_title(&title).unwrap_or_default();
+            assert!(
+                !shown.contains(&key) && !shown.contains("quarterly-board"),
+                "{title} gave {shown}"
+            );
+            assert!(shown.ends_with(" (branch)"), "{shown}");
+        }
+        assert_eq!(
+            shown_title("Pricing page (branch)").as_deref(),
+            Some("Pricing page (branch)")
+        );
+    }
 
     #[test]
     fn a_title_cut_inside_an_artifact_route_still_loses_the_name() {

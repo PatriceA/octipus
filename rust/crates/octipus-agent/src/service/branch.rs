@@ -31,7 +31,8 @@ const KEPT: [&str; 7] = [
 /// Conversations that are not only the user's own chat.
 const NOT_A_CHAT: [&str; 3] = ["companionSupervisor", "companionMaintenance", "remoteRoom"];
 /// `sessions.title` of a branch.
-const SUFFIX: &str = " (branch)";
+/// What the title of a branched chat ends with.
+pub const SUFFIX: &str = " (branch)";
 
 const NOT_FOUND: &str = "This message is no longer in the chat. Reload the chat and try again.";
 const CLEARED: &str = "This message is from before the conversation was cleared.";
