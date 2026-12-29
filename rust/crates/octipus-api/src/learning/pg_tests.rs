@@ -422,7 +422,7 @@ async fn a_guests_turn_is_not_learned_from() {
         .unwrap();
     let all: Vec<&str> = evidence.iter().map(|e| e.text.as_str()).collect();
     assert!(all.iter().all(|t| !t.contains("guest")), "{all:?}");
-    assert!(all.iter().any(|t| *t == "please fix the build"), "{all:?}");
+    assert!(all.contains(&"please fix the build"), "{all:?}");
 
     // Eighty tool results of the guest's turn are due no check.
     enqueue_turn_learning(&state, &db, OWN, "g1").await.unwrap();
