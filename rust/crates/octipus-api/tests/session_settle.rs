@@ -1146,3 +1146,50 @@ async fn only_the_owners_own_message_keeps_a_merge_from_settling() {
         assert_eq!(w.settled(session).await, !owners, "{metadata}");
     }
 }
+
+/// A pipeline that failed before a run that went well is not what the chat
+/// waits for.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_pipeline_holds_a_merge_only_until_a_later_run_succeeds() {
+    let w = world().await;
+    let mut chats = Vec::new();
+    for n in 1..=3 {
+        let session = w.chat(n, ALICE, HOME).await;
+        w.says(n, "open", false);
+        w.link(&session, "alice", HOME, n).await;
+        chats.push(session);
+    }
+    // Failed, then a good run; a good run, then failed; failed with no run.
+    for (session, failed_ago, ran_ago) in [
+        (&chats[0], 60, Some(1)),
+        (&chats[1], 1, Some(60)),
+        (&chats[2], 60, None),
+    ] {
+        exec(
+            &w.pool,
+            &format!(
+                "INSERT INTO pipelines (root_agent_id, session_id, user_id, title, type, status, created_at, completed_at)
+                 VALUES ('r', '{session}', '{ALICE}', 't', 'x', 'failed',
+                         now() - interval '2 hours', now() - interval '{failed_ago} minutes')"
+            ),
+        )
+        .await;
+        if let Some(ago) = ran_ago {
+            exec(
+                &w.pool,
+                &format!(
+                    "INSERT INTO agents (id, session_id, user_id, status, created_at)
+                     VALUES ('a-{session}', '{session}', '{ALICE}', 'completed', now() - interval '{ago} minutes')"
+                ),
+            )
+            .await;
+        }
+    }
+    for n in 1..=3 {
+        w.says(n, "closed", true);
+    }
+    w.sweep_in(10).await;
+    assert!(w.settled(&chats[0]).await);
+    assert!(!w.settled(&chats[1]).await, "it failed after the good run");
+    assert!(!w.settled(&chats[2]).await);
+}

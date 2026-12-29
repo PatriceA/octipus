@@ -236,7 +236,12 @@ const NEEDS_OWNER: &str = "s.status IN ('paused', 'failed')
                   ORDER BY a.created_at DESC, a.id DESC LIMIT 1), false)
     OR EXISTS (SELECT 1 FROM pipelines l WHERE l.session_id = s.id
                 AND l.status IN ('planning', 'running', 'awaiting_approval', 'paused'))
-    OR coalesce((SELECT l.status = 'failed' FROM pipelines l WHERE l.session_id = s.id
+    OR coalesce((SELECT l.status = 'failed' AND NOT EXISTS (
+                        SELECT 1 FROM agents a WHERE a.session_id = s.id AND a.parent_agent_id IS NULL
+                          AND a.status = 'completed'
+                          AND coalesce(a.metadata->>'companionBriefing', 'false') <> 'true'
+                          AND a.created_at > coalesce(l.completed_at, l.updated_at))
+                   FROM pipelines l WHERE l.session_id = s.id
                   ORDER BY l.created_at DESC, l.id LIMIT 1), false)
     OR EXISTS (SELECT 1 FROM permission_requests r WHERE r.session_id = s.id
                 AND r.status = 'pending' AND (r.expires_at IS NULL OR r.expires_at > now()))
