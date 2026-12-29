@@ -122,7 +122,7 @@ nothing until it is on again. An operator can lock it in the managed policy file
 | `POST /api/sessions/{id}/guest-links` `{ hours? }` | the owner, signed in to the app | a new link: `{ id, path, url, expiresAt }`. `hours` is clamped to 1 minute … 24 hours (default 24) |
 | `DELETE /api/sessions/{id}/guest-links/{linkId}` | the owner, signed in to the app | revokes the link |
 | `POST /api/sessions/{id}/guest-messages/{messageId}` `{ status: "sent" \| "dismissed" }` | the owner, signed in to the app | decides a waiting message; the client sends a `sent` one through the chat |
-| `GET /api/guest/{token}?after={messageId}` | anyone with the link | `{ title, expiresAt, messages, waiting }`: the latest 100 messages, or up to 200 after `after`; at most 500,000 bytes of text in all |
+| `GET /api/guest/{token}?after={messageId}` | anyone with the link | `{ title, expiresAt, messages, waiting }`: the latest 100 messages, or up to 200 after `after` (the latest again if that message is gone); at most 500,000 bytes of text in all |
 | `POST /api/guest/{token}` `{ name?, content }` | anyone with the link | leaves a message for the owner |
 
 A link that does not work is always the same `404`, whatever the reason.

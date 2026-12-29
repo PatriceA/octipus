@@ -1011,3 +1011,24 @@ async fn a_guest_read_is_bounded_and_still_reaches_the_newest() {
         assert!(at("sooner") < at("later"), "{path}");
     }
 }
+
+#[tokio::test]
+async fn a_page_goes_on_after_its_last_message_was_removed() {
+    let (_pg, pool, app) = setup().await;
+    let (_, guest) = link(&app, Value::Null).await;
+    let (_, body, _) = send(&app, "GET", &guest, None, Value::Null).await;
+    let last = body["messages"][1]["id"].as_str().unwrap().to_owned();
+    // The owner replaces it: the row the page reads on from is gone.
+    exec(&pool, &format!("DELETE FROM messages WHERE id = '{last}'")).await;
+    message(
+        &pool,
+        CHAT,
+        "assistant",
+        "A better draft.",
+        Some("a"),
+        json!({}),
+    )
+    .await;
+    let read = words(&app, &format!("{guest}?after={last}")).await;
+    assert_eq!(read, [BEFORE[0], "A better draft."]);
+}

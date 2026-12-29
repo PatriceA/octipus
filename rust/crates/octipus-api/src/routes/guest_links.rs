@@ -480,7 +480,21 @@ pub(crate) async fn read(
             .find(|(k, _)| k == "after")
             .map(|(_, v)| v.into_owned())
     });
-    let after = after.filter(|a| is_uuid(a));
+    let mut after = after.filter(|a| is_uuid(a));
+    // The message a page reads on from may be gone, replaced or cleared by the
+    // owner: then it gets the latest again, not nothing for good.
+    if let Some(id) = &after {
+        let there: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM messages WHERE id = $1::uuid AND session_id = $2::uuid)",
+        )
+        .bind(id)
+        .bind(&sid)
+        .fetch_one(db)
+        .await?;
+        if !there {
+            after = None;
+        }
+    }
     // Both come in the order they are kept in when a page is full ([`shown`]):
     // the latest first, or after `after` the new ones from the oldest, so that
     // the next read goes on from them, then the minute before it again.
