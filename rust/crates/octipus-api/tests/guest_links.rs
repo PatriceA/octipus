@@ -791,3 +791,42 @@ async fn file_names_paths_and_image_descriptions_are_not_shown() {
         assert_eq!(title(&app, &pool, &guest, stored).await, shown, "{stored}");
     }
 }
+
+#[tokio::test]
+async fn addresses_that_are_keys_are_removed() {
+    let (_pg, pool, app) = setup().await;
+    let (_, guest) = link(&app, Value::Null).await;
+    let key = "Kk0_-".repeat(9)[..43].to_owned();
+    let addresses = [
+        format!("https://o.example/join/{key}"),
+        format!("https://o.example/login?returnTo=%2Fjoin%2F{key}"),
+        format!("https://o.example/api/invites/{key}"),
+        format!("https://o.example/a/quarterly-board?t={key}"),
+        "https://o.example/__artifacts__/a/salary-board/embed".to_owned(),
+        format!("https://o.example/api/media/public/{key}"),
+        format!("https://o.example/guest/{key}"),
+        format!("/api/guest/{key}"),
+        format!("https://o.example/forms/{key}"),
+        format!("https://o.example/api/feeds/calendar/{key}.ics"),
+    ]
+    .join("\n");
+    message(&pool, CHAT, "user", &addresses, None, json!({})).await;
+    let answer = format!("{addresses}\nSee src/a/lib.rs.");
+    message(&pool, CHAT, "assistant", &answer, Some("a"), json!({})).await;
+    sqlx::query("UPDATE sessions SET title = $2 WHERE id = $1::uuid")
+        .bind(CHAT)
+        .bind(format!("join https://o.example/join/{}", &key[..30]))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, body, _) = send(&app, "GET", &guest, None, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let text = body.to_string();
+    for hidden in [&key[..16], "quarterly-board", "salary-board"] {
+        assert!(!text.contains(hidden), "{hidden} in {text}");
+    }
+    assert!(
+        text.contains("[removed]") && text.contains("src/a/lib.rs"),
+        "{text}"
+    );
+}

@@ -37,7 +37,11 @@ It never shows:
 - slash commands (`/models`, `/cost`, `/status` …) and their replies, nor a
   usage limit's refusal or a Companion report;
 - the agent's thoughts, system messages or internal notes;
-- settings, models, the workspace, or who you are.
+- settings, models, the workspace, or who you are;
+- addresses that are keys: invite, form, calendar feed, public media and other
+  guest links, artifact share tokens and the name in an artifact's address are
+  replaced by `[removed]` in messages and the title. Other secrets written in the chat's words are
+  shown as written.
 
 The page loads no images from the chat and sends no referrer, so the link does
 not reach other sites through it. Search engines are asked not to index it.

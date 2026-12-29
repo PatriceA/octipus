@@ -530,6 +530,7 @@ fn shown_text(role: &str, content: &str, files: bool) -> Option<String> {
         }
         senders_words(&ATTACHED_LINE.replace_all(content, ""))
     };
+    let text = redacted(&text);
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_owned())
 }
@@ -546,6 +547,7 @@ fn shown_title(title: &str) -> Option<String> {
     let title = title
         .split_once("Attached file: ")
         .map_or(title.as_str(), |(before, _)| before);
+    let title = redacted(without_cut_route(title));
     let title = title.trim();
     (!title.is_empty()).then(|| title.to_owned())
 }
@@ -555,6 +557,94 @@ static ATTACHED_LINE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)^Attached file: [^\n]*\.octipus/attachments/[^\n]*$")
         .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
 });
+
+/// Addresses that are themselves the key to a file, form, space, chat or
+/// account, up to the key: an invite is `/join/<token>`, also inside a sign-in
+/// address's `returnTo`.
+static SECRET_ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(/api/media/public/|/api/feeds/calendar/|/invites/|/join/|%2[Ff]join%2[Ff]|/forms/|/guest/)[A-Za-z0-9._~%+=-]{16,}",
+    )
+    .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+});
+
+/// A share link's token in a query, whatever the address before it.
+static SHARE_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"([?&](?:t|vt)=)[A-Za-z0-9._~%+=-]{16,}")
+        .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+});
+
+/// Whether `/a/<name>` followed by `rest` is an artifact's address. A name
+/// holds no dot and no capital and only `/embed`, `/export/…` and `/data/…`
+/// lie under it, so `src/a/lib.rs` is a file.
+fn opens_artifact(rest: &str) -> bool {
+    let mut after = rest.chars();
+    match after.next() {
+        None | Some('?' | '#') => true,
+        Some('/') => {
+            // What is not plain ASCII ends the part: "/…" after a sentence.
+            let part = after.as_str();
+            let end = part.find(|c: char| !(c.is_ascii_alphanumeric() || "._-".contains(c)));
+            let part = &part[..end.unwrap_or(part.len())];
+            ["", "embed", "export", "data"]
+                .contains(&part.trim_end_matches(|c: char| c.is_ascii_punctuation()))
+        }
+        // The name goes on: `myFile`, `lib.rs`, `a_b`.
+        Some(c) if c.is_ascii_alphanumeric() => false,
+        Some('.' | '_' | '%' | '~' | '+' | '=') => {
+            !after.next().is_some_and(|c| c.is_ascii_alphanumeric())
+        }
+        Some(_) => true,
+    }
+}
+
+/// `text` with the name in every artifact address replaced. Each `/a/` is
+/// looked at by itself, also one inside another, as whatever stands before it
+/// may be a host with or without a scheme, a label or an earlier address.
+fn without_artifact_names(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    for (at, _) in text.match_indices('/') {
+        let Some(after) = text[at..].strip_prefix("/a/") else {
+            continue;
+        };
+        let rest = after
+            .trim_start_matches(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        let name = after.len() - rest.len();
+        if name == 0 || after.starts_with('-') || !opens_artifact(rest) {
+            continue;
+        }
+        let start = at + "/a/".len();
+        out.push_str(&text[copied..start]);
+        out.push_str("[removed]");
+        copied = start + name;
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
+/// `text` without the addresses a guest could open something with.
+fn redacted(text: &str) -> String {
+    let text = SECRET_ADDRESS.replace_all(text, "${1}[removed]");
+    let text = without_artifact_names(&text);
+    SHARE_TOKEN.replace_all(&text, "${1}[removed]").into_owned()
+}
+
+/// A title may stop inside `/embed`, `/export/` or `/data/` after an artifact's
+/// name, which would then not be seen as one. The cut-off part goes.
+fn without_cut_route(title: &str) -> &str {
+    match title.rfind('/') {
+        Some(at)
+            if at + 1 < title.len()
+                && ["embed", "export", "data"]
+                    .iter()
+                    .any(|route| route.starts_with(&title[at + 1..])) =>
+        {
+            &title[..=at]
+        }
+        _ => title,
+    }
+}
 
 /// `POST /api/guest/{token}` `{ name?, content }`: a guest's message, kept for
 /// the owner. It never reaches the agent on its own.
@@ -661,4 +751,22 @@ static UNSEEN: LazyLock<Regex> = LazyLock::new(|| {
 /// the owner does not see.
 fn seen(text: &str) -> std::borrow::Cow<'_, str> {
     UNSEEN.replace_all(text, "")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_title_cut_inside_an_artifact_route_still_loses_the_name() {
+        for cut in ["e", "emb", "exp", "da"] {
+            let title = format!("see https://o.example/a/quarterly-board/{cut}");
+            let shown = shown_title(&title).unwrap_or_default();
+            assert!(!shown.contains("quarterly-board"), "{title} gave {shown}");
+        }
+        assert_eq!(
+            shown_title("why does src/a/lib.rs fail").as_deref(),
+            Some("why does src/a/lib.rs fail")
+        );
+    }
 }
