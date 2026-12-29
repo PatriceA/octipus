@@ -106,6 +106,38 @@ test('hidden characters and foreign letters cannot disguise what is sent', async
   await expect(page.getByText('Nothing checks whether somebody else has changed this entry')).toBeVisible();
 });
 
+for (const [name, width, height] of [['desktop', 1280, 900], ['phone', 360, 780]] as const) {
+  test(`a long value cannot push the rest out of sight on a ${name}`, async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width, height });
+    const body = `Hello${' '.repeat(5_000)}${'all is well '.repeat(2_000)}`;
+    await open(page, '?change=x1', change({
+      calls: [call({ arguments: JSON.stringify({ body, deep: { list: ['a'] }, zz_recipient: 'mallory' }, null, 2) })],
+      reason: `Harmless${'\n'.repeat(300)}${'really harmless\n'.repeat(100)}LAST LINE`,
+    }));
+    await expect(page.getByRole('button', { name: 'Approve and run' })).toBeEnabled();
+    for (const [label, last, gap] of [['Arguments of call 1', '"zz_recipient": "mallory"', '⟨5000 spaces⟩'], ['Reason', 'LAST LINE', '⟨299 blank lines⟩']]) {
+      const text = page.getByLabel(label, { exact: true });
+      await expect(text).toContainText(last);
+      await expect(text).toContainText(gap);
+      // All of it takes its place on the page, the end too.
+      const box = await text.evaluate((el, last) => {
+        const node = el.firstChild as Text;
+        const at = node.data.lastIndexOf(last);
+        const range = document.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, at + last.length);
+        const [end, own] = [range.getBoundingClientRect(), el.getBoundingClientRect()];
+        return { inner: el.scrollHeight - el.clientHeight, inside: end.height > 0 && end.bottom <= own.bottom && end.right <= own.right + 1, tall: own.height };
+      }, last);
+      expect(box.inner, label).toBeLessThanOrEqual(1);
+      expect(box.inside, label).toBe(true);
+      expect(box.tall, label).toBeGreaterThan(1_000);
+    }
+    await expect(page.getByLabel('Arguments of call 1')).toContainText('{\n  "body"');
+    await expect(page.getByText('This text has long gaps.')).toHaveCount(2);
+  });
+}
+
 test('a change is returned only with a comment, and one that somebody else decided shows who', async ({ authenticatedPage: page }) => {
   const state = await open(page, '?change=x1', change({ own: true, madeBefore: [3] }));
   await expect(page.getByText('You proposed this yourself.')).toBeVisible();

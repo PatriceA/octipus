@@ -98,8 +98,8 @@ use the connection for about a minute. The agent then says so.
    notification.
 3. An owner or editor opens **Changes** (Space settings → Connections → Proposed
    changes, or the notification). They see exactly what will be sent, how the entry
-   looked, and, below that, the reason in the agent's words. Hidden characters are
-   written out. They **approve**, **return** it with a comment, or **reject** it.
+   looked, and, below that, the reason in the agent's words. Everything is on
+   the page in full; hidden characters and long gaps are written out. They **approve**, **return** it with a comment, or **reject** it.
    The first decision counts. To change a proposal, ask the agent for a new one.
 4. Octipus makes the approved calls, without any model, in order and one change at a
    time per connection. Before each call it looks again:

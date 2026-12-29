@@ -61,7 +61,7 @@ interface Detail extends Summary {
 const buttonClass = 'inline-flex items-center gap-1.5 px-2.5 py-1 text-[12px] rounded-xs border border-outline-variant/60 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high disabled:opacity-50 cursor-pointer';
 const primaryClass = 'inline-flex items-center gap-1.5 px-2.5 py-1 text-[12px] rounded-xs bg-primary text-on-primary hover:bg-primary-dim disabled:opacity-50 cursor-pointer';
 const inputClass = 'block w-full min-w-0 px-2 py-1 bg-surface-container-low border border-outline-variant rounded-xs text-[13px] text-on-surface focus:outline-none focus:border-primary';
-const preClass = 'max-h-[32rem] overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-xs border border-outline-variant/40 p-2 font-mono text-[12px] text-on-surface';
+const preClass = 'whitespace-pre-wrap [overflow-wrap:anywhere] rounded-xs border border-outline-variant/40 p-2 font-mono text-[12px] text-on-surface';
 const warningClass = 'border-l-2 border-warning pl-2 text-[13px] text-on-surface';
 
 const STATES: Record<State, string> = {
@@ -88,8 +88,11 @@ const CALL_STATES: Record<Call['state'], string> = {
 const when = (iso: string) => new Date(iso).toLocaleString();
 const nameOf = (p: Person | null) => p?.name ?? 'a former member';
 
-/** Text of somebody else, exactly as it is: no links, no formatting, nothing hidden. */
-function Exact({ text, label }: { text: string; label: string }) {
+/**
+ * Text of somebody else, exactly as it is: no links, no formatting, nothing hidden.
+ * `whole` shows all of it at once, for what a person decides about.
+ */
+function Exact({ text, label, whole = false }: { text: string; label: string; whole?: boolean }) {
   const shown = visibleText(text);
   return (
     <>
@@ -99,7 +102,10 @@ function Exact({ text, label }: { text: string; label: string }) {
       {shown.mixed && (
         <p className={warningClass}>A word here mixes letters of different alphabets that can look the same.</p>
       )}
-      <pre tabIndex={0} aria-label={label} className={preClass}>{shown.text}</pre>
+      {shown.gaps && (
+        <p className={warningClass}>This text has long gaps. They are written out, such as ⟨40 spaces⟩.</p>
+      )}
+      <pre tabIndex={0} aria-label={label} className={whole ? preClass : `max-h-[32rem] overflow-auto ${preClass}`}>{shown.text}</pre>
     </>
   );
 }
@@ -181,7 +187,7 @@ function CallView({ call, index, open }: { call: Call; index: number; open: bool
       </h3>
       {call.title && <p className="whitespace-pre-wrap break-words text-[12px] text-on-surface-variant">The server says: {visibleText(call.title).text}</p>}
       <p className="text-[12px] text-on-surface-variant">Exactly this is sent:</p>
-      <Exact text={call.arguments} label={`Arguments of call ${index + 1}`} />
+      <Exact text={call.arguments} label={`Arguments of call ${index + 1}`} whole={open} />
       {call.check ? (
         <details open={open}>
           <summary className="cursor-pointer text-[12px] text-on-surface-variant">The entry when this was proposed, read with {call.check.tool}</summary>
@@ -318,7 +324,7 @@ function ChangeView({ spaceId, changeId }: { spaceId: string; changeId: string }
           </ol>
           <div className="space-y-1 border-t border-outline-variant/40 pt-3">
             <p className="text-[12px] text-on-surface-variant">Reason, written by the agent. What counts is what is sent, above.</p>
-            <Exact text={change.reason} label="Reason" />
+            <Exact text={change.reason} label="Reason" whole={open} />
           </div>
           {change.canDecide && <Decide change={change} act={act} busy={run.isPending} />}
           {open && !change.canDecide && <p className="text-[12px] text-on-surface-variant">An owner or editor of this space decides about it.</p>}
