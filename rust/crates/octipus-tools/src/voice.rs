@@ -44,6 +44,8 @@ pub struct CallRequest {
     pub message: Value,
     pub mode: Value,
     pub webhook_url: String,
+    /// The conversation the call is placed from; empty outside one.
+    pub session_id: String,
 }
 
 /// The telephony services the group needs (see the module docs).
@@ -250,7 +252,11 @@ impl<H: VoiceHost> Voice<H> {
         Self { host, handlers }
     }
 
-    async fn make_call(&self, args: &Map<String, Value>) -> Result<Value, ToolError> {
+    async fn make_call(
+        &self,
+        args: &Map<String, Value>,
+        ctx: &ToolContext,
+    ) -> Result<Value, ToolError> {
         let Some(provider) = self.host.provider().await.map_err(ToolError::Failed)? else {
             return Ok(json!({ "success": false, "error": "No telephony provider configured." }));
         };
@@ -275,6 +281,7 @@ impl<H: VoiceHost> Voice<H> {
             message: message.clone(),
             mode,
             webhook_url: format!("{public_url}/api/voice/webhook/{provider}"),
+            session_id: ctx.session_id.clone(),
         };
 
         // Node's `try`: only `initiateCall` can throw past this point.
@@ -362,12 +369,12 @@ impl<H: VoiceHost> ToolGroup for Voice<H> {
         &self,
         name: &str,
         args: &Map<String, Value>,
-        _ctx: &ToolContext,
+        ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
         let rt =
             tokio::runtime::Handle::try_current().map_err(|e| ToolError::Failed(e.to_string()))?;
         match name {
-            "make_call" => rt.block_on(self.make_call(args)),
+            "make_call" => rt.block_on(self.make_call(args, ctx)),
             "end_call" => rt.block_on(self.end_call(args)),
             _ => Err(ToolError::Failed(format!("Unknown function {name}"))),
         }

@@ -23,6 +23,7 @@ use octipus_agent::root_turn::{
     TurnEvent, TurnEventKind, agent_event_to_gateway, turn_event_to_gateway,
 };
 use octipus_agent::swarm::{ChildResult, DetachedChildren, PgSwarmStore, SwarmStore as _};
+use octipus_models::content::Content;
 use octipus_models::registry::{KeyVault, ModelConfigRow, resolve_model_key};
 use octipus_models::{
     ClassifiedError, Completion, FailoverReason, RecoveryAction, Request, Role, Usage,
@@ -778,14 +779,19 @@ async fn agent_run(
     let files_state = Arc::downgrade(state);
     live.watcher = crate::swarm_host::steering_of(state, &agent_id).map(|queue| {
         let run = Arc::downgrade(&run);
+        let host = Arc::downgrade(&host);
         tokio::spawn(async move {
             loop {
                 queue.arrived().await;
-                let Some(run) = run.upgrade() else { break };
+                let (Some(run), Some(host)) = (run.upgrade(), host.upgrade()) else {
+                    break;
+                };
                 // A buffered CLI (or a finished run) reads guidance later: leave
-                // it queued for the loop between calls.
-                if !run.accepts_mid_turn_steering() {
-                    drop(run);
+                // it queued for the loop between calls. So is what this CLI may
+                // not see since the conversation's level rose: the loop's
+                // next call says why.
+                if !run.accepts_mid_turn_steering() || host.withheld().await.is_some() {
+                    drop((run, host));
                     tokio::time::sleep(Duration::from_millis(500)).await;
                     continue;
                 }
@@ -818,6 +824,10 @@ async fn agent_run(
                         .chain(unsupplied)
                         .collect::<Vec<_>>()
                         .join("\n");
+                    // Its files can have raised the level.
+                    if !m.media.is_empty() && host.withheld().await.is_some() {
+                        break;
+                    }
                     let sent = run.steer(CliMessage {
                         role: "user".into(),
                         content,
@@ -1862,6 +1872,17 @@ impl RunHost for Host {
             }
             .instrument(span),
         )
+    }
+    fn withheld(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async move {
+            let Some(state) = self.state.upgrade() else {
+                return Some("The server is shutting down.".into());
+            };
+            let content = Content::of_session(&self.session_id);
+            crate::agent_host::egress(&state, &self.row, &content, Some(&self.user))
+                .await
+                .err()
+        })
     }
     fn skill_index(
         &self,

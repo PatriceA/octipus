@@ -27,6 +27,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
+use octipus_models::content::Content;
 use serde_json::{Map, Value};
 use sqlx::PgPool;
 use tokio::task::JoinHandle;
@@ -352,6 +353,30 @@ pub struct BacklogTotals {
     pub indexed: usize,
     pub dropped: usize,
     pub failed: usize,
+    /// Left waiting: the embedding model may not read them.
+    pub refused: usize,
+}
+
+/// Why a row of the backlog stays.
+enum Left {
+    Failed(String),
+    /// Its protection level keeps it from the embedding model in use.
+    Refused(String),
+}
+
+impl From<String> for Left {
+    fn from(why: String) -> Self {
+        Self::Failed(why)
+    }
+}
+
+/// `Left::Refused` when the embedding model may not read `content`: checked
+/// before the earlier chunks go.
+async fn admit(content: &Content) -> Result<(), Left> {
+    match crate::note_embed::refused(content).await {
+        Some(why) => Err(Left::Refused(why)),
+        None => Ok(()),
+    }
 }
 
 struct BacklogRow {
@@ -364,8 +389,9 @@ struct BacklogRow {
 }
 
 /// `indexers.document`.
-async fn index_document(db: &PgPool, row: &BacklogRow) -> Result<bool, String> {
-    let doc: Option<(String, String, Option<String>, String)> = sqlx::query_as(
+async fn index_document(db: &PgPool, row: &BacklogRow) -> Result<bool, Left> {
+    type DocRow = (String, String, Option<String>, String);
+    let doc: Option<DocRow> = sqlx::query_as(
         "SELECT id::text, status::text, ocr_text, original_name FROM documents WHERE id::text = $1",
     )
     .bind(&row.source_id)
@@ -381,11 +407,13 @@ async fn index_document(db: &PgPool, row: &BacklogRow) -> Result<bool, String> {
     let text = text.unwrap_or_default();
     let blank = octipus_models::js::trim(&text).is_empty();
     if status != "completed" && blank {
-        return Err("document not processed yet".into());
+        return Err("document not processed yet".to_owned().into());
     }
     if blank {
         return Ok(false);
     }
+    let carries = Content::of_document(&id);
+    admit(&carries).await?;
     let owner = octipus_rag::KnowledgeOwner::User {
         owner_user_id: row.owner.clone(),
         workspace_id: row.workspace.clone(),
@@ -400,14 +428,23 @@ async fn index_document(db: &PgPool, row: &BacklogRow) -> Result<bool, String> {
         .map_or(original_name, str::to_owned);
     let mut metadata = Map::new();
     metadata.insert("filePath".into(), Value::String(file_path));
-    crate::note_embed::index_source(db, &owner, purpose, &source, &text, &metadata, Some(&id))
-        .await?;
+    crate::note_embed::index_source(
+        db,
+        &owner,
+        purpose,
+        &source,
+        &text,
+        &metadata,
+        Some(&id),
+        carries,
+    )
+    .await?;
     Ok(true)
 }
 
 /// `indexers.note` (`reindexById`): the owner's own note, else the note of
 /// the space it was saved in; chunks replaced (`indexChunks`).
-async fn index_note(db: &PgPool, row: &BacklogRow) -> Result<bool, String> {
+async fn index_note(db: &PgPool, row: &BacklogRow) -> Result<bool, Left> {
     let e = |e: crate::pipeline::Failure| e.to_string();
     let mut note = notes_write::note_in(db, notes::PERSONAL, (&row.owner, None), &row.source_id)
         .await
@@ -427,17 +464,22 @@ async fn index_note(db: &PgPool, row: &BacklogRow) -> Result<bool, String> {
     let Some(note) = note else {
         return Ok(false);
     };
+    let empty = octipus_models::js::trim(notes_write::text(&note, "body")).is_empty();
+    let carries = crate::note_embed::note_content(db, &note).await;
+    if !empty {
+        admit(&carries).await?;
+    }
     notes_write::delete_chunks(db, &note)
         .await
         .map_err(|e| e.to_string())?;
-    if octipus_models::js::trim(notes_write::text(&note, "body")).is_empty() {
+    if empty {
         return Ok(true);
     }
     let kind = note
         .get("noteKind")
         .and_then(Value::as_str)
         .unwrap_or("note");
-    crate::note_embed::index_note(db, &note, notes_write::purpose(kind)).await?;
+    crate::note_embed::index_note(db, &note, notes_write::purpose(kind), carries).await?;
     Ok(true)
 }
 
@@ -490,13 +532,19 @@ static BACKLOG_RUNNING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new((
 /// of the run. Nothing while the `embedding` capability is off. One run at a
 /// time: a second call waits for the first and finds nothing left.
 ///
+/// A row whose level keeps it from the embedding model costs no attempt and is
+/// not looked at again until the model in use may read every level, or somebody
+/// changed a level by hand.
+///
 /// # Errors
 ///
 /// Reading the backlog or recording a failure failed.
+#[allow(clippy::too_many_lines)] // one row after the other, each outcome in place
 pub async fn run_index_backlog(db: &PgPool, batch: i64) -> Result<BacklogTotals, sqlx::Error> {
     let _running = BACKLOG_RUNNING.lock().await;
     let mut totals = BacklogTotals::default();
-    let mut failed_this_run: HashSet<String> = HashSet::new();
+    let mut left_this_run: HashSet<String> = HashSet::new();
+    let reads_all = crate::note_embed::reads_all().await;
     loop {
         if !knowledge::embedding_on(db).await? {
             break;
@@ -504,15 +552,18 @@ pub async fn run_index_backlog(db: &PgPool, batch: i64) -> Result<BacklogTotals,
         #[allow(clippy::cast_possible_wrap)] // a run's failures, far below i64::MAX
         let rows: Vec<RawBacklogRow> = sqlx::query_as(
             "SELECT kind, source_id, owner_user_id::text, workspace_id::text, purpose, metadata::text
-               FROM index_backlog WHERE attempts < $1 ORDER BY created_at LIMIT $2",
+               FROM index_backlog WHERE attempts < $1
+                AND ($3 OR NOT metadata ? 'refused')
+              ORDER BY created_at LIMIT $2",
         )
         .bind(MAX_BACKLOG_ATTEMPTS)
-        .bind(batch + failed_this_run.len() as i64)
+        .bind(batch + left_this_run.len() as i64)
+        .bind(reads_all)
         .fetch_all(db)
         .await?;
         let todo: Vec<BacklogRow> = rows
             .into_iter()
-            .filter(|r| !failed_this_run.contains(&format!("{}:{}", r.0, r.1)))
+            .filter(|r| !left_this_run.contains(&format!("{}:{}", r.0, r.1)))
             .take(usize::try_from(batch).unwrap_or(usize::MAX))
             .map(
                 |(kind, source_id, owner, workspace, purpose, metadata)| BacklogRow {
@@ -529,11 +580,18 @@ pub async fn run_index_backlog(db: &PgPool, batch: i64) -> Result<BacklogTotals,
             break;
         }
         for row in todo {
+            // The document worker indexes the one it is on itself.
+            if row.kind == "document"
+                && crate::routes::documents_worker::current().as_ref() == Some(&row.source_id)
+            {
+                left_this_run.insert(format!("{}:{}", row.kind, row.source_id));
+                continue;
+            }
             let outcome = match row.kind.as_str() {
                 "document" => index_document(db, &row).await,
                 "note" => index_note(db, &row).await,
-                "repo" => index_repo(db, &row).await,
-                other => Err(format!("unknown backlog kind {other}")),
+                "repo" => index_repo(db, &row).await.map_err(Left::Failed),
+                other => Err(Left::Failed(format!("unknown backlog kind {other}"))),
             };
             let done = match outcome {
                 Ok(exists) => {
@@ -543,16 +601,31 @@ pub async fn run_index_backlog(db: &PgPool, batch: i64) -> Result<BacklogTotals,
                         .execute(db)
                         .await
                         .map(|_| exists)
-                        .map_err(|e| e.to_string())
+                        .map_err(|e| Left::Failed(e.to_string()))
                 }
                 Err(err) => Err(err),
             };
             match done {
                 Ok(true) => totals.indexed += 1,
                 Ok(false) => totals.dropped += 1,
-                Err(err) => {
+                Err(Left::Refused(why)) => {
+                    totals.refused += 1;
+                    left_this_run.insert(format!("{}:{}", row.kind, row.source_id));
+                    sqlx::query(
+                        "UPDATE index_backlog SET metadata = metadata || $4::jsonb, last_error = $3
+                          WHERE kind = $1 AND source_id = $2",
+                    )
+                    .bind(&row.kind)
+                    .bind(&row.source_id)
+                    .bind(&why)
+                    .bind(crate::note_embed::REFUSED)
+                    .execute(db)
+                    .await?;
+                    tracing::info!(%why, kind = row.kind, source_id = row.source_id, "Catch-up indexing: left out until a local embedding model is bound");
+                }
+                Err(Left::Failed(err)) => {
                     totals.failed += 1;
-                    failed_this_run.insert(format!("{}:{}", row.kind, row.source_id));
+                    left_this_run.insert(format!("{}:{}", row.kind, row.source_id));
                     let message: String = err.chars().take(1000).collect();
                     sqlx::query(
                         "UPDATE index_backlog SET attempts = attempts + 1, last_error = $3
@@ -568,7 +641,7 @@ pub async fn run_index_backlog(db: &PgPool, batch: i64) -> Result<BacklogTotals,
             }
         }
     }
-    if totals.indexed + totals.dropped + totals.failed > 0 {
+    if totals != BacklogTotals::default() {
         tracing::info!(
             ?totals,
             "Catch-up indexing finished (content saved while no embedding model was configured)"

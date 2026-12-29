@@ -16,6 +16,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use octipus_agent::ChatModel;
 use octipus_memory::background::background_model;
+use octipus_models::content::Content;
 use octipus_models::registry::ModelConfigRow;
 use octipus_models::workspace::ResolveError;
 use octipus_models::{Message, Request};
@@ -60,6 +61,8 @@ pub(super) struct Row {
     pub(super) source_refs: Vec<String>,
     pub(super) source_ref: Option<String>,
     pub(super) exemplar_count: i32,
+    /// What it was learned from, for an observation that is not stored yet.
+    pub(super) learned: Option<Content>,
 }
 
 pub(super) type RowTuple = (
@@ -92,6 +95,17 @@ pub(super) fn row(t: RowTuple) -> Row {
         source_refs: serde_json::from_str(&t.8).unwrap_or_default(),
         source_ref: t.9,
         exemplar_count: t.10,
+        learned: None,
+    }
+}
+
+impl Row {
+    /// The conversations the proposal was learned from.
+    async fn content(&self, db: &PgPool) -> Content {
+        match &self.learned {
+            Some(content) => content.clone(),
+            None => super::proposal_content(db, &self.id).await,
+        }
     }
 }
 
@@ -129,7 +143,7 @@ pub(crate) async fn merge_route(
         Err(MergeError::Refused(code, message)) => {
             let status = match code {
                 "not_found" => StatusCode::NOT_FOUND,
-                "not_open" => StatusCode::CONFLICT,
+                "not_open" | "protection_level" => StatusCode::CONFLICT,
                 _ => StatusCode::BAD_REQUEST,
             };
             return Ok(Reply::status(
@@ -225,6 +239,10 @@ async fn merge_proposals(
         Absorbed::Distinct => Err(MergeError::Failed(Failure::internal(
             "merge model answered distinct without allowDistinct",
         ))),
+        Absorbed::Refused(why) => Err(MergeError::Refused(
+            "protection_level",
+            format!("{why} Nothing merged: both proposals stay open."),
+        )),
         Absorbed::NotOpen(id) => Err(MergeError::Refused(
             "not_open",
             format!("Proposal {id} is no longer pending or a candidate: nothing merged."),
@@ -236,6 +254,8 @@ async fn merge_proposals(
 pub(super) enum Absorbed {
     Merged(Merged),
     Distinct,
+    /// No model may read the two at their protection level; why.
+    Refused(String),
     /// The proposal (`row` or `target`) that is no longer open.
     NotOpen(String),
 }
@@ -264,7 +284,7 @@ pub(super) async fn absorb(
     let release = || async {
         sqlx::query(
             "UPDATE skill_proposals
-                SET status = CASE WHEN $3 = 'pending' THEN 'pending' ELSE 'candidate' END, merged_into_id = NULL
+                SET status = (CASE WHEN $3 = 'pending' THEN 'pending' ELSE 'candidate' END)::skill_proposal_status, merged_into_id = NULL
               WHERE id = $1::uuid AND status = 'merged' AND merged_into_id = $2::uuid",
         )
         .bind(&r.id)
@@ -283,6 +303,10 @@ pub(super) async fn absorb(
         Ok(Fold::Distinct) => {
             release().await?;
             return Ok(Absorbed::Distinct);
+        }
+        Ok(Fold::Refused(why)) => {
+            release().await?;
+            return Ok(Absorbed::Refused(why));
         }
         Ok(Fold::NotOpen) => {
             release().await?;
@@ -337,11 +361,15 @@ pub(super) struct Folded {
 pub(super) enum Fold {
     Done(Folded),
     Distinct,
+    /// No model may read the two at their protection level; why. Nothing was
+    /// changed: a count-only merge would lose what the observation says.
+    Refused(String),
     /// `target` is no longer open (`ProposalNotOpenError`).
     NotOpen,
 }
 
 /// `mergeIntoProposal(target, incoming, refs, { allowDistinct, exemplars })`.
+#[allow(clippy::too_many_lines)] // one merge, from the model's verdict to the row
 pub(super) async fn merge_into(
     state: &Arc<AppState>,
     db: &PgPool,
@@ -350,13 +378,22 @@ pub(super) async fn merge_into(
     refs: &[String],
     allow_distinct: bool,
 ) -> Result<Fold, Failure> {
-    let reply = ask_merge_model(state, db, target, incoming, allow_distinct).await?;
+    let carries = target.content(db).await.and(incoming.content(db).await);
+    let reply =
+        ask_merge_model(state, db, target, incoming, allow_distinct, carries.clone()).await?;
+    if let ModelReply::Refused(why) = reply {
+        tracing::info!(proposal_id = %target.id, incoming = %incoming.name, %why, "Skill proposal merge left undone");
+        return Ok(Fold::Refused(why));
+    }
     if reply == ModelReply::Distinct {
         tracing::info!(proposal_id = %target.id, incoming = %incoming.name, "Skill proposal merge: the model says it is a different skill");
         return Ok(Fold::Distinct);
     }
     let mut degraded: Option<&'static str> = match &reply {
-        ModelReply::Merged(..) | ModelReply::Unchanged | ModelReply::Distinct => None,
+        ModelReply::Merged(..)
+        | ModelReply::Unchanged
+        | ModelReply::Distinct
+        | ModelReply::Refused(_) => None,
         ModelReply::Truncated => Some("truncated"),
         ModelReply::Malformed(_) => Some("malformed"),
         ModelReply::NoModel => Some("no_model"),
@@ -380,9 +417,10 @@ pub(super) async fn merge_into(
         _ => None,
     };
     let embedding = match &text {
-        Some((d, _)) => embedding_of(db, &target.name, d, &target.id).await,
+        Some((d, _)) => embedding_of(db, &target.name, d, &target.id, carries.clone()).await,
         None => None,
     };
+    let (origins, origin_level) = crate::protection_policy::origins_of(&carries);
     let mut tx = db.begin().await?;
     let current: Option<(String, String, i32, String, Option<String>)> = sqlx::query_as(
         "SELECT status::text, draft_prompt_template, exemplar_count, source_refs::text, signal
@@ -411,7 +449,9 @@ pub(super) async fn merge_into(
             previous_draft = CASE WHEN $5 THEN draft_prompt_template ELSE previous_draft END,
             description = CASE WHEN $5 THEN $6 ELSE description END,
             draft_prompt_template = CASE WHEN $5 THEN $7 ELSE draft_prompt_template END,
-            embedding = CASE WHEN $5 THEN $8::vector ELSE embedding END
+            embedding = CASE WHEN $5 THEN $8::vector ELSE embedding END,
+            written_in = ARRAY(SELECT DISTINCT o FROM unnest(written_in || $9::uuid[]) o),
+            written_level = greatest(written_level, $10::smallint)
           WHERE id = $1::uuid AND status IN ('pending', 'candidate') RETURNING status::text",
     )
     .bind(&target.id)
@@ -422,6 +462,8 @@ pub(super) async fn merge_into(
     .bind(change.map(|c| c.0.as_str()))
     .bind(change.map(|c| c.1.as_str()))
     .bind(embedding.as_ref().map(|v| json!(v).to_string()))
+    .bind(origins)
+    .bind(origin_level)
     .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -463,14 +505,20 @@ fn append_source_refs(existing: &[String], added: &[String]) -> Vec<String> {
 
 /// `embeddingOf`: the merged text's embedding, `None` without the capability
 /// or when it cannot be computed (refilled by a later dedup).
-async fn embedding_of(db: &PgPool, name: &str, description: &str, id: &str) -> Option<Vec<f64>> {
+async fn embedding_of(
+    db: &PgPool,
+    name: &str,
+    description: &str,
+    id: &str,
+    carries: Content,
+) -> Option<Vec<f64>> {
     if !super::super::knowledge::embedding_on(db)
         .await
         .unwrap_or(false)
     {
         return None;
     }
-    match crate::note_embed::embed_document(&format!("{name}\n{description}")).await {
+    match crate::note_embed::embed_document(&format!("{name}\n{description}"), carries).await {
         Ok(v) => Some(v),
         Err(err) => {
             tracing::warn!(%err, proposal_id = id, "Skill proposal merge: could not embed the merged text; it is embedded on the next dedup");
@@ -489,6 +537,8 @@ pub(super) enum ModelReply {
     Malformed(&'static str),
     NoModel,
     ModelError,
+    /// [`Call::Refused`].
+    Refused(String),
 }
 
 /// `askMergeModel(target, incoming, allowDistinct)`.
@@ -498,6 +548,7 @@ async fn ask_merge_model(
     target: &Row,
     incoming: &Row,
     allow_distinct: bool,
+    carries: Content,
 ) -> Result<ModelReply, Failure> {
     let input = json!({
         "allowDistinct": allow_distinct,
@@ -515,11 +566,13 @@ async fn ask_merge_model(
         None,
         "skill-proposal-merge",
         &target.id,
+        carries,
     )
     .await?;
     Ok(match call {
         Call::Reply(content, finish) => interpret(&content, &finish, allow_distinct),
         Call::NoModel => ModelReply::NoModel,
+        Call::Refused(why) => ModelReply::Refused(why),
         Call::Unusable(_) | Call::ModelError => ModelReply::ModelError,
     })
 }
@@ -530,6 +583,9 @@ pub(super) enum Call {
     NoModel,
     /// The workspace sets a model that cannot be used; why.
     Unusable(String),
+    /// No model may read these texts at their protection level; why. Others
+    /// may still be read.
+    Refused(String),
     ModelError,
 }
 
@@ -545,6 +601,7 @@ pub(super) async fn call_merge_model(
     workspace: Option<&str>,
     request_type: &str,
     log_id: &str,
+    carries: Content,
 ) -> Result<Call, Failure> {
     let system = format!("{}\n\n{prompt}", octipus_agent::prompt::SECURITY_PREAMBLE);
     call_background(
@@ -557,12 +614,14 @@ pub(super) async fn call_merge_model(
         request_type,
         log_id,
         (0.0, None),
+        carries,
     )
     .await
 }
 
 /// One JSON-mode call on the `background` topic's model: `(temperature,
-/// output cap)` in `sampling`, the cap bounded by the row's own.
+/// output cap)` in `sampling`, the cap bounded by the row's own. A local model
+/// answers where the level of `carries` keeps the texts from the bound one.
 #[allow(clippy::too_many_arguments)] // one call's whole shape
 pub(super) async fn call_background(
     state: &Arc<AppState>,
@@ -574,6 +633,7 @@ pub(super) async fn call_background(
     request_type: &str,
     log_id: &str,
     sampling: (f64, Option<i64>),
+    carries: Content,
 ) -> Result<Call, Failure> {
     let model = match background_model(db, user, workspace).await {
         Ok(Some(model)) => model,
@@ -584,9 +644,18 @@ pub(super) async fn call_background(
         }
         Err(ResolveError::Db(err)) => return Err(err.into()),
     };
+    let level = crate::protection_policy::level_of(db, &carries).await;
+    let (model, provider) = match KeyedProvider::for_job(state, model, carries.clone(), user).await
+    {
+        Ok(job) => job,
+        Err(why) => {
+            tracing::warn!(%why, id = log_id, request_type, "Merge model call refused");
+            return Ok(Call::Refused(why));
+        }
+    };
     Ok(
         match complete(
-            state,
+            &provider,
             db,
             &model,
             system,
@@ -601,7 +670,12 @@ pub(super) async fn call_background(
             Ok((content, finish)) => Call::Reply(content, finish),
             Err(err) => {
                 tracing::warn!(%err, id = log_id, model = %model.model_id, request_type, "Merge model call failed");
-                Call::ModelError
+                // A conversation of theirs rose since the model was chosen.
+                if crate::protection_policy::level_of(db, &carries).await > level {
+                    Call::Refused(err)
+                } else {
+                    Call::ModelError
+                }
             }
         },
     )
@@ -610,7 +684,7 @@ pub(super) async fn call_background(
 /// `callMergeModel`: one JSON-mode call, its usage logged for `workspace`.
 #[allow(clippy::too_many_arguments)] // one call's whole shape
 async fn complete(
-    state: &Arc<AppState>,
+    provider: &KeyedProvider,
     db: &PgPool,
     row: &ModelConfigRow,
     system: String,
@@ -634,10 +708,7 @@ async fn complete(
         user_id: Some(user.to_owned()),
         ..Request::default()
     };
-    let done = KeyedProvider::new(state, row.clone())
-        .complete(&req)
-        .await
-        .map_err(|e| e.message)?;
+    let done = provider.complete(&req).await.map_err(|e| e.message)?;
     log_job_usage(db, row, &done.usage, user, workspace, request_type).await;
     Ok((done.content, done.finish_reason))
 }

@@ -21,6 +21,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -50,6 +51,7 @@ static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const INIT: &str =
     r#"{"type":"system","subtype":"init","session_id":"vendor-1","model":"claude-x"}"#;
+const GROK_INIT: &str = r#"{"type":"system","subtype":"init","session_id":"g-1","model":"grok-code-fast","tools":["search_tool","use_tool","octipus__notes"],"mcp_servers":[{"name":"octipus","status":"connected"}]}"#;
 const TEST_PATH: &str = "/usr/bin:/bin";
 const SKILL_INDEX: &str = "Available skills (call `get_skill` with the id to load the full spec):\n- `s1` **Testing** — Write tests first.";
 
@@ -268,7 +270,7 @@ fn prepare(root: &Path, s: &Value) {
         fs::create_dir_all(dir.join(d)).unwrap();
     }
     let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-cli-worker.sh");
-    for b in ["claude", "codex", "agy", "copilot"] {
+    for b in ["claude", "codex", "agy", "copilot", "grok"] {
         std::os::unix::fs::symlink(&fake, dir.join("bin").join(b)).unwrap();
     }
     for (i, spawn) in s["spawns"].as_array().unwrap().iter().enumerate() {
@@ -408,6 +410,8 @@ struct Host {
     execute: Mutex<Option<ExecuteFn>>,
     pending: Mutex<Vec<Value>>,
     notices: Mutex<Vec<String>>,
+    /// The conversation is protected: from the call of the tool `riseIn` on.
+    protected: AtomicBool,
 }
 
 impl Host {
@@ -674,6 +678,10 @@ impl WorkerHost for Host {
 }
 
 impl RunHost for Host {
+    fn withheld(&self) -> BoxFuture<'_, Option<String>> {
+        let protected = self.protected.load(Ordering::SeqCst);
+        Box::pin(async move { protected.then(|| "It is protected.".to_owned()) })
+    }
     fn session_access(&self) -> BoxFuture<'_, Result<Option<Value>, String>> {
         let ctx = self.sessions.lock().unwrap().clone();
         Box::pin(async move { Ok(Some(ctx)) })
@@ -729,6 +737,9 @@ impl RunHost for Host {
                 "toolCalls",
                 json!({ "name": name, "arguments": args }),
             );
+            if self.s["riseIn"] == json!(name) {
+                self.protected.store(true, Ordering::SeqCst);
+            }
             if let Some(fault) = self.s["toolFaults"].get(&name) {
                 return Err(ToolFault {
                     message: fault["message"].as_str().unwrap().to_owned(),
@@ -793,6 +804,10 @@ impl RunHost for Host {
         Box::pin(async { Ok(SKILL_INDEX.to_owned()) })
     }
     fn work_plan(&self) -> BoxFuture<'_, Result<Value, String>> {
+        let collected = self.log.lock().unwrap().contains_key("detached");
+        if collected && self.s["riseIn"] == json!("the context after collecting") {
+            self.protected.store(true, Ordering::SeqCst);
+        }
         let plan = self
             .s
             .get("workPlan")
@@ -830,7 +845,9 @@ impl RunHost for Host {
             "detached",
             json!({ "collectAll": timeout.as_millis() }),
         );
-        self.pending.lock().unwrap().clear();
+        if self.s["stillRunning"] != json!(true) {
+            self.pending.lock().unwrap().clear();
+        }
         let results = self.s["collected"]
             .as_array()
             .into_iter()
@@ -917,6 +934,7 @@ async fn rust_trace(root: &Path, s: &Value, paths: &Paths) -> Value {
         execute: Mutex::new(None),
         pending: Mutex::new(s["detached"].as_array().cloned().unwrap_or_default()),
         notices: Mutex::default(),
+        protected: AtomicBool::new(false),
     });
     let setup = WorkerSetup {
         agent_id: format!("agent-{name}"),
@@ -1811,4 +1829,55 @@ async fn antigravity_over_acp_may_not_use_its_own_tools() {
         error.contains("outside the scoped Octipus server"),
         "{trace:#}"
     );
+}
+
+/// The conversation becomes protected while the CLI reads its run context: the
+/// waiting message is not used up for an answer the CLI never gets, and the
+/// user is told that it is open and why.
+#[tokio::test(flavor = "multi_thread")]
+async fn guidance_stays_open_when_the_conversation_becomes_protected() {
+    let _serial = SERIAL.lock().await;
+    let (_guard, root, paths) = temp_root();
+    let scenario = json!({
+        "name": "protected-context", "model": "cli/grok", "root": false, "settings": {},
+        "systemMessages": [], "tools": [], "userMessage": "Do the task.", "riseIn": "get_cli_run_context",
+        "triggers": [{ "when": "rise-marker", "steer": "Use the v2 API.", "touch": "go",
+            "bridge": [{ "name": "get_cli_run_context", "args": {} }] }],
+        "spawns": [[GROK_INIT, bash_use("rise-marker"), "@wait go", ok_result("Done."), "@exit 0"]],
+    });
+    prepare(&root, &scenario);
+    let trace = rust_trace(&root, &scenario, &paths).await;
+    let given = trace["log"]["bridgeCalls"].to_string();
+    assert!(given.contains("It is protected."), "{given}");
+    assert!(!given.contains("v2 API"), "{given}");
+    assert_eq!(trace["state"]["pendingGuidance"], 1);
+    let result = trace["outcome"]["result"].as_str().unwrap();
+    let why = "because the conversation is protected now and stays on local models";
+    assert!(result.contains(why), "{result}");
+}
+
+/// The conversation becomes protected while the CLI's children are collected
+/// and a message waits: the children still running are cancelled, not left
+/// behind, and the message stays open.
+#[tokio::test(flavor = "multi_thread")]
+async fn children_are_cancelled_when_the_conversation_becomes_protected() {
+    let _serial = SERIAL.lock().await;
+    let (_guard, root, paths) = temp_root();
+    let scenario = json!({
+        "name": "protected-children", "model": "cli/grok", "root": false, "settings": {},
+        "systemMessages": [], "tools": [], "userMessage": "Do the task.",
+        "riseIn": "the context after collecting", "stillRunning": true, "collected": [],
+        "detached": [{ "childId": "c-1", "topic": "research" }],
+        "triggers": [{ "when": "late-marker", "steer": "Use the v2 API.", "touch": "go" }],
+        "spawns": [[GROK_INIT, bash_use("late-marker"), "@wait go", ok_result("Done."), "@exit 0"]],
+    });
+    prepare(&root, &scenario);
+    let trace = rust_trace(&root, &scenario, &paths).await;
+    let result = trace["outcome"]["result"].as_str().unwrap();
+    assert!(result.starts_with("Done."), "{result}");
+    assert_eq!(trace["state"]["pendingGuidance"], 1);
+    let detached = trace["log"]["detached"].as_array().unwrap();
+    let cancelled =
+        json!({ "cancelAll": "parent completed without collecting all children", "pending": 1 });
+    assert!(detached.contains(&cancelled), "{detached:?}");
 }

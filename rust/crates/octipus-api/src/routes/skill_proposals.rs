@@ -14,6 +14,7 @@ use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{RawQuery, State};
 use axum::http::StatusCode;
+use octipus_models::content::Content;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{AssertSqlSafe, PgPool};
@@ -24,7 +25,7 @@ use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply};
 
-mod consolidate;
+pub(crate) mod consolidate;
 pub(crate) mod distill;
 mod merge;
 pub(crate) use consolidate::{consolidate, consolidate_route};
@@ -314,7 +315,7 @@ async fn embed_skill(db: &PgPool, skill: &str) -> Result<(), String> {
     if is_external(skill) || (!missing && hash.as_deref() == Some(want.as_str())) {
         return Ok(());
     }
-    let vector = crate::note_embed::embed_document(&text).await?;
+    let vector = crate::note_embed::embed_document(&text, skill_content(db, skill).await).await?;
     sqlx::query(
         "UPDATE skills SET description_embedding = $2::vector, description_hash = $3, updated_at = now() WHERE id = $1",
     )
@@ -325,6 +326,95 @@ async fn embed_skill(db: &PgPool, skill: &str) -> Result<(), String> {
     .await
     .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// What a proposed skill carries, by its source refs: the conversations it was
+/// learned from. A ref that names none is unclear, and so is no ref at all.
+pub(crate) async fn refs_content(db: &PgPool, refs: &[String]) -> Content {
+    if refs.is_empty() {
+        return Content::of_level(None);
+    }
+    let mut content = Content::unprotected();
+    for r in refs {
+        let session = match r.strip_prefix("trajectory:") {
+            Some(run) => sqlx::query_scalar(
+                "SELECT root_session_id::text FROM trajectory_runs WHERE id::text = $1",
+            )
+            .bind(run)
+            .fetch_optional(db)
+            .await
+            .unwrap_or_else(|err| {
+                tracing::warn!(%err, run, "The conversation of a trajectory run could not be read; it counts as unclear");
+                None
+            }),
+            None => session_of_ref(r).map(str::to_owned),
+        };
+        content = content.and(match session {
+            Some(id) => Content::written_in([id]),
+            None => Content::of_level(None),
+        });
+    }
+    content
+}
+
+/// What the proposal `id` carries: the conversations recorded with it, or, for
+/// one from before they were, those its source refs name.
+pub(crate) async fn proposal_content(db: &PgPool, id: &str) -> Content {
+    let found: Result<Vec<Learned>, _> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{LEARNED_SQL} WHERE id::text = $1"
+    )))
+    .bind(id)
+    .fetch_all(db)
+    .await;
+    learned_content(db, found, id)
+        .await
+        .unwrap_or_else(|| Content::of_level(None))
+}
+
+/// `(written_in, written_level, source_refs)` of a proposal.
+type Learned = (Vec<String>, Option<i16>, String);
+const LEARNED_SQL: &str = "SELECT written_in::text[], written_level,
+    (CASE WHEN jsonb_array_length(source_refs) = 0 AND source_ref IS NOT NULL
+          THEN jsonb_build_array(source_ref) ELSE source_refs END)::text FROM skill_proposals";
+
+/// What the proposals `found` for `id` carry together; `None`: there are none.
+async fn learned_content(
+    db: &PgPool,
+    found: Result<Vec<Learned>, sqlx::Error>,
+    id: &str,
+) -> Option<Content> {
+    let found = match found {
+        Ok(found) => found,
+        Err(err) => {
+            tracing::warn!(%err, id, "The source of a skill could not be read; it counts as unclear");
+            return Some(Content::of_level(None));
+        }
+    };
+    let mut content: Option<Content> = None;
+    for (ids, level, refs) in found {
+        let one = if let Some(written) = crate::protection_policy::written(ids, level) {
+            written
+        } else {
+            let refs: Vec<String> = serde_json::from_str(&refs).unwrap_or_default();
+            refs_content(db, &refs).await
+        };
+        content = Some(content.map_or_else(|| one.clone(), |c| c.and(one.clone())));
+    }
+    content
+}
+
+/// What a live skill carries: what the proposals it came from do. One a person
+/// wrote or that ships with the install carries no level.
+async fn skill_content(db: &PgPool, skill: &str) -> Content {
+    let found: Result<Vec<Learned>, _> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{LEARNED_SQL} WHERE promoted_skill_id = $1"
+    )))
+    .bind(skill)
+    .fetch_all(db)
+    .await;
+    learned_content(db, found, skill)
+        .await
+        .unwrap_or_else(Content::unprotected)
 }
 
 async fn flip(
@@ -598,21 +688,24 @@ type ViewRow = (
     Option<String>,
 );
 
-/// `sessionCountOf`: distinct sessions (`…session:<id>`) and other refs.
-fn session_count(refs: &Value) -> usize {
+/// The conversation a source ref names (`…session:<id>`).
+fn session_of_ref(r: &str) -> Option<&str> {
     // `/(?:^|:)session:(.+)$/`: the first `session:` at the start or after a
     // colon whose rest is one non-empty line.
-    let session = |r: &str| {
-        r.match_indices("session:")
-            .filter(|(i, _)| *i == 0 || r.as_bytes()[i - 1] == b':')
-            .map(|(i, m)| &r[i + m.len()..])
-            .find(|rest| !rest.is_empty() && !rest.contains(['\n', '\r', '\u{2028}', '\u{2029}']))
-            .map(str::to_owned)
-    };
+    r.match_indices("session:")
+        .filter(|(i, _)| *i == 0 || r.as_bytes()[i - 1] == b':')
+        .map(|(i, m)| &r[i + m.len()..])
+        .find(|rest| !rest.is_empty() && !rest.contains(['\n', '\r', '\u{2028}', '\u{2029}']))
+}
+
+/// `sessionCountOf`: distinct sessions and other refs.
+fn session_count(refs: &Value) -> usize {
     let mut seen = HashSet::new();
     for r in refs.as_array().into_iter().flatten() {
         let r = r.as_str().unwrap_or_default();
-        seen.insert(session(r).map_or_else(|| format!("ref:{r}"), |s| format!("session:{s}")));
+        seen.insert(
+            session_of_ref(r).map_or_else(|| format!("ref:{r}"), |s| format!("session:{s}")),
+        );
     }
     seen.len()
 }

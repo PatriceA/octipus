@@ -19,6 +19,7 @@ use axum::body::Bytes;
 use axum::http::StatusCode;
 use axum::response::Response;
 use octipus_agent::ChatModel;
+use octipus_models::content::Content;
 use octipus_models::registry::{ModelRegistry, UsageCall};
 use octipus_models::resolve::{Requester, SpaceRole, resolve_by_topic};
 use octipus_models::workspace::ResolveError;
@@ -384,15 +385,11 @@ async fn complete(
     let mut pseudonyms = None;
     if protection_on(host).await && !crate::routes::voice::speech::runs_locally(&row) {
         // `carriedLevel`: what the package read, or the session holds.
-        let level = g
-            .read_level()
-            .max(super::session_level_of(&auth.db, g.session_id.as_deref()).await);
         let cover = crate::agent_host::Cover::at(
             &host.state,
             &auth.db,
             &row,
-            i64::from(level),
-            g.session_id.as_deref(),
+            &g.content(),
             Some(&g.user_id),
         )
         .await;
@@ -453,7 +450,9 @@ async fn complete(
         )
         .await?
     } else {
-        KeyedProvider::new(&host.state, row.clone())
+        // What the package read is covered above, the session's own content
+        // once more by the request's session.
+        KeyedProvider::new(&host.state, row.clone(), Content::unprotected())
             .complete(&req)
             .await
             .map_err(|e| Failure::internal(format!("model.complete: {}", e.message)))?

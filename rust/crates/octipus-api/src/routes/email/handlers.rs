@@ -20,6 +20,7 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use http_body_util::BodyExt as _;
+use octipus_models::content::Content;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -1346,7 +1347,7 @@ async fn readable(
         return Ok(Err(err(StatusCode::NOT_FOUND, "Message not found")));
     };
     match imap::ai_refusal(state, &u.id, level, "everyday").await {
-        Ok(None) => Ok(Ok((m, msg))),
+        Ok(None) => Ok(Ok((m.carrying(Content::of_level(level)), msg))),
         Ok(Some(r)) => Ok(Err(err(StatusCode::FORBIDDEN, &r))),
         Err(e) => Err(Failure::internal(e.msg())),
     }

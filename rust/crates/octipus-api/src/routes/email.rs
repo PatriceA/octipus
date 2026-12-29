@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use axum::routing::{MethodRouter, delete, get, post, put};
+use octipus_models::content::Content;
 use octipus_models::js;
 use octipus_models::workspace::ResolveError;
 use serde_json::{Map, Value, json};
@@ -404,6 +405,9 @@ pub(crate) struct Mail {
     oauth: Arc<OAuthManager>,
     http: reqwest::Client,
     sel: Option<Sel>,
+    /// What the mail read from here carries for the models. IMAP mail has a
+    /// level; an account's mail has none.
+    content: Content,
 }
 
 fn native(state: &AppState) -> Result<&Native, Failure> {
@@ -437,12 +441,19 @@ impl Mail {
             oauth: Arc::new(OAuthManager::new(n.db.clone(), n.vault_keys().await?)),
             http: reqwest::Client::new(),
             sel: None,
+            content: Content::unprotected(),
         })
     }
 
     fn with_sel(&self, sel: Option<Sel>) -> Self {
         let mut m = self.clone();
         m.sel = sel;
+        m
+    }
+
+    fn carrying(&self, content: Content) -> Self {
+        let mut m = self.clone();
+        m.content = content;
         m
     }
 

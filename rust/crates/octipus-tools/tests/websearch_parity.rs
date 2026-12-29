@@ -191,7 +191,7 @@ impl BrowserHost for Host {
         false
     }
 
-    async fn decide_page_state(&self, _: Value, _: Value) -> Option<Value> {
+    async fn decide_page_state(&self, _: &ToolContext, _: Value, _: Value) -> Option<Value> {
         None
     }
 }
