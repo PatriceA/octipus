@@ -406,7 +406,10 @@ impl Telegram {
         let Ok(db) = state.db() else {
             return;
         };
-        if content.starts_with("/link") {
+        // On the relay's shared bot the relay links chats; an unbound one is
+        // ignored (its user unbound it here, and the relay was told).
+        let relay = crate::hosted_relay::TELEGRAM_ACTIVE.load(Ordering::Acquire);
+        if !relay && content.starts_with("/link") {
             match inbound::link_code(db, "telegram", &user, name.as_deref()).await {
                 Ok(code) => self.reply(&chat, &inbound::link_reply(&code)).await,
                 Err(err) => tracing::error!(%err, "Telegram link code failed"),
@@ -421,6 +424,13 @@ impl Telegram {
             }
         };
         let Some(linked) = linked else {
+            if relay {
+                tracing::info!(
+                    user,
+                    "Telegram chat via the relay without a binding; ignored"
+                );
+                return;
+            }
             tracing::info!(user, "New Telegram user - needs linking");
             self.reply(&chat, inbound::WELCOME).await;
             return;

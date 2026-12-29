@@ -4,3 +4,7 @@ CREATE TABLE kv (
     key text PRIMARY KEY,
     value text NOT NULL
 );
+
+-- Who asked for a link (the install's account name), shown to the chat
+-- before it confirms.
+ALTER TABLE pending_links ADD COLUMN account text;

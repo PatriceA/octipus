@@ -186,21 +186,28 @@ the shared bot are mutually exclusive, and the own bot wins.
 
 Each user links their own chat. On **Link account**, select **Link with the
 Octipus bot**. Octipus shows a `t.me` link and a QR code. Open it in Telegram
-and press **Start**. The link works once, for 15 minutes. From then on the
+and press **Start**. The bot names the Octipus install and your account and
+asks you to reply YES; nothing is linked until you do, so a link that reaches
+someone else cannot bind their chat without their answer. The link works
+once, for 15 minutes, and the confirmation waits 10 minutes. From then on the
 relay forwards that chat to this install, and the chat is bound to the user
-who created the link. Send `/unlink` in the chat to disconnect it. The
-`/link` code flow above keeps working in a linked chat.
+who created the link.
+
+To disconnect, send `/unlink` in the chat, or unbind the chat on **Link
+account**: that also stops the relay from forwarding it. The `/link` code
+flow above is not used with the shared bot; the relay does the linking, and
+Octipus ignores messages from a chat that is not bound to a user.
 
 The relay forwards only chats linked to this install, so
 `telegram.allowedUsers` does not apply. A chat that is not linked to any
-install gets a single line pointing to the Octipus settings. Group chats are
-not forwarded through the relay.
+install gets a line pointing to the Octipus settings, at most once an hour.
+Group chats are not forwarded through the relay.
 
-All installs on the relay share the bot's Telegram limits: about 30 messages
-a second for the bot in total and one message a second per chat. The relay
-allows each install 20 messages a minute by default and answers with
-Telegram's own "Too Many Requests" error past that; the adapter retries
-later.
+Telegram allows a bot about 30 messages a second in total and one message a
+second per chat, and every install on the relay shares that bot. The relay
+does not enforce the 30-a-second limit itself; it allows each install 20
+messages a minute by default and answers with Telegram's own "Too Many
+Requests" error past that, and the adapter retries later.
 
 ---
 

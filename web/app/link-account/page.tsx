@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Trash2 } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
@@ -52,10 +52,20 @@ export default function LinkAccountPage() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<ChannelBinding | null>(null);
 
+  // A Telegram link from the relay's bot, until it expires.
+  const [botLink, setBotLink] = useState<{ url: string; qr: string; expiresAt: string } | null>(null);
+  useEffect(() => {
+    if (!botLink) return;
+    const timer = setTimeout(() => setBotLink(null), Math.max(0, Date.parse(botLink.expiresAt) - Date.now()));
+    return () => clearTimeout(timer);
+  }, [botLink]);
+
   const { data, refetch } = useQuery({
     queryKey: ['channel-bindings'],
     queryFn: () => api.get<{ bindings: ChannelBinding[] }>('/auth/channel-bindings'),
     enabled: isAuthenticated,
+    // While a bot link is open, the new chat shows up here once confirmed.
+    refetchInterval: botLink ? 3_000 : false,
   });
 
   const redeemMutation = useMutation({
@@ -77,12 +87,11 @@ export default function LinkAccountPage() {
     queryFn: () => api.get<{ active: boolean }>('/me/relay/telegram-link'),
     enabled: isAuthenticated,
   });
-  const [botLink, setBotLink] = useState<{ url: string; qr: string } | null>(null);
   const botLinkMutation = useMutation({
     mutationFn: async () => {
-      const { url } = await api.post<{ url: string }>('/me/relay/telegram-link', {});
+      const { url, expiresAt } = await api.post<{ url: string; expiresAt: string }>('/me/relay/telegram-link', {});
       const QRCode = (await import('qrcode')).default;
-      return { url, qr: await QRCode.toDataURL(url, { width: 220, margin: 2 }) };
+      return { url, expiresAt, qr: await QRCode.toDataURL(url, { width: 220, margin: 2 }) };
     },
     onSuccess: setBotLink,
   });
@@ -160,7 +169,7 @@ export default function LinkAccountPage() {
         <div className="bg-surface-container rounded-2xl p-5 space-y-3">
           <h2 className="section-label">telegram</h2>
           <p className="text-xs text-on-surface-variant">
-            Open the link on the device with Telegram, or scan the code, and press Start. The link works once, for 15 minutes.
+            Open the link on the device with Telegram, or scan the code, press Start and reply YES. The link works once, for 15 minutes.
           </p>
           <button
             type="button"

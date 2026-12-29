@@ -29,8 +29,10 @@ pub mod push;
 
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!();
 
-/// Rows an instance may have waiting; `limits.queue_depth` overrides it.
-pub const DEFAULT_QUEUE_DEPTH: i64 = 1000;
+/// Telegram rows an instance may have waiting; `limits.telegram_depth`
+/// overrides it. Other kinds (link, unlink, the relay's own) are never
+/// refused for depth: they are few and must not be lost.
+pub const DEFAULT_TELEGRAM_DEPTH: i64 = 900;
 /// Longest hold of `GET /v1/poll`, below Cloudflare's 100 s.
 pub const MAX_WAIT_SECS: u64 = 25;
 const BATCH: i64 = 100;
@@ -331,11 +333,11 @@ async fn insert(
 ) -> Result<i64, Error> {
     let mut tx = db.begin().await?;
     let state: Option<(bool, i64)> = sqlx::query_as(
-        "SELECT disabled_at IS NOT NULL, COALESCE((limits->>'queue_depth')::bigint, $2)
+        "SELECT disabled_at IS NOT NULL, COALESCE((limits->>'telegram_depth')::bigint, $2)
          FROM instances WHERE id = $1::uuid FOR UPDATE",
     )
     .bind(instance_id)
-    .bind(DEFAULT_QUEUE_DEPTH)
+    .bind(DEFAULT_TELEGRAM_DEPTH)
     .fetch_optional(&mut *tx)
     .await?;
     let max = match state {
@@ -345,13 +347,17 @@ async fn insert(
     };
     // ponytail: count per insert, fine at ≤ 1000 rows per instance on the
     // (instance_id, seq) index; keep a counter column if limits grow large.
-    let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM queue WHERE instance_id = $1::uuid")
+    if kind == "telegram" {
+        let queued: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM queue WHERE instance_id = $1::uuid AND kind = 'telegram'",
+        )
         .bind(instance_id)
         .fetch_one(&mut *tx)
         .await?;
-    if queued >= max {
-        tracing::warn!(instance_id, kind, "queue full");
-        return Err(Error::TooMany("queue full"));
+        if queued >= max {
+            tracing::warn!(instance_id, kind, "queue full");
+            return Err(Error::TooMany("queue full"));
+        }
     }
     let seq: i64 = sqlx::query_scalar(
         "UPDATE instances SET next_seq = next_seq + 1 WHERE id = $1::uuid RETURNING next_seq",

@@ -4,6 +4,11 @@
 //! methods the instance's own Telegram adapter calls, so that adapter runs
 //! unchanged against the relay.
 //!
+//! Linking: an instance mints a one-use `t.me` link; `/start <token>` in the
+//! chat names the install and the account and asks for YES, and only YES
+//! spends the token and routes the chat (a link sent to someone else cannot
+//! bind their chat silently).
+//!
 //! An instance may only write to chats routed to it: every call naming a
 //! `chat_id` is checked, only the parameters the adapter sends are passed on
 //! (rebuilt, never forwarded as received), and a file is downloadable only by
@@ -18,38 +23,55 @@ use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router, middleware};
 use serde_json::{Map, Value, json};
+use tokio::sync::mpsc;
 
 use crate::{Error, Instance, Relay, hash, instance_for_token, random_code};
 
 /// How long a link from `POST /v1/telegram/link-token` works.
 pub const LINK_TTL_MINS: i32 = 15;
+/// Live link tokens an instance may hold.
+pub const MAX_PENDING_LINKS: i64 = 20;
 /// Outbound messages per instance and minute; `limits.telegram_per_min` overrides it.
 pub const DEFAULT_PER_MIN: i64 = 20;
-/// Telegram caps bot uploads at 50 MB.
-const MAX_UPLOAD: usize = 50 * 1024 * 1024;
-/// An unlinked chat hears the fixed answer at most this often.
-const NAG_EVERY: Duration = Duration::from_hours(1);
+/// Uploads; Telegram allows 50 MB, the adapter sends far less.
+const MAX_UPLOAD: usize = 20 * 1024 * 1024;
+/// A chat hears the same notice at most this often.
+const TELL_EVERY: Duration = Duration::from_hours(1);
+/// How long `/start <token>` waits for YES.
+const CONFIRM_TTL: Duration = Duration::from_mins(10);
 /// Telegram keeps a `getFile` download link valid for at least an hour.
 const FILE_TTL: Duration = Duration::from_hours(1);
+/// The relay's own replies waiting to go out; more are dropped.
+const REPLY_QUEUE: usize = 64;
+/// Gap between the relay's own replies (≤ 20 a second).
+const REPLY_GAP: Duration = Duration::from_millis(50);
 const OFFSET_KEY: &str = "telegram_offset";
 pub const NOT_LINKED: &str =
     "This bot only talks to linked Octipus installs. Open the link from your Octipus settings.";
+pub const EXPIRED: &str = "This link expired. Create a new one in Octipus.";
+pub const NOT_PICKING_UP: &str = "Your Octipus install isn't picking up messages right now.";
 
 /// The official bot and the relay's in-memory bookkeeping.
+// ponytail: limits, notices and confirmations live in memory and reset on a
+// relay restart; move them to Postgres when the relay runs more than one process.
 pub struct Bot {
     token: String,
     base: String,
     http: reqwest::Client,
     me: Mutex<Option<Value>>,
-    /// Unlinked chats told [`NOT_LINKED`], and when.
-    nagged: Mutex<HashMap<i64, Instant>>,
+    /// Per chat and notice: when the chat last heard it.
+    told: Mutex<HashMap<(i64, &'static str), Instant>>,
+    /// Chats asked to confirm a link: the token and when.
+    confirm: Mutex<HashMap<i64, (String, Instant)>>,
     /// Per instance: start of the current minute and messages sent in it.
     sent: Mutex<HashMap<String, (Instant, i64)>>,
-    /// `file_path` from `getFile` → the instance that asked, and when.
-    files: Mutex<HashMap<String, (String, Instant)>>,
+    /// `(file_path, instance)` from `getFile`, and when.
+    files: Mutex<HashMap<(String, String), Instant>>,
+    replies: mpsc::Sender<(i64, String)>,
+    replies_rx: Mutex<Option<mpsc::Receiver<(i64, String)>>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -59,6 +81,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 impl Bot {
     #[must_use]
     pub fn new(token: String, base: &str) -> Self {
+        let (replies, rx) = mpsc::channel(REPLY_QUEUE);
         Self {
             token,
             base: base.trim_end_matches('/').to_owned(),
@@ -67,9 +90,12 @@ impl Bot {
                 .build()
                 .unwrap_or_default(),
             me: Mutex::default(),
-            nagged: Mutex::default(),
+            told: Mutex::default(),
+            confirm: Mutex::default(),
             sent: Mutex::default(),
             files: Mutex::default(),
+            replies,
+            replies_rx: Mutex::new(Some(rx)),
         }
     }
 
@@ -113,12 +139,32 @@ impl Bot {
         Ok(me)
     }
 
-    async fn say(&self, chat: i64, text: &str) {
-        if let Err(e) = self
-            .call("sendMessage", &json!({"chat_id": chat, "text": text}))
-            .await
-        {
-            tracing::warn!(error = %e, "telegram reply failed");
+    /// Queues one of the relay's own replies; never blocks the poll loop.
+    fn say(&self, chat: i64, text: impl Into<String>) {
+        if self.replies.try_send((chat, text.into())).is_err() {
+            tracing::warn!("telegram reply dropped: reply queue full");
+        }
+    }
+
+    /// [`Self::say`], at most once per [`TELL_EVERY`] per chat and notice.
+    fn tell(&self, chat: i64, text: &'static str) {
+        let due = {
+            let mut told = lock(&self.told);
+            // ponytail: cleared at the cap, a chat may hear a notice twice.
+            if told.len() >= 10_000 {
+                told.clear();
+            }
+            let now = Instant::now();
+            let due = told
+                .get(&(chat, text))
+                .is_none_or(|t| now.duration_since(*t) >= TELL_EVERY);
+            if due {
+                told.insert((chat, text), now);
+            }
+            due
+        };
+        if due {
+            self.say(chat, text);
         }
     }
 
@@ -144,10 +190,11 @@ pub(crate) fn router(relay: &Relay) -> Option<Router> {
     relay.telegram.as_ref()?;
     let authed = Router::new()
         .route("/v1/telegram/link-token", post(link_token))
+        .route("/v1/telegram/chats/{chat}", delete(revoke))
         .route_layer(middleware::from_fn_with_state(relay.clone(), crate::auth));
     Some(
         Router::new()
-            .route("/tg/{bot}/{method}", post(api).get(api))
+            .route("/tg/{bot}/{method}", post(api))
             .route("/tg/file/{bot}/{*path}", get(file))
             .layer(DefaultBodyLimit::max(MAX_UPLOAD))
             .merge(authed)
@@ -157,18 +204,47 @@ pub(crate) fn router(relay: &Relay) -> Option<Router> {
 
 // ── inbound: the official bot's getUpdates loop ─────────────────────────
 
-/// Polls Telegram forever, persisting the offset after each batch.
+/// Sends the relay's own replies, paced, off the poll loop.
+async fn reply_worker(bot: Arc<Bot>, mut rx: mpsc::Receiver<(i64, String)>) {
+    while let Some((chat, text)) = rx.recv().await {
+        if let Err(e) = bot
+            .call("sendMessage", &json!({"chat_id": chat, "text": text}))
+            .await
+        {
+            tracing::warn!(error = %e, "telegram reply failed");
+        }
+        tokio::time::sleep(REPLY_GAP).await;
+    }
+}
+
+/// Polls Telegram forever. The offset is saved after each update and never
+/// moves past one that failed for a passing reason (the database): that
+/// update is fetched again after a backoff.
 pub(crate) async fn run(relay: Relay, bot: Arc<Bot>) {
-    let mut offset: i64 = sqlx::query_scalar("SELECT value FROM kv WHERE key = $1")
-        .bind(OFFSET_KEY)
-        .fetch_optional(&relay.db)
-        .await
-        .ok()
-        .flatten()
-        .and_then(|v: String| v.parse().ok())
-        .unwrap_or(0);
+    if let Some(rx) = lock(&bot.replies_rx).take() {
+        tokio::spawn(reply_worker(Arc::clone(&bot), rx));
+    }
     let mut backoff = Duration::from_secs(1);
+    let wait = |backoff: &mut Duration| {
+        let d = *backoff;
+        *backoff = (*backoff * 2).min(Duration::from_mins(1));
+        tokio::time::sleep(d)
+    };
+    let mut offset: i64 = loop {
+        match sqlx::query_scalar::<_, String>("SELECT value FROM kv WHERE key = $1")
+            .bind(OFFSET_KEY)
+            .fetch_optional(&relay.db)
+            .await
+        {
+            Ok(v) => break v.and_then(|v| v.parse().ok()).unwrap_or(0),
+            Err(e) => {
+                tracing::warn!(error = %e, "telegram offset not readable; retrying");
+                wait(&mut backoff).await;
+            }
+        }
+    };
     loop {
+        let started = tokio::time::Instant::now();
         let updates = bot
             .call(
                 "getUpdates",
@@ -178,38 +254,57 @@ pub(crate) async fn run(relay: Relay, bot: Arc<Bot>) {
         let list = match updates {
             Ok(Value::Array(list)) => list,
             Ok(_) => Vec::new(),
+            Err(e) if e.contains("409") => {
+                tracing::error!(error = %e, "telegram getUpdates conflict: another process polls this bot or a webhook is set (deleteWebhook); only one relay may poll a bot");
+                wait(&mut backoff).await;
+                continue;
+            }
             Err(e) => {
                 tracing::warn!(error = %e, "telegram getUpdates failed");
-                tokio::time::sleep(backoff).await;
-                backoff = (backoff * 2).min(Duration::from_mins(1));
+                wait(&mut backoff).await;
                 continue;
             }
         };
-        backoff = Duration::from_secs(1);
         if list.is_empty() {
+            // An empty answer that came at once must not spin.
+            tokio::time::sleep_until(started + Duration::from_millis(250)).await;
             continue;
         }
+        let mut failed = false;
         for u in &list {
-            if let Err(e) = inbound(&relay, &bot, u).await {
-                tracing::warn!(error = %e, "telegram update not routed");
+            let id = u["update_id"].as_i64().unwrap_or(0);
+            if id < offset {
+                continue;
             }
-            offset = offset.max(u["update_id"].as_i64().unwrap_or(0) + 1);
+            let step = async {
+                inbound(&relay, &bot, u).await?;
+                sqlx::query(
+                    "INSERT INTO kv (key, value) VALUES ($1, $2)
+                     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+                )
+                .bind(OFFSET_KEY)
+                .bind((id + 1).to_string())
+                .execute(&relay.db)
+                .await
+                .map_err(Error::from)
+            };
+            if let Err(e) = step.await {
+                tracing::warn!(error = %e, "telegram update not handled; retrying");
+                failed = true;
+                break;
+            }
+            offset = id + 1;
         }
-        if let Err(e) = sqlx::query(
-            "INSERT INTO kv (key, value) VALUES ($1, $2)
-             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
-        )
-        .bind(OFFSET_KEY)
-        .bind(offset.to_string())
-        .execute(&relay.db)
-        .await
-        {
-            tracing::warn!(error = %e, "telegram offset not saved");
+        if failed {
+            wait(&mut backoff).await;
+        } else {
+            backoff = Duration::from_secs(1);
         }
     }
 }
 
-/// One update from Telegram: link, unlink, forward or the fixed answer.
+/// One update from Telegram: link, confirm, unlink, forward or a notice.
+/// `Err` only for passing failures (the database); the update is retried.
 async fn inbound(relay: &Relay, bot: &Bot, u: &Value) -> Result<(), Error> {
     let Some(m) = u.get("message") else {
         return Ok(());
@@ -225,81 +320,149 @@ async fn inbound(relay: &Relay, bot: &Bot, u: &Value) -> Result<(), Error> {
     .bind(chat.to_string())
     .fetch_optional(&relay.db)
     .await?;
-    if private
-        && let Some(token) = text
+    if private {
+        if let Some(token) = text
             .strip_prefix("/start ")
             .map(str::trim)
             .filter(|t| !t.is_empty())
-        && let Some(instance) = take_link(relay, token).await?
-    {
-        return link(relay, bot, m, chat, token, &instance, routed.as_deref()).await;
+        {
+            return start(relay, bot, chat, token, routed.as_deref()).await;
+        }
+        let pending = lock(&bot.confirm)
+            .remove(&chat)
+            .filter(|(_, at)| at.elapsed() < CONFIRM_TTL);
+        if let Some((token, _)) = pending {
+            if text.eq_ignore_ascii_case("yes") {
+                return confirm(relay, bot, m, chat, &token).await;
+            }
+            bot.say(
+                chat,
+                "Not linked. Open the link from your Octipus settings again to retry.",
+            );
+            return Ok(());
+        }
     }
     match routed {
         Some(instance) if private && text == "/unlink" => {
+            // Queued first: the install must hear of it even if this fails later.
+            let body = json!({"chat_id": chat, "user_id": m.pointer("/from/id")});
+            match crate::enqueue_json(&relay.db, &instance, "unlink", &body).await {
+                Err(Error::Internal(e)) => return Err(Error::Internal(e)),
+                Err(e) => tracing::warn!(instance_id = %instance, error = %e, "unlink not queued"),
+                Ok(_) => {}
+            }
             sqlx::query("DELETE FROM routes WHERE kind = 'telegram_chat' AND key = $1")
                 .bind(chat.to_string())
                 .execute(&relay.db)
                 .await?;
-            let body = json!({"chat_id": chat, "user_id": m.pointer("/from/id")});
-            crate::enqueue_json(&relay.db, &instance, "unlink", &body).await?;
             tracing::info!(instance_id = %instance, "telegram chat unlinked");
-            bot.say(chat, "Unlinked from your Octipus. Open a new link from your Octipus settings to link again.").await;
+            bot.say(chat, "Unlinked from your Octipus. Open a new link from your Octipus settings to link again.");
             Ok(())
         }
-        Some(instance) => crate::enqueue_json(&relay.db, &instance, "telegram", u)
-            .await
-            .map(drop),
-        None if private => {
-            let due = {
-                let mut nagged = lock(&bot.nagged);
-                // ponytail: cleared at the cap, a chat may hear the answer twice.
-                if nagged.len() >= 10_000 {
-                    nagged.clear();
-                }
-                let now = Instant::now();
-                let due = nagged
-                    .get(&chat)
-                    .is_none_or(|t| now.duration_since(*t) >= NAG_EVERY);
-                if due {
-                    nagged.insert(chat, now);
-                }
-                due
-            };
-            if due {
-                bot.say(chat, NOT_LINKED).await;
+        Some(instance) => match crate::enqueue_json(&relay.db, &instance, "telegram", u).await {
+            Ok(_) => Ok(()),
+            Err(Error::Internal(e)) => Err(Error::Internal(e)),
+            // Queue full or install disabled: dropped, and the chat is told.
+            Err(_) => {
+                bot.tell(chat, NOT_PICKING_UP);
+                Ok(())
             }
+        },
+        None if private => {
+            bot.tell(chat, NOT_LINKED);
             Ok(())
         }
         None => Ok(()),
     }
 }
 
-/// Spends a link token: the instance it was made for.
-async fn take_link(relay: &Relay, token: &str) -> Result<Option<String>, Error> {
-    Ok(sqlx::query_scalar(
-        "DELETE FROM pending_links WHERE token_hash = $1 AND kind = 'telegram' AND expires_at > now()
-         RETURNING instance_id::text",
+/// `/start <token>`: names the install and account and asks for YES.
+async fn start(
+    relay: &Relay,
+    bot: &Bot,
+    chat: i64,
+    token: &str,
+    routed: Option<&str>,
+) -> Result<(), Error> {
+    let link: Option<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT l.instance_id::text, i.name, l.account FROM pending_links l
+         JOIN instances i ON i.id = l.instance_id
+         WHERE l.token_hash = $1 AND l.kind = 'telegram' AND l.expires_at > now()
+           AND i.disabled_at IS NULL",
     )
     .bind(hash(token))
     .fetch_optional(&relay.db)
-    .await?)
-}
-
-async fn link(
-    relay: &Relay,
-    bot: &Bot,
-    m: &Value,
-    chat: i64,
-    token: &str,
-    instance: &str,
-    routed: Option<&str>,
-) -> Result<(), Error> {
+    .await?;
+    let Some((instance, name, account)) = link else {
+        bot.say(chat, EXPIRED);
+        return Ok(());
+    };
     if routed.is_some_and(|r| r != instance) {
-        bot.say(chat, "This chat is linked to another Octipus install. Send /unlink first, then open the link again.").await;
+        bot.say(chat, "This chat is linked to another Octipus install. Send /unlink here first, then open the link again.");
         return Ok(());
     }
-    // Queued first: a route without its link row would forward to an
-    // install that does not know the user.
+    {
+        let mut confirm = lock(&bot.confirm);
+        // ponytail: cleared at the cap; a chat then opens its link again.
+        if confirm.len() >= 10_000 {
+            confirm.clear();
+        }
+        confirm.insert(chat, (token.to_owned(), Instant::now()));
+    }
+    let account = account.as_deref().unwrap_or("unknown");
+    bot.say(
+        chat,
+        format!("Link this chat to the Octipus install \"{name}\" (account {account})? Reply YES within 10 minutes."),
+    );
+    Ok(())
+}
+
+/// YES after `/start <token>`: spends the token, queues the `link` row for
+/// the instance, routes the chat.
+async fn confirm(relay: &Relay, bot: &Bot, m: &Value, chat: i64, token: &str) -> Result<(), Error> {
+    let routed: Option<String> = sqlx::query_scalar(
+        "SELECT instance_id::text FROM routes WHERE kind = 'telegram_chat' AND key = $1",
+    )
+    .bind(chat.to_string())
+    .fetch_optional(&relay.db)
+    .await?;
+    let link: Option<String> = sqlx::query_scalar(
+        "SELECT instance_id::text FROM pending_links
+         WHERE token_hash = $1 AND kind = 'telegram' AND expires_at > now()",
+    )
+    .bind(hash(token))
+    .fetch_optional(&relay.db)
+    .await?;
+    let Some(instance) = link else {
+        bot.say(chat, EXPIRED);
+        return Ok(());
+    };
+    if routed.as_deref().is_some_and(|r| r != instance) {
+        bot.say(chat, "This chat is linked to another Octipus install. Send /unlink here first, then open the link again.");
+        return Ok(());
+    }
+    // One transaction: the token is spent exactly when the link row and the
+    // route exist (a route without its link row would forward to an install
+    // that does not know the user).
+    let mut tx = relay.db.begin().await?;
+    let spent = sqlx::query("DELETE FROM pending_links WHERE token_hash = $1")
+        .bind(hash(token))
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    if spent == 0 {
+        bot.say(chat, EXPIRED);
+        return Ok(());
+    }
+    sqlx::query(
+        "INSERT INTO routes (kind, key, instance_id) VALUES ('telegram_chat', $1, $2::uuid)
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(chat.to_string())
+    .bind(&instance)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     let body = json!({
         "token": token,
         "chat_id": chat,
@@ -307,47 +470,68 @@ async fn link(
         "username": m.pointer("/from/username"),
         "first_name": m.pointer("/from/first_name"),
     });
-    crate::enqueue_json(&relay.db, instance, "link", &body).await?;
-    sqlx::query(
-        "INSERT INTO routes (kind, key, instance_id) VALUES ('telegram_chat', $1, $2::uuid)
-         ON CONFLICT DO NOTHING",
-    )
-    .bind(chat.to_string())
-    .bind(instance)
-    .execute(&relay.db)
-    .await?;
+    if let Err(e) = crate::enqueue_json(&relay.db, &instance, "link", &body).await {
+        // Undo the route so the chat is not forwarded to an install that
+        // never heard of it.
+        sqlx::query("DELETE FROM routes WHERE kind = 'telegram_chat' AND key = $1")
+            .bind(chat.to_string())
+            .execute(&relay.db)
+            .await?;
+        tracing::warn!(instance_id = %instance, error = %e, "telegram link not queued");
+        bot.say(chat, NOT_PICKING_UP);
+        return Ok(());
+    }
     tracing::info!(instance_id = %instance, "telegram chat linked");
     bot.say(
         chat,
         "Linked to your Octipus. Write here to talk to it; send /unlink to disconnect.",
-    )
-    .await;
+    );
     Ok(())
 }
 
-/// `POST /v1/telegram/link-token`: a one-use `t.me` link that routes the chat
-/// opening it to the calling instance.
+/// `POST /v1/telegram/link-token` `{account?}`: a one-use `t.me` link that
+/// routes the chat confirming it to the calling instance.
 async fn link_token(
     State(relay): State<Relay>,
     Extension(i): Extension<Instance>,
+    body: Bytes,
 ) -> Result<Json<Value>, Error> {
     let bot = relay
         .telegram
         .as_ref()
         .ok_or(Error::NotFound("telegram is off"))?;
+    let account = serde_json::from_slice::<Value>(&body)
+        .ok()
+        .and_then(|b| b["account"].as_str().map(|a| a.trim().to_owned()))
+        .filter(|a| !a.is_empty());
+    if account.as_ref().is_some_and(|a| a.chars().count() > 100) {
+        return Err(Error::BadRequest("account: at most 100 characters"));
+    }
+    let live: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pending_links WHERE instance_id = $1::uuid AND expires_at > now()",
+    )
+    .bind(&i.id)
+    .fetch_one(&relay.db)
+    .await?;
+    if live >= MAX_PENDING_LINKS {
+        return Err(Error::TooMany(
+            "too many open Telegram links; try again later",
+        ));
+    }
     let me = bot.me().await?;
     let username = me["username"]
         .as_str()
         .ok_or_else(|| Error::Internal("getMe without username".into()))?;
     let token = random_code(16)?;
     let expires: String = sqlx::query_scalar(
-        "INSERT INTO pending_links (token_hash, instance_id, kind, expires_at)
-         VALUES ($1, $2::uuid, 'telegram', now() + make_interval(mins => $3))
+        "INSERT INTO pending_links (token_hash, instance_id, kind, expires_at, account)
+         VALUES ($1, $2::uuid, 'telegram', now() + make_interval(mins => $3), $4)
          RETURNING to_json(expires_at)#>>'{}'",
     )
     .bind(hash(&token))
     .bind(&i.id)
     .bind(LINK_TTL_MINS)
+    .bind(account)
     .fetch_one(&relay.db)
     .await?;
     Ok(Json(json!({
@@ -355,6 +539,34 @@ async fn link_token(
         "url": format!("https://t.me/{username}?start={token}"),
         "expires_at": expires,
     })))
+}
+
+/// `DELETE /v1/telegram/chats/{chat}`: the instance drops one of its own
+/// chats (its user unbound it).
+async fn revoke(
+    State(relay): State<Relay>,
+    Extension(i): Extension<Instance>,
+    Path(chat): Path<String>,
+) -> Result<StatusCode, Error> {
+    let chat: i64 = chat
+        .parse()
+        .map_err(|_| Error::BadRequest("chat must be a number"))?;
+    let n = sqlx::query(
+        "DELETE FROM routes WHERE kind = 'telegram_chat' AND key = $1 AND instance_id = $2::uuid",
+    )
+    .bind(chat.to_string())
+    .bind(&i.id)
+    .execute(&relay.db)
+    .await?
+    .rows_affected();
+    if n == 0 {
+        return Err(Error::NotFound("no such chat for this install"));
+    }
+    tracing::info!(instance_id = %i.id, "telegram chat revoked by its install");
+    if let Some(bot) = &relay.telegram {
+        bot.say(chat, "This chat was unlinked in Octipus.");
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ── outbound: the Bot API emulation ─────────────────────────────────────
@@ -477,13 +689,15 @@ async fn updates(relay: &Relay, i: &Instance, body: &[u8]) -> Result<Response, R
             .unwrap_or(0)
             .min(crate::MAX_WAIT_SECS),
     );
-    let after = (offset - 1).max(0);
+    let after = offset.saturating_sub(1).max(0);
     let rows = match crate::rows_after(relay, &i.id, after, true, wait).await {
         Err(Error::Conflict(_)) => {
             // The adapter's offset outlived a restore of the relay's database:
-            // continue numbering past it instead of refusing forever.
+            // continue numbering past it instead of refusing forever, but
+            // never by more than a million (a bogus offset stays refused).
             sqlx::query(
-                "UPDATE instances SET next_seq = GREATEST(next_seq, $2) WHERE id = $1::uuid",
+                "UPDATE instances SET next_seq = GREATEST(next_seq, LEAST($2, next_seq + 1000000))
+                 WHERE id = $1::uuid",
             )
             .bind(&i.id)
             .bind(after)
@@ -494,7 +708,10 @@ async fn updates(relay: &Relay, i: &Instance, body: &[u8]) -> Result<Response, R
         }
         r => r,
     }
-    .map_err(IntoResponse::into_response)?;
+    .map_err(|e| match e {
+        Error::Conflict(_) => tg_err(400, "Bad Request: offset is too far ahead"),
+        e => e.into_response(),
+    })?;
     let list: Vec<Value> = rows
         .into_iter()
         .filter_map(|(seq, _, body, _)| {
@@ -518,8 +735,8 @@ async fn get_file(bot: &Bot, i: &Instance, body: &[u8]) -> Result<Response, Resp
     if let Some(path) = v.pointer("/result/file_path").and_then(Value::as_str) {
         let mut files = lock(&bot.files);
         // ponytail: O(n) prune per getFile; a timed sweep if this map grows large.
-        files.retain(|_, (_, at)| at.elapsed() < FILE_TTL);
-        files.insert(path.to_owned(), (i.id.clone(), Instant::now()));
+        files.retain(|_, at| at.elapsed() < FILE_TTL);
+        files.insert((path.to_owned(), i.id.clone()), Instant::now());
     }
     Ok((status, Json(v)).into_response())
 }
@@ -537,8 +754,8 @@ async fn file(
         Err(r) => return r,
     };
     let mine = lock(&bot.files)
-        .get(&path)
-        .is_some_and(|(id, at)| *id == i.id && at.elapsed() < FILE_TTL);
+        .get(&(path.clone(), i.id))
+        .is_some_and(|at| at.elapsed() < FILE_TTL);
     if !mine {
         return tg_err(404, "Not Found");
     }
@@ -593,6 +810,12 @@ async fn send(
     ct: &str,
     body: &[u8],
 ) -> Result<Response, Response> {
+    // Only numeric ids: a `@channel` name could be any chat. The parsed
+    // number replaces what was sent, so Telegram reads what was checked.
+    let number = |c: Option<String>| {
+        c.and_then(|c| c.parse::<i64>().ok())
+            .ok_or_else(|| tg_err(400, "Bad Request: chat_id must be a number"))
+    };
     let (chat, out) = if ct.starts_with("multipart/form-data") {
         let parts = boundary(ct)
             .and_then(|b| parse_multipart(body, b))
@@ -606,24 +829,26 @@ async fn send(
                 kept.push(p);
             }
         }
-        let chat = kept
-            .iter()
-            .find(|p| p.name == "chat_id")
-            .map(|p| String::from_utf8_lossy(&p.data).trim().to_owned());
+        let field = kept.iter_mut().find(|p| p.name == "chat_id");
+        let chat = number(
+            field
+                .as_ref()
+                .map(|p| String::from_utf8_lossy(&p.data).trim().to_owned()),
+        )?;
+        if let Some(p) = field {
+            p.data = chat.to_string().into_bytes();
+        }
         let (ct, b) = build_multipart(&kept).map_err(IntoResponse::into_response)?;
         (chat, ForwardBody::Multipart(ct, b))
     } else {
         let mut p = object(body)?;
         p.retain(|k, _| allowed(method, k));
-        let chat = p.get("chat_id").map(|v| match v {
+        let chat = number(p.get("chat_id").map(|v| match v {
             Value::String(s) => s.trim().to_owned(),
             v => v.to_string(),
-        });
+        }))?;
+        p.insert("chat_id".into(), json!(chat));
         (chat, ForwardBody::Json(Value::Object(p)))
-    };
-    // Only numeric ids: a `@channel` name could be any chat.
-    let Some(chat) = chat.and_then(|c| c.parse::<i64>().ok()) else {
-        return Err(tg_err(400, "Bad Request: chat_id must be a number"));
     };
     let (linked, per_min): (bool, i64) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM routes WHERE kind = 'telegram_chat' AND key = $2

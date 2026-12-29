@@ -163,15 +163,19 @@ async fn enroll_poll_enqueue_ack_and_disable() {
         .await
         .unwrap();
 
-    // A full queue refuses.
-    sqlx::query("UPDATE instances SET limits = '{\"queue_depth\": 0}'")
+    // A full queue refuses telegram rows.
+    sqlx::query("UPDATE instances SET limits = '{\"telegram_depth\": 0}'")
         .execute(&relay.db)
         .await
         .unwrap();
     assert!(matches!(
-        octipus_relay::enqueue(&relay.db, &id, "x", b"{}").await,
+        octipus_relay::enqueue(&relay.db, &id, "telegram", b"{}").await,
         Err(octipus_relay::Error::TooMany(_))
     ));
+    // Other kinds are never refused for depth.
+    octipus_relay::enqueue(&relay.db, &id, "link", b"{}")
+        .await
+        .unwrap();
 
     // Disabled: 403 for its calls and nothing queued for it.
     assert!(
@@ -328,7 +332,7 @@ async fn telegram_link_forward_refuse_and_unlink() {
     ));
     let http = reqwest::Client::new();
     let mut tokens = Vec::new();
-    for name in ["a", "b"] {
+    for name in ["home", "other"] {
         let invite = octipus_relay::create_invite(&relay.db, Duration::from_secs(60), "test")
             .await
             .unwrap();
@@ -349,23 +353,51 @@ async fn telegram_link_forward_refuse_and_unlink() {
             .json(&body)
             .send()
     };
+    let link_token = |token: &str| {
+        http.post(format!("{base}/v1/telegram/link-token"))
+            .bearer_auth(token)
+            .json(&json!({"account": "pat"}))
+            .send()
+    };
+    let says = |chat: i64, needle: &'static str| {
+        let fake = fake.clone();
+        async move || {
+            fake.sent_to(chat)
+                .iter()
+                .any(|m| m["text"].as_str().unwrap_or_default().contains(needle))
+        }
+    };
 
-    // A link token, opened in a chat: the route exists and A gets a link row.
-    let link: Value = http
-        .post(format!("{base}/v1/telegram/link-token"))
-        .bearer_auth(&a)
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    // A link token, opened in a chat: the relay names install and account and
+    // waits for YES; anything else links nothing.
+    let link: Value = link_token(&a).await.unwrap().json().await.unwrap();
     let token = link["token"].as_str().unwrap().to_owned();
     assert_eq!(
         link["url"],
         format!("https://t.me/octi_bot?start={token}").as_str()
     );
     fake.push(message(500, 42, &format!("/start {token}")));
+    eventually(
+        "confirmation question",
+        says(
+            42,
+            "Link this chat to the Octipus install \"home\" (account pat)? Reply YES",
+        ),
+    )
+    .await;
+    fake.push(message(501, 42, "sure"));
+    eventually("refusal", says(42, "Not linked.")).await;
+    let routes = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM routes")
+            .fetch_one(&relay.db)
+            .await
+            .unwrap()
+    };
+    assert_eq!(routes().await, 0, "a non-YES reply routes nothing");
+
+    // The token is still unspent: open it again and say YES.
+    fake.push(message(502, 42, &format!("/start {token}")));
+    fake.push(message(503, 42, "yes"));
     let polled: Value = http
         .get(format!("{base}/v1/poll?timeout=10"))
         .bearer_auth(&a)
@@ -381,10 +413,38 @@ async fn telegram_link_forward_refuse_and_unlink() {
     assert_eq!(row["body"]["chat_id"], 42);
     assert_eq!(row["body"]["user_id"], 42);
     let link_seq = row["seq"].as_i64().unwrap();
-    eventually("greeting", async || !fake.sent_to(42).is_empty()).await;
+    eventually("greeting", says(42, "Linked to your Octipus")).await;
+    assert_eq!(routes().await, 1);
+
+    // A spent or unknown link always says it expired, also twice in a row.
+    fake.push(message(504, 77, &format!("/start {token}")));
+    fake.push(message(505, 77, "/start bogus"));
+    eventually("expired twice", async || {
+        fake.sent_to(77)
+            .iter()
+            .filter(|m| m["text"] == octipus_relay::telegram::EXPIRED)
+            .count()
+            == 2
+    })
+    .await;
+    // Another install's link in an already linked chat is refused before
+    // the token is spent.
+    let other: Value = link_token(&b).await.unwrap().json().await.unwrap();
+    let other_token = other["token"].as_str().unwrap().to_owned();
+    fake.push(message(506, 42, &format!("/start {other_token}")));
+    eventually(
+        "linked elsewhere",
+        says(42, "linked to another Octipus install"),
+    )
+    .await;
+    let unspent: i64 = sqlx::query_scalar("SELECT count(*) FROM pending_links")
+        .fetch_one(&relay.db)
+        .await
+        .unwrap();
+    assert_eq!(unspent, 1);
 
     // An inbound message reaches A through getUpdates, not through /v1/poll.
-    fake.push(message(501, 42, "hello"));
+    fake.push(message(507, 42, "hello"));
     let got: Value = tg(&a, "getUpdates", json!({"offset": 0, "timeout": 10}))
         .await
         .unwrap()
@@ -395,7 +455,7 @@ async fn telegram_link_forward_refuse_and_unlink() {
     assert_eq!(got["result"][0]["message"]["text"], "hello");
     let update_id = got["result"][0]["update_id"].as_i64().unwrap();
     assert!(update_id > link_seq);
-    let other: Value = http
+    let polled: Value = http
         .get(format!("{base}/v1/poll?after={link_seq}&timeout=0"))
         .bearer_auth(&a)
         .send()
@@ -404,7 +464,7 @@ async fn telegram_link_forward_refuse_and_unlink() {
         .json()
         .await
         .unwrap();
-    assert_eq!(other, json!({"rows": []}), "/v1/poll skips telegram rows");
+    assert_eq!(polled, json!({"rows": []}), "/v1/poll skips telegram rows");
     let left: i64 = sqlx::query_scalar("SELECT count(*) FROM queue WHERE kind = 'telegram'")
         .fetch_one(&relay.db)
         .await
@@ -422,6 +482,10 @@ async fn telegram_link_forward_refuse_and_unlink() {
         .await
         .unwrap();
     assert_eq!(left, 0, "offset acknowledges by seq");
+    let far = tg(&a, "getUpdates", json!({"offset": i64::MAX}))
+        .await
+        .unwrap();
+    assert_eq!(far.status(), 400, "a bogus offset is refused");
     let me: Value = tg(&a, "getMe", json!({}))
         .await
         .unwrap()
@@ -430,12 +494,12 @@ async fn telegram_link_forward_refuse_and_unlink() {
         .unwrap();
     assert_eq!(me["result"]["username"], "octi_bot");
 
-    // Sends: to A's own chat forwarded (extra parameters dropped), to a
-    // foreign or unknown chat refused.
+    // Sends: to A's own chat forwarded (chat_id as the checked number, extra
+    // parameters dropped), to a foreign or unknown chat refused.
     let sent = tg(
         &a,
         "sendMessage",
-        json!({"chat_id": 42, "text": "hi there", "reply_parameters": {"chat_id": 9, "message_id": 1}}),
+        json!({"chat_id": "42", "text": "hi there", "reply_parameters": {"chat_id": 9, "message_id": 1}}),
     )
     .await
     .unwrap();
@@ -459,7 +523,7 @@ async fn telegram_link_forward_refuse_and_unlink() {
     assert_eq!(unknown.json::<Value>().await.unwrap()["ok"], false);
 
     // An upload passes through, rebuilt.
-    let upload = "--XB\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n42\r\n--XB\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"a.png\"\r\nContent-Type: image/png\r\n\r\nPNGDATA\r\n--XB--\r\n";
+    let upload = "--XB\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n 42\r\n--XB\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"a.png\"\r\nContent-Type: image/png\r\n\r\nPNGDATA\r\n--XB--\r\n";
     let res = http
         .post(format!("{base}/tg/bot{a}/sendPhoto"))
         .header("content-type", "multipart/form-data; boundary=XB")
@@ -478,7 +542,9 @@ async fn telegram_link_forward_refuse_and_unlink() {
         .map(|(_, b)| String::from_utf8_lossy(b).into_owned())
         .unwrap();
     assert!(
-        photo.contains("PNGDATA") && photo.contains("filename=\"a.png\""),
+        photo.contains("PNGDATA")
+            && photo.contains("filename=\"a.png\"")
+            && photo.contains("name=\"chat_id\"\r\n\r\n42\r\n"),
         "{photo}"
     );
 
@@ -508,25 +574,34 @@ async fn telegram_link_forward_refuse_and_unlink() {
     let v: Value = limited.json().await.unwrap();
     assert!(v["parameters"]["retry_after"].as_u64().unwrap() >= 1);
 
+    // A full telegram queue drops the message and tells the chat.
+    sqlx::query("UPDATE instances SET limits = '{\"telegram_depth\": 0}'")
+        .execute(&relay.db)
+        .await
+        .unwrap();
+    fake.push(message(508, 42, "anyone home?"));
+    eventually("not picking up", says(42, "isn't picking up")).await;
+
     // An unlinked chat hears the fixed answer once.
-    fake.push(message(502, 77, "hi"));
-    fake.push(message(503, 77, "anyone?"));
-    eventually("fixed answer", async || !fake.sent_to(77).is_empty()).await;
+    fake.push(message(509, 78, "hi"));
+    fake.push(message(510, 78, "anyone?"));
     eventually("offset saved", async || {
         sqlx::query_scalar::<_, String>("SELECT value FROM kv WHERE key = 'telegram_offset'")
             .fetch_optional(&relay.db)
             .await
             .unwrap()
             .as_deref()
-            == Some("504")
+            == Some("511")
     })
     .await;
-    let told = fake.sent_to(77);
+    eventually("fixed answer", async || !fake.sent_to(78).is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let told = fake.sent_to(78);
     assert_eq!(told.len(), 1);
     assert_eq!(told[0]["text"], octipus_relay::telegram::NOT_LINKED);
 
-    // /unlink removes the route and tells A.
-    fake.push(message(504, 42, "/unlink"));
+    // /unlink (exempt from the depth cap) removes the route and tells A.
+    fake.push(message(511, 42, "/unlink"));
     let polled: Value = http
         .get(format!("{base}/v1/poll?after={link_seq}&timeout=10"))
         .bearer_auth(&a)
@@ -538,9 +613,28 @@ async fn telegram_link_forward_refuse_and_unlink() {
         .unwrap();
     assert_eq!(polled["rows"][0]["kind"], "unlink");
     assert_eq!(polled["rows"][0]["body"]["user_id"], 42);
-    let routes: i64 = sqlx::query_scalar("SELECT count(*) FROM routes")
-        .fetch_one(&relay.db)
-        .await
-        .unwrap();
-    assert_eq!(routes, 0);
+    eventually("route gone", async || routes().await == 0).await;
+
+    // An install revokes only its own chats.
+    sqlx::query(
+        "INSERT INTO routes (kind, key, instance_id)
+         SELECT 'telegram_chat', '55', id FROM instances WHERE name = 'home'",
+    )
+    .execute(&relay.db)
+    .await
+    .unwrap();
+    let revoke = |token: &str| {
+        http.delete(format!("{base}/v1/telegram/chats/55"))
+            .bearer_auth(token)
+            .send()
+    };
+    assert_eq!(revoke(&b).await.unwrap().status(), 404);
+    assert_eq!(revoke(&a).await.unwrap().status(), 204);
+    assert_eq!(routes().await, 0);
+
+    // At most 20 open link tokens per install.
+    for _ in 0..20 {
+        assert_eq!(link_token(&a).await.unwrap().status(), 200);
+    }
+    assert_eq!(link_token(&a).await.unwrap().status(), 429);
 }

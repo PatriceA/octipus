@@ -327,15 +327,56 @@ async fn telegram_link(db: &PgPool, body: &Value) -> Result<(), sqlx::Error> {
 
 /// `/unlink` in the chat: the Telegram user is no longer bound here.
 async fn telegram_unlink(db: &PgPool, body: &Value) -> Result<(), sqlx::Error> {
-    if let Some(external) = telegram_user(body) {
-        sqlx::query(
-            "DELETE FROM channel_identities WHERE channel_type = 'telegram' AND external_id = $1",
+    let Some(external) = telegram_user(body) else {
+        return Ok(());
+    };
+    let gone: Option<(String, String)> = sqlx::query_as(
+        "DELETE FROM channel_identities WHERE channel_type = 'telegram' AND external_id = $1
+         RETURNING id::text, user_id::text",
+    )
+    .bind(&external)
+    .fetch_optional(db)
+    .await?;
+    if let Some((id, user)) = gone {
+        let details = json!({ "channelType": "telegram", "externalId": external, "via": "relay" });
+        if let Err(err) = crate::routes::auth_rest::audit(
+            db,
+            &user,
+            "credential_deleted",
+            ("channel_binding", &id),
+            &details,
         )
-        .bind(external)
-        .execute(db)
-        .await?;
+        .await
+        {
+            tracing::warn!(?err, "hosted relay: unlink not audited");
+        }
     }
     Ok(())
+}
+
+/// A user unbound a Telegram chat in Octipus: the relay stops routing it to
+/// this install (best effort; the adapter ignores unbound chats anyway).
+pub(crate) async fn telegram_revoke(state: Arc<AppState>, external: String) {
+    if !TELEGRAM_ACTIVE.load(Ordering::Acquire) {
+        return;
+    }
+    let Some(native) = state.native.as_ref() else {
+        return;
+    };
+    let Ok(Some(e)) = enrollment(native).await else {
+        return;
+    };
+    let Ok(http) = client(Duration::from_secs(15)) else {
+        return;
+    };
+    let res = http
+        .delete(format!("{}/v1/telegram/chats/{external}", e.url))
+        .bearer_auth(&e.token)
+        .send()
+        .await;
+    if !res.is_ok_and(|r| r.status().is_success() || r.status() == StatusCode::NOT_FOUND) {
+        tracing::warn!("hosted relay: Telegram chat not revoked at the relay");
+    }
 }
 
 /// Whether mobile pushes go through the relay: `relay.push` on, the policy
@@ -460,7 +501,7 @@ async fn telegram_link_url(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
 ) -> Result<Reply, Failure> {
-    let Some(user) = p.user.as_ref().map(|u| u.id.clone()) else {
+    let Some((user, account)) = p.user.as_ref().map(|u| (u.id.clone(), u.username.clone())) else {
         return Ok(refused(StatusCode::UNAUTHORIZED, "Authentication required"));
     };
     let native = native(&state)?;
@@ -477,6 +518,7 @@ async fn telegram_link_url(
     let answer = async {
         let res = http
             .post(format!("{}/v1/telegram/link-token", e.url))
+            .json(&json!({ "account": account }))
             .bearer_auth(&e.token)
             .send()
             .await

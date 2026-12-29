@@ -80,21 +80,37 @@ for the user's side.
   are passed on, and a file can be downloaded only by the install whose
   `getFile` returned it.
 - **Limits.** Telegram allows about 30 messages a second per bot and one a
-  second per chat, shared by every install on the relay. Each install may
-  send 20 messages a minute by default; beyond that the relay answers 429
-  with `retry_after`, like Telegram.
+  second per chat, shared by every install on the relay; the relay does not
+  enforce the bot-wide limit. Each install may send 20 messages a minute by
+  default (`limits.telegram_per_min`); beyond that the relay answers 429 with
+  `retry_after`, like Telegram. At most 900 Telegram messages wait for an
+  install (`limits.telegram_depth`); past that, and while an install is
+  disabled, new messages are dropped and the chat is told once an hour that
+  the install is not picking up messages. Link and unlink notices are never
+  dropped for depth. An install may hold 20 open link tokens.
+- **Linking needs a YES.** `/start <token>` names the install and the
+  account that made the link and asks the chat to reply YES within 10
+  minutes; only then is the token spent and the chat routed. A spent,
+  unknown or expired link always answers that it expired.
 - **Unlinking.** `/unlink` in the chat removes the link at the relay and the
-  binding in Octipus.
+  binding in Octipus. Unbinding the chat in Octipus calls
+  `DELETE /v1/telegram/chats/<chat id>`, so the relay stops forwarding it.
 
 Telegram updates and the relay's own messages share the install's queue.
 The adapter's `getUpdates` reads only Telegram rows and acknowledges them
 through its `offset` (the update id is the row's number); the install's
 poll of `/v1/poll` skips Telegram rows and never acknowledges them. Neither
-consumer waits behind the other's rows.
+consumer waits behind the other's rows. Rows nobody fetches are deleted after
+24 hours, Telegram rows included.
 
 Relay operators set the bot token in `TELEGRAM_BOT_TOKEN` or in a file named
 by `TELEGRAM_BOT_TOKEN_FILE`. Without it, the Telegram routes answer 404.
-Only one relay may poll a bot at a time.
+Only one process may poll a bot at a time: an install that runs its own
+Telegram adapter with the relay's bot token, a second relay, or a webhook set
+on the bot makes Telegram answer 409, and the relay logs that. The install's
+relay token is part of the `/tg/bot<token>/…` paths, as Telegram's own bot
+token is; the relay does not log request paths, and nothing in front of it
+may log them either (cloudflared does not by default).
 
 ## Enroll
 
