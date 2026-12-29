@@ -24,6 +24,7 @@ use std::future::Future;
 
 use std::path::{Path, PathBuf};
 
+use octipus_models::registry::{ModelRegistry, PluginModels};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
@@ -548,7 +549,7 @@ fn default_max_protection(m: &Value) -> u8 {
     }
 }
 
-const EGRESS_HOST_SCOPES: [&str; 6] = [
+pub(crate) const EGRESS_HOST_SCOPES: [&str; 6] = [
     "web:read",
     "model:complete",
     "agent:run",
@@ -584,6 +585,19 @@ fn effective_max_protection(m: &Value, granted: &[String]) -> u8 {
     }
 }
 
+/// The highest level an administrator's data approval can give a package, by
+/// what it reaches: `network` hosts or not, and its host scopes.
+pub(crate) fn approvable_maximum(network: bool, scopes: &[String]) -> u8 {
+    let has = |list: &[&str]| scopes.iter().any(|x| list.contains(&x.as_str()));
+    if network || has(&["web:read", "model:complete", "agent:run", "mail:send"]) {
+        1
+    } else if has(&["repos:collect", "connections:read"]) {
+        2
+    } else {
+        4
+    }
+}
+
 /// `approvedProtectionLevel` with the stored approval.
 fn approved_protection_level(row: &PackageRow, approval: Option<&Value>) -> u8 {
     let scopes = granted(&row.manifest, row.approved_host_scopes.as_deref());
@@ -592,20 +606,7 @@ fn approved_protection_level(row: &PackageRow, approval: Option<&Value>) -> u8 {
     else {
         return effective_max_protection(&row.manifest, &scopes);
     };
-    let unbounded = !arr(&row.manifest, "network").is_empty()
-        || scopes.iter().any(|x| {
-            ["web:read", "model:complete", "agent:run", "mail:send"].contains(&x.as_str())
-        });
-    let max = if unbounded {
-        1
-    } else if scopes
-        .iter()
-        .any(|x| x == "repos:collect" || x == "connections:read")
-    {
-        2
-    } else {
-        4
-    };
+    let max = approvable_maximum(!arr(&row.manifest, "network").is_empty(), &scopes);
     u8::try_from(a.get("level").and_then(Value::as_u64).unwrap_or(1))
         .unwrap_or(1)
         .min(max)
@@ -974,6 +975,31 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
     /// A database failure.
     pub async fn installed(&self) -> Res<Vec<PackageRow>> {
         self.rows().await
+    }
+
+    /// Make the model rows of the declared providers match `rows`, every
+    /// installed package (`docs/PLUGIN-PACKAGES.md#model-providers`).
+    ///
+    /// # Errors
+    /// A database failure.
+    pub(crate) async fn reconcile_models(&self, rows: &[PackageRow]) -> Res<()> {
+        let mut packages = Vec::new();
+        for row in rows {
+            // The level its tool calls get, with what an admin approved.
+            let approval = self.protection_approval(&row.name).await?;
+            packages.push(PluginModels {
+                package: row.name.clone(),
+                enabled: row.enabled,
+                models: crate::provider::declared_models(
+                    &row.manifest,
+                    approved_protection_level(row, approval.as_ref()),
+                ),
+            });
+        }
+        ModelRegistry::new(self.db.clone())
+            .reconcile_plugin_models(&packages)
+            .await?;
+        Ok(())
     }
 
     /// `pluginsRoot`.

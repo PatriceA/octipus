@@ -298,6 +298,27 @@ pub async fn resolve_by_topic(
     Ok(registry.get_default_model().await?.filter(|r| usable(r)))
 }
 
+/// The plugin row `name` that a binding named (a lane's executor, or the
+/// model a route already chose), for a turn `payer` pays for (`None`: the
+/// install's own work). `None`: not bound any more, off, or the payer may
+/// not use the install's models. [`resolve_by_name`] never returns a plugin
+/// row.
+///
+/// # Errors
+/// Database failure.
+pub async fn resolve_bound_plugin(
+    registry: &ModelRegistry,
+    payer: Option<&str>,
+    name: &str,
+) -> Result<Option<ModelConfigRow>, sqlx::Error> {
+    if let Some(payer) = payer
+        && !registry.may_use_install_models(Some(payer)).await?
+    {
+        return Ok(None);
+    }
+    registry.get_bound_plugin_model(name).await
+}
+
 /// `resolveModel({ userId, name, … })`: a row name or a provider model id,
 /// resolved only to a row `user` may use (`who.user_id` is ignored).
 ///

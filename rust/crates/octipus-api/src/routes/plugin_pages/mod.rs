@@ -11,6 +11,8 @@ pub(crate) use bridge::{call_as, call_unattended};
 #[cfg(test)]
 mod db_tests;
 mod protection;
+#[cfg(test)]
+pub(crate) use protection::approve as test_approve;
 mod setup;
 pub(crate) mod store;
 mod ui;

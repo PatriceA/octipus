@@ -1624,7 +1624,12 @@ async fn executor(
     let Some(name) = name else {
         return Ok("none (planned children run like the others)".to_owned());
     };
-    Ok(match registry.get_model(&name).await.ok().flatten() {
+    let row = if octipus_models::registry::is_plugin_model_name(&name) {
+        registry.get_bound_plugin_model(&name).await
+    } else {
+        registry.get_model(&name).await
+    };
+    Ok(match row.ok().flatten() {
         Some(row) => show(state, Some(&row)).await,
         None => format!("{name} — not registered or not visible to you"),
     })

@@ -247,7 +247,8 @@ impl Complete for Client {
 
 /// [`provider`], or the CLI model of a `cli` row.
 pub(super) async fn client(state: &Arc<AppState>, row: &ModelConfigRow) -> Result<Client, String> {
-    if row.provider == "cli" {
+    // A plugin model (a lane's) goes the same way: no `Provider` calls it.
+    if row.provider == "cli" || row.provider == octipus_models::registry::PLUGIN_PROVIDER {
         return Ok(Client::Cli(Box::new(
             crate::agent_host::KeyedProvider::new(state, row.clone(), Content::unprotected()),
         )));
