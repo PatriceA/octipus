@@ -71,6 +71,7 @@ test('an editor opens a waiting change, reads all of it and approves it with the
   await expect(one.getByRole('heading', { name: '#7 in Plants: waits for approval' })).toBeFocused();
   await expect(one.getByLabel('Arguments of call 1')).toHaveText('{\n  "id": "basil",\n  "last_watered": "2026-12-28"\n}');
   await expect(one.getByLabel('Entry before call 1')).toContainText('2026-12-20');
+  await expect(one.getByLabel('Arguments of the check of call 1')).toHaveText('{\n  "id": "basil"\n}');
   await expect(one).toContainText('Reason, written by the agent.');
   // What is sent comes before the agent's words, the buttons after both.
   const order = await one.evaluate(el => {
@@ -104,6 +105,16 @@ test('hidden characters and foreign letters cannot disguise what is sent', async
   await expect(page.getByText('This text has hidden or unusual characters.')).toHaveCount(2);
   await expect(page.getByText('mixes letters of different alphabets')).toHaveCount(1);
   await expect(page.getByText('Nothing checks whether somebody else has changed this entry')).toBeVisible();
+});
+
+test('names of tools and why a change ended hide nothing either', async ({ authenticatedPage: page }) => {
+  await open(page, '?change=x1', change({
+    state: 'stopped', canDecide: false, stateReason: 'The tool "a\u202eb" was changed',
+    calls: [call({ tool: 'up\u200bdate', check: { tool: 'g\u200bet', arguments: '{}', before: 'x' } })],
+  }));
+  await expect(page.getByRole('heading', { name: '1. up\\u{200b}date' })).toBeVisible();
+  await expect(page.getByText('read with g\\u{200b}et')).toBeVisible();
+  await expect(page.getByText('The tool "a\\u{202e}b" was changed')).toBeVisible();
 });
 
 for (const [name, width, height] of [['desktop', 1280, 900], ['phone', 360, 780]] as const) {

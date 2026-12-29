@@ -96,6 +96,7 @@ function stateOf({ state, callsDone, callsTotal }: Summary): string {
 
 const when = (iso: string) => new Date(iso).toLocaleString();
 const nameOf = (p: Person | null) => p?.name ?? 'a former member';
+const plain = (text: string) => visibleText(text).text;
 
 /**
  * Text of somebody else, exactly as it is: no links, no formatting, nothing hidden.
@@ -187,20 +188,26 @@ function List({ spaceId, log }: { spaceId: string; log: boolean }) {
 }
 
 function CallView({ call, index, open }: { call: Call; index: number; open: boolean }) {
-  const label = `Call ${index + 1}: ${call.tool}`;
+  const tool = plain(call.tool);
+  const label = `Call ${index + 1}: ${tool}`;
   return (
     <li className="space-y-2 border-t border-outline-variant/40 pt-3" aria-label={label}>
       <h3 className="break-words text-[13px] font-semibold text-on-surface">
-        {index + 1}. <span className="font-mono">{call.tool}</span>
+        {index + 1}. <span className="font-mono">{tool}</span>
         {!open && <span className="font-normal text-on-surface-variant"> · {CALL_STATES[call.state]}</span>}
       </h3>
-      {call.title && <p className="whitespace-pre-wrap break-words text-[12px] text-on-surface-variant">The server says: {visibleText(call.title).text}</p>}
+      {call.title && <p className="whitespace-pre-wrap break-words text-[12px] text-on-surface-variant">The server says: {plain(call.title)}</p>}
       <p className="text-[12px] text-on-surface-variant">Exactly this is sent:</p>
       <Exact text={call.arguments} label={`Arguments of call ${index + 1}`} whole={open} />
       {call.check ? (
         <details open={open}>
-          <summary className="cursor-pointer text-[12px] text-on-surface-variant">The entry when this was proposed, read with {call.check.tool}</summary>
-          <div className="mt-1 space-y-1"><Exact text={call.check.before ?? ''} label={`Entry before call ${index + 1}`} /></div>
+          <summary className="cursor-pointer text-[12px] text-on-surface-variant">The entry when this was proposed, read with {plain(call.check.tool)}</summary>
+          <div className="mt-1 space-y-1">
+            <p className="text-[12px] text-on-surface-variant">Asked with:</p>
+            <Exact text={call.check.arguments ?? '{}'} label={`Arguments of the check of call ${index + 1}`} whole={open} />
+            <p className="text-[12px] text-on-surface-variant">Answer:</p>
+            <Exact text={call.check.before ?? ''} label={`Entry before call ${index + 1}`} />
+          </div>
         </details>
       ) : (
         open && <p className={warningClass}>Nothing checks whether somebody else has changed this entry in the meantime.</p>
@@ -311,20 +318,20 @@ function ChangeView({ spaceId, changeId }: { spaceId: string; changeId: string }
             {' · '}protection level {change.protectionLevel}
             {change.replaces !== null && <> · replaces #{change.replaces}</>}
           </p>
-          {change.stateReason && <p className="break-words text-[13px] text-on-surface">{change.stateReason}</p>}
+          {change.stateReason && <p className="break-words text-[13px] text-on-surface">{plain(change.stateReason)}</p>}
           {change.decidedBy && (
             <p className="break-words text-[12px] text-on-surface-variant">Decided by {nameOf(change.decidedBy)}, {change.decidedAt && when(change.decidedAt)}</p>
           )}
           {change.comment && <><p className="text-[12px] text-on-surface-variant">Comment:</p><Exact text={change.comment} label="Comment" /></>}
           {change.resolvedAt && (
             <p className="break-words text-[13px] text-on-surface">
-              {nameOf(change.resolvedBy)} looked: it was {change.happened ? '' : 'not '}done.{change.resolutionNote && ` ${visibleText(change.resolutionNote).text}`}
+              {nameOf(change.resolvedBy)} looked: it was {change.happened ? '' : 'not '}done.{change.resolutionNote && ` ${plain(change.resolutionNote)}`}
             </p>
           )}
           {change.state === 'approved' && change.connectionState !== 'active' && (
             <p className={warningClass}>The connection is off now. This starts when it is on again, up to an hour after the approval.</p>
           )}
-          {change.obstacle && <p role="alert" className={warningClass}>This can no longer run. {change.obstacle}</p>}
+          {change.obstacle && <p role="alert" className={warningClass}>This can no longer run. {plain(change.obstacle)}</p>}
           {change.madeBefore.length > 0 && (
             <p className={warningClass}>The same call was sent before, in {change.madeBefore.map(n => `#${n}`).join(', ')}.</p>
           )}
