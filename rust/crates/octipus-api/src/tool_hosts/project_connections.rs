@@ -168,10 +168,14 @@ fn text_of(result: &Value) -> String {
     {
         parts.push(data.to_string());
     }
-    let text = parts.join("\n");
+    cut(parts.join("\n"), "the answer has", "Ask for less at once.")
+}
+
+/// `text`, not longer than [`MAX_CHARS`]; one that is cut says so.
+fn cut(text: String, what: &str, hint: &str) -> String {
     match text.char_indices().nth(MAX_CHARS) {
         Some((end, _)) => format!(
-            "{}\n[Cut here: the answer has {} characters. Ask for less at once.]",
+            "{}\n[Cut here: {what} {} characters. {hint}]",
             &text[..end],
             text.chars().count()
         ),
@@ -250,10 +254,13 @@ impl ProjectConnections {
                 None => "Nothing is connected to this project that you can read.".to_owned(),
             }));
         }
-        Ok(Value::String(wrap_untrusted(
-            "project connections",
-            &format!("{:#}", Value::Array(listed)),
-        )))
+        let hint = if only.is_some() {
+            "The rest cannot be shown here."
+        } else {
+            "Name one connection to see its tools."
+        };
+        let text = cut(format!("{:#}", Value::Array(listed)), "the list has", hint);
+        Ok(Value::String(wrap_untrusted("project connections", &text)))
     }
 
     async fn read(
@@ -282,7 +289,13 @@ impl ProjectConnections {
         // Before the call: also an error can carry what the server knows.
         let raise = |level: i16| self.levels.raise(&ctx.session_id, Some(i64::from(level)));
         raise(row.protection_level);
-        let answer = space_bridge::read(&self.front.state, &row.id, tool, arguments).await;
+        let answer = space_bridge::read(&self.front.state, &row.id, tool, arguments, async |now| {
+            // The conversation or the connection may have another level by now.
+            self.fits(now, ctx)
+                .await
+                .map_err(|e| e.message().to_owned())
+        })
+        .await;
         // The level may have been set higher while the server was asked. An
         // answer whose level is no longer known goes nowhere.
         let now = space_bridge::row(self.db()?, &row.id)

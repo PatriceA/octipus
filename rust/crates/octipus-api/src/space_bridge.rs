@@ -17,6 +17,7 @@ use std::time::Duration;
 use octipus_security::vault::{VaultCiphertext, VaultKeyRow};
 use octipus_tools::mcp_client::rpc::is_answer;
 use octipus_tools::mcp_client::{Bridge, Connection, Status};
+use octipus_tools::middleware::CREDENTIAL_REFUSAL;
 use serde_json::{Map, Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
 use tokio_util::sync::CancellationToken;
@@ -135,6 +136,16 @@ impl Trouble {
         if is_answer(err) {
             return Self::new(format!("\"{name}\" answered: {err}"));
         }
+        if err.starts_with(CREDENTIAL_REFUSAL) {
+            return Self::new(format!(
+                "Nothing was sent to \"{name}\": the arguments name a stored secret ({{{{secret:...}}}}). Stored secrets are not filled in for a connection. Ask without it."
+            ));
+        }
+        if err.starts_with("MCP server circuit open") {
+            return Self::new(format!(
+                "\"{name}\" failed or did not answer several times in a row, so nobody can use it for about a minute. Try again after that."
+            ));
+        }
         if err.starts_with("MCP request timeout") {
             return Self::new(format!("\"{name}\" did not answer in time."));
         }
@@ -150,9 +161,6 @@ impl Trouble {
 fn class(config: &Map<String, Value>, err: &str) -> String {
     if err.contains(" bytes in one message") {
         return "An answer was too large.".to_owned();
-    }
-    if err.starts_with("MCP server circuit open") {
-        return "It failed several times in a row, so it is left alone for a minute.".to_owned();
     }
     let host = config
         .get("sseUrl")
@@ -268,6 +276,8 @@ fn server(row: &Row, endpoint: Map<String, Value>) -> Map<String, Value> {
         ("name", json!(row.name)),
         ("transport", json!(transport)),
         ("requestTimeoutMs", json!(row.call_timeout_seconds * 1000)),
+        // [`READY`] ends the start as a whole.
+        ("startTimeoutMs", json!(READY.as_millis())),
         ("revision", json!(row.revision)),
         // The program does not get this server's environment, and what it logs
         // is no answer. It does not start where this server's files are.
@@ -484,16 +494,17 @@ async fn released(db: &PgPool, id: &str, tool: &str) -> Result<Option<String>, s
 }
 
 /// Calls a tool that an owner released for reading, if the server still offers
-/// it as released.
+/// it as released and `fits` has no objection to the connection as it is then.
 pub(crate) async fn read(
     state: &Arc<AppState>,
     id: &str,
     tool: &str,
     arguments: Value,
+    fits: impl AsyncFnOnce(&Row) -> Result<(), String>,
 ) -> Result<Value, Trouble> {
     let stop = gate(id).stop();
     let _ends = stop.clone().drop_guard();
-    unless_closed(&stop, read_now(state, id, tool, arguments, &stop)).await
+    unless_closed(&stop, read_now(state, id, tool, arguments, fits, &stop)).await
 }
 
 async fn read_now(
@@ -501,6 +512,7 @@ async fn read_now(
     id: &str,
     tool: &str,
     arguments: Value,
+    fits: impl AsyncFnOnce(&Row) -> Result<(), String>,
     stop: &CancellationToken,
 ) -> Result<Value, Trouble> {
     let failed = |err: &dyn std::fmt::Display| Trouble::internal("read the release", err);
@@ -545,6 +557,7 @@ async fn read_now(
             )));
         }
     }
+    fits(&row).await.map_err(Trouble::new)?;
     BRIDGE
         .call_tool_on(&open, tool, arguments)
         .await
@@ -566,6 +579,26 @@ mod tests {
             revision: 1,
             state: "active".into(),
         }
+    }
+
+    #[test]
+    fn a_member_reads_what_can_be_done() {
+        let none = Map::new();
+        let vault = json!({"token": "{{secret:board}}"});
+        let refused =
+            octipus_tools::middleware::credential_refusal("mcp", "get", vault.as_object().unwrap());
+        let t = Trouble::server(&row(), &none, &refused.unwrap());
+        assert!(t.message.contains("name a stored secret ({{secret:...}})"));
+        let open = "MCP server circuit open: space:1 (cooldown 9ms remaining)";
+        let t = Trouble::server(&row(), &none, open);
+        assert!(t.message.contains("nobody can use it for about a minute"));
+        assert!(!t.message.contains("space:1") && t.detail.is_none());
+    }
+
+    #[test]
+    fn a_server_has_the_whole_minute_to_start() {
+        let config = server(&row(), Map::new());
+        assert_eq!(config["startTimeoutMs"], json!(READY.as_millis()));
     }
 
     #[test]

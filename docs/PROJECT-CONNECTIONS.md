@@ -45,19 +45,37 @@ the right back, or when another administrator who is an owner sets it up again.
 
 The agent can use the connections when a person asks it, in a chat or a room of
 the space. Schedules, monitors, hooks and pipelines cannot, nor the agents they
-start.
+start. Two cases count as asked by a person:
+
+- a chat message sent with a person's own API token;
+- in a room that answers without being asked, its answer to an open question. It
+  reads on behalf of the member who posted the question.
 
 What a server answers is marked as outside content for the model, so text in it
 counts as information and not as an instruction. An answer longer than 24,000
 characters is cut and says so. If a server repeats the login it was given,
-Octipus replaces it with `[REDACTED_CREDENTIAL]`. That finds the login as you
-entered it and in common encodings, not one that is changed on purpose, and not
-very short values such as `1` or `true`.
+Octipus replaces it with `[REDACTED_CREDENTIAL]`. It recognises a login by its
+name and its length:
+
+- Give a variable, header or option a name that says what it is, such as
+  `TRACKER_PASSWORD`. Names with `pass`, `pwd`, `secret`, `token`, `key`,
+  `credential`, `auth`, `cookie`, `login` or `session` count, and `pw`, `pin` and
+  the option `-p`. The value is masked from four characters on, whatever it is,
+  also as a number. Shorter values and `true`, `false`, `null` and `none` are not.
+- Under another name, a value from twelve characters on is masked, unless it is a
+  folder or reads like words and short numbers, such as `application/json` or
+  `garden-tracker`. A password made of words looks the same, so name it as above.
+- It is found as you entered it and in common encodings, not when the server
+  changes it on purpose.
 
 Blocking a tool or raising the level counts for a question that is already on its
 way: the call is not made if the server was still being asked for its tools, and
 an answer gets the new level. Pausing, removing or replacing the address ends
-what is waiting at once. A server has a minute to start and list its tools.
+what is waiting at once. A server has a minute to start and list its tools. When
+an open one lists them again, the time limit for an answer counts too.
+
+After several failures or answers that took too long, whoever asked, nobody can
+use the connection for about a minute. The agent then says so.
 
 ## Protection level
 
@@ -75,7 +93,8 @@ the question leaves Octipus.
 - A program is started when it is first needed and shared by the whole space. It
   gets a minimal environment and the variables you enter, not those of Octipus,
   and starts in `/`: give full paths.
-- Pausing or removing a connection ends the program and what it started.
+- Pausing or removing a connection ends the program and what it started. Only a
+  program that starts a session of its own (`setsid`) goes on running.
   Archiving the space does so within a minute.
 - Removing a connection, or the space, deletes the address and the login. The
   space's activity keeps who changed what.
@@ -130,4 +149,4 @@ their own (`rust/crates/octipus-api/src/space_bridge.rs`), so nothing that works
 with the servers of the install can see them. The agent's tools are the group
 `project_connections` (`tool_hosts/project_connections.rs`).
 
-**Last updated 2026-12-28.** Checked against the Rust source.
+**Last updated 2026-12-29.** Checked against the Rust source.

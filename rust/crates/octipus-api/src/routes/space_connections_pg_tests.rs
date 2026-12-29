@@ -1031,6 +1031,26 @@ async fn a_slow_server_gets_no_call_it_may_no_longer_get() {
     }
     assert_eq!((fake.calls(), second.calls()), (0, 0));
 
+    // Nor does it send what the conversation has read better protected
+    // content for meanwhile.
+    let plants = w.connect("Notes", 2, fake.endpoint()).await;
+    w.release(&plants, "get").await;
+    let run = executor(&w.state, turn("cora", "user")).await.unwrap();
+    let args = json!({"connection": "Notes", "tool": "get", "arguments": {}});
+    let held = fake.listing.open.write().await;
+    let (answer, ()) = tokio::join!(run("project_connections__read", args).unwrap(), async {
+        fake.listing.reached.notified().await;
+        w.exec(&format!(
+            "UPDATE sessions SET protection_level = 3 WHERE id = '{}'",
+            session_of("cora")
+        ))
+        .await;
+        drop(held);
+    });
+    let err = answer.unwrap_err();
+    assert!(err.contains("content of protection level 3"), "{err}");
+    assert_eq!(fake.calls(), 0);
+
     // It does not wait for ever either.
     let plants = w.connect("Plants", 1, fake.endpoint()).await;
     w.release(&plants, "get").await;
@@ -1039,6 +1059,44 @@ async fn a_slow_server_gets_no_call_it_may_no_longer_get() {
     let err = err.expect("there is a limit").unwrap_err();
     assert!(err.contains("not ready in time"), "{err}");
     drop(held);
+    w.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_member_is_told_what_can_be_done() {
+    let w = World::new().await;
+    let fake = Fake::start().await;
+    let plants = w.connect("Plants", 1, fake.endpoint()).await;
+    fake.tools.lock().unwrap()[1]["description"] = json!("d".repeat(30_000));
+    for tool in ["get", "both"] {
+        w.release(&plants, tool).await;
+    }
+    let run = executor(&w.state, turn("ed", "user")).await.unwrap();
+    let list = run("project_connections__list", json!({})).unwrap().await;
+    let list = list.unwrap();
+    assert!(list.chars().count() < 25_000 && list.contains("Cut here: the list has"));
+
+    let err = w.read("ed", "get", json!({"id": "{{secret:board}}"})).await;
+    let err = err.unwrap_err();
+    // Said before the connection is asked; `space_bridge` says it as well.
+    assert!(err.starts_with("Vault interpolation is disabled"), "{err}");
+    assert_eq!(fake.calls(), 0);
+
+    // Three slow questions of one member stop the others for a moment.
+    let short = Some(json!({"callTimeoutSeconds": 5}));
+    w.ok("olga", "PATCH", &plants, short).await;
+    let held = fake.calling.open.write().await;
+    let slow = || w.read("ed", "get", json!({}));
+    for answer in <[_; 3]>::from(tokio::join!(slow(), slow(), slow())) {
+        let err = answer.unwrap_err();
+        assert!(err.contains("did not answer in time"), "{err}");
+    }
+    drop(held);
+    let err = w.read("cora", "get", json!({})).await.unwrap_err();
+    assert!(
+        err.contains("nobody can use it for about a minute"),
+        "{err}"
+    );
     w.end().await;
 }
 
