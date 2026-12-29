@@ -6,6 +6,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Calendar, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clock, Eye, Globe, History, Lightbulb, Loader2, MessageSquare, Pencil, Plus, Save, ToggleLeft, ToggleRight, Trash2, Webhook, X, XCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import Link from 'next/link';
+import { usePageOn } from '@/lib/modules';
 import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { SessionLink } from '@/components/desktop/session-link';
 import { describeCron, SchedulePicker } from '@/components/schedule-picker';
@@ -241,24 +243,41 @@ function ResultDialog({ result, hookName, onClose }: { result: Record<string, un
   );
 }
 
+/** A notification can count as successful while some destinations still need a retry. */
+function deliveryAtRun(exec: HookExecution) {
+  if (exec.actionType !== 'notify' || exec.status === 'skipped') return null;
+  const results = exec.result?.results;
+  const skipped = Array.isArray(exec.result?.skipped) ? exec.result.skipped.length : 0;
+  let sent = 0, queued = 0, failed = 0;
+  if (Array.isArray(results)) {
+    for (const target of results) {
+      if (target?.queued === true) queued++;
+      else if (target?.success === true) sent++;
+      else if (target?.success === false) failed++;
+    }
+  }
+  return [
+    sent && `${sent} sent`, queued && `${queued} queued for retry`,
+    failed && `${failed} failed`, skipped && `${skipped} skipped`,
+  ].filter(Boolean).join(' · ') || 'Delivery unknown';
+}
+
 function ExecutionLog({ hookId }: { hookId?: string }) {
   const workspaceId = useWorkspaceId();
   const [expanded, setExpanded] = useState<string | null>(null);
   const [viewingResult, setViewingResult] = useState<{ result: Record<string, unknown>; hookName?: string } | null>(null);
 
-  const { data, isLoading } = useQuery({
+  const pageOn = usePageOn();
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['hook-executions', hookId || 'all', workspaceId],
     queryFn: async () => {
-      try {
-        const url = hookId
-          ? `/hooks/${encodeURIComponent(hookId)}/executions?limit=20`
-          : '/hooks/executions/all?limit=30';
-        const res = await api.get<{ executions: HookExecution[]; total: number }>(url);
-        return res;
-      } catch {
-        return { executions: [], total: 0 };
-      }
+      const result = await api.get<{ executions: HookExecution[]; total: number; error?: string }>(hookId
+        ? `/hooks/${encodeURIComponent(hookId)}/executions?limit=20`
+        : '/hooks/executions/all?limit=30');
+      if (result.error || !Array.isArray(result.executions)) throw new Error('Run history unavailable');
+      return result;
     },
+    retry: false,
     refetchInterval: 30000,
   });
 
@@ -273,6 +292,10 @@ function ExecutionLog({ hookId }: { hookId?: string }) {
     );
   }
 
+  if (isError) return <p role="alert">
+    Couldn’t load run history. <button className="text-primary underline" onClick={() => void refetch()}>Reload history</button>
+  </p>;
+
   if (executions.length === 0) {
     return (
       <div className="text-center py-8 text-on-surface-variant">
@@ -283,9 +306,12 @@ function ExecutionLog({ hookId }: { hookId?: string }) {
 
   return (
     <div className="space-y-2">
-      {executions.map((exec) => (
-        <div key={exec.id} className={cn('border rounded-lg overflow-hidden', exec.status === 'error' ? 'border-error/40' : 'border-outline-variant/10')}>
+      {executions.map((exec) => {
+        const delivery = deliveryAtRun(exec);
+        const agent = exec.actionType === 'spawn_agent' && typeof exec.result?.agentId === 'string' ? exec.result.agentId : null;
+        return (<div key={exec.id} className={cn('border rounded-lg overflow-hidden', exec.status === 'error' ? 'border-error/40' : 'border-outline-variant/10')}>
           <button
+            aria-expanded={expanded === exec.id}
             onClick={() => setExpanded(expanded === exec.id ? null : exec.id)}
             className="w-full flex items-center gap-3 px-3 py-2 hover:bg-surface-container-high text-left cursor-pointer"
           >
@@ -297,7 +323,8 @@ function ExecutionLog({ hookId }: { hookId?: string }) {
               <Clock className="w-4 h-4 text-warning shrink-0" />
             )}
             <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <strong className="text-sm">{exec.status === 'error' ? 'Run failed' : exec.status === 'skipped' ? 'Skipped' : agent ? 'Agent started' : 'Action completed'}</strong>
                 {(() => {
                   const name = exec.hookName || String((exec.triggerContext as Record<string, unknown>)?.hookName || '');
                   return name ? <span className="text-xs font-medium text-on-surface">{name}</span> : null;
@@ -317,6 +344,7 @@ function ExecutionLog({ hookId }: { hookId?: string }) {
                   <span className="text-xs text-on-surface-variant">{exec.durationMs}ms</span>
                 )}
               </div>
+              {delivery && <p className="text-sm">At run time · {delivery}</p>}
               {exec.error && (
                 <p className="text-xs text-error truncate mt-0.5">{exec.error}</p>
               )}
@@ -329,20 +357,6 @@ function ExecutionLog({ hookId }: { hookId?: string }) {
             <span className="text-xs text-on-surface-variant shrink-0">
               {new Date(exec.createdAt).toLocaleString()}
             </span>
-            {exec.status === 'success' && exec.result && ((exec.result as any)?.response || (exec.result as any)?.data?.response) && (
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  const name = exec.hookName || String((exec.triggerContext as Record<string, unknown>)?.hookName || '');
-                  setViewingResult({ result: exec.result!, hookName: name || undefined });
-                }}
-                className="flex items-center gap-1 px-2 py-1 text-xs text-primary bg-primary/10 rounded-full hover:bg-primary/20 cursor-pointer shrink-0 transition-colors"
-                title="View formatted result"
-              >
-                <Eye className="w-3 h-3" />
-                Result
-              </button>
-            )}
             {expanded === exec.id ? (
               <ChevronUp className="w-4 h-4 text-on-surface-variant shrink-0" />
             ) : (
@@ -351,6 +365,9 @@ function ExecutionLog({ hookId }: { hookId?: string }) {
           </button>
           {expanded === exec.id && (
             <div className="px-3 py-2 border-t border-outline-variant/10 bg-surface-container-low space-y-2">
+              {agent && pageOn('/agents/view') && <Link className="text-sm text-primary underline" href={`/agents/view?id=${encodeURIComponent(agent)}`}>Check agent progress and output</Link>}
+              {delivery && <p className="text-sm">These counts reflect the original attempt. Check the destination before sending again. Queued messages may arrive later.</p>}
+              {exec.status === 'error' && <p className="text-sm">Check for output or messages already sent before repeating this work. Pausing future runs won’t undo earlier actions.</p>}
               {exec.error && (
                 <div>
                   <p className="text-xs font-medium text-error">Error</p>
@@ -392,8 +409,8 @@ function ExecutionLog({ hookId }: { hookId?: string }) {
               )}
             </div>
           )}
-        </div>
-      ))}
+        </div>);
+      })}
       {(data?.total || 0) > executions.length && (
         <p className="text-xs text-center text-on-surface-variant py-1">
           Showing {executions.length} of {data?.total} executions
@@ -626,7 +643,7 @@ function CreateHookModal({ open, onClose, onCreated }: CreateHookModalProps) {
         actionConfig.webhookUrl = webhookUrl;
       }
 
-      await api.post('/hooks', {
+      const created = await api.post<Hook>('/hooks', {
         name,
         description,
         trigger,
@@ -637,6 +654,7 @@ function CreateHookModal({ open, onClose, onCreated }: CreateHookModalProps) {
         ...((runOnce || scheduledAt) ? { maxExecutions: 1 } : {}),
       });
 
+      if (!created?.id) throw new Error('Couldn’t confirm creation. Check the automation list before trying again.');
       onCreated(trigger);
       onClose();
       // Reset form
@@ -1095,13 +1113,14 @@ function EditHookModal({ hook, onClose, onSaved }: EditHookModalProps) {
     setError('');
 
     try {
-      await api.patch(`/hooks/${hook.id}`, {
+      const saved = await api.patch<Hook>(`/hooks/${hook.id}`, {
         name,
         description,
         triggerConfig: buildTriggerConfig(),
         actionConfig: buildActionConfig(),
         maxExecutions: runOnce ? 1 : null,
       });
+      if (saved?.id !== hook.id) throw new Error('Couldn’t confirm this edit. Check the automation list before trying again.');
       onSaved();
       onClose();
     } catch (err) {
@@ -1381,16 +1400,10 @@ export default function HooksPage() {
     refetchInterval: 60_000,
   });
 
-  const { data: hooks = [], isLoading } = useQuery({
+  const { data: hooks = [], isLoading, isError: hooksFailed, refetch: reloadHooks } = useQuery({
     queryKey: ['hooks', workspaceId],
-    queryFn: async () => {
-      try {
-        const res = await api.get<{ hooks: Hook[] }>('/hooks');
-        return res?.hooks || [];
-      } catch {
-        return [];
-      }
-    },
+    queryFn: async () => (await api.get<{ hooks: Hook[] }>('/hooks')).hooks,
+    retry: false,
   });
 
   const { data: suggestions = [] } = useQuery({
@@ -1405,31 +1418,43 @@ export default function HooksPage() {
     },
   });
 
+  const [changeFailed, setChangeFailed] = useState(false);
   const applySuggestion = async (suggestionId: string) => {
+    setChangeFailed(false);
     try {
-      await api.post(`/hooks/suggestions/${suggestionId}/apply`);
+      const applied = await api.post<Hook>(`/hooks/suggestions/${suggestionId}/apply`);
+      if (!applied?.id) throw new Error('Suggestion not applied');
       queryClient.invalidateQueries({ queryKey: ['hooks'] });
       queryClient.invalidateQueries({ queryKey: ['hook-suggestions'] });
-    } catch {}
+    } catch {
+      setChangeFailed(true);
+      void reloadHooks();
+    }
   };
 
   const handleToggle = async (hookId: string, currentEnabled: boolean) => {
+    setChangeFailed(false);
     try {
-      await api.patch(`/hooks/${hookId}`, { isEnabled: !currentEnabled });
+      const updated = await api.patch<Hook>(`/hooks/${hookId}`, { isEnabled: !currentEnabled });
+      if (updated?.id !== hookId || updated.isEnabled !== !currentEnabled) throw new Error('Change not confirmed');
       queryClient.invalidateQueries({ queryKey: ['hooks'] });
     } catch {
-      // Ignore
+      setChangeFailed(true);
+      void queryClient.invalidateQueries({ queryKey: ['hooks', workspaceId] });
     }
   };
 
   const handleDelete = async (hookId: string) => {
-    if (!confirm('Delete this hook?')) return;
+    if (!confirm('Delete this automation? This cannot undo actions it has already taken.')) return;
+    setChangeFailed(false);
     try {
-      await api.delete(`/hooks/${hookId}`);
+      const result = await api.delete<{ deleted: boolean }>(`/hooks/${hookId}`);
+      if (result?.deleted !== true) throw new Error('Deletion not confirmed');
       queryClient.invalidateQueries({ queryKey: ['hooks'] });
       queryClient.invalidateQueries({ queryKey: ['hook-suggestions'] });
     } catch {
-      // Ignore
+      setChangeFailed(true);
+      void reloadHooks();
     }
   };
 
@@ -1476,6 +1501,10 @@ export default function HooksPage() {
         ))}
       </div>
 
+      {hooksFailed && <p role="alert">Couldn’t load automations. <button className="text-primary underline" onClick={() => void reloadHooks()}>Reload automations</button></p>}
+      {changeFailed && <p role="alert">Couldn’t confirm the change. Check the current status before trying again.{' '}
+        <button className="text-primary underline" onClick={() => setChangeFailed(false)}>Dismiss</button>
+      </p>}
       {activeTab === 'executions' && (
         <div className="bg-surface-container rounded-2xl p-4">
           <h2 className="section-label mb-3">
@@ -1489,11 +1518,19 @@ export default function HooksPage() {
               </button>
             )}
           </h2>
-          <ExecutionLog hookId={viewingExecutions || undefined} />
+          {hooks.filter(hook => hook.id === viewingExecutions).map(hook => (
+            <div className="flex flex-wrap items-center gap-3 mb-4 text-sm" key={hook.id}>
+              <strong>{hook.name}</strong>
+              <span>{!hook.isEnabled ? hook.triggerConfig?.proposal ? 'Proposed' : 'Paused' : hook.nextRunAt ? `Next run ${new Date(hook.nextRunAt).toLocaleString()}` : 'Enabled'}</span>
+              <RoutineChatLink hook={hook} />
+              <button className="text-primary underline" onClick={() => setActiveTab(hook.trigger === 'schedule' ? 'tasks' : 'hooks')}>Manage automation</button>
+            </div>
+          ))}
+          <ExecutionLog key={JSON.stringify([workspaceId, viewingExecutions])} hookId={viewingExecutions || undefined} />
         </div>
       )}
 
-      {activeTab === 'calendar' && (() => {
+      {!hooksFailed && activeTab === 'calendar' && (() => {
         const now = new Date();
         const startOfWeek = new Date(now);
         startOfWeek.setDate(now.getDate() - ((now.getDay() + 6) % 7) + calendarWeekOffset * 7);
@@ -1649,7 +1686,7 @@ export default function HooksPage() {
         );
       })()}
 
-      {activeTab === 'tasks' && (
+      {!hooksFailed && activeTab === 'tasks' && (
         <div className="space-y-4">
           {/* Suggested automations */}
           {suggestions.length > 0 && (() => {
@@ -1769,7 +1806,7 @@ export default function HooksPage() {
                         {hook.lastExecutedAt ? new Date(hook.lastExecutedAt).toLocaleString() : '—'}
                       </td>
                       <td data-label="Next Run" className="px-4 py-3 text-xs text-on-surface-variant">
-                        {hook.nextRunAt ? new Date(hook.nextRunAt).toLocaleString() : '—'}
+                        {hook.isEnabled && hook.nextRunAt ? new Date(hook.nextRunAt).toLocaleString() : '—'}
                       </td>
                       <td data-label="Runs" className="px-4 py-3 text-xs text-on-surface-variant">{hook.executionCount}</td>
                       <td data-label="Status" className="px-4 py-3">
@@ -1832,7 +1869,7 @@ export default function HooksPage() {
         </div>
       )}
 
-      {activeTab === 'hooks' && <>
+      {!hooksFailed && activeTab === 'hooks' && <>
       <div className="bg-surface-container rounded-2xl">
         <div className="overflow-x-auto">
           <table className="workspace-table w-full">
