@@ -353,22 +353,58 @@ async fn a_guests_message_waits_for_the_owner() {
     assert_eq!(status, StatusCode::NOT_FOUND, "decided once");
     let (_, body, _) = send(&app, "GET", &links(CHAT), Some("alice"), Value::Null).await;
     assert_eq!(body["messages"], json!([]));
+}
 
-    // A guest leaves at most 20 waiting messages (kept here directly: one
-    // address may post only 10 a minute).
+#[tokio::test]
+async fn a_link_takes_five_a_minute_and_a_chat_holds_ten_waiting() {
+    let (_pg, pool, app) = setup().await;
+    let (_, first) = link(&app, Value::Null).await;
+    let (_, second) = link(&app, Value::Null).await;
+    let (_, third) = link(&app, Value::Null).await;
+    let post = |guest: String| {
+        let app = app.clone();
+        async move {
+            let (status, body, _) =
+                send(&app, "POST", &guest, None, json!({ "content": "hi" })).await;
+            (
+                status,
+                body["error"].as_str().unwrap_or_default().to_owned(),
+            )
+        }
+    };
+    for _ in 0..5 {
+        assert_eq!(post(first.clone()).await.0, StatusCode::OK);
+    }
+    let (status, why) = post(first.clone()).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(why.contains("this link"), "{why}");
+
+    // Ten waiting in the chat, whichever link they came through (four kept
+    // here directly: one address may post only ten a minute).
     exec(
         &pool,
         "INSERT INTO session_guest_messages (link_id, session_id, guest_name, content)
-         SELECT l.id, l.session_id, 'Guest', 'm' || n FROM session_guest_links l, generate_series(1, 20) n",
+         SELECT link_id, session_id, guest_name, content FROM session_guest_messages LIMIT 4",
     )
     .await;
-    let (status, body, _) =
-        send(&app, "POST", &guest, None, json!({ "content": "one more" })).await;
+    assert_eq!(post(second).await.0, StatusCode::OK);
+    let (status, why) = post(third.clone()).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
-    assert!(
-        body["error"].as_str().unwrap().contains("waiting"),
-        "{body}"
-    );
+    assert!(why.contains("waiting"), "{why}");
+    let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM session_guest_messages")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(waiting, 10);
+
+    // A decided one makes room.
+    exec(
+        &pool,
+        "UPDATE session_guest_messages SET status = 'dismissed'
+          WHERE id = (SELECT id FROM session_guest_messages LIMIT 1)",
+    )
+    .await;
+    assert_eq!(post(third).await.0, StatusCode::OK);
 }
 
 #[tokio::test]

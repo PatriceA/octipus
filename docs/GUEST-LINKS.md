@@ -56,8 +56,8 @@ message (up to 4,000 characters of text; every kind of line break is kept as
 an ordinary one, and other control characters are refused). Characters that
 show as nothing or reorder the text (zero width, direction overrides, Unicode
 tags) are taken out of the name and the message, so you see all that the agent
-would read; this also splits emoji joined with a zero-width joiner. A link
-holds at most 20 messages waiting for you.
+would read; this also splits emoji joined with a zero-width joiner. A chat
+holds at most 10 messages waiting for you, whichever link they came through.
 
 You get one notification when the first message of a batch arrives, with a
 link to the chat. The chat's header shows **1 guest message**. The button opens
@@ -127,6 +127,7 @@ nothing until it is on again. An operator can lock it in the managed policy file
 
 - Each address can read guest pages 60 times a minute and leave 10 messages a
   minute.
+- A link takes 5 messages a minute, and a chat holds at most 10 waiting ones.
 - A guest's message is text only, in a request of at most 64 KiB.
 - The guest page polls; it does not hold a live connection.
 - A message is cut at 40,000 characters and a read holds at most 500,000 bytes

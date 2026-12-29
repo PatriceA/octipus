@@ -14,7 +14,8 @@ labels reflect blast radius, not contract guarantees.
   link's token is after `#` and sent in a header, so no access log has it. The
   guest sees the chat's words, never its tools or files, and can leave you a
   message that waits until you send it on or dismiss it; you are notified
-  when a batch of them arrives. A message you send
+  when a batch of them arrives. A link takes 5 messages a minute and a chat
+  holds 10 waiting ones. A message you send
   runs on the server, marked to the model and in the chat as the guest's, and
   waits again if the turn never stored it. Off with the
   `sessions.guestLinks` setting, which a policy can lock. Monitor output,

@@ -37,7 +37,7 @@ use sqlx::{AssertSqlSafe, PgPool};
 use crate::AppState;
 use crate::companion_supervisor::reports::external_chats_allowed;
 use crate::pipeline::workspace::is_uuid;
-use crate::pipeline::{Failure, Principal, Reply};
+use crate::pipeline::{Failure, Principal, Reply, check};
 use crate::routes::agents::host;
 use crate::routes::channels::media::senders_words;
 use crate::routes::sessions::{find_scoped, is_shared_workspace, may_act};
@@ -51,8 +51,10 @@ const SETTING: &str = "sessions.guestLinks";
 /// The longest a link lasts (24 hours), and the most live links one chat has.
 const MAX_MINUTES: i32 = 24 * 60;
 const MAX_LINKS: i64 = 5;
-/// What a guest may leave: the most messages waiting per link, and their size.
-const MAX_WAITING: i64 = 20;
+/// What a guest may leave: how many a link takes in a minute, the most
+/// messages waiting per chat, and their size.
+const POSTS_A_MINUTE: f64 = 5.0;
+const MAX_WAITING: i64 = 10;
 const MAX_CONTENT: usize = 4_000;
 const MAX_NAME: usize = 60;
 /// Bytes of the request that leaves one, read before the token is looked at:
@@ -864,6 +866,15 @@ pub(crate) async fn leave(
     let Some((link, sid, _, _)) = live(db, &headers, false).await? else {
         return Ok(gone());
     };
+    // Counted once the link is known to work, so that guessed tokens make no
+    // counters.
+    let (allowed, _, _) = check(db, &format!("guest:link:{link}"), POSTS_A_MINUTE, 60).await?;
+    if !allowed {
+        return Ok(private(error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many messages through this link; wait a minute and try again",
+        )));
+    }
     let parsed: Value =
         serde_json::from_slice(&body).map_err(|_| Failure::Validation("body".into()))?;
     let content = lines(parsed["content"].as_str().unwrap_or_default());
@@ -904,17 +915,11 @@ pub(crate) async fn leave(
         .bind(&sid)
         .execute(&mut *tx)
         .await?;
-    let first: bool = sqlx::query_scalar(
-        "SELECT NOT EXISTS (SELECT 1 FROM session_guest_messages
-          WHERE session_id = $1::uuid AND status = 'waiting')",
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM session_guest_messages
+          WHERE session_id = $1::uuid AND status = 'waiting'",
     )
     .bind(&sid)
-    .fetch_one(&mut *tx)
-    .await?;
-    let count: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM session_guest_messages WHERE link_id = $1::uuid AND status = 'waiting'",
-    )
-    .bind(&link)
     .fetch_one(&mut *tx)
     .await?;
     let id: Option<String> = if count < MAX_WAITING {
@@ -941,7 +946,7 @@ pub(crate) async fn leave(
         )));
     };
     // One notification for a batch, not one for each message of it.
-    if first {
+    if count == 0 {
         notify_owner(db, &sid).await;
     }
     Ok(private(Reply::ok(json!({ "id": id, "status": "waiting" }))))
