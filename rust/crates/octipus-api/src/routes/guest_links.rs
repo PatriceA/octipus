@@ -341,6 +341,18 @@ pub(crate) async fn decide(
     })
 }
 
+/// The rows of chat `$1` a guest is shown: the owner's own messages and the
+/// answers. Never a monitor's wake-up or notice, which carry what its tools
+/// observed; a wake-up stopped by a limit or the input guard is stored without
+/// its trigger, so its opening words are matched too.
+const WORDS: &str = r"m.session_id = $1::uuid AND m.role IN ('user', 'assistant')
+    AND coalesce(m.metadata->>'visibility', 'visible') <> 'internal'
+    AND coalesce(m.content, '') <> ''
+    AND NOT coalesce(m.metadata, '{}'::jsonb) ? 'monitorNotice'
+    AND (m.role <> 'user'
+         OR (coalesce(m.metadata->>'trigger', 'user') = 'user'
+             AND m.content !~ '^Monitor wake-up \([0-9a-f-]{36}\)'))";
+
 /// A live link: `(link id, session id, title, expiresAt)`.
 type Live = (String, String, Option<String>, String);
 
@@ -425,9 +437,6 @@ pub(crate) async fn read(
             .map(|(_, v)| v.into_owned())
     });
     let after = after.filter(|a| is_uuid(a));
-    let words = "m.session_id = $1::uuid AND m.role IN ('user', 'assistant')
-        AND coalesce(m.metadata->>'visibility', 'visible') <> 'internal'
-        AND coalesce(m.content, '') <> ''";
     let row = |m: &str| {
         format!(
             "json_build_object('id', {m}.id, 'role', {m}.role, 'content', {m}.content, 'createdAt', {})",
@@ -438,7 +447,7 @@ pub(crate) async fn read(
         sqlx::query_scalar(AssertSqlSafe(format!(
             "SELECT coalesce(json_agg({} ORDER BY x.created_at, x.id), '[]')::text FROM (
                SELECT m.* FROM messages m, messages a
-                WHERE {words} AND a.id = $2::uuid AND a.session_id = m.session_id
+                WHERE {WORDS} AND a.id = $2::uuid AND a.session_id = m.session_id
                   AND (m.created_at, m.id) > (a.created_at - interval '1 minute', a.id)
                   AND m.id <> a.id
                 ORDER BY m.created_at, m.id LIMIT {NEXT_PAGE}) x",
@@ -451,7 +460,7 @@ pub(crate) async fn read(
     } else {
         sqlx::query_scalar(AssertSqlSafe(format!(
             "SELECT coalesce(json_agg({} ORDER BY x.created_at, x.id), '[]')::text FROM (
-               SELECT m.* FROM messages m WHERE {words}
+               SELECT m.* FROM messages m WHERE {WORDS}
                 ORDER BY m.created_at DESC, m.id DESC LIMIT {FIRST_PAGE}) x",
             row("x")
         )))

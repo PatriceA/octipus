@@ -29,6 +29,8 @@ wrote and what the agent answered. It looks for new messages every few seconds.
 It never shows:
 
 - tool calls, tool output or files;
+- what a monitor observed: its wake-ups and its notices (the agent's answer to
+  a wake-up is an answer like any other);
 - the agent's thoughts, system messages or internal notes;
 - settings, models, the workspace, or who you are.
 

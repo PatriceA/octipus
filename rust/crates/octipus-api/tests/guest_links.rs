@@ -527,3 +527,82 @@ async fn turned_off_no_link_is_made_and_none_works() {
     let (_, body, _) = send(&off, "GET", &links(CHAT), Some("alice"), Value::Null).await;
     assert_eq!(body["enabled"], false);
 }
+
+/// A row of `chat`, written now.
+async fn message(
+    pool: &PgPool,
+    chat: &str,
+    role: &str,
+    content: &str,
+    agent: Option<&str>,
+    metadata: Value,
+) {
+    sqlx::query(
+        "INSERT INTO messages (session_id, role, content, agent_id, metadata, created_at)
+         VALUES ($1::uuid, $2::message_role, $3, $4, $5::jsonb, clock_timestamp())",
+    )
+    .bind(chat)
+    .bind(role)
+    .bind(content)
+    .bind(agent)
+    .bind(metadata.to_string())
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// The words a guest reads at `path`.
+async fn words(app: &Router, path: &str) -> Vec<String> {
+    let (status, body, _) = send(app, "GET", path, None, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["content"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// The two messages `setup` leaves for a guest.
+const BEFORE: [&str; 2] = ["Draft the pricing page", "Here is a draft."];
+
+#[tokio::test]
+async fn monitor_wakes_and_notices_are_not_shown() {
+    let (_pg, pool, app) = setup().await;
+    let (_, guest) = link(&app, Value::Null).await;
+    let wake = "Monitor wake-up (0f0f0f0f-0000-4000-8000-000000000001).\n\nobserved";
+    for (role, content, agent, metadata) in [
+        (
+            "user",
+            format!("{wake}-one"),
+            Some("a"),
+            json!({"trigger": "monitor"}),
+        ),
+        // A wake stopped by a usage limit or the input guard has no trigger.
+        ("user", format!("{wake}-two"), None, json!({})),
+        (
+            "user",
+            "observed-three".to_owned(),
+            None,
+            json!({"trigger": "automated"}),
+        ),
+        (
+            "assistant",
+            "Monitor \"mail\" fired.\nObserved: observed-four".to_owned(),
+            None,
+            json!({"monitorNotice": "m1"}),
+        ),
+        (
+            "assistant",
+            "The build passed.".to_owned(),
+            Some("a"),
+            json!({}),
+        ),
+    ] {
+        message(&pool, CHAT, role, &content, agent, metadata).await;
+    }
+    assert_eq!(
+        words(&app, &guest).await,
+        [BEFORE[0], BEFORE[1], "The build passed."]
+    );
+}
