@@ -78,6 +78,8 @@ mailbox counts.
 - A model must pass its connection check before it is assigned to the five
   text lanes. The guide sends a short test message through the selected API,
   local model or coding CLI. Provider usage charges may apply.
+- The guide reuses an enabled Ollama model only when its saved model ID and
+  server address match. Resolve a name conflict in **Models**, then retry.
 - Partial setting-write errors count as failures even when the HTTP request
   returned 200. The guide reads server state again to confirm chat and model
   assignments, requested modules, and background permissions when selected.
@@ -161,6 +163,8 @@ current server state. Previously created logins are retained during a retry.
   `users.preferences.onboarding`, minus every secret. Secrets go straight to
   the call that stores them (settings, vault) and are cleared from the page
   once the run ends.
+  An incomplete run clears the previous completion marker so the guide can
+  appear on the home page again.
 - **`PUT /api/onboarding/standing-instructions`** writes the heartbeat's
   standing-instructions note at user level and pins it. If you already have
   one, the guide appends to it under a dated heading.

@@ -147,6 +147,19 @@ async fn models(
         "verifySeparate": verify_separate, "names": names, "providersWithKey": providers,
         "byTopic": if admin { json!(&by_topic) } else { json!({}) }
     });
+    if admin {
+        view["ollamaModels"] = rows
+            .iter()
+            .filter(|row| row.provider == "ollama")
+            .map(|row| {
+                (
+                    row.name.clone(),
+                    json!({"modelId": row.model_id, "endpoint": row.endpoint, "enabled": row.is_enabled}),
+                )
+            })
+            .collect::<Map<_, _>>()
+            .into();
+    }
     if admin
         && let Some(chat) = chat.filter(|row| row.owner_user_id.is_none())
         && (matches!(chat.provider.as_str(), "cli" | "ollama" | "litellm")

@@ -32,7 +32,7 @@ const configuredModels = (overrides: Partial<OnboardingState['models']> = {}): O
   ...fresh().models, chatAssigned: true, backgroundAssigned: true, textReady: true, embeddingReady: true, ...overrides,
 });
 
-const SETUP_PATHS = /\/api\/(settings\/batch|settings\/heartbeat\.enabled|settings\/setup-complete|models\/test|models|topics\/(assign-all|[^/]+\/binding)|tools\/permissions|heartbeat\/me|tasks\/role-agents|me\/workspaces|onboarding\/standing-instructions|auth\/oauth\/google\/authorize|modules\/enable)$/;
+const SETUP_PATHS = /\/api\/(settings\/(batch|heartbeat\.enabled|ollama\.url|setup-complete)|models\/test|models|topics\/(assign-all|[^/]+\/binding)|tools\/permissions|heartbeat\/me|tasks\/role-agents|me\/workspaces|onboarding\/standing-instructions|auth\/oauth\/google\/authorize|modules\/enable|admin\/users)$/;
 
 test.describe('onboarding guide', () => {
   let state: ReturnType<typeof fresh>;
@@ -49,6 +49,7 @@ test.describe('onboarding guide', () => {
       if (route.request().method() === 'GET') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(state.progress) });
       const body = route.request().postDataJSON();
       if (body.completed) state.progress = { ...state.progress, completedAt: '2026-10-22T12:00:00Z' };
+      if (body.completed === false) delete state.progress.completedAt;
       progress.push(body);
       if (body.dismissed) state.progress = { ...state.progress, dismissed: true };
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(state.progress) });
@@ -61,7 +62,12 @@ test.describe('onboarding guide', () => {
       const input = req.postData() ? req.postDataJSON() : undefined;
       calls.push({ method: req.method(), path, body: input });
       if (path === '/settings/batch') state.models.providersWithKey.push(...Object.keys(input.settings).map((key) => key.split('.')[0]));
-      if (path === '/models') state.models.names.push(input.name);
+      if (path === '/models') {
+        state.models.names.push(input.name);
+        if (input.provider === 'ollama') state.models.ollamaModels = {
+          ...state.models.ollamaModels, [input.name]: { modelId: input.modelId, endpoint: input.endpoint, enabled: true },
+        };
+      }
       if (path === '/topics/assign-all') {
         state.models.byTopic = Object.fromEntries(TEXT_LANES.map((lane) => [lane, input.model]));
         Object.assign(state.models, { chatAssigned: true, backgroundAssigned: true, textReady: true });
@@ -583,6 +589,97 @@ test.describe('onboarding guide', () => {
     await expect(guide.locator('[data-step="check:setup"]')).toContainText('A chat model is still missing.');
     await expect.poll(() => progress.at(-1)).toMatchObject({ completed: false });
     expect(calls.some((call) => call.path === '/settings/setup-complete')).toBe(false);
+  });
+
+  for (const sameEndpoint of [false, true]) {
+    test(`an existing Ollama row ${sameEndpoint ? 'can be reused at the same endpoint' : 'blocks setup at a different endpoint'}`, async ({ authenticatedPage: page }) => {
+      const name = 'ollama qwen3:8b';
+      const endpoint = 'http://127.0.0.1:21434';
+      state.models.names.push(name);
+      state.models.ollamaModels = { [name]: { modelId: 'qwen3:8b', endpoint: sameEndpoint ? `${endpoint}/` : 'http://127.0.0.1:11434', enabled: true } };
+      await page.goto('/onboarding');
+      const guide = page.getByTestId('onboarding');
+      await guide.getByRole('button', { name: 'Start with the basics' }).click();
+      await guide.getByRole('radio', { name: 'Local models with Ollama' }).click();
+      await guide.locator('[data-question="models.ollamaUrl"] input').fill(endpoint);
+      await guide.getByRole('button', { name: 'See my plan' }).click();
+      if (sameEndpoint) {
+        await guide.getByRole('button', { name: 'Go, set it up' }).click();
+        await expect(guide.getByRole('heading', { name: 'Done' })).toBeVisible();
+        expect(calls.find((call) => call.path === '/models/test')?.body).toMatchObject({ provider: 'ollama', modelId: 'qwen3:8b', endpoint });
+        expect(calls.find((call) => call.path === '/topics/assign-all')?.body).toEqual({ model: name });
+        expect(calls.some((call) => call.path === '/models')).toBe(false);
+      } else {
+        const action = guide.getByRole('list', { name: 'Needs action' });
+        await expect(action).toContainText(`Review the existing model "${name}"`);
+        await expect(action.getByRole('link', { name: 'Models' })).toHaveAttribute('href', '/models');
+        await guide.getByRole('button', { name: 'Recheck setup' }).click();
+        await expect(guide.getByRole('heading', { name: 'Nearly there' })).toBeVisible();
+        expect(calls).toEqual([]);
+      }
+    });
+  }
+
+  test('the final verification rejects an Ollama endpoint changed after the connection check', async ({ authenticatedPage: page }) => {
+    const name = 'ollama qwen3:8b';
+    const endpoint = 'http://127.0.0.1:21434';
+    state.models.names.push(name);
+    state.models.ollamaModels = { [name]: { modelId: 'qwen3:8b', endpoint, enabled: true } };
+    await page.route('**/api/topics/assign-all', (route) => {
+      if (state.models.ollamaModels) state.models.ollamaModels[name].endpoint = 'http://127.0.0.1:11434';
+      return route.fallback();
+    });
+    await page.goto('/onboarding');
+    const guide = page.getByTestId('onboarding');
+    await guide.getByRole('button', { name: 'Start with the basics' }).click();
+    await guide.getByRole('radio', { name: 'Local models with Ollama' }).click();
+    await guide.locator('[data-question="models.ollamaUrl"] input').fill(endpoint);
+    await guide.getByRole('button', { name: 'See my plan' }).click();
+    await guide.getByRole('button', { name: 'Go, set it up' }).click();
+    await expect(guide.getByRole('heading', { name: 'Nearly there' })).toBeVisible();
+    await expect(guide.locator('[data-step="check:setup"]')).toContainText('The current Ollama connection');
+    await expect(guide.getByRole('list', { name: 'First tasks' })).toHaveCount(0);
+    expect(calls.some((call) => call.path === '/settings/setup-complete')).toBe(false);
+  });
+
+  test('editing answers after a partial run keeps the login created by that run', async ({ authenticatedPage: page }) => {
+    state.models = configuredModels();
+    state.progress.answers = { 'areas.logins': true, 'areas.loginNames': ['sample-company'], 'company.mail': false, 'company.ideas': false };
+    await page.route('**/api/settings/setup-complete', (route) => route.fulfill({ status: 500, json: { error: 'Could not save completion' } }));
+    await page.goto('/onboarding');
+    const guide = page.getByTestId('onboarding');
+    await guide.getByRole('checkbox', { name: /Run my company/ }).click();
+    await guide.getByRole('button', { name: 'Continue' }).click();
+    await guide.getByRole('button', { name: 'Your company' }).click();
+    await guide.getByRole('button', { name: 'See my plan' }).click();
+    await guide.getByRole('button', { name: 'Go, set it up' }).click();
+    await expect(guide.getByRole('heading', { name: 'Nearly there' })).toBeVisible();
+    await expect(guide.locator('[data-step="login:sample-company"]')).toHaveAttribute('data-status', 'done');
+    await guide.getByRole('button', { name: 'Change answers' }).click();
+    await guide.getByRole('button', { name: 'Your company' }).click();
+    await guide.getByRole('button', { name: 'See my plan' }).click();
+    await expect(guide.getByRole('list', { name: 'Already set up' })).toContainText('Create the login "sample-company"');
+    await guide.getByRole('button', { name: 'Go, set it up' }).click();
+    await expect(guide.getByRole('heading', { name: 'Nearly there' })).toBeVisible();
+    expect(calls.filter((call) => call.path === '/admin/users')).toHaveLength(1);
+  });
+
+  test('a failed repeat after a completed run makes the home guide visible again', async ({ authenticatedPage: page }) => {
+    state.setupComplete = true;
+    state.models = configuredModels({ connection: { provider: 'openai', modelId: 'main' } });
+    state.progress.completedAt = '2026-10-01T09:00:00Z';
+    await page.route('**/api/models/test', (route) => route.fulfill({ json: { success: false, error: 'Credentials expired' } }));
+    await page.goto('/');
+    await page.getByRole('link', { name: 'Set up Octipus for something else' }).click();
+    const guide = page.getByTestId('onboarding');
+    await guide.getByRole('button', { name: 'Start with the basics' }).click();
+    await guide.getByRole('button', { name: 'See my plan' }).click();
+    await guide.getByRole('button', { name: 'Go, set it up' }).click();
+    await expect(guide.getByRole('heading', { name: 'Nearly there' })).toBeVisible();
+    await expect.poll(() => progress.at(-1)).toMatchObject({ completed: false });
+    await page.goto('/');
+    await expect(guide).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Set up Octipus for something else' })).toHaveCount(0);
   });
 
   test('a failed live recheck leaves setup incomplete and never counts a blocked step as done', async ({ authenticatedPage: page }) => {

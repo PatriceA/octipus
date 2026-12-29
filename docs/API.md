@@ -740,6 +740,10 @@ configuration. Use the model connection test and the knowledge readiness API
 for their respective checks. The summary keeps model names and connection
 details admin-only and never returns personal connection details.
 
+The admin summary includes enabled status, model IDs and server addresses
+for install Ollama rows in `models.ollamaModels`. A progress write with
+`completed: false` clears `completedAt`. Omit `completed` to preserve it.
+
 ## Heartbeat
 
 | Method | Endpoint | Description |

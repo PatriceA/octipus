@@ -10,6 +10,9 @@ labels reflect blast radius, not contract guarantees.
 - The setup guide reports blocked work and who can resolve it, checks server
   state before saving completion, and reports chat assignment, connection
   tests, document search and background prerequisites separately.
+- Setup retries preserve logins already created in the guide, require a
+  matching saved Ollama connection before reuse, and reopen the home guide
+  after an incomplete repeat setup.
 
 ## v0.9.0 — The Rust backend (2026-12-29)
 

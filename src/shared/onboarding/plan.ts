@@ -10,7 +10,7 @@
  * step asked for by two use cases appears once.
  */
 import { cliModelName, EMBEDDING_MODELS, IMAGE_MODELS, KEY_PROVIDERS, keyAvailable, mediaKeyProvider, picked, sectionsFor, VOICE_ENGINES } from './use-cases';
-import type { Answers, ApiCall, OnboardingState, PlanStep, UseCaseId } from './types';
+import type { Answers, ApiCall, OllamaModel, OnboardingState, PlanStep, UseCaseId } from './types';
 
 /** The lanes `/topics/assign-all` binds (src/models/topics.ts TEXT_TOPIC_VALUES). */
 export const TEXT_LANES = ['build', 'everyday', 'verify', 'research', 'background'];
@@ -50,6 +50,7 @@ const list = (a: Answers, id: string): string[] => {
 class Plan {
   private steps = new Map<string, PlanStep>();
   readonly bindings: Record<string, string> = {};
+  readonly ollamaModels: Record<string, OllamaModel> = {};
   add(step: PlanStep): void {
     if (!this.steps.has(step.id)) this.steps.set(step.id, step);
   }
@@ -82,6 +83,25 @@ function ensureModel(plan: Plan, s: OnboardingState, name: string, body: Record<
   }
   plan.api(id, title, { method: 'POST', path: '/models', body: { name, ...body } }, { dependsOn });
   return id;
+}
+
+/** An enabled Ollama row must point at the same model and server that the guide will use. */
+export function matchesOllamaModel(current: OllamaModel | undefined, expected: OllamaModel): boolean {
+  return current?.enabled === true && current.modelId === expected.modelId && Boolean(current.endpoint)
+    && current.endpoint?.replace(/\/+$/, '') === expected.endpoint?.replace(/\/+$/, '');
+}
+
+function ensureOllamaModel(plan: Plan, s: OnboardingState, name: string, modelId: string, endpoint: string, title: string): string | null {
+  const expected = { modelId, endpoint, enabled: true };
+  if (s.models.names.includes(name) && !matchesOllamaModel(s.models.ollamaModels?.[name], expected)) {
+    plan.blocked(`model:${name}`, `Review the existing model "${name}"`, 'admin',
+      'This name already belongs to a disabled model or a different connection. In Models, enable and confirm the Ollama model and server address, or rename the existing model. Then recheck setup.',
+      { href: '/models', label: 'Models' });
+    return null;
+  }
+  plan.ollamaModels[name] = expected;
+  ollamaUrl(plan, s, endpoint);
+  return ensureModel(plan, s, name, { provider: 'ollama', modelId, endpoint }, title);
 }
 
 /** Bind `name` to `topic` after the comma-separated step ids in `after`. */
@@ -200,10 +220,13 @@ function modelSteps(plan: Plan, a: Answers, s: OnboardingState): void {
     const url = str(a, 'models.ollamaUrl') || s.ollama.url;
     const modelId = str(a, 'models.ollamaModel');
     if (!modelId) return;
-    ollamaUrl(plan, s, url);
-    tested = { provider: 'ollama', modelId, endpoint: url };
-    main = modelName('ollama', modelId);
-    mainStep = ensureModel(plan, s, main, { provider: 'ollama', modelId, endpoint: url }, `Add the local model ${modelId}`);
+    const name = modelName('ollama', modelId);
+    const step = ensureOllamaModel(plan, s, name, modelId, url, `Add the local model ${modelId}`);
+    if (step !== null) {
+      tested = { provider: 'ollama', modelId, endpoint: url };
+      main = name;
+      mainStep = step;
+    }
   }
 
   if (tested) {
@@ -243,15 +266,16 @@ function modelSteps(plan: Plan, a: Answers, s: OnboardingState): void {
     const m = EMBEDDING_MODELS[embedding];
     const url = str(a, 'models.ollamaUrl') || s.ollama.url;
     let deps: string[] | undefined;
-    if (embedding === 'ollama') ollamaUrl(plan, s, url);
     const key = str(a, 'models.embeddingKey');
     if (embedding === 'openai' && key) {
       plan.api('key:openai', 'Store your OpenAI API key for search', { method: 'PUT', path: '/settings/batch', body: { settings: { 'openai.apiKey': key } } }, { secret: true });
       deps = ['key:openai'];
     }
     const name = modelName(m.provider, m.modelId);
-    const step = ensureModel(plan, s, name, { provider: m.provider, modelId: m.modelId, ...(embedding === 'ollama' ? { endpoint: url } : {}) }, `Add ${m.modelId} for search`, deps);
-    bind(plan, s, 'embedding', name, step, 'Use it to search documents, notes and memories');
+    const title = `Add ${m.modelId} for search`;
+    const step = embedding === 'ollama' ? ensureOllamaModel(plan, s, name, m.modelId, url, title)
+      : ensureModel(plan, s, name, { provider: m.provider, modelId: m.modelId }, title, deps);
+    if (step !== null) bind(plan, s, 'embedding', name, step, 'Use it to search documents, notes and memories');
   }
 }
 
@@ -663,6 +687,7 @@ export function buildPlan(useCases: readonly UseCaseId[], answers: Answers, stat
     heartbeat: plan.has('setting:heartbeat.enabled'),
     tasksWrite: plan.has('perm:tasks/write'),
     messagingSend: plan.has('perm:messaging/send'),
+    ollamaModels: plan.ollamaModels,
   });
   if (state.isAdmin && !state.setupComplete) {
     plan.api('setup-complete', 'Mark the setup as done', { method: 'POST', path: '/settings/setup-complete' }, { dependsOn: plan.list().filter((step) => step.kind !== 'api' || !step.optional).map((step) => step.id) });

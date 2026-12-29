@@ -263,11 +263,6 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
       queryClient.setQueryData(['onboarding'], fresh);
     } catch (err) { setNotice(`Could not check the current setup: ${(err as Error).message}. Try again when the server is reachable.`); return; }
     finally { setRefreshing(false); }
-    for (const step of plan) {
-      // Re-read and recheck facts the server can report, including module and model assignments.
-      if (step.kind === 'api' && outcome[step.id]?.status === 'done'
-        && (step.id.startsWith('login:') || step.id === 'standing-instructions')) doneBefore.current.add(step.id);
-    }
     replan(answers, { ...fresh, progress: fresh.progress ?? {} });
     setOutcome({});
     setPhase('review');
@@ -276,6 +271,11 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
   const isComplete = (results: Record<string, StepResult>) => plan.every((step) => results[step.id]?.status === 'done');
 
   const finished = async (results: Record<string, StepResult>) => {
+    for (const step of plan) {
+      // Remember writes the setup summary cannot confirm before offering any retry path.
+      if (step.kind === 'api' && results[step.id]?.status === 'done'
+        && (step.id.startsWith('login:') || step.id === 'standing-instructions')) doneBefore.current.add(step.id);
+    }
     setOutcome(results);
     setRunning(null);
     setPhase('done');
@@ -525,7 +525,8 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
   let connection = 'Chat connection untested in this run.';
   if (testStatus === 'failed') connection = 'Model connection check failed.';
   if (testStatus === 'done') connection = 'The selected model answered its connection test.';
-  const chatAvailable = verified?.state.models.chatAssigned === true && !['failed', 'skipped'].includes(outcome['test:main']?.status ?? '');
+  if (verified?.chatConnectionChanged) connection = 'The assigned Ollama connection changed after the test.';
+  const chatAvailable = verified?.state.models.chatAssigned === true && !verified.chatConnectionChanged && !['failed', 'skipped'].includes(testStatus ?? '');
   const tasks = chatAvailable && verified ? firstTasks(verified.state, useCases) : [];
   const incomplete = failed + later + blocked > 0;
   const remaining = [failed ? plural(failed, 'failed step') : '', later ? plural(later, 'skipped step') : '', blocked ? plural(blocked, 'blocked step') : ''].filter(Boolean).join(', ');

@@ -125,6 +125,17 @@ async fn onboarding_distinguishes_chat_and_install_assignments() {
     assert_eq!(personal["models"]["byTopic"], json!({}));
     assert_eq!(personal["models"]["names"], json!([]));
     assert!(personal["models"].get("connection").is_none());
+    sqlx::query("INSERT INTO model_config (name, provider, model_id, endpoint, is_enabled) VALUES ('ollama sample', 'ollama', 'sample', 'http://127.0.0.1:9', false)")
+        .execute(&pool).await.unwrap();
+    let (_, admin) = read(A).await;
+    assert_eq!(
+        admin["models"]["ollamaModels"]["ollama sample"],
+        json!({
+            "modelId": "sample", "endpoint": "http://127.0.0.1:9", "enabled": false
+        })
+    );
+    let (_, member) = read(M).await;
+    assert!(member["models"].get("ollamaModels").is_none());
 }
 
 #[tokio::test]
@@ -414,6 +425,27 @@ async fn chunk_b_groups_answer_without_node() {
         "{b}"
     );
     assert_eq!(g("/api/onboarding/progress", M).await.1, b);
+    let save_progress = |patch| {
+        call(
+            &app,
+            Method::PUT,
+            "/api/onboarding/progress",
+            M,
+            Some(patch),
+        )
+    };
+    let (status, completed) = save_progress(json!({"completed": true})).await;
+    assert_eq!(status, StatusCode::OK, "{completed}");
+    assert!(completed["completedAt"].is_string());
+    let (_, updated) = save_progress(json!({"answers": {"a": 2}})).await;
+    assert_eq!(updated["completedAt"], completed["completedAt"]);
+    let (status, restarted) = save_progress(json!({"completed": false})).await;
+    assert_eq!(status, StatusCode::OK, "{restarted}");
+    assert_eq!(
+        restarted,
+        json!({"dismissed":true,"useCases":["company"],"answers":{"a":2}})
+    );
+    assert_eq!(g("/api/onboarding/progress", M).await.1, restarted);
     let put = |body: &'static str| {
         let app = app.clone();
         async move {

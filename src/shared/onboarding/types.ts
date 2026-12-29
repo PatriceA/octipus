@@ -10,6 +10,12 @@ export type UseCaseId = 'development' | 'company' | 'product' | 'research';
 export type AnswerValue = string | boolean | string[];
 export type Answers = Record<string, AnswerValue | undefined>;
 
+export interface OllamaModel {
+  modelId: string;
+  endpoint: string | null;
+  enabled: boolean;
+}
+
 /** What is already in place, so the guide can skip or prefill. Every part is best-effort. */
 export interface OnboardingState {
   isAdmin: boolean;
@@ -30,6 +36,8 @@ export interface OnboardingState {
     verifySeparate: boolean;
     /** Model config names (admins only; empty for others). */
     names: string[];
+    /** Persisted Ollama connections by model config name (admins only). */
+    ollamaModels?: Record<string, OllamaModel>;
     /** Providers with a stored API key (admins only). */
     providersWithKey: string[];
     /** Lane → primary model name (admins only). */
@@ -165,6 +173,7 @@ export type PlanStep =
     heartbeat: boolean;
     tasksWrite: boolean;
     messagingSend: boolean;
+    ollamaModels: Record<string, OllamaModel>;
   })
   /** Already in place before the guide ran: shown as done, nothing is called. */
   | (StepBase & { kind: 'done' });
