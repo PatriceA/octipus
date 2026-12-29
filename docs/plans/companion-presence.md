@@ -35,6 +35,7 @@ chat: another tab, another app, or the window closed. Status as of 2026-10-18.
 | Close-to-tray, start hidden at login, second launch focuses the running app, macOS Dock reopen | `web/src-tauri/src/lib.rs` |
 | Windows + macOS `cargo check` / `cargo test` in CI | `.github/workflows/ci.yml`, `.github/workflows/desktop-macos.yml` |
 | Quick-ask panel on a global shortcut: hold to talk, tap to type ([DESKTOP.md](../DESKTOP.md#quick-ask)) | `web/src-tauri/src/quick_ask.rs`, `web/components/quick-ask/` |
+| Desk pet (opt-in): the companion in a window on top, with a badge, a corner to sleep in, and no window while an app is full-screen ([DESKTOP.md](../DESKTOP.md#desk-pet)). Tried on Linux under a virtual X display only | `web/src-tauri/src/desk_pet.rs`, `web/components/desk-pet/` |
 
 ## Next ideas (not started)
 
@@ -50,5 +51,3 @@ chat: another tab, another app, or the window closed. Status as of 2026-10-18.
    item is done.)
 5. **Quiet hours.** A schedule that mutes notifications and lets the companion
    doze, per device.
-6. **Desk pet (opt-in).** A tiny always-on-top transparent window with the
-   companion, for people who want it on screen while they work.

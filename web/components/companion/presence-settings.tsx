@@ -4,9 +4,11 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { type CompanionPrefs, setCompanionPrefs, useCompanionPrefs } from '@/lib/companion-prefs';
 import { useCompanionPresence } from '@/lib/companion-presence';
+import { canHaveDeskPet } from '../../../src/shared/desk-pet';
 import { isDesktop } from '@/lib/tauri-backend';
 import { readDevicePresence } from '@/lib/tauri-companion';
 import { CompanionAvatar } from './companion-avatar';
+import { DeskPetSetting } from './desk-pet-setting';
 
 const MOMENTS: Array<{ key: keyof CompanionPrefs; label: string }> = [
   { key: 'notifyDone', label: 'Work is done' },
@@ -111,6 +113,7 @@ export function PresenceSettings({ name }: { name: string }) {
           <input type="checkbox" checked={prefs.tabIcon} onChange={e => setCompanionPrefs({ tabIcon: e.target.checked })} />
           Show status in the tab icon and count what happened while I was away
         </label>
+        {desktop && canHaveDeskPet(navigator.userAgent) && <DeskPetSetting name={name} />}
       </div>
 
       {notice && <p role="status" className="mt-3 text-xs text-on-surface-variant">{notice}</p>}
