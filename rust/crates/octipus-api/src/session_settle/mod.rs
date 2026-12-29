@@ -221,7 +221,7 @@ const STALE: &str = "p.merged_at IS NULL
     OR p.merged_at < p.returned_at
     OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = p.session_id
                 AND m.role = 'user' AND m.created_at > p.merged_at
-                AND coalesce(m.metadata->>'trigger', 'user') IN ('user', 'room')
+                AND coalesce(m.metadata->>'trigger', 'user') IN ('user', 'room', 'guest')
                 AND coalesce(m.metadata->>'visibility', 'visible') <> 'internal'
                 AND m.metadata->>'synthetic' IS NULL AND m.metadata->>'automated' IS NULL)";
 

@@ -108,7 +108,7 @@ runs; a crashed run frees its key after 15 minutes.
 | GET | `/api/sessions/:id/guest-links` | [Guest links](GUEST-LINKS.md): `{enabled, links: [{id, createdAt, expiresAt, lastReadAt}], messages: [{id, linkId, guestName, content, createdAt}]}`, the live links and the guests' messages waiting for you |
 | POST | `/api/sessions/:id/guest-links` | A read-only link to your personal chat: `{hours?}` (1 minute to 24 hours, default 24). Answers `{id, path, url, expiresAt}`, the only time the link is shown. Signed in to the app only; `403` in a space, for a group's or a room's chat, at protection level 3 or higher, or with `sessions.guestLinks` off; `409` past five live links |
 | DELETE | `/api/sessions/:id/guest-links/:linkId` | Revoke a guest link. Signed in to the app only |
-| POST | `/api/sessions/:id/guest-messages/:messageId` | Decide a guest's waiting message: `{status: "sent" \| "dismissed"}`. The web app sends a `sent` one through the chat itself |
+| POST | `/api/sessions/:id/guest-messages/:messageId` | Decide a guest's waiting message: `{status: "sent" \| "edit" \| "dismissed"}`. `sent` runs it as a turn marked as the guest's |
 | GET | `/api/guest/:token?after=<messageId>` | No sign-in: the shared chat's `{title, expiresAt, messages: [{id, role, content, createdAt}], waiting}`, words only. `404` for any link that does not work |
 | POST | `/api/guest/:token` | No sign-in: leave the owner a message, `{name?, content}`. `429` with 20 waiting |
 

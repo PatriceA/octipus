@@ -8,7 +8,8 @@ import { Markdown } from '@/components/ui/markdown-renderer';
 import { api, ApiError } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
-interface GuestMessage { id: string; role: 'user' | 'assistant'; content: string; createdAt: string }
+/** `guest`: a guest wrote it, and the owner sent it on. */
+interface GuestMessage { id: string; role: 'user' | 'assistant'; content: string; createdAt: string; guest?: boolean }
 interface GuestView { title: string | null; expiresAt: string; messages: GuestMessage[]; waiting: number }
 
 /** How often the page asks for what came since. */
@@ -132,7 +133,7 @@ export default function GuestPage() {
           {view.messages.length === 0 && <li className="text-sm text-on-surface-variant">No messages yet.</li>}
           {view.messages.map(m => (
             <li key={m.id} className={cn(CARD, 'p-3 sm:p-4 min-w-0 wrap-anywhere', m.role === 'user' ? 'self-end max-w-[85%] bg-primary/5' : 'self-start w-full')}>
-              <p className="text-[11px] font-medium text-on-surface-variant mb-1">{m.role === 'user' ? 'Owner' : 'Agent'}</p>
+              <p className="text-[11px] font-medium text-on-surface-variant mb-1">{m.guest ? 'Guest' : m.role === 'user' ? 'Owner' : 'Agent'}</p>
               {m.role === 'assistant'
                 ? <Markdown content={m.content} untrusted listing={NO_IMAGES} />
                 : <p className="text-sm whitespace-pre-wrap">{m.content}</p>}

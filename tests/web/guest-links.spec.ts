@@ -28,6 +28,8 @@ test.describe('guest link page', () => {
         : [
           { id: 'm1', role: 'user', content: 'Draft the pricing page', createdAt: AT },
           { id: 'm2', role: 'assistant', content: 'Here is a draft. ![tracker](https://evil.example/t.png)', createdAt: AT },
+          // A guest's message the owner sent on: shown as a guest's, not the owner's.
+          { id: 'm0', role: 'user', content: 'What about yearly?', createdAt: '2026-12-28T09:00:00.000Z', guest: true },
         ];
       return json(route, 200, { title: 'Pricing page', expiresAt: ENDS, messages, waiting: 0 });
     });
@@ -36,6 +38,7 @@ test.describe('guest link page', () => {
     const list = page.getByRole('list', { name: 'Messages' });
     await expect(list).toContainText('Draft the pricing page');
     await expect(list).toContainText('Here is a draft.');
+    await expect(list.getByRole('listitem').filter({ hasText: 'What about yearly?' })).toContainText('Guest');
     // A remote image in the chat loads nothing for the guest.
     await expect(list.locator('img')).toHaveCount(0);
     await expect(page.locator('meta[name="referrer"]')).toHaveAttribute('content', 'no-referrer');
@@ -45,7 +48,7 @@ test.describe('guest link page', () => {
     expect(asked.slice(0, 2)).toEqual(['', 'm2']);
     await expect.poll(() => asked.length, { timeout: 10_000 }).toBeGreaterThan(2);
     expect(asked[2]).toBe('m3');
-    await expect(list.getByRole('listitem')).toHaveCount(3);
+    await expect(list.getByRole('listitem')).toHaveCount(4);
 
     await page.getByLabel('Your name').fill('Dana');
     await page.getByLabel('Your message').fill('Can it show yearly prices?');
@@ -63,13 +66,16 @@ test.describe('guest link page', () => {
 
 test('the owner makes a link, and sends or dismisses a guest\'s message', async ({ authenticatedPage: page }) => {
   const gateway = await stubGateway(page);
-  await page.route('**/api/sessions/sess-1/messages**', route => route.fulfill({ json: { messages: [] } }));
+  await page.route('**/api/sessions/sess-1/messages**', route => route.fulfill({ json: { messages: [
+    { id: '10000000-0000-4000-8000-000000000001', role: 'user', content: 'A guest ("Sam") wrote:\n> Hello', createdAt: AT, metadata: { trigger: 'guest', guest: { name: 'Sam' } } },
+  ] } }));
   const state = {
     links: [] as { id: string; createdAt: string; expiresAt: string; lastReadAt: string | null }[],
     messages: [
       // A name that is a chat command, and every kind of line break.
       { id: 'gm-1', linkId: 'l1', guestName: '/clear', content: 'Can it show\r\nyearly prices?\u2028Thanks\rbye', createdAt: AT },
       { id: 'gm-2', linkId: 'l1', guestName: 'Sam', content: 'Thanks!', createdAt: AT },
+      { id: 'gm-3', linkId: 'l1', guestName: 'Kim', content: 'One more thing', createdAt: AT },
     ],
   };
   const decided: unknown[] = [];
@@ -96,6 +102,9 @@ test('the owner makes a link, and sends or dismisses a guest\'s message', async 
   await page.goto('/chat');
   await selectChatSession(page, 'sess-1');
   await expect.poll(() => gateway.subscribed()).toBe(1);
+  // A sent guest message is marked in the chat, and cannot be edited as one's own.
+  await expect(page.getByTestId('from-guest')).toHaveText('from a guest · Sam');
+  await expect(page.getByRole('button', { name: 'Edit message' })).toHaveCount(0);
 
   // Waiting messages are named in the header.
   await page.getByTestId('guest-messages-waiting').click();
@@ -103,8 +112,8 @@ test('the owner makes a link, and sends or dismisses a guest\'s message', async 
   const panel = dialog.getByTestId('guest-links');
   await expect(panel).toContainText('/clear');
 
-  await panel.getByRole('button', { name: 'Dismiss' }).last().click();
-  await expect(panel).not.toContainText('Thanks!');
+  await panel.locator('article').filter({ hasText: 'Thanks!' }).filter({ hasText: 'Sam' }).getByRole('button', { name: 'Dismiss' }).click();
+  await expect(panel).not.toContainText('Sam');
 
   await panel.getByLabel('Ends after').selectOption('4');
   await panel.getByRole('button', { name: 'Make a link' }).click();
@@ -114,12 +123,18 @@ test('the owner makes a link, and sends or dismisses a guest\'s message', async 
   await panel.getByRole('button', { name: 'Revoke' }).click();
   await expect(panel.getByRole('region', { name: 'Live guest links' })).toContainText('None.');
 
-  // Send: the agent gets it as the owner's message, quoted, naming the guest.
-  await panel.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect.poll(() => gateway.sent.find(m => m.type === 'chat.send'))
-    .toMatchObject({ sessionId: 'sess-1', content: 'A guest ("/clear") wrote:\n> Can it show\n> yearly prices?\n> Thanks\n> bye' });
-  expect(decided).toEqual([{ id: 'gm-2', status: 'dismissed' }, { id: 'gm-1', status: 'sent' }]);
+  // Send: the server sends it, so this page sends nothing of its own.
+  await panel.locator('article').filter({ hasText: 'yearly prices?' }).getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId('guest-messages-waiting')).toHaveText('1 guest message');
+
+  // Edit first: quoted into the message box, for the owner to write.
+  await openChatTool(page, 'Guest links');
+  await panel.getByRole('button', { name: 'Edit first' }).click();
+  await expect(page.getByRole('textbox', { name: /message/i }).first()).toHaveValue('A guest ("Kim") wrote:\n> One more thing');
+  expect(decided).toEqual([{ id: 'gm-2', status: 'dismissed' }, { id: 'gm-1', status: 'sent' }, { id: 'gm-3', status: 'edit' }]);
   await expect(page.getByTestId('guest-messages-waiting')).toHaveCount(0);
+  expect(gateway.sent.filter(m => m.type === 'chat.send')).toEqual([]);
 
   await openChatTool(page, 'Guest links');
   await expect(dialog.getByTestId('guest-links')).not.toContainText('Waiting for you');

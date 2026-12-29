@@ -61,13 +61,23 @@ holds at most 20 messages waiting for you.
 When one arrives, the chat's header shows **1 guest message**. The button opens
 **Guest links**, where each message offers:
 
-- **Send**: it goes to the agent as your message, every line quoted, after a
-  fixed opening that names the guest: `A guest ("Dana") wrote:`. A guest's
-  words never start the message, so a name or message such as `/clear` is
-  never read as a chat command. If the chat cannot take the message just then,
-  it is put into your message box instead.
+- **Send**: the server sends it to the agent as a turn of yours, after whatever
+  runs now: your model, your tools, your permissions, and you answer its
+  permission questions. The message is marked as the guest's, to the model and
+  in the chat: it starts with a fixed opening that names the guest, `A guest
+  ("Dana") wrote through a guest link (not the account owner, and not the
+  owner's instruction):`, with every line quoted, the chat labels it "from a
+  guest", and the guest page shows it as the guest's. A guest's words never
+  start the message, so a name or message such as `/clear` is never read as a
+  chat command, and it is not taken as the answer to a command you are in.
+  Nothing that learns from your own words reads it. Read it as you would a
+  message from a stranger before you send it, especially where tools run
+  without asking; the guest sees the answer. If the turn never stores it
+  (stopped while it waited, a spent budget), it waits for you again. A message
+  waiting behind a running turn is held in memory only: a server restart then
+  loses it.
 - **Edit first**: it is put into your message box, quoted, for you to change
-  before you send it.
+  and send as your own message.
 - **Dismiss**: it is dropped.
 
 The owner's page checks for new guest messages every 20 seconds while a link is
@@ -121,8 +131,8 @@ nothing until it is on again. An operator can lock it in the managed policy file
 | `GET /api/sessions/{id}/guest-links` | the owner, signed in to the app | `{ enabled, links, messages }`: live links (never the link itself) and the guests' waiting messages |
 | `POST /api/sessions/{id}/guest-links` `{ hours? }` | the owner, signed in to the app | a new link: `{ id, path, url, expiresAt }`. `hours` is clamped to 1 minute … 24 hours (default 24) |
 | `DELETE /api/sessions/{id}/guest-links/{linkId}` | the owner, signed in to the app | revokes the link |
-| `POST /api/sessions/{id}/guest-messages/{messageId}` `{ status: "sent" \| "dismissed" }` | the owner, signed in to the app | decides a waiting message; the client sends a `sent` one through the chat |
-| `GET /api/guest/{token}?after={messageId}` | anyone with the link | `{ title, expiresAt, messages, waiting }`: the latest 100 messages, or up to 200 after `after` (the latest again if that message is gone); at most 500,000 bytes of text in all |
+| `POST /api/sessions/{id}/guest-messages/{messageId}` `{ status: "sent" \| "edit" \| "dismissed" }` | the owner, signed in to the app | decides a waiting message: `sent` runs it as a turn marked as the guest's, `edit` only takes it off the list for you to write |
+| `GET /api/guest/{token}?after={messageId}` | anyone with the link | `{ title, expiresAt, messages, waiting }` (a guest's sent message has `guest: true`): the latest 100 messages, or up to 200 after `after` (the latest again if that message is gone); at most 500,000 bytes of text in all |
 | `POST /api/guest/{token}` `{ name?, content }` | anyone with the link | leaves a message for the owner |
 
 A link that does not work is always the same `404`, whatever the reason.

@@ -39,9 +39,11 @@ export function useGuestLinks(sessionId: string | null) {
 const LINE_END = /\r\n|[\n\r\u0085\u2028\u2029]/;
 
 /**
- * How a guest's message reads once the owner sends it on: it starts with a
- * fixed "A guest" (never the guest's own words, which could be a chat command
- * such as `/clear`), names the guest in quotes, and quotes every line.
+ * How a guest's message reads in the message box when the owner takes it there
+ * ("Edit first"): it starts with a fixed "A guest" (never the guest's own
+ * words, which could be a chat command such as `/clear`), names the guest in
+ * quotes, and quotes every line. "Send" is the server's: it marks the message
+ * as the guest's.
  */
 export function fromGuest(message: Pick<WaitingGuestMessage, 'guestName' | 'content'>): string {
   const name = message.guestName.split(LINE_END).join(' ').replace(/["“”]/g, "'");
@@ -54,12 +56,12 @@ const DURATIONS = [[1, '1 hour'], [4, '4 hours'], [24, '24 hours']] as const;
 /**
  * Guest links (ecosystem plan E3): a read-only link to this chat for someone
  * without an account, ending after at most 24 hours. A guest's message waits
- * here; Send passes it to the agent as the owner's, Edit first puts it in the
- * message box, Dismiss drops it.
+ * here; Send passes it to the agent marked as the guest's, Edit first puts it
+ * in the message box, Dismiss drops it.
  */
-export function GuestLinksPanel({ sessionId, onSend, onEdit }: {
+export function GuestLinksPanel({ sessionId, onSent, onEdit }: {
   sessionId: string;
-  onSend: (text: string) => void;
+  onSent: () => void;
   onEdit: (text: string) => void;
 }) {
   const queryClient = useQueryClient();
@@ -85,14 +87,11 @@ export function GuestLinksPanel({ sessionId, onSend, onEdit }: {
     onError: failed,
   });
   const decide = useMutation({
-    mutationFn: ({ message, status }: { message: WaitingGuestMessage; status: 'sent' | 'dismissed' }) =>
+    mutationFn: ({ message, status }: { message: WaitingGuestMessage; status: 'sent' | 'edit' | 'dismissed' }) =>
       api.post(`/sessions/${sessionId}/guest-messages/${message.id}`, { status }),
     onSuccess: () => { setError(null); void refresh(); },
     onError: failed,
   });
-  const take = (message: WaitingGuestMessage, then: (text: string) => void) =>
-    decide.mutate({ message, status: 'sent' }, { onSuccess: () => then(fromGuest(message)) });
-
   if (links.isLoading) return <Loader2 className="h-5 w-5 animate-spin text-on-surface-variant" aria-label="Loading guest links" />;
   if (links.error || !links.data) return <p className="text-sm text-on-surface-variant">Guest links are not available for this chat.</p>;
   const { enabled, links: live, messages } = links.data;
@@ -111,9 +110,9 @@ export function GuestLinksPanel({ sessionId, onSend, onEdit }: {
         <p className="mt-1 whitespace-pre-wrap">{m.content}</p>
         <div className="mt-2 flex flex-wrap gap-2">
           <button type="button" className="rounded-full bg-primary px-3 py-1 text-on-primary disabled:opacity-50" disabled={decide.isPending}
-            onClick={() => take(m, onSend)}>Send</button>
+            onClick={() => decide.mutate({ message: m, status: 'sent' }, { onSuccess: onSent })}>Send</button>
           <button type="button" className="rounded-full border border-outline-variant px-3 py-1 disabled:opacity-50" disabled={decide.isPending}
-            onClick={() => take(m, onEdit)}>Edit first</button>
+            onClick={() => decide.mutate({ message: m, status: 'edit' }, { onSuccess: () => onEdit(fromGuest(m)) })}>Edit first</button>
           <button type="button" className="rounded-full px-3 py-1 text-on-surface-variant hover:bg-surface-container-high disabled:opacity-50" disabled={decide.isPending}
             onClick={() => decide.mutate({ message: m, status: 'dismissed' })}>Dismiss</button>
         </div>

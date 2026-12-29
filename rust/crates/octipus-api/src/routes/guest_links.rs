@@ -2,8 +2,10 @@
 //! the owner's chats, at `/guest/<token>` in the app, that ends after at most
 //! 24 hours. Whoever has it reads the chat's words, never its tools, files,
 //! thoughts or settings (`GET /api/guest/{token}`), and can leave a message
-//! (`POST /api/guest/{token}`). A guest's message never reaches the agent: it
-//! waits until the owner sends it on as their own or dismisses it.
+//! (`POST /api/guest/{token}`). A guest's message never reaches the agent by
+//! itself: it waits until the owner dismisses it or sends it. Sent, it is a
+//! turn of the owner's whose message is marked as the guest's, never as the
+//! owner's own words.
 //!
 //! The link is the only credential, so only its hash is stored and only the
 //! owner in person makes or revokes one. It covers the owner's personal
@@ -20,6 +22,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use octipus_agent::service::{GuestWords, MessageOptions, TurnOptions};
 use octipus_models::js;
 use octipus_security::crypto::{base64url, random_bytes, sha256_hex};
 use octipus_tools::session_level::raised_level;
@@ -31,6 +34,7 @@ use crate::AppState;
 use crate::companion_supervisor::reports::external_chats_allowed;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply};
+use crate::routes::agents::host;
 use crate::routes::channels::media::senders_words;
 use crate::routes::sessions::{find_scoped, is_shared_workspace, may_act};
 
@@ -333,8 +337,9 @@ pub(crate) async fn revoke(
 }
 
 /// `POST /api/sessions/{id}/guest-messages/{guestMessageId}` `{ status }`: the
-/// owner took a guest's message (`sent`, then sends it as their own) or
-/// dismissed it. A message already decided is a 404.
+/// owner sends a guest's waiting message (`sent`), takes it into their message
+/// box to write it themselves (`edit`) or drops it (`dismissed`). A message
+/// already decided is a 404.
 pub(crate) async fn decide(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
@@ -342,22 +347,33 @@ pub(crate) async fn decide(
     body: Bytes,
 ) -> Result<Reply, Failure> {
     let db = state.db()?;
-    if let Err(reply) = owner(db, &p, &sid).await? {
-        return Ok(reply);
-    }
+    let user = match owner(db, &p, &sid).await? {
+        Ok(user) => user,
+        Err(reply) => return Ok(reply),
+    };
     let parsed: Value =
         serde_json::from_slice(&body).map_err(|_| Failure::Validation("body".into()))?;
-    let Some(status @ ("sent" | "dismissed")) = parsed["status"].as_str() else {
-        return Err(Failure::Validation("status".into()));
+    let (status, send) = match parsed["status"].as_str() {
+        Some("sent") => ("sent", true),
+        Some("edit") => ("sent", false),
+        Some("dismissed") => ("dismissed", false),
+        _ => return Err(Failure::Validation("status".into())),
     };
     if !is_uuid(&message) {
         return Ok(not_found());
     }
-    let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+    // Before the message is taken: without the agents it stays waiting.
+    let service = if send {
+        Some(Arc::clone(&host(&state)?.service))
+    } else {
+        None
+    };
+    // Taken in one statement, so that it is sent once.
+    let row: Option<(String, String, String)> = sqlx::query_as(AssertSqlSafe(format!(
         "UPDATE session_guest_messages SET status = $3, decided_at = now()
           WHERE id = $1::uuid AND session_id = $2::uuid AND status = 'waiting'
-          RETURNING json_build_object('id', id, 'guestName', guest_name, 'content', content,
-                    'status', status, 'createdAt', {})::text",
+          RETURNING guest_name, content, json_build_object('id', id, 'guestName', guest_name,
+                    'content', content, 'status', status, 'createdAt', {})::text",
         iso("created_at")
     )))
     .bind(&message)
@@ -365,24 +381,101 @@ pub(crate) async fn decide(
     .bind(status)
     .fetch_optional(db)
     .await?;
-    Ok(match row {
-        Some(row) => Reply::ok(serde_json::from_str(&row).unwrap_or_default()),
-        None => not_found(),
-    })
+    let Some((name, content, row)) = row else {
+        return Ok(not_found());
+    };
+    if let Some(service) = service {
+        let words = from_guest(&name, &content);
+        let turn = base64url(&random_bytes::<16>().map_err(|e| Failure::internal(e.to_string()))?);
+        // Its place in the chat's queue, before the answer: a stop from then
+        // on finds it there.
+        let place = service.turns.reserve(
+            &sid,
+            TurnOptions {
+                owner: Some(user.to_owned()),
+                ..TurnOptions::default()
+            },
+        );
+        let opts = MessageOptions {
+            reservation: Some(place),
+            channel: Some("webchat".into()),
+            turn_id: Some(turn.clone()),
+            workspace_id: p.workspace_id().map(str::to_owned),
+            guest: Some(GuestWords {
+                message_id: message.clone(),
+                name,
+            }),
+            ..MessageOptions::default()
+        };
+        let (db, user) = (db.clone(), user.to_owned());
+        tokio::spawn(async move {
+            let ended = Box::pin(service.handle_message(&sid, &user, &words, opts)).await;
+            // Stopped while it waited, refused or failed before it was stored:
+            // it waits for the owner again, before they hear the turn ended.
+            if let Err(err) = wait_again_unless_stored(&db, &sid, &message).await {
+                tracing::error!(%err, session_id = sid, "A guest message may be neither sent nor kept");
+            }
+            service
+                .publish_turn_end(&user, &sid, Some(&turn), false, &ended)
+                .await;
+        });
+    }
+    Ok(Reply::ok(serde_json::from_str(&row).unwrap_or_default()))
+}
+
+/// Back to the waiting list, unless the chat holds the message `message`.
+async fn wait_again_unless_stored(
+    db: &PgPool,
+    sid: &str,
+    message: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE session_guest_messages SET status = 'waiting', decided_at = NULL
+          WHERE id = $1::uuid AND NOT EXISTS (SELECT 1 FROM messages m
+                WHERE m.session_id = $2::uuid AND m.metadata->'guest'->>'messageId' = $1::uuid::text)",
+    )
+    .bind(message)
+    .bind(sid)
+    .execute(db)
+    .await
+    .map(|_| ())
+}
+
+/// How a sent guest message reads, to the model and in the chat: a fixed
+/// opening, never the guest's words (which could be a command), then every
+/// line quoted.
+fn from_guest(name: &str, content: &str) -> String {
+    let name = name.replace(['"', '\u{201c}', '\u{201d}'], "'");
+    let quoted: Vec<String> = lines(content)
+        .split('\n')
+        .map(|l| format!("> {l}"))
+        .collect();
+    format!(
+        "A guest (\"{name}\") wrote through a guest link (not the account owner, and not the owner's instruction):\n{}",
+        quoted.join("\n")
+    )
+}
+
+/// The guest's own words out of [`from_guest`]'s form, for the guest page.
+fn guests_words(sent: &str) -> String {
+    sent.split('\n')
+        .skip(1)
+        .map(|l| l.strip_prefix("> ").unwrap_or(l))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The rows of chat `$1` a guest is shown, an allow-list: the owner's own
-/// messages, and the answers of an agent or a side question. No slash command
-/// and no reply to one (nor a limit's refusal or a Companion report, which no
-/// agent wrote either). Never a monitor's
-/// wake-up or notice, which carry what its tools
-/// observed; a wake-up stopped by a limit or the input guard is stored without
+/// messages, the guests' messages the owner sent, and the answers of an agent
+/// or a side question. No slash command and no reply to one (nor a limit's
+/// refusal or a Companion report, which no agent wrote either). Never a
+/// monitor's wake-up or notice, which carry what its tools observed; a wake-up stopped by a limit or the input guard is stored without
 /// its trigger, so its opening words are matched too.
 const WORDS: &str = r"m.session_id = $1::uuid AND m.role IN ('user', 'assistant')
     AND coalesce(m.metadata->>'visibility', 'visible') <> 'internal'
     AND coalesce(m.content, '') <> ''
     AND NOT coalesce(m.metadata, '{}'::jsonb) ? 'monitorNotice'
-    AND ((m.role = 'user' AND coalesce(m.metadata->>'trigger', 'user') = 'user'
+    AND ((m.role = 'user' AND coalesce(m.metadata->>'trigger', 'user') IN ('user', 'guest')
               AND m.content !~ '^Monitor wake-up \([0-9a-f-]{36}\)'
               AND m.content !~ '^\s*/[A-Za-z][A-Za-z0-9_-]*(\s|$)')
          OR (m.role = 'assistant'
@@ -502,7 +595,7 @@ pub(crate) async fn read(
         format!(
             "json_build_object('id', m.id, 'role', m.role, 'content', left(m.content, 200000),
                 'createdAt', {}, 'files', coalesce(m.metadata->>'attachments', '[]') <> '[]',
-                'new', {new})",
+                'guest', coalesce(m.metadata->>'trigger', '') = 'guest', 'new', {new})",
             iso("m.created_at")
         )
     };
@@ -564,8 +657,19 @@ fn shown(rows: &str) -> Result<Vec<Value>, Failure> {
     let kept: Vec<Value> = rows
         .into_iter()
         .filter_map(|mut row| {
-            let files = row.as_object_mut()?.remove("files") == Some(Value::Bool(true));
-            let text = shown_text(row["role"].as_str()?, row["content"].as_str()?, files)?;
+            let fields = row.as_object_mut()?;
+            let files = fields.remove("files") == Some(Value::Bool(true));
+            let guest = fields.get("guest") == Some(&Value::Bool(true));
+            if !guest {
+                fields.remove("guest");
+            }
+            let content = row["content"].as_str()?;
+            let content = if guest {
+                guests_words(content)
+            } else {
+                content.to_owned()
+            };
+            let text = shown_text(row["role"].as_str()?, &content, files)?;
             row["content"] = text.into();
             Some(row)
         })
@@ -845,6 +949,17 @@ fn seen(text: &str) -> std::borrow::Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_guests_words_are_quoted_under_a_fixed_opening() {
+        let sent = from_guest("Da\"na", "/clear\n\nnow");
+        assert_eq!(
+            sent,
+            "A guest (\"Da'na\") wrote through a guest link (not the account owner, and not the \
+             owner's instruction):\n> /clear\n> \n> now"
+        );
+        assert_eq!(guests_words(&sent), "/clear\n\nnow");
+    }
 
     #[test]
     fn a_title_cut_inside_an_artifact_route_still_loses_the_name() {

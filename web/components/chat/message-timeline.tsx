@@ -92,6 +92,8 @@ export interface ChatMessageData {
   messageId?: string;
   activityOnly?: boolean;
   monitorWake?: boolean;
+  /** A guest link's guest wrote it, under this name; the owner sent it. */
+  fromGuest?: string;
   /**
    * Images and speech the turn made for the person, shown under the answer:
    * live from the turn result's `media`, on reload from the row's
@@ -125,7 +127,7 @@ export type ResendMessage = (message: ChatMessageData, text: string) => Promise<
 
 /** Not a command, a view's answer or a room post: those are more than their text. */
 function isReplaceable(message: ChatMessageData): boolean {
-  return message.role === 'user' && !message.author && !message.inlineUiAction && !message.monitorWake
+  return message.role === 'user' && !message.author && !message.inlineUiAction && !message.monitorWake && !message.fromGuest
     && isStoredMessageId(message.id) && !message.content.startsWith('/');
 }
 
@@ -492,6 +494,9 @@ function MessageBubble({ message, retry, sessionId, untrusted, onOpenFile, onRes
     return (
       <div className="flex justify-end py-1.5 group" data-role="user" data-author={message.author?.name} data-pending={message.pending || undefined}>
         <div className="chat-user-message flex min-w-0 flex-col items-end gap-0.5">
+          {message.fromGuest && (
+            <span className="text-[10px] font-medium text-on-surface-variant px-1" data-testid="from-guest">from a guest · {message.fromGuest}</span>
+          )}
           {message.fromInlineUi && (
             <span className="text-[10px] text-on-surface-variant px-1" data-testid="from-inline-ui">from an interactive answer</span>
           )}

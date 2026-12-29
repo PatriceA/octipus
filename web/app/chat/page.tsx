@@ -45,7 +45,7 @@ import { launcherSessionsKey, launcherSessionsQuery, useLauncherSessions } from 
 import MonitorPanel from '@/components/chat/monitor-panel';
 import LearningPanel from '@/components/chat/learning-panel';
 import { HandOver } from '@/components/chat/hand-over';
-import { GuestLinksPanel, useGuestLinks } from '@/components/chat/guest-links';
+import { GuestLinksPanel, guestLinksKey, useGuestLinks } from '@/components/chat/guest-links';
 import DistillNudge from '@/components/chat/distill-nudge';
 import { ScheduleProposal } from '@/components/chat/schedule-proposal';
 import WorkPlanPanel from '@/components/chat/work-plan-panel';
@@ -140,6 +140,8 @@ interface HistoryRow {
     inlineUiProvenance?: { id: string };
     inlineUiAction?: Pick<InlineUiViewAction, 'blockId' | 'name' | 'context'>;
     attachments?: unknown; mcpApps?: unknown;
+    /** A guest of a guest link wrote this message, and the owner sent it. */
+    guest?: { name?: string };
   } | null;
 }
 
@@ -214,6 +216,7 @@ function historyMessage(m: HistoryRow): ChatMessageData {
     ...(m.metadata?.kind === 'progress' && { activityOnly: true }),
     ...(m.metadata?.limit && { metadata: { limit: m.metadata.limit } }),
     ...(isMonitorWake(m.role, m.content, m.metadata?.trigger) && { monitorWake: true }),
+    ...(m.metadata?.guest && { fromGuest: m.metadata.guest.name ?? 'Guest' }),
     // Sent from an interactive answer's suggestion: its chip.
     ...((m.metadata?.inlineUiProvenance || m.metadata?.inlineUiAction) && { fromInlineUi: true }),
     // An answer from a view's button: its values under the bubble.
@@ -1662,6 +1665,8 @@ export default function ChatPage() {
     switch (event.type) {
       case 'chat.response': {
         const result = (payload.response ?? {}) as Record<string, any>;
+        // A guest's message the turn did not store waits again.
+        if (sid) void queryClient.invalidateQueries({ queryKey: guestLinksKey(sid) });
         // The turn ended: what it took as steers was handled by it, or is
         // run next by the server; none waits to be read any more.
         if (sid && (!payload.turnId || !keptTurnsRef.current.has(payload.turnId))) {
@@ -1722,6 +1727,7 @@ export default function ChatPage() {
       }
 
       case 'chat.error': {
+        if (sid) void queryClient.invalidateQueries({ queryKey: guestLinksKey(sid) });
         // A kept message cancelled before it ran (deleted, or dropped by a
         // stop, here or in another tab): not the running turn's error, which goes on.
         const keptOnly = payload.cancelled === true && typeof payload.turnId === 'string' && keptTurnsRef.current.has(payload.turnId);
@@ -3141,8 +3147,7 @@ export default function ChatPage() {
         {tool === 'plan' && <WorkPlanPanel sessionId={activeSessionId} running={isLoading} onPlanMode={enabled => { void sendMessage(enabled ? '/plan on' : '/plan off'); }} />}
         {tool === 'skills' && <SkillUsage sessionId={activeSessionId} running={isLoading} />}
         {tool === 'monitor' && <MonitorPanel sessionId={activeSessionId} />}
-        {tool === 'guests' && <GuestLinksPanel sessionId={activeSessionId}
-          onSend={text => { closeTools(); void sendMessage(text, undefined, { onUnsent: () => composerRef.current?.appendText(text) }); }}
+        {tool === 'guests' && <GuestLinksPanel sessionId={activeSessionId} onSent={closeTools}
           onEdit={text => { closeTools(); composerRef.current?.appendText(text); }} />}
         {tool === 'handover' && <HandOver key={activeSessionId} sessionId={activeSessionId} messages={messages} hasOlder={!!older} workspaceKind={activeWorkspace?.kind}
           running={isLoading} onSend={text => { closeTools(); void sendMessage(text); }} />}

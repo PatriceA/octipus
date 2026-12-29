@@ -312,7 +312,7 @@ async fn a_guests_message_waits_for_the_owner() {
         "POST",
         &message,
         Some("alice"),
-        json!({ "status": "sent" }),
+        json!({ "status": "edit" }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
