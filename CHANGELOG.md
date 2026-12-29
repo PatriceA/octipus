@@ -322,6 +322,8 @@ native installer no longer has to build from source.
 - **Browser tools keep off Octipus itself.** The tools that work in your own
   signed-in browser refuse every tab, frame and address that shows Octipus, also
   after a redirect and whatever you allowed, and never return its session cookie.
+  That covers the ports `docker-compose.yml` publishes, IP addresses and names of
+  your own network; set `PUBLIC_URL` if you open Octipus under a public name.
   Update, then reload the browser extension (2.3.0, Chrome 106 or newer). See
   [BROWSER-EXTENSION.md](docs/BROWSER-EXTENSION.md#security).
 

@@ -32,7 +32,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::AbortHandle;
 
 pub use backend::{AuthUser, GatewayBackend, PgBackend};
-pub use bridge::{BrowserBridge, DEFAULT_COMMAND_TIMEOUT};
+pub use bridge::BrowserBridge;
 pub(crate) use ws::{bridge_socket, gateway_socket};
 
 /// The route groups the joint cutover (c9764a53) moved from Node to this

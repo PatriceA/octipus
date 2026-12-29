@@ -244,19 +244,13 @@ fn forward_bridge_result(
     socket_id: u64,
     frame: &Value,
 ) {
-    bridge.result(
-        socket_id,
-        &frame["id"],
-        frame.get("result"),
-        frame.get("error"),
-        || {
-            tools.handle_result(
-                frame["id"].as_str().unwrap_or_default(),
-                frame.get("result").cloned().unwrap_or(Value::Null),
-                frame["error"].as_str(),
-            );
-        },
-    );
+    bridge.result(socket_id, || {
+        tools.handle_result(
+            frame["id"].as_str().unwrap_or_default(),
+            frame.get("result").cloned().unwrap_or(Value::Null),
+            frame["error"].as_str(),
+        );
+    });
 }
 
 /// Send `frame` to the user's web app tabs; how many there were.
@@ -348,8 +342,8 @@ async fn run_bridge(
             match parsed["type"].as_str() {
                 Some("connect") if !registered => {
                     let info = super::bridge::connect_info(&parsed, user.as_deref());
-                    bridge.register(socket_id, tx.clone(), info.clone(), || {
-                        tools.register_connection(text_frames(tx.clone()), info);
+                    bridge.register(socket_id, tx.clone(), &info, || {
+                        tools.register_connection(text_frames(tx.clone()), info.clone());
                     });
                     registered = true;
                     let _ = tx.send(Outbound::Text(json!({ "type": "connected" }).to_string()));

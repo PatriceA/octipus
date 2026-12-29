@@ -1,28 +1,21 @@
 //! `src/api/browser-bridge.ts` and `user-sockets.ts`: the one browser
-//! extension connection, commands to it with their pending results, and the
-//! per-user list of such sockets closed on an account change.
+//! extension connection and the per-user list of such sockets closed on an
+//! account change. Commands go through
+//! [`octipus_tools::browser_ext::BrowserBridge`] alone, which keeps them off
+//! Octipus itself.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc::UnboundedSender;
-use tokio::sync::oneshot;
 
 use super::{Outbound, lock};
-
-/// `DEFAULT_TIMEOUT` of `sendCommand`.
-pub const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
-
-type Pending = oneshot::Sender<Result<Value, String>>;
 
 #[derive(Default)]
 struct BridgeState {
     /// The connected extension socket: its id and sender.
     socket: Option<(u64, UnboundedSender<Outbound>)>,
-    pending: HashMap<String, Pending>,
-    info: Map<String, Value>,
     last_tab: Option<Value>,
 }
 
@@ -51,17 +44,15 @@ impl BrowserBridge {
         &self,
         socket: u64,
         tx: UnboundedSender<Outbound>,
-        info: Map<String, Value>,
+        info: &Map<String, Value>,
         replace_tool_socket: impl FnOnce(),
     ) {
         let mut s = lock(&self.state);
         if let Some((_, old)) = s.socket.take() {
             let _ = old.send(Outbound::Close(4001, "Replaced by new connection".into()));
-            reject_all(&mut s.pending, "Browser extension reconnected");
         }
         tracing::info!(version = ?info.get("version"), tab_count = ?info.get("tabCount"), "Browser extension connected");
         s.socket = Some((socket, tx));
-        s.info = info;
         // Keep the gateway and tool views of the active socket in sync.
         replace_tool_socket();
     }
@@ -76,37 +67,19 @@ impl BrowserBridge {
             return;
         }
         s.socket = None;
-        reject_all(&mut s.pending, "Browser extension disconnected");
         disconnect_tools();
         tracing::info!("Browser extension disconnected");
     }
 
-    /// `handleResult`.
-    pub(crate) fn result(
-        &self,
-        socket: u64,
-        id: &Value,
-        result: Option<&Value>,
-        error: Option<&Value>,
-        forward_tools: impl FnOnce(),
-    ) {
-        let Some(id) = id.as_str() else { return };
-        let mut s = lock(&self.state);
+    /// `handleResult`: `forward` it if it is of the active connection.
+    pub(crate) fn result(&self, socket: u64, forward: impl FnOnce()) {
+        let s = lock(&self.state);
         if s.socket
             .as_ref()
-            .is_none_or(|(active, _)| *active != socket)
+            .is_some_and(|(active, _)| *active == socket)
         {
-            return;
+            forward();
         }
-        forward_tools();
-        let Some(tx) = s.pending.remove(id) else {
-            return;
-        };
-        let outcome = match error.filter(|e| super::connections::js_truthy(e)) {
-            Some(e) => Err(e.as_str().map_or_else(|| e.to_string(), str::to_owned)),
-            None => Ok(result.cloned().unwrap_or(Value::Null)),
-        };
-        let _ = tx.send(outcome);
     }
 
     /// `handleTabUpdate`.
@@ -118,51 +91,6 @@ impl BrowserBridge {
         {
             s.last_tab = tab.cloned();
         }
-    }
-
-    /// `sendCommand`: run a command in the extension and wait for its result.
-    ///
-    /// # Errors
-    /// Not connected, a send failure, the extension's error or the timeout.
-    pub async fn send_command(
-        &self,
-        command: &str,
-        params: Value,
-        timeout: Duration,
-    ) -> Result<Value, String> {
-        let id = octipus_security::crypto::generate_token::<16>()
-            .map_err(|e| format!("Failed to send command: {e}"))?;
-        let (tx, rx) = oneshot::channel();
-        {
-            let mut s = lock(&self.state);
-            let Some((_, socket)) = &s.socket else {
-                return Err("Browser extension is not connected. Open Chromium with Octipus extension installed.".into());
-            };
-            let frame =
-                json!({ "type": "command", "id": id, "command": command, "params": params });
-            if socket.send(Outbound::Text(frame.to_string())).is_err() {
-                return Err("Failed to send command: socket closed".into());
-            }
-            s.pending.insert(id.clone(), tx);
-        }
-        match tokio::time::timeout(timeout, rx).await {
-            Ok(Ok(outcome)) => outcome,
-            Ok(Err(_)) => Err("Browser extension disconnected".into()),
-            Err(_) => {
-                lock(&self.state).pending.remove(&id);
-                Err(format!(
-                    "Browser command \"{command}\" timed out after {}ms",
-                    timeout.as_millis()
-                ))
-            }
-        }
-    }
-
-    /// `getStatus`.
-    #[must_use]
-    pub fn status(&self) -> Value {
-        let s = lock(&self.state);
-        json!({ "connected": s.socket.is_some(), "extensionInfo": s.info, "pendingCommands": s.pending.len() })
     }
 
     /// `trackUserSocket`, then the account-change re-check. Tracking first
@@ -203,12 +131,6 @@ impl BrowserBridge {
             }
         }
         ids.len()
-    }
-}
-
-fn reject_all(pending: &mut HashMap<String, Pending>, reason: &str) {
-    for (_, tx) in pending.drain() {
-        let _ = tx.send(Err(reason.to_owned()));
     }
 }
 
@@ -284,7 +206,9 @@ pub(crate) fn connect_info(parsed: &Value, user_id: Option<&str>) -> Map<String,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use octipus_tools::own_address::OwnAddresses;
     use std::sync::Arc;
+    use std::time::Duration;
     use tokio::sync::mpsc::unbounded_channel;
 
     #[test]
@@ -308,55 +232,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn command_round_trip_and_replacement() {
-        let bridge = Arc::new(BrowserBridge::default());
-        assert!(
-            bridge
-                .send_command("x", json!({}), Duration::from_millis(10))
-                .await
-                .unwrap_err()
-                .starts_with("Browser extension is not connected")
-        );
-        let (tx, mut rx) = unbounded_channel();
-        bridge.register(1, tx, Map::new(), || {});
-        let b = Arc::clone(&bridge);
-        let call = tokio::spawn(async move {
-            b.send_command("tabs", json!({"a": 1}), DEFAULT_COMMAND_TIMEOUT)
-                .await
-        });
-        let Some(Outbound::Text(frame)) = rx.recv().await else {
-            panic!("no command frame")
-        };
-        let frame: Value = serde_json::from_str(&frame).unwrap();
-        assert_eq!(frame["command"], "tabs");
-        bridge.result(1, &frame["id"], Some(&json!([1])), None, || {});
-        assert_eq!(call.await.unwrap(), Ok(json!([1])));
-        // A new extension socket closes the old one.
-        let (tx2, _rx2) = unbounded_channel();
-        bridge.register(2, tx2, Map::new(), || {});
-        assert_eq!(
-            rx.recv().await,
-            Some(Outbound::Close(4001, "Replaced by new connection".into()))
-        );
-        let err = bridge
-            .send_command("x", json!({}), Duration::from_millis(20))
-            .await
-            .unwrap_err();
-        assert_eq!(err, "Browser command \"x\" timed out after 20ms");
-    }
-
-    #[tokio::test]
     async fn stale_socket_cleanup_and_results_leave_replacement_browser_working() {
         let bridge = BrowserBridge::default();
         let tools = Arc::new(octipus_tools::browser_ext::BrowserBridge::default());
         let (old_tx, mut old_rx) = unbounded_channel();
         let (old_tools, _old_requests) = unbounded_channel();
-        bridge.register(1, old_tx, Map::new(), || {
+        bridge.register(1, old_tx, &Map::new(), || {
             tools.register_connection(old_tools, Map::new());
         });
         let (new_tx, _new_rx) = unbounded_channel();
         let (new_tools, mut requests) = unbounded_channel();
-        bridge.register(2, new_tx, Map::new(), || {
+        bridge.register(2, new_tx, &Map::new(), || {
             tools.register_connection(new_tools, Map::new());
         });
         assert!(matches!(old_rx.try_recv(), Ok(Outbound::Close(4001, _))));
@@ -364,7 +250,12 @@ mod tests {
         let tools_for_call = Arc::clone(&tools);
         let pending = tokio::spawn(async move {
             tools_for_call
-                .send_command("observe", json!({}), DEFAULT_COMMAND_TIMEOUT)
+                .send_command(
+                    "observe",
+                    json!({}),
+                    Duration::from_secs(30),
+                    &OwnAddresses::default(),
+                )
                 .await
         });
         let frame = tokio::time::timeout(Duration::from_secs(2), requests.recv())
@@ -377,10 +268,10 @@ mod tests {
         bridge.disconnect(3, || tools.handle_disconnect());
         assert!(bridge.connected() && tools.status().connected);
         let id = request["id"].as_str().unwrap();
-        bridge.result(1, &request["id"], None, None, || {
+        bridge.result(1, || {
             tools.handle_result(id, json!("stale"), None);
         });
-        bridge.result(2, &request["id"], None, None, || {
+        bridge.result(2, || {
             tools.handle_result(id, json!("current"), None);
         });
         assert_eq!(pending.await.unwrap(), Ok(json!("current")));

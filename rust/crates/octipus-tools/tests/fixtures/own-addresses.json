@@ -1,0 +1,88 @@
+[
+  {
+    "configured": ["https://Octi.Example.com/app", "http://localhost:3001", "192.168.7.7:8080", "*", "", "https://*.example.org"],
+    "sent": {
+      "ports": [3005],
+      "origins": [
+        { "host": "octi.example.com", "port": 443 },
+        { "host": "localhost", "port": 3001 },
+        { "host": "192.168.7.7", "port": 8080 }
+      ]
+    },
+    "own": [
+      "http://localhost:3005/chat",
+      "HTTP://LOCALHOST.:3005",
+      "http://app.localhost:3005",
+      "http://127.0.0.1:3005",
+      "http://127.1:3005",
+      "http://0x7f000001:3005",
+      "http://2130706433:3005",
+      "http://[::1]:3005",
+      "http://[::]:3005",
+      "http://[::ffff:127.0.0.1]:3005",
+      "http://[::ffff:c0a8:114]:3005",
+      "http://0.0.0.0:3005",
+      "http://192.168.1.20:3005",
+      "https://192.168.1.20:3005",
+      "http://203.0.113.5:3005",
+      "http://[fd00::12]:3005",
+      "http://user@mybox.lan:3005",
+      "http://mybox:3005",
+      "http://mybox.local.:3005",
+      "http://mybox.tail1234.ts.net:3005",
+      "http://octi.example.com:3005",
+      "http://127.0.0.1:3001",
+      "http://[::1]:3001",
+      "http://192.168.7.7:8080/",
+      "http://[::ffff:192.168.7.7]:8080/",
+      "https://octi.example.com",
+      "https://OCTI.example.com.:443/a",
+      "http://octi.example.com",
+      "ws://localhost:3005/ws",
+      "blob:http://localhost:3005/2f1c",
+      "view-source:https://octi.example.com/",
+      "view-source:localhost:3005",
+      "localhost:3005",
+      " LocalHost:3005/chat ",
+      "127.0.0.1:3005",
+      "[::1]:3005",
+      "//localhost:3005",
+      "octi.example.com",
+      "octi.example.com/chat"
+    ],
+    "other": [
+      "https://example.com",
+      "https://octi.example.com.evil.net",
+      "https://example.org",
+      "http://staging.example.net:3005",
+      "http://localhost.example.net:3005",
+      "http://localhost:8080",
+      "http://192.168.1.20/",
+      "http://mybox.lan:3001",
+      "http://octi.example.com:8443",
+      "example.com",
+      "localhost",
+      "about:blank",
+      "about:srcdoc",
+      "chrome://settings",
+      "file:///home/me/localhost:3005",
+      "data:text/html,http://localhost:3005",
+      "null",
+      ""
+    ]
+  },
+  {
+    "configured": [],
+    "sent": { "ports": [80], "origins": [] },
+    "own": ["http://127.0.0.1/", "http://localhost", "localhost", "http://192.168.1.20/", "http://mybox/"],
+    "other": [
+      "http://example.com/",
+      "https://localhost/",
+      "http://localhost:3005/",
+      "example.com",
+      "chrome://settings",
+      "about:blank",
+      ""
+    ]
+  }
+]

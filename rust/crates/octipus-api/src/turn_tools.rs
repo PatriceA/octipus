@@ -622,12 +622,12 @@ fn browser_ext(
     workspace: &WorkspaceConfig,
     host: &InstallHost,
     db: &PgPool,
-) -> Arc<dyn ToolGroup> {
+) -> Arc<BrowserExt<tool_hosts::browser_ext::ApiBrowserExt>> {
     let mut cached = BROWSER_EXT.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((k, group)) = cached.as_ref()
         && *k == workspace.root_path
     {
-        return Arc::clone(group) as Arc<dyn ToolGroup>;
+        return Arc::clone(group);
     }
     let group = Arc::new(BrowserExt::new(
         Arc::clone(state.tool_bridge()),
@@ -699,8 +699,9 @@ async fn extra_groups(
         Ok(artifacts) => groups.push(Arc::new(artifacts)),
         Err(err) => tracing::warn!(err, "artifact tools unavailable"),
     }
-    groups.push(browser_ext(state, workspace, host, db));
-    let mut visual = Visual::new(browser, Arc::clone(state.tool_bridge()), host.clone());
+    let extension = browser_ext(state, workspace, host, db);
+    let mut visual = Visual::new(browser, Arc::clone(&extension) as _, host.clone());
+    groups.push(extension);
     if let Some(j) = judge(policy, "visual", "fetch", db) {
         visual = visual.with_egress(j);
     }

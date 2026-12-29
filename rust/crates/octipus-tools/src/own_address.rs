@@ -1,8 +1,11 @@
 //! The addresses this install itself is used at. The tools that act in a
 //! person's signed-in browser keep off them: there a click is the person's
 //! own, also on an approval.
+//!
+//! The browser extension has the same rules (`browser-extension/background.js`);
+//! `tests/fixtures/own-addresses.json` holds the examples both are tested with.
 
-use std::net::{IpAddr, UdpSocket};
+use std::net::IpAddr;
 
 use serde_json::{Value, json};
 use url::{Host, Url};
@@ -10,6 +13,21 @@ use url::{Host, Url};
 /// The name of the session cookie; a cookie whose name holds it is one, as the
 /// sign-in reads it.
 const SESSION_COOKIE: &str = "session_token";
+
+/// Endings of names that only a home, an office or a private network gives.
+const LOCAL_NAMES: [&str; 11] = [
+    ".localhost",
+    ".local",
+    ".localdomain",
+    ".lan",
+    ".home",
+    ".home.arpa",
+    ".internal",
+    ".intranet",
+    ".corp",
+    ".fritz.box",
+    ".ts.net",
+];
 
 /// Whether a cookie of this name carries an Octipus session.
 #[must_use]
@@ -35,6 +53,15 @@ fn address(url: &str) -> Option<(String, u16)> {
     {
         text = rest;
     }
+    web_address(text).or_else(|| {
+        // A browser completes `localhost:3005` to an address.
+        (!text.contains("://"))
+            .then(|| web_address(&format!("http://{text}")))
+            .flatten()
+    })
+}
+
+fn web_address(text: &str) -> Option<(String, u16)> {
     let url = Url::parse(text).ok()?;
     if !matches!(url.scheme(), "http" | "https" | "ws" | "wss") {
         return None;
@@ -56,12 +83,13 @@ fn loopback(host: &str) -> bool {
             .is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified())
 }
 
-/// Whether `host` is an address of this machine: only those can be bound.
-fn of_this_machine(host: &str) -> bool {
-    loopback(host)
-        || host
-            .parse::<IpAddr>()
-            .is_ok_and(|ip| UdpSocket::bind((ip, 0)).is_ok())
+/// Whether `host` can be this machine without being configured: an IP address
+/// or a name no public site has. In a container the server does not know which
+/// addresses lead to it.
+fn unnamed(host: &str) -> bool {
+    !host.contains('.')
+        || host.parse::<IpAddr>().is_ok()
+        || LOCAL_NAMES.iter().any(|end| host.ends_with(end))
 }
 
 impl OwnAddresses {
@@ -71,7 +99,11 @@ impl OwnAddresses {
     pub fn new<'a>(ports: Vec<u16>, configured: impl IntoIterator<Item = &'a str>) -> Self {
         Self {
             ports,
-            origins: configured.into_iter().filter_map(address).collect(),
+            origins: configured
+                .into_iter()
+                .filter_map(address)
+                .filter(|(host, _)| !host.contains('*'))
+                .collect(),
         }
     }
 
@@ -86,12 +118,14 @@ impl OwnAddresses {
         let Some((host, port)) = address(url) else {
             return false;
         };
-        let web = matches!(port, 80 | 443);
-        // Its own port is Octipus at whatever name the browser reaches it;
-        // the two web ports are everybody's.
-        if self.ports.contains(&port) && (!web || of_this_machine(&host)) {
+        // A public name on one of its ports is somebody else's, unless it is
+        // configured.
+        if self.ports.contains(&port)
+            && (unnamed(&host) || self.origins.iter().any(|(own, _)| *own == host))
+        {
             return true;
         }
+        let web = matches!(port, 80 | 443);
         self.origins.iter().any(|(own, own_port)| {
             if loopback(own) {
                 loopback(&host) && port == *own_port
@@ -117,60 +151,33 @@ impl OwnAddresses {
 mod tests {
     use super::*;
 
+    /// The extension passes the same examples
+    /// (`scripts/browser-extension.test.ts`).
     #[test]
     fn every_spelling_of_an_own_address_is_known() {
-        let own = OwnAddresses::new(
-            vec![3005],
-            [
-                "https://Octi.Example.com/app",
-                "http://localhost:3001",
-                "*",
-                "",
-            ],
-        );
-        for url in [
-            "http://localhost:3005/chat",
-            "HTTP://LOCALHOST.:3005",
-            "http://app.localhost:3005",
-            "http://127.0.0.1:3005",
-            "http://127.1:3005",
-            "http://0x7f000001:3005",
-            "http://[::1]:3005",
-            "http://[::ffff:127.0.0.1]:3005",
-            "http://0.0.0.0:3005",
-            "http://192.168.1.20:3005",
-            "http://user@mybox.lan:3005",
-            "http://127.0.0.1:3001",
-            "https://octi.example.com",
-            "https://OCTI.example.com.:443/a",
-            "http://octi.example.com",
-            "blob:http://localhost:3005/2f1c",
-            "view-source:https://octi.example.com/",
-        ] {
-            assert!(own.holds(url), "{url}");
+        let table: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/own-addresses.json")).unwrap();
+        let texts = |v: &Value| -> Vec<String> {
+            let list = v.as_array().unwrap().iter();
+            list.map(|t| t.as_str().unwrap().to_owned()).collect()
+        };
+        for install in table.as_array().unwrap() {
+            let ports = install["sent"]["ports"].as_array().unwrap();
+            let own = OwnAddresses::new(
+                ports
+                    .iter()
+                    .map(|p| u16::try_from(p.as_u64().unwrap()).unwrap())
+                    .collect(),
+                texts(&install["configured"]).iter().map(String::as_str),
+            );
+            assert_eq!(own.to_json(), install["sent"]);
+            for url in texts(&install["own"]) {
+                assert!(own.holds(&url), "{url}");
+            }
+            for url in texts(&install["other"]) {
+                assert!(!own.holds(&url), "{url}");
+            }
         }
-        for url in [
-            "https://example.com",
-            "https://octi.example.com.evil.net",
-            "http://localhost:8080",
-            "http://octi.example.com:8443",
-            "about:blank",
-            "chrome://settings",
-            "data:text/html,http://localhost:3005",
-            "",
-        ] {
-            assert!(!own.holds(url), "{url}");
-        }
-    }
-
-    #[test]
-    fn a_web_port_is_own_only_on_this_machine() {
-        let own = OwnAddresses::new(vec![80], []);
-        assert!(own.holds("http://127.0.0.1/"));
-        assert!(own.holds("http://localhost"));
-        assert!(!own.holds("http://example.com/"));
-        // TEST-NET-1: no machine has it.
-        assert!(!own.holds("http://192.0.2.1/"));
     }
 
     #[test]

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use octipus_tools::browser_ext::BrowserBridge;
 use octipus_tools::egress_proxy::{self, ProxyOptions};
 use octipus_tools::git::Denial;
+use octipus_tools::own_address::OwnAddresses;
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
@@ -33,7 +34,11 @@ async fn bridge_correlates_out_of_order_replies_and_ignores_unknown_and_duplicat
     bridge.register_connection(tx, Map::new());
     let send = |command: &'static str| {
         let bridge = bridge.clone();
-        tokio::spawn(async move { bridge.send_command(command, json!({}), DEADLINE).await })
+        tokio::spawn(async move {
+            bridge
+                .send_command(command, json!({}), DEADLINE, &OwnAddresses::default())
+                .await
+        })
     };
     let first = send("click");
     let a = frame(&mut rx).await;
@@ -62,7 +67,7 @@ async fn bridge_late_replies_cannot_answer_next_command_and_failed_sends_leave_n
     let (tx, mut rx) = mpsc::unbounded_channel();
     bridge.register_connection(tx, Map::new());
     let old = bridge
-        .send_command("click", json!({}), Duration::ZERO)
+        .send_command("click", json!({}), Duration::ZERO, &OwnAddresses::default())
         .await;
     let a = frame(&mut rx).await;
     assert_eq!(
@@ -71,7 +76,10 @@ async fn bridge_late_replies_cannot_answer_next_command_and_failed_sends_leave_n
     );
     assert_eq!(bridge.status().pending_commands, 0);
     let b = bridge.clone();
-    let next = tokio::spawn(async move { b.send_command("click", json!({}), DEADLINE).await });
+    let next = tokio::spawn(async move {
+        b.send_command("click", json!({}), DEADLINE, &OwnAddresses::default())
+            .await
+    });
     let request = frame(&mut rx).await;
     bridge.handle_result(a["id"].as_str().unwrap(), json!("stale"), None);
     assert_eq!(bridge.status().pending_commands, 1);
@@ -80,7 +88,7 @@ async fn bridge_late_replies_cannot_answer_next_command_and_failed_sends_leave_n
     drop(rx);
     assert_eq!(
         bridge
-            .send_command("click", json!({}), DEADLINE)
+            .send_command("click", json!({}), DEADLINE, &OwnAddresses::default())
             .await
             .unwrap_err(),
         "Failed to send command: channel closed"
@@ -109,7 +117,7 @@ async fn bridge_roundtrip_benchmark() {
     for i in 0..1_000 {
         assert_eq!(
             bridge
-                .send_command("click", json!({"i": i}), DEADLINE)
+                .send_command("click", json!({"i": i}), DEADLINE, &OwnAddresses::default())
                 .await
                 .unwrap(),
             json!({"i": i})
@@ -284,7 +292,10 @@ async fn bridge_cancelled_command_leaves_no_pending_entry() {
     let (tx, mut rx) = mpsc::unbounded_channel();
     bridge.register_connection(tx, Map::new());
     let b = bridge.clone();
-    let task = tokio::spawn(async move { b.send_command("click", json!({}), DEADLINE).await });
+    let task = tokio::spawn(async move {
+        b.send_command("click", json!({}), DEADLINE, &OwnAddresses::default())
+            .await
+    });
     frame(&mut rx).await;
     assert_eq!(bridge.status().pending_commands, 1);
     task.abort();

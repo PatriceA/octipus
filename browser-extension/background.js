@@ -255,31 +255,52 @@ async function executeCommandNow(command, params, own) {
 const OWN_PAGE = 'This is Octipus itself. The browser tools do not act on it, whatever is allowed: only a person uses it there. For another page open a new tab, or name the tabId.';
 let ownAddresses = { ports: [], origins: [] };
 
-/** The host in its one spelling and the port, or null for no web address. */
+/** Endings of names that only a home, an office or a private network gives. */
+const LOCAL_NAMES = ['.localhost', '.local', '.localdomain', '.lan', '.home', '.home.arpa', '.internal', '.intranet', '.corp', '.fritz.box', '.ts.net'];
+
+/** The host in its one spelling and the port, or null for no web address.
+ *  The server has the same rules: rust/crates/octipus-tools/src/own_address.rs. */
 function addressOf(text) {
+  const bare = String(text || '').trim().replace(/^((blob|view-source|filesystem):)+/i, '');
+  // A browser completes `localhost:3005` to an address.
+  return webAddress(bare) || (bare.includes('://') ? null : webAddress(`http://${bare}`));
+}
+
+function webAddress(text) {
   let url;
   try {
-    url = new URL(String(text || '').trim().replace(/^((blob|view-source|filesystem):)+/i, ''));
+    url = new URL(text);
   } catch {
     return null;
   }
   const port = { 'http:': 80, 'ws:': 80, 'https:': 443, 'wss:': 443 }[url.protocol];
   if (!port) return null;
-  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  let host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);
+  if (mapped) {
+    const [high, low] = mapped.slice(1).map((part) => parseInt(part, 16));
+    host = [high >> 8, high & 255, low >> 8, low & 255].join('.');
+  }
   return { host, port: Number(url.port) || port };
 }
 
 function isLoopback(host) {
   return host === 'localhost' || host.endsWith('.localhost') || /^127\.\d+\.\d+\.\d+$/.test(host)
-    || host === '0.0.0.0' || host === '::' || host === '::1' || /^::ffff:7f[0-9a-f]{2}:/.test(host);
+    || host === '0.0.0.0' || host === '::' || host === '::1';
+}
+
+/** Whether a host can be the server's machine without being configured: an IP
+ *  address or a name no public site has. */
+function isUnnamed(host) {
+  return !host.includes('.') || /^\d+\.\d+\.\d+\.\d+$/.test(host) || LOCAL_NAMES.some((end) => host.endsWith(end));
 }
 
 function isOwn(text) {
   const at = addressOf(text);
   if (!at) return false;
-  const web = at.port === 80 || at.port === 443;
-  if (ownAddresses.ports.includes(at.port) && (!web || isLoopback(at.host))) return true;
   const origins = [...ownAddresses.origins, addressOf(backendUrl)].filter(Boolean);
+  if (ownAddresses.ports.includes(at.port) && (isUnnamed(at.host) || origins.some((own) => own.host === at.host))) return true;
+  const web = at.port === 80 || at.port === 443;
   return origins.some((own) => isLoopback(own.host)
     ? isLoopback(at.host) && at.port === own.port
     : at.host === own.host && (web || at.port === own.port));
@@ -303,7 +324,9 @@ async function keepOffOwn(tab) {
   } catch {
     // A page no script may enter (chrome://, an error page).
   }
-  if (frames.some((f) => (f.result || []).some(isOwn))) throw new Error(OWN_PAGE);
+  // The origin of a sandboxed frame reads 'null'.
+  const shown = frames.flatMap((f) => f.result || []).filter((text) => text !== 'null');
+  if (shown.some(isOwn)) throw new Error(OWN_PAGE);
   tab.checkedDocument = frames.find((f) => f.frameId === 0)?.documentId;
   return tab;
 }

@@ -25,11 +25,26 @@ pub(crate) struct ApiBrowserExt {
     pub(crate) db: PgPool,
 }
 
+/// The port in `value` as compose publishes it: `3015`, `127.0.0.1:3015` or
+/// `[::1]:3015`.
+fn published_port(key: &str, value: &str) -> Option<u16> {
+    let port = value.rsplit(':').next().unwrap_or_default().trim();
+    let port = port.parse().ok();
+    if port.is_none() && !value.trim().is_empty() {
+        tracing::warn!(
+            key,
+            value,
+            "Not a port: the browser tools do not know Octipus there"
+        );
+    }
+    port
+}
+
 /// Where this install is used: the port it listens on and every address and
 /// origin it is configured with.
 fn addresses(settings: &Settings, env: &Env) -> OwnAddresses {
     let set = &settings.service;
-    let published = |key: &str| env.get(key).and_then(|port| port.parse().ok());
+    let published = |key: &str| env.get(key).and_then(|value| published_port(key, value));
     let ports = [
         set.get("api.port")
             .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
@@ -54,8 +69,15 @@ fn addresses(settings: &Settings, env: &Env) -> OwnAddresses {
         ]
         .into_iter()
         .flatten()
-        // The origins the web app may be served from.
-        .chain(settings.cors_origins.iter().map(String::as_str)),
+        // The origins the web app may be served from; the built-in one is a
+        // guess that says nothing about this install.
+        .chain(
+            settings
+                .cors_origins
+                .iter()
+                .filter(|_| settings.cors_origins_set)
+                .map(String::as_str),
+        ),
     )
 }
 
@@ -178,7 +200,7 @@ mod tests {
         .map(|(k, v, t)| (k.to_owned(), v.to_owned(), t.to_owned()));
         let env = Env::from([
             ("API_PORT".to_owned(), "4006".to_owned()),
-            ("OCTIPUS_API_PORT".to_owned(), "4015".to_owned()),
+            ("OCTIPUS_API_PORT".to_owned(), "127.0.0.1:4015".to_owned()),
             ("OCTIPUS_WEB_PORT".to_owned(), "4017".to_owned()),
             (
                 "PUBLIC_URL".to_owned(),
@@ -204,5 +226,41 @@ mod tests {
         let env = Env::default();
         let own = addresses(&Settings::resolve(&[], &env), &env);
         assert!(own.holds("http://localhost:3000/"));
+        // The built-in CORS origin is no address of this install.
+        assert!(!own.holds("http://localhost:3001/"));
+        assert!(!own.holds("http://staging.example.com:3000/"));
+        let set = [(
+            "api.corsOrigins".to_owned(),
+            r#"["http://localhost:3001"]"#.to_owned(),
+            "json".to_owned(),
+        )];
+        let own = addresses(&Settings::resolve(&set, &env), &env);
+        assert!(own.holds("http://localhost:3001/"));
+    }
+
+    #[test]
+    fn a_published_port_may_name_its_interface() {
+        let port = |value| published_port("OCTIPUS_API_PORT", value);
+        assert_eq!(port("3015"), Some(3015));
+        assert_eq!(port("127.0.0.1:3015"), Some(3015));
+        assert_eq!(port("[::1]:3015"), Some(3015));
+        assert_eq!(port("3015-3020"), None);
+        assert_eq!(port(""), None);
+    }
+
+    /// Both compose files say where they publish the server.
+    #[test]
+    fn the_compose_files_name_the_published_ports() {
+        for file in ["docker-compose.yml", "rust/docker/docker-compose.yml"] {
+            let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
+            let text = std::fs::read_to_string(format!("{root}/{file}")).unwrap();
+            for port in ["OCTIPUS_API_PORT", "OCTIPUS_WEB_PORT"] {
+                assert!(text.contains(&format!("- \"${{{port}:-")), "{file}: {port}");
+                assert!(
+                    text.contains(&format!("- {port}=${{{port}:-")),
+                    "{file}: {port}"
+                );
+            }
+        }
     }
 }
