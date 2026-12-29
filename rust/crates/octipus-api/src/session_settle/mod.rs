@@ -238,6 +238,12 @@ const NEEDS_OWNER: &str = "s.status IN ('paused', 'failed')
                 AND r.status = 'pending' AND (r.expires_at IS NULL OR r.expires_at > now()))
     OR EXISTS (SELECT 1 FROM agent_approvals v WHERE v.session_id = s.id AND v.status = 'pending')";
 
+/// A chat `s` with a merge to act on and no pull request still open.
+const MERGE_DUE: &str = "s.id IN (SELECT session_id FROM session_pull_requests
+                WHERE state = 'merged' AND merge_applied_at IS NULL)
+    AND NOT EXISTS (SELECT 1 FROM session_pull_requests o
+                     WHERE o.session_id = s.id AND o.state = 'open')";
+
 /// Settle every session whose pull requests are done: one merged since it was
 /// last looked at, and none open.
 async fn settle_merged(db: &PgPool) -> Result<(), sqlx::Error> {
@@ -247,56 +253,60 @@ async fn settle_merged(db: &PgPool) -> Result<(), sqlx::Error> {
     )))
     .execute(db)
     .await?;
-    let done: Vec<String> = sqlx::query_scalar(
-        "SELECT DISTINCT p.session_id::text FROM session_pull_requests p
-          WHERE p.state = 'merged' AND p.merge_applied_at IS NULL
-            AND NOT EXISTS (SELECT 1 FROM session_pull_requests o
-                             WHERE o.session_id = p.session_id AND o.state = 'open')
-          LIMIT 100",
-    )
+    // A kept chat stays, and one that is over has nothing left to settle.
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE session_pull_requests p SET merge_applied_at = now(),
+                merge_outcome = CASE WHEN s.pinned THEN 'kept' ELSE 'earlier' END
+           FROM sessions s
+          WHERE s.id = p.session_id AND p.state = 'merged' AND p.merge_applied_at IS NULL
+            AND (s.pinned OR s.settled_at IS NOT NULL OR s.status = 'completed') AND {MERGE_DUE}"
+    )))
+    .execute(db)
+    .await?;
+    // Only those that can settle now: ones that must wait, for their owner or
+    // for the open goal that supervises them, take no place in the pass.
+    let ready = format!(
+        "NOT s.pinned AND s.settled_at IS NULL AND s.status <> 'completed'
+         AND {MERGE_DUE} AND {} AND NOT ({NEEDS_OWNER})",
+        crate::cron::NOT_SUPERVISED
+    );
+    let done: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT s.id::text FROM sessions s WHERE {ready}
+          ORDER BY (SELECT min(p.merged_at) FROM session_pull_requests p
+                     WHERE p.session_id = s.id AND p.merge_applied_at IS NULL), s.id
+          LIMIT 100"
+    )))
     .fetch_all(db)
     .await?;
     for session in done {
         let mut tx = db.begin().await?;
-        // A session an open goal owns is the goal's to finish.
-        let found: Option<(bool, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT s.pinned, s.settled_at IS NOT NULL OR s.status = 'completed' FROM sessions s
-              WHERE s.id = $1::uuid AND {} AND NOT ({NEEDS_OWNER}) FOR UPDATE OF s",
-            crate::cron::NOT_SUPERVISED
+        // Again, now that it is locked.
+        let found: Option<i32> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT 1 FROM sessions s WHERE s.id = $1::uuid AND {ready} FOR UPDATE OF s"
         )))
         .bind(&session)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some((kept, over)) = found else {
+        if found.is_none() {
             continue;
-        };
-        let outcome = if kept {
-            "kept"
-        } else if over {
-            "earlier"
-        } else {
-            // As settling by hand: a snooze is over with it.
-            sqlx::query(
-                "UPDATE sessions SET settled_at = now(), snoozed_until = NULL WHERE id = $1::uuid",
-            )
-            .bind(&session)
-            .execute(&mut *tx)
-            .await?;
-            "settled"
-        };
+        }
+        // As settling by hand: a snooze is over with it.
         sqlx::query(
-            "UPDATE session_pull_requests SET merge_applied_at = now(), merge_outcome = $2
+            "UPDATE sessions SET settled_at = now(), snoozed_until = NULL WHERE id = $1::uuid",
+        )
+        .bind(&session)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "UPDATE session_pull_requests SET merge_applied_at = now(), merge_outcome = 'settled'
               WHERE session_id = $1::uuid AND state = 'merged' AND merge_applied_at IS NULL",
         )
         .bind(&session)
-        .bind(outcome)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        if outcome == "settled" {
-            tracing::info!(session, "Session settled: its pull request merged");
-            actions::run(db, &session).await;
-        }
+        tracing::info!(session, "Session settled: its pull request merged");
+        actions::run(db, &session).await;
     }
     Ok(())
 }

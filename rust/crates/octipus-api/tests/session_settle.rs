@@ -951,3 +951,27 @@ async fn a_session_that_still_needs_its_owner_is_not_settled() {
         assert!(w.settled(session).await, "chat {}", n + 1);
     }
 }
+
+/// Chats that have to wait do not fill the pass and leave a finished one out.
+#[tokio::test(flavor = "multi_thread")]
+async fn sessions_that_must_wait_do_not_crowd_out_a_finished_one() {
+    let w = world().await;
+    let finished = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+    exec(
+        &w.pool,
+        &format!(
+            "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id)
+               SELECT ('cccccccc-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, '{ALICE}', '{HOME}', 'webchat', 'w' || n
+                 FROM generate_series(1, 300) n;
+             INSERT INTO agents (id, session_id, user_id, status)
+               SELECT 'a-' || id, id, '{ALICE}', 'running' FROM sessions;
+             INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id)
+               VALUES ('{finished}', '{ALICE}', '{HOME}', 'webchat', 'done');
+             INSERT INTO session_pull_requests (session_id, repo, number, source, state, merged_at)
+               SELECT id, 'o/r', 1, 'user', 'merged', now() FROM sessions"
+        ),
+    )
+    .await;
+    w.sweep_in(0).await;
+    assert!(w.settled(finished).await);
+}
