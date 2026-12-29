@@ -213,13 +213,17 @@ pub(crate) async fn busy(db: &PgPool, session: &str) -> Result<bool, sqlx::Error
 /// A merge of link `p` that says nothing about the chat now: from before the
 /// link, with ten minutes for an agent that creates and merges in one command
 /// (one for the clocks otherwise), or from before the owner last wrote in the
-/// chat or brought it back. One GitHub gives no time for counts as old.
+/// chat or brought it back: a message a monitor, a schedule or a private
+/// check-in sent is not theirs. One GitHub gives no time for counts as old.
 const STALE: &str = "p.merged_at IS NULL
     OR p.merged_at < p.created_at
        - CASE p.source WHEN 'agent' THEN interval '10 minutes' ELSE interval '1 minute' END
     OR p.merged_at < p.returned_at
     OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = p.session_id
-                AND m.role = 'user' AND m.created_at > p.merged_at)";
+                AND m.role = 'user' AND m.created_at > p.merged_at
+                AND coalesce(m.metadata->>'trigger', 'user') = 'user'
+                AND coalesce(m.metadata->>'visibility', 'visible') <> 'internal'
+                AND m.metadata->>'synthetic' IS NULL AND m.metadata->>'automated' IS NULL)";
 
 /// A chat `s` that is still working or still needs its owner: it is not
 /// finished with, whatever its pull request says.

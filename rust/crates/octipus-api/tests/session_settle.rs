@@ -1106,3 +1106,43 @@ async fn a_goals_session_and_a_running_pipeline_are_left_alone() {
         assert!(w.settled(session).await, "chat {}", n + 1);
     }
 }
+
+/// Turns nobody typed (a monitor that waited for the merge, a private
+/// check-in, a scheduled run) are not the owner coming back.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_owners_own_message_keeps_a_merge_from_settling() {
+    let w = world().await;
+    let rows = [
+        r#"{"trigger":"monitor"}"#,
+        r#"{"trigger":"monitor","visibility":"internal"}"#,
+        r#"{"visibility":"internal"}"#,
+        r#"{"automated":true}"#,
+        r#"{"trigger":"user","automated":true}"#,
+        r#"{"trigger":"user"}"#,
+    ];
+    let mut chats = Vec::new();
+    for (n, _) in (1..).zip(rows) {
+        let session = w.chat(n, ALICE, HOME).await;
+        w.says(n, "open", false);
+        w.link(&session, "alice", HOME, n).await;
+        chats.push(session);
+    }
+    for (n, _) in (1..).zip(rows) {
+        w.says(n, "closed", true);
+    }
+    for (session, metadata) in chats.iter().zip(rows) {
+        exec(
+            &w.pool,
+            &format!(
+                "INSERT INTO messages (session_id, role, content, metadata, created_at)
+                 VALUES ('{session}', 'user', 'm', '{metadata}', clock_timestamp())"
+            ),
+        )
+        .await;
+    }
+    w.sweep_in(10).await;
+    for (session, metadata) in chats.iter().zip(rows) {
+        let owners = metadata == r#"{"trigger":"user"}"#;
+        assert_eq!(w.settled(session).await, !owners, "{metadata}");
+    }
+}

@@ -1269,7 +1269,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         for (role, content) in [("user", message), ("assistant", reply.as_str())] {
             stored = match self
                 .store
-                .create_message(row(session_id, role, content, None, json!({})), None)
+                .create_message(row(session_id, role, content, None, sent_meta(opts)), None)
                 .await
             {
                 Ok(cursor) => cursor.map(|c| c.id),
@@ -1315,7 +1315,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                         session_id,
                         message,
                         (false, monitor_generation),
-                        opts.internal.hidden(),
+                        opts,
                     )
                     .await;
             }
@@ -1326,7 +1326,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                         session_id,
                         message,
                         (false, monitor_generation),
-                        opts.internal.hidden(),
+                        opts,
                     )
                     .await;
             }
@@ -1388,14 +1388,8 @@ impl<F: RootAgentFactory> AgentService<F> {
                     trajectories::Outcome::Failure,
                     Some(e.message()),
                 );
-                self.turn_failed(
-                    e,
-                    &session.id,
-                    typed,
-                    (saved, monitor_generation),
-                    opts.internal.hidden(),
-                )
-                .await
+                self.turn_failed(e, &session.id, typed, (saved, monitor_generation), opts)
+                    .await
             }
         }
     }
@@ -1463,7 +1457,10 @@ impl<F: RootAgentFactory> AgentService<F> {
             let mut stored = None;
             for (role, content) in [("user", message), ("assistant", reply.as_str())] {
                 stored = store
-                    .create_message(row(sid, role, content, None, json!({})), monitor_generation)
+                    .create_message(
+                        row(sid, role, content, None, sent_meta(opts)),
+                        monitor_generation,
+                    )
                     .await
                     .map_err(fail)?;
             }
@@ -1487,7 +1484,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             let mut stored = None;
             for (role, content) in [("user", message), ("assistant", reply.as_str())] {
                 stored = store
-                    .create_message(row(sid, role, content, None, json!({})), None)
+                    .create_message(row(sid, role, content, None, sent_meta(opts)), None)
                     .await
                     .map_err(fail)?;
             }
@@ -1674,6 +1671,10 @@ impl<F: RootAgentFactory> AgentService<F> {
             .collect();
         let hidden = opts.internal.hidden();
         let mut user_meta = json!({"trigger": trigger});
+        // A scheduled turn runs as its owner's, but nobody typed it.
+        if opts.internal.hook_id.is_some() {
+            user_meta["automated"] = json!(true);
+        }
         hide(&mut user_meta, hidden);
         if !built.attachments.is_empty() {
             user_meta["attachments"] = json!(built.attachments);
@@ -1964,8 +1965,9 @@ impl<F: RootAgentFactory> AgentService<F> {
         session_id: &str,
         message: &str,
         (saved, monitor_generation): (bool, Option<&str>),
-        hidden: bool,
+        opts: &MessageOptions,
     ) -> MessageResult {
+        let hidden = opts.internal.hidden();
         let fixed = Classification::fixed("casual", 0.0);
         let (text, code) = match error {
             TurnError::Refused(SpawnRefused::Quota(t)) => (t, "QUOTA_EXCEEDED"),
@@ -1997,7 +1999,9 @@ impl<F: RootAgentFactory> AgentService<F> {
         let limit = json!({"code": code});
         let mut rows = Vec::new();
         if !saved {
-            rows.push(row(session_id, "user", message, None, hidden_meta(hidden)));
+            let mut asked = sent_meta(opts);
+            hide(&mut asked, hidden);
+            rows.push(row(session_id, "user", message, None, asked));
         }
         let mut meta = json!({"limit": limit});
         hide(&mut meta, hidden);
@@ -3758,6 +3762,16 @@ fn hidden_meta(hidden: bool) -> Value {
     let mut m = json!({});
     hide(&mut m, hidden);
     m
+}
+
+/// The metadata of rows stored outside a turn's own user row: says when nobody
+/// typed the message, as a schedule or a monitor sent it (`automated`).
+fn sent_meta(opts: &MessageOptions) -> Value {
+    if opts.internal.hook_id.is_some() || turn_channel_trigger(opts).1 == "monitor" {
+        json!({"automated": true})
+    } else {
+        json!({})
+    }
 }
 
 fn row(
