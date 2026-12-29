@@ -750,3 +750,33 @@ async fn an_uninstalled_plugin_model_leaves_no_executor_behind() {
         "a later package of the same name would take the lane"
     );
 }
+
+#[tokio::test]
+async fn the_memory_judge_runs_on_a_bound_plugin_model() {
+    use octipus_memory::judge::JudgeModels as _;
+    let rig = rig(None).await;
+    assert!(
+        !rig.bind("background", json!({ "primaryModel": MODEL }))
+            .await
+            .is_error()
+    );
+    let judge = crate::meta_tools::Models {
+        state: Arc::clone(&rig.state),
+        session: rig.session(1).await,
+        workspace: None,
+    };
+    let done = judge
+        .complete(octipus_memory::background::BackgroundCall {
+            model_config_name: MODEL.into(),
+            request_type: "background",
+            request: Request {
+                model: "example-large".into(),
+                messages: vec![Message::user("add 2 and 3")],
+                user_id: Some(ADMIN.into()),
+                ..Request::default()
+            },
+        })
+        .await;
+    assert!(done.is_ok(), "{done:?}");
+    assert_eq!(rig.hits(), 1);
+}
