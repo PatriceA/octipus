@@ -64,7 +64,9 @@ class Plan {
     this.add({ id, title, kind: 'done', ...(detail ? { detail } : {}) });
   }
   blocked(id: string, title: string, owner: 'admin' | 'user', detail: string, action?: { href: string; label: string }, dependsOn?: string[]): void {
-    this.add({ id, title, kind: 'blocked', owner, detail, action, dependsOn });
+    // A shared prerequisite can be requested by multiple roles. Manual review
+    // must win over an earlier proposed write regardless of selection order.
+    this.steps.set(id, { id, title, kind: 'blocked', owner, detail, action, dependsOn });
   }
   list(): PlanStep[] {
     return [...this.steps.values()];

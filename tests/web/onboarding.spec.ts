@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { MODULES } from '../../src/modules';
-import { TEXT_LANES } from '../../src/shared/onboarding/plan';
+import { buildPlan, TEXT_LANES } from '../../src/shared/onboarding/plan';
 import type { OnboardingState } from '../../src/shared/onboarding/types';
 import { test, expect } from './fixtures/auth';
 import { stubAllDefaults } from './fixtures/api-stubs';
@@ -697,3 +697,17 @@ test.describe('onboarding guide', () => {
   });
 
 });
+
+for (const enabled of ['research', 'coding']) {
+  test(`an existing ${enabled} role keeps permission review ahead of a new role`, () => {
+    const state = fresh();
+    state.models = configuredModels();
+    state.permissions.tasksWrite = 'DENY';
+    state.roleAgents = [{ role: enabled, enabled: true, pipelineTemplate: null }];
+    const steps = buildPlan(['development', 'research'], {
+      'models.source': 'keep', 'dev.roleAgent': true, 'research.roleAgent': true,
+    }, state, { newPassword: () => 'unused' });
+    expect(steps.filter(step => step.id === 'perm:tasks/write').map(step => step.kind)).toEqual(['blocked']);
+    expect(steps.some(step => step.kind === 'api' && step.call.path === '/tools/permissions')).toBe(false);
+  });
+}
