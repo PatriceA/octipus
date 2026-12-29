@@ -124,6 +124,7 @@ pub(crate) async fn enqueue_turn_learning(
         || session_audience(db, session_id)
             .await?
             .personal_memory_off()
+        || holds_guest_rows(db, session_id).await?
     {
         return Ok(());
     }
@@ -149,17 +150,15 @@ pub(crate) async fn enqueue_turn_learning(
     let since = last.and_then(|(through, _)| through);
     // One observation row carries every result of a parallel tool round:
     // count the results, not the rows.
-    let calls: i32 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "{} SELECT coalesce(sum(CASE WHEN jsonb_typeof(data->'results') = 'array'
+    let calls: i32 = sqlx::query_scalar(
+        "SELECT coalesce(sum(CASE WHEN jsonb_typeof(data->'results') = 'array'
                  THEN jsonb_array_length(data->'results') ELSE 1 END), 0)::int
            FROM agent_events
           WHERE session_id = $2 AND user_id = $1
-            AND agent_id NOT IN (SELECT id FROM guest_agents)
             AND created_at >= coalesce($3::timestamptz, 'epoch'::timestamptz)
             AND type IN ('action', 'observation')
             AND (data->>'type' = 'cli_tool_result' OR data ? 'results')",
-        guest_agents("$2")
-    )))
+    )
     .bind(&user)
     .bind(session_id)
     .bind(since)
@@ -190,24 +189,19 @@ fn now_iso() -> String {
         .to_string()
 }
 
-// ── a guest's turn ─────────────────────────────────────────────────────────
-
-/// A `WITH` clause naming `guest_agents`: the agents of the guests' turns
-/// (docs/GUEST-LINKS.md) in the chat bound at `session` as text, with all they
-/// spawned. A guest's turn is not the owner's work: nothing of it is learned
-/// from.
-pub(crate) fn guest_agents(session: &str) -> String {
-    format!(
-        "WITH RECURSIVE guest_agents(id) AS (
-            SELECT agent_id FROM messages WHERE session_id::text = {session}
-               AND metadata->>'trigger' = 'guest' AND agent_id IS NOT NULL
-            UNION SELECT a.id FROM agents a JOIN guest_agents g ON a.parent_agent_id = g.id)"
+/// Whether the chat holds a row of a guest's message (docs/GUEST-LINKS.md).
+/// What its agents did then cannot be told from work for the guest (a
+/// pipeline's stage and a running swarm's child name no turn), so no lesson
+/// review reads any of it. Such rows stay: a rewound one is only hidden.
+pub(crate) async fn holds_guest_rows(db: &PgPool, session: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM messages
+          WHERE session_id = $1::uuid AND metadata->>'trigger' = 'guest')",
     )
+    .bind(session)
+    .fetch_one(db)
+    .await
 }
-
-/// A `messages` row that is no part of a guest's turn, after [`guest_agents`].
-pub(crate) const NOT_A_GUESTS: &str = "coalesce(metadata->>'trigger', 'user') <> 'guest'
-    AND coalesce(agent_id, '') NOT IN (SELECT id FROM guest_agents)";
 
 // ── evidence ───────────────────────────────────────────────────────────────
 
@@ -266,42 +260,36 @@ pub(crate) async fn gather_evidence(
     reserve: usize,
     since: Option<&str>,
 ) -> Result<Vec<Evidence>, sqlx::Error> {
-    let guests = guest_agents("$1");
-    let chat: Vec<(String, String, String, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{guests} SELECT id::text, role::text, left(content, 3000),
+    let chat: Vec<(String, String, String, bool)> = sqlx::query_as(
+        "SELECT id::text, role::text, left(content, 3000),
                 (coalesce(metadata->>'trigger', 'user') = 'user' AND metadata->>'synthetic' IS NULL
                  AND coalesce(metadata->>'visibility', 'visible') <> 'internal')
            FROM messages WHERE session_id::text = $1 AND created_at <= $2::timestamptz
-            AND role::text IN ('user', 'assistant') AND {NOT_A_GUESTS}
-          ORDER BY created_at DESC LIMIT 8"
-    )))
+            AND role::text IN ('user', 'assistant')
+          ORDER BY created_at DESC LIMIT 8",
+    )
     .bind(session)
     .bind(through)
     .fetch_all(db)
     .await?;
-    // A check names no agent: one recorded while a guest's agent ran is its turn's.
-    let checks: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{guests} SELECT id::text, left(jsonb_build_object('kind', kind, 'passed', passed, 'detail', detail)::text, 3000)
-           FROM verification_evidence v WHERE session_id::text = $1 AND created_at <= $2::timestamptz
+    let checks: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id::text, left(jsonb_build_object('kind', kind, 'passed', passed, 'detail', detail)::text, 3000)
+           FROM verification_evidence WHERE session_id::text = $1 AND created_at <= $2::timestamptz
             AND ($3::timestamptz IS NULL OR created_at > $3::timestamptz)
-            AND NOT EXISTS (SELECT 1 FROM agents a JOIN guest_agents g ON g.id = a.id
-                  WHERE v.created_at BETWEEN a.created_at AND coalesce(a.completed_at, now()))
-          ORDER BY created_at DESC LIMIT 8"
-    )))
+          ORDER BY created_at DESC LIMIT 8",
+    )
     .bind(session)
     .bind(through)
     .bind(since)
     .fetch_all(db)
     .await?;
-    let events: Vec<(i32, bool, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{} SELECT id, coalesce(data->>'type' = 'cli_tool_result' OR data ? 'results', false), left(data::text, 3000)
+    let events: Vec<(i32, bool, String)> = sqlx::query_as(
+        "SELECT id, coalesce(data->>'type' = 'cli_tool_result' OR data ? 'results', false), left(data::text, 3000)
            FROM agent_events WHERE user_id = $1 AND session_id = $2 AND created_at <= $3::timestamptz
             AND ($4::timestamptz IS NULL OR created_at > $4::timestamptz)
-            AND agent_id NOT IN (SELECT id FROM guest_agents)
             AND type IN ('action', 'observation', 'error')
           ORDER BY id DESC LIMIT 100",
-        guest_agents("$2")
-    )))
+    )
     .bind(user)
     .bind(session)
     .bind(through)
@@ -1276,6 +1264,21 @@ async fn run(
             &job.id,
             "done",
             skip,
+            &json!({ "reason": why, "outputs": [] }),
+            None,
+        )
+        .await
+        .map_err(e)?;
+        return Ok(());
+    }
+    // Also a check asked for by hand, or queued before the guest wrote.
+    if holds_guest_rows(db, session).await.map_err(e)? {
+        let why = "A chat that holds a guest's message is not used for learning checks.";
+        finish(
+            db,
+            &job.id,
+            "done",
+            "skipped_guest",
             &json!({ "reason": why, "outputs": [] }),
             None,
         )

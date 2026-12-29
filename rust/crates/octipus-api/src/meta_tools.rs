@@ -26,7 +26,6 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use crate::AppState;
-use crate::learning::{NOT_A_GUESTS, guest_agents};
 use crate::swarm_host::Caller;
 
 /// `REMEMBERED_THIS_SESSION`: an exact repeat within 30 minutes is a NOOP.
@@ -335,21 +334,24 @@ pub(crate) async fn learn_after_turn(state: Arc<AppState>, db: PgPool, session_i
 
 /// Up to three messages before the owner's (`owner`), oldest first, as
 /// `(role, content)`: what the extractor reads for context, never as evidence.
-/// Nothing of a guest's turn.
+/// In a chat that holds a guest's row, only what the owner typed.
 pub(crate) async fn recent_context(
     db: &PgPool,
     session_id: &str,
     owner: &str,
 ) -> Result<Vec<(String, String)>, sqlx::Error> {
-    let mut context: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{} SELECT role::text, content FROM messages WHERE session_id::text = $1 AND id::text <> $2
+    let typed_only = crate::learning::holds_guest_rows(db, session_id).await?;
+    let mut context: Vec<(String, String)> = sqlx::query_as(
+        "SELECT role::text, content FROM messages WHERE session_id::text = $1 AND id::text <> $2
             AND role IN ('user','assistant') AND coalesce(metadata->>'kind','') <> 'progress'
-            AND {NOT_A_GUESTS}
+            AND (NOT $3 OR (role = 'user' AND coalesce(metadata->>'trigger', 'user') = 'user'
+                 AND metadata->>'synthetic' IS NULL
+                 AND coalesce(metadata->>'visibility', 'visible') <> 'internal'))
           ORDER BY created_at DESC LIMIT 3",
-        guest_agents("$1")
-    )))
+    )
     .bind(session_id)
     .bind(owner)
+    .bind(typed_only)
     .fetch_all(db)
     .await?;
     context.reverse();

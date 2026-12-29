@@ -390,45 +390,47 @@ async fn lessons_of_a_protected_chat_stay_off_remote_models() {
     assert_eq!(w.models.readers("LESSON-MERGED"), Vec::<String>::new());
 }
 
-/// A guest's turn is not the owner's work: neither its words, its answer nor
-/// what its agents did is evidence, and it counts towards no check.
+/// Once a chat holds a guest's row, what its agents did cannot be told from
+/// work for the guest: a pipeline's stage and a running swarm's child name no
+/// turn. No lesson review reads any of it, and the owner's facts are read with
+/// only what the owner typed for context.
 #[tokio::test]
-async fn a_guests_turn_is_not_learned_from() {
+async fn a_chat_with_a_guests_row_is_not_reviewed() {
     let (_pg, _, db) = common::start_pg().await;
     let state = seed(&db).await;
-    // The guest's turn ran as agent `g1`, which spawned `g2`; a second guest
-    // message was stopped by the input guard before any agent ran.
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        r#"INSERT INTO agents (id, session_id, user_id, status, parent_agent_id, created_at, completed_at) VALUES
-             ('g1', '{OWN}', '{U}', 'completed', NULL, now() - interval '1 minute', now() + interval '1 minute'),
-             ('g2', '{OWN}', '{U}', 'completed', 'g1', now(), now());
-           INSERT INTO messages (session_id, role, content, agent_id, metadata) VALUES
+        r#"INSERT INTO messages (session_id, role, content, agent_id, metadata) VALUES
+             ('{OWN}', 'user', 'also run the tests', NULL, '{{}}'),
              ('{OWN}', 'user', 'guest-words', 'g1', '{{"trigger":"guest"}}'),
-             ('{OWN}', 'assistant', 'guest-answer', 'g1', '{{}}'),
-             ('{OWN}', 'user', 'guest-blocked', NULL, '{{"trigger":"guest"}}'),
-             ('{OWN}', 'assistant', 'guest-block-reply', NULL, '{{"trigger":"guest"}}');
+             ('{OWN}', 'assistant', 'guest-answer', 'g1', '{{}}');
            INSERT INTO agent_events (agent_id, session_id, user_id, type, data)
-             SELECT a, '{OWN}', '{U}', 'observation', '{{"type":"cli_tool_result","out":"guest-observed"}}'::jsonb
-               FROM unnest(ARRAY['g1', 'g2']) a, generate_series(1, 40);
-           INSERT INTO verification_evidence (session_id, kind, passed, detail) VALUES
-             ('{OWN}', 'adhoc', true, '{{"out":"guest-check"}}');"#
+             SELECT a, '{OWN}', '{U}', 'observation', '{{"type":"cli_tool_result"}}'::jsonb
+               FROM unnest(ARRAY['pipeline-stage', 'running-child']) a, generate_series(1, 40);"#
     )))
     .execute(&db)
     .await
     .unwrap();
 
-    let evidence = gather_evidence(&db, U, OWN, "2999-01-01T00:00:00Z", None, 0, None)
-        .await
-        .unwrap();
-    let all: Vec<&str> = evidence.iter().map(|e| e.text.as_str()).collect();
-    assert!(all.iter().all(|t| !t.contains("guest")), "{all:?}");
-    assert!(all.contains(&"please fix the build"), "{all:?}");
-
-    // Eighty tool results of the guest's turn are due no check.
-    enqueue_turn_learning(&state, &db, OWN, "g1").await.unwrap();
+    enqueue_turn_learning(&state, &db, OWN, "a1").await.unwrap();
     assert_eq!(queued(&db).await.unwrap(), 0);
+    // Nor is a check asked for by hand, or queued before the guest wrote.
+    let id = queue(&db, OWN, U).await;
+    process_job(
+        &state,
+        &db,
+        &Job {
+            id: id.clone(),
+            ..job("", OWN, U)
+        },
+    )
+    .await;
+    let (status, stg, err) = stage(&db, &id).await;
+    assert_eq!(
+        (status.as_str(), stg.as_str()),
+        ("done", "skipped_guest"),
+        "{err:?}"
+    );
 
-    // Nor do the owner's facts read the guest's turn for context.
     let owner: String =
         sqlx::query_scalar("SELECT id::text FROM messages WHERE content = 'please fix the build'")
             .fetch_one(&db)
@@ -437,5 +439,8 @@ async fn a_guests_turn_is_not_learned_from() {
     let context = crate::meta_tools::recent_context(&db, OWN, &owner)
         .await
         .unwrap();
-    assert_eq!(context, [("assistant".to_owned(), "done".to_owned())]);
+    assert_eq!(
+        context,
+        [("user".to_owned(), "also run the tests".to_owned())]
+    );
 }

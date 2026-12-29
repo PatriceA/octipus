@@ -31,9 +31,9 @@ labels reflect blast radius, not contract guarantees.
 - **Guest links.** **Send** now runs a guest's message on the server, marked to
   the model and in the chat as the guest's and never as your own words; it
   waits again if the turn never stored it, as when a usage limit refuses it.
-  The model reads the guest's words as outside content and nothing is learned
-  from that turn; the answer the guest reads can still draw on your memory and
-  knowledge. You are notified when a batch of guest messages arrives, and a
+  The model reads the guest's words as outside content, and a chat that holds a
+  sent guest message gets no learning check; the answer the guest reads can
+  still draw on your memory and knowledge. You are notified when a batch of guest messages arrives, and a
   guest reads back their own waiting messages. A link takes 5 messages a minute
   and a chat holds 10 waiting ones. The link is
   now `/guest#<token>`, with the token sent in a header, so no access log has
