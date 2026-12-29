@@ -769,10 +769,12 @@ async fn only_an_ordinary_chat_can_be_shared() {
             "UPDATE sessions SET group_channel_id = 'eeeeeeee-0000-4000-8000-000000000001'"
                 .to_owned(),
             "UPDATE sessions SET group_channel_id = NULL",
+            StatusCode::CONFLICT,
         ),
         (
             r#"UPDATE sessions SET context = '{"remoteRoom": {}}'"#.to_owned(),
             "UPDATE sessions SET context = '{}'",
+            StatusCode::CONFLICT,
         ),
         (
             format!(
@@ -780,13 +782,16 @@ async fn only_an_ordinary_chat_can_be_shared() {
                  VALUES ('{ALICE}', '{WS_A}', '{CHAT}')"
             ),
             "DELETE FROM companion_settings",
+            StatusCode::CONFLICT,
         ),
         (
             "UPDATE sessions SET kind = 'room', room_visibility = 'private'".to_owned(),
             "UPDATE sessions SET kind = 'chat', room_visibility = NULL",
+            // A room is nobody's own session to begin with.
+            StatusCode::NOT_FOUND,
         ),
     ];
-    for (becomes, back) in cases {
+    for (becomes, back, refused) in cases {
         exec(&pool, &becomes).await;
         assert_eq!(
             read(&app, &token).await.0,
@@ -794,11 +799,13 @@ async fn only_an_ordinary_chat_can_be_shared() {
             "{becomes}"
         );
         let (status, body) = send(&app, "POST", &links_of(CHAT), "alice", json!({})).await;
-        assert_eq!(status, StatusCode::CONFLICT, "{becomes}: {body}");
-        assert!(
-            body["error"].as_str().unwrap().contains("your own chats"),
-            "{becomes}: {body}"
-        );
+        assert_eq!(status, refused, "{becomes}: {body}");
+        if refused == StatusCode::CONFLICT {
+            assert!(
+                body["error"].as_str().unwrap().contains("your own chats"),
+                "{becomes}: {body}"
+            );
+        }
         exec(&pool, back).await;
         assert_eq!(read(&app, &token).await.0, StatusCode::OK, "{back}");
     }
