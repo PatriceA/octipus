@@ -1706,8 +1706,9 @@ async fn interrupted_turn_with_any_stop_reason_delivers_steering_issue31() {
 }
 
 /// A Codex root session stored while Codex acknowledged guidance by id (an
-/// extra `get_cli_run_context` parameter, until 2026-12-29) still resumes;
-/// one stored with other tools does not.
+/// extra `get_cli_run_context` parameter, until 2026-12-29) still resumes, as
+/// does one stored with the plain tool (before that, and from now on); one
+/// stored with other tools does not.
 #[tokio::test]
 async fn a_codex_session_from_before_the_ack_removal_resumes() {
     let _serial = SERIAL.lock().await;
@@ -1727,7 +1728,8 @@ async fn a_codex_session_from_before_the_ack_removal_resumes() {
         "acknowledgeGuidanceIds": { "type": "array", "items": { "type": "string" },
             "description": "IDs of owner guidance handled or explicitly reported as blocked." } } });
     let other = json!({ "type": "object", "properties": { "x": { "type": "string" } } });
-    for (parameters, resumes) in [(ack, true), (other, false)] {
+    let plain = current.parameters.clone();
+    for (parameters, resumes) in [(ack, true), (plain, true), (other, false)] {
         let old = stored_with(parameters);
         prepare(&root, &old);
         let first = rust_trace(&root, &old).await;

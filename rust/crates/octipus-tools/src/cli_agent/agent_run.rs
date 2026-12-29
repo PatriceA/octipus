@@ -1513,7 +1513,7 @@ Use list_tools and describe_tool to discover authorized Octipus tools, then call
             self.push("user", format!("New guidance: {context}\nReconcile this guidance with completed effects. Apply only outstanding instructions or report their blocker; do not repeat completed actions."));
             result = self.execute().await?;
             if !self.aborted() {
-                // A finished subprocess is not evidence Codex handled its guidance.
+                // A finished subprocess is not evidence the CLI handled its guidance.
                 self.emit(
                     "thought",
                     json!({ "type": "steering_followup_completed", "pending": self.pending_guidance_count() }),
