@@ -23,6 +23,7 @@ export const desktopAdminGroups: Array<{
     { href: '/admin/destinations', title: 'Notification destinations', description: 'Where installation notifications are delivered.' },
     { href: '/admin/group-channels', title: 'Group channels', description: 'Channel enrollments and their owners.' },
     { href: '/admin/federation', title: 'Federation', description: 'Trust and connections with other Octipus installations.' },
+    { href: '/settings?tab=relay', title: 'Hosted relay', description: 'Enroll with the optional relay, see its status or leave.', keywords: 'relay invite telegram push webhook tunnel' },
   ] },
   { id: 'extensions', name: 'Extensions', description: 'Installed packages, marketplace and updates', icon: Puzzle, entries: [
     { href: '/admin/plugins', title: 'Plugin packages', description: 'Install, review and manage workspace extensions.' },

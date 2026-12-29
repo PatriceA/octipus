@@ -22,6 +22,7 @@ import { EmailIndexSetting } from '@/components/mail/email-index-setting';
 import { ModulesTab } from '@/components/settings/modules-tab';
 import { MyModelsTab } from '@/components/settings/my-models-tab';
 import { NotificationsTab } from '@/components/settings/notifications-tab';
+import { RelayTab } from '@/components/settings/relay-tab';
 import { RemoteSpacesTab } from '@/components/settings/remote-spaces-tab';
 import { SecurityTab } from '@/components/settings/security-tab';
 import { VoiceTab } from '@/components/settings/voice-tab';
@@ -55,7 +56,7 @@ export default function SettingsPage() {
     integrations: <>{emailIndexAvailable && !mailEnabled && <EmailIndexSetting />}<IntegrationsTab /></>,
     folders: <IntegrationsTab foldersOnly />, 'cli-tools': <CliToolsTab />,
     mailboxes: <>{emailIndexAvailable && <EmailIndexSetting />}<MailboxManager /></>,
-    channels: <ChannelsTab />, 'calendar-feed': <CalendarFeedTab />, security: <SecurityTab />, 'api-tokens': <ApiTokensTab />,
+    channels: <ChannelsTab />, relay: <RelayTab />, 'calendar-feed': <CalendarFeedTab />, security: <SecurityTab />, 'api-tokens': <ApiTokensTab />,
     'my-models': <MyModelsTab />, 'remote-spaces': <RemoteSpacesTab />, voice: <VoiceTab />, notifications: <NotificationsTab />,
     heartbeat: <HeartbeatTab />, mobile: <MobileTab />, 'plugin-usage': <PluginUsageTab />, usage: <div className="space-y-5"><UsageSummary /><BudgetsCard /><UsageChart /></div>,
     health: <div className="space-y-5"><GeneralTab section="health" /><FeatureStatus /></div>,

@@ -49,6 +49,30 @@ ARG CARGO_PROFILE=release
 RUN cd rust && cargo build --profile "$CARGO_PROFILE" --locked --bin octipus --bin octipus-mcp \
     && cp "target/$CARGO_PROFILE/octipus" "target/$CARGO_PROFILE/octipus-mcp" /usr/local/bin/
 
+# ---- Hosted relay (docs/RELAY.md), only with --target relay ----
+#   docker build -f rust/Dockerfile --target relay -t octipus-relay:local .
+# The default target stays the server image below; BuildKit skips these
+# stages for it.
+FROM rust:bookworm AS relay-build
+WORKDIR /src
+COPY rust/rust-toolchain.toml rust/
+RUN cd rust && rustc --version
+COPY rust/Cargo.toml rust/Cargo.lock rust/
+COPY rust/crates/ rust/crates/
+COPY rust/bin/ rust/bin/
+COPY rust/plugins/ rust/plugins/
+RUN cd rust && cargo build --release --locked -p octipus-relay \
+    && cp target/release/octipus-relay /usr/local/bin/
+
+# CA certificates included (later phases call vendor APIs); runs as uid 65532.
+FROM gcr.io/distroless/cc-debian12:nonroot AS relay
+COPY --from=relay-build /usr/local/bin/octipus-relay /usr/local/bin/octipus-relay
+ENV RELAY_LISTEN=0.0.0.0:8100
+EXPOSE 8100
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["/usr/local/bin/octipus-relay", "health"]
+ENTRYPOINT ["/usr/local/bin/octipus-relay"]
+
 # ---- Runtime ----
 FROM debian:bookworm-slim
 WORKDIR /app

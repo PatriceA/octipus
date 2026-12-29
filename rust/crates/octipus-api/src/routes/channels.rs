@@ -103,6 +103,8 @@ pub(crate) async fn start(state: Arc<AppState>) {
     let Ok(db) = state.db().cloned() else {
         return;
     };
+    // Not a chat adapter: its own policy switch, not OCTIPUS_CHANNELS.
+    crate::hosted_relay::spawn(&state);
     if !external_enabled(state.env()) {
         tracing::warn!(
             "OCTIPUS_CHANNELS=off or the policy file: outside chat adapters (Telegram, Slack, Discord, Mattermost, Teams, WhatsApp, email) are not started in this process"
@@ -289,6 +291,7 @@ async fn start_teams(state: &AppState, db: &PgPool, weak: std::sync::Weak<AppSta
 
 /// Shutdown: every outside adapter disconnects.
 pub(crate) fn stop() {
+    crate::hosted_relay::stop();
     for kind in delivery::EXTERNAL {
         registry::unregister(kind);
     }

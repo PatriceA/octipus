@@ -1,0 +1,490 @@
+//! The optional hosted relay (docs/RELAY.md): instances enroll with an invite,
+//! then long-poll their own queue. Later phases (Telegram, push, ingress) add
+//! a module each that merges its routes in [`router`] and feeds [`enqueue`].
+//!
+//! Message bodies are never logged: only instance ids, kinds and counts.
+
+use std::future::Future;
+use std::time::Duration;
+
+use axum::extract::{Query, Request, State};
+use axum::http::{StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Extension, Json, Router};
+use base64::Engine;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use sqlx::PgPool;
+use sqlx::postgres::{PgListener, PgPoolOptions};
+use tokio::sync::broadcast::{self, error::RecvError};
+
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!();
+
+/// Rows an instance may have waiting; `limits.queue_depth` overrides it.
+pub const DEFAULT_QUEUE_DEPTH: i64 = 1000;
+/// Longest hold of `GET /v1/poll`, below Cloudflare's 100 s.
+pub const MAX_WAIT_SECS: u64 = 25;
+const BATCH: i64 = 100;
+const CHANNEL: &str = "relay_queue";
+
+/// Shared state of every route.
+#[derive(Clone)]
+pub struct Relay {
+    pub db: PgPool,
+    /// `RELAY_PUBLIC_URL`, for links later phases hand out.
+    pub public_url: String,
+    /// Instance ids from `LISTEN relay_queue`; an empty id wakes every poll.
+    wake: broadcast::Sender<String>,
+}
+
+impl Relay {
+    /// Connects and applies the embedded migrations.
+    ///
+    /// # Errors
+    /// The connection or a migration failed.
+    pub async fn connect(database_url: &str, public_url: String) -> anyhow::Result<Self> {
+        let db = PgPoolOptions::new()
+            .max_connections(20)
+            .connect(database_url)
+            .await?;
+        MIGRATOR.run(&db).await?;
+        Ok(Self::new(db, public_url))
+    }
+
+    #[must_use]
+    pub fn new(db: PgPool, public_url: String) -> Self {
+        let (wake, _) = broadcast::channel(256);
+        Self {
+            db,
+            public_url,
+            wake,
+        }
+    }
+}
+
+/// Errors as HTTP answers (`{"error": "..."}`).
+#[derive(Debug)]
+pub enum Error {
+    Unauthorized,
+    Forbidden(&'static str),
+    NotFound(&'static str),
+    TooMany(&'static str),
+    BadRequest(&'static str),
+    Internal(String),
+}
+
+impl From<sqlx::Error> for Error {
+    fn from(e: sqlx::Error) -> Self {
+        Self::Internal(e.to_string())
+    }
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unauthorized => f.write_str("missing or unknown token"),
+            Self::Forbidden(m) | Self::NotFound(m) | Self::TooMany(m) | Self::BadRequest(m) => {
+                f.write_str(m)
+            }
+            Self::Internal(m) => write!(f, "internal error: {m}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let status = match &self {
+            Self::Unauthorized => StatusCode::UNAUTHORIZED,
+            Self::Forbidden(_) => StatusCode::FORBIDDEN,
+            Self::NotFound(_) => StatusCode::NOT_FOUND,
+            Self::TooMany(_) => StatusCode::TOO_MANY_REQUESTS,
+            Self::BadRequest(_) => StatusCode::BAD_REQUEST,
+            Self::Internal(e) => {
+                tracing::error!(error = %e, "request failed");
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"error": "internal error"})),
+                )
+                    .into_response();
+            }
+        };
+        (status, Json(json!({"error": self.to_string()}))).into_response()
+    }
+}
+
+/// `bytes` random bytes, base64url without padding.
+///
+/// # Errors
+/// The system random source failed.
+pub fn random_code(bytes: usize) -> Result<String, Error> {
+    let mut b = vec![0u8; bytes];
+    getrandom::fill(&mut b).map_err(|e| Error::Internal(e.to_string()))?;
+    Ok(URL_SAFE_NO_PAD.encode(b))
+}
+
+/// What is stored for a token or code: its SHA-256.
+#[must_use]
+pub fn hash(code: &str) -> Vec<u8> {
+    Sha256::digest(code.trim().as_bytes()).to_vec()
+}
+
+/// The authenticated caller, in the request's extensions.
+#[derive(Clone, Debug)]
+pub struct Instance {
+    pub id: String,
+}
+
+/// The enabled instance a bearer token belongs to.
+///
+/// # Errors
+/// [`Error::Unauthorized`] for an unknown token, [`Error::Forbidden`] for a
+/// disabled instance.
+pub async fn instance_for_token(db: &PgPool, token: &str) -> Result<Instance, Error> {
+    let row: Option<(String, bool)> = sqlx::query_as(
+        "SELECT id::text, disabled_at IS NOT NULL FROM instances WHERE token_hash = $1",
+    )
+    .bind(hash(token))
+    .fetch_optional(db)
+    .await?;
+    match row {
+        None => Err(Error::Unauthorized),
+        Some((_, true)) => Err(Error::Forbidden("instance disabled")),
+        Some((id, false)) => Ok(Instance { id }),
+    }
+}
+
+async fn auth(State(relay): State<Relay>, mut req: Request, next: Next) -> Result<Response, Error> {
+    let token = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .ok_or(Error::Unauthorized)?;
+    let instance = instance_for_token(&relay.db, token).await?;
+    req.extensions_mut().insert(instance);
+    Ok(next.run(req).await)
+}
+
+/// Every route. Later phases merge theirs here.
+pub fn router(relay: Relay) -> Router {
+    let authed = Router::new()
+        .route("/v1/me", get(me).delete(leave))
+        .route("/v1/poll", get(poll))
+        .route_layer(middleware::from_fn_with_state(relay.clone(), auth));
+    Router::new()
+        .route("/healthz", get(|| async { "ok" }))
+        .route("/v1/enroll", post(enroll))
+        .merge(authed)
+        .with_state(relay)
+}
+
+/// Serves until `shutdown` resolves, with the queue listener and sweeper.
+///
+/// # Errors
+/// The listener failed.
+pub async fn serve(
+    relay: Relay,
+    listener: tokio::net::TcpListener,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
+    tokio::spawn(listen(relay.clone()));
+    tokio::spawn(sweep(relay.db.clone()));
+    axum::serve(listener, router(relay))
+        .with_graceful_shutdown(shutdown)
+        .await
+}
+
+/// Forwards `NOTIFY relay_queue` to the waiting polls, reconnecting forever.
+async fn listen(relay: Relay) {
+    loop {
+        match PgListener::connect_with(&relay.db).await {
+            Ok(mut l) => match l.listen(CHANNEL).await {
+                Ok(()) => {
+                    // Anything queued while not listening: every poll looks again.
+                    let _ = relay.wake.send(String::new());
+                    loop {
+                        match l.recv().await {
+                            Ok(n) => {
+                                let _ = relay.wake.send(n.payload().to_owned());
+                            }
+                            Err(e) => {
+                                tracing::warn!(error = %e, "queue listener lost");
+                                break;
+                            }
+                        }
+                    }
+                }
+                Err(e) => tracing::warn!(error = %e, "LISTEN failed"),
+            },
+            Err(e) => tracing::warn!(error = %e, "queue listener cannot connect"),
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+/// Deletes queue rows nobody fetched within 24 hours.
+async fn sweep(db: PgPool) {
+    let mut tick = tokio::time::interval(Duration::from_mins(10));
+    loop {
+        tick.tick().await;
+        match sqlx::query("DELETE FROM queue WHERE created_at < now() - interval '24 hours'")
+            .execute(&db)
+            .await
+        {
+            Ok(r) if r.rows_affected() > 0 => {
+                tracing::info!(rows = r.rows_affected(), "swept expired queue rows");
+            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "queue sweep failed"),
+        }
+    }
+}
+
+/// Appends a row to an instance's queue and wakes its poll (by trigger).
+/// `body` is JSON for structured kinds, raw bytes otherwise.
+///
+/// # Errors
+/// [`Error::NotFound`] unknown instance, [`Error::Forbidden`] disabled,
+/// [`Error::TooMany`] queue full.
+pub async fn enqueue(
+    db: &PgPool,
+    instance_id: &str,
+    kind: &str,
+    body: &[u8],
+) -> Result<i64, Error> {
+    // ponytail: count per insert, fine at ≤ 1000 rows per instance on an
+    // index; keep a counter column if depth limits grow large.
+    let state: Option<(bool, i64, i64)> = sqlx::query_as(
+        "SELECT disabled_at IS NOT NULL, COALESCE((limits->>'queue_depth')::bigint, $2),
+                (SELECT count(*) FROM queue q WHERE q.instance_id = i.id)
+         FROM instances i WHERE id = $1::uuid",
+    )
+    .bind(instance_id)
+    .bind(DEFAULT_QUEUE_DEPTH)
+    .fetch_optional(db)
+    .await?;
+    match state {
+        None => return Err(Error::NotFound("unknown instance")),
+        Some((true, ..)) => return Err(Error::Forbidden("instance disabled")),
+        Some((_, max, n)) if n >= max => {
+            tracing::warn!(instance_id, kind, "queue full");
+            return Err(Error::TooMany("queue full"));
+        }
+        Some(_) => {}
+    }
+    Ok(sqlx::query_scalar(
+        "INSERT INTO queue (instance_id, kind, body) VALUES ($1::uuid, $2, $3) RETURNING id",
+    )
+    .bind(instance_id)
+    .bind(kind)
+    .bind(body)
+    .fetch_one(db)
+    .await?)
+}
+
+#[derive(Deserialize)]
+struct EnrollBody {
+    invite: String,
+    name: String,
+}
+
+async fn enroll(
+    State(relay): State<Relay>,
+    Json(b): Json<EnrollBody>,
+) -> Result<Json<Value>, Error> {
+    let name = b.name.trim();
+    if name.is_empty() || name.chars().count() > 100 {
+        return Err(Error::BadRequest("name: 1 to 100 characters"));
+    }
+    let token = random_code(32)?;
+    let code = hash(&b.invite);
+    let mut tx = relay.db.begin().await?;
+    // The row lock makes the invite single use under concurrent enrolls.
+    let spent = sqlx::query(
+        "UPDATE invites SET used_at = now()
+         WHERE code_hash = $1 AND used_at IS NULL AND expires_at > now()",
+    )
+    .bind(&code)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if spent == 0 {
+        return Err(Error::Forbidden("invite unknown, used or expired"));
+    }
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO instances (name, token_hash) VALUES ($1, $2) RETURNING id::text",
+    )
+    .bind(name)
+    .bind(hash(&token))
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE invites SET used_by_instance = $2::uuid WHERE code_hash = $1")
+        .bind(&code)
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    tracing::info!(instance_id = %id, "instance enrolled");
+    Ok(Json(json!({"instance_id": id, "token": token})))
+}
+
+async fn me(
+    State(relay): State<Relay>,
+    Extension(i): Extension<Instance>,
+) -> Result<Json<Value>, Error> {
+    let (name, created, last, queued): (String, String, Option<String>, i64) = sqlx::query_as(
+        "SELECT name, to_json(created_at)#>>'{}', to_json(last_poll_at)#>>'{}',
+                (SELECT count(*) FROM queue q WHERE q.instance_id = i.id)
+         FROM instances i WHERE id = $1::uuid",
+    )
+    .bind(&i.id)
+    .fetch_one(&relay.db)
+    .await?;
+    Ok(Json(json!({
+        "instance_id": i.id, "name": name, "created_at": created,
+        "last_poll_at": last, "queued": queued,
+    })))
+}
+
+/// Removes the instance with its routes, links, queue and replies.
+async fn leave(
+    State(relay): State<Relay>,
+    Extension(i): Extension<Instance>,
+) -> Result<StatusCode, Error> {
+    sqlx::query("DELETE FROM instances WHERE id = $1::uuid")
+        .bind(&i.id)
+        .execute(&relay.db)
+        .await?;
+    tracing::info!(instance_id = %i.id, "instance left");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct PollQuery {
+    /// Last id the instance processed: it and everything before is deleted.
+    after: Option<i64>,
+    /// Seconds to hold an empty answer, at most [`MAX_WAIT_SECS`].
+    timeout: Option<u64>,
+}
+
+/// One row: `body` when it is JSON, else `body_b64` (standard base64).
+fn row_json((id, kind, body): (i64, String, Vec<u8>)) -> Value {
+    match serde_json::from_slice::<Value>(&body) {
+        Ok(v) => json!({"id": id, "kind": kind, "body": v}),
+        Err(_) => json!({"id": id, "kind": kind, "body_b64": STANDARD.encode(body)}),
+    }
+}
+
+async fn poll(
+    State(relay): State<Relay>,
+    Extension(i): Extension<Instance>,
+    Query(q): Query<PollQuery>,
+) -> Result<Json<Value>, Error> {
+    // Subscribed before the first look, so a row queued in between wakes us.
+    let mut wake = relay.wake.subscribe();
+    let after = q.after.unwrap_or(0);
+    sqlx::query("UPDATE instances SET last_poll_at = now() WHERE id = $1::uuid")
+        .bind(&i.id)
+        .execute(&relay.db)
+        .await?;
+    if after > 0 {
+        sqlx::query("DELETE FROM queue WHERE instance_id = $1::uuid AND id <= $2")
+            .bind(&i.id)
+            .bind(after)
+            .execute(&relay.db)
+            .await?;
+    }
+    let wait = Duration::from_secs(q.timeout.unwrap_or(MAX_WAIT_SECS).min(MAX_WAIT_SECS));
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        let rows: Vec<(i64, String, Vec<u8>)> = sqlx::query_as(
+            "SELECT id, kind, body FROM queue WHERE instance_id = $1::uuid AND id > $2
+             ORDER BY id LIMIT $3",
+        )
+        .bind(&i.id)
+        .bind(after)
+        .bind(BATCH)
+        .fetch_all(&relay.db)
+        .await?;
+        if !rows.is_empty() || tokio::time::Instant::now() >= deadline {
+            let rows: Vec<Value> = rows.into_iter().map(row_json).collect();
+            return Ok(Json(json!({"rows": rows})));
+        }
+        let _ = tokio::time::timeout_at(deadline, async {
+            loop {
+                match wake.recv().await {
+                    Ok(id) if id.is_empty() || id == i.id => return,
+                    Err(RecvError::Lagged(_)) => return,
+                    Ok(_) => {}
+                    Err(RecvError::Closed) => std::future::pending::<()>().await,
+                }
+            }
+        })
+        .await;
+    }
+}
+
+/// Stores a new invite valid for `expires` and returns its code (shown once).
+///
+/// # Errors
+/// The database error.
+pub async fn create_invite(db: &PgPool, expires: Duration, by: &str) -> Result<String, Error> {
+    let code = random_code(16)?;
+    sqlx::query(
+        "INSERT INTO invites (code_hash, created_by, expires_at)
+         VALUES ($1, $2, now() + make_interval(secs => $3))",
+    )
+    .bind(hash(&code))
+    .bind(by)
+    .bind(expires.as_secs_f64())
+    .execute(db)
+    .await?;
+    Ok(code)
+}
+
+/// Disables or enables an instance; `false` when there is no such instance.
+///
+/// # Errors
+/// The database error (an id that is no UUID included).
+pub async fn set_disabled(db: &PgPool, id: &str, disabled: bool) -> Result<bool, Error> {
+    let n = sqlx::query(
+        "UPDATE instances SET disabled_at = CASE WHEN $2 THEN COALESCE(disabled_at, now()) END
+         WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .bind(disabled)
+    .execute(db)
+    .await?
+    .rows_affected();
+    if n > 0 {
+        tracing::info!(instance_id = id, disabled, "instance state changed");
+    }
+    Ok(n > 0)
+}
+
+/// Every instance, one tab-separated line each: id, name, created,
+/// last poll, disabled, queued.
+///
+/// # Errors
+/// The database error.
+pub async fn list(db: &PgPool) -> Result<Vec<String>, Error> {
+    let rows: Vec<(String, String, String, String, String, i64)> = sqlx::query_as(
+        "SELECT id::text, name, to_char(created_at, 'YYYY-MM-DD HH24:MI'),
+                COALESCE(to_char(last_poll_at, 'YYYY-MM-DD HH24:MI:SS'), '-'),
+                COALESCE(to_char(disabled_at, 'YYYY-MM-DD HH24:MI'), '-'),
+                (SELECT count(*) FROM queue q WHERE q.instance_id = i.id)
+         FROM instances i ORDER BY created_at",
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name, c, p, d, q)| format!("{id}\t{name}\t{c}\t{p}\t{d}\t{q}"))
+        .collect())
+}

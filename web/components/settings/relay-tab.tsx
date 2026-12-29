@@ -1,0 +1,106 @@
+'use client';
+
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Loader2 } from 'lucide-react';
+import { useState } from 'react';
+import { api } from '@/lib/api';
+
+type Feature = 'telegram' | 'push' | 'ingress';
+interface RelayStatus {
+  enrolled: boolean;
+  instanceId: string | null;
+  url: string;
+  policyDisabled: boolean;
+  running: boolean;
+  lastPollOk: string | null;
+  lastError: string | null;
+  features: Record<Feature, boolean>;
+}
+
+const FEATURES: Array<[Feature, string]> = [
+  ['telegram', 'Shared Telegram bot'],
+  ['push', 'Mobile app pushes'],
+  ['ingress', 'Public webhook address'],
+];
+
+const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+
+/** The optional hosted relay (docs/RELAY.md): enroll with an invite, status, leave. Admins only. */
+export function RelayTab() {
+  const queryClient = useQueryClient();
+  const [invite, setInvite] = useState('');
+  const status = useQuery({ queryKey: ['admin-relay'], queryFn: () => api.get<RelayStatus>('/admin/relay'), refetchInterval: 15_000 });
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['admin-relay'] });
+  const enroll = useMutation({
+    mutationFn: () => api.post('/admin/relay/enroll', { invite: invite.trim() }),
+    onSuccess: () => { setInvite(''); return refresh(); },
+  });
+  const leave = useMutation({ mutationFn: () => api.post('/admin/relay/leave', {}), onSuccess: refresh });
+  const toggle = useMutation({
+    mutationFn: ([key, value]: [Feature, boolean]) => api.put(`/settings/relay.${key}`, { value }),
+    onSuccess: refresh,
+  });
+  const relay = status.data;
+  const failed = status.error ?? enroll.error ?? leave.error ?? toggle.error;
+  const busy = enroll.isPending || leave.isPending;
+
+  return (
+    <div className="space-y-5 max-w-2xl">
+      <div>
+        <h2 className="text-lg font-extrabold tracking-tighter text-on-surface">Relay</h2>
+        <p className="text-sm text-on-surface-variant mt-1">
+          Optional. The hosted relay lets this install use a shared Telegram bot, push to the official mobile app and receive public webhooks
+          without a tunnel. Your own bot tokens, Firebase setup and tunnel keep working without it.
+          The relay sees the messages it forwards and keeps them until this install fetches them, at most 24 hours.
+        </p>
+      </div>
+
+      {failed && <p role="alert" className="text-sm text-error">{failed.message}</p>}
+      {status.isLoading && <Loader2 className="w-4 h-4 animate-spin text-on-surface-variant" aria-label="Loading" />}
+
+      {relay?.policyDisabled && (
+        <p className="text-sm text-on-surface">The policy file of this Octipus turns the relay off.</p>
+      )}
+
+      {relay && !relay.policyDisabled && !relay.enrolled && (
+        <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); if (invite.trim()) enroll.mutate(); }}>
+          <label className="flex-1 min-w-60 text-sm text-on-surface">
+            Invite code for {relay.url}
+            <input value={invite} onChange={event => setInvite(event.target.value)} autoComplete="off" spellCheck={false}
+              className="mt-1 block w-full rounded-lg border border-outline-variant bg-surface px-3 py-2 font-mono text-sm" />
+          </label>
+          <button type="submit" disabled={busy || !invite.trim()}
+            className="px-4 py-2 bg-primary text-on-primary rounded-lg hover:opacity-90 font-medium text-sm disabled:opacity-50">
+            {enroll.isPending ? 'Enrolling…' : 'Enroll'}
+          </button>
+        </form>
+      )}
+
+      {relay?.enrolled && (
+        <div className="p-4 bg-surface-container-low rounded-lg space-y-2 text-sm text-on-surface">
+          <p>Enrolled at <strong>{relay.url}</strong> as <code>{relay.instanceId}</code>.</p>
+          <p>
+            {relay.lastPollOk ? `Last fetched ${when(relay.lastPollOk)}.` : relay.running ? 'Connecting…' : 'Not connected.'}
+            {relay.lastError && <span className="text-error"> {relay.lastError}</span>}
+          </p>
+          <button type="button" disabled={busy} onClick={() => leave.mutate()}
+            className="px-3 py-1.5 rounded-lg border border-outline-variant hover:bg-surface-container text-sm disabled:opacity-50">
+            {leave.isPending ? 'Leaving…' : 'Leave'}
+          </button>
+        </div>
+      )}
+
+      {relay && (
+        <fieldset className="space-y-2" disabled={toggle.isPending}>
+          <legend className="text-sm font-medium text-on-surface mb-1">Features</legend>
+          {FEATURES.map(([key, label]) => (
+            <label key={key} className="flex items-center gap-2 text-sm text-on-surface">
+              <input type="checkbox" role="switch" checked={relay.features[key]} onChange={event => toggle.mutate([key, event.target.checked])} />
+              {label} <span className="text-on-surface-variant">(coming)</span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+    </div>
+  );
+}

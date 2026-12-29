@@ -32,6 +32,7 @@ mod document_export;
 mod federation;
 pub mod gateway;
 mod host_schema;
+mod hosted_relay;
 #[cfg(test)]
 mod hostile;
 mod html_tree;
@@ -2154,6 +2155,7 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     .chain(routes::recurring_tasks::hooks::webhooks::mount())
     .chain(routes::recurring_tasks::hook_history::mount())
     .chain(federation::admin::mount())
+    .chain(hosted_relay::mount())
     .chain(federation::remote_spaces::mount())
     .collect()
 }
