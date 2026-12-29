@@ -2053,6 +2053,13 @@ impl<F: RootAgentFactory> AgentService<F> {
         // ponytail: the structured reason (limit, spend, reset) is the
         // provider's text only until the quota/spend providers are ported.
         let limit = json!({"code": code});
+        // A guest's message is stored only once it runs: refused, it waits
+        // for the owner again (docs/GUEST-LINKS.md), so nothing is stored.
+        if opts.guest.is_some() && !saved {
+            let mut r = MessageResult::plain(text, Some(session_id), fixed).failed();
+            r.limit = Some(limit);
+            return r;
+        }
         let mut rows = Vec::new();
         if !saved {
             let mut asked = sent_meta(opts);

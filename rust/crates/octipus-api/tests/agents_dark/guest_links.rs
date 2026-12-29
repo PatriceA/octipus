@@ -188,3 +188,41 @@ async fn an_unread_steer_of_a_guests_turn_is_not_dropped() {
     }
     assert!(asked(&fake, "steer-words").contains("steer-words"));
 }
+
+#[tokio::test]
+async fn a_guest_message_refused_by_a_limit_waits_again() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "remote-model", "cloud", true).await;
+    let mut chat = Chat::open(&pool).await;
+    let (_, message) = left(&chat.app, &pool, "refused-words").await;
+    sqlx::query(
+        "INSERT INTO user_quotas (user_id, max_concurrent_agents) VALUES ($1::uuid, 0)
+         ON CONFLICT (user_id) DO UPDATE SET max_concurrent_agents = 0",
+    )
+    .bind(ALICE)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let sent = json!({"status": "sent"});
+    let (status, body) = send(&chat.app, "POST", &message, "alice", sent).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let ended = loop {
+        let (kind, p) = chat.next().await;
+        if kind == "chat.response" {
+            break p;
+        }
+    };
+    // The owner is told why; no model ran, so it can be sent again.
+    let why = ended["response"]["response"].as_str().unwrap();
+    assert!(why.contains("concurrentAgents"), "{ended}");
+    assert!(fake.calls().is_empty(), "{ended}");
+    assert_eq!(status_of(&pool).await, "waiting");
+    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM messages")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, 0);
+}
