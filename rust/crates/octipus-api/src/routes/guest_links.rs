@@ -42,6 +42,9 @@ const MAX_LINKS: i64 = 10;
 const MAX_WAITING: i64 = 10;
 /// Characters of one guest message.
 const MAX_MESSAGE_CHARS: usize = 4_000;
+/// Bytes of the request that leaves one: the longest message fits, also when a
+/// client escapes every character as `\uXXXX` pairs.
+pub(crate) const MAX_BODY: usize = 64 * 1024;
 /// The newest messages a guest is shown, their total size and one's size.
 const MAX_SHOWN: i64 = 200;
 const MAX_SHOWN_BYTES: usize = 500_000;

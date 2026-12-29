@@ -45,6 +45,21 @@ async fn guest(
     )
 }
 
+/// The status of a post with this body, as written.
+async fn post_bytes(app: &Router, token: Option<&str>, body: String) -> StatusCode {
+    let mut req = Request::builder()
+        .method("POST")
+        .uri("/api/guest/messages")
+        .header("content-type", "application/json");
+    if let Some(token) = token {
+        req = req.header("x-octipus-guest", token);
+    }
+    let mut req = req.body(Body::from(body)).unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo("127.0.0.1:5555".parse::<SocketAddr>().unwrap()));
+    app.clone().oneshot(req).await.unwrap().status()
+}
+
 async fn read(app: &Router, token: &str) -> (StatusCode, Value) {
     let (status, _, body) = guest(app, "GET", Some(token), None).await;
     (status, body)
@@ -566,4 +581,24 @@ async fn links_and_guest_messages_are_limited() {
         limited |= read(&app, &wrong).await.0 == StatusCode::TOO_MANY_REQUESTS;
     }
     assert!(limited);
+}
+
+/// Anyone at all can post here, so the server must not buffer what they send.
+#[tokio::test]
+async fn a_guest_post_is_read_only_up_to_a_small_size() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["sessions"]);
+    let big = json!({ "content": "x".repeat(100_000) }).to_string();
+    assert_eq!(
+        post_bytes(&app, None, big).await,
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+    // The longest message, escaped the longest way, still fits.
+    let (_, token) = new_link(&app, CHAT).await;
+    let longest = format!(r#"{{"content":"{}"}}"#, r"\ud83d\ude00".repeat(4000));
+    assert_eq!(
+        post_bytes(&app, Some(&token), longest).await,
+        StatusCode::OK
+    );
 }
