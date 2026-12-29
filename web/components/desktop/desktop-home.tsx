@@ -13,9 +13,11 @@ import { useSessionValue } from '@/components/chat/use-session-value';
 import { OnboardingGuide } from '@/components/onboarding/onboarding-guide';
 import { browserTimezone, type Todo } from '@/components/todos/model';
 import { useCompanionChat } from '@/hooks/useCompanionChat';
+import { useWorkspaceProject } from '@/hooks/useWorkspaceProject';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { usePageOn } from '@/lib/modules';
+import { onboardingQuery, workspaceChatModel } from '@/lib/onboarding';
 import { useWorkspace } from '@/lib/workspace-context';
 import { todayParts } from '../../../src/shared/tasks/smart-lists';
 import { workspaceDeskSchema } from '../../../src/shared/workspace-desk';
@@ -31,6 +33,14 @@ export function DesktopHome() {
   const canSeeToday = !!activeWorkspace && !remote && pageOn('/today');
   const [empty, setEmpty] = useState(false);
   const [pendingDraft] = useSessionValue<string | null>('pending-draft', null, null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const memberHome = personal && user?.isAdmin === false;
+  const memberSetup = useQuery({ ...onboardingQuery, enabled: memberHome && !empty, staleTime: 0 });
+  const project = useWorkspaceProject(memberHome && !empty ? activeWorkspace.id : null);
+  const override = project.isSuccess ? workspaceChatModel(project.data) : undefined;
+  const memberChat = project.isSuccess ? override?.available ?? (memberSetup.isSuccess ? memberSetup.data.models.chatAssigned : undefined) : undefined;
+  const canStart = canChat && access.canWrite && (!memberHome || memberChat !== false);
+  const guidePrimary = memberHome && !canStart && !pendingDraft;
 
   const attention = useNeedsYou(canSeeToday && !empty);
   const waiting = attention.data?.items.length ?? 0;
@@ -63,17 +73,22 @@ export function DesktopHome() {
       <p className="workspace-date">
         {now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}
       </p>
-      <h1>{greeting}{user?.username && `, ${user.username}`}</h1>
+      <h1 ref={heading} tabIndex={-1}>{greeting}{user?.username && `, ${user.username}`}</h1>
       <div className="grid gap-2">
-        <DailyBrief />
         {canSeeToday && waiting > 0 && <Link className="workspace-home-action" href="/today">
           <CircleAlert size={19} aria-hidden />Needs you across workspaces ({waiting})<ArrowRight size={17} aria-hidden />
         </Link>}
-        {canChat && access.canWrite && (pendingDraft
+        {(canStart || (canChat && access.canWrite && pendingDraft)) && (pendingDraft
           ? <SessionLink className="workspace-home-action primary" href={`/chat?session=${encodeURIComponent(pendingDraft)}`}>
             <MessageSquare size={19} aria-hidden />Continue your draft<ArrowRight size={17} aria-hidden />
           </SessionLink>
           : <StartChat key={activeWorkspace.id} workspaceId={activeWorkspace.id} />)}
+        {personal && <Link className={guidePrimary ? 'workspace-home-action primary' : 'flex min-h-11 w-fit items-center gap-2 text-sm text-[#c2e0db] hover:underline'} href="/onboarding">
+          <BookOpen size={16} aria-hidden />
+          {user?.isAdmin ? 'Setup guide' : guidePrimary && !memberSetup.isPending ? 'Get help starting a chat' : 'Getting started'}
+          {guidePrimary && <ArrowRight size={17} aria-hidden />}
+        </Link>}
+        <DailyBrief />
         {recent.map(session => <SessionLink key={session.id} className="workspace-home-action"
           href={`/chat?session=${encodeURIComponent(session.id)}`}>
           <MessageSquare size={19} aria-hidden /><span className="truncate">Resume {session.title}</span><ArrowRight size={17} aria-hidden />
@@ -88,7 +103,7 @@ export function DesktopHome() {
         </Link>}
       </div>
       <div className="workspace-home-links">
-        {canChat && access.canWrite && !pendingDraft && <SessionLink href="/chat?new=1">
+        {canStart && !pendingDraft && <SessionLink href="/chat?new=1">
           <Code2 size={15} aria-hidden />Development options
         </SessionLink>}
         {canChat && <button type="button" onClick={openSessionsLauncher}>
@@ -96,8 +111,8 @@ export function DesktopHome() {
         </button>}
         <Link href="/?view=project"><BookOpen size={15} aria-hidden />Project home</Link>
       </div>
-      {personal && <div className="mt-5 text-on-surface empty:hidden [&>p>a]:text-[#c2e0db]">
-        <OnboardingGuide variant="home" />
+      {personal && user?.isAdmin && <div className="mt-5 text-on-surface empty:hidden">
+        <OnboardingGuide variant="home" onDismissed={() => heading.current?.focus()} />
       </div>}
     </div>}
   </section>;

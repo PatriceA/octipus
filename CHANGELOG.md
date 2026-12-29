@@ -25,6 +25,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Setup
 
+- Members can reopen Getting started from the Desktop or launcher, open an
+  editable chat draft, or see who can restore chat access. Members can
+  review connections and agents in an optional personal setup guide. Administrators
+  keep the setup guide. The guide supports keyboard radio navigation and
+  focuses the current step or its validation error. Host setup distinguishes
+  an incomplete installation from an unavailable status check.
 - The setup guide reports blocked work and who can resolve it, checks server
   state before saving completion, and reports chat assignment, connection
   tests, document search and background prerequisites separately.

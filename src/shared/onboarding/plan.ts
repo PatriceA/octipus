@@ -195,11 +195,6 @@ function connectMailbox(plan: Plan, s: OnboardingState, provider: 'google' | 'mi
 }
 
 function modelSteps(plan: Plan, a: Answers, s: OnboardingState): void {
-  if (!s.isAdmin) {
-    if (!s.models.chatAssigned) plan.blocked('models:chat', 'Connect a model for chat', 'admin', 'Ask your administrator to assign a shared chat model, or connect and assign a personal model in My models.',
-      { href: '/settings?tab=my-models', label: 'My models' });
-    return;
-  }
   const source = str(a, 'models.source');
   let main = '';
   let mainStep = '';
@@ -612,6 +607,7 @@ function requiredModules(a: Answers): Map<string, string> {
 function wantedModules(a: Answers, s: OnboardingState): Map<string, string> {
   const picked = a[MODULES_PICKED];
   const required = requiredModules(a);
+  if (!s.isAdmin) return required;
   if (!Array.isArray(picked)) return new Map([...broughtModules(a, s), ...required]);
   const titles = new Map((s.modules?.available ?? []).map((m) => [m.id, m.title]));
   for (const [id, title] of broughtModules(a, s)) if (!titles.has(id)) titles.set(id, title);
@@ -694,7 +690,7 @@ export function buildPlan(useCases: readonly UseCaseId[], answers: Answers, stat
   const plan = new Plan();
   // First: the later steps may use what a module brings.
   if (a._basicsOnly !== true) moduleSteps(plan, a, state);
-  if (asked.has('models')) modelSteps(plan, a, state);
+  if (state.isAdmin && asked.has('models')) modelSteps(plan, a, state);
   if (asked.has('areas')) areaSteps(plan, a, state, opts);
   if (asked.has('chat')) chatSteps(plan, a, state);
   if (asked.has('media')) mediaSteps(plan, a, state);
@@ -707,6 +703,7 @@ export function buildPlan(useCases: readonly UseCaseId[], answers: Answers, stat
     id: 'check:setup', kind: 'verify', title: 'Recheck the current setup',
     modules: a._basicsOnly === true ? [] : [...wantedModules(a, state)].map(([id, title]) => ({ id, title })),
     bindings: plan.bindings,
+    requireChat: state.isAdmin,
     documentSearch: state.isAdmin && ['keep', 'openai', 'ollama', 'local'].includes(str(a, 'models.embedding')),
     heartbeat: plan.has('setting:heartbeat.enabled'),
     tasksWrite: plan.has('perm:tasks/write'),

@@ -55,7 +55,7 @@ const icon = (status: StepStatus) => {
 async function verify(step: Extract<PlanStep, { kind: 'verify' }>, onVerified: (setup: VerifiedSetup) => void): Promise<string | null> {
   const state = await api.get<OnboardingState>('/onboarding');
   const problems: string[] = [];
-  if (!state.models.chatAssigned) problems.push('A chat model is still missing.');
+  if (step.requireChat && !state.models.chatAssigned) problems.push('A chat model is still missing.');
   const unconfirmed = Object.entries(step.bindings).filter(([lane, model]) => state.models.byTopic[lane] !== model).map(([lane]) => lane);
   if (unconfirmed.length > 0) problems.push(`Check these model assignments in Topic assignments: ${unconfirmed.join(', ')}.`);
   const changedOllamaModels = Object.entries(step.ollamaModels).filter(([name, expected]) => !matchesOllamaModel(state.models.ollamaModels?.[name], expected));
@@ -203,9 +203,13 @@ export function PlanRunner({ steps, onFinished, onStep, onVerified }: {
       watcher.current = setInterval(async () => {
         if (popup && !popup.closed) return;
         stopWatching();
-        const state = await api.get<OnboardingState>('/onboarding').catch(() => null);
-        if (state && connected(step, state)) finishWaiting('done', undefined, step.id);
-        else if (steps[indexRef.current]?.id === step.id) set(step.id, { status: 'waiting', message: 'Not connected yet. Try again, or skip it and connect later.' });
+        try {
+          const state = await api.get<OnboardingState>('/onboarding');
+          if (connected(step, state)) finishWaiting('done', undefined, step.id);
+          else if (steps[indexRef.current]?.id === step.id) set(step.id, { status: 'waiting', message: 'Not connected yet. Try again, or skip it and connect later.' });
+        } catch (err) {
+          if (steps[indexRef.current]?.id === step.id) set(step.id, { status: 'waiting', message: `Could not check the sign-in. ${(err as Error).message}` });
+        }
       }, 1000);
     } catch (err) {
       set(step.id, { status: 'waiting', message: (err as Error).message });
@@ -236,7 +240,8 @@ export function PlanRunner({ steps, onFinished, onStep, onVerified }: {
                 <p className="text-sm text-on-surface">{step.title}</p>
                 {step.detail && <p className="text-xs text-on-surface-variant">{step.detail}</p>}
                 {r?.message && (
-                  <p className={`text-xs mt-1 ${r.status === 'failed' ? 'text-error' : r.status === 'done' ? 'text-on-surface font-mono' : 'text-on-surface-variant'}`}>{r.message}</p>
+                  <p role={r.status === 'failed' || r.status === 'waiting' ? 'alert' : undefined}
+                    className={`text-xs mt-1 ${r.status === 'failed' ? 'text-error' : r.status === 'done' ? 'text-on-surface font-mono' : 'text-on-surface-variant'}`}>{r.message}</p>
                 )}
                 {active && step.kind === 'connect' && (
                   <div className="mt-2 flex gap-2">
