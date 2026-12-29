@@ -252,6 +252,11 @@ source on a plugin package's server is checked when the agent creates it: it
 refreshes later without the conversation that wrote its arguments.
 Operator-configured MCP servers are not plugin packages and are not gated.
 
+A [model a plugin provides](PLUGIN-PACKAGES.md#model-providers) is a remote
+model, whatever its settings say. It receives at most the level its package may
+see and never level 3 or 4, also with `protection.remoteAtLevel3` on. Level 2
+goes to it as placeholders, as to any remote model.
+
 ## Not yet
 
 - Memories and notes carry no level: a fact remembered from a level 4
@@ -278,4 +283,4 @@ or Internal before sending, after checking they contain no sensitive information
 Do not edit the database label: running processes and previous CLI contexts may
 still retain content from the original conversation.
 
-**Last updated 2026-12-24.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
+**Last updated 2026-12-28.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

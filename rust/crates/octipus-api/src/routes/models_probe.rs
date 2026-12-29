@@ -355,6 +355,11 @@ async fn test_connection(
     let client = match provider {
         "ollama" => return ollama(&install, model, endpoint).await,
         "cli" => return cli_connection(state, model).await,
+        "plugin" => {
+            return Ok(failure(
+                "A plugin's model is not tested here: it answers only the lanes it is bound to",
+            ));
+        }
         "voyage" => {
             if provider_discovery::key(&install, "system", "VOYAGE_API_KEY", "voyage_api_key")
                 .await
@@ -580,6 +585,12 @@ pub(super) async fn capabilities(
             json!({"error":"Admin access required"}),
         ));
     };
+    if octipus_models::registry::is_plugin_model_name(&name) {
+        return Ok(Reply::status(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"A plugin's model is not tested here: it answers only the lanes it is bound to"}),
+        ));
+    }
     let Some(row) = ModelRegistry::new(state.db()?.clone())
         .get_model(&name)
         .await?

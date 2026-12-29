@@ -11,7 +11,8 @@
 
 use chrono::{DateTime, SecondsFormat};
 use futures_util::future::BoxFuture;
-use octipus_models::registry::{ModelConfigRow, ModelRegistry, Sponsor};
+use octipus_models::registry::{ModelConfigRow, ModelRegistry, Sponsor, is_plugin_model_name};
+use octipus_models::resolve::resolve_bound_plugin;
 use octipus_models::workspace::{ResolveError, Slot, workspace_setting};
 use octipus_models::{BreakerStatus, CircuitState};
 
@@ -531,13 +532,18 @@ pub struct PreSpawn {
 }
 
 /// The executor row by explicit name: only a row the requester may see;
-/// without a requester an install row by name, else by model id.
+/// without a requester an install row by name, else by model id. A plugin
+/// row is found only because the lane's executor binding names it.
 async fn executor_row(
     registry: &ModelRegistry,
     host: &dyn RouteHost,
     who: &Requester,
     name: &str,
 ) -> Result<Option<ModelConfigRow>, sqlx::Error> {
+    if is_plugin_model_name(name) {
+        let payer = who.sponsor.as_ref().map(|s| s.user_id.as_str());
+        return resolve_bound_plugin(registry, payer.or(who.user()), name).await;
+    }
     if let Some(user) = who.user() {
         return resolve_by_name(registry, host, who, user, name).await;
     }

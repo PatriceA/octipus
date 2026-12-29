@@ -39,6 +39,14 @@ cited report to the user's documents:
 - **Saving as a document.** `save_report` (`write`) saves the finished report
   with `documents:write`, and updates that same document when saved again.
 
+## Example provider: a model of its own
+
+[`example-provider`](example-provider) serves an AI model
+([model providers](../../docs/PLUGIN-PACKAGES.md#model-providers)) from a
+made-up HTTP API. It is a starting point to copy, not a bundled plugin: it is
+not listed under *Bundled*. Change its host, request and reply, then `octipus
+plugin pack` it and install the archive.
+
 ## Tests
 
 The Rust tests are in `rust/crates/octipus-plugins/tests/`:

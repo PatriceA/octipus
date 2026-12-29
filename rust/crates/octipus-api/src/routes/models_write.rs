@@ -6,7 +6,9 @@ use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use octipus_models::registry::{ModelRegistry, is_extension_model_name};
+use octipus_models::registry::{
+    ModelRegistry, PLUGIN_PROVIDER, is_extension_model_name, is_plugin_model_name,
+};
 use octipus_tools::cli_agent::{args, worker::cli_tool_for};
 use serde_json::{Value, json};
 use sqlx::{Postgres, QueryBuilder};
@@ -297,7 +299,7 @@ async fn detect_capabilities(b: &Value, ollama: Option<&str>) -> (Value, bool, b
     )
 }
 
-pub(super) async fn register(
+pub(crate) async fn register(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     bytes: Bytes,
@@ -330,6 +332,11 @@ pub(super) async fn register(
     if is_extension_model_name(name) || is_extension_model_name(model_id) {
         return Ok(bad(
             "Model names and ids starting with \"ext/\" are reserved for extension-registered models",
+        ));
+    }
+    if provider == PLUGIN_PROVIDER || is_plugin_model_name(name) || is_plugin_model_name(model_id) {
+        return Ok(bad(
+            "Plugin models come from installed plugins: names and ids starting with \"plugin/\" and the provider \"plugin\" are reserved for them",
         ));
     }
     if provider == "openrouter" && !model_id.contains('/') {
@@ -435,7 +442,7 @@ fn update_query(name: &str, b: &Value) -> QueryBuilder<Postgres> {
     q
 }
 
-pub(super) async fn update(
+pub(crate) async fn update(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path(name): Path<String>,
@@ -476,6 +483,25 @@ pub(super) async fn update(
     }
     if b.get("ownerUserId").is_some() {
         return Ok(bad("ownerUserId cannot be changed"));
+    }
+    // The manifest says the rest of a plugin's model.
+    let own = [
+        "isEnabled",
+        "priority",
+        "costPerInputToken",
+        "costPerOutputToken",
+    ];
+    if provider == PLUGIN_PROVIDER
+        && let Some(key) = b
+            .as_object()
+            .and_then(|o| o.keys().find(|k| !own.contains(&k.as_str())))
+    {
+        return Ok(error(
+            StatusCode::FORBIDDEN,
+            format!(
+                "{key} of a plugin's model comes from its package; only isEnabled, priority and the costs can be set"
+            ),
+        ));
     }
     let existing = meta
         .as_deref()

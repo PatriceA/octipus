@@ -30,6 +30,54 @@ pub fn is_extension_model_name(name: &str) -> bool {
     name.starts_with(EXTENSION_MODEL_PREFIX)
 }
 
+/// The provider of a row that a plugin serves
+/// (`docs/PLUGIN-PACKAGES.md#model-providers`). Such a row answers only where
+/// an admin binds it: as a lane's primary model or its executor. Every lookup
+/// here that chooses a model by name, by default or from a list leaves it
+/// out; [`ModelRegistry::get_model_for_topic`] and
+/// [`ModelRegistry::get_bound_plugin_model`] are the ways to it.
+pub const PLUGIN_PROVIDER: &str = "plugin";
+
+/// The `plugin/` namespace of those rows.
+pub const PLUGIN_MODEL_PREFIX: &str = "plugin/";
+
+/// The row name (and model id) of `model` of the package `package`.
+#[must_use]
+pub fn plugin_model_name(package: &str, model: &str) -> String {
+    format!("{PLUGIN_MODEL_PREFIX}{package}/{model}")
+}
+
+/// Whether `name` is in the `plugin/` namespace.
+#[must_use]
+pub fn is_plugin_model_name(name: &str) -> bool {
+    name.starts_with(PLUGIN_MODEL_PREFIX)
+}
+
+/// The condition that leaves plugin rows out of a lookup.
+const NOT_PLUGIN: &str = "provider <> 'plugin'";
+
+/// One model a package's manifest declares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginModel {
+    /// The declared provider it belongs to.
+    pub provider: String,
+    /// The model's own id, as the plugin gets it.
+    pub id: String,
+    pub context_window: i32,
+    pub max_tokens: i32,
+    pub supports_tools: bool,
+    /// The highest protection level the package may receive.
+    pub max_protection: u8,
+}
+
+/// An installed package's declared models.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginModels {
+    pub package: String,
+    pub enabled: bool,
+    pub models: Vec<PluginModel>,
+}
+
 /// One `model_config` row.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[allow(clippy::struct_excessive_bools)] // the table's columns
@@ -230,7 +278,11 @@ impl ModelRegistry {
         if is_extension_model_name(name) {
             return Ok(self.extension(name));
         }
-        self.one("name = $1 AND is_enabled", &[name]).await
+        self.one(
+            &format!("name = $1 AND is_enabled AND {NOT_PLUGIN}"),
+            &[name],
+        )
+        .await
     }
 
     /// `getModelAnyState(name)`.
@@ -262,7 +314,7 @@ impl ModelRegistry {
         }
         let install = self
             .one(
-                "model_id = $1 AND is_enabled AND owner_user_id IS NULL",
+                &format!("model_id = $1 AND is_enabled AND owner_user_id IS NULL AND {NOT_PLUGIN}"),
                 &[model_id],
             )
             .await?;
@@ -284,8 +336,11 @@ impl ModelRegistry {
     /// # Errors
     /// Database failure.
     pub async fn get_default_model(&self) -> Result<Option<ModelConfigRow>, sqlx::Error> {
-        self.one("is_default AND is_enabled AND owner_user_id IS NULL", &[])
-            .await
+        self.one(
+            &format!("is_default AND is_enabled AND owner_user_id IS NULL AND {NOT_PLUGIN}"),
+            &[],
+        )
+        .await
     }
 
     /// `getModelForTopic(topic)` for an already canonical topic: the
@@ -306,8 +361,12 @@ impl ModelRegistry {
         {
             return Ok(Some(row));
         }
+        // A plugin row is bound by its topic role only, never by a tag.
         self.one(
-            "is_enabled AND owner_user_id IS NULL AND $1 = ANY(topics) ORDER BY priority DESC",
+            &format!(
+                "is_enabled AND owner_user_id IS NULL AND {NOT_PLUGIN} AND $1 = ANY(topics)
+                 ORDER BY priority DESC"
+            ),
             &[topic],
         )
         .await
@@ -321,8 +380,12 @@ impl ModelRegistry {
         &self,
         topic: &str,
     ) -> Result<Option<ModelConfigRow>, sqlx::Error> {
+        // Never a plugin row: a backup answers without anyone choosing it.
         self.one(
-            "is_enabled AND owner_user_id IS NULL AND topic_roles->>$1 = 'backup'",
+            &format!(
+                "is_enabled AND owner_user_id IS NULL AND {NOT_PLUGIN}
+                 AND topic_roles->>$1 = 'backup'"
+            ),
             &[topic],
         )
         .await
@@ -346,16 +409,119 @@ impl ModelRegistry {
         .await
     }
 
-    /// `getAllModels()`: enabled install rows by priority, then name.
+    /// `getAllModels()`: enabled install rows by priority, then name. Not the
+    /// plugin rows: callers take any of these.
     ///
     /// # Errors
     /// Database failure.
     pub async fn get_all_models(&self) -> Result<Vec<ModelConfigRow>, sqlx::Error> {
         self.many(
-            "is_enabled AND owner_user_id IS NULL ORDER BY priority DESC, name",
+            &format!(
+                "is_enabled AND owner_user_id IS NULL AND {NOT_PLUGIN}
+                 ORDER BY priority DESC, name"
+            ),
             &[],
         )
         .await
+    }
+
+    /// The enabled plugin row `name`, when an admin has bound it: as some
+    /// lane's primary model or as a lane's executor.
+    ///
+    /// # Errors
+    /// Database failure.
+    pub async fn get_bound_plugin_model(
+        &self,
+        name: &str,
+    ) -> Result<Option<ModelConfigRow>, sqlx::Error> {
+        self.one(
+            "name = $1 AND provider = 'plugin' AND is_enabled AND owner_user_id IS NULL AND (
+                 EXISTS (SELECT 1 FROM jsonb_each_text(
+                     CASE WHEN jsonb_typeof(topic_roles) = 'object' THEN topic_roles
+                          ELSE '{}'::jsonb END) AS r WHERE r.value = 'primary')
+                 OR EXISTS (SELECT 1 FROM topics_config c
+                            WHERE c.executor_model = model_config.name))",
+            &[name],
+        )
+        .await
+    }
+
+    /// Make the plugin rows match the installed packages: a row for every
+    /// declared model of an enabled package (unbound, never the default), the
+    /// rows of a disabled one kept as they are, every other plugin row gone.
+    /// Returns whether anything changed.
+    ///
+    /// # Errors
+    /// Database failure.
+    pub async fn reconcile_plugin_models(
+        &self,
+        packages: &[PluginModels],
+    ) -> Result<bool, sqlx::Error> {
+        let declared: Vec<String> = packages
+            .iter()
+            .flat_map(|p| {
+                p.models
+                    .iter()
+                    .map(|m| plugin_model_name(&p.package, &m.id))
+            })
+            .collect();
+        let gone: Vec<(String,)> = sqlx::query_as(
+            "DELETE FROM model_config WHERE provider = 'plugin' AND NOT (name = ANY($1))
+             RETURNING name",
+        )
+        .bind(&declared)
+        .fetch_all(&self.db)
+        .await?;
+        let mut changed = !gone.is_empty();
+        for (name,) in &gone {
+            self.invalidate_node_cache(name, name).await?;
+        }
+        for p in packages.iter().filter(|p| p.enabled) {
+            for m in &p.models {
+                let name = plugin_model_name(&p.package, &m.id);
+                let metadata = serde_json::json!({
+                    "plugin": {
+                        "package": p.package,
+                        "provider": m.provider,
+                        "model": m.id,
+                        "maxProtection": m.max_protection,
+                    },
+                    // Nothing to detect: the manifest says what it can do.
+                    "capabilitiesDetectedAt": "manifest",
+                });
+                let written = sqlx::query(
+                    "INSERT INTO model_config (name, provider, model_id, context_window,
+                        max_tokens, default_max_tokens, supports_vision, supports_tools,
+                        supports_streaming, metadata)
+                     VALUES ($1, 'plugin', $1, $2, $3, LEAST($3, 16384), false, $4, false,
+                        $5::jsonb)
+                     ON CONFLICT (name) DO UPDATE SET
+                        context_window = excluded.context_window,
+                        max_tokens = excluded.max_tokens,
+                        default_max_tokens = excluded.default_max_tokens,
+                        supports_tools = excluded.supports_tools,
+                        metadata = excluded.metadata,
+                        updated_at = now()
+                     WHERE model_config.provider = 'plugin' AND (
+                        model_config.context_window, model_config.max_tokens,
+                        model_config.supports_tools, model_config.metadata)
+                        IS DISTINCT FROM (excluded.context_window, excluded.max_tokens,
+                        excluded.supports_tools, excluded.metadata)",
+                )
+                .bind(&name)
+                .bind(m.context_window)
+                .bind(m.max_tokens)
+                .bind(m.supports_tools)
+                .bind(metadata.to_string())
+                .execute(&self.db)
+                .await?;
+                if written.rows_affected() > 0 {
+                    changed = true;
+                    self.invalidate_node_cache(&name, &name).await?;
+                }
+            }
+        }
+        Ok(changed)
     }
 
     /// `getAllModelsIncludeDisabled()`.
@@ -400,10 +566,12 @@ impl ModelRegistry {
         }
         let mut rows = self
             .many(
-                "(owner_user_id IS NULL AND (org_id IS NULL OR org_id IN
-                    (SELECT org_id FROM org_members WHERE user_id = $1::uuid)))
-                 OR owner_user_id = $1::uuid
-                 ORDER BY is_enabled DESC, priority DESC, name",
+                &format!(
+                    "{NOT_PLUGIN} AND ((owner_user_id IS NULL AND (org_id IS NULL OR org_id IN
+                        (SELECT org_id FROM org_members WHERE user_id = $1::uuid)))
+                     OR owner_user_id = $1::uuid)
+                     ORDER BY is_enabled DESC, priority DESC, name"
+                ),
                 &[user],
             )
             .await?;
@@ -433,7 +601,8 @@ impl ModelRegistry {
         let row = if is_extension_model_name(name) {
             self.extension(name)
         } else {
-            self.one("name = $1", &[name]).await?
+            self.one(&format!("name = $1 AND {NOT_PLUGIN}"), &[name])
+                .await?
         };
         match row {
             Some(r) if self.is_visible_to(&r, user).await? => Ok(Some(r)),
@@ -456,8 +625,11 @@ impl ModelRegistry {
         }
         let rows = self
             .many(
-                "model_id = $1 AND (owner_user_id IS NULL OR owner_user_id = $2::uuid)
-                 ORDER BY owner_user_id IS NOT NULL, is_enabled DESC, name",
+                &format!(
+                    "model_id = $1 AND (owner_user_id IS NULL OR owner_user_id = $2::uuid)
+                     AND {NOT_PLUGIN}
+                     ORDER BY owner_user_id IS NOT NULL, is_enabled DESC, name"
+                ),
                 &[model_id, user],
             )
             .await?;
@@ -523,7 +695,10 @@ impl ModelRegistry {
         provider: &str,
     ) -> Result<Vec<ModelConfigRow>, sqlx::Error> {
         self.many(
-            "provider = $1 AND is_enabled AND owner_user_id IS NULL ORDER BY priority DESC",
+            &format!(
+                "provider = $1 AND is_enabled AND owner_user_id IS NULL AND {NOT_PLUGIN}
+                 ORDER BY priority DESC"
+            ),
             &[provider],
         )
         .await

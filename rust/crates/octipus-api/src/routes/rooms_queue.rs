@@ -673,6 +673,14 @@ async fn answer(
             .ok_or_else(|| {
                 Fault::Failed("No model configured. Please add one in the Models page.".into())
             })?;
+    // The room's agent is its chat's own: no plugin model runs it.
+    let row = if row.provider == octipus_models::registry::PLUGIN_PROVIDER {
+        crate::agent_host::default_instead(&registry, who, topic, &row)
+            .await
+            .map_err(Fault::Failed)?
+    } else {
+        row
+    };
     drop(c);
     let host = state
         .agents

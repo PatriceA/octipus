@@ -19,6 +19,8 @@ mod provider_discovery;
 mod providers;
 #[path = "models_write.rs"]
 mod write;
+#[cfg(test)]
+pub(crate) use write::{register, update};
 
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -41,6 +43,7 @@ use crate::{AppState, NativeRoute};
 const PERSONAL_ROW_REFUSAL: &str =
     "This is a personal model; only its owner manages it (Settings → My models)";
 const EXTENSION_ROW_REFUSAL: &str = "This model was registered by an extension; it is managed by that extension (removed when the extension is unloaded)";
+const PLUGIN_ROW_REFUSAL: &str = "This is a plugin's model: it serves only the lanes it is bound to, is never the default, and goes with its package (disable or remove the plugin)";
 
 /// `LOCAL_RUNTIME_PRESETS` (src/models/providers/presets.ts), recorded.
 static PRESETS: LazyLock<Value> = LazyLock::new(|| {
@@ -363,6 +366,15 @@ pub(crate) async fn usage_session(
 async fn refusal(db: &PgPool, name: &str) -> Result<Option<&'static str>, Failure> {
     if is_extension_model_name(name) {
         return Ok(Some(EXTENSION_ROW_REFUSAL));
+    }
+    let plugin: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM model_config WHERE name = $1 AND provider = 'plugin')",
+    )
+    .bind(name)
+    .fetch_one(db)
+    .await?;
+    if plugin {
+        return Ok(Some(PLUGIN_ROW_REFUSAL));
     }
     Ok(ModelRegistry::new(db.clone())
         .is_personal_model_name(name)

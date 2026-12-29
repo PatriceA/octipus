@@ -24,6 +24,7 @@ use std::future::Future;
 
 use std::path::{Path, PathBuf};
 
+use octipus_models::registry::{ModelRegistry, PluginModels};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
@@ -974,6 +975,31 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
     /// A database failure.
     pub async fn installed(&self) -> Res<Vec<PackageRow>> {
         self.rows().await
+    }
+
+    /// Make the model rows of the declared providers match `rows`, every
+    /// installed package (`docs/PLUGIN-PACKAGES.md#model-providers`).
+    ///
+    /// # Errors
+    /// A database failure.
+    pub(crate) async fn reconcile_models(&self, rows: &[PackageRow]) -> Res<()> {
+        let mut packages = Vec::new();
+        for row in rows {
+            // The level its tool calls get, with what an admin approved.
+            let approval = self.protection_approval(&row.name).await?;
+            packages.push(PluginModels {
+                package: row.name.clone(),
+                enabled: row.enabled,
+                models: crate::provider::declared_models(
+                    &row.manifest,
+                    approved_protection_level(row, approval.as_ref()),
+                ),
+            });
+        }
+        ModelRegistry::new(self.db.clone())
+            .reconcile_plugin_models(&packages)
+            .await?;
+        Ok(())
     }
 
     /// `pluginsRoot`.

@@ -9,6 +9,16 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Plugins can provide AI models.** A `wasm` or `package` plugin declares
+  `providers` in its manifest and serves each completion, with tool calls and
+  token counts, from one of its tools; there is no streaming. An administrator
+  binds such a model as the primary or executor model of a text or background
+  topic. It is never the chat's own agent, a backup, the default or picked by
+  name, and it counts as a remote model: Public content only unless the package
+  declares more, never Confidential or Restricted. The plugin SDK gains
+  `provider`, `fetch`, `setting` and `secret`, and `rust/plugins/example-provider`
+  is a starting point. OpenAI- or Anthropic-compatible endpoints need no plugin.
+  See [PLUGIN-PACKAGES.md](docs/PLUGIN-PACKAGES.md#model-providers).
 - **`octipus://` links.** `octipus://new?prompt=…` opens the desktop app on a
   new chat with that text, not sent. Links, on the web too, can name a `role`
   and a `workspace`, and a `SKILL.md` can declare an `example-prompt` for

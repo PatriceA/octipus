@@ -53,6 +53,7 @@ pub mod oauth;
 pub mod pipeline;
 mod pipeline_tools;
 mod plugin_git;
+mod plugin_models;
 mod plugin_runtime;
 pub mod plugin_ticks;
 pub mod policy;

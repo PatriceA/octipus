@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use octipus_agent::ChatModel;
-use octipus_models::registry::{ModelConfigRow, ModelRegistry, UsageCall};
+use octipus_models::registry::{ModelConfigRow, ModelRegistry, UsageCall, is_plugin_model_name};
 use octipus_models::resolve::{Requester, resolve_by_name, resolve_by_topic};
 use octipus_models::{Message, Request};
 use regex::Regex;
@@ -2019,7 +2019,17 @@ pub(crate) async fn start_backlog(m: &Mail, model: &str, limit: usize) -> Result
         all.insert(m.user.clone(), Arc::clone(&run));
     }
     let registry = ModelRegistry::new(m.db.clone());
-    let row = match resolve_by_name(&registry, &|_| false, who(&m.user), &m.user, model).await {
+    // A plugin's model is not found by name: only as the lane's own.
+    let found = if is_plugin_model_name(model) {
+        everyday_row(&m.db, &m.user)
+            .await
+            .map(|r| (r.name == model).then_some(r))
+    } else {
+        resolve_by_name(&registry, &|_| false, who(&m.user), &m.user, model)
+            .await
+            .map_err(MErr::from)
+    };
+    let row = match found {
         Ok(Some(r)) if r.is_enabled => {
             if completes(&r) {
                 Ok(r)
@@ -2031,7 +2041,7 @@ pub(crate) async fn start_backlog(m: &Mail, model: &str, limit: usize) -> Result
             }
         }
         Ok(_) => Err(MErr::other(format!("Unknown or disabled model: {model}"))),
-        Err(e) => Err(e.into()),
+        Err(e) => Err(e),
     };
     let row = match row {
         Ok(r) => r,

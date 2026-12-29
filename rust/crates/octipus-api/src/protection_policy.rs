@@ -9,7 +9,7 @@
 //! - A vendor CLI reads files and calls tools itself, so nothing can be
 //!   replaced on its way out: from level 3 a local model answers instead.
 
-use octipus_models::registry::{ModelConfigRow, ModelRegistry};
+use octipus_models::registry::{ModelConfigRow, ModelRegistry, PLUGIN_PROVIDER};
 use serde_json::{Value, json};
 
 use crate::AppState;
@@ -72,6 +72,16 @@ impl Policy {
 
     /// The level from which `row` may not answer.
     pub(crate) fn local_from(&self, row: &ModelConfigRow) -> i64 {
+        if row.provider == PLUGIN_PROVIDER {
+            // Always remote, never level 3 (which `remoteAt3` opens to other
+            // remote models), and no higher than the package may receive.
+            let cap = row
+                .metadata
+                .pointer("/plugin/maxProtection")
+                .and_then(Value::as_i64)
+                .unwrap_or(1);
+            return cap.saturating_add(1).min(CONFIDENTIAL);
+        }
         if runs_locally(row) {
             i64::MAX
         } else if self.remote_at_3 && row.provider != "cli" {

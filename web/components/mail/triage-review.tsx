@@ -50,7 +50,7 @@ export function TriageReview({ onClose }: { onClose: () => void }) {
     load();
     api.get<{ categories: Record<string, string> }>('/email/categories').then((r) => setCategories(Object.keys(r.categories))).catch(() => {});
     api.get<{ models: Array<{ name: string; provider: string; isEnabled: boolean }> }>('/models')
-      .then((r) => setModels(r.models.filter((m) => m.isEnabled && m.provider !== 'cli').map((m) => m.name)))
+      .then((r) => setModels(r.models.filter((m) => m.isEnabled && m.provider !== 'cli' && m.provider !== 'plugin').map((m) => m.name)))
       .catch(() => {});
   }, [load]);
 

@@ -392,6 +392,8 @@ async fn phone_model(sp: &Speech<'_>) -> Result<ModelConfigRow, String> {
         .get_model_for_topic(octipus_models::resolve::canonical_topic("voice"))
         .await
         .map_err(|e| e.to_string())?
+        // A call is the chat's own agent, which no plugin model runs.
+        .filter(|r| r.provider != octipus_models::registry::PLUGIN_PROVIDER)
     {
         return Ok(row);
     }
@@ -434,6 +436,12 @@ pub(crate) async fn provider_for(
     sp: &Speech<'_>,
     row: &ModelConfigRow,
 ) -> Result<Provider, String> {
+    if row.provider == octipus_models::registry::PLUGIN_PROVIDER {
+        return Err(format!(
+            "Model \"{}\" is a plugin's: it answers only the lanes it is bound to, without streaming",
+            row.name
+        ));
+    }
     let endpoint = row.endpoint.as_deref().filter(|e| !e.is_empty());
     if matches!(
         row.provider.as_str(),

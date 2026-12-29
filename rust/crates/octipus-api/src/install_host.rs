@@ -282,7 +282,9 @@ impl InstallHost {
     /// `runsLocally(row, via)`: the row's data policy, an Ollama row on a
     /// private endpoint, a local engine; never a CLI agent or a `LiteLLM` detour.
     fn runs_on_premises(&self, row: &ModelRow, via: Option<&str>) -> bool {
-        if row.provider == "cli" || (via == Some("litellm") && row.provider != "litellm") {
+        if matches!(row.provider.as_str(), "cli" | "plugin")
+            || (via == Some("litellm") && row.provider != "litellm")
+        {
             return false;
         }
         if let Some(p) = row.metadata.get("dataPolicy").filter(|p| p.is_object()) {

@@ -307,6 +307,16 @@ fn s<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
+/// The row names of a provider's models.
+pub(crate) fn provider_models(package: &str, provider: &Value) -> String {
+    list(provider, "models")
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|m| octipus_models::registry::plugin_model_name(package, m))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
     v.get(key)
         .and_then(Value::as_array)
@@ -585,6 +595,30 @@ pub fn declaration_items(
             Some(&format!(
                 "Manual installation on {}. Runs outside the plugin sandbox. Approving this package does not install or start the companion; uninstalling the plugin does not remove it.",
                 s(comp, "runsOn")
+            )),
+        ));
+    }
+    for provider in list(p, "providers") {
+        let models = provider_models(s(p, "name"), provider);
+        let hosts = strs(p, "network");
+        let onward = if hosts.is_empty() {
+            "it declares no network host".to_owned()
+        } else {
+            format!("and from it to {}", hosts.join(", "))
+        };
+        // What a plugin model receives: a remote model, so never level 3 or 4.
+        let level = if p.get("maxProtection").and_then(Value::as_u64) > Some(1) {
+            2
+        } else {
+            1
+        };
+        items.push(item(
+            &format!("provider:{}", s(provider, "id")),
+            "provider",
+            &format!("Provides AI models: {models}"),
+            &format!("Conversations sent to these models go to this plugin, {onward}"),
+            Some(&format!(
+                "These models serve only the lanes an administrator binds them to (never the chat's own agent, never as a backup). They receive content up to protection level {level}."
             )),
         ));
     }

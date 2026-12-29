@@ -39,7 +39,8 @@ use octipus_agent::swarm::{
 use octipus_agent::trajectories::trace::{RunInfo, TraceRun};
 use octipus_agent::trajectories::{Outcome, RunLog, TurnLog};
 use octipus_agent::{Agent, AgentError, LoopConfig, Steering};
-use octipus_models::registry::{ModelConfigRow, ModelRegistry};
+use octipus_models::registry::{ModelConfigRow, ModelRegistry, is_plugin_model_name};
+use octipus_models::resolve::resolve_bound_plugin;
 use octipus_models::{Message, ToolSpec};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -840,8 +841,14 @@ async fn row_for(
     } else {
         &m.name
     };
-    resolve_by_name(registry, host, who, user, key)
-        .await
+    // A plugin row is not found by name: the route that named it is a binding.
+    let found = if is_plugin_model_name(key) {
+        let payer = who.sponsor.as_ref().map_or(user, |s| s.user_id.as_str());
+        resolve_bound_plugin(registry, Some(payer), key).await
+    } else {
+        resolve_by_name(registry, host, who, user, key).await
+    };
+    found
         .map_err(|e| e.to_string())?
         .map(|row| ModelConfigRow {
             from_workspace: m.from_workspace,
