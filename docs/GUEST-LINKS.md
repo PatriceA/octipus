@@ -46,7 +46,8 @@ It never shows:
   shown as written.
 
 The page loads no images from the chat and sends no referrer, so the link does
-not reach other sites through it. Search engines are asked not to index it.
+not reach other sites through it. Search engines are asked not to index it,
+and the server lets no page frame it (`X-Frame-Options: DENY`).
 
 ## A guest's message
 

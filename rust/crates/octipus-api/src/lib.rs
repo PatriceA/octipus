@@ -3079,10 +3079,28 @@ async fn fallback(
         Ok(req) => req,
         Err(res) => return res,
     };
+    // As the app's router matches it: any case, with or without a slash.
+    let guest = req
+        .uri()
+        .path()
+        .trim_end_matches('/')
+        .eq_ignore_ascii_case("/guest");
     if let Some(dir) = &state.web_dist
         && web::eligible(&req)
         && let Some(mut res) = web::serve(dir, &req).await
     {
+        if guest {
+            // The page of a guest link (`routes::guest_links`): not for search
+            // engines, it names itself to nobody and no page frames it.
+            for (name, value) in [
+                ("x-robots-tag", "noindex, nofollow"),
+                ("referrer-policy", "no-referrer"),
+                ("x-frame-options", "DENY"),
+            ] {
+                res.headers_mut()
+                    .insert(name, axum::http::HeaderValue::from_static(value));
+            }
+        }
         res.extensions_mut().insert(RouteKind::Static);
         return res;
     }
