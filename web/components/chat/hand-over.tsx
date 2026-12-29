@@ -8,6 +8,8 @@ import { sessionHref } from '@/lib/workspace-links';
 import { firstLine } from '@/lib/utils';
 import type { ChatMessageData } from './message-timeline';
 import { useSessionModelControls } from './session-model-controls';
+import { shownRowContent } from './guest-links';
+import { userMessageView } from '../../../src/shared/user-attachments';
 
 const NOTES_LIMIT = 10_000;
 const REQUEST_LIMIT = 20_000;
@@ -45,11 +47,15 @@ export function HandOver({ sessionId, messages, hasOlder, workspaceKind, running
   const [edited, setRequest] = useState<string | null>(null);
   const firstAsked = useQuery({
     queryKey: ['first-request', workspaceId, sessionId],
-    queryFn: () => api.get<{ messages: Array<{ content: string }> }>(`/sessions/${sessionId}/messages?roles=user&limit=1`),
+    queryFn: () => api.get<{ messages: Array<{ content: string; metadata?: { guest?: unknown; attachments?: unknown } | null }> }>(`/sessions/${sessionId}/messages?roles=user&limit=1`),
     enabled: hasOlder,
   });
-  const asked = hasOlder ? firstAsked.data?.messages[0] : messages.find((m) => m.role === 'user');
-  const request = edited ?? asked?.content.trim().slice(0, REQUEST_LIMIT) ?? '';
+  // A stored row is cleaned as the chat's history is; a shown message already was.
+  const row = hasOlder ? firstAsked.data?.messages[0] : undefined;
+  const asked = hasOlder
+    ? row && userMessageView(shownRowContent(row), row.metadata?.attachments).content
+    : messages.find((m) => m.role === 'user')?.content;
+  const request = edited ?? asked?.trim().slice(0, REQUEST_LIMIT) ?? '';
   const [outcome, setOutcome] = useState('');
   const [criteria, setCriteria] = useState('');
   const [template, setTemplate] = useState('');
