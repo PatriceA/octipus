@@ -268,6 +268,8 @@ pub async fn state_tick(state: &Arc<crate::AppState>) {
     });
     let deletions = Arc::clone(state);
     tokio::spawn(async move { crate::routes::workspace_deletion::sweep(&deletions).await });
+    let changes = Arc::clone(state);
+    tokio::spawn(async move { crate::connection_changes::runner::tick(&changes).await });
     let listen = Arc::clone(state);
     tokio::spawn(async move {
         crate::listen_tick::run_channel_listen_tick(&listen, now).await;

@@ -80,6 +80,7 @@ pub(crate) mod skill_exchange;
 pub(crate) mod skill_proposals;
 pub(crate) mod skill_registry;
 pub(crate) mod skills;
+pub(crate) mod space_changes;
 pub(crate) mod space_connections;
 pub(crate) mod spaces;
 pub(crate) mod swarm;

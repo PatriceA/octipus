@@ -2791,6 +2791,7 @@ dependencies = [
  "image",
  "ipnet",
  "json5",
+ "jsonschema",
  "mail-parser",
  "markup5ever_rcdom",
  "octipus-agent",

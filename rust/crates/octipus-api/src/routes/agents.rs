@@ -570,7 +570,7 @@ async fn spawn_inner(
             topic,
             row,
             system_prompt,
-            by_person: false,
+            asked: crate::turn_tools::Asked::Nobody,
         })
         .await
     {

@@ -42,7 +42,7 @@ fn turn(session: &str, trigger: &str) -> Turn {
         model_name: None,
         funding: Some("own".into()),
         trigger: trigger.into(),
-        by_person: false,
+        asked: octipus_api::turn_tools::Asked::Nobody,
         companion_revision: None,
     }
 }

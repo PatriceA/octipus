@@ -359,7 +359,7 @@ pub(crate) async fn mcp_app_call(
                 model_name: None,
                 funding: None,
                 trigger: "user".into(),
-                by_person: false,
+                asked: crate::turn_tools::Asked::Nobody,
                 companion_revision: None,
             };
             match app_call(&state, turn, name, args).await {

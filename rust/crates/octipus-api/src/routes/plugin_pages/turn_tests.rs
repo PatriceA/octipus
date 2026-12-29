@@ -267,7 +267,7 @@ async fn a_space_is_offered_no_server_of_the_install() {
             original_request: String::new(),
             monitor: false,
             unattended: false,
-            by_person: true,
+            asked: crate::turn_tools::Asked::Person,
         };
         let shared = crate::root_tools::Shared::default();
         let args = json!({"section": "mcp"});

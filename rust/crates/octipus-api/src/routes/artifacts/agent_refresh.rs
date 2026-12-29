@@ -798,7 +798,7 @@ async fn run_agent(
             model_name: Some(model.name.clone()),
             funding: Some("own".into()),
             trigger: if row.schedule { "schedule" } else { "user" }.into(),
-            by_person: false,
+            asked: crate::turn_tools::Asked::Nobody,
             companion_revision: None,
         },
     )

@@ -1174,7 +1174,7 @@ fn turn() -> Turn {
         model_name: Some("chat-model".into()),
         funding: Some("own".into()),
         trigger: "user".into(),
-        by_person: false,
+        asked: octipus_api::turn_tools::Asked::Nobody,
         companion_revision: None,
     }
 }

@@ -34,6 +34,7 @@ use super::{room_access, run_room_command, views};
 use crate::AppState;
 use crate::pipeline::Failure;
 use crate::routes::spaces::{Out, Refusal, Sp, display_names};
+use crate::turn_tools::Asked;
 
 /// `rooms.maxQueuedPerMember`.
 const MAX_QUEUED_PER_MEMBER: usize = 3;
@@ -50,6 +51,8 @@ pub(super) struct Request {
     /// A steer the previous turn never read (S11b): it runs first, and it
     /// reads the room up to now, the answer it followed included.
     pub(super) again: bool,
+    /// [`Asked::PickedUp`]: a proactive room answers an earlier question.
+    pub(super) asked: Asked,
 }
 
 struct Running {
@@ -342,6 +345,7 @@ fn requeue(state: &AppState, room: &str, unread: &[UnreadSteer], req: &Request) 
             message_id: u.label.message_id.clone(),
             enqueued_at: Utc::now(),
             again: true,
+            asked: Asked::Person,
         })
         .collect();
     if let Some(s) = rooms().get_mut(room) {
@@ -459,6 +463,7 @@ pub(super) async fn handle_room_message(
         message_id: message_id.to_owned(),
         enqueued_at: Utc::now(),
         again: false,
+        asked: Asked::Person,
     };
     Ok(enqueue(state, room, req))
 }
@@ -689,6 +694,11 @@ async fn answer(
     };
     let row = room_model(&registry, who, topic).await?;
     drop(c);
+    let news = if req.asked == Asked::Person {
+        crate::connection_changes::news(sp.db, &req.requester_id, room).await
+    } else {
+        String::new()
+    };
     let host = state
         .agents
         .get()
@@ -703,8 +713,8 @@ async fn answer(
             workspace_id: Some(access.room.workspace_id.clone()),
             topic: topic.to_owned(),
             row: row.clone(),
-            system_prompt: Some(format!("{ROOM_PROMPT}\n\n{transcript}")),
-            by_person: true,
+            system_prompt: Some(format!("{ROOM_PROMPT}\n\n{transcript}{news}")),
+            asked: req.asked,
         })
         .await
         .map_err(Fault::Failed)?;
@@ -1068,6 +1078,17 @@ async fn clear_context(sp: &Sp<'_>, room: &str) -> Out<()> {
     Ok(())
 }
 
+/// Requests of `room` wait and are not answered.
+#[cfg(test)]
+pub(crate) fn hold(room: &str) {
+    rooms().entry(room.to_owned()).or_default().draining = true;
+}
+
+#[cfg(test)]
+pub(crate) fn asked_in(room: &str) -> Vec<Asked> {
+    rooms()[room].waiting.iter().map(|r| r.asked).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1121,6 +1142,7 @@ mod tests {
             message_id: m.into(),
             enqueued_at: Utc::now(),
             again: false,
+            asked: Asked::Person,
         };
         {
             let mut map = rooms();
@@ -1146,6 +1168,7 @@ mod tests {
             message_id: "m1".into(),
             enqueued_at: Utc::now(),
             again: false,
+            asked: Asked::Person,
         };
         let steering = Steering::default();
         {
@@ -1189,6 +1212,7 @@ mod tests {
             message_id: who.into(),
             enqueued_at: Utc::now(),
             again,
+            asked: Asked::Person,
         };
         // Anna was just answered: Ben's request would come first...
         let waiting = [r("anna", false), r("ben", false)];

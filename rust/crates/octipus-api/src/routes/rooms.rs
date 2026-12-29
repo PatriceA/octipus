@@ -44,6 +44,8 @@ use crate::pipeline::{Failure, Principal, Reply};
 
 #[path = "rooms_queue.rs"]
 mod queue;
+#[cfg(test)]
+pub(crate) use queue::{asked_in, hold};
 
 /// The title of the room every new space starts with.
 pub(crate) const DEFAULT_ROOM_TITLE: &str = "General";
@@ -236,6 +238,7 @@ pub(crate) async fn listen_turn(
         message_id: question.to_owned(),
         enqueued_at: chrono::Utc::now(),
         again: false,
+        asked: crate::turn_tools::Asked::PickedUp,
     };
     Ok(queue::enqueue(state, room_id, req).ok())
 }

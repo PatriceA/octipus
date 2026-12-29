@@ -2498,7 +2498,7 @@ async fn run_worker(
             model_name: Some(row.name.clone()),
             funding: Some("own".into()),
             trigger: "schedule".into(),
-            by_person: false,
+            asked: crate::turn_tools::Asked::Nobody,
             companion_revision: None,
         },
     )

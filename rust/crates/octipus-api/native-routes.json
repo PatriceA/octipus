@@ -3642,6 +3642,31 @@
     },
     {
       "method": "GET",
+      "path": "/api/spaces/{id}/changes",
+      "group": "spaces"
+    },
+    {
+      "method": "GET",
+      "path": "/api/spaces/{id}/changes/{connectionChangeId}",
+      "group": "spaces"
+    },
+    {
+      "method": "POST",
+      "path": "/api/spaces/{id}/changes/{connectionChangeId}/decision",
+      "group": "spaces"
+    },
+    {
+      "method": "POST",
+      "path": "/api/spaces/{id}/changes/{connectionChangeId}/withdraw",
+      "group": "spaces"
+    },
+    {
+      "method": "POST",
+      "path": "/api/spaces/{id}/changes/{connectionChangeId}/resolve",
+      "group": "spaces"
+    },
+    {
+      "method": "GET",
       "path": "/api/spaces/{id}/connections",
       "group": "spaces"
     },

@@ -91,6 +91,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("assigneeUserId", "users"),
     ("blockId", "inline_ui_blocks"),
     ("changeId", "self_changes"),
+    ("connectionChangeId", "space_changes"),
     ("connectionId", "space_connections"),
     ("createdByAgentId", "agents"),
     ("entryId", "embeddings"),
@@ -244,6 +245,12 @@ fn by_hand(method: &str, path: &str, ids: &Ids) -> Option<Value> {
         ("POST", "/api/spaces/{id}/rooms") => json!({"title": "x", "visibility": "space"}),
         ("POST", "/api/spaces/{id}/connections") => {
             json!({"name": "x", "protectionLevel": 1, "endpoint": {"transport": "stdio", "command": "true"}})
+        }
+        ("POST", "/api/spaces/{id}/changes/{connectionChangeId}/decision") => {
+            json!({"decision": "reject", "digest": "0".repeat(64)})
+        }
+        ("POST", "/api/spaces/{id}/changes/{connectionChangeId}/resolve") => {
+            json!({"happened": true})
         }
         ("PUT", "/api/spaces/{id}/connections/{connectionId}/endpoint") => {
             json!({"endpoint": {"transport": "stdio", "command": "true"}})
