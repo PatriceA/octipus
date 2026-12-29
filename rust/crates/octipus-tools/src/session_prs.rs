@@ -49,13 +49,15 @@ impl PullRequest {
     }
 }
 
-/// The last line of `output` that is nothing but a pull request's address, as
-/// `gh pr create` ends.
+/// The pull request whose address, alone on its line, ends `output`, as
+/// `gh pr create` does. One further up is a body or a listing it showed.
 fn printed(output: &str) -> Option<PullRequest> {
-    output.lines().rev().find_map(|line| {
-        let line = line.trim();
-        PullRequest::parse(line).filter(|p| p.url().eq_ignore_ascii_case(line))
-    })
+    let line = output
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| !l.is_empty())?;
+    PullRequest::parse(line).filter(|p| p.url().eq_ignore_ascii_case(line))
 }
 
 /// The pull request a successful tool call opened.
@@ -72,7 +74,11 @@ pub fn opened_by(
             let command = args.get("command")?.as_str()?;
             let words: Vec<&str> = command.split_whitespace().collect();
             let creates = words.windows(3).any(|w| w == ["gh", "pr", "create"]);
-            if !creates || result.get("exitCode").and_then(Value::as_i64) != Some(0) {
+            // These only show: nothing is opened.
+            let shows = words
+                .iter()
+                .any(|w| w.starts_with("--dry-run") || *w == "--help");
+            if !creates || shows || result.get("exitCode").and_then(Value::as_i64) != Some(0) {
                 return None;
             }
             printed(result.get("stdout")?.as_str()?)
@@ -184,6 +190,36 @@ mod tests {
                 &json!({ "output": "https://github.com/o/r/pull/4" })
             ),
             None
+        );
+    }
+
+    /// What a command only shows, or prints after `gh`, is not a pull request
+    /// it opened.
+    #[test]
+    fn a_dry_run_or_a_later_commands_output_links_nothing() {
+        let opened = |command: &str, stdout: &str| {
+            let args = json!({ "command": command });
+            opened_by(
+                "shell",
+                "run",
+                args.as_object().unwrap(),
+                &json!({ "exitCode": 0, "stdout": stdout }),
+            )
+        };
+        let url = "https://github.com/o/r/pull/3";
+        let body = format!("title: x\nbody:\n{url}\n");
+        assert_eq!(opened("gh pr create --dry-run --fill", &body), None);
+        assert_eq!(opened("gh pr create --help", &body), None);
+        assert_eq!(
+            opened(
+                "gh pr create --fill; cat notes.md",
+                &format!("{url}\nmore\n")
+            ),
+            None
+        );
+        assert_eq!(
+            opened("git push && gh pr create --fill", &format!("{url}\n\n")),
+            Some(pr("o/r", 3))
         );
     }
 }
