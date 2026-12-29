@@ -1189,36 +1189,68 @@ async fn a_prompt_nobody_typed_is_not_shown() {
 async fn thoughts_with_one_tag_or_nested_tags_are_not_shown() {
     let (_pg, pool, app) = setup().await;
     let (_, guest) = link(&app, Value::Null).await;
-    // Answers that show the tags as code keep every word.
-    let kept = [
-        "Models write `</think>` after their thoughts.",
-        "A parser:\n```\n<think>\nexample\n</think>\n```\nDone.",
-        "~~~xml\n</thinking>\n~~~",
-        "Write ``a ` </think>`` to close, then go on.",
-    ];
-    for content in [
+    let answers = [
         // The opening tag was in the prompt.
-        "private-reasoning with `code`.</think>Answer one.",
-        "Answer two.\n\n<think>private-late",
-        "<think>a<think>private-nested</think>private-after</think>Answer three.",
-        "<reasoning>private-why</reasoning>Answer four.",
-        "Answer `five`. <thinking>private `tick</thinking>",
-    ]
-    .iter()
-    .chain(&kept)
-    {
+        (
+            "private-reasoning with `code`.</think>Answer one.",
+            "Answer one.",
+        ),
+        ("Answer two.\n\n<think>private-late", "Answer two."),
+        (
+            "<think>a<think>private-nested</think>private-after</think>Answer three.",
+            "Answer three.",
+        ),
+        (
+            "<reasoning>private-why</reasoning>Answer four.",
+            "Answer four.",
+        ),
+        (
+            "Answer `five`. <thinking>private `tick</thinking>",
+            "Answer `five`.",
+        ),
+        // A tag between backticks is written about, also inside a thought.
+        (
+            "<think>about the `<think>` tag</think>Answer six.",
+            "Answer six.",
+        ),
+        (
+            "Models write `<think>` and `</think>` around thoughts.",
+            "Models write `<think>` and `</think>` around thoughts.",
+        ),
+        // A tag written bare inside a thought: what follows its end shows,
+        // up to a next block.
+        (
+            "<think>should I write <think> literally? no.</think>Answer seven.",
+            "Answer seven.",
+        ),
+        (
+            "<think><think>private</think>Answer eight.<think>private-next",
+            "Answer eight.",
+        ),
+        // Backticks and fences pair nothing up.
+        (
+            "PRIVATE the file `config is off.</think>\nRun `make` now.",
+            "Run `make` now.",
+        ),
+        (
+            "PRIVATE:\n```sh\nprivate-cmd\n</think>\nUse this:\n```\nmake\n```",
+            "Use this:\n```\nmake\n```",
+        ),
+        (
+            "Press the ` key. <think>PRIVATE `secret` PRIVATE</think> Done.",
+            "Press the ` key.  Done.",
+        ),
+        // Code blocks get no exception.
+        (
+            "A parser:\n```\n<think>\nexample\n</think>\n```\nDone.",
+            "A parser:\n```\n\n```\nDone.",
+        ),
+    ];
+    for (content, _) in answers {
         message(&pool, CHAT, "assistant", content, Some("a"), json!({})).await;
     }
-    let mut shown = vec![
-        BEFORE[0],
-        BEFORE[1],
-        "Answer one.",
-        "Answer two.",
-        "Answer three.",
-        "Answer four.",
-        "Answer `five`.",
-    ];
-    shown.extend(kept);
+    let mut shown = BEFORE.to_vec();
+    shown.extend(answers.map(|(_, shown)| shown));
     assert_eq!(words(&app, &guest).await, shown);
 }
 
@@ -1229,11 +1261,10 @@ async fn a_guests_text_keeps_the_signs_it_is_written_with() {
     let stored = |content: String| {
         let (app, pool, guest) = (&app, &pool, &guest);
         async move {
-            exec(pool, "DELETE FROM session_guest_messages").await;
-            // More posts than a link takes in a minute.
+            // An address may leave ten messages a minute: count each as its first.
             exec(
                 pool,
-                "DELETE FROM kv_store WHERE key LIKE 'ratecount:guest:link:%'",
+                "DELETE FROM session_guest_messages; DELETE FROM kv_store WHERE key LIKE 'ratecount:%'",
             )
             .await;
             let (status, body, _) =
@@ -1250,6 +1281,10 @@ async fn a_guests_text_keeps_the_signs_it_is_written_with() {
         "می\u{200c}روم क्\u{200d}ष עברית \u{200f}(1)",
         // A family, a rainbow flag, a keycap, an ideograph's variant.
         "👨\u{200d}👩\u{200d}👧 🏳\u{fe0f}\u{200d}🌈 1\u{fe0f}\u{20e3} 葛\u{e0100}",
+        // A direction mark before the first letter.
+        "\u{200f}مرحبا",
+        "\u{200e}abc",
+        "\u{61c}مرحبا",
         // The flag of Scotland.
         "🏴\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
     ] {
@@ -1262,6 +1297,9 @@ async fn a_guests_text_keeps_the_signs_it_is_written_with() {
         ("x\u{fe00}\u{fe01}\u{e0101}y", "xy"),
         ("❤\u{fe0f}\u{fe01}\u{fe02}", "❤\u{fe0f}"),
         ("go\u{e0141}\u{e0142} \u{200d}on", "go on"),
+        ("\u{200f}\u{200f}ש", "\u{200f}ש"),
+        ("\u{200f}1", "1"),
+        ("\u{200f}\u{3164}x", "x"),
     ] {
         assert_eq!(stored(sent.to_owned()).await, kept, "{sent:?}");
     }
@@ -1345,4 +1383,22 @@ async fn a_guest_reads_back_their_own_waiting_messages_only() {
     )
     .await;
     assert_eq!(waiting(first).await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_key_cut_off_in_a_short_title_is_removed() {
+    let (_pg, pool, app) = setup().await;
+    let (_, guest) = link(&app, Value::Null).await;
+    // A first message with much space before it: cut at 80, then trimmed.
+    let hex = "0f9a".repeat(16);
+    for stored in [
+        format!("join https://o.example/join/{}", &hex[..20]),
+        format!("/forms/{}", &hex[..20]),
+        format!("https://o.example/api/invites/{}", &hex[..20]),
+        format!("o.example/login?returnTo=%2Fjoin%2F{}", &hex[..20]),
+    ] {
+        let shown = title(&app, &pool, &guest, &stored).await.to_string();
+        assert!(shown.contains("[removed]"), "{stored} gave {shown}");
+        assert!(!shown.contains(&hex[..16]), "{stored} gave {shown}");
+    }
 }

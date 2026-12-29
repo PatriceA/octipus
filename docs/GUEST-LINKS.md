@@ -44,14 +44,17 @@ It never shows:
 - the agent's thoughts, system messages or internal notes. In an answer,
   what `<think>`, `<thinking>` or `<reasoning>` tags enclose is left out, and so
   is everything before a closing tag that has no opening one, or after an
-  opening tag never closed. An answer that writes about these tags keeps its
-  words if it puts them in backticks or a code block;
+  opening tag never closed (if a closing tag stands inside such a block, what
+  follows the last one is shown). A tag counts as only written about, and is
+  ignored, when a backtick stands directly before and after it. Code blocks are
+  no exception: a tag in one is treated like any other;
 - settings, models, the workspace, or who you are;
 - addresses that are keys: invite, form, calendar feed, public media and other
   guest links, artifact share tokens and the name in an artifact's address are
   replaced by `[removed]` in messages and the title. A key is known by its
   shape and the address it stands in, so a file path such as
-  `app/forms/registration_form.rb` is shown; a key written by itself, or
+  `app/forms/registration_form.rb` is shown (a title may be cut off, so the
+  start of a key that ends it is removed too); a key written by itself, or
   altered, is not recognised. Other secrets written in the chat's words are
   shown as written.
 
@@ -63,14 +66,16 @@ and the server lets no page frame it (`X-Frame-Options: DENY`).
 
 Under the chat, a guest can leave a name (optional, up to 60 characters) and a
 message (up to 4,000 characters of text; every kind of line break is kept as
-an ordinary one, and other control characters are refused). Characters that
-show as nothing or reorder the text are taken out of the name and the message,
-so that nothing is hidden in what the agent would read: zero-width spaces,
-direction overrides and isolates, Unicode tags and runs of invisible
-characters. Those that writing needs stay, one at a time: joiners (Persian,
-Indic scripts, emoji), variation selectors, direction marks and the flags of
-England, Scotland and Wales. A chat holds at most 10 messages waiting for you,
-whichever link they came through.
+an ordinary one, and other control characters are refused). Most characters
+that show as nothing or reorder the text are taken out of the name and the
+message: zero-width spaces, direction overrides and isolates, Unicode tags and
+runs of invisible characters. Those that writing needs stay, one at a time:
+joiners (Persian, Indic scripts, emoji), variation selectors, direction marks
+and the flags of England, Scotland and Wales. This does not make a message
+free of hidden content: a small amount of data can still be carried by the
+characters that stay, so send a guest's message to the agent only if you trust
+who has the link. A chat holds at most 10 messages waiting for you, whichever
+link they came through.
 
 Until you decide, the guest page shows the text of the messages left through
 that link under **Waiting for the owner**, to everyone who has the link; a
