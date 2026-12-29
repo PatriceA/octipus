@@ -85,7 +85,11 @@ fn own_words(rest: &str) -> Vec<String> {
 /// on, so one left open in a comment or a heredoc above hides nothing. In
 /// doubt it opens: only the address that ends the output is linked.
 fn creates(line: &str) -> bool {
-    let words: Vec<&str> = line.split_whitespace().collect();
+    // An operator ends a word too: `cd r;gh pr create|cat`.
+    let words: Vec<&str> = line
+        .split(|c: char| c.is_whitespace() || ";&|<>()".contains(c))
+        .filter(|word| !word.is_empty())
+        .collect();
     words.windows(3).any(|w| {
         // Each word is a part of `line`.
         let after = w[2].as_ptr().addr() - line.as_ptr().addr() + w[2].len();
@@ -303,6 +307,9 @@ mod tests {
             "cat > body.md <<'EOF'\nThe PR's body.\nEOF\ngh pr create --body-file body.md",
             "gh pr create --fill # not a --dry-run",
             "# gh pr create --dry-run first\ngh pr create --fill",
+            "cd r;gh pr create --fill",
+            "true&&gh pr create|tail -1",
+            "gh pr create;echo",
         ] {
             assert_eq!(opened(opens), Some(pr("o/r", 3)), "{opens}");
         }
