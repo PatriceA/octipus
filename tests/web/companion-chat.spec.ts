@@ -108,6 +108,62 @@ test('floating Companion remains available on a phone without a session drawer',
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+test('a protected Companion can take a separate request without carrying over its draft or history', async ({ authenticatedPage: page }) => {
+  await setup(page);
+  const requestId = 'independent-request';
+  const protectedReply = 'This conversation holds strictly confidential content (protection level 4), which stays on local models.';
+  await page.route(`**/api/sessions/${controller}/messages?**`, route => json(route, 200, {
+    messages: [{ id: 'protected-reply', role: 'assistant', content: protectedReply }],
+  }));
+  const creations: unknown[] = [];
+  await page.route('**/api/sessions', route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    creations.push(route.request().postDataJSON());
+    return json(route, 200, { id: requestId });
+  });
+  const sent: unknown[] = [];
+  const request = 'Check whether the MTT S180 96 GB is available to buy from Europe.';
+  await page.route('**/api/chat', route => {
+    sent.push(route.request().postDataJSON());
+    if (sent.length === 1) return json(route, 502, { error: 'Connection lost' });
+    return json(route, 200, { response: 'I can check that.', sessionId: requestId });
+  });
+  await page.route(`**/api/sessions/${requestId}/messages?**`, route => json(route, 200, {
+    messages: sent.length > 1 ? [{ id: 'new-reply', role: 'assistant', content: 'I can check that.' }] : [],
+  }));
+  await page.goto('/chat?session=sess-1');
+  await page.getByRole('button', { name: 'Open Octipus companion' }).click();
+  const panel = page.getByRole('dialog', { name: 'Octipus companion' });
+  await expect(panel.getByText(protectedReply)).toBeVisible();
+  await panel.getByRole('textbox', { name: 'Message Companion' }).fill('Draft about the protected work');
+
+  await panel.getByRole('button', { name: 'New request' }).click();
+  const input = panel.getByRole('textbox', { name: 'Your request' });
+  await expect(input).toHaveValue('');
+  await expect(panel.getByText(protectedReply)).toHaveCount(0);
+  await input.fill(request);
+  await panel.getByRole('button', { name: 'Send request' }).click();
+  await expect(panel.getByRole('button', { name: 'Retry send' })).toBeVisible();
+  await expect(input).toHaveValue('');
+  await panel.getByRole('button', { name: 'Retry send' }).click();
+  await expect(panel.getByText('I can check that.')).toBeVisible();
+  expect(creations).toEqual([{ title: 'New Chat', channelType: 'webchat', channelId: expect.any(String) }]);
+  expect(sent).toHaveLength(2);
+  expect(sent[0]).toEqual({ sessionId: requestId, message: request, outputMode: 'inline', turnId: expect.any(String) });
+  expect(sent[1]).toEqual(sent[0]);
+
+  await panel.getByRole('button', { name: 'Back to Companion chat' }).click();
+  await expect(panel.getByText(protectedReply)).toBeVisible();
+  await expect(panel.getByRole('textbox', { name: 'Message Companion' })).toHaveValue('Draft about the protected work');
+  await panel.getByRole('button', { name: 'Resume request' }).click();
+  await expect(panel.getByText('I can check that.')).toBeVisible();
+  await expect(page).toHaveURL(/session=sess-1$/);
+  await input.fill('Also include the seller and total price.');
+  await panel.getByRole('link', { name: 'Open full chat' }).click();
+  await expect(page.locator(`[data-chat-session="${requestId}"]`).getByPlaceholder('Send a message or change direction...'))
+    .toHaveValue('Also include the seller and total price.');
+});
+
 test('a direct new-session link creates work and stays selected after reload', async ({ authenticatedPage: page }) => {
   await setup(page);
   let created = false;

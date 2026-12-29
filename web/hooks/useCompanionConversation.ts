@@ -40,13 +40,15 @@ function stored(messages: CompanionMessage[], { message, after }: Pick<Outgoing,
  * the page is left, together with the message on its way, and the setters stay
  * with the workspace they came from.
  */
-export function useCompanionConversation({ workspaceId, sessionId, active, shown = active, limit }: {
+export function useCompanionConversation({ workspaceId, sessionId, active, shown = active, limit, separateDraft }: {
   workspaceId: string; sessionId: string | null | undefined; active: boolean; limit: number;
   /** Whether the user can see it; one that is not on screen leaves the answer to the notification. */
   shown?: boolean;
+  /** Work requests have their own drafts, separate from the coordination composer. */
+  separateDraft?: boolean;
 }) {
   const session = sessionId ?? null;
-  const [text, setText] = useSessionValue('companion-message', null, '');
+  const [text, setText] = useSessionValue(separateDraft ? 'text' : 'companion-message', separateDraft ? session : null, '');
   const [outgoing, setOutgoing] = useSessionValue<Outgoing | null>('companion-outgoing', session, null);
   const [error, setError] = useSessionValue('companion-error', session, '');
   // Messages whose end is not known: sending one again takes the same key.
@@ -54,8 +56,8 @@ export function useCompanionConversation({ workspaceId, sessionId, active, shown
   // The turn whose answer this conversation shows, while it is open and in
   // front. The message on its way outlives the page, so coming back to it
   // takes the turn up again, and `last` holds on once it is answered.
-  const [last, setLast] = useState<string | null>(null);
-  useAnswerShownHere(shown ? outgoing?.key ?? last : null, { focused: true });
+  const [last, setLast] = useState<{ session: string; key: string } | null>(null);
+  useAnswerShownHere(shown ? outgoing?.key ?? (last?.session === session ? last?.key : null) : null, { focused: true });
   const cache = useQueryClient();
   const conversation = useQuery({
     queryKey: ['companion-messages', workspaceId, sessionId, limit],
@@ -71,6 +73,8 @@ export function useCompanionConversation({ workspaceId, sessionId, active, shown
   const messages = conversation.data?.messages ?? [];
   const sending = outgoing?.state === 'sending';
   const { asked, answered } = outgoing ? stored(messages, outgoing) : { asked: false, answered: false };
+  // A full chat can open the same draft but cannot retry this turn's HTTP key.
+  const retryMessage = separateDraft && outgoing?.state === 'back' && outgoing.reason === LOST ? outgoing.message : null;
 
   // A refresh brought the answer to a message whose request ended without one.
   // One that is back in the box goes from there too, before anybody can send
@@ -82,8 +86,10 @@ export function useCompanionConversation({ workspaceId, sessionId, active, shown
     setOutgoing(null);
     if (state !== 'back') return;
     setError(current => current === reason ? '' : current);
-    setText(current => current === message ? '' : current.startsWith(`${message}\n`) ? current.slice(message.length + 1) : current);
-  }, [arrived, setError, setOutgoing, setText]);
+    if (!(separateDraft && reason === LOST)) {
+      setText(current => current === message ? '' : current.startsWith(`${message}\n`) ? current.slice(message.length + 1) : current);
+    }
+  }, [arrived, separateDraft, setError, setOutgoing, setText]);
 
   /** What the server has now. A page that was left, or its workspace, reads nothing. */
   async function refresh() {
@@ -92,8 +98,7 @@ export function useCompanionConversation({ workspaceId, sessionId, active, shown
     return cache.getQueriesData<{ messages: CompanionMessage[] }>({ queryKey }).map(([, data]) => data?.messages ?? []);
   }
 
-  async function send() {
-    const message = text.trim();
+  async function send(message: string) {
     if (!sessionId || !message || sending) return;
     const earlier = unsettled[message];
     // Once answered, the same words are a new message.
@@ -103,12 +108,12 @@ export function useCompanionConversation({ workspaceId, sessionId, active, shown
     const settle = () => setUnsettled(({ [message]: _done, ...rest }) => rest);
     setUnsettled(current => ({ ...current, [message]: mine }));
     setOutgoing(mine);
-    setLast(mine.key);
-    setText('');
+    setLast({ session: sessionId, key: mine.key });
+    if (text.trim() === message) setText('');
     setError('');
     const giveBack = (reason: string) => {
       setError(reason);
-      setText(current => before(message, current));
+      if (!(separateDraft && reason === LOST)) setText(current => before(message, current));
       setOutgoing({ ...mine, state: 'back', reason });
     };
     try {
@@ -132,7 +137,9 @@ export function useCompanionConversation({ workspaceId, sessionId, active, shown
   }
 
   return {
-    conversation, messages, text, setText, send, sending,
+    conversation, messages, text, setText, sending,
+    send: () => { if (retryMessage === null) return send(text.trim()); },
+    retry: retryMessage === null ? null : () => send(retryMessage),
     error: error === LOST && unsettled[text.trim()] ? LOST + NOT_TWICE : error,
     /** Sent, and not in `messages` yet. */
     unsent: outgoing && outgoing.state !== 'back' && !asked ? outgoing.message : null,
