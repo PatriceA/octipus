@@ -1,9 +1,10 @@
 # Steering v2: messages sent while a CLI turn runs (2026-11)
 
-Date: 2026-11-25, updated 2026-12-27
-Status, 2026-12-27: S1, S5, S6 and S10 are built. S7 is built for the web
-client (which is also the PWA) and, as S7b and S7c, for the TUI. S3 and S4
-are partly built (see their sections), and S2 grows with each adapter. When the work started on 2026-12-23 (`main` at
+Date: 2026-11-25, updated 2026-12-29
+Status, 2026-12-29: S1, S3, S4, S5, S6 and S10 are built. S7 is built for the
+web client (which is also the PWA) and, as S7b and S7c, for the TUI. S3 is
+done since `codex exec` was removed on 2026-12-29, and S2 grows with each
+adapter. When the work started on 2026-12-23 (`main` at
 `095edf6`, after the Rust backend landed in PR #634; `v0.8.0` is the last
 Node.js release), no item was started. The port carried the Node behaviour over
 almost unchanged, including the double-send race (G4/S1). One thing is
@@ -144,10 +145,12 @@ Effort: low.
 
 ## S3. Codex through the app-server (fixes G1), decided 2026-11-25
 
-Exists: `codex app-server` already runs for compaction
-(`rust/crates/octipus-tools/src/cli_agent/compaction.rs:202-217`). Root runs
-still use `codex exec --json` (`cli_agent/args.rs:769-773`). A Codex SDK is
-not an option: the TypeScript one spawns `codex exec`, and the backend is Rust.
+**Done, 2026-12-29.** Every Codex run, one-shot completions included, goes
+through `codex app-server`; `codex exec` and `OCTIPUS_CODEX_TRANSPORT` are gone.
+
+When the plan was written, `codex app-server` ran only for compaction and root
+runs used `codex exec --json`. A Codex SDK is not an option: the TypeScript one
+spawns `codex exec`, and the backend is Rust.
 
 Steps:
 1. Spike against a current Codex version:
@@ -163,7 +166,9 @@ Steps:
      then `turn/start` (Orca's order).
 4. Keep `codex exec` as a fallback behind a setting only until the adapter
    has run the acceptance workflows in `docs/plans/cli-agent-compatibility.md`,
-   then remove it.
+   then remove it. Removed on 2026-12-29 at the owner's decision, after the
+   local subscription smoke below; the live acceptance workflows run in the
+   owner's local session.
 5. Use the app-server for limits too:
    - read rate limits with `account/rateLimits/read` and feed them into the
      quota tracker (`resetsAt`);
@@ -206,8 +211,9 @@ a process that dies in between.
 `cli_agent/codex_app.rs` is the client. It turns the server's notifications into
 the events of `codex exec --json`, so parser, usage and budgets are unchanged.
 
-- **All managed Codex runs** use it, children too. `OCTIPUS_CODEX_TRANSPORT=exec`
-  goes back (step 4).
+- **All managed Codex runs** use it, children too. A run without the Octipus
+  bridge is refused, because the bridge's MCP server and the run's scope are
+  thread settings.
 - **The shell guard needs `bypass_hook_trust` in the thread's config.** The
   app-server accepts `--dangerously-bypass-hook-trust` and ignores it; the guard
   would be off without a word.
@@ -234,9 +240,22 @@ the events of `codex exec --json`, so parser, usage and budgets are unchanged.
   turn after cancellation, and recalled prior context after a new process
   resumed the same thread. Protocol and subprocess regressions exercise
   approvals and unread steering.
-- **Compatibility fallback:** keep `OCTIPUS_CODEX_TRANSPORT=exec` until the
-  full linked acceptance workflows run against the managed Rust integration
-  with a live account.
+- **Compatibility fallback:** removed on 2026-12-29 (step 4). One-shot
+  completions (`cli_agent/complete.rs`) also run over the app-server: an
+  ephemeral thread with the host's MCP servers off and one turn. Of Node's
+  recordings of `codex exec` runs, two worker runs now run over a scripted
+  app-server and are compared without their command line; the four build
+  cases replay their recorded events with the transport bypassed, and the
+  launch Node's command line described is compared with the app-server
+  thread. The two recordings of guidance read from the run
+  context (`codex-guidance-ack`, `codex-guidance-unacked`) were removed: over
+  the app-server that guidance goes into the running turn. Acknowledging by id
+  keeps a unit test (`agent_run.rs`).
+- **Follow-up:** the Codex-only acknowledgement by id (`acknowledgeGuidanceIds`,
+  `pending_codex`) is reached only when guidance is shown outside live input,
+  which `codex exec` did. Removing it changes the `get_cli_run_context` schema
+  and instructions, so the Codex session fingerprint, and every Codex root
+  session would start fresh once. It stays until that is planned.
 
 ## S4. Claude delivery without an interrupt (fixes G2, eases G3)
 
@@ -1083,7 +1102,7 @@ For a message in a thread or room with a running turn, in this order:
    cancellable one by one?
 
 Decided 2026-11-25: Codex moves to the app-server and `codex exec` is removed
-once proven; Antigravity and other ACP agents go through the generic ACP
+once proven (removed 2026-12-29); Antigravity and other ACP agents go through the generic ACP
 adapter; Claude stays on the CLI.
 
 ## Appendix: how the five apps compare (2026-11-25)

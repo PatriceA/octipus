@@ -764,6 +764,9 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **A failed Antigravity model call no longer ends as an empty answer.** From
+  `agy` 1.6.5 a failed step sends no text over ACP; a turn in which the model
+  showed nothing at all now fails and says to run `agy` for the reason.
 - **Hosted voice transcription.** OpenAI's current streaming transcription
   models commit audio at turn boundaries and use the provider's final text.
   New Voxtral setups use the current audio catalog, and the realtime model
@@ -1235,6 +1238,10 @@ labels reflect blast radius, not contract guarantees.
 
 ### Removed
 
+- **`codex exec`.** Codex runs, one-shot completions included, use only
+  `codex app-server`. The `OCTIPUS_CODEX_TRANSPORT` switch is gone, and a Codex
+  run whose Octipus bridge did not start is refused instead of starting
+  unscoped.
 - **CocoIndex Code.** The optional code index on the Knowledge page, its
   `/api/code-index/cocoindex` routes and embedding proxy, and the managed
   `cocoindex-code` MCP server are gone. Upgrading removes that server from the

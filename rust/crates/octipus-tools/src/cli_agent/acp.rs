@@ -163,6 +163,7 @@ impl Tokens {
 
 /// One run's connection to an ACP agent.
 #[derive(Debug)]
+#[allow(clippy::struct_excessive_bools)] // separate facts of the protocol, not modes
 pub struct AcpClient {
     launch: AcpLaunch,
     session: Option<String>,
@@ -188,6 +189,9 @@ pub struct AcpClient {
     tools: HashMap<String, (u64, String)>,
     /// The text of the latest message: the answer when the turn ends.
     answer: String,
+    /// Whether the model showed anything in this turn: text, a thought, a
+    /// tool call or output tokens.
+    active: bool,
     failure: Option<String>,
     /// Tokens of answered prompts, of the running one, and already reported.
     settled: Tokens,
@@ -241,6 +245,7 @@ impl AcpClient {
             steps: 0,
             tools: HashMap::new(),
             answer: String::new(),
+            active: false,
             failure: None,
             settled: Tokens::default(),
             running: Tokens::default(),
@@ -381,6 +386,9 @@ impl AcpClient {
         step.events.push(json!({ "event": "result", "result": {
             "conversation_id": self.session, "status": "SUCCESS",
             "response": self.answer.trim(), "usage": self.reported.event() } }));
+        // A turn that follows in this process starts with nothing shown.
+        self.answer.clear();
+        self.active = false;
         step.write = self.send_unread();
     }
 
@@ -554,7 +562,22 @@ impl AcpClient {
             return step;
         }
         let reason = result["stopReason"].as_str().unwrap_or("nothing");
+        let flavor = self.launch.flavor;
         if let Some(reason) = self.failure.take() {
+            step.events.push(self.failed(&reason));
+        } else if reason == "end_turn"
+            && flavor.failure_text.is_some()
+            && !self.active
+            && self.answer.trim().is_empty()
+        {
+            // Antigravity 1.6.5 and newer send nothing for a model step that
+            // failed, so its error prefix never arrives. A turn in which the
+            // model showed nothing at all has failed; one that ran tools or
+            // thought and ended without text has not.
+            let reason = format!(
+                "{} ended the turn without an answer. A failed model call, such as a quota limit, sends no reason from agy 1.6.5 on; run `agy` on this machine to see it.",
+                flavor.name
+            );
             step.events.push(self.failed(&reason));
         } else if reason == "end_turn" {
             if self.steers.is_empty() {
@@ -598,6 +621,7 @@ impl AcpClient {
         let update = &params["update"];
         match update["sessionUpdate"].as_str() {
             Some("agent_message_chunk") => {
+                self.active = true;
                 self.read_after_tool(&mut step);
                 if let Some(text) = update["content"]["text"].as_str() {
                     let failed = self
@@ -614,16 +638,21 @@ impl AcpClient {
                     }
                 }
             }
-            Some("agent_thought_chunk") => self.read_after_tool(&mut step),
+            Some("agent_thought_chunk") => {
+                self.active = true;
+                self.read_after_tool(&mut step);
+            }
             Some("tool_call" | "tool_call_update") => {
+                self.active = true;
                 step.events.extend(self.tool(update));
             }
             Some("usage_update") => {
                 let turn = &update["_meta"]["antigravity"]["turnUsage"];
                 if turn.is_object() {
                     self.read_after_tool(&mut step);
-                    step.events
-                        .extend(self.model_step_ended(Tokens::read(turn, false)));
+                    let used = Tokens::read(turn, false);
+                    self.active |= used.output > 0;
+                    step.events.extend(self.model_step_ended(used));
                 }
             }
             _ => {}
@@ -1111,6 +1140,38 @@ mod tests {
             let step = app.step(&json!({ "id": 1, "result": info }));
             assert_eq!(sent(&step.write)[0]["method"], "session/new");
             assert!(step.events.is_empty());
+        }
+    }
+
+    /// Antigravity 1.6.5 sends nothing for a failed model step: a turn that
+    /// ends with no answer at all is a failure, not an empty success. Copilot
+    /// reports failures itself.
+    #[test]
+    fn an_antigravity_turn_without_an_answer_has_failed() {
+        let step = running().step(&ended(4, "end_turn"));
+        let (status, reason) = outcome(&step.events);
+        assert_eq!(status, "ERROR");
+        assert!(
+            reason.starts_with("Antigravity ended the turn without an answer."),
+            "{reason}"
+        );
+
+        let mut app = running();
+        app.step(&said("a", "Done."));
+        assert_eq!(
+            outcome(&app.step(&ended(4, "end_turn")).events).0,
+            "SUCCESS"
+        );
+
+        // A turn that ran a tool or thought and then said nothing has not.
+        for shown in [
+            json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "hm" } }),
+            json!({ "sessionUpdate": "tool_call", "toolCallId": "c1", "title": "notes", "status": "completed" }),
+        ] {
+            let mut app = running();
+            app.step(&update(&shown));
+            let step = app.step(&ended(4, "end_turn"));
+            assert_eq!(outcome(&step.events), ("SUCCESS", ""), "{shown}");
         }
     }
 
