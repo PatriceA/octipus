@@ -270,9 +270,13 @@ function ExecutionLog({ hookId }: { hookId?: string }) {
   const pageOn = usePageOn();
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['hook-executions', hookId || 'all', workspaceId],
-    queryFn: () => api.get<{ executions: HookExecution[]; total: number }>(hookId
-      ? `/hooks/${encodeURIComponent(hookId)}/executions?limit=20`
-      : '/hooks/executions/all?limit=30'),
+    queryFn: async () => {
+      const result = await api.get<{ executions: HookExecution[]; total: number; error?: string }>(hookId
+        ? `/hooks/${encodeURIComponent(hookId)}/executions?limit=20`
+        : '/hooks/executions/all?limit=30');
+      if (result.error || !Array.isArray(result.executions)) throw new Error('Run history unavailable');
+      return result;
+    },
     retry: false,
     refetchInterval: 30000,
   });
@@ -639,7 +643,7 @@ function CreateHookModal({ open, onClose, onCreated }: CreateHookModalProps) {
         actionConfig.webhookUrl = webhookUrl;
       }
 
-      await api.post('/hooks', {
+      const created = await api.post<Hook>('/hooks', {
         name,
         description,
         trigger,
@@ -650,6 +654,7 @@ function CreateHookModal({ open, onClose, onCreated }: CreateHookModalProps) {
         ...((runOnce || scheduledAt) ? { maxExecutions: 1 } : {}),
       });
 
+      if (!created?.id) throw new Error('Couldn’t confirm creation. Check the automation list before trying again.');
       onCreated(trigger);
       onClose();
       // Reset form
@@ -1108,13 +1113,14 @@ function EditHookModal({ hook, onClose, onSaved }: EditHookModalProps) {
     setError('');
 
     try {
-      await api.patch(`/hooks/${hook.id}`, {
+      const saved = await api.patch<Hook>(`/hooks/${hook.id}`, {
         name,
         description,
         triggerConfig: buildTriggerConfig(),
         actionConfig: buildActionConfig(),
         maxExecutions: runOnce ? 1 : null,
       });
+      if (saved?.id !== hook.id) throw new Error('Couldn’t confirm this edit. Check the automation list before trying again.');
       onSaved();
       onClose();
     } catch (err) {
@@ -1416,7 +1422,8 @@ export default function HooksPage() {
   const applySuggestion = async (suggestionId: string) => {
     setChangeFailed(false);
     try {
-      await api.post(`/hooks/suggestions/${suggestionId}/apply`);
+      const applied = await api.post<Hook>(`/hooks/suggestions/${suggestionId}/apply`);
+      if (!applied?.id) throw new Error('Suggestion not applied');
       queryClient.invalidateQueries({ queryKey: ['hooks'] });
       queryClient.invalidateQueries({ queryKey: ['hook-suggestions'] });
     } catch {
@@ -1428,7 +1435,8 @@ export default function HooksPage() {
   const handleToggle = async (hookId: string, currentEnabled: boolean) => {
     setChangeFailed(false);
     try {
-      await api.patch(`/hooks/${hookId}`, { isEnabled: !currentEnabled });
+      const updated = await api.patch<Hook>(`/hooks/${hookId}`, { isEnabled: !currentEnabled });
+      if (updated?.id !== hookId || updated.isEnabled !== !currentEnabled) throw new Error('Change not confirmed');
       queryClient.invalidateQueries({ queryKey: ['hooks'] });
     } catch {
       setChangeFailed(true);
@@ -1440,7 +1448,8 @@ export default function HooksPage() {
     if (!confirm('Delete this automation? This cannot undo actions it has already taken.')) return;
     setChangeFailed(false);
     try {
-      await api.delete(`/hooks/${hookId}`);
+      const result = await api.delete<{ deleted: boolean }>(`/hooks/${hookId}`);
+      if (result?.deleted !== true) throw new Error('Deletion not confirmed');
       queryClient.invalidateQueries({ queryKey: ['hooks'] });
       queryClient.invalidateQueries({ queryKey: ['hook-suggestions'] });
     } catch {

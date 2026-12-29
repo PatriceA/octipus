@@ -49,7 +49,7 @@ test('history distinguishes unavailable data, queued delivery and a started agen
   let failed = true;
   await page.route('**/api/hooks', route => json(route, 200, { hooks: [hook] }));
   await page.route('**/api/hooks/h1/executions**', route => {
-    if (failed) return json(route, 403, { error: 'Unavailable' });
+    if (failed) return json(route, 200, { error: 'Hook not found' });
     const row = { hookId: 'h1', source: 'hook', createdAt: new Date().toISOString(), status: 'success' };
     return json(route, 200, { total: 2, executions: [
       { ...row, id: 'm', actionType: 'notify', result: { results: [{ success: true }, { success: false, queued: true }, { success: false }], skipped: ['target'] } },
@@ -69,10 +69,10 @@ test('history distinguishes unavailable data, queued delivery and a started agen
   await expect(page.getByRole('button', { name: 'Pause Morning check' })).toBeVisible();
 });
 
-test('a failed pause stays visible and does not replay the automation', async ({ authenticatedPage: page }) => {
+for (const status of [200, 403]) test(`a refused pause stays visible (HTTP ${status})`, async ({ authenticatedPage: page }) => {
   await stubAllDefaults(page);
   await page.route('**/api/hooks', route => json(route, 200, { hooks: [hook] }));
-  await page.route('**/api/hooks/h1', route => json(route, 403, { error: 'Denied' }));
+  await page.route('**/api/hooks/h1', route => json(route, status, { error: 'Hook not found' }));
   await page.goto('/hooks?view=tasks');
   await page.getByRole('button', { name: 'Pause Morning check' }).click();
   await expect(page.getByText(/Couldn’t confirm the change/)).toBeVisible();
