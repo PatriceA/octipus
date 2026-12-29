@@ -82,9 +82,9 @@ async fn setup() -> (common::Pg, PgPool, Router) {
              INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, kind, title) VALUES
                ('{CHAT}', '{ALICE}', '{HOME}', 'webchat', 'c1', 'chat', 'Pricing page'),
                ('{TEAM_CHAT}', '{ALICE}', '{SPACE}', 'webchat', 'c2', 'chat', 'Team plans');
-             INSERT INTO messages (session_id, role, content, created_at) VALUES
-               ('{CHAT}', 'user', 'Draft the pricing page', now() - interval '3 minutes'),
-               ('{CHAT}', 'assistant', 'Here is a draft.', now() - interval '2 minutes');
+             INSERT INTO messages (session_id, role, content, agent_id, created_at) VALUES
+               ('{CHAT}', 'user', 'Draft the pricing page', NULL, now() - interval '3 minutes'),
+               ('{CHAT}', 'assistant', 'Here is a draft.', 'agent-1', now() - interval '2 minutes');
              INSERT INTO messages (session_id, role, content, tool_calls, created_at) VALUES
                ('{CHAT}', 'assistant', '', '[{{\"name\":\"shell\",\"arguments\":\"cat ~/.ssh/id_rsa\"}}]', now() - interval '110 seconds');
              INSERT INTO messages (session_id, role, content, tool_name, created_at) VALUES
@@ -228,10 +228,10 @@ async fn a_guest_reads_the_words_only_and_its_messages_wait_for_the_owner() {
         &pool,
         &format!(
             "UPDATE messages SET created_at = created_at - interval '10 minutes' WHERE id <> '{last}';
-             INSERT INTO messages (session_id, role, content, created_at)
-             SELECT '{CHAT}', 'assistant', 'Saved late.', created_at - interval '30 seconds'
+             INSERT INTO messages (session_id, role, content, agent_id, created_at)
+             SELECT '{CHAT}', 'assistant', 'Saved late.', 'agent-2', created_at - interval '30 seconds'
                FROM messages WHERE id = '{last}';
-             INSERT INTO messages (session_id, role, content) VALUES ('{CHAT}', 'assistant', 'Now with a table.')"
+             INSERT INTO messages (session_id, role, content, agent_id) VALUES ('{CHAT}', 'assistant', 'Now with a table.', 'agent-2')"
         ),
     )
     .await;
@@ -604,5 +604,44 @@ async fn monitor_wakes_and_notices_are_not_shown() {
     assert_eq!(
         words(&app, &guest).await,
         [BEFORE[0], BEFORE[1], "The build passed."]
+    );
+}
+
+#[tokio::test]
+async fn slash_commands_and_their_replies_are_not_shown() {
+    let (_pg, pool, app) = setup().await;
+    let (_, guest) = link(&app, Value::Null).await;
+    for command in [
+        "/models",
+        "/status",
+        "/cost",
+        "/skills pdf session",
+        "/eval conformance",
+        "  /help",
+    ] {
+        message(&pool, CHAT, "user", command, None, json!({})).await;
+        let reply = format!("reply to {command}");
+        message(&pool, CHAT, "assistant", &reply, None, json!({})).await;
+    }
+    // Nor a limit's refusal or Companion's report; a side question's answer is.
+    for (role, content, metadata) in [
+        (
+            "assistant",
+            "limit-text",
+            json!({"limit": {"code": "quota"}}),
+        ),
+        (
+            "assistant",
+            "report-text",
+            json!({"companionReport": {"id": "r1"}}),
+        ),
+        ("user", "which branch?", json!({})),
+        ("assistant", "main.", json!({"directReply": true})),
+    ] {
+        message(&pool, CHAT, role, content, None, metadata).await;
+    }
+    assert_eq!(
+        words(&app, &guest).await,
+        [BEFORE[0], BEFORE[1], "which branch?", "main."]
     );
 }

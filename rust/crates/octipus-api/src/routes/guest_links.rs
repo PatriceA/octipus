@@ -341,17 +341,22 @@ pub(crate) async fn decide(
     })
 }
 
-/// The rows of chat `$1` a guest is shown: the owner's own messages and the
-/// answers. Never a monitor's wake-up or notice, which carry what its tools
+/// The rows of chat `$1` a guest is shown, an allow-list: the owner's own
+/// messages, and the answers of an agent or a side question. No slash command
+/// and no reply to one (nor a limit's refusal or a Companion report, which no
+/// agent wrote either). Never a monitor's
+/// wake-up or notice, which carry what its tools
 /// observed; a wake-up stopped by a limit or the input guard is stored without
 /// its trigger, so its opening words are matched too.
 const WORDS: &str = r"m.session_id = $1::uuid AND m.role IN ('user', 'assistant')
     AND coalesce(m.metadata->>'visibility', 'visible') <> 'internal'
     AND coalesce(m.content, '') <> ''
     AND NOT coalesce(m.metadata, '{}'::jsonb) ? 'monitorNotice'
-    AND (m.role <> 'user'
-         OR (coalesce(m.metadata->>'trigger', 'user') = 'user'
-             AND m.content !~ '^Monitor wake-up \([0-9a-f-]{36}\)'))";
+    AND ((m.role = 'user' AND coalesce(m.metadata->>'trigger', 'user') = 'user'
+              AND m.content !~ '^Monitor wake-up \([0-9a-f-]{36}\)'
+              AND m.content !~ '^\s*/[A-Za-z][A-Za-z0-9_-]*(\s|$)')
+         OR (m.role = 'assistant'
+              AND (m.agent_id IS NOT NULL OR m.metadata->>'directReply' = 'true')))";
 
 /// A live link: `(link id, session id, title, expiresAt)`.
 type Live = (String, String, Option<String>, String);
