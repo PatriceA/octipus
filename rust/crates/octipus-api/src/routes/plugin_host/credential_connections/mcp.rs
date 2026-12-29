@@ -134,6 +134,7 @@ fn forward(mut inner: mpsc::UnboundedReceiver<Event>, outer: Events, masks: Mask
                     ),
                 },
                 Event::Error(e) => Event::Error(masked(&e)),
+                Event::Reported(e) => Event::Reported(masked(&e)),
                 Event::Failed { id, error } => Event::Failed {
                     id,
                     error: masked(&error),

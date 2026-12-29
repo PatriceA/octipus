@@ -79,6 +79,12 @@ impl Rpc {
         }
     }
 
+    /// What the server's program wrote, as an administrator may read it:
+    /// without the server's logins and without what looks like one.
+    pub fn said(&self, text: &str) -> String {
+        login::without_secrets(&mask_credentials(text.trim_end(), &self.logins))
+    }
+
     /// Whether no request but `id` waits for an answer.
     pub fn alone(&self, id: u64) -> bool {
         self.pending().keys().all(|k| *k == id)

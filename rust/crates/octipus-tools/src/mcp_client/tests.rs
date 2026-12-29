@@ -190,10 +190,12 @@ async fn log_lines_on_stderr_fail_nothing() {
 
     let bridge = Arc::new(Bridge::default());
     let refused = bridge.connect(server(Some(true))).await.err().unwrap();
-    assert_eq!(refused, "starting\n");
+    assert_eq!(refused, super::REPORTED);
+    assert_eq!(bridge.last_words("noisy").as_deref(), Some("starting"));
 }
 
-/// A server that gives up while connecting is reported with its last words.
+/// A server that gives up while connecting is reported; its last words are for
+/// an administrator, until it starts again.
 #[tokio::test]
 async fn a_server_that_gives_up_says_why() {
     let bridge = Arc::new(Bridge::default());
@@ -203,7 +205,8 @@ async fn a_server_that_gives_up_says_why() {
         .await
         .err()
         .unwrap();
-    assert_eq!(err, "boom\n");
+    assert_eq!(err, super::REPORTED);
+    assert_eq!(bridge.last_words("noisy").as_deref(), Some("boom"));
     assert!(bridge.connection("noisy").is_none());
 }
 

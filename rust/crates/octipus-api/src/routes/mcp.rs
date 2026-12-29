@@ -334,7 +334,10 @@ pub(crate) async fn list(
                 "status".into(),
                 json!(conn.as_ref().map_or("disconnected", |c| c.status.name())),
             );
-            if let Some(e) = conn.as_ref().and_then(|c| c.error.clone()) {
+            let error = id
+                .and_then(|id| b.last_words(id))
+                .or_else(|| conn.as_ref().and_then(|c| c.error.clone()));
+            if let Some(e) = error {
                 m.insert("error".into(), json!(e));
             }
             m.insert(
@@ -665,7 +668,8 @@ pub(crate) async fn connect(
     let server = server.as_object().cloned().unwrap_or_default();
     Ok(Reply::ok(match b.connect(server).await {
         Ok(_) => json!({ "success": true }),
-        Err(e) => json!({ "error": e }),
+        // What the program itself wrote says more.
+        Err(e) => json!({ "error": b.last_words(&id).unwrap_or(e) }),
     }))
 }
 

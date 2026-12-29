@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::config::Server;
 use crate::credential_redaction::{
-    MIN_NAMED_PART, MIN_PART, credential_variants, says_secret, with_secret_parts,
+    MIN_NAMED_PART, MIN_PART, credential_variants, mask_credentials, says_secret, with_secret_parts,
 };
 
 /// The logins in `server` as [`crate::credential_redaction::mask_credentials`]
@@ -41,6 +41,35 @@ pub(super) fn variants(server: &Server) -> Vec<String> {
         found.argument(arg, args.get(i + 1).copied());
     }
     credential_variants(&found.0)
+}
+
+/// `text` without what looks like a login in it, for one the config does not
+/// know: a token, the password of an address, the value of `password=x`,
+/// `token: x` or `Bearer x`.
+#[must_use]
+pub fn without_secrets(text: &str) -> String {
+    let mut found = Found::default();
+    let words: Vec<&str> = text
+        .split(|c: char| c.is_whitespace() || "\"'`,;<>()[]{}".contains(c))
+        .filter(|w| !w.is_empty())
+        .collect();
+    for (i, word) in words.iter().enumerate() {
+        found.parts(word);
+        found.address(word);
+        for part in word.split([':', '=', '/', '@', '&', '?']) {
+            if random(part, 16) {
+                found.add(part, false);
+            }
+        }
+        let next = words.get(i + 1).copied().unwrap_or_default();
+        let (name, value) = word.split_once(['=', ':']).unwrap_or(("", ""));
+        if word.eq_ignore_ascii_case("bearer") || word.eq_ignore_ascii_case("basic") {
+            found.add(next, true);
+        } else if says_login(name) && !value.starts_with("//") {
+            found.add(if value.is_empty() { next } else { value }, true);
+        }
+    }
+    mask_credentials(text, &credential_variants(&found.0))
 }
 
 #[derive(Default)]
@@ -197,7 +226,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::credential_redaction::{mask_credential_data, mask_credentials};
+    use crate::credential_redaction::mask_credential_data;
 
     fn masked(server: &Value, text: &str) -> String {
         let variants = variants(server.as_object().unwrap());
@@ -285,5 +314,25 @@ mod tests {
                     spinning top en_GB.UTF-8 application/json; charset=utf-8 \
                     /srv/projects/plants all-the-plants";
         assert_eq!(masked(&server, text), text);
+    }
+
+    #[test]
+    fn a_login_nobody_configured_is_found_in_a_text() {
+        for (said, left) in [
+            ("invalid API key sk-abc123def456ghi789", "invalid API key #"),
+            ("Incorrect key: hunter2pass", "Incorrect key: #"),
+            ("password=hunter2 rejected", "password=# rejected"),
+            ("Authorization: Bearer abcd1234", "Authorization: # #"),
+            (
+                "cannot reach postgres://app:pa55word@db:5432/crm",
+                "cannot reach postgres://#@db:5432/crm",
+            ),
+            ("GET /v1/x?token=abc987 401", "GET /v1/x?token=# 401"),
+        ] {
+            let masked = without_secrets(said).replace("[REDACTED_CREDENTIAL]", "#");
+            assert_eq!(masked, left);
+        }
+        let plain = "Error: Cannot find module 'left-pad'\n    at main.js:12:5 (port 3005)";
+        assert_eq!(without_secrets(plain), plain);
     }
 }
