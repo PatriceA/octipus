@@ -1363,3 +1363,98 @@ async fn a_change_approved_meanwhile_is_not_replaced() {
     assert_eq!(w.change(&first).await["state"], "approved");
     w.end().await;
 }
+
+/// Pausing, setting up again or removing a connection ends the wait for an
+/// answer. What was sent stays sent: nobody knows whether it was done.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_connection_that_goes_away_during_a_call_leaves_it_unclear() {
+    let w = World::new().await;
+    let fake = Fake::start().await;
+    let second = Fake::start().await;
+    for (sent, (method, path, body)) in (1..).zip([
+        ("PATCH", "", json!({"paused": true})),
+        ("PUT", "/endpoint", json!({"endpoint": second.endpoint()})),
+        ("DELETE", "", Value::Null),
+    ]) {
+        let plants = w.plants(&fake).await;
+        let change = w.propose("cora", &[(1, "wet"), (2, "wet")]).await;
+        let held = fake.calling.open.write().await;
+        w.approve(&change).await;
+        fake.calling.reached.notified().await;
+        let body = Some(body).filter(|b| !b.is_null());
+        w.ok("ada", method, &format!("{plants}{path}"), body).await;
+        // The server still holds its answer back.
+        let unclear = w.until(&change, "unclear").await;
+        assert_eq!(unclear["calls"][0]["state"], "unclear", "{method}");
+        assert_eq!(unclear["calls"][1]["state"], "pending", "{method}");
+        drop(held);
+        runner::tick(&w.state).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(w.change(&change).await["state"], "unclear", "{method}");
+        assert_eq!((fake.updates().len(), second.calls()), (sent, 0));
+        if method != "DELETE" {
+            w.ok("ada", "DELETE", &plants, None).await;
+        }
+    }
+    w.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_space_can_be_deleted_while_a_change_runs() {
+    let w = World::new().await;
+    let fake = Fake::start().await;
+    w.plants(&fake).await;
+    let change = w.propose("cora", &[(1, "wet"), (2, "wet")]).await;
+    let held = fake.calling.open.write().await;
+    w.approve(&change).await;
+    fake.calling.reached.notified().await;
+    w.exec("UPDATE workspaces SET archived_at = now() - interval '30 days' WHERE slug = 'team'")
+        .await;
+    let gone = w.ok("ada", "DELETE", SPACE, None).await;
+    assert_eq!(gone["deleted"]["space_changes"], 1, "{gone}");
+    assert_eq!(gone["deleted"]["space_change_calls"], 2, "{gone}");
+    drop(held);
+    // Its run ends without a trace, and without the second call.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    runner::tick(&w.state).await;
+    assert_eq!(fake.updates().len(), 1);
+    for table in ["space_changes", "space_change_calls"] {
+        assert_eq!(w.count(table).await, 0, "{table}");
+    }
+    w.end().await;
+}
+
+/// An administrator who acts as an owner sees changes, but decides nothing in
+/// the owner's name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nobody_decides_in_the_name_of_somebody_else() {
+    let w = World::new().await;
+    let fake = Fake::start().await;
+    w.plants(&fake).await;
+    let change = w.propose("cora", &[(1, "wet")]).await;
+    let digest = w.change(&change).await["digest"].clone();
+    w.exec(&format!(
+        "INSERT INTO impersonation_sessions (actor_user_id, target_user_id, actor_session_hash, expires_at)
+         VALUES ('{}', '{}', '{}', now() + interval '1 hour')",
+        id_of("adam"),
+        id_of("olga"),
+        octipus_security::crypto::sha256_hex(b"adam")
+    ))
+    .await;
+    assert_eq!(w.ok("adam", "GET", &change, None).await["state"], "waiting");
+    for (action, body) in [
+        (
+            "decision",
+            Some(json!({"decision": "approve", "digest": digest})),
+        ),
+        ("withdraw", None),
+        ("resolve", Some(json!({"happened": true}))),
+    ] {
+        let path = format!("{change}/{action}");
+        let (status, answer) = w.send("adam", "POST", &path, body).await;
+        assert_eq!(status, 403, "{action}: {answer}");
+    }
+    assert_eq!(w.change(&change).await["state"], "waiting");
+    assert!(fake.updates().is_empty());
+    w.end().await;
+}

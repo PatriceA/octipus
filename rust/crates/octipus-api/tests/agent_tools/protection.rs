@@ -479,6 +479,127 @@ async fn a_childs_result_withheld_from_the_cli_reaches_the_user() {
     drop(pg);
 }
 
+/// A `claude` that proposes a change of a space's connection.
+const PROPOSING_CLAUDE: &str = r#"#!/usr/bin/env python3
+import json, os, sys, urllib.request
+def out(**e): print(json.dumps(e), flush=True)
+sys.stdin.readline()
+out(type="system", subtype="init", session_id="v", model="claude-x", claude_code_version="2.1.358")
+args = {"connection": "Plants", "reason": "It was watered", "calls": [{"tool": "update", "arguments": {"id": 1, "text": "wet"}}]}
+r = urllib.request.Request(os.environ["OCTIPUS_AGENT_URL"].rstrip("/") + "/call",
+    json.dumps({"name": "project_connections__propose", "arguments": args}).encode(),
+    {"Authorization": "Bearer " + os.environ["OCTIPUS_AGENT_KEY"], "Content-Type": "application/json"})
+with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r) as a:
+    given = json.dumps(json.load(a))
+with open(sys.argv[0] + ".given", "w") as f: f.write(given)
+out(type="result", subtype="success", result="CLI-DONE", session_id="v", num_turns=1, usage={"input_tokens": 1, "output_tokens": 1})
+"#;
+
+/// The MCP server of the space: `entry` reads, `update` changes. Gone with
+/// this value.
+struct Plants {
+    url: String,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Plants {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Plants {
+    async fn start() -> Self {
+        let answer = |axum::Json(msg): axum::Json<Value>| async move {
+            let schema = json!({"type": "object", "properties": {"id": {"type": "integer"}, "text": {"type": "string"}}});
+            let result = match msg["method"].as_str() {
+                Some("initialize") => json!({"capabilities": {"tools": {}}}),
+                Some("tools/list") => json!({"tools": [
+                    {"name": "entry", "description": "Reads", "inputSchema": schema},
+                    {"name": "update", "description": "Changes", "inputSchema": schema}]}),
+                Some("tools/call") => {
+                    json!({"content": [{"type": "text", "text": "ENTRY-SHUT"}]})
+                }
+                _ => json!({}),
+            };
+            axum::Json(json!({"jsonrpc": "2.0", "id": msg["id"], "result": result}))
+        };
+        let app = Router::new().route("/mcp", axum::routing::post(answer));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Self { url, task }
+    }
+}
+
+/// Proposing reads the entry, which raises the chat above what the CLI agent
+/// may read. It is told that the call ran, so that it does not propose twice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_proposal_that_raises_the_chat_is_withheld_from_the_cli_and_filed() {
+    const SPACE: &str = "aaaaaaaa-0000-4000-8000-0000000000ff";
+    let (pg, _url, pool) = common::start_pg().await;
+    let bin = tempfile::tempdir().unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    let plants = Plants::start().await;
+    let _folders = install(&pool, &fake, 1).await;
+    let claude = rows_with(&pool, bin.path(), "root-model", PROPOSING_CLAUDE).await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO workspaces (id, kind, name, slug, files_dir) VALUES ('{SPACE}', 'shared', 'Team', 'team', 'team');
+             INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ('{SPACE}', '{ALICE}', 'owner');
+             UPDATE sessions SET workspace_id = '{SPACE}' WHERE id = '{CHAT}';
+             UPDATE users SET is_admin = true WHERE id = '{ALICE}';
+             UPDATE kv_store SET value = replace(value, '\"isAdmin\":false', '\"isAdmin\":true')"
+        ),
+    )
+    .await;
+    let mut live = Live::serve(&whole(&pool)).await;
+    live.subscribe().await;
+    let base = format!("/api/spaces/{SPACE}/connections");
+    let body = json!({"name": "Plants", "protectionLevel": 3, "endpoint": {"transport": "http", "url": plants.url}});
+    let (status, made) = request(&live.app, "POST", &base, body).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    let tools = format!("{base}/{}/tools", made["id"].as_str().unwrap());
+    let (_, listed) = request(&live.app, "GET", &tools, Value::Null).await;
+    let hash = |name: &str| {
+        let all = listed["tools"].as_array().unwrap();
+        all.iter().find(|t| t["name"] == name).unwrap()["hash"].clone()
+    };
+    for release in [
+        json!({"name": "entry", "mode": "read", "hash": hash("entry")}),
+        json!({"name": "update", "mode": "propose", "hash": hash("update"),
+            "check": {"tool": "entry", "arguments": {"id": "id"}}}),
+    ] {
+        let (status, body) = request(&live.app, "PUT", &tools, release).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    // A chat of a space is reached over the socket only.
+    let mut done = Value::Null;
+    for text in ["/model root-model", "note it"] {
+        live.send(json!({"type": "chat.send", "sessionId": CHAT, "content": text}))
+            .await;
+        done = live.event("chat.response", &mut Vec::new()).await;
+    }
+    assert_eq!(done["payload"]["response"]["outcome"], "success", "{done}");
+    let given = std::fs::read_to_string(claude.with_extension("given")).unwrap();
+    assert!(given.contains("ran, but its result is withheld"), "{given}");
+    assert!(given.contains("protection level 3"), "{given}");
+    assert!(!given.contains("ENTRY-SHUT"), "{given}");
+    assert!(!given.contains("change #1"), "{given}");
+    let filed: Vec<(String, i16)> =
+        sqlx::query_as("SELECT state, protection_level FROM space_changes")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(filed, [("waiting".to_owned(), 3)]);
+    drop(live);
+    drop(plants);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
 /// A document that waits for an embedding model that may read it is indexed
 /// after somebody gives it a lower level; the others keep waiting.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

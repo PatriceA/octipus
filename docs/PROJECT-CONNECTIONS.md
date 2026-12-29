@@ -111,6 +111,7 @@ use the connection for about a minute. The agent then says so.
    | the approver | is no longer an owner or editor |
    | the tool or its check | was blocked, released again or changed by its server |
    | the connection | was removed, set up again, or set to a lower protection level than the change has |
+   | the server | cannot be reached, or several calls in a row failed. The change does not wait for it; ask the agent for a new one once it is back |
 
    The first call that fails ends the change. Calls that were made stay made; the
    page shows which.
