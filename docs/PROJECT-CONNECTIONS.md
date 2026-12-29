@@ -126,7 +126,8 @@ itself and notes on the page whether it was done.
 
 **Times.** A change waits a week for an answer; an owner sets 1 to 720 hours under
 **Edit**. While a connection is paused, approved changes wait until it is on again,
-at most an hour after the approval. A member can have 20 open changes for a
+at most an hour after the approval. No call is sent later than that, also after a
+restart of Octipus. A member can have 20 open changes for a
 connection.
 
 What to know:

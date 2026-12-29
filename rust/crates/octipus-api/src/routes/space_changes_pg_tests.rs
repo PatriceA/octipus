@@ -767,6 +767,62 @@ async fn a_run_that_was_cut_off_goes_on_or_is_unclear() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_approval_counts_for_an_hour_whatever_happened() {
+    let w = World::new().await;
+    let fake = Fake::start().await;
+    let plants = w.plants(&fake).await;
+    w.exec("ALTER TABLE space_changes DISABLE TRIGGER space_changes_guard")
+        .await;
+    let long_ago = "UPDATE space_changes SET decided_at = now() - interval '3 hours' WHERE state IN ('approved', 'running')";
+    let late = async |change: &str| {
+        let stopped = w.until(change, "stopped").await;
+        let why = stopped["stateReason"].as_str().unwrap();
+        assert!(why.contains("More than an hour"), "{why}");
+        assert_eq!(stopped["calls"][0]["state"], "pending");
+        assert!(fake.updates().is_empty());
+    };
+
+    // Its process ended before it sent anything; Octipus is back much later.
+    let change = w.propose("cora", &[(1, "wet")]).await;
+    w.pause(&plants, true).await;
+    w.approve(&change).await;
+    w.exec(long_ago).await;
+    w.exec("UPDATE space_changes SET state = 'running', lease = gen_random_uuid(), lease_until = now() - interval '1 second'").await;
+    w.exec("UPDATE space_connections SET paused_at = NULL")
+        .await;
+    runner::tick(&w.state).await;
+    late(&change).await;
+
+    // Before the first look at all changes, somebody approves another one.
+    let old = w.propose("cora", &[(1, "wet")]).await;
+    let new = w.propose("cora", &[(1, "dry")]).await;
+    w.pause(&plants, true).await;
+    w.approve(&old).await;
+    w.exec(long_ago).await;
+    w.approve(&new).await;
+    w.exec("UPDATE space_connections SET paused_at = NULL")
+        .await;
+    let connection = plants.rsplit('/').next().unwrap();
+    runner::drain(&w.state, connection).await;
+    assert_eq!(w.change(&old).await["state"], "stopped");
+    w.until(&new, "done").await;
+    assert_eq!(fake.updates(), [(1, "dry".to_owned())]);
+    fake.calls.lock().unwrap().clear();
+
+    // The hour ends while the server is still being asked for its tools.
+    let change = w.propose("cora", &[(1, "wet")]).await;
+    let held = fake.listing.open.write().await;
+    // Not what the proposal left.
+    let _ = tokio::time::timeout(Duration::ZERO, fake.listing.reached.notified()).await;
+    w.approve(&change).await;
+    fake.listing.reached.notified().await;
+    w.exec(long_ago).await;
+    drop(held);
+    late(&change).await;
+    w.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_change_that_runs_longer_than_its_lease_stays_with_its_process() {
     let w = World::new().await;
     let fake = Fake::start().await;

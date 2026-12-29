@@ -361,6 +361,7 @@ async fn insert(
         happened: None,
         resolution_note: None,
         expired: false,
+        late: false,
     };
     change.digest = digest(&change, calls);
     sqlx::query(

@@ -22,8 +22,11 @@ use crate::protection_policy::MODULE;
 use crate::routes::spaces::{Out, display_names, refuse};
 use crate::space_bridge::{self, Mode, Release};
 
-/// How long an approval counts for a change that could not start.
-const APPROVAL_MINUTES: i32 = 60;
+/// Whether a change was approved too long ago to start or go on, by the clock
+/// of the database: also after a restart, or in a backup that was put back.
+const LATE: &str =
+    "(decided_at IS NOT NULL AND decided_at <= clock_timestamp() - interval '60 minutes')";
+const TOO_LATE: &str = "More than an hour had passed since it was approved.";
 
 #[derive(Clone, sqlx::FromRow)]
 pub(crate) struct Change {
@@ -57,6 +60,8 @@ pub(crate) struct Change {
     pub(crate) resolution_note: Option<String>,
     /// `expires_at` has passed.
     pub(crate) expired: bool,
+    /// It was approved too long ago ([`LATE`]).
+    pub(crate) late: bool,
 }
 
 #[derive(Clone, sqlx::FromRow)]
@@ -147,7 +152,8 @@ pub(crate) async fn select<'e>(
                 protection_level, requester_id::text, session_id::text, reason, replaces, digest,
                 {} AS expires_at, {} AS created_at, state, state_reason, decided_by::text,
                 {} AS decided_at, comment, {} AS finished_at, resolved_by::text,
-                {} AS resolved_at, happened, resolution_note, expires_at <= now() AS expired
+                {} AS resolved_at, happened, resolution_note, expires_at <= now() AS expired,
+                {LATE} AS late
            FROM space_changes WHERE ($1::text || $2::text) IS NOT NULL AND {filter}",
         iso("expires_at"),
         iso("created_at"),
@@ -711,6 +717,7 @@ mod tests {
             happened: None,
             resolution_note: None,
             expired: false,
+            late: false,
         }
     }
 

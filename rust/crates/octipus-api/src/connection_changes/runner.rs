@@ -11,11 +11,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 
 use super::{
-    APPROVAL_MINUTES, Call, Change, answer_hash, calls, locked, may_decide, obstacle,
-    protection_on, role, select, settle,
+    Call, Change, LATE, TOO_LATE, answer_hash, calls, locked, may_decide, obstacle, protection_on,
+    role, select, settle,
 };
 use crate::AppState;
 use crate::space_bridge::{self, Order, Sent};
@@ -39,25 +39,7 @@ pub(crate) fn kick(state: &Arc<AppState>, connection: &str) {
 pub(crate) async fn tick(state: &Arc<AppState>) {
     let Ok(db) = state.db() else { return };
     let waiting = async {
-        for (filter, end, why) in [
-            ("state = 'waiting' AND expires_at <= now()", "expired", None),
-            (
-                "state = 'approved' AND decided_at <= now() - make_interval(mins => $1::int)",
-                "stopped",
-                Some("It could not start within an hour after it was approved."),
-            ),
-        ] {
-            let minutes = APPROVAL_MINUTES.to_string();
-            for found in select(db, filter, (&minutes, "")).await? {
-                let mut tx = db.begin().await?;
-                let same = format!("id = $2::uuid AND {filter}");
-                locked(&mut tx, &found.id).await?;
-                if let Some(change) = select(&mut *tx, &same, (&minutes, &found.id)).await?.pop() {
-                    settle(&mut tx, &change, end, why).await?;
-                }
-                tx.commit().await?;
-            }
-        }
+        end_late(db, None).await?;
         sqlx::query_scalar::<_, String>(
             "SELECT DISTINCT connection_id::text FROM space_changes
               WHERE state = 'approved' OR (state = 'running' AND lease_until < now())",
@@ -71,6 +53,32 @@ pub(crate) async fn tick(state: &Arc<AppState>) {
     }
 }
 
+/// Ends what has waited too long, of `connection` or of all.
+async fn end_late(db: &PgPool, connection: Option<&str>) -> Result<(), sqlx::Error> {
+    let connection = connection.unwrap_or_default();
+    for (which, end, why) in [
+        ("state = 'waiting' AND expires_at <= now()", "expired", None),
+        (
+            &*format!("state = 'approved' AND {LATE}"),
+            "stopped",
+            Some(TOO_LATE),
+        ),
+    ] {
+        let filter = format!("{which} AND $1 IN ('', connection_id::text)");
+        for found in select(db, &filter, (connection, "")).await? {
+            let mut tx = db.begin().await?;
+            locked(&mut tx, &found.id).await?;
+            let same = format!("id = $2::uuid AND {filter}");
+            let still = select(&mut *tx, &same, (connection, &found.id)).await?;
+            if let Some(change) = still.into_iter().next() {
+                settle(&mut tx, &change, end, why).await?;
+            }
+            tx.commit().await?;
+        }
+    }
+    Ok(())
+}
+
 /// Runs what is approved for `connection` until nothing is left that can.
 pub(crate) async fn drain(state: &Arc<AppState>, connection: &str) {
     let work = async {
@@ -78,6 +86,7 @@ pub(crate) async fn drain(state: &Arc<AppState>, connection: &str) {
             .db()
             .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
         recover(db, connection).await?;
+        end_late(db, Some(connection)).await?;
         while let Some((change, lease)) = claim(db, connection).await? {
             if !run(state, db, &change, &lease).await? {
                 break;
@@ -139,13 +148,13 @@ async fn claim(db: &PgPool, connection: &str) -> Result<Option<(Change, String)>
         return Ok(None);
     }
     let lease = uuid::Uuid::new_v4().to_string();
-    let claimed: Result<Option<String>, sqlx::Error> = sqlx::query_scalar(
+    let claimed: Result<Option<String>, sqlx::Error> = sqlx::query_scalar(AssertSqlSafe(format!(
         "UPDATE space_changes SET state = 'running', lease = $2::uuid,
            lease_until = now() + make_interval(secs => $3)
           WHERE id = (SELECT id FROM space_changes WHERE connection_id = $1::uuid AND state = 'approved'
-                       ORDER BY decided_at, number LIMIT 1 FOR UPDATE)
+                       AND NOT {LATE} ORDER BY decided_at, number LIMIT 1 FOR UPDATE)
             AND state = 'approved' RETURNING id::text",
-    )
+    )))
     .bind(connection)
     .bind(&lease)
     .bind(LEASE_SECONDS)
@@ -382,6 +391,9 @@ async fn start(
     let Some(now) = held(&mut tx, &change.id, lease).await? else {
         return Ok(Err(LOST.to_owned()));
     };
+    if now.late {
+        return Ok(Err(TOO_LATE.to_owned()));
+    }
     let stored = calls(&mut *tx, &now.id).await?;
     if let Some(why) = obstacle(&mut tx, protection, &now, &stored).await? {
         return Ok(Err(why));
