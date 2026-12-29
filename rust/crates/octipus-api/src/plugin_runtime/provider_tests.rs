@@ -17,6 +17,7 @@ use axum::body::Bytes;
 use axum::extract::{Path as UrlPath, State};
 use axum::http::{HeaderMap, header};
 use octipus_agent::ChatModel as _;
+use octipus_models::content::Content;
 use octipus_models::registry::ModelRegistry;
 use octipus_models::resolve::{Requester, resolve_by_name};
 use octipus_models::{Completion, Message, Request, ToolSpec};
@@ -230,7 +231,7 @@ impl Rig {
             session_id: session.map(str::to_owned),
             ..Request::default()
         };
-        KeyedProvider::new(&self.state, row)
+        KeyedProvider::new(&self.state, row, Content::unprotected())
             .complete(&request)
             .await
             .map_err(|e| e.message)
@@ -545,7 +546,7 @@ async fn a_plugin_model_answers_only_where_it_is_bound() {
     .unwrap();
     assert_eq!(root().await.unwrap().name, "local");
     let row = registry.get_model_any_state_of_plugin(MODEL).await;
-    let refused = KeyedProvider::new(&rig.state, row)
+    let refused = KeyedProvider::new(&rig.state, row, Content::unprotected())
         .with_cli_turn(None, true)
         .complete(&Request::default())
         .await
@@ -836,7 +837,7 @@ async fn a_lowered_level_holds_for_the_next_request_and_a_running_agent() {
         session_id: Some(rig.session(2).await),
         ..Request::default()
     };
-    let refused = KeyedProvider::new(&rig.state, held)
+    let refused = KeyedProvider::new(&rig.state, held, Content::unprotected())
         .complete(&request)
         .await
         .unwrap_err()

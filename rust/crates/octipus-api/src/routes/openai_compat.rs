@@ -34,6 +34,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::stream;
 use octipus_agent::service::MessageOptions;
+use octipus_models::content::Content;
 use octipus_models::registry::{
     KeyVault, ModelConfigRow, ModelRegistry, UsageCall, provider_api_key, resolve_model_key,
 };
@@ -967,7 +968,7 @@ async fn passthrough(
     let done: Completion = match (keyed, &client) {
         (Some(r), _) => {
             use octipus_agent::ChatModel;
-            crate::agent_host::KeyedProvider::new(state, r)
+            crate::agent_host::KeyedProvider::new(state, r, Content::unprotected())
                 .complete(&req)
                 .await
         }

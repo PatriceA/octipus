@@ -609,6 +609,23 @@ $$;
 
 
 --
+-- Name: keep_deleted_session_level(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.keep_deleted_session_level() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  INSERT INTO deleted_session_levels (session_id, protection_level)
+  VALUES (OLD.id, greatest(OLD.protection_level, 1))
+  ON CONFLICT (session_id) DO UPDATE
+    SET protection_level = greatest(deleted_session_levels.protection_level, EXCLUDED.protection_level);
+  RETURN NULL;
+END
+$$;
+
+
+--
 -- Name: record_session_file_product(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1702,6 +1719,17 @@ CREATE TABLE public.cost_log (
 
 
 --
+-- Name: deleted_session_levels; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deleted_session_levels (
+    session_id uuid NOT NULL,
+    protection_level smallint NOT NULL,
+    deleted_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: docker_project_owners; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2561,7 +2589,9 @@ CREATE TABLE public.notes (
     pinned boolean DEFAULT false NOT NULL,
     archived_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    written_in uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    written_level smallint
 );
 
 
@@ -3438,7 +3468,9 @@ CREATE TABLE public.skill_proposals (
     signal text,
     previous_draft text,
     merged_into_id uuid,
-    surfaced_at timestamp with time zone
+    surfaced_at timestamp with time zone,
+    written_in uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    written_level smallint
 );
 
 
@@ -4527,6 +4559,14 @@ ALTER TABLE ONLY public.context_turns
 
 ALTER TABLE ONLY public.cost_log
     ADD CONSTRAINT cost_log_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: deleted_session_levels deleted_session_levels_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deleted_session_levels
+    ADD CONSTRAINT deleted_session_levels_pkey PRIMARY KEY (session_id);
 
 
 --
@@ -7860,6 +7900,13 @@ CREATE TRIGGER record_session_file_product AFTER INSERT ON public.agent_events F
 --
 
 CREATE TRIGGER sessions_delete_tool_actions AFTER DELETE ON public.sessions FOR EACH ROW EXECUTE FUNCTION public.delete_session_tool_actions();
+
+
+--
+-- Name: sessions sessions_keep_level; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sessions_keep_level AFTER DELETE ON public.sessions FOR EACH ROW EXECUTE FUNCTION public.keep_deleted_session_level();
 
 
 --

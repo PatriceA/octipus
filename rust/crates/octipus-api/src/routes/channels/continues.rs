@@ -83,6 +83,13 @@ pub(crate) async fn session(
     message: &str,
 ) -> Result<Option<ReplyTarget>, sqlx::Error> {
     let chat = canonical_chat(db, kind, user, chat).await?;
+    // A mail draft sent by hand got its Message-ID then; the draft is what
+    // was kept.
+    let draft = match kind {
+        "email" => super::email::sent_draft(db, user, message).await?,
+        _ => None,
+    };
+    let message = draft.as_deref().unwrap_or(message);
     let scoped = key(kind, user, &chat, message);
     let linked: Option<(String, String, bool)> = sqlx::query_as(
         "SELECT k.key, s.id::text, s.status = 'active' FROM kv_store k
@@ -109,7 +116,8 @@ pub(crate) async fn session(
 
 /// The enabled controller in the reply's workspace, or the user's default
 /// personal workspace for a new conversation. Protected source conversations
-/// stay with their own runtime and provider restrictions.
+/// stay with their own runtime and provider restrictions, and one that only
+/// observes takes no replies: it could not act on them.
 pub(super) async fn companion(
     db: &PgPool,
     user: &str,
@@ -130,6 +138,7 @@ pub(super) async fn companion(
             AND (($2::uuid IS NULL AND w.is_default) OR w.id = (
                 SELECT workspace_id FROM sessions WHERE id = $2::uuid AND user_id = u.id AND status = 'active'
                   AND coalesce(protection_level, 1) <= 1 AND coalesce(flow_label, '{}'::jsonb) = '{}'::jsonb))
+            AND ($2::uuid IS NULL OR c.autonomy <> 'observe')
             AND w.kind = 'personal' AND w.archived_at IS NULL AND s.status = 'active'
             AND s.kind = 'chat' AND s.group_channel_id IS NULL
             AND jsonb_typeof(s.context->'companionSupervisor') = 'object'",

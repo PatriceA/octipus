@@ -24,6 +24,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use octipus_models::content::Content;
 use octipus_models::estimate_tokens;
 use octipus_rag::{AnyTermOptions, KnowledgeScope, SearchScope};
 use octipus_tools::session_level::{SessionLevels, is_uuid};
@@ -970,6 +971,7 @@ async fn query_embedding(
         .as_str()
         .unwrap_or_default();
     let ctx = EmbedContext {
+        content: Content::of_session(&start.session_id),
         user_id: Some(start.user_id.clone()),
         session_id: Some(start.session_id.clone()).filter(|s| !s.is_empty()),
         workspace_id: start.workspace_id.clone(),

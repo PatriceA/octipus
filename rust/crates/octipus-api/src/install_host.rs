@@ -21,6 +21,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use octipus_core::config::Env;
+use octipus_models::content::Content;
 use octipus_models::embed::{EmbedHost, EmbedUsage};
 use octipus_models::image_lane::{LaneContext, LaneError, LaneHost, ModelRow, UsageRecord};
 use octipus_models::images::ImageBackend;
@@ -38,7 +39,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use crate::AppState;
-use crate::protection_policy::refusal;
+use crate::protection_policy::{refusal, refusal_for};
 use crate::routes::voice::speech::is_private_endpoint;
 
 pub(crate) mod decision;
@@ -214,9 +215,8 @@ impl InstallHost {
             .map(model_row)
     }
 
-    /// `carriedLevel(sessionId)` while protection is on: the session's own
-    /// level (4 for an id that is not one), `None` when protection is off.
-    pub(crate) async fn carried_level(&self, session_id: Option<&str>) -> Option<i64> {
+    /// The level of `content` while protection is on, `None` when it is off.
+    pub(crate) async fn level_of(&self, content: &Content) -> Option<i64> {
         let on = self
             .service
             .get("modules.enabled")
@@ -225,20 +225,13 @@ impl InstallHost {
         if !on {
             return None;
         }
-        Some(match session_id.filter(|s| !s.is_empty()) {
-            None => 1,
-            Some(s) if !crate::pipeline::workspace::is_uuid(s) => 4,
-            Some(s) => sqlx::query_scalar::<_, Option<i16>>(
-                "SELECT protection_level FROM sessions WHERE id = $1::uuid",
-            )
-            .bind(s)
-            .fetch_optional(&self.db)
+        Some(crate::protection_policy::level_of(&self.db, content).await)
+    }
+
+    /// `carriedLevel(sessionId)`: [`Self::level_of`] for the session's content.
+    pub(crate) async fn carried_level(&self, session_id: Option<&str>) -> Option<i64> {
+        self.level_of(&Content::of_session(session_id.unwrap_or_default()))
             .await
-            // A level that cannot be read counts as 4.
-            .map_or(Some(4), |l| l.flatten().map(i64::from).or(Some(1)))
-            .unwrap_or(1)
-            .max(1),
-        })
     }
 
     /// `getLoginAuthorized({...context, toolId, agentId}, name, origin)`: the
@@ -273,10 +266,10 @@ impl InstallHost {
         Ok(value.and_then(|v| saved_login(&v, origin)))
     }
 
-    /// `localOnlyLevel(sessionId)`: the strict threshold (media and raw
+    /// `localOnlyLevel(content)`: the strict threshold (media and raw
     /// content are not pseudonymized).
-    async fn local_only(&self, session_id: Option<&str>) -> Option<i64> {
-        self.carried_level(session_id).await.filter(|l| *l >= 3)
+    async fn local_only(&self, content: &Content) -> Option<i64> {
+        self.level_of(content).await.filter(|l| *l >= 3)
     }
 
     /// `runsLocally(row, via)`: the row's data policy, an Ollama row on a
@@ -302,23 +295,39 @@ impl InstallHost {
         }
     }
 
-    /// `assertMayLeave(row, sessionId, via)`.
+    /// `assertMayLeave(row, content, via)`.
     async fn may_leave(
         &self,
         row: &ModelRow,
-        session_id: Option<&str>,
+        content: &Content,
         via: Option<&str>,
     ) -> Result<(), String> {
-        let Some(level) = self.local_only(session_id).await else {
+        let Some(level) = self.local_only(content).await else {
             return Ok(());
         };
         if self.runs_on_premises(row, via) {
             return Ok(());
         }
-        Err(refusal(
+        Err(refusal_for(
+            content,
             level,
             &format!("{} is not a local model", row.model_id),
         ))
+    }
+
+    /// [`Self::may_leave`] for an embedding by `row`.
+    pub(crate) async fn may_embed(&self, row: &ModelRow, content: &Content) -> Result<(), String> {
+        self.may_leave(row, content, Some(&row.provider)).await
+    }
+
+    /// [`Self::may_leave`] for a call the `LiteLLM` proxy makes: where the
+    /// proxy sends it is not known, so only its own local rows stay in.
+    pub(crate) async fn may_leave_via_proxy(
+        &self,
+        row: &ModelRow,
+        content: &Content,
+    ) -> Result<(), String> {
+        self.may_leave(row, content, Some("litellm")).await
     }
 
     /// `logUsageWithCost`; a failure is logged, never raised.
@@ -360,10 +369,10 @@ impl EmbedHost for InstallHost {
     async fn assert_may_leave(
         &self,
         row: &ModelRow,
-        session_id: Option<&str>,
+        content: &Content,
         via: &str,
     ) -> Result<(), String> {
-        self.may_leave(row, session_id, Some(via)).await
+        self.may_leave(row, content, Some(via)).await
     }
     async fn secret(&self, name: &str) -> Option<String> {
         self.system_secret(name).await
@@ -402,7 +411,7 @@ impl LaneHost for InstallHost {
         (self.topic("image_generation").await, backup)
     }
     async fn local_only_level(&self, session_id: Option<&str>) -> Option<u8> {
-        self.local_only(session_id)
+        self.local_only(&Content::of_session(session_id.unwrap_or_default()))
             .await
             .and_then(|l| u8::try_from(l).ok())
     }
@@ -537,7 +546,8 @@ impl VisionHost for InstallHost {
         session_id: Option<&str>,
         user_id: Option<&str>,
     ) -> Result<Option<ModelRow>, String> {
-        let Some(level) = self.local_only(session_id).await else {
+        let content = Content::of_session(session_id.unwrap_or_default());
+        let Some(level) = self.local_only(&content).await else {
             return Ok(None);
         };
         if self.runs_on_premises(row, None) {
@@ -572,7 +582,12 @@ impl VisionHost for InstallHost {
         row: &ModelRow,
         session_id: Option<&str>,
     ) -> Result<(), String> {
-        self.may_leave(row, session_id, None).await
+        self.may_leave(
+            row,
+            &Content::of_session(session_id.unwrap_or_default()),
+            None,
+        )
+        .await
     }
     async fn secret(&self, name: &str) -> Option<String> {
         self.system_secret(name).await
@@ -716,9 +731,15 @@ impl BrowserHost for InstallHost {
     async fn decision_model_bound(&self) -> bool {
         self.decision_bound().await
     }
-    async fn decide_page_state(&self, state: Value, questions: Value) -> Option<Value> {
+    async fn decide_page_state(
+        &self,
+        ctx: &ToolContext,
+        state: Value,
+        questions: Value,
+    ) -> Option<Value> {
         let questions = questions.as_object().cloned()?;
-        self.decide(decision::BROWSER, None, state, questions)
+        let page = Content::of_session(&ctx.session_id);
+        self.decide(decision::BROWSER, &page, state, questions)
             .await
             .map(Value::Object)
     }

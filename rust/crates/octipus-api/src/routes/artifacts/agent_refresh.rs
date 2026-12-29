@@ -20,6 +20,7 @@ use octipus_agent::{Agent, AgentError, DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig}
 use octipus_artifacts::render::extract_interactive_script;
 use octipus_artifacts::repository::{Artifact, assert_no_credential_templates};
 use octipus_artifacts::version_writer::REFRESH_VERSION_MARKER;
+use octipus_models::content::Content;
 use octipus_models::registry::ModelRegistry;
 use octipus_models::resolve::{Requester, resolve_by_topic};
 use serde::Deserialize;
@@ -824,7 +825,7 @@ async fn run_agent(
     let store = Arc::clone(&host.store);
     let tool_sink = octipus_agent::service::tool_sink(Arc::clone(&store), usage.clone());
     let mut agent = Agent::new(
-        KeyedProvider::new(state, model.clone()).in_session(usage.session_id.clone()),
+        KeyedProvider::new(state, model.clone(), Content::of_session(&usage.session_id)),
         LoopConfig {
             model: model.model_id.clone(),
             max_iterations: settings.max_iterations,

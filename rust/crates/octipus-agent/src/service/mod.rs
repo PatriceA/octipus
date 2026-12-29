@@ -503,14 +503,30 @@ pub struct MessageOptions {
     /// The workspace the message was sent from: a command in a chat without
     /// a workspace works there.
     pub workspace_id: Option<String>,
+    /// When the person sent the message, which may be long before its turn
+    /// runs; `None`: now. Companion's conversation records it.
+    pub sent_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// The chat reply behind a message handed to Companion: the session whose
+/// notification it answers, and where it was written.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ReplyOrigin {
+    pub session: String,
+    pub channel: String,
+    pub chat: String,
+    /// The thread the answer goes into (Slack, Mattermost).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
 }
 
 /// Runs after the turn's admission and before it starts; an `Err` ends the
 /// turn unstarted (`handleMessage`'s `beforeStart`).
 pub type BeforeStart = Arc<dyn Fn() -> BoxFuture<'static, Result<(), String>> + Send + Sync>;
 
-/// A resource that exists only while this turn owns the session queue.
-pub type BeginAttendance = Arc<dyn Fn() -> Box<dyn Send> + Send + Sync>;
+/// A resource that exists only while this turn owns the session queue. It is
+/// taken at the head of the queue, from what holds then.
+pub type BeginAttendance = Arc<dyn Fn() -> BoxFuture<'static, Box<dyn Send>> + Send + Sync>;
 
 /// A read-only session briefing: the model it runs on (`settings.modelName`,
 /// never a topic lane) and its token budget (`settings.turnTokenBudget`).
@@ -543,6 +559,8 @@ pub struct InternalTurn {
     pub attendance: Option<BeginAttendance>,
     /// The schedule the turn runs for; its agent keeps it in `origin`.
     pub hook_id: Option<String>,
+    /// Set on the owner's chat reply that Companion takes for another session.
+    pub reply_to: Option<ReplyOrigin>,
 }
 
 impl std::fmt::Debug for InternalTurn {
@@ -556,6 +574,7 @@ impl std::fmt::Debug for InternalTurn {
             .field("prepare", &self.prepare.is_some())
             .field("attendance", &self.attendance.is_some())
             .field("hook_id", &self.hook_id)
+            .field("reply_to", &self.reply_to)
             .finish()
     }
 }
@@ -1114,6 +1133,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         mut opts: MessageOptions,
     ) -> Result<MessageResult, TurnCancelled> {
         let reservation = opts.reservation.take();
+        opts.sent_at.get_or_insert_with(chrono::Utc::now);
         let spoken = opts.spoken || opts.channel.as_deref() == Some("mobile-voice");
         // Control commands reach the session at once, never behind the running turn.
         if reservation.is_none()
@@ -1203,7 +1223,10 @@ impl<F: RootAgentFactory> AgentService<F> {
     ) -> MessageResult {
         // Admitted: the caller's last check, before anything is read or stored.
         let internal = &opts.internal;
-        let _attendance = internal.attendance.as_ref().map(|begin| begin());
+        let _attendance = match &internal.attendance {
+            Some(begin) => Some(begin().await),
+            None => None,
+        };
         for check in [&internal.before_start, &internal.prepare]
             .into_iter()
             .flatten()
@@ -1677,6 +1700,17 @@ impl<F: RootAgentFactory> AgentService<F> {
         hide(&mut user_meta, hidden);
         if !built.attachments.is_empty() {
             user_meta["attachments"] = json!(built.attachments);
+        }
+        // What Companion's tools hold an instruction to.
+        if session
+            .context
+            .get("companionSupervisor")
+            .is_some_and(Value::is_object)
+        {
+            record_sent_at(&mut user_meta, opts.sent_at);
+            if let Some(reply) = &opts.internal.reply_to {
+                user_meta["replyTo"] = json!(reply);
+            }
         }
         let user_at = chrono::Utc::now();
         if let Some(c) = &built.composed {
@@ -2179,7 +2213,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         }
         // Files are read as the running turn takes them, or the message
         // runs as its own turn.
-        let (message, meta) = if from.files.is_empty() {
+        let (message, mut meta) = if from.files.is_empty() {
             (Message::user(content), json!({}))
         } else {
             let Some(reader) = steering.files() else {
@@ -2209,6 +2243,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         if !attempt.steered {
             return attempt;
         }
+        record_sent_at(&mut meta, from.sent_at);
         let stored = self
             .store
             .create_message(row(session_id, "user", content, None, meta), None)
@@ -2785,6 +2820,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             turn_id: row.turn_id.clone(),
             unread_steers: UnreadSteers::Requeued,
             workspace_id: row.workspace_id.clone(),
+            sent_at: Some(row.created_at),
             ..MessageOptions::default()
         };
         let ran = Box::pin(self.handle_message(sid, owner, &row.content, opts)).await;
@@ -3758,6 +3794,13 @@ fn hidden_meta(hidden: bool) -> Value {
     let mut m = json!({});
     hide(&mut m, hidden);
     m
+}
+
+/// A message that waited in the queue was sent before its row is stored.
+fn record_sent_at(meta: &mut Value, at: Option<chrono::DateTime<chrono::Utc>>) {
+    if let Some(at) = at {
+        meta["sentAt"] = json!(at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    }
 }
 
 fn row(

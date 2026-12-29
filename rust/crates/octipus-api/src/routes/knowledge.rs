@@ -27,6 +27,7 @@ use axum::body::Bytes;
 use axum::extract::{RawQuery, State};
 use axum::http::{Method, StatusCode};
 use chrono::{SecondsFormat, Utc};
+use octipus_models::content::Content;
 use octipus_models::embed::{EmbedContext, EmbedHost, EmbedUsage, embed};
 use octipus_models::image_lane::ModelRow;
 use octipus_models::registry::{ModelConfigRow, ModelRegistry, UsageCall};
@@ -403,20 +404,18 @@ impl EmbedHost for Host<'_> {
     async fn assert_may_leave(
         &self,
         row: &ModelRow,
-        session_id: Option<&str>,
+        content: &Content,
         _via: &str,
     ) -> Result<(), String> {
-        // A knowledge route call carries no session and no content level:
-        // `carriedLevel` stays below 3, so any row may be used.
-        // ponytail: protection routing is not native; a session-bound call
-        // fails closed until it is.
-        match session_id {
-            None => Ok(()),
-            Some(_) => Err(format!(
-                "Protection routing for {} is not available on this backend yet",
-                row.model_id
-            )),
+        // A knowledge route call carries nothing with a level; anything else
+        // fails closed: this host reads no levels.
+        if *content == Content::unprotected() {
+            return Ok(());
         }
+        Err(format!(
+            "Protection routing for {} is not available on this backend yet",
+            row.model_id
+        ))
     }
     async fn secret(&self, name: &str) -> Option<String> {
         let keys = self.native.vault_keys().await.ok()?;
@@ -477,6 +476,8 @@ async fn generate_embedding(
         .as_str()
         .unwrap_or_default();
     let ctx = EmbedContext {
+        // What the user types on the Knowledge page, or the health probe.
+        content: Content::unprotected(),
         user_id: user_id.map(str::to_owned),
         model_config_name: Some(row.name.clone()),
         ..EmbedContext::default()

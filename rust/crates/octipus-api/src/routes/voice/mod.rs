@@ -1146,7 +1146,7 @@ fn signed_url(public_base: &str, headers: &HeaderMap, path_and_query: &str) -> S
 
 /// `handleVoiceWebhook(provider, raw, request)`: `None` = signature refused.
 async fn handle_webhook(
-    state: &AppState,
+    state: &Arc<AppState>,
     provider: &str,
     req: Request,
 ) -> Result<Option<telephony::Reply>, Failure> {

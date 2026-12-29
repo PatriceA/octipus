@@ -8,7 +8,9 @@ use std::sync::{Arc, Weak};
 
 use futures_util::future::BoxFuture;
 use octipus_agent::session_compaction::{SessionCompactor, SummaryModel, SummaryModels};
+use octipus_models::content::Content;
 use octipus_models::registry::ModelConfigRow;
+use octipus_models::registry::PLUGIN_PROVIDER;
 use serde_json::Value;
 
 use crate::AppState;
@@ -42,6 +44,30 @@ pub(crate) async fn local_row_instead(
     tools: bool,
     user: Option<&str>,
 ) -> Result<ModelConfigRow, String> {
+    local_row_for(
+        state,
+        sp,
+        row,
+        &Content::of_session(session_id),
+        tools,
+        user,
+    )
+    .await
+}
+
+/// `row`, or the local model that reads `content` instead when its level keeps
+/// it from `row`.
+///
+/// # Errors
+/// The refusal when no local model can, or the settings cannot be read.
+pub(crate) async fn local_row_for(
+    state: &AppState,
+    sp: &Speech<'_>,
+    row: ModelConfigRow,
+    content: &Content,
+    tools: bool,
+    user: Option<&str>,
+) -> Result<ModelConfigRow, String> {
     let settings = crate::routes::settings::ctx(state)
         .await
         .map_err(|e| e.to_string())?;
@@ -55,20 +81,7 @@ pub(crate) async fn local_row_instead(
     {
         return Ok(row);
     }
-    // `carriedLevel`: the session's own level; one that cannot be read is 4.
-    let level: i64 = if crate::pipeline::workspace::is_uuid(session_id) {
-        sqlx::query_scalar::<_, Option<i16>>(
-            "SELECT protection_level FROM sessions WHERE id = $1::uuid",
-        )
-        .bind(session_id)
-        .fetch_optional(sp.db)
-        .await
-        .map_or(Some(4), |l| l.flatten().map(i64::from).or(Some(1)))
-        .unwrap_or(1)
-        .max(1)
-    } else {
-        4
-    };
+    let level = policy::level_of(sp.db, content).await;
     let policy = policy::Policy::load(state).await?;
     if level < policy.local_from(&row) {
         return Ok(row);
@@ -77,11 +90,20 @@ pub(crate) async fn local_row_instead(
     // and their own.
     let rows = policy::local_rows(&sp.registry, user).await?;
     if let Some(local) = policy.choose(&rows, tools) {
-        tracing::info!(session_id, level, from = %row.name, to = %local.name, "A local model answers instead: the conversation holds protected content");
+        tracing::info!(session_id = content.session(), level, from = %row.name, to = %local.name, "A local model answers instead: the content is protected");
         return Ok(local.clone());
     }
-    let why = policy::missing(&policy, &rows).unwrap_or_else(|| "no local model is set up".into());
-    Err(policy::refusal(level, &why))
+    let mut why =
+        policy::missing(&policy, &rows).unwrap_or_else(|| "no local model is set up".into());
+    if row.provider == PLUGIN_PROVIDER {
+        // Its package's limit, not the local-only level, may be what stops it.
+        why = format!(
+            "{} is a plugin model, which receives at most level {}, and {why}",
+            row.name,
+            policy.local_from(&row) - 1
+        );
+    }
+    Err(policy::refusal_for(content, level, &why))
 }
 
 impl SummaryModels for Models {
@@ -100,8 +122,11 @@ impl SummaryModels for Models {
                 .ok_or("No model configured for session compaction")?;
             let row = local_row_instead(&state, &sp, default, session_id, false, None).await?;
             // Through the keyed provider: a CLI row summarises too.
-            let model = crate::agent_host::KeyedProvider::new(&state, row.clone())
-                .in_session(session_id.to_owned());
+            let model = crate::agent_host::KeyedProvider::new(
+                &state,
+                row.clone(),
+                Content::of_session(session_id),
+            );
             Ok(SummaryModel::of(row, model))
         })
     }

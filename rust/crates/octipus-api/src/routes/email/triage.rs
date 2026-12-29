@@ -24,6 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use octipus_agent::ChatModel;
+use octipus_models::content::Content;
 use octipus_models::registry::{ModelConfigRow, ModelRegistry, UsageCall, is_plugin_model_name};
 use octipus_models::resolve::{Requester, resolve_by_name, resolve_by_topic};
 use octipus_models::{Message, Request};
@@ -280,8 +281,7 @@ async fn complete_as(
         response_format,
         ..Request::default()
     };
-    let done = crate::agent_host::KeyedProvider::new(&m.state, row.clone())
-        .at_level(m.carried_level())
+    let done = crate::agent_host::KeyedProvider::new(&m.state, row.clone(), m.content.clone())
         .complete(&req)
         .await
         .map_err(|e| MErr::other(e.message))?;
@@ -500,6 +500,8 @@ async fn llm_batch(
         owner_direction(instructions)
     );
     let (row_ref, system) = (&row, system.as_str());
+    let level = items.iter().filter_map(|i| i[LEVEL].as_i64()).max();
+    let m = &m.carrying(Content::of_level(Some(level.unwrap_or(1))));
     let answers = reference_answers(items, c, |batch| async move {
         let stop = || cancel.is_some_and(|c| c.load(Ordering::Relaxed));
         if stop() {
@@ -1472,6 +1474,10 @@ pub(crate) async fn fallback_mailbox(
     )))
 }
 
+/// The protection level of an IMAP item, from [`keep_for_triage`] to the call
+/// that reads it.
+const LEVEL: &str = "protectionLevel";
+
 /// `keepForTriage`: the IMAP mail the triage models may read, and how many were kept back.
 async fn keep_for_triage(
     m: &Mail,
@@ -1489,7 +1495,8 @@ async fn keep_for_triage(
             );
         }
         if verdicts[&l] {
-            m.carries(level);
+            let mut item = item;
+            item[LEVEL] = l.into();
             items.push(item);
         } else {
             kept += 1;
@@ -2254,57 +2261,67 @@ mod tests {
                 == "Reference triage incomplete: 1/1 answers missing after bounded retries")
         );
     }
+
+    /// Mail at level 2 reaches a remote model without the names in it, read
+    /// alone or triaged with others; mail without a level goes as it is.
+    #[tokio::test]
+    #[allow(clippy::unwrap_used)]
+    async fn mail_at_level_two_is_read_without_its_names() {
+        use crate::protection_policy::pg_tests::{USER, World};
+        let w = World::start().await;
+        let m = Mail::of(&w.state, USER).await.unwrap();
+        let mail = |marker: &str, name: &str| {
+            json!({"id": marker, "from": {"email": "a@example.test"},
+                   "subject": format!("{marker} Frau Dr. Anna {name}"), "body": "Please call."})
+        };
+        summarize(&m, &mail("MAIL-PLAIN", "Lohmüller"))
+            .await
+            .unwrap();
+        assert_eq!(w.models.readers("Lohmüller"), ["remote-chat"]);
+        let level_two = m.carrying(Content::of_level(Some(2)));
+        summarize(&level_two, &mail("MAIL-SECOND", "Kernbacher"))
+            .await
+            .unwrap();
+        *w.models.answer.lock().unwrap() =
+            json!({"MAIL-THIRD": {"priority": "low", "category": "other", "reason": ""}})
+                .to_string();
+        let third = mail("MAIL-THIRD", "Kernbacher");
+        let (kept, _) = keep_for_triage(&m, vec![(third, Some(2))]).await.unwrap();
+        llm_batch(&m, &kept, &default_categories(), "", None, None)
+            .await
+            .unwrap();
+        let read = |marker: &str| w.models.readers(marker);
+        assert_eq!(
+            ["MAIL-SECOND", "MAIL-THIRD", "Kernbacher"].map(read),
+            [
+                vec!["remote-chat".to_owned()],
+                vec!["remote-chat".to_owned()],
+                vec![]
+            ]
+        );
+    }
 }
 
 #[cfg(test)]
-mod protected_mail_tests {
-    use axum::extract::{Path, State};
-
+mod plugin_mail_tests {
     use super::*;
-    use crate::run_protection_tests::{USER, principal, rig};
-
-    const ACCOUNT: &str = "7a000000-0000-4000-8000-00000000000a";
-    const MESSAGE: &str = "7a000000-0000-4000-8000-00000000000b";
+    use crate::run_protection_tests::{USER, rig};
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn internal_mail_reaches_a_remote_model_only_as_placeholders() {
+    async fn mail_above_a_plugin_models_level_is_left_out_of_the_triage() {
         let rig = rig(false).await;
-        rig.exec(&format!(
-            "INSERT INTO mail_accounts (id, user_id, label, address, protocol, incoming)
-             VALUES ('{ACCOUNT}', '{USER}', 'Work', 'owner@example.test', 'imap', '{{}}');
-             INSERT INTO mail_messages (id, account_id, user_id, status, protection_level, subject, body_text)
-             VALUES ('{MESSAGE}', '{ACCOUNT}', '{USER}', 'received', 2,
-                     'Reach jane.doe@example.com', 'Write to jane.doe@example.com');"
-        ))
-        .await;
-        let reply = crate::routes::email::handlers::imap_summarize(
-            State(Arc::clone(&rig.state)),
-            axum::Extension(principal()),
-            Path(MESSAGE.into()),
+        rig.exec(
+            "INSERT INTO model_config (name, provider, model_id, topic_roles, metadata, is_enabled)
+             VALUES ('plugin/demo/m', 'plugin', 'm', '{\"everyday\":\"primary\"}',
+                     '{\"plugin\":{\"maxProtection\":1}}', true);",
         )
-        .await
-        .unwrap();
-        assert!(!reply.is_error(), "{}", reply.body());
-
-        // The inbox triage reads the same mail another way.
+        .await;
         let m = Mail::of(&rig.state, USER).await.unwrap();
-        let scope = Scope::of(&principal()).unwrap();
-        let mailbox = format!("imap:{ACCOUNT}");
-        let asked = [json!({ "mailbox": mailbox, "id": MESSAGE })];
-        let found = sources(&m, &scope, None, Some(&asked), None)
+        let internal = (json!({ "id": "a", "subject": "s" }), Some(2));
+        let (read, kept) = keep_for_triage(&m, vec![internal])
             .await
             .map_err(|e| e.msg().to_owned())
             .unwrap();
-        let items = found[0].items.clone().unwrap();
-        assert_eq!(items.len(), 1);
-        // The model's answer is no triage: only what it was sent matters.
-        let _ = triage_inbox(&found[0].mail(&m), &mailbox, &items, "", None, &|_, _| {}).await;
-
-        let sent = rig.sent.lock().unwrap();
-        assert!(sent.len() >= 2, "{}", sent.len());
-        for body in sent.iter() {
-            assert!(!body.contains("jane.doe@example.com"), "{body}");
-        }
-        assert!(sent[0].contains("[EMAIL_1]"), "{}", sent[0]);
+        assert_eq!((read.len(), kept), (0, 1));
     }
 }

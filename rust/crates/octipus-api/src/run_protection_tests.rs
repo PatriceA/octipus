@@ -5,11 +5,14 @@
 use std::sync::{Arc, Mutex};
 
 use axum::response::IntoResponse;
+use octipus_models::content::Content;
+use octipus_models::registry::ModelRegistry;
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
 
 use crate::AppState;
-use crate::pipeline::{Credential, Native, Principal, User};
+use crate::agent_host::KeyedProvider;
+use crate::pipeline::Native;
 
 #[path = "../tests/common/mod.rs"]
 #[allow(clippy::duplicate_mod)]
@@ -59,20 +62,6 @@ impl Rig {
             .execute(&self.db)
             .await
             .unwrap();
-    }
-}
-
-pub(crate) fn principal() -> Principal {
-    Principal {
-        user: Some(User {
-            id: USER.into(),
-            username: "owner".into(),
-            is_admin: true,
-            scopes: Vec::new(),
-            credential: Credential::Session { user_agent: None },
-            actor_user_id: None,
-        }),
-        workspace: None,
     }
 }
 
@@ -173,4 +162,34 @@ pub(crate) async fn rig(raises: bool) -> Rig {
     .await
     .unwrap();
     rig
+}
+
+/// A background job's model, a plugin's that may see level 1.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_background_job_leaves_a_plugin_model_above_its_level() {
+    let rig = rig(false).await;
+    rig.exec(
+        "INSERT INTO model_config (name, provider, model_id, topic_roles, metadata, is_enabled)
+         VALUES ('plugin/demo/m', 'plugin', 'm', '{\"background\":\"primary\"}',
+                 '{\"plugin\":{\"maxProtection\":1}}', true);",
+    )
+    .await;
+    let row = ModelRegistry::new(rig.db.clone())
+        .get_bound_plugin_model("plugin/demo/m")
+        .await
+        .unwrap()
+        .unwrap();
+    let job = |level| {
+        let content = Content::of_level(Some(level));
+        KeyedProvider::for_job(&rig.state, row.clone(), content, USER)
+    };
+    assert_eq!(job(1).await.unwrap().0.name, "plugin/demo/m");
+    let refused = job(2).await.err().unwrap();
+    assert!(refused.contains("receives at most level 1"), "{refused}");
+    rig.exec(
+        "INSERT INTO model_config (name, provider, model_id, endpoint, is_enabled)
+         VALUES ('here', 'ollama', 'llama3', 'http://127.0.0.1:1', true);",
+    )
+    .await;
+    assert_eq!(job(2).await.unwrap().0.name, "here");
 }

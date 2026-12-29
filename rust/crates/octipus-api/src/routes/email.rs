@@ -19,12 +19,12 @@ mod snooze;
 mod triage;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::http::StatusCode;
 use axum::routing::{MethodRouter, delete, get, post, put};
+use octipus_models::content::Content;
 use octipus_models::js;
 use octipus_models::workspace::ResolveError;
 use serde_json::{Map, Value, json};
@@ -407,9 +407,9 @@ pub(crate) struct Mail {
     oauth: Arc<OAuthManager>,
     http: reqwest::Client,
     sel: Option<Sel>,
-    /// The highest protection level of the mail read through this value and
-    /// its clones: what its model calls carry. 0: none has a level.
-    level: Arc<AtomicI64>,
+    /// What the mail read from here carries for the models. IMAP mail has a
+    /// level; an account's mail has none.
+    content: Content,
 }
 
 fn native(state: &AppState) -> Result<&Native, Failure> {
@@ -443,24 +443,19 @@ impl Mail {
             oauth: Arc::new(OAuthManager::new(n.db.clone(), n.vault_keys().await?)),
             http: reqwest::Client::new(),
             sel: None,
-            level: Arc::default(),
+            content: Content::unprotected(),
         })
-    }
-
-    /// Mail at `level` (`None`: not classified) is read for a model.
-    fn carries(&self, level: Option<i64>) {
-        self.level
-            .fetch_max(imap::effective(level), Ordering::Relaxed);
-    }
-
-    /// The level of the mail read so far.
-    fn carried_level(&self) -> i64 {
-        self.level.load(Ordering::Relaxed)
     }
 
     fn with_sel(&self, sel: Option<Sel>) -> Self {
         let mut m = self.clone();
         m.sel = sel;
+        m
+    }
+
+    fn carrying(&self, content: Content) -> Self {
+        let mut m = self.clone();
+        m.content = content;
         m
     }
 

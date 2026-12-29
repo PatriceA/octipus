@@ -38,6 +38,7 @@ use octipus_agent::service::{
     TrajectorySink, TurnSetup, UsageContext, executed_tools,
 };
 use octipus_agent::{Agent, AgentError, ChatModel, DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig};
+use octipus_models::content::Content;
 use octipus_models::registry::PLUGIN_PROVIDER;
 use octipus_models::registry::{ModelConfigRow, ModelRegistry};
 use octipus_models::resolve::{Requester, resolve_by_name, resolve_by_topic, usable_in_space};
@@ -401,12 +402,9 @@ pub(crate) fn raw_row(provider: &str, model: &str) -> ModelConfigRow {
 pub(crate) struct KeyedProvider {
     state: Weak<AppState>,
     row: ModelConfigRow,
-    /// The turn's session (Node's ambient `usageContext.sessionId`), for
-    /// requests that carry none: its level decides the egress.
-    session: Option<String>,
-    /// The level of what the calls carry that no session records (mail read
-    /// for this request); the session's own still counts where it is higher.
-    floor: i64,
+    /// What its calls carry, with the session of a request that names one:
+    /// the level decides the egress.
+    content: Content,
     /// A CLI row's turn: its executor and whether it is the root.
     cli: Option<crate::cli_host::CliTurn>,
     /// Whose files the messages' images are read from (a root turn).
@@ -432,16 +430,38 @@ impl Drop for ReadOnlyMark {
 }
 
 impl KeyedProvider {
-    pub(crate) fn new(state: &Arc<AppState>, row: ModelConfigRow) -> Self {
+    /// The provider of `row` for calls that carry `content`. Every caller says
+    /// what that is: it decides whether a remote row may see it.
+    pub(crate) fn new(state: &Arc<AppState>, row: ModelConfigRow, content: Content) -> Self {
         Self {
             state: Arc::downgrade(state),
             row,
-            session: None,
-            floor: 0,
+            content,
             cli: None,
             media: None,
             read_only: None,
         }
+    }
+
+    /// The provider of a background job over `content`, without tools: on
+    /// `row`, or on a local model where the level keeps the content from it.
+    /// With the row it runs on.
+    ///
+    /// # Errors
+    /// The refusal when no local model is set up.
+    pub(crate) async fn for_job(
+        state: &Arc<AppState>,
+        row: ModelConfigRow,
+        content: Content,
+        user: &str,
+    ) -> Result<(ModelConfigRow, Self), String> {
+        let speech = crate::routes::voice::speech::Speech::new(state).map_err(|e| e.to_string())?;
+        let user = Some(user).filter(|u| !u.is_empty());
+        let row = crate::gateway::handlers::compaction::local_row_for(
+            state, &speech, row, &content, false, user,
+        )
+        .await?;
+        Ok((row.clone(), Self::new(state, row, content)))
     }
 
     /// Read the images its messages refer to from `scope`'s files.
@@ -527,18 +547,6 @@ impl KeyedProvider {
         }
         self
     }
-
-    /// The provider for calls that carry content at `level`.
-    pub(crate) fn at_level(mut self, level: i64) -> Self {
-        self.floor = level;
-        self
-    }
-
-    /// The provider for the calls of `session`.
-    pub(crate) fn in_session(mut self, session: impl Into<String>) -> Self {
-        self.session = Some(session.into());
-        self
-    }
 }
 
 impl ChatModel for KeyedProvider {
@@ -559,7 +567,13 @@ impl KeyedProvider {
             .state
             .upgrade()
             .ok_or_else(|| fatal("front shut down".into()))?;
-        let session = req.session_id.as_deref().or(self.session.as_deref());
+        let content = match req.session_id.as_deref() {
+            Some(id) if self.content.session() != Some(id) => {
+                Content::of_session(id).and(self.content.clone())
+            }
+            _ => self.content.clone(),
+        };
+        let session = content.session();
         // A plugin's row as it is now: unbinding, disabling and a changed level
         // take effect on the next request, mid-run too.
         let current = if self.row.provider == PLUGIN_PROVIDER {
@@ -580,11 +594,9 @@ impl KeyedProvider {
         let row = current.as_ref().unwrap_or(&self.row);
         // Refused before any provider is built (instrumented.ts `prepare`).
         let user = req.user_id.as_deref();
-        let cover = egress(&state, row, session, user, self.floor)
-            .await
-            .map_err(fatal)?;
+        let cover = egress(&state, row, &content, user).await.map_err(fatal)?;
         // A vendor CLI: never pseudonymized by Node either (`assertMayLeave` only).
-        if self.row.provider == "cli" {
+        if row.provider == "cli" {
             use tracing::Instrument as _;
             let span = octipus_core::telemetry::chat("cli", &req.model, false, None);
             let out = crate::cli_host::complete(
@@ -678,7 +690,7 @@ pub(crate) struct Cover {
 }
 
 impl Cover {
-    /// What content at `level` needs before `row`, a remote model, sees it.
+    /// What `content` needs before `row`, a remote model, sees it.
     ///
     /// # Errors
     /// The refusal: it stays on local models, or none can anonymize it.
@@ -686,11 +698,11 @@ impl Cover {
         state: &AppState,
         db: &PgPool,
         row: &ModelConfigRow,
-        level: i64,
-        session: Option<&str>,
+        content: &Content,
         user: Option<&str>,
     ) -> Result<Option<Self>, String> {
         use crate::protection_policy as policy;
+        let level = policy::level_of(db, content).await;
         let rules = policy::Policy::load(state).await?;
         if level >= rules.local_from(row) {
             let why = if row.provider == PLUGIN_PROVIDER {
@@ -702,18 +714,18 @@ impl Cover {
             } else {
                 format!("{} is not a local model", row.name)
             };
-            return Err(policy::refusal(level, &why));
+            return Err(policy::refusal_for(content, level, &why));
         }
         let local = if level >= policy::CONFIDENTIAL {
             let rows = policy::local_rows(&ModelRegistry::new(db.clone()), user).await?;
             Some(rules.choose(&rows, false).cloned().ok_or_else(|| {
-                policy::refusal(level, "no local model is set up to anonymize it")
+                policy::refusal_for(content, level, "no local model is set up to anonymize it")
             })?)
         } else {
             None
         };
         Ok((level >= 2).then(|| Self {
-            names: octipus_tools::pseudonymize::pseudonyms_of(session),
+            names: octipus_tools::pseudonymize::pseudonyms_of(content.session()),
             local,
         }))
     }
@@ -745,12 +757,11 @@ fn lock_pseudonyms(
 ///
 /// # Errors
 /// The protection refusal.
-async fn egress(
+pub(crate) async fn egress(
     state: &AppState,
     row: &ModelConfigRow,
-    session: Option<&str>,
+    content: &Content,
     user: Option<&str>,
-    floor: i64,
 ) -> Result<Option<Cover>, String> {
     if crate::routes::voice::speech::runs_locally(row) {
         return Ok(None);
@@ -764,14 +775,7 @@ async fn egress(
     if !crate::routes::tool_registry::modules_on(&settings.modules_enabled).contains("protection") {
         return Ok(None);
     }
-    // `carriedLevel`: the stored level, or one this process raised and has
-    // not written through yet.
-    let stored = i64::from(crate::routes::plugin_host::session_level_of(&native.db, session).await);
-    let level = session
-        .and_then(octipus_tools::session_level::raised_level)
-        .map_or(stored, |raised| raised.max(stored))
-        .max(floor);
-    Cover::at(state, &native.db, row, level, session, user).await
+    Cover::at(state, &native.db, row, content, user).await
 }
 
 /// `pseudonymizeMessages`: content, tool-call arguments and reasoning as
@@ -1473,7 +1477,15 @@ async fn root_setup(
         {
             String::new()
         } else {
-            crate::meta_tools::memory_block(&db, &user, workspace.as_deref(), None, &message).await
+            crate::meta_tools::memory_block(
+                &db,
+                &user,
+                workspace.as_deref(),
+                &session_id,
+                None,
+                &message,
+            )
+            .await
         };
         // Node's `turnBlock`: an unattended supervisor turn carries no
         // memories, hooks or attachments.
@@ -1507,9 +1519,8 @@ async fn root_setup(
                 row: row.clone(),
             }) as Arc<dyn octipus_agent::SteerFiles>
         });
-    let client = KeyedProvider::new(&state, row.clone())
-        .in_session(session_id.clone())
-        .with_media(scope);
+    let client =
+        KeyedProvider::new(&state, row.clone(), Content::of_session(&session_id)).with_media(scope);
     let executor = if group {
         None
     } else if let Some(room) = remote {
@@ -2362,8 +2373,11 @@ impl AgentHost {
         let system = spec.system_prompt.unwrap_or_default()
             + &crate::workspace_project::instructions(&self.db, &spec.session_id).await?;
         let s = AgentSettings::read(&state).await;
-        let client =
-            KeyedProvider::new(&state, spec.row.clone()).in_session(spec.session_id.clone());
+        let client = KeyedProvider::new(
+            &state,
+            spec.row.clone(),
+            Content::of_session(&spec.session_id),
+        );
         let caps = capabilities(&state, &self.db).await;
         let caps: Vec<&str> = caps.iter().map(String::as_str).collect();
         let mut specs: Vec<_> = worker_global_tools(&caps)
