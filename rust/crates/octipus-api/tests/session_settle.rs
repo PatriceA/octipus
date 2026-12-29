@@ -1011,3 +1011,98 @@ async fn check_now_does_not_wait_for_the_settle_actions() {
     w.log(&session, 1).await;
     assert!(!alive(slow));
 }
+
+/// Alice's connection answers for Alice's chats only.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pull_request_is_never_read_with_another_users_connection() {
+    let w = world().await;
+    w.connect("alice", HOME, "alices-token").await;
+    let bobs = w.chat(1, BOB, BOBS).await;
+    w.says(7, "closed", true);
+    let link = w.link(&bobs, "bob", BOBS, 7).await;
+    assert!(
+        link["checkError"]
+            .as_str()
+            .unwrap()
+            .contains("under Secrets"),
+        "{link}"
+    );
+    w.sweep_in(70).await;
+    assert!(w.asked().is_empty(), "{:?}", w.asked());
+    assert!(!w.settled(&bobs).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_owner_who_left_a_space_takes_no_token_along() {
+    let w = world().await;
+    let session = w.chat(1, ALICE, SPACE).await;
+    let (status, body) = w
+        .send(
+            "PUT",
+            &format!("/api/spaces/{SPACE}/github"),
+            "alice",
+            SPACE,
+            Some(json!({ "token": "space-token" })),
+        )
+        .await;
+    assert!(status.is_success(), "{status} {body}");
+    w.says(3, "open", false);
+    w.link(&session, "alice", SPACE, 3).await;
+    let before = w.asked().len();
+    exec(
+        &w.pool,
+        &format!("DELETE FROM workspace_members WHERE user_id = '{ALICE}'"),
+    )
+    .await;
+    w.says(3, "closed", true);
+    w.sweep_in(10).await;
+    let why: String = sqlx::query_scalar("SELECT check_error FROM session_pull_requests")
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+    assert!(why.contains("no longer a member"), "{why}");
+    assert_eq!(w.asked().len(), before);
+    assert!(!w.settled(&session).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_goals_session_and_a_running_pipeline_are_left_alone() {
+    let w = world().await;
+    let mut chats = Vec::new();
+    for n in 1..=3 {
+        let session = w.chat(n, ALICE, HOME).await;
+        w.says(n, "open", false);
+        w.link(&session, "alice", HOME, n).await;
+        chats.push(session);
+    }
+    exec(
+        &w.pool,
+        &format!(
+            "INSERT INTO companion_goals (id, user_id, workspace_id, request_key, title, request, outcome, acceptance_criteria)
+               VALUES ('{ALICE}', '{ALICE}', '{HOME}', gen_random_uuid(), 't', 'r', 'o', '[\"a\"]');
+             INSERT INTO companion_session_links (goal_id, session_id, purpose)
+               VALUES ('{ALICE}', '{}', 'work');
+             INSERT INTO pipelines (root_agent_id, session_id, user_id, title, type, status) VALUES
+               ('r', '{}', '{ALICE}', 't', 'x', 'running'),
+               ('r', '{}', '{ALICE}', 't', 'x', 'awaiting_approval')",
+            chats[0], chats[1], chats[2]
+        ),
+    )
+    .await;
+    for n in 1..=3 {
+        w.says(n, "closed", true);
+    }
+    w.sweep_in(10).await;
+    for (n, session) in chats.iter().enumerate() {
+        assert!(!w.settled(session).await, "chat {}", n + 1);
+    }
+    exec(
+        &w.pool,
+        "UPDATE companion_goals SET state = 'completed'; UPDATE pipelines SET status = 'completed'",
+    )
+    .await;
+    w.sweep_in(20).await;
+    for (n, session) in chats.iter().enumerate() {
+        assert!(w.settled(session).await, "chat {}", n + 1);
+    }
+}
