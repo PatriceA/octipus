@@ -237,6 +237,9 @@ pub(crate) async fn options(
                 .flatten()
                 .filter(|e: &String| !e.is_empty());
         let executor = match executor {
+            Some(e) if octipus_models::registry::is_plugin_model_name(&e) => {
+                name(registry.get_bound_plugin_model(&e).await?)
+            }
             Some(e) => name(resolve_by_name(&registry, &|_| false, who, user, &e).await?),
             None => None,
         };

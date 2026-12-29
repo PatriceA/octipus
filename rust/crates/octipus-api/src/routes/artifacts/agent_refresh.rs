@@ -952,3 +952,49 @@ mod tests {
         assert!(task("T \"q\"", "do it").contains("titled \"T \\\"q\\\"\" for its owner"));
     }
 }
+
+#[cfg(test)]
+mod protected_run_tests {
+    use super::*;
+    use crate::run_protection_tests::{USER, WORKSPACE, rig};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn an_artifact_refresh_that_reads_protected_data_stops_sending_it() {
+        let rig = rig(true).await;
+        let row = RefreshRow {
+            owner: USER.into(),
+            instruction: "look".into(),
+            session: Some(rig.session(1).await),
+            last_version: None,
+            last_hash: None,
+            schedule: false,
+        };
+        let artifact = Artifact {
+            id: uuid::Uuid::new_v4().to_string(),
+            slug: "a".into(),
+            workspace_id: WORKSPACE.into(),
+            created_by_user_id: USER.into(),
+            created_by_agent_id: None,
+            title: "A".into(),
+            kind: "page".into(),
+            visibility: "private".into(),
+            current_version_id: None,
+            network: "none".into(),
+            allowed_embed_origins: json!([]),
+            metadata: json!({}),
+            created_at: String::new(),
+            updated_at: String::new(),
+            deleted_at: None,
+            last_viewed_at: None,
+        };
+        let done = run_agent(
+            &rig.state,
+            &rig.db,
+            &row,
+            &artifact,
+            &std::sync::Mutex::new(None),
+        )
+        .await;
+        rig.assert_stopped(&done.unwrap_or_else(|e| e.1));
+    }
+}

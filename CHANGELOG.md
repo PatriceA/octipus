@@ -22,6 +22,16 @@ labels reflect blast radius, not contract guarantees.
   menu or on the Persona page. On Wayland it cannot stay on top or keep its
   place. Tried on Linux under a virtual display only. See
   [DESKTOP.md](docs/DESKTOP.md#desk-pet).
+- **Plugins can provide AI models.** A `wasm` or `package` plugin declares
+  `providers` in its manifest and serves each completion, with tool calls and
+  token counts, from one of its tools; there is no streaming. An administrator
+  binds such a model as the primary or executor model of a text or background
+  topic. It is never the chat's own agent, a backup, the default or picked by
+  name, and it counts as a remote model: Public content only unless the package
+  declares more, never Confidential or Restricted. The plugin SDK gains
+  `provider`, `fetch`, `setting` and `secret`, and `rust/plugins/example-provider`
+  is a starting point. OpenAI- or Anthropic-compatible endpoints need no plugin.
+  See [PLUGIN-PACKAGES.md](docs/PLUGIN-PACKAGES.md#model-providers).
 - **A chat settles when its pull request merges.** A pull request an agent opens
   is linked to its chat, and you can link or unlink one in the session list
   (**pull requests**). Octipus checks GitHub with your API connection to
@@ -100,22 +110,23 @@ labels reflect blast radius, not contract guarantees.
 - **A tool called through the API works again after a call that was cut off.** Every
   later call of the same person that way failed until an admin cleaned the database.
 
-- **Background work on protected content stays on local models.** With protection
-  levels on, some calls beside the chat's own answer did not know the level of what
-  they sent: the `/intake` brief, distilling and merging skills and lessons, the
-  category, summary and search index of documents and notes, link suggestions, the
-  search for remembered facts and tools, screenshots and page checks of the browser,
-  phone calls placed from a chat, and agents started by a plugin or an artifact.
-  They now follow the level of the chat or document: a local model does the work, or
-  it is left out with the reason. Unclassified documents count as strictly
-  confidential here too. At level 2, these calls and mail triage send placeholders
-  instead of names. A document or note that the embedding model may not read is
-  saved with everything else and indexed once a local embedding model is bound.
-  Notes, lessons and proposed skills remember which chats they came from, and a
-  deleted chat keeps its level for them. Those from before the update whose chat is
-  gone count as strictly confidential. So do notes from before the update by an agent
-  whose record has been cleaned up (after 14 days by default), even if its chat still
-  exists. They wait for a local embedding model before a changed text is found again. Update installs that use protection levels.
+- **Background work on protected content stays on local models.** With protection levels
+  on, some calls beside the chat's own answer did not know the level of what they sent:
+  the `/intake` brief, distilling and merging skills and lessons, the category, summary
+  and search index of documents and notes, link suggestions, the search for remembered
+  facts and tools, screenshots and page checks of the browser, phone calls placed from a
+  chat, and agents started by a heartbeat, a plugin or an artifact. They now follow the
+  level of the chat or document: a local model does the work, or it is left out with the
+  reason. Unclassified documents count as strictly confidential here too. At level 2,
+  these calls and mail summaries, replies, drafts and triage send placeholders instead
+  of names. A document or note that the embedding model may not read is saved with
+  everything else and indexed once a local embedding model is bound. Notes, lessons and
+  proposed skills remember which chats they came from, and a deleted chat keeps its
+  level for them. Those from before the update whose chat is gone count as strictly
+  confidential. So do notes from before the update by an agent whose record has been
+  cleaned up (after 14 days by default), even if its chat still exists. They wait for a
+  local embedding model before a changed text is found again. Update installs that use
+  protection levels.
 
 - **A running CLI agent gets nothing more once its chat is protected.** With
   protection levels on, a tool result that raised the chat to level 3 or 4 was still

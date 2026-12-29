@@ -16,7 +16,9 @@ use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use octipus_models::registry::{ModelConfigRow, ModelRegistry};
+use octipus_models::registry::{
+    ModelConfigRow, ModelRegistry, PLUGIN_PROVIDER, is_plugin_model_name,
+};
 use octipus_models::resolve::canonical_topic;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
@@ -453,6 +455,18 @@ pub(crate) async fn set_config(
             "Model \"{name}\" is a personal model and cannot be an install topic executor"
         )));
     }
+    if let Some(Some(name)) = &executor
+        && is_plugin_model_name(name)
+    {
+        if let Some(refusal) = plugin_refusal(topic, name, false) {
+            return Ok(refusal);
+        }
+        if registry.get_model_any_state(name).await?.is_none() {
+            return Ok(bad_request(&format!(
+                "Model \"{name}\" is not one an installed plugin provides"
+            )));
+        }
+    }
     let current = topic_configs(db).await?.remove(topic).unwrap_or_default();
     let executor = executor.unwrap_or(current.executor_model);
     let temperature = temperature.unwrap_or(current.temperature);
@@ -518,6 +532,22 @@ async fn capabilities_changed(db: &PgPool) -> Result<(), Failure> {
 
 fn roles_of(row: &ModelConfigRow) -> Map<String, Value> {
     row.topic_roles.as_object().cloned().unwrap_or_default()
+}
+
+/// A plugin's model is bound only as the primary model or the executor of a
+/// text or background lane: a backup answers without anyone choosing it.
+fn plugin_refusal(topic: &str, name: &str, backup: bool) -> Option<Reply> {
+    if backup {
+        Some(bad_request(&format!(
+            "Model \"{name}\" is a plugin's model, which is never a backup"
+        )))
+    } else if SINGLE_MODEL_CHAT_TOPICS.contains(&topic) {
+        None
+    } else {
+        Some(bad_request(&format!(
+            "Model \"{name}\" is a plugin's model, which serves text and background lanes only"
+        )))
+    }
 }
 
 /// The embedding and speech lanes refuse a model that cannot serve them.
@@ -626,6 +656,14 @@ pub(crate) async fn set_binding(
     if let Some(refusal) = lane_refusal(&state, topic, &wanted, &models).await {
         return Ok(refusal);
     }
+    let is_plugin = |name: &str| by_name(name).is_some_and(|m| m.provider == PLUGIN_PROVIDER);
+    for (name, backup) in [(&primary_name, false), (&backup_name, true)] {
+        if let Some(name) = name.as_deref().filter(|n| is_plugin(n))
+            && let Some(refusal) = plugin_refusal(topic, name, backup)
+        {
+            return Ok(refusal);
+        }
+    }
     let embedding_was_on = topic == "embedding" && super::knowledge::embedding_on(db).await?;
     let mut changed = false;
     for m in &models {
@@ -692,6 +730,11 @@ pub(crate) async fn assign_all(
     let Some(target) = models.iter().find(|m| &m.name == model) else {
         return Ok(bad_request(&format!("Unknown model: {model}")));
     };
+    if target.provider == PLUGIN_PROVIDER {
+        return Ok(bad_request(&format!(
+            "Model \"{model}\" is a plugin's model: bind it to single lanes; it is never the default"
+        )));
+    }
     if !target.is_enabled {
         return Ok(bad_request(&format!(
             "Model \"{model}\" is disabled — enable it before assigning it to all topics"

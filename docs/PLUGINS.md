@@ -14,6 +14,10 @@ The [Rust SDK template](../rust/crates/octipus-plugin-sdk/template) declares a t
 
 The [Reader](../rust/plugins/reader) example completes work inside one tool call. [Research](../rust/plugins/research) starts a background run and reads it back by ID.
 
+## Provide an AI model
+
+A `wasm` or `package` plugin can serve a model API of its own. An administrator binds its models to single lanes; they are never the chat's own agent or a fallback. An OpenAI-, Anthropic- or Gemini-compatible endpoint needs no plugin: add it as a [custom provider](CUSTOM-PROVIDERS.md). See [Model providers](PLUGIN-PACKAGES.md#model-providers) and the [example](../rust/plugins/example-provider).
+
 ## Root agent hooks
 
 An in-process component declares `"runtime": "in-process"` and points its `entry` at a `.wasm` component. For example, a component can export the tool-result hook to transform a result before the next model call. The [hook runtime](../rust/crates/octipus-plugins/src/in_process.rs) binds the WIT interface and calls the approved component. Review the [runtime and approval rules](PLUGIN-PACKAGES.md#runtimes) before enabling it.
@@ -22,4 +26,4 @@ An in-process component declares `"runtime": "in-process"` and points its `entry
 
 The backend lists legacy JavaScript plugins from `~/.octipus/legacy-plugins/` as disabled. Rebuild legacy plugin tools as a WASM component or as a separate stdio MCP server, then install the result as a plugin package. For agent loop extensions, use an in-process WASM component. The Rust host does not execute JavaScript extension modules from `~/.octipus/extensions/`.
 
-**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.
+**Last updated 2026-12-28.** Model providers added from the source and its tests; the rest was checked on 2026-12-21 without running the examples.

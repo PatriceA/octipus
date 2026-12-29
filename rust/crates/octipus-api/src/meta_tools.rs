@@ -20,7 +20,7 @@ use octipus_memory::owner_messages::{load_recent_owner_messages, verify_owner_qu
 use octipus_memory::quote_basis::{Verified, check_quote_basis};
 use octipus_memory::repository::ScoredMemory;
 use octipus_models::content::Content;
-use octipus_models::registry::{ModelConfigRow, ModelRegistry, UsageCall};
+use octipus_models::registry::{ModelConfigRow, ModelRegistry, UsageCall, is_plugin_model_name};
 use octipus_models::{Usage, UsageOptions};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -126,11 +126,17 @@ impl JudgeModels for Models {
         async move {
             use octipus_agent::ChatModel;
             let db = state.db().map_err(|f| f.to_string())?.clone();
-            let row = ModelRegistry::new(db.clone())
-                .get_model(&call.model_config_name)
-                .await
+            let registry = ModelRegistry::new(db.clone());
+            let name = &call.model_config_name;
+            // A plugin's row is found only while a lane binds it.
+            let found = if is_plugin_model_name(name) {
+                registry.get_bound_plugin_model(name).await
+            } else {
+                registry.get_model(name).await
+            };
+            let row = found
                 .map_err(|e| e.to_string())?
-                .ok_or_else(|| format!("model {} not found", call.model_config_name))?;
+                .ok_or_else(|| format!("model {name} not found"))?;
             let content = Content::of_session(&session);
             let done = crate::agent_host::KeyedProvider::new(&state, row.clone(), content)
                 .complete(&call.request)

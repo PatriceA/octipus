@@ -1160,6 +1160,24 @@ pub fn package_permissions(m: &Value, dir: &Path) -> Value {
             .collect();
         out.insert("companions".into(), sort_by_key(items, "id"));
     }
+    let providers = arr(m, "providers");
+    if !providers.is_empty() {
+        let items = providers
+            .iter()
+            .map(|p| {
+                let ids: Vec<Value> = arr(p, "models")
+                    .iter()
+                    .filter_map(|x| x.get("id").cloned())
+                    .collect();
+                json!({
+                    "id": p.get("id"),
+                    "tool": p.get("tool"),
+                    "models": sorted(Some(&Value::Array(ids))),
+                })
+            })
+            .collect();
+        out.insert("providers".into(), sort_by_key(items, "id"));
+    }
     Value::Object(out)
 }
 

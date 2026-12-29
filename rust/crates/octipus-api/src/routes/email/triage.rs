@@ -25,7 +25,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use octipus_agent::ChatModel;
 use octipus_models::content::Content;
-use octipus_models::registry::{ModelConfigRow, ModelRegistry, UsageCall};
+use octipus_models::registry::{ModelConfigRow, ModelRegistry, UsageCall, is_plugin_model_name};
 use octipus_models::resolve::{Requester, resolve_by_name, resolve_by_topic};
 use octipus_models::{Message, Request};
 use regex::Regex;
@@ -2028,7 +2028,17 @@ pub(crate) async fn start_backlog(m: &Mail, model: &str, limit: usize) -> Result
         all.insert(m.user.clone(), Arc::clone(&run));
     }
     let registry = ModelRegistry::new(m.db.clone());
-    let row = match resolve_by_name(&registry, &|_| false, who(&m.user), &m.user, model).await {
+    // A plugin's model is not found by name: only as the lane's own.
+    let found = if is_plugin_model_name(model) {
+        everyday_row(&m.db, &m.user)
+            .await
+            .map(|r| (r.name == model).then_some(r))
+    } else {
+        resolve_by_name(&registry, &|_| false, who(&m.user), &m.user, model)
+            .await
+            .map_err(MErr::from)
+    };
+    let row = match found {
         Ok(Some(r)) if r.is_enabled => {
             if completes(&r) {
                 Ok(r)
@@ -2040,7 +2050,7 @@ pub(crate) async fn start_backlog(m: &Mail, model: &str, limit: usize) -> Result
             }
         }
         Ok(_) => Err(MErr::other(format!("Unknown or disabled model: {model}"))),
-        Err(e) => Err(e.into()),
+        Err(e) => Err(e),
     };
     let row = match row {
         Ok(r) => r,
@@ -2289,5 +2299,29 @@ mod tests {
                 vec![]
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod plugin_mail_tests {
+    use super::*;
+    use crate::run_protection_tests::{USER, rig};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn mail_above_a_plugin_models_level_is_left_out_of_the_triage() {
+        let rig = rig(false).await;
+        rig.exec(
+            "INSERT INTO model_config (name, provider, model_id, topic_roles, metadata, is_enabled)
+             VALUES ('plugin/demo/m', 'plugin', 'm', '{\"everyday\":\"primary\"}',
+                     '{\"plugin\":{\"maxProtection\":1}}', true);",
+        )
+        .await;
+        let m = Mail::of(&rig.state, USER).await.unwrap();
+        let internal = (json!({ "id": "a", "subject": "s" }), Some(2));
+        let (read, kept) = keep_for_triage(&m, vec![internal])
+            .await
+            .map_err(|e| e.msg().to_owned())
+            .unwrap();
+        assert_eq!((read.len(), kept), (0, 1));
     }
 }

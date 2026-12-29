@@ -53,6 +53,7 @@ pub mod oauth;
 pub mod pipeline;
 mod pipeline_tools;
 mod plugin_git;
+mod plugin_models;
 mod plugin_runtime;
 pub mod plugin_ticks;
 pub mod policy;
@@ -63,6 +64,8 @@ mod reply_push;
 pub mod repo_graph;
 mod root_tools;
 mod routes;
+#[cfg(test)]
+mod run_protection_tests;
 /// Node's saved answers, for the tests in this crate.
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]

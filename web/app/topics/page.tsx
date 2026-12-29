@@ -142,10 +142,15 @@ function TopicCard({
   const modelNames = speechDirection
     ? speechEngines.filter((engine) => engine.direction === speechDirection).map((engine) => engine.name)
     : models.map((m) => m.name);
+  // A plugin's model is only a primary or executor of a text or background lane.
+  const takesPlugins = topic.kind === 'text' || topic.kind === 'background';
+  const isPlugin = (name: string) => models.some((m) => m.name === name && m.provider === 'plugin');
   // Include any currently-bound model even if it's now disabled/missing, so the
   // selector shows the real value rather than silently resetting it.
-  const optionsFor = (current: string) =>
-    current && !modelNames.includes(current) ? [current, ...modelNames] : modelNames;
+  const optionsFor = (current: string, slot: 'primary' | 'backup' | 'executor') => {
+    const names = modelNames.filter((n) => !isPlugin(n) || (takesPlugins && slot !== 'backup'));
+    return current && !names.includes(current) ? [current, ...names] : names;
+  };
 
   // A machine holds one login per CLI, so a backup on the same CLI shares its limit.
   const loginOf = (name: string) => subscriptionLogin(models.find((m) => m.name === name));
@@ -202,7 +207,7 @@ function TopicCard({
           <span className="text-on-surface-variant w-16">Primary</span>
           <select className={selectCls} value={primary} disabled={!canEdit} onChange={(e) => setPrimary(e.target.value)}>
             <option value="">— none —</option>
-            {optionsFor(primary).map((n) => (
+            {optionsFor(primary, 'primary').map((n) => (
               <option key={n} value={n}>{n}</option>
             ))}
           </select>
@@ -211,7 +216,7 @@ function TopicCard({
           <span className="text-on-surface-variant w-16">Backup</span>
           <select className={selectCls} value={backup} disabled={!canEdit} onChange={(e) => setBackup(e.target.value)}>
             <option value="">— none —</option>
-            {optionsFor(backup).map((n) => (
+            {optionsFor(backup, 'backup').map((n) => (
               <option key={n} value={n}>{n}</option>
             ))}
           </select>
@@ -221,7 +226,7 @@ function TopicCard({
           <span className="text-on-surface-variant w-16">Executor</span>
           <select className={selectCls} value={executor} disabled={!canEdit} onChange={(e) => setExecutor(e.target.value)}>
             <option value="">— same as primary —</option>
-            {optionsFor(executor).map((n) => (
+            {optionsFor(executor, 'executor').map((n) => (
               <option key={n} value={n}>{n}</option>
             ))}
           </select>
@@ -290,7 +295,7 @@ function AssignAllPanel({ models, onApplied }: { models: ModelOption[]; onApplie
           disabled={mutation.isPending}
         >
           <option value="">— select a model —</option>
-          {models.map((m) => (
+          {models.filter((m) => m.provider !== 'plugin').map((m) => (
             <option key={m.name} value={m.name}>{m.name}</option>
           ))}
         </select>

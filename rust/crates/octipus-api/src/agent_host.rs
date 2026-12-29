@@ -39,8 +39,9 @@ use octipus_agent::service::{
 };
 use octipus_agent::{Agent, AgentError, ChatModel, DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig};
 use octipus_models::content::Content;
+use octipus_models::registry::PLUGIN_PROVIDER;
 use octipus_models::registry::{ModelConfigRow, ModelRegistry};
-use octipus_models::resolve::{Requester, resolve_by_name, resolve_by_topic};
+use octipus_models::resolve::{Requester, resolve_by_name, resolve_by_topic, usable_in_space};
 use octipus_models::{
     ClassifiedError, Completion, FailoverReason, Provider, RecoveryAction, Request,
 };
@@ -573,18 +574,34 @@ impl KeyedProvider {
             _ => self.content.clone(),
         };
         let session = content.session();
+        // A plugin's row as it is now: unbinding, disabling and a changed level
+        // take effect on the next request, mid-run too.
+        let current = if self.row.provider == PLUGIN_PROVIDER {
+            let db = state.db().map_err(|e| fatal(format!("{e:?}")))?;
+            let found = ModelRegistry::new(db.clone())
+                .get_bound_plugin_model(&self.row.name)
+                .await
+                .map_err(|e| fatal(e.to_string()))?;
+            Some(found.ok_or_else(|| {
+                fatal(format!(
+                    "Model {} is not bound to any lane any more, or is disabled",
+                    self.row.name
+                ))
+            })?)
+        } else {
+            None
+        };
+        let row = current.as_ref().unwrap_or(&self.row);
         // Refused before any provider is built (instrumented.ts `prepare`).
         let user = req.user_id.as_deref();
-        let cover = egress(&state, &self.row, &content, user)
-            .await
-            .map_err(fatal)?;
+        let cover = egress(&state, row, &content, user).await.map_err(fatal)?;
         // A vendor CLI: never pseudonymized by Node either (`assertMayLeave` only).
-        if self.row.provider == "cli" {
+        if row.provider == "cli" {
             use tracing::Instrument as _;
             let span = octipus_core::telemetry::chat("cli", &req.model, false, None);
             let out = crate::cli_host::complete(
                 &state,
-                &self.row,
+                row,
                 session,
                 self.cli.as_ref(),
                 self.media.as_deref(),
@@ -597,26 +614,38 @@ impl KeyedProvider {
             }
             return out;
         }
-        let shown =
-            crate::chat_media::hydrate(&state, &self.row, session, self.media.as_deref(), req)
-                .await
-                .map_err(fatal)?;
+        let shown = crate::chat_media::hydrate(&state, row, session, self.media.as_deref(), req)
+            .await
+            .map_err(fatal)?;
         let req = shown.as_ref().unwrap_or(req);
         // Row's `metadata.providerSettings` applied last, as `prepare` does.
-        let settings = octipus_models::ProviderSettings::from_metadata(&self.row.metadata);
+        let settings = octipus_models::ProviderSettings::from_metadata(&row.metadata);
         let applied = octipus_models::apply_provider_settings(
             req,
-            &self.row.provider,
+            &row.provider,
             settings.as_ref(),
             crate::routes::models::admin::anthropic_native(),
         )
         .map_err(fatal)?;
         let req = &applied;
-        let client = provider(&state, &self.row).await.map_err(fatal)?;
+        // A plugin's model answers through the plugin runtime, never the
+        // chat's own agent (`default_instead` picked another; this holds it).
+        let plugin = row.provider == PLUGIN_PROVIDER;
+        if plugin && self.cli.as_ref().is_some_and(|c| c.root) {
+            return Err(fatal(format!(
+                "{} is a plugin model, which never runs the chat's own agent",
+                self.row.name
+            )));
+        }
+        let client = if plugin {
+            None
+        } else {
+            Some(provider(&state, row).await.map_err(fatal)?)
+        };
         let vertex;
-        let req = if self.row.provider == "vertex" {
+        let req = if row.provider == "vertex" {
             vertex = Request {
-                model: crate::routes::models::probe::chat_model_id(&self.row),
+                model: crate::routes::models::probe::chat_model_id(row),
                 ..req.clone()
             };
             &vertex
@@ -624,7 +653,7 @@ impl KeyedProvider {
             req
         };
         let Some(cover) = cover else {
-            return client.complete(req).await;
+            return send(&state, row, client.as_ref(), req).await;
         };
         cover
             .read(&state, &crate::anonymize::texts(req))
@@ -632,8 +661,21 @@ impl KeyedProvider {
             .map_err(fatal)?;
         let p = cover.names;
         let out = pseudonymize_request(req, &mut lock_pseudonyms(&p));
-        let done = client.complete(&out).await?;
+        let done = send(&state, row, client.as_ref(), &out).await?;
         Ok(restore_completion(done, &lock_pseudonyms(&p)))
+    }
+}
+
+/// `req` to the row's HTTP provider, or (`None`) to its plugin.
+async fn send(
+    state: &Arc<AppState>,
+    row: &ModelConfigRow,
+    client: Option<&Provider>,
+    req: &Request,
+) -> Result<Completion, ClassifiedError> {
+    match client {
+        Some(client) => client.complete(req).await,
+        None => crate::plugin_models::complete(state, row, req).await,
     }
 }
 
@@ -663,11 +705,16 @@ impl Cover {
         let level = policy::level_of(db, content).await;
         let rules = policy::Policy::load(state).await?;
         if level >= rules.local_from(row) {
-            return Err(policy::refusal_for(
-                content,
-                level,
-                &format!("{} is not a local model", row.name),
-            ));
+            let why = if row.provider == PLUGIN_PROVIDER {
+                format!(
+                    "{} is a plugin model, which receives at most level {}",
+                    row.name,
+                    rules.local_from(row) - 1
+                )
+            } else {
+                format!("{} is not a local model", row.name)
+            };
+            return Err(policy::refusal_for(content, level, &why));
         }
         let local = if level >= policy::CONFIDENTIAL {
             let rows = policy::local_rows(&ModelRegistry::new(db.clone()), user).await?;
@@ -898,7 +945,7 @@ fn finish_root_turn(
 // ponytail: no warm-model keep and no reasoner/no-tools swap
 // (`validateRootModel`): an unsuited `/model` choice runs as chosen.
 #[allow(clippy::too_many_arguments)] // what the choice depends on
-async fn root_row(
+pub(crate) async fn root_row(
     state: &AppState,
     registry: &ModelRegistry,
     who: Requester<'_>,
@@ -921,10 +968,42 @@ async fn root_row(
             .await?
             .ok_or_else(|| format!("Model '{name}' is not available to you"));
     }
-    resolve_by_topic(registry, &|_| false, who, lane, false, true)
+    let row = resolve_by_topic(registry, &|_| false, who, lane, false, true)
+        .await
+        .map_err(|e| e.to_string())?;
+    match row {
+        Some(r) if r.provider == PLUGIN_PROVIDER => default_instead(registry, who, lane, &r).await,
+        row => row.ok_or_else(|| NO_DEFAULT_MODEL.to_owned()),
+    }
+}
+
+/// A plugin model bound to `lane` never runs the chat's own agent
+/// (`docs/PLUGIN-PACKAGES.md#model-providers`): the install default answers.
+///
+/// # Errors
+/// No default model this requester can use.
+pub(crate) async fn default_instead(
+    registry: &ModelRegistry,
+    who: Requester<'_>,
+    lane: &str,
+    bound: &ModelConfigRow,
+) -> Result<ModelConfigRow, String> {
+    tracing::info!(
+        lane,
+        model = %bound.name,
+        "A plugin model never runs the chat's own agent; the default model answers this lane"
+    );
+    registry
+        .get_default_model()
         .await
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| NO_DEFAULT_MODEL.to_owned())
+        .filter(|r| !who.in_space || usable_in_space(r, who.space_role, &|_| false))
+        .ok_or_else(|| {
+            format!(
+                "The {lane} lane is bound to {}, a plugin model, which never runs the chat's own agent. Set a default model on the Models page.",
+                bound.name
+            )
+        })
 }
 
 /// The model `user` chose for the conversation with `/model`. `None`: no
@@ -1935,6 +2014,8 @@ pub(crate) async fn route(
     if let Some(row) = resolve_by_topic(&registry, &|_| false, who, topic, false, false)
         .await
         .map_err(|e| e.to_string())?
+        // Not the model of a chat (`default_instead`).
+        .filter(|r| r.provider != PLUGIN_PROVIDER)
     {
         if row.from_workspace {
             return Ok(serde_json::json!({
