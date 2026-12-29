@@ -7,10 +7,9 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
-### Added
-
 - Searchable Help in the workspace header offers guides for the current page
   and links to the destinations the user can open.
+- On the desktop, **Start a chat** opens a general draft directly. **Development options** keeps the project picker available. A **Needs you** count links to Today.
 
 ## v0.9.0 — The Rust backend (2026-12-29)
 
@@ -1370,6 +1369,11 @@ native installer no longer has to build from source.
   `codex app-server`. The `OCTIPUS_CODEX_TRANSPORT` switch is gone, and a Codex
   run whose Octipus bridge did not start is refused instead of starting
   unscoped.
+- **Codex guidance ids.** Guidance a Codex run reads from its run context is
+  handed over as for every other CLI: `get_cli_run_context` no longer takes
+  `acknowledgeGuidanceIds` and the context no longer lists `guidanceItems`.
+  Over the app-server a message goes into the running turn anyway. Codex
+  sessions stored before keep resuming.
 - **CocoIndex Code.** The optional code index on the Knowledge page, its
   `/api/code-index/cocoindex` routes and embedding proxy, and the managed
   `cocoindex-code` MCP server are gone. Upgrading removes that server from the
