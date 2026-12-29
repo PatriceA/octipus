@@ -1883,6 +1883,43 @@ async fn an_active_command_takes_plain_messages_and_go_runs_the_brief() {
     );
 }
 
+/// A guest's message the owner sends is never the next answer of a command the
+/// owner is in, and its row says whose words it holds.
+#[tokio::test]
+async fn a_guests_message_answers_no_command_and_is_stored_as_the_guests() {
+    let model = Scripted {
+        replies: Arc::new(Mutex::new(VecDeque::from(["Noted.".to_owned()]))),
+        ..Scripted::default()
+    };
+    let Rig { service, store, .. } = Rig::new(ScriptedFactory(model.clone()), 4);
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let service = service.with_commands(Arc::new(Echo(Arc::clone(&calls))));
+    store.with(SESSION, |s| s.context = json!({"activeCommand": "intake"}));
+    let guest = MessageOptions {
+        guest: Some(octipus_agent::service::GuestWords {
+            message_id: "g-1".to_owned(),
+            name: "Dana".to_owned(),
+        }),
+        ..MessageOptions::default()
+    };
+    let answer = service
+        .handle_message(SESSION, USER, "a web app", guest)
+        .await
+        .unwrap();
+    assert_eq!(answer.response, "Noted.");
+    assert!(calls.lock().unwrap().is_empty(), "the command never saw it");
+    let rows = store.rows();
+    let row = rows.iter().find(|r| r.0 == "user").unwrap();
+    assert_eq!(row.2["trigger"], "guest", "{}", row.2);
+    assert_eq!(row.2["guest"], json!({"messageId": "g-1", "name": "Dana"}));
+    let title = store.sessions.lock().unwrap()[SESSION].0.title.clone();
+    assert_eq!(
+        title.as_deref(),
+        Some("api conversation"),
+        "not a guest's to name"
+    );
+}
+
 fn internal(
     observation: bool,
     before_start: Option<octipus_agent::service::BeforeStart>,

@@ -59,6 +59,11 @@ pub const PUBLIC: &[(&str, &str)] = &[
         "no phone provider is set up here, so the call is hung up",
     ),
     ("POST /api/voice/webhook/{provider}/status", "the same"),
+    (
+        "GET /api/guest/session",
+        "a guest link's token, sent in a header, is the credential; without one there is no link",
+    ),
+    ("POST /api/guest/messages", "the same"),
 ];
 
 /// Where the owner is refused like everybody else, so that a refusal proves
@@ -125,10 +130,6 @@ pub const UNPROVEN: &[(&str, &str)] = &[
     (
         "/api/feeds/calendar/{file}",
         "the file name is the key; only its hash is stored",
-    ),
-    (
-        "/api/guest/{token}",
-        "the token is the key; only its hash is stored",
     ),
     ("/api/webhooks/{path}", "the sender signs"),
     ("/api/hooks/incoming/{hookId}", "the sender signs"),

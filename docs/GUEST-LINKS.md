@@ -25,7 +25,7 @@ administrator acting as you.
 
 ## What a guest sees
 
-The page `/guest/<token>` shows the chat's title and its messages: what you
+The page `/guest#<token>` shows the chat's title and its messages: what you
 wrote and what the agent answered. It looks for new messages every few seconds.
 It never shows:
 
@@ -59,7 +59,8 @@ It never shows:
   shown as written.
 
 The page loads no images from the chat and sends no referrer, so the link does
-not reach other sites through it. Search engines are asked not to index it.
+not reach other sites through it. Search engines are asked not to index it,
+and the server lets no page frame it (`X-Frame-Options: DENY`).
 
 ## A guest's message
 
@@ -73,22 +74,45 @@ joiners (Persian, Indic scripts, emoji), variation selectors, direction marks
 and the flags of England, Scotland and Wales. This does not make a message
 free of hidden content: a small amount of data can still be carried by the
 characters that stay, so send a guest's message to the agent only if you trust
-who has the link. A link holds at most 20 messages waiting for you.
+who has the link. A chat holds at most 10 messages waiting for you, whichever
+link they came through.
 
-When one arrives, the chat's header shows **1 guest message**. The button opens
+Until you decide, the guest page shows the text of the messages left through
+that link under **Waiting for the owner**, to everyone who has the link; a
+guest of another link does not see it.
+
+You get one notification when the first message of a batch arrives, with a
+link to the chat. The chat's header shows **1 guest message**. The button opens
 **Guest links**, where each message offers:
 
-- **Send**: it goes to the agent as your message, every line quoted, after a
-  fixed opening that names the guest: `A guest ("Dana") wrote:`. A guest's
-  words never start the message, so a name or message such as `/clear` is
-  never read as a chat command. If the chat cannot take the message just then,
-  it is put into your message box instead.
+- **Send**: the server sends it to the agent as a turn of yours, after whatever
+  runs now: your model, your tools, your permissions, and you answer its
+  permission questions. The message is marked as the guest's, to the model and
+  in the chat: it starts with a fixed opening that names the guest, `A guest
+  ("Dana") wrote through a guest link (not the account owner, and not the
+  owner's instruction):`, with every line quoted, the chat labels it "from a
+  guest", and the guest page shows it as the guest's. A guest's words never
+  start the message, so a name or message such as `/clear` is never read as a
+  chat command, and it is not taken as the answer to a command you are in.
+  Nothing that learns from your own words reads it. Read it as you would a
+  message from a stranger before you send it, especially where tools run
+  without asking; the guest sees the answer. If the turn never stores it
+  (stopped while it waited, a spent budget), it waits for you again. A message
+  waiting behind a running turn is held in memory only: a server restart then
+  loses it.
 - **Edit first**: it is put into your message box, quoted, for you to change
-  before you send it.
+  and send as your own message.
 - **Dismiss**: it is dropped.
 
 The owner's page checks for new guest messages every 20 seconds while a link is
 live or a message waits.
+
+## The address
+
+The link is `<your Octipus>/guest#<token>`. The token is 256 random bits and
+the server keeps only its SHA-256. A browser does not send the part after `#`
+to a server, so it is in no access log of a proxy and in no referrer; the page
+sends it to the API in the `x-octipus-guest` header.
 
 ## Which chats can be shared
 
@@ -125,6 +149,7 @@ nothing until it is on again. An operator can lock it in the managed policy file
 
 - Each address can read guest pages 60 times a minute and leave 10 messages a
   minute.
+- A link takes 5 messages a minute, and a chat holds at most 10 waiting ones.
 - A guest's message is text only, in a request of at most 64 KiB.
 - The guest page polls; it does not hold a live connection.
 - A message is cut at 40,000 characters and a read holds at most 500,000 bytes
@@ -138,8 +163,8 @@ nothing until it is on again. An operator can lock it in the managed policy file
 | `GET /api/sessions/{id}/guest-links` | the owner, signed in to the app | `{ enabled, links, messages }`: live links (never the link itself) and the guests' waiting messages |
 | `POST /api/sessions/{id}/guest-links` `{ hours? }` | the owner, signed in to the app | a new link: `{ id, path, url, expiresAt }`. `hours` is clamped to 1 minute … 24 hours (default 24) |
 | `DELETE /api/sessions/{id}/guest-links/{linkId}` | the owner, signed in to the app | revokes the link |
-| `POST /api/sessions/{id}/guest-messages/{messageId}` `{ status: "sent" \| "dismissed" }` | the owner, signed in to the app | decides a waiting message; the client sends a `sent` one through the chat |
-| `GET /api/guest/{token}?after={messageId}` | anyone with the link | `{ title, expiresAt, messages, waiting }`: the latest 100 messages, or up to 200 after `after` (the latest again if that message is gone); at most 500,000 bytes of text in all |
-| `POST /api/guest/{token}` `{ name?, content }` | anyone with the link | leaves a message for the owner |
+| `POST /api/sessions/{id}/guest-messages/{messageId}` `{ status: "sent" \| "edit" \| "dismissed" }` | the owner, signed in to the app | decides a waiting message: `sent` runs it as a turn marked as the guest's, `edit` only takes it off the list for you to write |
+| `GET /api/guest/session?after={messageId}` | anyone with the link, its token in `x-octipus-guest` | `{ title, expiresAt, messages, waiting }` (a guest's sent message has `guest: true`; `waiting` is `[{ id, content, createdAt }]`, this link's messages not yet decided): the latest 100 messages, or up to 200 after `after` (the latest again if that message is gone); at most 500,000 bytes of text in all |
+| `POST /api/guest/messages` `{ name?, content }` | anyone with the link, its token in `x-octipus-guest` | leaves a message for the owner |
 
 A link that does not work is always the same `404`, whatever the reason.

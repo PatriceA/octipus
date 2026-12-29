@@ -30,6 +30,8 @@ const TEAM_CHAT: &str = "cccccccc-0000-4000-8000-0000000000ff";
 const TOKEN: &str = "octi_aliceAliceAliceAliceAliceAliceAlice";
 
 /// A request as `who` (a session token or an API token), or with no sign-in.
+/// A `uri` of `guest#<token>` is the guest page's: `GET` reads the chat and
+/// `POST` leaves a message, with the token in its header.
 async fn send(
     app: &Router,
     method: &str,
@@ -37,10 +39,7 @@ async fn send(
     who: Option<&str>,
     body: Value,
 ) -> (StatusCode, Value, axum::http::HeaderMap) {
-    let mut req = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header("content-type", "application/json");
+    let mut req = guest_request(method, uri).header("content-type", "application/json");
     if let Some(who) = who {
         req = req.header("authorization", format!("Bearer {who}"));
     }
@@ -60,6 +59,21 @@ async fn send(
     let body = serde_json::from_slice(&bytes)
         .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
     (status, body, headers)
+}
+
+fn guest_request(method: &str, uri: &str) -> axum::http::request::Builder {
+    let req = Request::builder().method(method);
+    let Some(guest) = uri.strip_prefix("guest#") else {
+        return req.uri(uri);
+    };
+    let (token, query) = guest.split_at(guest.find('?').unwrap_or(guest.len()));
+    let what = if method == "POST" {
+        "messages"
+    } else {
+        "session"
+    };
+    req.uri(format!("/api/guest/{what}{query}"))
+        .header("x-octipus-guest", token)
 }
 
 async fn exec(pool: &PgPool, sql: &str) {
@@ -143,16 +157,16 @@ fn links(chat: &str) -> String {
     format!("/api/sessions/{chat}/guest-links")
 }
 
-/// Alice's new link to her chat: `(link id, the API path a guest reads)`.
+/// Alice's new link to her chat: `(link id, the guest's `guest#<token>`)`.
 async fn link(app: &Router, body: Value) -> (String, String) {
     let (status, body, _) = send(app, "POST", &links(CHAT), Some("alice"), body).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let path = body["path"].as_str().unwrap();
-    let token = path.strip_prefix("/guest/").expect("an app page");
+    let token = path.strip_prefix("/guest#").expect("an app page");
     assert_eq!(body["url"], format!("https://o.example{path}"));
     (
         body["id"].as_str().unwrap().to_owned(),
-        format!("/api/guest/{token}"),
+        format!("guest#{token}"),
     )
 }
 
@@ -187,6 +201,17 @@ async fn a_guest_reads_the_words_only_and_its_messages_wait_for_the_owner() {
     .await
     .unwrap();
     assert!((hours - 2.0).abs() < 0.01, "{hours}");
+
+    // The token goes in a header: no path holds it, and without it there is
+    // no link.
+    let token = guest.trim_start_matches("guest#");
+    for path in [
+        "/api/guest/session".to_owned(),
+        format!("/api/guest/{token}"),
+    ] {
+        let (status, _, _) = send(&app, "GET", &path, None, Value::Null).await;
+        assert_ne!(status, StatusCode::OK, "{path}");
+    }
 
     // With no sign-in: the title and the two messages' words, nothing else.
     let (status, body, headers) = send(&app, "GET", &guest, None, Value::Null).await;
@@ -283,7 +308,7 @@ async fn a_guests_message_waits_for_the_owner() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
     }
     let (_, body, _) = send(&app, "GET", &guest, None, Value::Null).await;
-    assert_eq!(body["waiting"], 1);
+    assert_eq!(body["waiting"].as_array().unwrap().len(), 1, "{body}");
 
     let (status, body, _) = send(&app, "GET", &links(CHAT), Some("alice"), Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -312,7 +337,7 @@ async fn a_guests_message_waits_for_the_owner() {
         "POST",
         &message,
         Some("alice"),
-        json!({ "status": "sent" }),
+        json!({ "status": "edit" }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -328,22 +353,58 @@ async fn a_guests_message_waits_for_the_owner() {
     assert_eq!(status, StatusCode::NOT_FOUND, "decided once");
     let (_, body, _) = send(&app, "GET", &links(CHAT), Some("alice"), Value::Null).await;
     assert_eq!(body["messages"], json!([]));
+}
 
-    // A guest leaves at most 20 waiting messages (kept here directly: one
-    // address may post only 10 a minute).
+#[tokio::test]
+async fn a_link_takes_five_a_minute_and_a_chat_holds_ten_waiting() {
+    let (_pg, pool, app) = setup().await;
+    let (_, first) = link(&app, Value::Null).await;
+    let (_, second) = link(&app, Value::Null).await;
+    let (_, third) = link(&app, Value::Null).await;
+    let post = |guest: String| {
+        let app = app.clone();
+        async move {
+            let (status, body, _) =
+                send(&app, "POST", &guest, None, json!({ "content": "hi" })).await;
+            (
+                status,
+                body["error"].as_str().unwrap_or_default().to_owned(),
+            )
+        }
+    };
+    for _ in 0..5 {
+        assert_eq!(post(first.clone()).await.0, StatusCode::OK);
+    }
+    let (status, why) = post(first.clone()).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(why.contains("this link"), "{why}");
+
+    // Ten waiting in the chat, whichever link they came through (four kept
+    // here directly: one address may post only ten a minute).
     exec(
         &pool,
         "INSERT INTO session_guest_messages (link_id, session_id, guest_name, content)
-         SELECT l.id, l.session_id, 'Guest', 'm' || n FROM session_guest_links l, generate_series(1, 20) n",
+         SELECT link_id, session_id, guest_name, content FROM session_guest_messages LIMIT 4",
     )
     .await;
-    let (status, body, _) =
-        send(&app, "POST", &guest, None, json!({ "content": "one more" })).await;
+    assert_eq!(post(second).await.0, StatusCode::OK);
+    let (status, why) = post(third.clone()).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
-    assert!(
-        body["error"].as_str().unwrap().contains("waiting"),
-        "{body}"
-    );
+    assert!(why.contains("waiting"), "{why}");
+    let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM session_guest_messages")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(waiting, 10);
+
+    // A decided one makes room.
+    exec(
+        &pool,
+        "UPDATE session_guest_messages SET status = 'dismissed'
+          WHERE id = (SELECT id FROM session_guest_messages LIMIT 1)",
+    )
+    .await;
+    assert_eq!(post(third).await.0, StatusCode::OK);
 }
 
 #[tokio::test]
@@ -363,8 +424,8 @@ async fn a_link_stops_when_revoked_expired_protected_or_turned_off() {
     assert_eq!(status, StatusCode::OK);
     for gone in [
         guest.clone(),
-        format!("/api/guest/{}", "a".repeat(43)),
-        "/api/guest/short".to_owned(),
+        format!("guest#{}", "a".repeat(43)),
+        "guest#short".to_owned(),
     ] {
         assert_eq!(
             ok(app.clone(), gone.clone()).await,
@@ -702,15 +763,13 @@ async fn a_huge_body_is_refused_before_the_token_is_looked_at() {
     let (_pg, _pool, app) = setup().await;
     let (_, guest) = link(&app, Value::Null).await;
     let huge = json!({ "content": "x".repeat(100_000) });
-    for path in [guest.clone(), format!("/api/guest/{}", "a".repeat(43))] {
+    for path in [guest.clone(), format!("guest#{}", "a".repeat(43))] {
         let (status, _, _) = send(&app, "POST", &path, None, huge.clone()).await;
         assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{path}");
     }
     // The longest message fits, also with every character escaped.
     let escaped = format!("{{\"content\":\"{}\"}}", "\\ud83d\\ude00".repeat(4_000));
-    let mut req = Request::builder()
-        .method("POST")
-        .uri(&guest)
+    let mut req = guest_request("POST", &guest)
         .header("content-type", "application/json")
         .body(Body::from(escaped))
         .unwrap();
@@ -811,6 +870,8 @@ async fn addresses_that_are_keys_are_removed() {
         "o.example/a/plain-host localhost:3000/a/local-board [link](/a/linked-board)".to_owned(),
         format!("https://o.example/api/media/public/{short}"),
         format!("https://o.example/guest/{key}"),
+        format!("https://o.example/guest#{key}"),
+        format!("https://o.example/login?returnTo=%2Fguest%23{key}"),
         format!("/api/guest/{key}"),
         format!("https://o.example/forms/{short}"),
         format!("https://o.example/api/feeds/calendar/{key}.ics"),
@@ -955,7 +1016,7 @@ async fn a_level_raised_and_not_yet_stored_stops_a_link() {
     .await;
     let (status, body, _) = send(&app, "POST", &links(RAISED), Some("alice"), Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let guest = format!("/api{}", body["path"].as_str().unwrap());
+    let guest = body["path"].as_str().unwrap()[1..].to_owned();
     assert_eq!(words(&app, &guest).await, Vec::<String>::new());
     // Its write reaches no database.
     let nowhere = sqlx::postgres::PgPoolOptions::new()
@@ -1050,6 +1111,42 @@ async fn a_page_goes_on_after_its_last_message_was_removed() {
     .await;
     let read = words(&app, &format!("{guest}?after={last}")).await;
     assert_eq!(read, [BEFORE[0], "A better draft."]);
+}
+
+#[tokio::test]
+async fn the_owner_hears_once_of_each_batch_of_guest_messages() {
+    let (_pg, pool, app) = setup().await;
+    let (_, first) = link(&app, Value::Null).await;
+    let (_, second) = link(&app, Value::Null).await;
+    let told = || async {
+        sqlx::query_as::<_, (String, String, String, String)>(
+            "SELECT user_id::text, type, title, metadata->>'sessionId' FROM notifications",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    for guest in [&first, &first, &second] {
+        let (status, body, _) = send(&app, "POST", guest, None, json!({ "content": "hi" })).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let one = (
+        ALICE.to_owned(),
+        "guest_message".to_owned(),
+        "A guest left a message".to_owned(),
+        CHAT.to_owned(),
+    );
+    assert_eq!(told().await, std::slice::from_ref(&one));
+
+    // Once the owner has decided them all, the next one starts a new batch.
+    exec(
+        &pool,
+        "UPDATE session_guest_messages SET status = 'dismissed'",
+    )
+    .await;
+    let (status, body, _) = send(&app, "POST", &second, None, json!({ "content": "again" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(told().await, [one.clone(), one]);
 }
 
 #[tokio::test]
@@ -1249,6 +1346,43 @@ async fn a_companion_maintenance_chat_is_not_shared() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, body, _) = send(&app, "POST", &links(CHAT), Some("alice"), Value::Null).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
+
+#[tokio::test]
+async fn a_guest_reads_back_their_own_waiting_messages_only() {
+    let (_pg, pool, app) = setup().await;
+    let (_, first) = link(&app, Value::Null).await;
+    let (_, second) = link(&app, Value::Null).await;
+    for content in ["  Can it show yearly prices? ", "And monthly?\r\nBoth."] {
+        let (status, body, _) =
+            send(&app, "POST", &first, None, json!({ "content": content })).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let waiting = |guest: String| {
+        let app = app.clone();
+        async move {
+            let (status, body, _) = send(&app, "GET", &guest, None, Value::Null).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let rows = body["waiting"].as_array().unwrap().clone();
+            assert!(rows.iter().all(|r| r["createdAt"].is_string()), "{body}");
+            rows.iter()
+                .map(|r| r["content"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(
+        waiting(first.clone()).await,
+        ["Can it show yearly prices?", "And monthly?\nBoth."]
+    );
+    assert_eq!(waiting(second).await, Vec::<String>::new());
+
+    // Once decided it no longer waits.
+    exec(
+        &pool,
+        "UPDATE session_guest_messages SET status = 'dismissed'",
+    )
+    .await;
+    assert_eq!(waiting(first).await, Vec::<String>::new());
 }
 
 #[tokio::test]

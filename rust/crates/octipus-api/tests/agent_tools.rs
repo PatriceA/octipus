@@ -964,6 +964,23 @@ async fn rest_worker_runs_native_tools_and_query_embedding() {
         assert_eq!(live["source"], "live");
         let seen = live["events"].as_array().unwrap().clone();
         assert!(seen.len() > 3, "{live}");
+        // Events are written behind the run: forget only once they are all in.
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                let written: i64 =
+                    sqlx::query_scalar("SELECT count(*) FROM agent_events WHERE agent_id = $1")
+                        .bind(id)
+                        .fetch_one(&pool)
+                        .await
+                        .unwrap();
+                if usize::try_from(written).unwrap_or(0) >= seen.len() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the run's events were not written");
         // As the server does by itself after a while.
         assert_eq!(app_state.forget_finished_agents(TimeDelta::minutes(1)), 1);
         assert_eq!(app_state.forget_finished_agents(TimeDelta::zero()), 0);

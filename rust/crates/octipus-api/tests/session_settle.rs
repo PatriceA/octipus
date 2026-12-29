@@ -1121,6 +1121,8 @@ async fn only_the_owners_own_message_keeps_a_merge_from_settling() {
         r#"{"trigger":"user"}"#,
         // The owner's message in a group thread.
         r#"{"trigger":"room"}"#,
+        // A guest's message the owner sent: the owner is at the chat.
+        r#"{"trigger":"guest","guest":{"messageId":"g","name":"Dana"}}"#,
     ];
     let mut chats = Vec::new();
     for (n, _) in (1..).zip(rows) {
@@ -1144,7 +1146,9 @@ async fn only_the_owners_own_message_keeps_a_merge_from_settling() {
     }
     w.sweep_in(10).await;
     for (session, metadata) in chats.iter().zip(rows) {
-        let owners = [r#"{"trigger":"user"}"#, r#"{"trigger":"room"}"#].contains(&metadata);
+        let owners = metadata == r#"{"trigger":"user"}"#
+            || metadata == r#"{"trigger":"room"}"#
+            || metadata.starts_with(r#"{"trigger":"guest""#);
         assert_eq!(w.settled(session).await, !owners, "{metadata}");
     }
 }

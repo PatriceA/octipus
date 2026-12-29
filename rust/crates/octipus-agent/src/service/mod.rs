@@ -465,6 +465,17 @@ impl MessageResult {
     }
 }
 
+/// Words someone else left through a guest link, which the chat's owner sends:
+/// the turn is the owner's, the words are not. Their stored row says so
+/// (`trigger: "guest"`), so nothing that reads the owner's own words takes them.
+#[derive(Debug, Clone)]
+pub struct GuestWords {
+    /// The waiting message they were.
+    pub message_id: String,
+    /// The name the guest gave.
+    pub name: String,
+}
+
 /// How a message enters a turn (`handleMessage`'s optional arguments).
 #[derive(Debug, Default)]
 pub struct MessageOptions {
@@ -506,6 +517,9 @@ pub struct MessageOptions {
     /// When the person sent the message, which may be long before its turn
     /// runs; `None`: now. Companion's conversation records it.
     pub sent_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// The message is a guest's ([`GuestWords`]). It is never a command, nor
+    /// the next answer of one the owner is in.
+    pub guest: Option<GuestWords>,
 }
 
 /// The chat reply behind a message handed to Companion: the session whose
@@ -1263,7 +1277,10 @@ impl<F: RootAgentFactory> AgentService<F> {
         opts: &MessageOptions,
     ) -> Option<MessageResult> {
         let port = self.commands.as_ref()?;
-        if opts.channel.as_deref() == Some("email") || opts.group_context.is_some() {
+        if opts.channel.as_deref() == Some("email")
+            || opts.group_context.is_some()
+            || opts.guest.is_some()
+        {
             return None;
         }
         let Ok(Some(session)) = self.store.session(session_id).await else {
@@ -1432,9 +1449,11 @@ impl<F: RootAgentFactory> AgentService<F> {
         let fail = TurnError::Failed;
 
         // Auto-title a session with a generic name.
-        // Not after a prompt nobody typed: a guest link shows the title.
+        // Not after a prompt nobody typed, nor a guest's message: a guest link
+        // shows the title.
         if monitor_generation.is_none()
             && !not_typed(opts)
+            && opts.guest.is_none()
             && is_generic_title(session.title.as_deref().unwrap_or_default())
         {
             let auto = crate::text::js_slice(message, 0, 80).replace('\n', " ");
@@ -1699,6 +1718,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         if not_typed(opts) {
             user_meta["automated"] = json!(true);
         }
+        mark_guest(&mut user_meta, opts);
         hide(&mut user_meta, hidden);
         if !built.attachments.is_empty() {
             user_meta["attachments"] = json!(built.attachments);
@@ -3810,10 +3830,20 @@ fn not_typed(opts: &MessageOptions) -> bool {
 /// The metadata of rows stored outside a turn's own user row: says when nobody
 /// typed the message (`automated`), also a monitor's.
 fn sent_meta(opts: &MessageOptions) -> Value {
-    if not_typed(opts) || turn_channel_trigger(opts).1 == "monitor" {
+    let mut meta = if not_typed(opts) || turn_channel_trigger(opts).1 == "monitor" {
         json!({"automated": true})
     } else {
         json!({})
+    };
+    mark_guest(&mut meta, opts);
+    meta
+}
+
+/// Says on a message's row that a guest wrote it.
+fn mark_guest(meta: &mut Value, opts: &MessageOptions) {
+    if let Some(guest) = &opts.guest {
+        meta["trigger"] = json!("guest");
+        meta["guest"] = json!({"messageId": guest.message_id, "name": guest.name});
     }
 }
 

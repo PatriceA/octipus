@@ -173,6 +173,29 @@ async fn web_dist_files_and_spa_routes_are_served_but_backend_prefixes_win() {
 }
 
 #[tokio::test]
+async fn the_guest_page_is_not_indexed_framed_or_passed_on() {
+    let (_root, dist) = web_dist();
+    let (addr, server) = front(Some(dist)).await;
+    let guarded = [
+        ("x-robots-tag", "noindex, nofollow"),
+        ("referrer-policy", "no-referrer"),
+        ("x-frame-options", "DENY"),
+    ];
+    for path in ["/guest", "/guest/", "/Guest"] {
+        let res = fetch(addr, "GET", path).await;
+        assert_eq!(body_of(&res), "<!doctype html>app", "{path}");
+        for (name, value) in guarded {
+            assert_eq!(header_lines(&res, name), [value], "{path} {name}");
+        }
+    }
+    let res = fetch(addr, "GET", "/login").await;
+    for (name, _) in guarded {
+        assert!(header_lines(&res, name).is_empty(), "{name} on /login");
+    }
+    server.abort();
+}
+
+#[tokio::test]
 async fn path_traversal_never_reads_outside_web_dist() {
     let (_root, dist) = web_dist();
     let (addr, server) = front(Some(dist)).await;
