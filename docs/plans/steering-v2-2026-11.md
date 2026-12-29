@@ -242,9 +242,12 @@ the events of `codex exec --json`, so parser, usage and budgets are unchanged.
   approvals and unread steering.
 - **Compatibility fallback:** removed on 2026-12-29 (step 4). One-shot
   completions (`cli_agent/complete.rs`) also run over the app-server: an
-  ephemeral thread with the host's MCP servers off and one turn. Node's
-  recordings of `codex exec` runs now run over the app-server and are compared
-  without their launch. The two recordings of guidance read from the run
+  ephemeral thread with the host's MCP servers off and one turn. Of Node's
+  recordings of `codex exec` runs, two worker runs now run over a scripted
+  app-server and are compared without their command line; the four build
+  cases replay their recorded events with the transport bypassed, and the
+  launch Node's command line described is compared with the app-server
+  thread. The two recordings of guidance read from the run
   context (`codex-guidance-ack`, `codex-guidance-unacked`) were removed: over
   the app-server that guidance goes into the running turn. Acknowledging by id
   keeps a unit test (`agent_run.rs`).

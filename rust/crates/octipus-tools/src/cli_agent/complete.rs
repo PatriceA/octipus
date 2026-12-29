@@ -16,12 +16,13 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use octipus_models::js::stringify;
+use rustix::process::{Pid, Signal, kill_process_group};
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
 
 use super::args::{NamedServer, io_error, write_private};
 use super::codex_app::{CodexApp, CodexLaunch};
-use super::worker::{CliTool, CredentialOwner, cli_env_for, discover_codex_mcp_servers};
+use super::worker::{CliTool, CredentialOwner, cli_env_for, discover_codex_mcp_servers_of};
 
 type Env = Vec<(String, String)>;
 
@@ -258,6 +259,17 @@ fn codex_launch(cwd: &Path, servers: &[NamedServer], prompt: &str) -> CodexLaunc
     }
 }
 
+/// Kills the process group it names when dropped.
+struct Group(Option<Pid>);
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0 {
+            let _ = kill_process_group(pid, Signal::KILL);
+        }
+    }
+}
+
 /// One Codex completion over `codex app-server`: the thread and one turn,
 /// whose events come back as the `codex exec --json` lines [`parse_codex`]
 /// reads. A failed turn is an error with Codex's reason.
@@ -271,6 +283,8 @@ async fn codex_once(
     let shown = binary.display();
     let mut child = tokio::process::Command::new(binary)
         .arg("app-server")
+        // Its own group, so what it started goes with it.
+        .process_group(0)
         .env_clear()
         .envs(env.iter().map(|(k, v)| (k, v)))
         .current_dir(cwd)
@@ -280,6 +294,13 @@ async fn codex_once(
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| format!("Failed to spawn {shown}: {e}"))?;
+    let leader = child
+        .id()
+        .and_then(|id| i32::try_from(id).ok())
+        .and_then(Pid::from_raw);
+    // Ends the group also when this call is dropped half-way.
+    let group = Group(leader);
+    let _noted = leader.map(|pid| crate::shell::left_over::Note::new(pid.as_raw_nonzero().get()));
     let (Some(mut stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
@@ -287,7 +308,7 @@ async fn codex_once(
     };
     // Read to the end alongside, so a chatty server never blocks on a full
     // pipe; the first 64 KiB are kept for the error.
-    let errors = tokio::spawn(async move {
+    let mut errors = tokio::spawn(async move {
         let (mut kept, mut chunk) = (Vec::new(), [0u8; 8192]);
         let mut stderr = stderr;
         while let Ok(n) = stderr.read(&mut chunk).await {
@@ -333,9 +354,16 @@ async fn codex_once(
         Err(format!("{shown} closed before it answered"))
     };
     let result = tokio::time::timeout(timeout, talk).await;
+    drop(group);
     let _ = child.start_kill();
     let _ = child.wait().await;
-    let detail = errors.await.unwrap_or_default();
+    // A process outside the group may still hold the pipe: wait briefly.
+    let detail = if let Ok(text) = tokio::time::timeout(Duration::from_secs(1), &mut errors).await {
+        text.unwrap_or_default()
+    } else {
+        errors.abort();
+        String::new()
+    };
     match result {
         Err(_) => Err(format!("{shown} timed out after {}ms", timeout.as_millis())),
         Ok(Ok((out, None))) => Ok(out),
@@ -426,9 +454,11 @@ pub async fn complete(req: OneShot<'_>) -> Result<OneShotAnswer, String> {
                 req.process_env,
                 req.workspace_root,
             )?;
-            let servers = discover_codex_mcp_servers(&cwd, &env).await.map_err(|e| {
-                format!("Codex CLI: cannot list its MCP servers to switch them off: {e}")
-            })?;
+            let servers = discover_codex_mcp_servers_of(req.binary, &cwd, &env)
+                .await
+                .map_err(|e| {
+                    format!("Codex CLI: cannot list its MCP servers to switch them off: {e}")
+                })?;
             codex = Some(codex_launch(&cwd, &servers, &req.prompt));
             (cwd, Vec::new(), "cli/codex-cli")
         }
@@ -567,10 +597,14 @@ mod tests {
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
   case "$line" in
-    *'"initialize"'*) printf '{"id":1,"result":{}}\n' ;;
+    *'"initialize"'*) [ "$STATUS" = closed ] && exit 0
+      printf '{"id":1,"result":{}}\n' ;;
     *'"thread/start"'*) printf '%s\n' "$line" > "$0.thread"
       printf '{"id":2,"result":{"thread":{"id":"th-1"}}}\n' ;;
     *'"turn/start"'*) printf '{"id":%s,"result":{"turn":{"id":"t1"}}}\n' "$id"
+      # A child that keeps stderr open: the group goes with the server.
+      [ "$STATUS" = hang ] && { sleep 60 & exec sleep 60; }
+      printf '{"method":"thread/tokenUsage/updated","params":{"threadId":"th-1","turnId":"t1","tokenUsage":{"total":{"inputTokens":30,"cachedInputTokens":5,"outputTokens":4},"last":{"inputTokens":30,"cachedInputTokens":5,"outputTokens":4}}}}\n'
       printf '{"method":"item/completed","params":{"threadId":"th-1","turnId":"t1","item":{"id":"m1","type":"agentMessage","text":"PONG"}}}\n'
       printf '{"method":"turn/completed","params":{"threadId":"th-1","turn":{"id":"t1","status":"%s","error":{"message":"usage limit reached"}}}}\n' "$STATUS" ;;
   esac
@@ -605,7 +639,15 @@ done
         )
         .await
         .unwrap();
-        assert_eq!(parse_codex(&out).content, "PONG");
+        let answer = parse_codex(&out);
+        assert_eq!(
+            (
+                answer.content.as_str(),
+                answer.output_tokens,
+                answer.usage_available
+            ),
+            ("PONG", 4, true)
+        );
         let thread: Value = serde_json::from_str(
             &std::fs::read_to_string(dir.path().join("codex.thread")).unwrap(),
         )
@@ -627,6 +669,37 @@ done
         .await
         .unwrap_err();
         assert!(err.contains("usage limit reached"), "{err}");
+
+        // A server that leaves before it answers, and one that never answers:
+        // the second is killed with what it started, at the timeout.
+        let launch = codex_launch(dir.path(), &servers, "ping");
+        let err = codex_once(
+            &codex,
+            &env("closed"),
+            dir.path(),
+            launch,
+            Duration::from_secs(10),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("closed before it answered"), "{err}");
+        let launch = codex_launch(dir.path(), &servers, "ping");
+        let started = std::time::Instant::now();
+        let err = codex_once(
+            &codex,
+            &env("hang"),
+            dir.path(),
+            launch,
+            Duration::from_millis(500),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("timed out after 500ms"), "{err}");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     #[test]

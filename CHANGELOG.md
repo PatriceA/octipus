@@ -726,8 +726,8 @@ labels reflect blast radius, not contract guarantees.
 ### Fixed
 
 - **A failed Antigravity model call no longer ends as an empty answer.** From
-  `agy` 1.6.5 a failed step sends no text over ACP; a turn without any answer
-  now fails and says to run `agy` for the reason.
+  `agy` 1.6.5 a failed step sends no text over ACP; a turn in which the model
+  showed nothing at all now fails and says to run `agy` for the reason.
 - **Settings that hold lists or objects.** Advanced configuration showed some
   as "[object Object]", and typing in one turned the rules into plain text. They
   are now edited as JSON and checked first, and a value the server refuses no

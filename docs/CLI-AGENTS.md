@@ -1096,10 +1096,11 @@ for Octipus:
 
 - **A failed model call sends no text over ACP.** Before 1.6.5 the reason came
   as an answer starting with `⚠ agent executor error:`, and Octipus failed the
-  run with it. From 1.6.5 such a step sends nothing, so a turn that ends
-  without any answer now fails with "Antigravity ended the turn without an
-  answer"; run `agy` on the machine to see the reason. A turn that fails after
-  an earlier step answered can still look successful.
+  run with it. From 1.6.5 such a step sends nothing. A turn in which the
+  model showed nothing at all (no text, thought, tool call or output tokens)
+  now fails with "Antigravity ended the turn without an answer"; run `agy` on
+  the machine to see the reason. A turn that fails after the model had shown
+  something can still look successful.
 - **Children that start together share the MCP schema cache safely.** Older
   versions could lose the Octipus server's instructions when several `agy`
   processes started at once, as parallel child agents do.

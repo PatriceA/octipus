@@ -140,10 +140,18 @@ pub(crate) fn codex_app_thought(text: &str) -> Value {
 /// with Node's trace. `cli_agent_lifecycle` tests the app-server launch.
 const EXEC_RECORDED: [&str; 1] = ["codex-live-context"];
 
-/// Drops the launch from a trace of an [`EXEC_RECORDED`] case.
+/// Drops the launch from a trace of an [`EXEC_RECORDED`] case: the command
+/// line and stdin of each spawn, and the dump sections that show them. The
+/// prompts in the dumps do not depend on the transport and stay.
 pub(crate) fn exec_launch_dropped(trace: &mut Value) {
-    if let Some(dumps) = trace["log"].as_object_mut() {
-        dumps.remove("dumps");
+    for dump in trace["log"]["dumps"].as_array_mut().into_iter().flatten() {
+        if let Some(body) = dump["body"].as_str() {
+            let kept = body
+                .find("\n\n## stdinPrompt")
+                .or_else(|| body.find("\n\n## CLI args"))
+                .map_or(body, |at| &body[..at]);
+            dump["body"] = json!(kept);
+        }
     }
     for spawn in trace["spawns"].as_array_mut().into_iter().flatten() {
         if let Some(spawn) = spawn.as_object_mut() {

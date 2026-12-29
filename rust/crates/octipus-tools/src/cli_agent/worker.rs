@@ -590,13 +590,26 @@ pub async fn discover_codex_mcp_servers(
     working_directory: &Path,
     run_env: &Env,
 ) -> Result<Vec<super::args::NamedServer>, String> {
+    discover_codex_mcp_servers_of(Path::new("codex"), working_directory, run_env).await
+}
+
+/// [`discover_codex_mcp_servers`] with the `codex` the caller will start, so
+/// a configured binary path is listed by itself.
+///
+/// # Errors
+/// As [`discover_codex_mcp_servers`].
+pub async fn discover_codex_mcp_servers_of(
+    binary: &Path,
+    working_directory: &Path,
+    run_env: &Env,
+) -> Result<Vec<super::args::NamedServer>, String> {
     if !working_directory.is_absolute() {
         return Err(
             "Scoped Codex MCP discovery requires the absolute session working directory".into(),
         );
     }
-    // `codex` from the run's own PATH, as execFile resolves it.
-    let mut cmd = tokio::process::Command::new("codex");
+    // A bare `codex` from the run's own PATH, as execFile resolves it.
+    let mut cmd = tokio::process::Command::new(binary);
     cmd.args(["mcp", "list", "--json"])
         .current_dir(working_directory)
         .env_clear()
