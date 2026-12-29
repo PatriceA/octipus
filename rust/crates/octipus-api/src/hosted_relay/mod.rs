@@ -273,7 +273,8 @@ pub(crate) async fn push(
             return (0, dead);
         }
     };
-    let Ok(http) = client(Duration::from_secs(20)) else {
+    // Above the relay's worst case: four 8 s FCM calls (mint, send, mint, send).
+    let Ok(http) = client(POLL_TIMEOUT) else {
         return (0, dead);
     };
     // FCM data values are strings.
@@ -309,6 +310,12 @@ pub(crate) async fn push(
             | StatusCode::UNAUTHORIZED
             | StatusCode::FORBIDDEN => {
                 tracing::warn!(status = status.as_u16(), "relay push refused");
+                break;
+            }
+            // 502 without an FCM status: the relay cannot reach or log in to
+            // FCM, the same for every token.
+            StatusCode::BAD_GATEWAY if answer["fcm_status"].is_null() => {
+                tracing::warn!("relay push: the relay cannot reach FCM");
                 break;
             }
             s => tracing::warn!(

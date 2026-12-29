@@ -894,12 +894,14 @@ pub(crate) async fn put_push_token(
 /// `FcmPushService.sendToUser`: push `title`/`body`/`data` to every paired
 /// device of `user`, through Appwrite Messaging when configured, else FCM v1.
 /// Best effort like Node: failures are logged, never returned. Returns the
-/// number of accepted sends.
+/// number of accepted sends. Through the hosted relay, `relay_body` replaces
+/// `body` when given: the relay operator and Google see what passes there.
 pub(crate) async fn send_to_user(
     native: &Native,
     user: &str,
     title: &str,
     body: &str,
+    relay_body: Option<&str>,
     data: &Map<String, Value>,
 ) -> usize {
     let tokens: Vec<String> =
@@ -923,7 +925,8 @@ pub(crate) async fn send_to_user(
         Sender::Fcm(sa) => return fcm_send(native, sa, &tokens, title, body, data).await,
         Sender::Relay if crate::hosted_relay::push_on(native).await => {
             let (accepted, dead) =
-                crate::hosted_relay::push(native, &tokens, title, body, data).await;
+                crate::hosted_relay::push(native, &tokens, title, relay_body.unwrap_or(body), data)
+                    .await;
             drop_tokens(native, &dead).await;
             return accepted;
         }
@@ -1002,12 +1005,7 @@ async fn fcm_send(
             Ok(res) => {
                 let status = res.status().as_u16();
                 let detail = res.text().await.unwrap_or_default();
-                let gone = serde_json::from_str::<Value>(&detail).is_ok_and(|v| {
-                    v["error"]["details"]
-                        .as_array()
-                        .is_some_and(|d| d.iter().any(|d| d["errorCode"] == "UNREGISTERED"))
-                });
-                if status == 404 || gone {
+                if unregistered(&detail) {
                     dead.push(token.clone());
                 } else {
                     tracing::warn!(status, "FCM send rejected");
@@ -1018,6 +1016,16 @@ async fn fcm_send(
     }
     drop_tokens(native, &dead).await;
     accepted
+}
+
+/// FCM's explicit `UNREGISTERED`. Not a bare 404: a wrong `project_id` answers
+/// 404 for every token and must not wipe them all.
+fn unregistered(detail: &str) -> bool {
+    serde_json::from_str::<Value>(detail).is_ok_and(|v| {
+        v["error"]["details"]
+            .as_array()
+            .is_some_and(|d| d.iter().any(|d| d["errorCode"] == "UNREGISTERED"))
+    })
 }
 
 /// Deletes device tokens FCM reported as gone.
@@ -1066,6 +1074,14 @@ pub(crate) async fn delete_push_token(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_explicit_unregistered_drops_a_token() {
+        let gone = r#"{"error":{"status":"NOT_FOUND","details":[{"errorCode":"UNREGISTERED"}]}}"#;
+        assert!(unregistered(gone));
+        assert!(!unregistered(r#"{"error":{"status":"NOT_FOUND"}}"#));
+        assert!(!unregistered("Not Found"));
+    }
 
     #[test]
     fn own_push_setup_wins_over_the_relay() {

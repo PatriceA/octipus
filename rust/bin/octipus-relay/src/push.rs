@@ -23,7 +23,14 @@ const MAX_TITLE: usize = 200;
 const MAX_BODY: usize = 1000;
 const MAX_DATA: usize = 3 * 1024;
 const HOUR: Duration = Duration::from_hours(1);
-const TIMEOUT: Duration = Duration::from_secs(15);
+/// Per FCM call; a push makes at most four (mint, send, mint, send).
+const TIMEOUT: Duration = Duration::from_secs(8);
+
+/// The DER inside a PEM private key.
+fn pem_der(pem: &str) -> anyhow::Result<Vec<u8>> {
+    let b64: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
+    Ok(STANDARD.decode(b64.trim())?)
+}
 
 /// The relay's FCM sender.
 pub struct Push {
@@ -60,9 +67,12 @@ impl Push {
                 .map(str::to_owned)
                 .ok_or_else(|| anyhow::anyhow!("service account has no {k}"))
         };
+        let private_key = field("private_key")?;
+        ring::signature::RsaKeyPair::from_pkcs8(&pem_der(&private_key)?)
+            .map_err(|e| anyhow::anyhow!("service account private_key: {e}"))?;
         Ok(Self {
             client_email: field("client_email")?,
-            private_key: field("private_key")?,
+            private_key,
             project_id: field("project_id")?,
             token_uri: field("token_uri")
                 .unwrap_or_else(|_| "https://oauth2.googleapis.com/token".into()),
@@ -76,15 +86,20 @@ impl Push {
         })
     }
 
-    /// A cached OAuth access token, minted again 5 minutes before it expires.
-    async fn access_token(&self) -> Result<String, String> {
+    /// A cached OAuth access token, minted again 5 minutes before it expires
+    /// or when the cache still holds `failed` (a token FCM refused).
+    async fn access_token(&self, failed: Option<&str>) -> Result<String, ()> {
         let mut cached = self.access.lock().await;
         if let Some((t, until)) = cached.as_ref()
             && Instant::now() < *until
+            && failed != Some(t.as_str())
         {
             return Ok(t.clone());
         }
-        let (token, ttl) = self.mint().await?;
+        let (token, ttl) = self
+            .mint()
+            .await
+            .map_err(|e| tracing::error!(error = %e, "FCM: cannot mint an access token"))?;
         *cached = Some((
             token.clone(),
             Instant::now() + Duration::from_secs(ttl.saturating_sub(300)),
@@ -108,12 +123,7 @@ impl Push {
             .to_string(),
         );
         let input = format!("{header}.{claims}");
-        let b64: String = self
-            .private_key
-            .lines()
-            .filter(|l| !l.starts_with("-----"))
-            .collect();
-        let der = STANDARD.decode(b64.trim()).map_err(|e| e.to_string())?;
+        let der = pem_der(&self.private_key).map_err(|e| e.to_string())?;
         let key = ring::signature::RsaKeyPair::from_pkcs8(&der).map_err(|e| e.to_string())?;
         let mut sig = vec![0; key.public().modulus_len()];
         key.sign(
@@ -146,6 +156,38 @@ impl Push {
             token.to_owned(),
             body["expires_in"].as_u64().unwrap_or(3600),
         ))
+    }
+
+    /// One `messages:send`; a 401 (revoked or expired token) is retried once
+    /// with a fresh token. `Err` says why there is no FCM answer.
+    async fn fcm(
+        &self,
+        mut access: String,
+        message: &Value,
+    ) -> Result<reqwest::Response, &'static str> {
+        let url = format!(
+            "{}/v1/projects/{}/messages:send",
+            self.fcm_base, self.project_id
+        );
+        let mut retried = false;
+        loop {
+            let res = self
+                .http
+                .post(&url)
+                .bearer_auth(&access)
+                .json(message)
+                .send()
+                .await
+                .map_err(|_| "FCM unreachable")?;
+            if res.status() != StatusCode::UNAUTHORIZED || retried {
+                return Ok(res);
+            }
+            retried = true;
+            access = self
+                .access_token(Some(&access))
+                .await
+                .map_err(|()| "FCM authentication failed")?;
+        }
     }
 
     /// Counts one push against the instance's hourly budget; `false` when spent.
@@ -200,24 +242,44 @@ pub(crate) async fn send(
             "title ≤ 200 characters, body ≤ 1000, data ≤ 3 KiB",
         ));
     }
+    // A device token belongs to the first instance that pushes to it, until
+    // it is unregistered or idle for 30 days: one instance cannot push to
+    // devices paired with another (docs/RELAY.md).
+    let token_hash = crate::hash(&b.token);
+    let owned = sqlx::query(
+        "INSERT INTO push_token_owner (token_sha256, instance_id) VALUES ($1, $2::uuid)
+         ON CONFLICT (token_sha256) DO UPDATE SET instance_id = EXCLUDED.instance_id, seen_at = now()
+         WHERE push_token_owner.instance_id = EXCLUDED.instance_id
+            OR push_token_owner.seen_at < now() - interval '30 days'
+         RETURNING 1",
+    )
+    .bind(&token_hash)
+    .bind(&i.id)
+    .fetch_optional(&relay.db)
+    .await?;
+    if owned.is_none() {
+        tracing::warn!(instance_id = %i.id, "push to a device of another instance refused");
+        return Err(Error::Forbidden(
+            "this device token belongs to another instance",
+        ));
+    }
     let per_hour: i64 = sqlx::query_scalar(
-        "SELECT COALESCE((limits->>'push_per_hour')::bigint, $2) FROM instances WHERE id = $1::uuid",
+        "SELECT (limits->>'push_per_hour')::bigint FROM instances WHERE id = $1::uuid",
     )
     .bind(&i.id)
-    .bind(DEFAULT_PUSH_PER_HOUR)
-    .fetch_one(&relay.db)
-    .await?;
+    .fetch_optional(&relay.db)
+    .await?
+    .flatten()
+    .unwrap_or(DEFAULT_PUSH_PER_HOUR)
+    .max(0);
+    // Minted before counting: an FCM auth outage spends no budget.
+    let Ok(access) = push.access_token(None).await else {
+        return Ok(answer(StatusCode::BAD_GATEWAY, "FCM authentication failed"));
+    };
     if !push.take(&i.id, per_hour) {
         tracing::warn!(instance_id = %i.id, "push limit reached");
         return Err(Error::TooMany("push limit per hour reached"));
     }
-    let access = match push.access_token().await {
-        Ok(t) => t,
-        Err(e) => {
-            tracing::error!(error = %e, "FCM: cannot mint an access token");
-            return Ok(answer(StatusCode::BAD_GATEWAY, "FCM authentication failed"));
-        }
-    };
     let mut notification = json!({ "title": b.title });
     if !b.body.is_empty() {
         notification["body"] = b.body.into();
@@ -227,37 +289,28 @@ pub(crate) async fn send(
         "android": { "priority": "high" },
         "apns": { "payload": { "aps": { "sound": "default", "interruption-level": "time-sensitive" } } },
     }});
-    let res = push
-        .http
-        .post(format!(
-            "{}/v1/projects/{}/messages:send",
-            push.fcm_base, push.project_id
-        ))
-        .bearer_auth(access)
-        .json(&message)
-        .send()
-        .await;
-    let res = match res {
+    let res = match push.fcm(access, &message).await {
         Ok(r) => r,
-        Err(e) => {
-            tracing::warn!(instance_id = %i.id, error = %e.without_url(), "FCM unreachable");
-            return Ok(answer(StatusCode::BAD_GATEWAY, "FCM unreachable"));
+        Err(why) => {
+            tracing::warn!(instance_id = %i.id, why, "FCM call failed");
+            return Ok(answer(StatusCode::BAD_GATEWAY, why));
         }
     };
     let status = res.status();
     if status.is_success() {
         return Ok(Json(json!({ "ok": true })).into_response());
     }
-    if status == StatusCode::UNAUTHORIZED {
-        *push.access.lock().await = None;
-    }
     let detail: Value = res.json().await.unwrap_or_default();
-    let gone = status == StatusCode::NOT_FOUND
-        || detail["error"]["status"] == "NOT_FOUND"
-        || detail["error"]["details"]
-            .as_array()
-            .is_some_and(|d| d.iter().any(|d| d["errorCode"] == "UNREGISTERED"));
+    // Only FCM's explicit UNREGISTERED: a plain 404 (a wrong project id, say)
+    // must never make instances wipe their device tokens.
+    let gone = detail["error"]["details"]
+        .as_array()
+        .is_some_and(|d| d.iter().any(|d| d["errorCode"] == "UNREGISTERED"));
     if gone {
+        sqlx::query("DELETE FROM push_token_owner WHERE token_sha256 = $1")
+            .bind(&token_hash)
+            .execute(&relay.db)
+            .await?;
         tracing::info!(instance_id = %i.id, "push token unregistered");
         return Ok(Json(json!({ "unregistered": true })).into_response());
     }

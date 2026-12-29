@@ -421,7 +421,7 @@ async fn me(
     .await?;
     Ok(Json(json!({
         "instance_id": i.id, "name": name, "created_at": created,
-        "last_poll_at": last, "queued": queued,
+        "last_poll_at": last, "queued": queued, "push": relay.push.is_some(),
     })))
 }
 

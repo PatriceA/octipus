@@ -49,7 +49,7 @@ fn on_screen(clients: &[ConnectionContext], session: &str, now: i64) -> bool {
 }
 
 /// What the push says below its heading.
-fn body(title: Option<&str>, level: Option<i16>) -> String {
+pub(crate) fn body(title: Option<&str>, level: Option<i16>) -> String {
     match title.map(str::trim).filter(|t| !t.is_empty()) {
         Some(title) if level.is_none_or(|l| l <= 1) => {
             title.chars().take(TITLE_MAX_CHARS).collect()
@@ -118,7 +118,7 @@ pub(crate) fn turn_ended(
             data.insert("workspaceId".to_owned(), workspace.into());
         }
         let body = body(title.as_deref(), level);
-        crate::routes::devices::send_to_user(native, &user, heading, &body, &data).await;
+        crate::routes::devices::send_to_user(native, &user, heading, &body, None, &data).await;
     });
 }
 

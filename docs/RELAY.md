@@ -93,11 +93,30 @@ service account in the vault always wins, and the relay is not called. When
 Firebase reports a device token as no longer registered, the relay says so
 and your install deletes the token, as it does with an own service account.
 
-Limits per install: 300 pushes an hour (the operator can change this), a
+Limits per install: 300 pushes an hour (the operator can change this; the
+count is kept per relay process and starts over when the relay restarts), a
 title of at most 200 characters, a body of at most 1000 characters and at
 most 3 KiB of data. A push over a limit is refused, never silently dropped.
-The relay does not log device tokens, titles or bodies, and Octipus pushes
-carry no answer content, only that something is waiting.
+
+What the relay sees: the relay operator and Google see each push's title and
+body in transit, which for Octipus means a chat's title. Neither is logged
+or stored by the relay, and neither is the device token. Pushes carry no
+answer content, and approval pushes sent through the relay carry only the
+chat title, not the tool call that waits for approval (with an own Firebase
+or Appwrite setup they still show it).
+
+Device tokens are bound to installs. FCM device tokens are not secrets in
+the strict sense: anyone who learns one could otherwise use the relay to
+push to that phone. The relay therefore records which install first pushed
+to a token (as a SHA-256, not the token) and refuses pushes from any other
+install with 403. The binding ends when Firebase reports the token as
+unregistered, when the install leaves the relay, or after 30 days without a
+push to it. A phone that is paired with a second install on the same relay
+gets pushes from that install only once the first binding has ended.
+
+When `relay.push` is on and the install is enrolled, the install tells the
+app that push is configured. It may still not deliver, for example when the
+relay has no service account; the install's log then says why.
 
 Relay operators turn push on by pointing `FCM_SERVICE_ACCOUNT_FILE` at the
 service-account JSON of the app's Firebase project (a role with only
