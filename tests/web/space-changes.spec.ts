@@ -219,6 +219,24 @@ test('a list that fails to load is an error, not an empty list', async ({ authen
   await expect(page.getByRole('list', { name: 'Open changes' })).toBeVisible();
 });
 
+for (const [role, offered] of [['owner', 1], ['editor', 1], ['commenter', 0]] as const) {
+  test(`the launcher offers the changes to approve ${offered ? 'to' : 'not to'} an ${role}`.replace('an c', 'a c'), async ({ authenticatedPage: page }) => {
+    const space = { id: SPACE_ID, name: 'Launch', slug: 'launch', role, memberCount: 3, archivedAt: null, createdBy: 'u9', createdAt: '2026-12-28T10:00:00.000Z', funding: 'own' };
+    await page.addInitScript(id => localStorage.setItem('octipus.activeWorkspace', id), SPACE_ID);
+    await open(page, '', change());
+    await page.route('**/api/spaces', route => json(route, 200, { spaces: [space] }));
+    await page.route(`**/api/spaces/${SPACE_ID}`, route => json(route, 200, space));
+    await page.reload();
+    await expect(page.getByRole('list', { name: 'Open changes' })).toBeVisible();
+    await page.keyboard.press('Control+k');
+    const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
+    await launcher.getByRole('searchbox', { name: 'Search destinations' }).fill('rooms');
+    await expect(launcher.getByText('Rooms', { exact: true }).first()).toBeVisible();
+    await launcher.getByRole('searchbox', { name: 'Search destinations' }).fill('changes to approve');
+    await expect(launcher.getByText('Changes to approve')).toHaveCount(offered);
+  });
+}
+
 test('a notification leads to the change', async ({ authenticatedPage: page }) => {
   await open(page, '', change());
   await page.route('**/api/notifications**', route => json(route, 200, { unread: 1, total: 1, notifications: [{
