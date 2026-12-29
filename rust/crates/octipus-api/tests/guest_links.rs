@@ -856,18 +856,24 @@ async fn addresses_that_are_keys_are_removed() {
     let (_pg, pool, app) = setup().await;
     let (_, guest) = link(&app, Value::Null).await;
     let key = "Kk0_-".repeat(9)[..43].to_owned();
+    let short = &key[..32];
+    let hex = "0f9a".repeat(16);
+    let view = "eyJhbGciOiJIUzI1NiJ9.eyJhaWQiOiJ4In0.c2lnbmF0dXJlc2lnbmF0dXJl";
     let addresses = [
-        format!("https://o.example/join/{key}"),
-        format!("https://o.example/login?returnTo=%2Fjoin%2F{key}"),
-        format!("https://o.example/api/invites/{key}"),
-        format!("https://o.example/a/quarterly-board?t={key}"),
+        format!("https://o.example/join/{hex}"),
+        format!("_https://o.example/join/{hex}_"),
+        format!("https://o.example/login?returnTo=%2Fjoin%2F{hex}"),
+        format!("https://o.example/api/invites/{hex}."),
+        format!("https://o.example/a/quarterly-board?t={hex}"),
+        format!("(https://o.example/x?vt={view})"),
         "https://o.example/__artifacts__/a/salary-board/embed".to_owned(),
-        format!("https://o.example/api/media/public/{key}"),
+        "o.example/a/plain-host localhost:3000/a/local-board [link](/a/linked-board)".to_owned(),
+        format!("https://o.example/api/media/public/{short}"),
         format!("https://o.example/guest/{key}"),
         format!("https://o.example/guest#{key}"),
         format!("https://o.example/login?returnTo=%2Fguest%23{key}"),
         format!("/api/guest/{key}"),
-        format!("https://o.example/forms/{key}"),
+        format!("https://o.example/forms/{short}"),
         format!("https://o.example/api/feeds/calendar/{key}.ics"),
     ]
     .join("\n");
@@ -876,14 +882,27 @@ async fn addresses_that_are_keys_are_removed() {
     message(&pool, CHAT, "assistant", &answer, Some("a"), json!({})).await;
     sqlx::query("UPDATE sessions SET title = $2 WHERE id = $1::uuid")
         .bind(CHAT)
-        .bind(format!("join https://o.example/join/{}", &key[..30]))
+        // Cut off, as a title made from a long first message is.
+        .bind(format!(
+            "please join us: https://o.example/join/{}",
+            &hex[..40]
+        ))
         .execute(&pool)
         .await
         .unwrap();
     let (status, body, _) = send(&app, "GET", &guest, None, Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let text = body.to_string();
-    for hidden in [&key[..16], "quarterly-board", "salary-board"] {
+    for hidden in [
+        &key[..16],
+        &hex[..16],
+        "eyJhbGci",
+        "quarterly-board",
+        "salary-board",
+        "plain-host",
+        "local-board",
+        "linked-board",
+    ] {
         assert!(!text.contains(hidden), "{hidden} in {text}");
     }
     assert!(
@@ -1128,4 +1147,165 @@ async fn the_owner_hears_once_of_each_batch_of_guest_messages() {
     let (status, body, _) = send(&app, "POST", &second, None, json!({ "content": "again" })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(told().await, [one.clone(), one]);
+}
+
+#[tokio::test]
+async fn a_prompt_nobody_typed_is_not_shown() {
+    let (_pg, pool, app) = setup().await;
+    let (_, guest) = link(&app, Value::Null).await;
+    let digest = "## While you were away (since 2026-12-01 10:00 UTC)\n\nprivate-run";
+    for (content, metadata) in [
+        (
+            "Nightly private-prompt",
+            json!({"trigger": "user", "automated": true}),
+        ),
+        (
+            "Set up private-run",
+            json!({"trigger": "user", "synthetic": true}),
+        ),
+        // Stored before the mark was kept: its away digest is still known.
+        (digest, json!({"trigger": "user"})),
+    ] {
+        message(&pool, CHAT, "user", content, None, metadata).await;
+    }
+    message(
+        &pool,
+        CHAT,
+        "assistant",
+        "The build passes.",
+        Some("a"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        words(&app, &guest).await,
+        [BEFORE[0], BEFORE[1], "The build passes."]
+    );
+    let digest = digest.replace('\n', " ");
+    assert_eq!(title(&app, &pool, &guest, &digest).await, Value::Null);
+}
+
+#[tokio::test]
+async fn thoughts_with_one_tag_or_nested_tags_are_not_shown() {
+    let (_pg, pool, app) = setup().await;
+    let (_, guest) = link(&app, Value::Null).await;
+    // Answers that show the tags as code keep every word.
+    let kept = [
+        "Models write `</think>` after their thoughts.",
+        "A parser:\n```\n<think>\nexample\n</think>\n```\nDone.",
+        "~~~xml\n</thinking>\n~~~",
+        "Write ``a ` </think>`` to close, then go on.",
+    ];
+    for content in [
+        // The opening tag was in the prompt.
+        "private-reasoning with `code`.</think>Answer one.",
+        "Answer two.\n\n<think>private-late",
+        "<think>a<think>private-nested</think>private-after</think>Answer three.",
+        "<reasoning>private-why</reasoning>Answer four.",
+        "Answer `five`. <thinking>private `tick</thinking>",
+    ]
+    .iter()
+    .chain(&kept)
+    {
+        message(&pool, CHAT, "assistant", content, Some("a"), json!({})).await;
+    }
+    let mut shown = vec![
+        BEFORE[0],
+        BEFORE[1],
+        "Answer one.",
+        "Answer two.",
+        "Answer three.",
+        "Answer four.",
+        "Answer `five`.",
+    ];
+    shown.extend(kept);
+    assert_eq!(words(&app, &guest).await, shown);
+}
+
+#[tokio::test]
+async fn a_guests_text_keeps_the_signs_it_is_written_with() {
+    let (_pg, pool, app) = setup().await;
+    let (_, guest) = link(&app, Value::Null).await;
+    let stored = |content: String| {
+        let (app, pool, guest) = (&app, &pool, &guest);
+        async move {
+            exec(pool, "DELETE FROM session_guest_messages").await;
+            // More posts than a link takes in a minute.
+            exec(
+                pool,
+                "DELETE FROM kv_store WHERE key LIKE 'ratecount:guest:link:%'",
+            )
+            .await;
+            let (status, body, _) =
+                send(app, "POST", guest, None, json!({ "content": content })).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            sqlx::query_scalar::<_, String>("SELECT content FROM session_guest_messages")
+                .fetch_one(pool)
+                .await
+                .unwrap()
+        }
+    };
+    for text in [
+        // Persian with a non-joiner, Hindi with a joiner, a direction mark.
+        "می\u{200c}روم क्\u{200d}ष עברית \u{200f}(1)",
+        // A family, a rainbow flag, a keycap, an ideograph's variant.
+        "👨\u{200d}👩\u{200d}👧 🏳\u{fe0f}\u{200d}🌈 1\u{fe0f}\u{20e3} 葛\u{e0100}",
+        // The flag of Scotland.
+        "🏴\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
+    ] {
+        assert_eq!(stored(text.to_owned()).await, text);
+    }
+    for (sent, kept) in [
+        // Tags that are no flag say words nobody sees.
+        ("🏴\u{e0069}\u{e0067}\u{e006e}\u{e007f}!", "🏴!"),
+        ("a\u{200c}\u{200d}\u{200c}\u{200d}b", "a\u{200c}b"),
+        ("x\u{fe00}\u{fe01}\u{e0101}y", "xy"),
+        ("❤\u{fe0f}\u{fe01}\u{fe02}", "❤\u{fe0f}"),
+        ("go\u{e0141}\u{e0142} \u{200d}on", "go on"),
+    ] {
+        assert_eq!(stored(sent.to_owned()).await, kept, "{sent:?}");
+    }
+    let (status, _, _) = send(
+        &app,
+        "POST",
+        &guest,
+        None,
+        json!({ "content": "\u{200d}\u{200c}\u{200f}\u{fe0f}" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn paths_in_an_answer_are_not_taken_for_addresses() {
+    let (_pg, pool, app) = setup().await;
+    let (_, guest) = link(&app, Value::Null).await;
+    let answer = "Edit app/forms/registration_form.rb and components/forms/ContactFormFields.tsx,\n\
+                  then tests/fixtures/a/input, ./a/input and components/guest/GuestLinkSettingsPanel.tsx.\n\
+                  See docs/join/getting-started-with-spaces.md and `?t=relative_time_window`.\n\
+                  https://git.example/o/r/blob/main/tests/fixtures/a/input";
+    message(&pool, CHAT, "assistant", answer, Some("a"), json!({})).await;
+    assert_eq!(words(&app, &guest).await, [BEFORE[0], BEFORE[1], answer]);
+    let stored = "fix app/forms/registration_form";
+    assert_eq!(title(&app, &pool, &guest, stored).await, json!(stored));
+}
+
+#[tokio::test]
+async fn a_companion_maintenance_chat_is_not_shared() {
+    let (_pg, pool, app) = setup().await;
+    let (_, guest) = link(&app, Value::Null).await;
+    exec(
+        &pool,
+        &format!(
+            "UPDATE sessions SET context = '{{\"companionMaintenance\":{{\"binding\":\"b\"}}}}'
+              WHERE id = '{CHAT}'"
+        ),
+    )
+    .await;
+    let (status, _, _) = send(&app, "GET", &guest, None, Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = send(&app, "POST", &guest, None, json!({ "content": "hi" })).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body, _) = send(&app, "POST", &links(CHAT), Some("alice"), Value::Null).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 }

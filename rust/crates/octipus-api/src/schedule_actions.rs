@@ -1269,7 +1269,8 @@ pub(crate) async fn spawn_agent(
 }
 
 /// The `complete` event's result of `agent_id` once it ends (30 min at most).
-/// Store what a directly spawned worker was asked and answered in its session.
+/// Store what a directly spawned worker was asked and answered in its session:
+/// a prompt nobody typed, and an agent's answer (`directReply`).
 async fn record_exchange(
     db: &PgPool,
     session: &str,
@@ -1282,7 +1283,8 @@ async fn record_exchange(
         sqlx::query(
             "INSERT INTO messages (session_id, role, content, metadata, created_at)
              VALUES ($1::uuid, $2::message_role, $3,
-                     CASE WHEN $2 = 'user' THEN '{\"automated\":true}'::jsonb ELSE '{}' END,
+                     CASE WHEN $2 = 'user' THEN '{\"automated\":true}'::jsonb
+                          ELSE '{\"directReply\":true}' END,
                      clock_timestamp())",
         )
         .bind(session)

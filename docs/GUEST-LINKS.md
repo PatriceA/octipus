@@ -35,14 +35,24 @@ It never shows:
   in the title). An answer that names a file in its own words is shown as is;
 - what a monitor observed: its wake-ups and its notices (the agent's answer to
   a wake-up is an answer like any other);
+- prompts you did not type, such as a routine's and its away digest (the
+  agent's answer to one is an answer like any other). A routine's prompt stored
+  by an earlier version carries no mark and is shown, unless it starts with the
+  away digest;
 - slash commands (`/models`, `/cost`, `/status` …) and their replies, nor a
   usage limit's refusal or a Companion report;
-- the agent's thoughts (`<think>` blocks included), system messages or
-  internal notes;
+- the agent's thoughts, system messages or internal notes. In an answer,
+  what `<think>`, `<thinking>` or `<reasoning>` tags enclose is left out, and so
+  is everything before a closing tag that has no opening one, or after an
+  opening tag never closed. An answer that writes about these tags keeps its
+  words if it puts them in backticks or a code block;
 - settings, models, the workspace, or who you are;
 - addresses that are keys: invite, form, calendar feed, public media and other
   guest links, artifact share tokens and the name in an artifact's address are
-  replaced by `[removed]` in messages and the title. Other secrets written in the chat's words are
+  replaced by `[removed]` in messages and the title. A key is known by its
+  shape and the address it stands in, so a file path such as
+  `app/forms/registration_form.rb` is shown; a key written by itself, or
+  altered, is not recognised. Other secrets written in the chat's words are
   shown as written.
 
 The page loads no images from the chat and sends no referrer, so the link does
@@ -54,10 +64,13 @@ and the server lets no page frame it (`X-Frame-Options: DENY`).
 Under the chat, a guest can leave a name (optional, up to 60 characters) and a
 message (up to 4,000 characters of text; every kind of line break is kept as
 an ordinary one, and other control characters are refused). Characters that
-show as nothing or reorder the text (zero width, direction overrides, Unicode
-tags) are taken out of the name and the message, so you see all that the agent
-would read; this also splits emoji joined with a zero-width joiner. A chat
-holds at most 10 messages waiting for you, whichever link they came through.
+show as nothing or reorder the text are taken out of the name and the message,
+so that nothing is hidden in what the agent would read: zero-width spaces,
+direction overrides and isolates, Unicode tags and runs of invisible
+characters. Those that writing needs stay, one at a time: joiners (Persian,
+Indic scripts, emoji), variation selectors, direction marks and the flags of
+England, Scotland and Wales. A chat holds at most 10 messages waiting for you,
+whichever link they came through.
 
 You get one notification when the first message of a batch arrives, with a
 link to the chat. The chat's header shows **1 guest message**. The button opens
@@ -100,7 +113,7 @@ Your own personal chats. These cannot be shared:
   someone who has left it;
 - rooms, a group channel's conversation (a Telegram group, for example) and a
   remote space's room, since their words are not only yours;
-- Companion's own supervisor chat;
+- Companion's own supervisor chat and its maintenance sessions;
 - chats at protection level 3 or higher, or labelled secret
   ([PROTECTION-LEVELS.md](PROTECTION-LEVELS.md)).
 

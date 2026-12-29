@@ -68,6 +68,8 @@ const FIRST_PAGE: i64 = 100;
 const NEXT_PAGE: i64 = 200;
 /// How the web app and quick ask word a message made of files only.
 const FILES_ONLY: &str = "Attached: ";
+/// How a routine's prompt with the away digest begins.
+const AWAY_DIGEST: &str = "## While you were away (since ";
 
 fn iso(column: &str) -> String {
     format!(r#"to_char({column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')"#)
@@ -475,15 +477,21 @@ fn guests_words(sent: &str) -> String {
 
 /// The rows of chat `$1` a guest is shown, an allow-list: the owner's own
 /// messages, the guests' messages the owner sent, and the answers of an agent
-/// or a side question. No slash command and no reply to one (nor a limit's
-/// refusal or a Companion report, which no agent wrote either). Never a
-/// monitor's wake-up or notice, which carry what its tools observed; a wake-up stopped by a limit or the input guard is stored without
+/// or a side question. Not a prompt marked `automated`, as a schedule's is, nor
+/// one that starts with the away digest, as rows stored before the mark do. No
+/// slash command and no reply to one (nor a limit's refusal or a Companion
+/// report, which no agent wrote either). Never a monitor's wake-up or notice,
+/// which carry what its tools observed; a wake-up stopped by a limit or the
+/// input guard is stored without
 /// its trigger, so its opening words are matched too.
 const WORDS: &str = r"m.session_id = $1::uuid AND m.role IN ('user', 'assistant')
     AND coalesce(m.metadata->>'visibility', 'visible') <> 'internal'
     AND coalesce(m.content, '') <> ''
     AND NOT coalesce(m.metadata, '{}'::jsonb) ? 'monitorNotice'
     AND ((m.role = 'user' AND coalesce(m.metadata->>'trigger', 'user') IN ('user', 'guest')
+              AND coalesce(m.metadata->>'automated', 'false') <> 'true'
+              AND m.metadata->>'synthetic' IS NULL
+              AND m.content !~ '^## While you were away \(since '
               AND m.content !~ '^Monitor wake-up \([0-9a-f-]{36}\)'
               AND m.content !~ '^\s*/[A-Za-z][A-Za-z0-9_-]*(\s|$)')
          OR (m.role = 'assistant'
@@ -500,10 +508,13 @@ const ONE_PERSON: &str = "s.group_channel_id IS NULL
         IN ('null'::jsonb, 'false'::jsonb, '0'::jsonb, '\"\"'::jsonb)";
 
 /// Not Companion's supervisor chat, now or before (as its threads tell them
-/// apart): it holds what Companion watched across the owner's work.
+/// apart), nor one of its maintenance sessions: they hold what Companion
+/// watched across the owner's work.
 const NOT_COMPANION: &str = "NOT EXISTS (SELECT 1 FROM companion_settings c
         WHERE c.supervisor_session_id = s.id)
     AND coalesce(s.context->'companionSupervisor', 'false'::jsonb)
+        IN ('false'::jsonb, 'null'::jsonb)
+    AND coalesce(s.context->'companionMaintenance', 'false'::jsonb)
         IN ('false'::jsonb, 'null'::jsonb)";
 
 /// The link whose token the request carries, while it may be used. A link that was never made, was
@@ -714,9 +725,7 @@ fn shown_text(role: &str, content: &str, files: bool) -> Option<String> {
             Some(at) if content.ends_with('_') => &content[..at],
             _ => content,
         };
-        let text = THINKING.replace_all(text, "");
-        // A turn stopped while it thought leaves the block open.
-        UNCLOSED_THINKING.replace(&text, "").into_owned()
+        without_thoughts(text)
     } else {
         // A message of files only says their names, as the client knew them:
         // not always as the stored files are called.
@@ -725,7 +734,7 @@ fn shown_text(role: &str, content: &str, files: bool) -> Option<String> {
         }
         senders_words(&ATTACHED_LINE.replace_all(content, ""))
     };
-    let text = redacted(&text);
+    let text = redacted(&text, false);
     let text = text.trim();
     (!text.is_empty()).then(|| text.chars().take(MAX_SHOWN_CHARS).collect())
 }
@@ -734,29 +743,109 @@ fn shown_text(role: &str, content: &str, files: bool) -> Option<String> {
 /// message, so what Octipus added to that one is taken out here too.
 fn shown_title(title: &str) -> Option<String> {
     // Made from a message of files only, it lists their names, cut off or not.
-    if title.starts_with(FILES_ONLY) {
+    if title.starts_with(FILES_ONLY) || title.starts_with(AWAY_DIGEST) {
         return None;
     }
+    // A title made from a message is its first 80 units.
+    let cut = title.encode_utf16().count() >= 72;
     let title = senders_words(title);
     // A file an older client named in the message: the line breaks are gone.
     let title = title
         .split_once("Attached file: ")
         .map_or(title.as_str(), |(before, _)| before);
-    let title = redacted(without_cut_route(title));
+    let title = redacted(without_cut_route(title), cut);
     let title = title.trim();
     (!title.is_empty()).then(|| title.to_owned())
 }
 
-static THINKING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?is)<think(?:ing)?>.*?</think(?:ing)?>")
+/// A thought's tag, or what may open code: a run of backticks or tildes.
+static THOUGHT_OR_CODE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)<(/?)(?:think|thinking|reasoning)\s*>|`+|~{3,}")
         .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
 });
 
-/// A block never closed, only at the start: an answer may name the tag.
-static UNCLOSED_THINKING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?is)^\s*<think(?:ing)?>.*")
-        .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
-});
+/// Where the code opened by `run` at `at` ends. A fence (three or more at the
+/// start of a line) ends at a line of as many or more; backticks elsewhere at
+/// the next run of as many in the same paragraph. `None`: nothing closes it.
+fn code_end(text: &str, at: usize, run: &str) -> Option<usize> {
+    let mark = run.chars().next()?;
+    let after = at + run.len();
+    let line_start = |at: usize| {
+        let before = &text[..at];
+        let line = &before[before.rfind('\n').map_or(0, |i| i + 1)..];
+        line.len() <= 3 && line.bytes().all(|b| b == b' ')
+    };
+    if run.len() >= 3 && line_start(at) {
+        for (i, _) in text[after..].match_indices(run) {
+            let close = after + i;
+            let rest = text[close..].trim_start_matches(mark);
+            let line_end = rest.split('\n').next().unwrap_or_default();
+            if line_start(close) && line_end.trim().is_empty() {
+                return Some(text.len() - rest.len());
+            }
+        }
+    }
+    if mark != '`' {
+        return None;
+    }
+    let mut from = after;
+    while let Some(i) = text[from..].find(mark) {
+        let close = from + i;
+        // A blank line holds no backtick, so it lies between two runs.
+        let between: Vec<&str> = text[from..close].split('\n').collect();
+        if between.len() > 2
+            && between[1..between.len() - 1]
+                .iter()
+                .any(|line| line.trim().is_empty())
+        {
+            return None;
+        }
+        from = text.len() - text[close..].trim_start_matches(mark).len();
+        if from - close == run.len() {
+            return Some(from);
+        }
+    }
+    None
+}
+
+/// An answer without the thoughts a model wrote into it: what its think tags
+/// enclose, nested ones too; all before a closing tag with no opening one (the
+/// prompt held that); all after one never closed (a stopped turn). Tags in
+/// code are the answer's own words.
+fn without_thoughts(text: &str) -> String {
+    let mut out = String::new();
+    let (mut depth, mut copied, mut at) = (0_usize, 0, 0);
+    while let Some(found) = THOUGHT_OR_CODE.captures_at(text, at) {
+        let Some(token) = found.get(0) else {
+            break;
+        };
+        at = token.end();
+        let Some(slash) = found.get(1) else {
+            // A thought's backticks hide nothing: its closing tag counts.
+            if depth == 0
+                && let Some(end) = code_end(text, token.start(), token.as_str())
+            {
+                at = end;
+            }
+            continue;
+        };
+        if slash.is_empty() {
+            if depth == 0 {
+                out.push_str(&text[copied..token.start()]);
+            }
+            depth += 1;
+        } else if depth == 0 {
+            out.clear();
+        } else {
+            depth -= 1;
+        }
+        copied = token.end();
+    }
+    if depth == 0 {
+        out.push_str(&text[copied..]);
+    }
+    out
+}
 
 /// Files named in the text by an older client (`Attached file: <path>`).
 static ATTACHED_LINE: LazyLock<Regex> = LazyLock::new(|| {
@@ -766,18 +855,100 @@ static ATTACHED_LINE: LazyLock<Regex> = LazyLock::new(|| {
 
 /// Addresses that are themselves the key to a file, form, space, chat or
 /// account, up to the key: an invite is `/join/<token>`, also inside a sign-in
-/// address's `returnTo`.
+/// address's `returnTo`. Only a key of the route's own shape ([`is_key`]) is
+/// taken for one, so `app/forms/registration_form.rb` stays a path.
 static SECRET_ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(/api/media/public/|/api/feeds/calendar/|/invites/|/join/|%2[Ff]join%2[Ff]|/forms/|/guest/|(?:/|%2[Ff])guest(?:#|%23))[A-Za-z0-9._~%+=-]{16,}",
+        r"(/api/media/public/|/api/feeds/calendar/|/invites/|/join/|%2[Ff]join%2[Ff]|/forms/|/guest/|(?:/|%2[Ff])guest(?:#|%23))([A-Za-z0-9_-]{16,})",
     )
     .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
 });
 
 /// A share link's token in a query, whatever the address before it.
 static SHARE_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"([?&](?:t|vt)=)[A-Za-z0-9._~%+=-]{16,}")
+    Regex::new(r"([?&](?:t|vt)=)([A-Za-z0-9._-]{16,})")
         .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+});
+
+/// Whether `run` is a key of `length` characters (hexadecimal ones, with
+/// `hex`), `after` which only punctuation that a key may hold follows. With
+/// `cut`, the start of one counts too: a title ends where it was cut.
+fn is_key(run: &str, length: usize, hex: bool, after: &str, cut: bool) -> bool {
+    let fits = |key: &str| !hex || key.bytes().all(|c| c.is_ascii_hexdigit());
+    match run.split_at_checked(length) {
+        Some((key, rest)) => fits(key) && rest.bytes().all(|c| after.as_bytes().contains(&c)),
+        None => cut && fits(run),
+    }
+}
+
+/// `text` without the keys in its addresses. A space's invite and an
+/// artifact's share link hold 64 hexadecimal characters, a form's and a public
+/// file's 32 of base64url, a calendar feed's and a guest link's 43; a view
+/// token is a JWT. `cut`: `text` was cut off.
+fn without_keys(text: &str, cut: bool) -> String {
+    let at_end =
+        |found: &regex::Captures<'_>| cut && found[0].len() + found_at(found) == text.len();
+    let text_keys = SECRET_ADDRESS.replace_all(text, |found: &regex::Captures<'_>| {
+        let route = &found[1];
+        let (length, hex) = match route {
+            "/forms/" | "/api/media/public/" => (32, false),
+            "/api/feeds/calendar/" => (43, false),
+            // `/guest#<token>`, as a link is, or as older ones were.
+            _ if route.contains("guest") => (43, false),
+            _ => (64, true),
+        };
+        if is_key(&found[2], length, hex, "_-", at_end(found)) {
+            format!("{route}[removed]")
+        } else {
+            found[0].to_owned()
+        }
+    });
+    let end = text_keys.len();
+    SHARE_TOKEN
+        .replace_all(&text_keys, |found: &regex::Captures<'_>| {
+            let (query, run) = (&found[1], &found[2]);
+            let cut = cut && found_at(found) + found[0].len() == end;
+            let view = run.starts_with("eyJ") && (cut || run.matches('.').count() >= 2);
+            if view || is_key(run, 64, true, "._-", cut) {
+                format!("{query}[removed]")
+            } else {
+                found[0].to_owned()
+            }
+        })
+        .into_owned()
+}
+
+fn found_at(found: &regex::Captures<'_>) -> usize {
+    found.get(0).map_or(0, |all| all.start())
+}
+
+/// Whether a `/` after `before` begins an address's path: at a word's start,
+/// after a host, or under `__artifacts__`; not inside a file's path.
+fn opens_path(before: &str) -> bool {
+    let word = before
+        .rsplit(|c: char| {
+            !c.is_ascii() || c.is_ascii_whitespace() || "()<>[]{}\"'`|,;=*!".contains(c)
+        })
+        .next()
+        .unwrap_or_default()
+        .trim_start_matches('_');
+    if word.is_empty() || word.ends_with(':') || word.ends_with("__artifacts__") {
+        return true;
+    }
+    match word.split_once("//") {
+        Some((scheme, host)) if scheme.is_empty() || scheme.ends_with(':') => {
+            !host.trim_end_matches('/').contains('/')
+        }
+        _ => HOST.is_match(word),
+    }
+}
+
+/// A host named without a scheme, maybe after a label (`see:o.example`).
+static HOST: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^(?:[^/]*:)?(?:localhost|[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)(?::[0-9]+)?$|^[A-Za-z0-9-]+:[0-9]+$",
+    )
+    .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
 });
 
 /// Whether `/a/<name>` followed by `rest` is an artifact's address. A name
@@ -805,8 +976,7 @@ fn opens_artifact(rest: &str) -> bool {
 }
 
 /// `text` with the name in every artifact address replaced. Each `/a/` is
-/// looked at by itself, also one inside another, as whatever stands before it
-/// may be a host with or without a scheme, a label or an earlier address.
+/// looked at by itself ([`opens_path`]).
 fn without_artifact_names(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut copied = 0;
@@ -817,7 +987,8 @@ fn without_artifact_names(text: &str) -> String {
         let rest = after
             .trim_start_matches(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
         let name = after.len() - rest.len();
-        if name == 0 || after.starts_with('-') || !opens_artifact(rest) {
+        if name == 0 || after.starts_with('-') || !opens_artifact(rest) || !opens_path(&text[..at])
+        {
             continue;
         }
         let start = at + "/a/".len();
@@ -830,10 +1001,8 @@ fn without_artifact_names(text: &str) -> String {
 }
 
 /// `text` without the addresses a guest could open something with.
-fn redacted(text: &str) -> String {
-    let text = SECRET_ADDRESS.replace_all(text, "${1}[removed]");
-    let text = without_artifact_names(&text);
-    SHARE_TOKEN.replace_all(&text, "${1}[removed]").into_owned()
+fn redacted(text: &str, cut: bool) -> String {
+    without_artifact_names(&without_keys(text, cut))
 }
 
 /// A title may stop inside `/embed`, `/export/` or `/data/` after an artifact's
@@ -986,10 +1155,64 @@ static UNSEEN: LazyLock<Regex> = LazyLock::new(|| {
         .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
 });
 
+/// A Chinese character, the one base of the variants past the first sixteen.
+static HAN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\p{Han}").unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+});
+
+/// What follows the black flag in the flags of England, Scotland and Wales:
+/// the only tag characters that show as anything.
+const FLAG_TAGS: [&str; 3] = [
+    "\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+    "\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
+    "\u{e0067}\u{e0062}\u{e0077}\u{e006c}\u{e0073}\u{e007f}",
+];
+
+fn unseen(c: char) -> bool {
+    UNSEEN.is_match(c.encode_utf8(&mut [0; 4]))
+}
+
+fn selector(c: char) -> bool {
+    matches!(c, '\u{fe00}'..='\u{fe0f}' | '\u{180b}'..='\u{180d}' | '\u{180f}' | '\u{e0100}'..='\u{e01ef}')
+}
+
+/// Whether the unseen `c` belongs to the text kept so far: a joiner (Persian,
+/// Indic scripts, emoji), one variant selector on a sign that has variants, or
+/// a direction mark. Never two of a kind, and nothing on a space.
+fn needed(c: char, before: &str) -> bool {
+    let Some(last) = before.chars().next_back() else {
+        return false;
+    };
+    let sign = !last.is_whitespace() && !unseen(last);
+    match c {
+        '\u{200c}' | '\u{200d}' => sign || selector(last),
+        '\u{e0100}'..='\u{e01ef}' => HAN.is_match(last.encode_utf8(&mut [0; 4])),
+        c if selector(c) => sign && !last.is_ascii_alphabetic(),
+        '\u{200e}' | '\u{200f}' | '\u{61c}' => !unseen(last),
+        _ => false,
+    }
+}
+
 /// A guest's words as the owner can review them: a model reads nothing that
-/// the owner does not see.
-fn seen(text: &str) -> std::borrow::Cow<'_, str> {
-    UNSEEN.replace_all(text, "")
+/// the owner does not see. Of the characters that show nothing, only those a
+/// script or an emoji is written with stay: no tags outside a flag, no
+/// direction overrides or isolates, no runs.
+fn seen(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        rest = &rest[c.len_utf8()..];
+        if !unseen(c) || needed(c, &out) {
+            out.push(c);
+        }
+        if c == '\u{1f3f4}'
+            && let Some(tags) = FLAG_TAGS.iter().find(|tags| rest.starts_with(**tags))
+        {
+            out.push_str(tags);
+            rest = &rest[tags.len()..];
+        }
+    }
+    out
 }
 
 #[cfg(test)]
