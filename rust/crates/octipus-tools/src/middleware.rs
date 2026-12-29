@@ -1289,6 +1289,13 @@ pub async fn dispatch(
     if caller.flow.is_some() && outcome.is_ok() {
         flow_guard::observe(db, &caller.session_id, id, action, flow_args).await;
     }
+    // A pull request this call opened is the session's: its merge settles it.
+    if let Ok(result) = &outcome
+        && let Some(pr) = crate::session_prs::opened_by(id, name, run_args, result)
+        && let Err(err) = crate::session_prs::record_opened(db, &caller.session_id, &pr).await
+    {
+        tracing::warn!(%err, url = pr.url(), "Opened pull request not linked to its session");
+    }
     let status = if outcome.is_ok() { "success" } else { "error" };
     run_log(
         db,

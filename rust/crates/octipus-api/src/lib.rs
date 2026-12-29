@@ -78,9 +78,11 @@ mod schedule_watch;
 mod secret_refs;
 mod secret_requests;
 mod self_changes;
+pub mod session_settle;
 mod settings_registry;
 mod skill_script;
 mod skill_tools;
+mod space_bridge;
 mod swarm_ext;
 mod swarm_host;
 pub use octipus_models::ssrf;
@@ -237,6 +239,8 @@ pub struct AppState {
     scratch_dsn: Option<Secret>,
     /// The plugin package runtime, built on first use ([`plugin_runtime`]).
     plugin_runtime: tokio::sync::OnceCell<Arc<plugin_runtime::PluginRuntime>>,
+    /// Where pull requests are asked about.
+    github: session_settle::GitHub,
 }
 
 impl AppState {
@@ -267,7 +271,15 @@ impl AppState {
             tool_bridge: Arc::default(),
             scratch_dsn: None,
             plugin_runtime: tokio::sync::OnceCell::new(),
+            github: session_settle::GitHub::default(),
         })
+    }
+
+    /// Where pull requests are asked about (a test's own server).
+    #[must_use]
+    pub fn with_github(mut self, github: session_settle::GitHub) -> Self {
+        self.github = github;
+        self
     }
 
     /// The scratch database `csv_query` runs its SQL on (the embedded
@@ -722,6 +734,7 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let trajectories = Some("trajectories");
     let orgs = Some("orgs");
     let workspaces = Some("workspaces");
+    let sessions = Some("sessions");
     let workspace = Some("workspace");
     let companion = Some("companion");
     let verification = Some("verification");
@@ -1373,6 +1386,34 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             get(routes::workspace_overview::needs_you),
         ),
         (
+            route("GET", "/api/sessions/pull-requests", sessions),
+            get(routes::session_settle::list),
+        ),
+        (
+            route("GET", "/api/sessions/{id}/pull-requests", sessions),
+            get(routes::session_settle::get),
+        ),
+        (
+            route("POST", "/api/sessions/{id}/pull-requests", sessions),
+            post(routes::session_settle::link),
+        ),
+        (
+            route(
+                "DELETE",
+                "/api/sessions/{id}/pull-requests/{pullRequestId}",
+                sessions,
+            ),
+            delete(routes::session_settle::unlink),
+        ),
+        (
+            route("GET", "/api/me/workspaces/{id}/settle-actions", workspaces),
+            get(routes::session_settle::actions),
+        ),
+        (
+            route("PUT", "/api/me/workspaces/{id}/settle-actions", workspaces),
+            put(routes::session_settle::set_actions),
+        ),
+        (
             route("GET", "/api/me/calendar-feed", calendar),
             get(routes::calendar_feed::status),
         ),
@@ -1418,7 +1459,10 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         ),
         (
             route("POST", "/api/guest/{token}", guest),
-            post(routes::guest_links::leave),
+            // Anyone at all may call this, so it reads little.
+            post(routes::guest_links::leave).layer(axum::extract::DefaultBodyLimit::max(
+                routes::guest_links::MAX_BODY,
+            )),
         ),
         (
             route("POST", "/api/me/workspaces", workspaces),
@@ -2402,7 +2446,7 @@ pub async fn stop_background() {
         tracing::warn!("Background webhook runs still in flight at shutdown");
     }
     routes::channels::stop();
-    routes::mcp::stop().await;
+    tokio::join!(routes::mcp::stop(), space_bridge::stop());
 }
 
 /// The module sweeps of Node's `startModuleSweeps` for the cron owner's
@@ -2481,6 +2525,33 @@ const CUTOVER_ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/api/spaces/{id}/github", "spaces"),
     ("PUT", "/api/spaces/{id}/github", "spaces"),
     ("DELETE", "/api/spaces/{id}/github", "spaces"),
+    ("GET", "/api/spaces/{id}/connections", "spaces"),
+    ("POST", "/api/spaces/{id}/connections", "spaces"),
+    (
+        "PATCH",
+        "/api/spaces/{id}/connections/{connectionId}",
+        "spaces",
+    ),
+    (
+        "DELETE",
+        "/api/spaces/{id}/connections/{connectionId}",
+        "spaces",
+    ),
+    (
+        "PUT",
+        "/api/spaces/{id}/connections/{connectionId}/endpoint",
+        "spaces",
+    ),
+    (
+        "GET",
+        "/api/spaces/{id}/connections/{connectionId}/tools",
+        "spaces",
+    ),
+    (
+        "PUT",
+        "/api/spaces/{id}/connections/{connectionId}/tools",
+        "spaces",
+    ),
     ("GET", "/api/spaces/{id}/file-leases", "spaces"),
     ("POST", "/api/spaces/{id}/file-leases", "spaces"),
     ("DELETE", "/api/spaces/{id}/file-leases", "spaces"),
@@ -2727,6 +2798,7 @@ const CUTOVER_ROUTES: &[(&str, &str, &str)] = &[
 fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppState>>)> {
     let mut dark_api: Vec<(&'static str, MethodRouter<Arc<AppState>>)> = vec![];
     if state.native.is_some() && state.is_dark("spaces") {
+        use routes::space_connections as sc;
         use routes::spaces as s;
         dark_api.extend([
             ("/api/spaces", get(s::list).post(s::create)),
@@ -2756,6 +2828,22 @@ fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppS
             (
                 "/api/spaces/{id}/github",
                 get(s::github).put(s::set_github).delete(s::remove_github),
+            ),
+            (
+                "/api/spaces/{id}/connections",
+                get(sc::list).post(sc::create),
+            ),
+            (
+                "/api/spaces/{id}/connections/{connectionId}",
+                patch(sc::update).delete(sc::remove),
+            ),
+            (
+                "/api/spaces/{id}/connections/{connectionId}/endpoint",
+                put(sc::set_endpoint),
+            ),
+            (
+                "/api/spaces/{id}/connections/{connectionId}/tools",
+                get(sc::tools).put(sc::release),
             ),
             (
                 "/api/spaces/{id}/file-leases",

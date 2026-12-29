@@ -91,6 +91,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("assigneeUserId", "users"),
     ("blockId", "inline_ui_blocks"),
     ("changeId", "self_changes"),
+    ("connectionId", "space_connections"),
     ("createdByAgentId", "agents"),
     ("entryId", "embeddings"),
     ("guestLinkId", "session_guest_links"),
@@ -115,6 +116,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("remoteSpaceId", "remote_spaces"),
     ("planId", "plan_items"),
     ("presetId", "profiles"),
+    ("pullRequestId", "session_pull_requests"),
     ("recipientUserId", "users"),
     ("repoIds", "workspace_repos"),
     ("requestId", "agent_approvals"),
@@ -240,6 +242,15 @@ fn by_hand(method: &str, path: &str, ids: &Ids) -> Option<Value> {
         ("PATCH", "/api/me/workspaces/{id}") => json!({"name": "Team"}),
         ("PATCH", "/api/me/group-channels/{id}") => json!({"mode": "listen"}),
         ("POST", "/api/spaces/{id}/rooms") => json!({"title": "x", "visibility": "space"}),
+        ("POST", "/api/spaces/{id}/connections") => {
+            json!({"name": "x", "protectionLevel": 1, "endpoint": {"transport": "stdio", "command": "true"}})
+        }
+        ("PUT", "/api/spaces/{id}/connections/{connectionId}/endpoint") => {
+            json!({"endpoint": {"transport": "stdio", "command": "true"}})
+        }
+        ("PUT", "/api/spaces/{id}/connections/{connectionId}/tools") => {
+            json!({"name": "x", "mode": "blocked"})
+        }
         ("POST", "/api/chat/approvals/{id}/secret") => json!({"value": "x"}),
         ("POST", "/api/companion/suggestions/{id}") => json!({"action": "dismiss"}),
         _ => return None,

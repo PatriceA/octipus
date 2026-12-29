@@ -122,6 +122,8 @@ struct Entry {
 }
 
 const ALL_FORMATS: fn() -> Value = || json!({ "formats": ["mp3", "wav", "opus", "flac", "pcm"] });
+const MISTRAL_LIVE_DEFAULT: &str = "voxtral-mini-transcribe-realtime-3";
+const OPENAI_LIVE_DEFAULT: &str = "gpt-live-transcribe";
 
 const CATALOG: [Entry; 8] = [
     Entry {
@@ -145,16 +147,16 @@ const CATALOG: [Entry; 8] = [
         dir: Dir::Stt,
         name: "mistral voxtral transcribe",
         provider: "mistral",
-        model_id: "voxtral-mini-latest",
-        speech: Some(|| json!({ "streamingModel": "voxtral-mini-transcribe-realtime-2602" })),
+        model_id: "voxtral-mini-transcribe-3",
+        speech: None,
     },
     Entry {
         kind: Kind::Openai,
         dir: Dir::Stt,
-        name: "openai gpt-4o-transcribe",
+        name: "openai gpt-transcribe",
         provider: "openai",
-        model_id: "gpt-4o-transcribe",
-        speech: Some(|| json!({ "streamingModel": "gpt-realtime-whisper" })),
+        model_id: "gpt-transcribe",
+        speech: None,
     },
     Entry {
         kind: Kind::Kokoro,
@@ -177,7 +179,7 @@ const CATALOG: [Entry; 8] = [
         dir: Dir::Tts,
         name: "mistral voxtral speech",
         provider: "mistral",
-        model_id: "voxtral-mini-tts-2603",
+        model_id: "voxtral-mini-tts-3",
         speech: Some(ALL_FORMATS),
     },
     Entry {
@@ -372,6 +374,34 @@ pub(crate) fn speech_config(row: &ModelConfigRow) -> Map<String, Value> {
     };
     out.extend(speech_of(row));
     out
+}
+
+pub(crate) fn streaming_model(row: &ModelConfigRow, kind: Kind) -> &str {
+    row.metadata
+        .get("speech")
+        .and_then(|speech| speech.get("streamingModel"))
+        .and_then(Value::as_str)
+        .filter(|model| !model.is_empty())
+        .unwrap_or(match kind {
+            Kind::Mistral if row.model_id.contains("-realtime") => &row.model_id,
+            Kind::Openai
+                if row.model_id.starts_with("gpt-live-transcribe")
+                    || row.model_id == "gpt-realtime-whisper" =>
+            {
+                &row.model_id
+            }
+            Kind::Mistral => MISTRAL_LIVE_DEFAULT,
+            Kind::Openai => OPENAI_LIVE_DEFAULT,
+            _ => &row.model_id,
+        })
+}
+
+pub(crate) fn openai_uses_language_list(model: &str) -> bool {
+    ["gpt-live-transcribe", "gpt-transcribe"].iter().any(|id| {
+        model
+            .strip_prefix(id)
+            .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('-'))
+    })
 }
 
 /// `speechDirectionOf(row)`.
@@ -837,7 +867,7 @@ impl<'a> Speech<'a> {
             .or_else(|| {
                 matches!(kind, Kind::Mistral | Kind::Openai).then(|| Value::from(kind.as_str()))
             });
-        json!({
+        let mut description = json!({
             "name": row.name,
             "direction": dir.as_str(),
             "kind": kind.as_str(),
@@ -860,7 +890,11 @@ impl<'a> Speech<'a> {
                 "upload": get("upload").unwrap_or_else(|| Value::from("any")),
                 "device": (kind == Kind::FasterWhisper).then(|| get("device").unwrap_or_else(|| Value::from("auto"))),
             },
-        })
+        });
+        if dir == Dir::Stt && matches!(kind, Kind::Mistral | Kind::Openai) {
+            description["speech"]["streamingModel"] = streaming_model(row, kind).into();
+        }
+        description
     }
 
     /// `speechOverview(req)`. `jobs` lists this process's installs.

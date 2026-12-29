@@ -108,6 +108,9 @@ export async function stubSessions(page: Page): Promise<void> {
     });
   });
   await page.route('**/api/sessions/desk', route => json(route, 200, { observedAt: new Date().toISOString(), sessions: [], total: 0, warnings: [] }));
+  await page.route('**/api/sessions/pull-requests', route => json(route, 200, { pullRequests: [] }));
+  await page.route('**/api/sessions/*/pull-requests', route => json(route, 200, { pullRequests: [], settleLog: [] }));
+  await page.route('**/api/me/workspaces/*/settle-actions', route => json(route, 200, { cleanWorktrees: false, stopProcesses: false }));
 }
 
 export async function stubModels(page: Page): Promise<void> {
@@ -555,6 +558,7 @@ export async function stubWorkspaces(page: Page): Promise<void> {
   await page.route('**/api/me/needs-you', (route) => json(route, 200, { items: [], warnings: [] }));
   // Shared spaces the user is a member of (none by default); the picker lists them.
   await page.route('**/api/spaces', (route) => json(route, 200, { spaces: [] }));
+  await page.route('**/api/spaces/*/connections', (route) => json(route, 200, { connections: [], canSetUp: false }));
 }
 
 export async function stubAllDefaults(page: Page): Promise<void> {

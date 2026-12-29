@@ -837,6 +837,36 @@
     },
     {
       "method": "GET",
+      "path": "/api/sessions/pull-requests",
+      "group": "sessions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/{id}/pull-requests",
+      "group": "sessions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sessions/{id}/pull-requests",
+      "group": "sessions"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/sessions/{id}/pull-requests/{pullRequestId}",
+      "group": "sessions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/me/workspaces/{id}/settle-actions",
+      "group": "workspaces"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/me/workspaces/{id}/settle-actions",
+      "group": "workspaces"
+    },
+    {
+      "method": "GET",
       "path": "/api/me/calendar-feed",
       "group": "calendar"
     },
@@ -3563,6 +3593,41 @@
     {
       "method": "DELETE",
       "path": "/api/spaces/{id}/github",
+      "group": "spaces"
+    },
+    {
+      "method": "GET",
+      "path": "/api/spaces/{id}/connections",
+      "group": "spaces"
+    },
+    {
+      "method": "POST",
+      "path": "/api/spaces/{id}/connections",
+      "group": "spaces"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/spaces/{id}/connections/{connectionId}",
+      "group": "spaces"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/spaces/{id}/connections/{connectionId}",
+      "group": "spaces"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/spaces/{id}/connections/{connectionId}/endpoint",
+      "group": "spaces"
+    },
+    {
+      "method": "GET",
+      "path": "/api/spaces/{id}/connections/{connectionId}/tools",
+      "group": "spaces"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/spaces/{id}/connections/{connectionId}/tools",
       "group": "spaces"
     },
     {

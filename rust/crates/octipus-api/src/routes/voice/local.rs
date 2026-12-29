@@ -637,15 +637,25 @@ pub(crate) async fn kokoro_voices() -> Vec<String> {
 
 // ── Piper ───────────────────────────────────────────────────────────────
 
+fn piper_config_path(model_path: &str) -> String {
+    let Some(stem) = model_path.strip_suffix(".onnx") else {
+        return model_path.to_owned();
+    };
+    let legacy = format!("{stem}.json");
+    if Path::new(&legacy).is_file() {
+        legacy
+    } else {
+        format!("{model_path}.json")
+    }
+}
+
 /// `PiperEngine.synthesize`: a WAV.
 pub(crate) async fn piper(
     model_path: &str,
     text: &str,
     speed: Option<f64>,
 ) -> Result<Vec<u8>, String> {
-    let config = model_path
-        .strip_suffix(".onnx")
-        .map_or_else(|| model_path.to_owned(), |b| format!("{b}.json"));
+    let config = piper_config_path(model_path);
     let dir = Scratch::new("piper-")?;
     let out = dir.0.join("out.wav");
     let mut cmd = Command::new("piper");
@@ -740,5 +750,23 @@ done
         assert_eq!(kokoro_lang("zf_x"), "cmn");
         assert_eq!(js_num(1.0).to_string(), "1");
         assert_eq!(js_num(1.25).to_string(), "1.25");
+    }
+
+    #[test]
+    fn piper_uses_downloaded_sidecar_and_preserves_legacy_config() {
+        let dir = Scratch::new("piper-config-").unwrap();
+        let model = dir.0.join("de_DE-thorsten-medium.onnx");
+        let standard = model.with_extension("onnx.json");
+        let legacy = model.with_extension("json");
+        std::fs::write(&standard, "{}").unwrap();
+        assert_eq!(
+            piper_config_path(model.to_str().unwrap()),
+            standard.to_str().unwrap()
+        );
+        std::fs::write(&legacy, "{}").unwrap();
+        assert_eq!(
+            piper_config_path(model.to_str().unwrap()),
+            legacy.to_str().unwrap()
+        );
     }
 }

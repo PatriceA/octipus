@@ -1219,6 +1219,7 @@ pub(crate) async fn spawn_agent(
         topic,
         row,
         system_prompt: Some(prompt),
+        by_person: false,
     };
     if stop.is_cancelled() {
         return dropped(&hook.id, &session, STOPPED.into());
@@ -1269,7 +1270,8 @@ pub(crate) async fn spawn_agent(
 }
 
 /// The `complete` event's result of `agent_id` once it ends (30 min at most).
-/// Store what a directly spawned worker was asked and answered in its session.
+/// Store what a directly spawned worker was asked and answered in its session:
+/// a prompt nobody typed, and an agent's answer (`directReply`).
 async fn record_exchange(
     db: &PgPool,
     session: &str,
@@ -1280,8 +1282,11 @@ async fn record_exchange(
     for (role, content) in [("user", asked), ("assistant", answered)] {
         // Postgres text takes no NUL. `clock_timestamp` keeps the two in order.
         sqlx::query(
-            "INSERT INTO messages (session_id, role, content, created_at)
-             VALUES ($1::uuid, $2::message_role, $3, clock_timestamp())",
+            "INSERT INTO messages (session_id, role, content, metadata, created_at)
+             VALUES ($1::uuid, $2::message_role, $3,
+                     CASE WHEN $2 = 'user' THEN '{\"automated\":true}'::jsonb
+                          ELSE '{\"directReply\":true}' END,
+                     clock_timestamp())",
         )
         .bind(session)
         .bind(role)
@@ -1405,6 +1410,7 @@ pub(crate) async fn execute_tool(
         model_name: Some("default".into()),
         funding: Some("own".into()),
         trigger: "schedule".into(),
+        by_person: false,
         companion_revision: None,
     };
     if crate::routes::tools::trusted_extensions(native, &settings.service) {
@@ -1429,6 +1435,10 @@ pub(crate) async fn execute_tool(
         Ok(Some(Err(e))) => failed(e.message()),
     }
 }
+
+#[cfg(test)]
+#[path = "schedule_actions_pg_tests.rs"]
+mod pg_tests;
 
 #[cfg(test)]
 mod tests {

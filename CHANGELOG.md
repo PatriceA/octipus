@@ -13,8 +13,9 @@ labels reflect blast radius, not contract guarantees.
   without an account, for up to 24 hours (Session tools → Guest links). The
   guest sees the chat's words, never its tools or files, and can leave you a
   message that waits until you send it on or dismiss it. Off with the
-  `sessions.guestLinks` setting, which a policy can lock. Adds migration
-  `0235_session_guest_links`. See [GUEST-LINKS.md](docs/GUEST-LINKS.md).
+  `sessions.guestLinks` setting, which a policy can lock. Monitor output,
+  routine prompts, slash commands, thoughts, file names and addresses that are keys are left
+  out of what a guest reads. Adds migration `0235_session_guest_links`. See [GUEST-LINKS.md](docs/GUEST-LINKS.md).
 - **Desk pet.** The desktop app can keep your companion on screen in a small
   window on top of the others: a badge shows what waits for you and a click
   opens it, it sleeps in a corner when the companion dozes, and there is no
@@ -32,6 +33,18 @@ labels reflect blast radius, not contract guarantees.
   `provider`, `fetch`, `setting` and `secret`, and `rust/plugins/example-provider`
   is a starting point. OpenAI- or Anthropic-compatible endpoints need no plugin.
   See [PLUGIN-PACKAGES.md](docs/PLUGIN-PACKAGES.md#model-providers).
+- **A chat settles when its pull request merges.** A pull request an agent opens
+  is linked to its chat, and you can link or unlink one in the session list
+  (**pull requests**). Octipus checks GitHub with your API connection to
+  `api.github.com` (in a space, the space's connection; an administrator can
+  also rely on the server's `gh` login) and says when it cannot. Kept chats stay,
+  as do chats that are still working or waiting for you, and ones you wrote in
+  or brought back after the merge.
+  See [API.md](docs/API.md#pull-requests-and-settle-actions).
+- **Settle actions for a workspace.** In a workspace's setup, choose whether a
+  settling chat also stops the background commands it started and removes the
+  worktrees made for it. Both are off by default, work that is neither pushed
+  nor merged is kept, and the chat lists what was done.
 - **Codex app-server controls.** Stop a running Codex turn, review eligible
   native approvals, and use ChatGPT rate-limit reset times. Personal Codex
   models can sign in through the ChatGPT device-code flow in My models.
@@ -49,6 +62,13 @@ labels reflect blast radius, not contract guarantees.
   goes straight to the run's session. Run results also reach your linked mail
   address as an answer in your newest thread; approval prompts are never mailed.
   See [CHANNELS.md](docs/CHANNELS.md#replying-to-a-routine).
+- **Connections of a shared space.** An administrator who is an owner of a shared
+  space can connect an MCP server to it, under Space settings → Connections. An
+  owner then releases its tools one by one for reading, and the agent of every
+  owner, editor and commenter can read with them, each on their own model. Address
+  and login stay on the Octipus that hosts the space and are never shown.
+  `octipus-mcp practice-server` has invented entries to try it with. See
+  [PROJECT-CONNECTIONS.md](docs/PROJECT-CONNECTIONS.md).
 - **Import from OpenClaw.** The import dialog also reads an OpenClaw setup on
   the Octipus machine or a pasted `openclaw.json`: MCP servers (switched off,
   without credentials) and the instruction and memory files of its agents.
@@ -74,6 +94,14 @@ labels reflect blast radius, not contract guarantees.
   [CHANNELS.md](docs/CHANNELS.md#mattermost).
 
 ### Security
+
+- **Errors of MCP servers are short and name only the host.** Logs and messages
+  held the whole address of a server, with a key in it, and what the server sent
+  back. They now name scheme and host, mask the login from the server's settings,
+  and give the length of a line that is no message instead of the line. Short
+  logins count when their name says so (`DB_PW`, `PIN`, `-p`). Update
+  installs with MCP servers, and replace a key that is part of a server's address
+  if others can read your logs.
 
 - **One mail to the email channel could stop the server,** again after each start.
   An unusual space character in a header that everybody can write filled the memory.
@@ -739,6 +767,15 @@ labels reflect blast radius, not contract guarantees.
 - **A failed Antigravity model call no longer ends as an empty answer.** From
   `agy` 1.6.5 a failed step sends no text over ACP; a turn in which the model
   showed nothing at all now fails and says to run `agy` for the reason.
+- **Hosted voice transcription.** OpenAI's current streaming transcription
+  models commit audio at turn boundaries and use the provider's final text.
+  New Voxtral setups use the current audio catalog, and the realtime model
+  is editable per hosted transcription engine in Settings → Voice.
+
+- **Piper voice files.** Downloaded Piper voices load their standard
+  `.onnx.json` configuration alongside the model. Existing `.json` sidecars
+  still take precedence.
+
 - **Settings that hold lists or objects.** Advanced configuration showed some
   as "[object Object]", and typing in one turned the rules into plain text. They
   are now edited as JSON and checked first, and a value the server refuses no
@@ -749,6 +786,21 @@ labels reflect blast radius, not contract guarantees.
 - **Live updates with several tabs.** Pages you had left kept their live
   connection for the Back button and used up the 20 per person. They now close
   it, and connect again when you go back.
+
+- **Programs of MCP servers end completely.** A server started through `npx` or
+  `sh -c` could go on running after it was stopped, removed or restarted. Octipus
+  now ends the program with everything it started.
+
+- **One failed request to an MCP server no longer ends the others.** When a
+  server at an address failed one request, all requests that were waiting for it
+  failed as well. Requests that a server refuses, for example because of wrong
+  arguments, no longer count as failures that switch it off for a minute.
+
+- **An MCP server can no longer fill the memory.** One message of a server, a
+  line of a program or a body or event of an address, may have 64 MiB, and so may
+  all pages of a list together. A larger message ends the request with an error; a
+  longer list is cut and logged.
+
 - **Two messages sent quickly after each other run in the order you sent them.** On a busy
   server the second could overtake the first and was answered before it.
 - A waiting message no longer disappears from the list above the composer while it still

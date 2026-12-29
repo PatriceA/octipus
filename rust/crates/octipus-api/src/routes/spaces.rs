@@ -135,7 +135,7 @@ pub(crate) fn actor(p: &Principal) -> Out<String> {
 
 // ── request bodies (Elysia `t.Object`, additionalProperties false) ───────
 
-fn invalid() -> Refusal {
+pub(crate) fn invalid() -> Refusal {
     Refusal::Fail(Failure::Validation("body".into()))
 }
 
@@ -590,7 +590,12 @@ pub(crate) async fn is_archived(c: &mut PgConnection, workspace_id: &str) -> Out
 
 /// `requireMember` (routes): `action` allowed, and the space open unless
 /// reading.
-async fn require_member(sp: &Sp<'_>, user: &str, ws: &str, action: &str) -> Out<Membership> {
+pub(crate) async fn require_member(
+    sp: &Sp<'_>,
+    user: &str,
+    ws: &str,
+    action: &str,
+) -> Out<Membership> {
     let m = require_can(membership_of(sp, user, ws).await?, action)?;
     if action != "read" {
         let mut c = sp.db.acquire().await?;
@@ -3370,12 +3375,23 @@ fn path_in_folders(rel: &str, folders: &[String]) -> bool {
 pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
     let segments: Vec<&str> = rest.trim_start_matches('/').split('/').collect();
     match (method, segments.as_slice()) {
-        (&Method::POST, [""] | [_, "invites" | "rooms" | "memory" | "file-leases"])
+        (
+            &Method::POST,
+            [""]
+            | [
+                _,
+                "invites" | "rooms" | "memory" | "file-leases" | "connections",
+            ],
+        )
         | (&Method::POST, [_, "rooms", _, "messages"])
-        | (&Method::PATCH, [_] | [_, "members", _] | [_, "rooms", _] | [_, "rooms", _, "me"])
+        | (
+            &Method::PATCH,
+            [_] | [_, "members" | "connections", _] | [_, "rooms", _] | [_, "rooms", _, "me"],
+        )
         | (
             &Method::PUT,
             [_, "agent-edit-mode" | "funding" | "budget" | "github"]
+            | [_, "connections", _, "endpoint" | "tools"]
             | [_, "rooms", _, "mode"]
             | [_, "rooms", _, "messages", _, "feedback"],
         ) => segments.first() != Some(&"invites"),

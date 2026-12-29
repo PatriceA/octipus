@@ -15,10 +15,10 @@ const MIN_ENCODED: usize = 8;
 /// Shortest part of a credential masked on its own because of its name or
 /// place (`password` in a JSON credential, the password of a URL): "db" or
 /// "on" would mask that word everywhere, and protects little.
-const MIN_NAMED_PART: usize = 4;
+pub(crate) const MIN_NAMED_PART: usize = 4;
 /// Shortest other part masked on its own: a line of a multi-line credential
 /// or any string of a JSON one, which also holds words like "bearer".
-const MIN_PART: usize = 12;
+pub(crate) const MIN_PART: usize = 12;
 
 /// Each value, its JSON-escaped body, `encodeURIComponent`, base64 and hex;
 /// unique, longest (UTF-16 length) first, ties in insertion order.
@@ -93,6 +93,15 @@ pub fn database_credential_values(dsn: &str) -> Vec<String> {
     unique
 }
 
+/// Whether what is called `name` is a secret. `token_type` holds "Bearer".
+pub(crate) fn says_secret(name: &str) -> bool {
+    let name = name.to_lowercase();
+    !name.ends_with("type")
+        && ["pass", "pwd", "secret", "token", "key", "credential"]
+            .iter()
+            .any(|n| name.contains(n))
+}
+
 /// `values` and the parts of them that are secrets by themselves, for a text
 /// that may show only a part: the strings and numbers of a JSON credential,
 /// the lines and `name=value` pairs of a text one, and the password (or the
@@ -100,14 +109,6 @@ pub fn database_credential_values(dsn: &str) -> Vec<String> {
 /// a part counts from [`MIN_NAMED_PART`] bytes, else from [`MIN_PART`].
 #[must_use]
 pub fn with_secret_parts(values: impl IntoIterator<Item = String>) -> Vec<String> {
-    // `token_type` holds "Bearer".
-    fn says_secret(name: &str) -> bool {
-        let name = name.to_lowercase();
-        !name.ends_with("type")
-            && ["pass", "pwd", "secret", "token", "key", "credential"]
-                .iter()
-                .any(|n| name.contains(n))
-    }
     /// The strings of `v` and whether their name, or that of an object
     /// around them, says secret.
     fn strings(v: Value, named: bool, out: &mut Vec<(String, bool)>) {
@@ -186,20 +187,27 @@ pub fn decode_uri_component(s: &str) -> Option<String> {
 /// `redactCredentialData` over a JSON answer (strings, keys included).
 #[must_use]
 pub fn redact_credential_data(value: &Value, secrets: &[String]) -> Value {
-    fn visit(v: &Value, mask: &dyn Fn(&str) -> String) -> Value {
-        match v {
-            Value::String(s) => Value::String(mask(s)),
-            Value::Array(a) => Value::Array(a.iter().map(|c| visit(c, mask)).collect()),
-            Value::Object(o) => Value::Object(
-                o.iter()
-                    .map(|(k, c)| (mask(k), visit(c, mask)))
-                    .collect::<Map<_, _>>(),
-            ),
-            other => other.clone(),
-        }
+    mask_credential_data(value, &credential_variants(secrets))
+}
+
+/// `value` with every one of `variants` ([`credential_variants`]) masked in its
+/// strings, keys included.
+#[must_use]
+pub fn mask_credential_data(value: &Value, variants: &[String]) -> Value {
+    let mask = |s: &str| mask_credentials(s, variants);
+    let each = |v: &Value| mask_credential_data(v, variants);
+    match value {
+        Value::String(s) => Value::String(mask(s)),
+        Value::Array(a) => Value::Array(a.iter().map(each).collect()),
+        Value::Object(o) => Value::Object(
+            o.iter()
+                .map(|(k, c)| (mask(k), each(c)))
+                .collect::<Map<_, _>>(),
+        ),
+        // A login of digits that comes back as a number.
+        Value::Number(n) if variants.contains(&n.to_string()) => MASK.into(),
+        other => other.clone(),
     }
-    let variants = credential_variants(secrets);
-    visit(value, &|s| mask_credentials(s, &variants))
 }
 
 /// `text` with every one of `variants` ([`credential_variants`]) masked.

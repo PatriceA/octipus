@@ -22,6 +22,9 @@
 //!   `messaging`, `mail`, `google-workspace`, `microsoft365` and `monitor`
 //!   (probing the others).
 //!
+//! `project_connections` reads through the MCP servers of the turn's shared
+//! space, in turns a person started.
+//!
 //! A group of a module that is off is not built (`isToolOn`). Every call
 //! runs the enabled in-process plugins' `tool:before`/`tool:after` hooks
 //! around the middleware ([`with_hooks`], Node's `executeWithMiddleware`).
@@ -99,6 +102,10 @@ pub struct Turn {
     pub funding: Option<String>,
     /// `AgentTrigger` (`user`, `remote`, …).
     pub trigger: String,
+    /// A person asked for this turn in a conversation here. Not a schedule, a
+    /// hook, a pipeline or an agent of `POST /api/agents`, whatever `trigger`
+    /// says, nor what they start.
+    pub by_person: bool,
     /// `metadata.companionAuthorityRevision`: the supervisor settings
     /// revision the turn started under.
     pub companion_revision: Option<i64>,
@@ -1365,6 +1372,13 @@ pub(crate) async fn executor_with_mode(
     }
     let mut tools = build_runtime(state, native, &settings, turn, email).await?;
     tools.unattended |= unattended;
+    if tools.turn.by_person && !tools.unattended {
+        // Here, not with the other groups: monitors and direct calls build
+        // those too, and this one is only for a conversation of a person.
+        let on = settings.modules_enabled.iter().any(|m| m == "protection");
+        let connections = tool_hosts::project_connections::group(state, native.db.clone(), on);
+        tools.groups.push(connections);
+    }
     let tools = Arc::new(tools);
     Ok(Arc::new(move |name: &str, args: Value| {
         if email && !octipus_agent::service::EMAIL_TOOLS.contains(&name) {
@@ -1554,7 +1568,7 @@ async fn space_run(
 
 /// `spaceGithubToken`: the space secret an owner stored, read straight from
 /// the vault (a space secret is never reachable through `{{secret:}}`).
-async fn space_github_token(
+pub(crate) async fn space_github_token(
     state: &Arc<AppState>,
     c: &mut sqlx::PgConnection,
     workspace_id: &str,
@@ -1640,6 +1654,7 @@ pub(crate) async fn artifact_value(
         model_name: None,
         funding: None,
         trigger: "schedule".into(),
+        by_person: false,
         companion_revision: None,
     };
     let runtime = hosted_runtime(state, turn).await?;
@@ -1773,6 +1788,18 @@ pub(crate) async fn plugin_specs(state: &Arc<AppState>) -> Vec<octipus_models::T
             strict: false,
         })
         .collect()
+}
+
+/// The tools that read through the connections of the turn's shared space.
+pub(crate) async fn project_connection_specs(
+    state: &Arc<AppState>,
+    user: &str,
+    workspace: Option<&str>,
+) -> Vec<octipus_models::ToolSpec> {
+    match state.db() {
+        Ok(db) => tool_hosts::project_connections::specs(db, user, workspace).await,
+        Err(_) => Vec::new(),
+    }
 }
 
 /// The visible MCP descriptors for one turn, with the same server access

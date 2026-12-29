@@ -23,6 +23,7 @@ use tokio::time::Instant;
 
 use super::assistant::TurnEvent;
 use super::engines::SpeechStream;
+use super::live::{Input, Text};
 use super::media::{
     EndpointEvent, Endpointer, SentenceChunker, pcm_to_wav, sentences_of, unspoken,
 };
@@ -40,8 +41,9 @@ const TICK: Duration = Duration::from_millis(50);
 
 /// A live engine's two ends: PCM up, text pieces down.
 pub(crate) struct LiveIo {
-    pub(crate) up: mpsc::UnboundedSender<Vec<u8>>,
-    pub(crate) pieces: mpsc::UnboundedReceiver<Result<String, String>>,
+    pub(crate) up: mpsc::UnboundedSender<Input>,
+    pub(crate) pieces: mpsc::UnboundedReceiver<Result<Text, String>>,
+    pub(crate) manual_turns: bool,
 }
 
 /// The Transcription lane's engine (`resolveStt`).
@@ -95,10 +97,16 @@ struct ReplyRun {
 }
 
 struct Live {
-    up: Option<mpsc::UnboundedSender<Vec<u8>>>,
+    up: Option<mpsc::UnboundedSender<Input>>,
+    manual_turns: bool,
     full: String,
     mark: usize,
     last_piece_at: Option<Instant>,
+}
+
+struct Utterance {
+    pcm: Vec<u8>,
+    final_text: Option<tokio::sync::oneshot::Receiver<String>>,
 }
 
 struct Queued {
@@ -118,7 +126,7 @@ struct Inner {
     /// PCM sent to the live engine; outlives `live` so a protection change
     /// that ends it still counts what it heard.
     live_heard_bytes: usize,
-    hearing: Option<mpsc::UnboundedSender<Vec<u8>>>,
+    hearing: Option<mpsc::UnboundedSender<Utterance>>,
     run: Option<ReplyRun>,
     expect_next: bool,
     adopt_next: bool,
@@ -157,7 +165,7 @@ fn spawn<F: Future<Output = ()> + Send + 'static>(f: F) -> AbortHandle {
 
 impl Conversation {
     pub(crate) fn new(options: Options, deps: Arc<dyn ConversationDeps>, sink: Sink) -> Arc<Self> {
-        let (hear_tx, mut hear_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        let (hear_tx, mut hear_rx) = mpsc::unbounded_channel::<Utterance>();
         let me = Arc::new_cyclic(|me| Self {
             me: me.clone(),
             inner: Mutex::new(Inner {
@@ -189,8 +197,8 @@ impl Conversation {
         // Utterances are transcribed one after the other.
         let c = Arc::clone(&me);
         let hearing = tokio::spawn(async move {
-            while let Some(pcm) = hear_rx.recv().await {
-                if let Err(err) = c.utterance(pcm).await {
+            while let Some(turn) = hear_rx.recv().await {
+                if let Err(err) = c.utterance(turn).await {
                     tracing::error!(%err, "Utterance could not be transcribed");
                     if !c.lock().closed {
                         c.send(json!({ "type": "error", "message": err }), None);
@@ -221,6 +229,7 @@ impl Conversation {
         if let Some(io) = ears.live {
             self.lock().live = Some(Live {
                 up: Some(io.up),
+                manual_turns: io.manual_turns,
                 full: String::new(),
                 mark: 0,
                 last_piece_at: None,
@@ -246,10 +255,10 @@ impl Conversation {
         Ok(())
     }
 
-    async fn consume(self: Arc<Self>, mut pieces: mpsc::UnboundedReceiver<Result<String, String>>) {
+    async fn consume(self: Arc<Self>, mut pieces: mpsc::UnboundedReceiver<Result<Text, String>>) {
         while let Some(piece) = pieces.recv().await {
             match piece {
-                Ok(p) => {
+                Ok(Text::Delta(p)) => {
                     let mut g = self.lock();
                     if g.closed {
                         break;
@@ -267,6 +276,7 @@ impl Conversation {
                         );
                     }
                 }
+                Ok(Text::Final(_)) => {}
                 Err(err) => {
                     if !self.lock().closed {
                         tracing::error!(%err, "Live transcription failed");
@@ -277,6 +287,12 @@ impl Conversation {
                     }
                     break;
                 }
+            }
+        }
+        {
+            let mut g = self.lock();
+            if g.live.take().is_some() && !g.closed {
+                g.partials = false;
             }
         }
         let heard = self.lock().live_heard_bytes;
@@ -302,28 +318,46 @@ impl Conversation {
             return;
         }
         let was_speaking = g.speaking_on;
+        let was_active = g.endpointer.active();
         let events = g.endpointer.push(pcm);
         let barged = events.iter().any(|e| matches!(e, EndpointEvent::BargeIn));
+        let manual = g.live.as_ref().is_some_and(|live| live.manual_turns);
+        let started = manual
+            && events
+                .iter()
+                .any(|e| matches!(e, EndpointEvent::SpeechStart));
+        let discarded = manual
+            && was_active
+            && !g.endpointer.active()
+            && !events
+                .iter()
+                .any(|e| matches!(e, EndpointEvent::SpeechEnd(_)));
         for event in events {
             self.on_endpoint(&mut g, event);
         }
         let speaking_now = g.speaking_on;
-        let current = barged.then(|| g.endpointer.current());
+        let current = (barged || started).then(|| g.endpointer.current());
         let active = g.endpointer.active();
         let mut sent = 0;
         if let Some(live) = g.live.as_mut() {
+            if discarded && let Some(up) = &live.up {
+                let _ = up.send(Input::Discard);
+                live.full.clear();
+                live.mark = 0;
+            }
             // While the reply plays the recogniser hears nothing (mostly the
             // reply itself); talking over it reopens the line.
             // ponytail: no shedding at Node's 10 s high-water mark: the
             // socket pump drains this channel as fast as frames arrive.
             let feed = match current {
                 Some(c) => Some(c),
+                None if manual && !active => None,
                 None if was_speaking || speaking_now => None,
                 None => Some(pcm.to_vec()),
             };
             if let (Some(feed), Some(up)) = (feed.filter(|f| !f.is_empty()), live.up.as_ref()) {
                 sent = feed.len();
-                let _ = up.send(feed);
+                let _ = up.send(Input::Audio(feed));
             }
         } else if g.partials && active {
             self.partial(&mut g);
@@ -348,7 +382,17 @@ impl Conversation {
             }
             EndpointEvent::SpeechEnd(pcm) => {
                 if let Some(h) = &g.hearing {
-                    let _ = h.send(pcm);
+                    let final_text = g
+                        .live
+                        .as_ref()
+                        .filter(|live| live.manual_turns)
+                        .and_then(|live| live.up.as_ref())
+                        .map(|up| {
+                            let (tx, rx) = tokio::sync::oneshot::channel();
+                            let _ = up.send(Input::Commit(tx));
+                            rx
+                        });
+                    let _ = h.send(Utterance { pcm, final_text });
                 }
             }
         }
@@ -388,9 +432,33 @@ impl Conversation {
         });
     }
 
-    async fn utterance(&self, pcm: Vec<u8>) -> Result<(), String> {
-        let live = self.lock().live.is_some();
-        let text = if live {
+    async fn utterance(&self, turn: Utterance) -> Result<(), String> {
+        let Utterance { pcm, final_text } = turn;
+        let live = self
+            .lock()
+            .live
+            .as_ref()
+            .is_some_and(|live| !live.manual_turns);
+        let text = if let Some(final_text) = final_text {
+            let result = final_text.await;
+            if let Some(live) = self.lock().live.as_mut() {
+                live.full.clear();
+                live.mark = 0;
+            }
+            if !self.deps.may_keep_listening().await {
+                self.stop_live(&mut self.lock());
+            }
+            match result {
+                Ok(text) => text.trim().to_owned(),
+                Err(_) if !self.lock().closed => self
+                    .deps
+                    .transcribe(pcm_to_wav(&pcm, 16_000), false)
+                    .await?
+                    .trim()
+                    .to_owned(),
+                Err(_) => return Ok(()),
+            }
+        } else if live {
             // The recogniser is a little behind the microphone: wait until
             // its text stops growing (an engine that only reports finished
             // segments may not have said anything yet).
@@ -966,16 +1034,25 @@ mod tests {
                 partials: false,
             },
             Arc::new(Protected {
-                live: Mutex::new(Some(LiveIo { up, pieces })),
+                live: Mutex::new(Some(LiveIo {
+                    up,
+                    pieces,
+                    manual_turns: false,
+                })),
                 heard: Arc::clone(&heard),
             }),
             Box::new(|_, _| {}),
         );
         c.start().await.unwrap();
         c.push_audio(&vec![0; 32_000]);
-        assert_eq!(up_rx.recv().await.unwrap().len(), 32_000);
-        pieces_tx.send(Ok("hello".into())).unwrap();
-        c.utterance(vec![]).await.unwrap();
+        assert!(matches!(up_rx.recv().await, Some(Input::Audio(pcm)) if pcm.len() == 32_000));
+        pieces_tx.send(Ok(Text::Delta("hello".into()))).unwrap();
+        c.utterance(Utterance {
+            pcm: vec![],
+            final_text: None,
+        })
+        .await
+        .unwrap();
         assert!(
             c.lock().live.is_none(),
             "protection must end the live engine"
@@ -989,5 +1066,87 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(*heard.lock().unwrap(), [1]);
+    }
+
+    #[tokio::test]
+    async fn manual_conversation_captions_precede_commit_and_only_final_text_becomes_a_turn() {
+        let (up, mut input) = mpsc::unbounded_channel();
+        let (pieces_tx, pieces) = mpsc::unbounded_channel();
+        let (frames_tx, mut frames) = mpsc::unbounded_channel();
+        let c = Conversation::new(
+            Options {
+                user_id: "u1".into(),
+                session_id: "s1".into(),
+                speak: false,
+                wav: false,
+                silence_ms: 700,
+                barge_in: true,
+                partials: true,
+            },
+            Arc::new(Protected {
+                live: Mutex::new(Some(LiveIo {
+                    up,
+                    pieces,
+                    manual_turns: true,
+                })),
+                heard: Arc::default(),
+            }),
+            Box::new(move |frame, _| {
+                let _ = frames_tx.send(frame);
+            }),
+        );
+        c.start().await.unwrap();
+        let loud: Vec<u8> = (0..640)
+            .flat_map(|i| (if i % 2 == 0 { 9000i16 } else { -9000i16 }).to_le_bytes())
+            .collect();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            for _ in 0..10 {
+                c.push_audio(&[0; 1280]);
+            }
+            assert!(
+                input.try_recv().is_err(),
+                "idle silence stays out of the provider buffer"
+            );
+            for _ in 0..30 {
+                c.push_audio(&loud);
+            }
+            let mut heard_audio = false;
+            while let Ok(frame) = input.try_recv() {
+                assert!(matches!(frame, Input::Audio(_)), "speech has not ended");
+                heard_audio = true;
+            }
+            assert!(heard_audio);
+            pieces_tx
+                .send(Ok(Text::Delta("Search for".into())))
+                .unwrap();
+            loop {
+                let frame = frames.recv().await.unwrap();
+                assert_ne!(frame["type"], "utterance");
+                if frame["type"] == "transcript" {
+                    assert_eq!(frame["text"], "Search for");
+                    break;
+                }
+            }
+            for _ in 0..25 {
+                c.push_audio(&[0; 1280]);
+            }
+            loop {
+                if let Input::Commit(reply) = input.recv().await.unwrap() {
+                    reply.send("Search the knowledge base.".into()).unwrap();
+                    break;
+                }
+            }
+            loop {
+                let frame = frames.recv().await.unwrap();
+                if frame["type"] == "utterance" {
+                    assert_eq!(frame["text"], "Search the knowledge base.");
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        drop(pieces_tx);
+        c.close().await;
     }
 }

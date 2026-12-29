@@ -8,8 +8,8 @@ use tokio::net::TcpListener;
 type Socket = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
 
 async fn collect(
-    mut rx: mpsc::UnboundedReceiver<Result<String, String>>,
-) -> Vec<Result<String, String>> {
+    mut rx: mpsc::UnboundedReceiver<Result<Text, String>>,
+) -> Vec<Result<Text, String>> {
     tokio::time::timeout(Duration::from_secs(5), async move {
         let mut result = vec![];
         while let Some(piece) = rx.recv().await {
@@ -32,7 +32,7 @@ async fn receive(socket: &mut Socket) -> Option<Value> {
     }
 }
 
-async fn mistral_audio(chunks: Vec<Vec<u8>>) -> (Vec<Value>, Vec<Result<String, String>>) {
+async fn mistral_audio(chunks: Vec<Vec<u8>>) -> (Vec<Value>, Vec<Result<Text, String>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let provider = tokio::spawn(async move {
@@ -55,7 +55,7 @@ async fn mistral_audio(chunks: Vec<Vec<u8>>) -> (Vec<Value>, Vec<Result<String, 
     });
     let (tx, rx) = mpsc::unbounded_channel();
     for chunk in chunks {
-        tx.send(chunk).unwrap();
+        tx.send(Input::Audio(chunk)).unwrap();
     }
     drop(tx);
     let result = collect(open(mistral(&base, "", "test-model"), rx)).await;
@@ -158,7 +158,7 @@ async fn malformed_and_unknown_events_do_not_hide_deltas_or_provider_error() {
     assert_eq!(
         collect(open(mistral(&base, "", "test-model"), rx)).await,
         [
-            Ok("hello".into()),
+            Ok(Text::Delta("hello".into())),
             Err("Mistral realtime transcription error: fixture failure".into())
         ]
     );
@@ -182,7 +182,7 @@ async fn openai_input_end_flushes_resampled_audio_without_waiting_for_server_ack
         frames
     });
     let (tx, rx) = mpsc::unbounded_channel();
-    tx.send(vec![0; 3200]).unwrap();
+    tx.send(Input::Audio(vec![0; 3200])).unwrap();
     drop(tx);
     assert!(
         collect(open(openai_cloud(&base, "", "test-model", "de-DE"), rx))
@@ -209,6 +209,161 @@ async fn openai_input_end_flushes_resampled_audio_without_waiting_for_server_ack
     // invent a sample beyond the last source position when input ends.
     assert_eq!(pcm.len(), 4798);
     assert!(pcm.iter().all(|byte| *byte == 0));
+}
+
+#[tokio::test]
+async fn openai_manual_turn_streams_before_commit_and_returns_authoritative_text() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let provider = tokio::spawn(async move {
+        let (tcp, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(tcp).await.unwrap();
+        let settings = receive(&mut socket).await.unwrap();
+        let input = &settings["session"]["audio"]["input"];
+        assert_eq!(input["turn_detection"], Value::Null);
+        assert_eq!(
+            input["transcription"],
+            json!({ "model": "gpt-live-transcribe", "languages": ["de"] })
+        );
+        socket
+            .send(Message::Text(
+                json!({"type": "session.updated"}).to_string().into(),
+            ))
+            .await
+            .unwrap();
+        for id in ["first", "second", "dictation"] {
+            let audio = receive(&mut socket).await.unwrap();
+            assert_eq!(audio["type"], "input_audio_buffer.append");
+            let delta = json!({
+                "type": "conversation.item.input_audio_transcription.delta", "item_id": id, "delta": "draft"
+            });
+            socket
+                .send(Message::Text(delta.to_string().into()))
+                .await
+                .unwrap();
+            assert_eq!(
+                receive(&mut socket).await.unwrap()["type"],
+                "input_audio_buffer.commit"
+            );
+            // The final can race its acknowledgement.
+            for event in [
+                json!({ "type": "conversation.item.input_audio_transcription.completed", "item_id": id, "transcript": id }),
+                json!({ "type": "input_audio_buffer.committed", "item_id": id }),
+            ] {
+                socket
+                    .send(Message::Text(event.to_string().into()))
+                    .await
+                    .unwrap();
+            }
+        }
+        assert!(receive(&mut socket).await.is_none());
+    });
+    let (tx, rx) = mpsc::unbounded_channel();
+    let mut pieces = open(openai_cloud(&base, "", "gpt-live-transcribe", "de"), rx);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        for expected in ["first", "second"] {
+            tx.send(Input::Audio(vec![0; 6400])).unwrap();
+            assert_eq!(pieces.recv().await, Some(Ok(Text::Delta("draft".into()))));
+            let (reply, result) = oneshot::channel();
+            tx.send(Input::Commit(reply)).unwrap();
+            assert_eq!(result.await.unwrap(), expected);
+        }
+        tx.send(Input::Audio(vec![0; 6400])).unwrap();
+        assert_eq!(pieces.recv().await, Some(Ok(Text::Delta("draft".into()))));
+        drop(tx);
+        assert_eq!(
+            pieces.recv().await,
+            Some(Ok(Text::Final("dictation".into())))
+        );
+        assert!(pieces.recv().await.is_none());
+        provider.await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+#[test]
+fn mistral_realtime_v3_sends_settings_and_preserves_a_selected_legacy_model() {
+    let current = mistral_cloud(
+        "https://api.mistral.ai",
+        "",
+        "voxtral-mini-transcribe-realtime-3-0",
+        "de-DE",
+    );
+    assert_eq!(
+        current.on_open.unwrap(),
+        json!({
+            "type": "session.update",
+            "session": {"audio_format": {"encoding": "pcm_s16le", "sample_rate": 16000}, "language": "de"}
+        })
+    );
+    assert_eq!(current.finals, [json!({"type": "input_audio.end"})]);
+    let legacy = mistral_cloud(
+        "https://api.mistral.ai",
+        "",
+        "voxtral-mini-transcribe-realtime-2602",
+        "de",
+    );
+    assert!(
+        legacy
+            .url
+            .ends_with("voxtral-mini-transcribe-realtime-2602")
+    );
+    assert!(legacy.on_open.is_none());
+}
+
+#[tokio::test]
+async fn mistral_realtime_v3_waits_for_configuration_before_audio() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let provider = tokio::spawn(async move {
+        let (tcp, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(tcp).await.unwrap();
+        for event in ["session.created", "session.updated"] {
+            assert!(
+                tokio::time::timeout(Duration::from_millis(40), receive(&mut socket))
+                    .await
+                    .is_err()
+            );
+            socket
+                .send(Message::Text(json!({"type": event}).to_string().into()))
+                .await
+                .unwrap();
+            if event == "session.created" {
+                assert_eq!(
+                    receive(&mut socket).await.unwrap()["type"],
+                    "session.update"
+                );
+            }
+        }
+        assert_eq!(
+            receive(&mut socket).await.unwrap()["type"],
+            "input_audio.append"
+        );
+        assert_eq!(
+            receive(&mut socket).await.unwrap()["type"],
+            "input_audio.end"
+        );
+        socket
+            .send(Message::Text(
+                json!({"type": "transcription.done"}).to_string().into(),
+            ))
+            .await
+            .unwrap();
+        assert!(receive(&mut socket).await.is_none());
+    });
+    let (tx, rx) = mpsc::unbounded_channel();
+    tx.send(Input::Audio(vec![0; 6400])).unwrap();
+    drop(tx);
+    assert!(
+        collect(open(
+            mistral_cloud(&base, "", "voxtral-mini-transcribe-realtime-3", "de"),
+            rx
+        ))
+        .await
+        .is_empty()
+    );
+    provider.await.unwrap();
 }
 
 #[tokio::test]
