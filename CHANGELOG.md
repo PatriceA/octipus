@@ -6,10 +6,21 @@ without forcing strict semver — Octipus is pre-1.0; "minor" / "major"
 labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
+### Documents
+
+- Documents and chat attachments report incomplete Excel workbooks and name
+  unreadable worksheets or formulas without a stored result. Extracted text
+  retains source worksheet names and cell coordinates, including in wide sheets.
+- Chat stops a turn when it cannot read an attached Excel workbook and shows
+  how to recover. For `.xlsx` or `.xlsm` imports with array or data table
+  formulas, use a copy with the calculated results pasted as values.
+
+### Daily work
 
 - Searchable Help in the workspace header offers guides for the current page
   and links to the destinations the user can open.
 - On the desktop, **Start a chat** opens a general draft directly. **Development options** keeps the project picker available. A **Needs you** count links to Today.
+- Run history now distinguishes queued notifications from sent messages and links to the agent that started. Failed history loads and unconfirmed automation changes show an error.
 
 ### Changed
 

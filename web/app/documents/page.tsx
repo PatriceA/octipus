@@ -39,6 +39,7 @@ interface Document {
   ocrText?: string;
   storagePath?: string;
   metadata?: Record<string, unknown>;
+  processingError?: string;
   createdAt: string;
   processedAt?: string | null;
 }
@@ -73,6 +74,12 @@ function getCategoryColor(category: string): string {
 
 function getStatusColor(status: string): string {
   return STATUS_COLORS[status] || 'bg-surface-container-high text-on-surface-variant';
+}
+
+function DocumentFailure({ document, className }: { document: Document; className?: string }) {
+  const reason = document.processingError ?? document.metadata?.error;
+  if (document.status !== 'failed' || typeof reason !== 'string' || !reason) return null;
+  return <p className={cn('text-sm text-error break-words', className)}>{reason}</p>;
 }
 
 function formatDate(dateStr: string): string {
@@ -459,6 +466,8 @@ function DetailDialog({ documentId, onClose, onDelete, onCancel }: { documentId:
                 )}
               </div>
 
+              <DocumentFailure document={data} />
+
               <DocumentPreview
                 documentId={data.id}
                 mimeType={data.mimeType}
@@ -595,6 +604,8 @@ function DocumentCard({
           )}
         </div>
       </div>
+
+      <DocumentFailure document={document} className="px-4 pb-4" />
 
       {expanded && (
         <div className="border-t border-outline-variant/10 p-4 space-y-4">

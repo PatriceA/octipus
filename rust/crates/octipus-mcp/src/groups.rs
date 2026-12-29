@@ -403,11 +403,7 @@ pub async fn call(client: &OctiClient, name: &str, args: &JsonObject) -> Option<
                     let kind = nullish(r.get("purpose"), r.get("sourceType"))
                         .filter(|v| !v.is_null())
                         .map_or_else(|| "document".to_owned(), |v| js_string(Some(v)));
-                    let file = r
-                        .get("filePath")
-                        .filter(|v| truthy(v))
-                        .map(|v| format!(" — {}", js_string(Some(v))))
-                        .unwrap_or_default();
+                    let file = knowledge_location(&r);
                     text(format!(
                         "**{kind}**{file}\n\n{}",
                         js_string(r.get("content"))
@@ -1066,6 +1062,25 @@ async fn agent_events(client: &OctiClient, args: &JsonObject) -> CallToolResult 
     }
 }
 
+fn knowledge_location(r: &Value) -> String {
+    let mut file = r
+        .get("filePath")
+        .filter(|v| truthy(v))
+        .map(|v| format!(" — {}", js_string(Some(v))))
+        .unwrap_or_default();
+    if let Some(path) = r.get("sectionPath").and_then(Value::as_array) {
+        for heading in path
+            .iter()
+            .filter_map(Value::as_str)
+            .skip(usize::from(!file.is_empty()))
+        {
+            file.push_str(" — ");
+            file.push_str(heading);
+        }
+    }
+    file
+}
+
 async fn search_knowledge(client: &OctiClient, args: &JsonObject) -> CallToolResult {
     let mut body = Map::new();
     body.insert("query".into(), json!(str_arg(args, "query")));
@@ -1095,11 +1110,7 @@ async fn search_knowledge(client: &OctiClient, args: &JsonObject) -> CallToolRes
             let kind = nullish(r.get("purpose"), r.get("sourceType"))
                 .filter(|v| !v.is_null())
                 .map_or_else(|| "document".to_owned(), |v| js_string(Some(v)));
-            let file = r
-                .get("filePath")
-                .filter(|v| truthy(v))
-                .map(|v| format!(" — {}", js_string(Some(v))))
-                .unwrap_or_default();
+            let file = knowledge_location(r);
             let summary = match r.get("abstract").filter(|v| truthy(v)) {
                 Some(a) => js_string(Some(a)),
                 None => match r.get("content") {
@@ -1477,6 +1488,19 @@ fn marker<'a>(s: &'a str, open: &str, is_end: impl Fn(char) -> bool) -> Option<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knowledge_location_preserves_the_workbook_worksheet() {
+        assert_eq!(
+            knowledge_location(&json!({"filePath": "memo.md"})),
+            " — memo.md"
+        );
+        let hit = json!({"filePath": "Finance.xlsx", "sectionPath": ["Workbook: \"Finance.xlsx\"", "Sheet: \"Actuals\""]});
+        assert_eq!(
+            knowledge_location(&hit),
+            " — Finance.xlsx — Sheet: \"Actuals\""
+        );
+    }
 
     #[test]
     fn inline_ui_marker_becomes_the_readable_line() {

@@ -98,26 +98,44 @@ Each supported Office format has a native parser. Output is markdown where possi
 |--------|-----------|-----------|--------|--------|
 | Word | `.docx` | `application/vnd.openxmlformats-officedocument.wordprocessingml.document` | Open XML | Markdown paragraphs, headings, and list items |
 | Word (legacy) | `.doc` | `application/msword` | Native legacy Word reader | Plain text — body + footnotes + endnotes |
-| Excel | `.xlsx`, `.xlsm` | `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` | `calamine` | Markdown table per sheet |
+| Excel | `.xlsx`, `.xlsm` | `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`, `application/vnd.ms-excel.sheet.macroenabled.12` | `calamine` | Markdown table per sheet |
+| Excel (binary workbook) | `.xlsb` | `application/vnd.ms-excel.sheet.binary.macroenabled.12` | `calamine` | Markdown table per sheet |
 | Excel (legacy) | `.xls` | `application/vnd.ms-excel` | `calamine` | Markdown table per sheet |
 | PowerPoint | `.pptx` | `application/vnd.openxmlformats-officedocument.presentationml.presentation` | Open XML | Markdown — `## Slide N` sections with speaker notes |
 | PowerPoint (legacy) | `.ppt` | `application/vnd.ms-powerpoint` | — | **Unsupported** — fail-loud: convert to `.pptx` and re-upload |
 
 **Excel output example:**
 ```markdown
-## Sheet: People
+# Workbook: "Payroll.xlsx"
 
-| Name | Department | Salary |
-| --- | --- | --- |
-| Alice | Engineering | 95000 |
-| Bob | Marketing | 82000 |
+## Sheet: "People"
 
-## Sheet: Quarters
-
-| Q1 | Q2 | Q3 | Q4 |
+| Source row (header row 3) | Name [B] | Department [C] | Salary [D] |
 | --- | --- | --- | --- |
-| 120000 | 135000 | 128000 | 142000 |
+| 5 | Alice | Engineering | 95000 |
+| 9 | Bob | Marketing | 82000 |
+
+## Sheet: "Quarters"
+
+No populated rows.
 ```
+
+Extracted tables identify the workbook and sheet, use the first populated row
+as the table header, and keep the original Excel row numbers and column letters.
+Blank rows can be omitted from the table without renumbering later rows. Empty
+worksheets and non-worksheet tabs such as charts are identified separately.
+Wide sheets and long rows use individually addressed cells so the coordinates
+stay with the values in search results.
+
+If the worker cannot read a worksheet, the upload reports the workbook as
+incomplete and names the unreadable sheet. The original file stays available
+for download. A formula with no cached result also reports its cell address.
+Recalculate and save a workbook with missing formula results before uploading
+it again.
+For `.xlsx` and `.xlsm`, array or data table formulas require a copy of the
+workbook with their calculated results pasted as values.
+This applies to new extraction. Files indexed before this change need to be
+uploaded again to get worksheet coverage checks and source coordinates.
 
 **PowerPoint output example:**
 ```markdown

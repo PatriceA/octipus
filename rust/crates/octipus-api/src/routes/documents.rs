@@ -641,11 +641,14 @@ pub(crate) async fn list(
     let db = state.db()?;
     #[allow(clippy::cast_possible_truncation)]
     let texts: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-        "SELECT json_build_object('id', d.id, 'originalName', d.original_name, 'mimeType', d.mime_type,
+        "SELECT (jsonb_build_object('id', d.id, 'originalName', d.original_name, 'mimeType', d.mime_type,
            'size', d.size, 'category', d.category, 'status', d.status,
            'protectionLevel', d.protection_level, 'summary', d.summary,
            'createdAt', to_char(d.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),
-           'processedAt', to_char(d.processed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))::text
+           'processedAt', to_char(d.processed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))
+           || CASE WHEN d.status = 'failed' AND jsonb_typeof(d.metadata->'error') = 'string'
+                   THEN jsonb_build_object('processingError', d.metadata->'error')
+                   ELSE '{{}}'::jsonb END)::text
          FROM documents d WHERE {} AND ($4::text IS NULL OR d.category = $4)
          ORDER BY d.created_at DESC LIMIT $5",
         scope_sql(&p, false)

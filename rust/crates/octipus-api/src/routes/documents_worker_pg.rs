@@ -123,6 +123,134 @@ async fn jobs_finish_and_documents_are_filed_or_failed() {
 }
 
 #[tokio::test]
+async fn an_unreadable_sheet_fails_the_document_and_its_job_without_indexing() {
+    let (pg, _url, db) = common::start_pg().await;
+    sqlx::query("INSERT INTO users (id, username) VALUES ($1::uuid, 'd')")
+        .bind(USER)
+        .execute(&db)
+        .await
+        .unwrap();
+    let state = Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_native(Native::new(db.clone(), Env::new())),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("finance.xlsx");
+    std::fs::write(&file, super::tests::finance_workbook(false)).unwrap();
+    let (id, job_id) = doc(
+        &db,
+        file.to_str().unwrap(),
+        "application/octet-stream",
+        "finance.xlsx",
+    )
+    .await;
+
+    drain(&state, &db).await.unwrap();
+
+    let (status, error, text, summary): (String, String, Option<String>, Option<String>) =
+        sqlx::query_as("SELECT status::text, metadata->>'error', ocr_text, summary FROM documents WHERE id = $1::uuid")
+            .bind(&id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(status, "failed");
+    assert!(error.contains("finance.xlsx\" is incomplete"), "{error}");
+    assert!(error.contains("Unreadable sheets: \"Actuals\""), "{error}");
+    assert_eq!((text, summary), (None, None));
+    let (status, job_error, result_ref): (String, String, Option<String>) =
+        sqlx::query_as("SELECT status, error, result_ref FROM background_jobs WHERE id = $1::uuid")
+            .bind(job_id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(
+        (status.as_str(), job_error, result_ref),
+        ("error", error, None)
+    );
+    let (backlog, indexed): (bool, bool) = sqlx::query_as(
+        "SELECT EXISTS(SELECT 1 FROM index_backlog WHERE kind = 'document' AND source_id = $1),
+                EXISTS(SELECT 1 FROM embeddings WHERE source_id = 'doc:' || $1)",
+    )
+    .bind(id)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!((backlog, indexed), (false, false));
+    assert!(file.is_file());
+    drop(pg);
+}
+
+#[tokio::test]
+async fn spreadsheet_knowledge_hits_keep_their_worksheet() {
+    use octipus_tools::{ToolContext, call, knowledge::Knowledge};
+    use serde_json::json;
+
+    let w = crate::protection_policy::pg_tests::World::start().await;
+    w.exec(&format!(
+        "INSERT INTO users (id, username) VALUES ('{USER}', 'd')"
+    ))
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("finance.xlsx");
+    std::fs::write(&source, super::tests::finance_workbook(true)).unwrap();
+    doc(
+        &w.db,
+        source.to_str().unwrap(),
+        "application/octet-stream",
+        "finance.xlsx",
+    )
+    .await;
+    let note = dir.path().join("memo.md");
+    std::fs::write(&note, "## Memo\n\nMarketing notes.").unwrap();
+    doc(&w.db, note.to_str().unwrap(), "text/markdown", "memo.md").await;
+    w.exec("UPDATE documents SET protection_level = 1").await;
+    drain(&w.state, &w.db).await.unwrap();
+
+    let knowledge = Knowledge::new(w.db.clone(), dir.path().to_owned(), true);
+    tokio::task::spawn_blocking(move || {
+        let ctx = ToolContext {
+            user_id: USER.into(),
+            ..ToolContext::default()
+        };
+        let run = |name, args: serde_json::Value| {
+            call(&knowledge, name, args.as_object().unwrap(), &ctx).unwrap()
+        };
+        let search = run(
+            "search_knowledge",
+            json!({"query": "Marketing", "mode": "keyword"}),
+        );
+        let hits = search["results"].as_array().unwrap();
+        let actuals = json!(["Workbook: \"finance.xlsx\"", "Sheet: \"Actuals\""]);
+        let hit = hits
+            .iter()
+            .find(|hit| hit["sectionPath"] == actuals)
+            .unwrap();
+        assert_eq!(hit["filePath"], "finance.xlsx");
+        let content = run("read_knowledge", json!({"id": hit["id"]}));
+        assert_eq!(content["sectionPath"], actuals);
+        assert!(
+            content["content"]
+                .as_str()
+                .unwrap()
+                .contains("| 5 | Marketing | 12000 |")
+        );
+        let memo = hits
+            .iter()
+            .find(|hit| hit["filePath"] == "memo.md")
+            .unwrap();
+        assert!(memo.get("sectionPath").is_none());
+        assert!(
+            run("read_knowledge", json!({"id": memo["id"]}))
+                .get("sectionPath")
+                .is_none()
+        );
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn document_completion_records_model_id_and_provider_metadata() {
     use axum::{Json, Router, routing::post};
     use octipus_models::registry::ModelRegistry;

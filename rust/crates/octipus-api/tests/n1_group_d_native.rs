@@ -170,6 +170,18 @@ async fn group_d_auth_and_personal_scope_without_node() {
         get(&app, "/api/documents", "group-d-owner").await["documents"][0]["id"],
         document
     );
+    let reason = "Spreadsheet \"Finance.xlsx\" is incomplete. Unreadable sheets: \"Actuals\".";
+    sqlx::query(
+        "UPDATE documents SET status = 'failed', metadata = jsonb_build_object('error', $2::text, 'other', 'details') WHERE id = $1::uuid",
+    )
+    .bind(&document)
+    .bind(reason)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let listed = get(&app, "/api/documents", "group-d-owner").await;
+    assert_eq!(listed["documents"][0]["processingError"], reason);
+    assert!(listed["documents"][0].get("metadata").is_none());
     assert_eq!(
         get(&app, "/api/documents", "group-d-other").await["documents"],
         json!([])
