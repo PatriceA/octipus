@@ -3,7 +3,7 @@
 import { CheckCircle2, Circle, ExternalLink, Loader2, MinusCircle, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '@/lib/api';
-import { matchesOllamaModel } from '../../../src/shared/onboarding/plan';
+import { matchesModelConfig, matchesOllamaModel } from '../../../src/shared/onboarding/plan';
 import type { ApiCall, OnboardingState, PlanStep } from '../../../src/shared/onboarding/types';
 
 export type StepStatus = 'pending' | 'running' | 'waiting' | 'done' | 'failed' | 'skipped' | 'blocked';
@@ -60,6 +60,13 @@ async function verify(step: Extract<PlanStep, { kind: 'verify' }>, onVerified: (
   if (unconfirmed.length > 0) problems.push(`Check these model assignments in Topic assignments: ${unconfirmed.join(', ')}.`);
   const changedOllamaModels = Object.entries(step.ollamaModels).filter(([name, expected]) => !matchesOllamaModel(state.models.ollamaModels?.[name], expected));
   for (const [name] of changedOllamaModels) problems.push(`The current Ollama connection for "${name}" needs review in Models.`);
+  const changedModelConfigs = Object.entries(step.modelConfigs).filter(([name, expected]) => !matchesModelConfig(state.models.modelConfigs?.[name], expected));
+  for (const [name] of changedModelConfigs) problems.push(`The current configuration for "${name}" needs review in Models.`);
+  const probe = step.keptChatProbe;
+  const current = state.models.connection;
+  const changedProbe = Boolean(probe && (!current || probe.provider !== current.provider || probe.modelId !== current.modelId
+    || probe.endpoint !== current.endpoint || probe.apiKeyRef !== current.apiKeyRef));
+  if (changedProbe) problems.push('The saved chat connection changed during setup. Review it in Models.');
   const missing = step.modules.filter(({ id }) => !state.modules?.enabled.includes(id)).map(({ title }) => title);
   if (missing.length > 0) problems.push(`These modules are still off: ${missing.join(', ')}.`);
   if (step.heartbeat && !state.heartbeat.serverEnabled) problems.push('The server heartbeat is still off.');
@@ -82,7 +89,8 @@ async function verify(step: Extract<PlanStep, { kind: 'verify' }>, onVerified: (
       }
     }
   }
-  onVerified({ state, searchReady, chatConnectionChanged: changedOllamaModels.some(([name]) => name === step.bindings.everyday) });
+  const chatConnectionChanged = changedProbe || [...changedOllamaModels, ...changedModelConfigs].some(([name]) => name === step.bindings.everyday);
+  onVerified({ state, searchReady, chatConnectionChanged });
   return problems.length ? problems.join(' ') : null;
 }
 

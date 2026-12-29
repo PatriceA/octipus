@@ -7,7 +7,7 @@ use axum::Extension;
 use axum::extract::State;
 use octipus_models::js;
 use octipus_models::local_engine::manifest::{local_embedding_model, this_platform_key};
-use octipus_models::registry::ModelRegistry;
+use octipus_models::registry::{ModelConfigRow, ModelRegistry};
 use octipus_models::resolve::{Requester, resolve_by_topic};
 use octipus_tools::mcp_client::bridge;
 use octipus_tools::permissions::{self, Level, Rules};
@@ -95,6 +95,12 @@ async fn setting(ctx: &settings::Ctx<'_>, key: &str) -> Value {
     ctx.get(key).await.unwrap_or_default()
 }
 
+/// Row settings that the setup guide's connection probe does not honor.
+fn has_probe_override(row: &ModelConfigRow) -> bool {
+    row.api_key_ref.as_ref().is_some_and(|key| !key.is_empty())
+        || (row.provider != "ollama" && row.endpoint.as_ref().is_some_and(|url| !url.is_empty()))
+}
+
 async fn models(
     db: &PgPool,
     probes: Option<&health_checker::Probes<'_>>,
@@ -148,6 +154,17 @@ async fn models(
         "byTopic": if admin { json!(&by_topic) } else { json!({}) }
     });
     if admin {
+        view["modelConfigs"] = rows
+            .iter()
+            .map(|row| {
+                (
+                    row.name.clone(),
+                    json!({"provider": row.provider, "modelId": row.model_id, "enabled": row.is_enabled,
+                        "connectionOverride": has_probe_override(row)}),
+                )
+            })
+            .collect::<Map<_, _>>()
+            .into();
         view["ollamaModels"] = rows
             .iter()
             .filter(|row| row.provider == "ollama")
@@ -162,15 +179,13 @@ async fn models(
     }
     if admin
         && let Some(chat) = chat.filter(|row| row.owner_user_id.is_none())
+        && !has_probe_override(&chat)
         && (matches!(chat.provider.as_str(), "cli" | "ollama" | "litellm")
             || PROVIDERS.iter().any(|(p, _)| *p == chat.provider))
     {
         let mut connection = json!({"provider": chat.provider, "modelId": chat.model_id});
         if let Some(v) = chat.endpoint.as_ref().filter(|v| !v.is_empty()) {
             connection["endpoint"] = json!(v);
-        }
-        if let Some(v) = chat.api_key_ref.as_ref().filter(|v| !v.is_empty()) {
-            connection["apiKeyRef"] = json!(v);
         }
         view["connection"] = connection;
     }

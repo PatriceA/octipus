@@ -16,6 +16,13 @@ export interface OllamaModel {
   enabled: boolean;
 }
 
+export interface ModelIdentity { provider: string; modelId: string }
+export interface ConfiguredModel extends ModelIdentity {
+  enabled: boolean;
+  /** The guide's probe cannot honor this row's credential or endpoint override. */
+  connectionOverride: boolean;
+}
+
 /** What is already in place, so the guide can skip or prefill. Every part is best-effort. */
 export interface OnboardingState {
   isAdmin: boolean;
@@ -36,6 +43,8 @@ export interface OnboardingState {
     verifySeparate: boolean;
     /** Model config names (admins only; empty for others). */
     names: string[];
+    /** Persisted model identities for safe reuse (admins only). */
+    modelConfigs?: Record<string, ConfiguredModel>;
     /** Persisted Ollama connections by model config name (admins only). */
     ollamaModels?: Record<string, OllamaModel>;
     /** Providers with a stored API key (admins only). */
@@ -174,6 +183,8 @@ export type PlanStep =
     tasksWrite: boolean;
     messagingSend: boolean;
     ollamaModels: Record<string, OllamaModel>;
+    modelConfigs: Record<string, ModelIdentity>;
+    keptChatProbe?: OnboardingState['models']['connection'];
   })
   /** Already in place before the guide ran: shown as done, nothing is called. */
   | (StepBase & { kind: 'done' });

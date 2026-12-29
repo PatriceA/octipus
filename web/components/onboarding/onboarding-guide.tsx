@@ -525,7 +525,7 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
   let connection = 'Chat connection untested in this run.';
   if (testStatus === 'failed') connection = 'Model connection check failed.';
   if (testStatus === 'done') connection = 'The selected model answered its connection test.';
-  if (verified?.chatConnectionChanged) connection = 'The assigned Ollama connection changed after the test.';
+  if (verified?.chatConnectionChanged) connection = 'The assigned connection changed during setup.';
   const chatAvailable = verified?.state.models.chatAssigned === true && !verified.chatConnectionChanged && !['failed', 'skipped'].includes(testStatus ?? '');
   const tasks = chatAvailable && verified ? firstTasks(verified.state, useCases) : [];
   const incomplete = failed + later + blocked > 0;

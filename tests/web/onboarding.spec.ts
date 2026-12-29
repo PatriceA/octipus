@@ -9,7 +9,7 @@ import { stubAllDefaults } from './fixtures/api-stubs';
 const fresh = (): OnboardingState => ({
   isAdmin: true,
   setupComplete: false,
-  models: { chatAssigned: false, backgroundAssigned: false, textReady: false, embeddingReady: false, verifySeparate: false, names: [], providersWithKey: [], byTopic: {} },
+  models: { chatAssigned: false, backgroundAssigned: false, textReady: false, embeddingReady: false, verifySeparate: false, names: [], modelConfigs: {}, providersWithKey: [], byTopic: {} },
   cliTools: [{ name: 'Claude Code', modelId: 'cli/claude-code', available: true }],
   ollama: { url: 'http://localhost:11434', reachable: false },
   workspaces: [{ id: 'w1', name: 'Personal', slug: 'personal', kind: 'personal', isDefault: true }],
@@ -64,6 +64,7 @@ test.describe('onboarding guide', () => {
       if (path === '/settings/batch') state.models.providersWithKey.push(...Object.keys(input.settings).map((key) => key.split('.')[0]));
       if (path === '/models') {
         state.models.names.push(input.name);
+        state.models.modelConfigs = { ...state.models.modelConfigs, [input.name]: { provider: input.provider, modelId: input.modelId, enabled: true, connectionOverride: false } };
         if (input.provider === 'ollama') state.models.ollamaModels = {
           ...state.models.ollamaModels, [input.name]: { modelId: input.modelId, endpoint: input.endpoint, enabled: true },
         };
@@ -392,6 +393,74 @@ test.describe('onboarding guide', () => {
     expect(calls.some((call) => call.path === '/topics/assign-all')).toBe(false);
   });
 
+  for (const override of [{ endpoint: 'http://127.0.0.1:9/v1' }, { apiKeyRef: 'env:TEST_MODEL_KEY' }]) {
+    test(`keeping a preset with a ${Object.keys(override)[0]} override leaves its connection untested`, async ({ authenticatedPage: page }) => {
+      state.setupComplete = true;
+      state.models = { ...fresh().models, chatAssigned: true, connection: { provider: 'openai', modelId: 'main', ...override } };
+      await page.goto('/onboarding');
+      const guide = page.getByTestId('onboarding');
+      await guide.getByRole('button', { name: 'Start with the basics' }).click();
+      await guide.getByRole('button', { name: 'See my plan' }).click();
+      await expect(guide.getByRole('list', { name: 'Already set up' })).toContainText('This connection stays untested');
+      await guide.getByRole('button', { name: 'Recheck setup' }).click();
+      await expect(guide.getByRole('heading', { name: 'Done' })).toBeVisible();
+      await expect(guide).toContainText('Chat connection untested in this run.');
+      expect(calls).toEqual([]);
+    });
+  }
+
+  test('a kept connection changed during the probe cannot finish setup', async ({ authenticatedPage: page }) => {
+    state.models = { ...fresh().models, chatAssigned: true, connection: { provider: 'openai', modelId: 'main' } };
+    await page.route('**/api/models/test', (route) => {
+      delete state.models.connection;
+      return route.fulfill({ json: { success: true } });
+    });
+    await page.goto('/onboarding');
+    const guide = page.getByTestId('onboarding');
+    await guide.getByRole('button', { name: 'Start with the basics' }).click();
+    await guide.getByRole('button', { name: 'See my plan' }).click();
+    await guide.getByRole('button', { name: 'Go, set it up' }).click();
+    await expect(guide.getByRole('heading', { name: 'Nearly there' })).toBeVisible();
+    await expect(guide.locator('[data-step="check:setup"]')).toContainText('The saved chat connection changed');
+    expect(calls.some((call) => call.path === '/settings/setup-complete')).toBe(false);
+  });
+
+  for (const existing of [
+    { source: 'API', name: 'anthropic claude-sonnet-5-5', saved: { provider: 'openai', modelId: 'claude-sonnet-5-5', enabled: true, connectionOverride: false } },
+    { source: 'CLI', name: 'Claude Code CLI', saved: { provider: 'cli', modelId: 'cli/codex', enabled: true, connectionOverride: false } },
+    { source: 'unknown', name: 'anthropic claude-sonnet-5-5', saved: undefined },
+  ]) {
+    test(`an existing ${existing.source} row with an unconfirmed identity blocks reuse`, async ({ authenticatedPage: page }) => {
+      state.models.names = [existing.name];
+      state.models.providersWithKey = ['anthropic'];
+      if (existing.saved) state.models.modelConfigs = { [existing.name]: existing.saved };
+      await page.goto('/onboarding');
+      const guide = page.getByTestId('onboarding');
+      await guide.getByRole('button', { name: 'Start with the basics' }).click();
+      if (existing.source === 'CLI') await guide.getByRole('radio', { name: /Through a coding CLI/ }).click();
+      await guide.getByRole('button', { name: 'See my plan' }).click();
+      await expect(guide.getByRole('list', { name: 'Needs action' })).toContainText(`Review the existing model "${existing.name}"`);
+      await guide.getByRole('button', { name: 'Recheck setup' }).click();
+      await expect(guide.getByRole('heading', { name: 'Nearly there' })).toBeVisible();
+      expect(calls).toEqual([]);
+    });
+  }
+
+  test('a matching enabled API row can be tested and reused', async ({ authenticatedPage: page }) => {
+    const name = 'anthropic claude-sonnet-5-5';
+    state.models.names = [name];
+    state.models.providersWithKey = ['anthropic'];
+    state.models.modelConfigs = { [name]: { provider: 'anthropic', modelId: 'claude-sonnet-5-5', enabled: true, connectionOverride: false } };
+    await page.goto('/onboarding');
+    const guide = page.getByTestId('onboarding');
+    await guide.getByRole('button', { name: 'Start with the basics' }).click();
+    await guide.getByRole('button', { name: 'See my plan' }).click();
+    await guide.getByRole('button', { name: 'Go, set it up' }).click();
+    await expect(guide.getByRole('heading', { name: 'Done' })).toBeVisible();
+    expect(calls.some((call) => call.path === '/models')).toBe(false);
+    expect(calls.find((call) => call.path === '/topics/assign-all')?.body).toEqual({ model: name });
+  });
+
   test('a member with a personal model can continue with an untested chat connection', async ({ authenticatedPage: page }) => {
     state.isAdmin = false;
     state.models.chatAssigned = true;
@@ -596,6 +665,7 @@ test.describe('onboarding guide', () => {
       const name = 'ollama qwen3:8b';
       const endpoint = 'http://127.0.0.1:21434';
       state.models.names.push(name);
+      state.models.modelConfigs = { [name]: { provider: 'ollama', modelId: 'qwen3:8b', enabled: true, connectionOverride: false } };
       state.models.ollamaModels = { [name]: { modelId: 'qwen3:8b', endpoint: sameEndpoint ? `${endpoint}/` : 'http://127.0.0.1:11434', enabled: true } };
       await page.goto('/onboarding');
       const guide = page.getByTestId('onboarding');
@@ -624,6 +694,7 @@ test.describe('onboarding guide', () => {
     const name = 'ollama qwen3:8b';
     const endpoint = 'http://127.0.0.1:21434';
     state.models.names.push(name);
+    state.models.modelConfigs = { [name]: { provider: 'ollama', modelId: 'qwen3:8b', enabled: true, connectionOverride: false } };
     state.models.ollamaModels = { [name]: { modelId: 'qwen3:8b', endpoint, enabled: true } };
     await page.route('**/api/topics/assign-all', (route) => {
       if (state.models.ollamaModels) state.models.ollamaModels[name].endpoint = 'http://127.0.0.1:11434';

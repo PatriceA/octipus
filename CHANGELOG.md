@@ -17,6 +17,8 @@ labels reflect blast radius, not contract guarantees.
 - Setup retries preserve logins already created in the guide, require a
   matching saved Ollama connection before reuse, and reopen the home guide
   after an incomplete repeat setup.
+- The guide checks saved model identities before reuse and leaves custom
+  connections untested when its probe cannot check them.
 
 ## v0.9.0 — The Rust backend (2026-12-29)
 

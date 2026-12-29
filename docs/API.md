@@ -743,6 +743,9 @@ details admin-only and never returns personal connection details.
 The admin summary includes enabled status, model IDs and server addresses
 for install Ollama rows in `models.ollamaModels`. A progress write with
 `completed: false` clears `completedAt`. Omit `completed` to preserve it.
+`models.modelConfigs` gives administrators the provider, model ID, enabled
+status and a connection override flag for each install row. The summary
+provides a chat probe target only when the guide can check the saved connection.
 
 ## Heartbeat
 

@@ -80,6 +80,9 @@ mailbox counts.
   local model or coding CLI. Provider usage charges may apply.
 - The guide reuses an enabled Ollama model only when its saved model ID and
   server address match. Resolve a name conflict in **Models**, then retry.
+- The guide checks a saved model's provider and model ID before reusing its
+  name. A custom endpoint or credential override that the guide cannot probe
+  stays untested when you keep that connection.
 - Partial setting-write errors count as failures even when the HTTP request
   returned 200. The guide reads server state again to confirm chat and model
   assignments, requested modules, and background permissions when selected.

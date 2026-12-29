@@ -10,7 +10,7 @@
  * step asked for by two use cases appears once.
  */
 import { cliModelName, EMBEDDING_MODELS, IMAGE_MODELS, KEY_PROVIDERS, keyAvailable, mediaKeyProvider, picked, sectionsFor, VOICE_ENGINES } from './use-cases';
-import type { Answers, ApiCall, OllamaModel, OnboardingState, PlanStep, UseCaseId } from './types';
+import type { Answers, ApiCall, ConfiguredModel, ModelIdentity, OllamaModel, OnboardingState, PlanStep, UseCaseId } from './types';
 
 /** The lanes `/topics/assign-all` binds (src/models/topics.ts TEXT_TOPIC_VALUES). */
 export const TEXT_LANES = ['build', 'everyday', 'verify', 'research', 'background'];
@@ -51,6 +51,8 @@ class Plan {
   private steps = new Map<string, PlanStep>();
   readonly bindings: Record<string, string> = {};
   readonly ollamaModels: Record<string, OllamaModel> = {};
+  readonly modelConfigs: Record<string, ModelIdentity> = {};
+  keptChatProbe?: OnboardingState['models']['connection'];
   add(step: PlanStep): void {
     if (!this.steps.has(step.id)) this.steps.set(step.id, step);
   }
@@ -74,15 +76,9 @@ class Plan {
   }
 }
 
-/** Add a model unless it exists; returns the id of the step that makes it exist ('' when it already does). */
-function ensureModel(plan: Plan, s: OnboardingState, name: string, body: Record<string, unknown>, title: string, dependsOn?: string[]): string {
-  const id = `model:${name}`;
-  if (s.models.names.includes(name)) {
-    plan.done(id, `The model "${name}" is already added`);
-    return '';
-  }
-  plan.api(id, title, { method: 'POST', path: '/models', body: { name, ...body } }, { dependsOn });
-  return id;
+/** An enabled model must match the requested provider and ID and use a supported connection. */
+export function matchesModelConfig(current: ConfiguredModel | undefined, expected: ModelIdentity): boolean {
+  return current?.enabled === true && current.provider === expected.provider && current.modelId === expected.modelId && current.connectionOverride === false;
 }
 
 /** An enabled Ollama row must point at the same model and server that the guide will use. */
@@ -91,17 +87,30 @@ export function matchesOllamaModel(current: OllamaModel | undefined, expected: O
     && current.endpoint?.replace(/\/+$/, '') === expected.endpoint?.replace(/\/+$/, '');
 }
 
-function ensureOllamaModel(plan: Plan, s: OnboardingState, name: string, modelId: string, endpoint: string, title: string): string | null {
-  const expected = { modelId, endpoint, enabled: true };
-  if (s.models.names.includes(name) && !matchesOllamaModel(s.models.ollamaModels?.[name], expected)) {
+/** Add or reuse a verified model. A name conflict requires review before assignment. */
+function ensureModel(plan: Plan, s: OnboardingState, name: string, body: ModelIdentity & { endpoint?: string } & Record<string, unknown>, title: string, dependsOn?: string[]): string | null {
+  const { provider, modelId, endpoint } = body;
+  const expected = { provider, modelId };
+  const ollama = provider === 'ollama' && endpoint ? { modelId, endpoint, enabled: true } : undefined;
+  const id = `model:${name}`;
+  const exists = s.models.names.includes(name);
+  if (exists && (!matchesModelConfig(s.models.modelConfigs?.[name], expected) || (ollama && !matchesOllamaModel(s.models.ollamaModels?.[name], ollama)))) {
     plan.blocked(`model:${name}`, `Review the existing model "${name}"`, 'admin',
-      'This name already belongs to a disabled model or a different connection. In Models, enable and confirm the Ollama model and server address, or rename the existing model. Then recheck setup.',
+      'The guide could not confirm an enabled model under this name with the selected provider, model ID and connection. Review it in Models, or rename the existing model. Then recheck setup.',
       { href: '/models', label: 'Models' });
     return null;
   }
-  plan.ollamaModels[name] = expected;
-  ollamaUrl(plan, s, endpoint);
-  return ensureModel(plan, s, name, { provider: 'ollama', modelId, endpoint }, title);
+  plan.modelConfigs[name] = expected;
+  if (ollama) {
+    plan.ollamaModels[name] = ollama;
+    ollamaUrl(plan, s, ollama.endpoint);
+  }
+  if (exists) {
+    plan.done(id, `The model "${name}" is already added`);
+    return '';
+  }
+  plan.api(id, title, { method: 'POST', path: '/models', body: { name, ...body } }, { dependsOn });
+  return id;
 }
 
 /** Bind `name` to `topic` after the comma-separated step ids in `after`. */
@@ -194,7 +203,12 @@ function modelSteps(plan: Plan, a: Answers, s: OnboardingState): void {
   const source = str(a, 'models.source');
   let main = '';
   let mainStep = '';
-  let tested: OnboardingState['models']['connection'] | null = source === 'keep' ? s.models.connection ?? null : null;
+  let tested: OnboardingState['models']['connection'];
+  const connection = s.models.connection;
+  if (source === 'keep' && connection && !connection.apiKeyRef && (!connection.endpoint || connection.provider === 'ollama')) {
+    tested = connection;
+    plan.keptChatProbe = connection;
+  }
   let keyStep: string[] | undefined;
   if (source === 'key') {
     const provider = str(a, 'models.provider');
@@ -207,21 +221,29 @@ function modelSteps(plan: Plan, a: Answers, s: OnboardingState): void {
       }, { secret: true, detail: 'Encrypted in the vault.' });
       keyStep = ['key:main'];
     }
-    main = modelName(provider, modelId);
-    mainStep = ensureModel(plan, s, main, { provider, modelId }, `Add the model ${modelId}`, keyStep);
-    tested = { provider, modelId };
+    const name = modelName(provider, modelId);
+    const step = ensureModel(plan, s, name, { provider, modelId }, `Add the model ${modelId}`, keyStep);
+    if (step !== null) {
+      tested = { provider, modelId };
+      main = name;
+      mainStep = step;
+    }
   } else if (source === 'cli') {
     const tool = s.cliTools.find((t) => t.modelId === str(a, 'models.cliTool'));
     if (!tool) return;
-    tested = { provider: 'cli', modelId: tool.modelId };
-    main = cliModelName(tool.name);
-    mainStep = ensureModel(plan, s, main, { provider: 'cli', modelId: tool.modelId }, `Add ${tool.name} as a model`);
+    const name = cliModelName(tool.name);
+    const step = ensureModel(plan, s, name, { provider: 'cli', modelId: tool.modelId }, `Add ${tool.name} as a model`);
+    if (step !== null) {
+      tested = { provider: 'cli', modelId: tool.modelId };
+      main = name;
+      mainStep = step;
+    }
   } else if (source === 'ollama') {
     const url = str(a, 'models.ollamaUrl') || s.ollama.url;
     const modelId = str(a, 'models.ollamaModel');
     if (!modelId) return;
     const name = modelName('ollama', modelId);
-    const step = ensureOllamaModel(plan, s, name, modelId, url, `Add the local model ${modelId}`);
+    const step = ensureModel(plan, s, name, { provider: 'ollama', modelId, endpoint: url }, `Add the local model ${modelId}`);
     if (step !== null) {
       tested = { provider: 'ollama', modelId, endpoint: url };
       main = name;
@@ -235,7 +257,8 @@ function modelSteps(plan: Plan, a: Answers, s: OnboardingState): void {
     }, { dependsOn: [...new Set([mainStep, ...(keyStep ?? [])].filter(Boolean))],
       detail: 'Sends a short test message through the selected connection. Provider usage charges may apply.' });
   }
-  if (source === 'keep' && s.models.chatAssigned) plan.done('models:chat', 'A model is assigned to chat');
+  if (source === 'keep' && s.models.chatAssigned) plan.done('models:chat', 'A model is assigned to chat',
+    tested ? undefined : 'This connection stays untested in the guide. Review it in Models.');
   if (source === 'keep' && s.models.textReady) plan.done('models:lanes', 'All five text lanes have a primary model');
   if (main) for (const lane of TEXT_LANES) plan.bindings[lane] = main;
   if (main && TEXT_LANES.every((t) => s.models.byTopic[t] === main)) plan.done('assign-all', `"${main}" is already assigned to all five text lanes`);
@@ -251,7 +274,7 @@ function modelSteps(plan: Plan, a: Answers, s: OnboardingState): void {
   if (source === 'key' && tested && yes(a, 'models.verify') && verify && verify !== tested.modelId) {
     const name = modelName(tested.provider, verify);
     const step = ensureModel(plan, s, name, { provider: tested.provider, modelId: verify }, `Add ${verify} for checking work`, keyStep);
-    bind(plan, s, 'verify', name, [step, plan.has('assign-all') ? 'assign-all' : ''].filter(Boolean).join(','), `Use ${verify} to check work`);
+    if (step !== null) bind(plan, s, 'verify', name, [step, plan.has('assign-all') ? 'assign-all' : ''].filter(Boolean).join(','), `Use ${verify} to check work`);
   }
 
   const embedding = str(a, 'models.embedding');
@@ -273,8 +296,7 @@ function modelSteps(plan: Plan, a: Answers, s: OnboardingState): void {
     }
     const name = modelName(m.provider, m.modelId);
     const title = `Add ${m.modelId} for search`;
-    const step = embedding === 'ollama' ? ensureOllamaModel(plan, s, name, m.modelId, url, title)
-      : ensureModel(plan, s, name, { provider: m.provider, modelId: m.modelId }, title, deps);
+    const step = ensureModel(plan, s, name, { provider: m.provider, modelId: m.modelId, ...(embedding === 'ollama' ? { endpoint: url } : {}) }, title, deps);
     if (step !== null) bind(plan, s, 'embedding', name, step, 'Use it to search documents, notes and memories');
   }
 }
@@ -311,12 +333,12 @@ function mediaSteps(plan: Plan, a: Answers, s: OnboardingState): void {
       // An image model is not a chat model: it calls no tools and streams nothing.
       const step = ensureModel(plan, s, name, { provider: image.provider, modelId: image.modelId, supportsTools: false, supportsStreaming: false }, `Add ${image.modelId} for drawing images`, deps.length ? deps : undefined);
       const previous = s.models.byTopic.image_generation;
-      if (previous && previous !== name) {
+      if (step !== null && previous && previous !== name) {
         // A model already draws here: it stays, as the backup (nothing that worked stops working).
         plan.bindings.image_generation = name;
         plan.api('bind:image_generation', `Use ${image.modelId} to generate images (${previous} stays as backup)`,
           { method: 'PUT', path: '/topics/image_generation/binding', body: { primaryModel: name, backupModel: previous } }, { dependsOn: step ? [step] : undefined });
-      } else {
+      } else if (step !== null) {
         bind(plan, s, 'image_generation', name, step, `Use ${image.modelId} to generate images`);
       }
     }
@@ -435,13 +457,15 @@ function chatSteps(plan: Plan, a: Answers, s: OnboardingState): void {
 
 function devSteps(plan: Plan, a: Answers, s: OnboardingState): void {
   if (s.isAdmin) {
-    const chosen = list(a, 'dev.cli').map((id) => s.cliTools.find((t) => t.modelId === id)).filter((t) => t?.available);
-    for (const tool of chosen) ensureModel(plan, s, cliModelName(tool!.name), { provider: 'cli', modelId: tool!.modelId }, `Add ${tool!.name} for coding agents`);
-    if (yes(a, 'dev.cliForBuild') && chosen[0]) {
-      const name = cliModelName(chosen[0].name);
-      const after = plan.has(`model:${name}`) ? `model:${name}` : '';
-      // After assign-all (models section), which binds build to the main model.
-      bind(plan, s, 'build', name, [after, plan.has('assign-all') ? 'assign-all' : ''].filter(Boolean).join(','), `Use ${chosen[0].name} for coding work`);
+    const chosen = list(a, 'dev.cli').map((id) => s.cliTools.find((t) => t.modelId === id))
+      .filter((tool): tool is OnboardingState['cliTools'][number] => tool?.available === true);
+    for (const [index, tool] of chosen.entries()) {
+      const name = cliModelName(tool.name);
+      const step = ensureModel(plan, s, name, { provider: 'cli', modelId: tool.modelId }, `Add ${tool.name} for coding agents`);
+      if (index === 0 && step !== null && yes(a, 'dev.cliForBuild')) {
+        // After assign-all (models section), which binds build to the main model.
+        bind(plan, s, 'build', name, [step, plan.has('assign-all') ? 'assign-all' : ''].filter(Boolean).join(','), `Use ${tool.name} for coding work`);
+      }
     }
     const root = str(a, 'dev.root');
     if (root && root === s.workspaceRoot) plan.done('workspace-root', `Agents already work in ${root}`);
@@ -688,6 +712,8 @@ export function buildPlan(useCases: readonly UseCaseId[], answers: Answers, stat
     tasksWrite: plan.has('perm:tasks/write'),
     messagingSend: plan.has('perm:messaging/send'),
     ollamaModels: plan.ollamaModels,
+    modelConfigs: plan.modelConfigs,
+    keptChatProbe: plan.keptChatProbe,
   });
   if (state.isAdmin && !state.setupComplete) {
     plan.api('setup-complete', 'Mark the setup as done', { method: 'POST', path: '/settings/setup-complete' }, { dependsOn: plan.list().filter((step) => step.kind !== 'api' || !step.optional).map((step) => step.id) });

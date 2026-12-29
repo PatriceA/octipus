@@ -114,6 +114,32 @@ async fn onboarding_distinguishes_chat_and_install_assignments() {
     assert_eq!(admin["models"]["textReady"], false);
     assert_eq!(admin["models"]["backgroundAssigned"], false);
     assert_eq!(admin["models"]["connection"]["modelId"], "chat-id");
+    assert_eq!(
+        admin["models"]["modelConfigs"]["everyday"],
+        json!({
+            "provider": "openai", "modelId": "chat-id", "enabled": true, "connectionOverride": false
+        })
+    );
+    for (endpoint, key_ref) in [
+        (Some("http://127.0.0.1:9"), None),
+        (None, Some("env:TEST_MODEL_KEY")),
+    ] {
+        sqlx::query(
+            "UPDATE model_config SET endpoint = $1, api_key_ref = $2 WHERE name = 'everyday'",
+        )
+        .bind(endpoint)
+        .bind(key_ref)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let (_, admin) = read(A).await;
+        assert_eq!(admin["models"]["chatAssigned"], true);
+        assert!(admin["models"].get("connection").is_none());
+        assert_eq!(
+            admin["models"]["modelConfigs"]["everyday"]["connectionOverride"],
+            true
+        );
+    }
     let (_, member) = read(M).await;
     assert_eq!(member["models"]["chatAssigned"], false);
 
@@ -125,6 +151,7 @@ async fn onboarding_distinguishes_chat_and_install_assignments() {
     assert_eq!(personal["models"]["byTopic"], json!({}));
     assert_eq!(personal["models"]["names"], json!([]));
     assert!(personal["models"].get("connection").is_none());
+    assert!(personal["models"].get("modelConfigs").is_none());
     sqlx::query("INSERT INTO model_config (name, provider, model_id, endpoint, is_enabled) VALUES ('ollama sample', 'ollama', 'sample', 'http://127.0.0.1:9', false)")
         .execute(&pool).await.unwrap();
     let (_, admin) = read(A).await;
