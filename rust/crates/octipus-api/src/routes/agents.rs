@@ -5,6 +5,7 @@
 //! The dashboard views (`/activity`, `/overview`, `/pulse`, `/roster`,
 //! `/triggers`, `/{id}/run`) live in [`super::agents_views`].
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Extension;
@@ -259,12 +260,23 @@ pub(crate) async fn list(
     let db = state.db()?;
     let manager = host(&state)?.manager();
     let mut live = Vec::new();
+    // Asked once for each space, and whether the agent is the user's own.
+    let mut known: HashMap<(Option<String>, bool), bool> = HashMap::new();
     for a in manager.list() {
         let Some(h) = manager.get(&a.id) else {
             continue;
         };
         let ctx = h.context();
-        if !ctx.companion_briefing && may_reach_live(db, user, &ctx).await? {
+        if ctx.companion_briefing {
+            continue;
+        }
+        let key = (ctx.workspace_id.clone(), ctx.user_id == user.id);
+        let may = match known.get(&key) {
+            Some(may) => *may,
+            None => may_reach_live(db, user, &ctx).await?,
+        };
+        known.insert(key, may);
+        if may {
             live.push(a);
         }
     }
@@ -609,6 +621,9 @@ pub(crate) async fn message(
         // ponytail: answered busy until root agents keep their loop.
         return ok(json!({ "error": "Agent is busy" }));
     }
+    if !h.keep() {
+        return agent_not_found();
+    }
     // The owner's new task: their context hooks run against it, in the
     // agent's session; never for an admin reaching another user's agent.
     let hooks = if user.id == ctx.user_id {
@@ -679,6 +694,10 @@ pub(crate) async fn remove(
     ok(json!({ "removed": removed }))
 }
 
+/// A cursor from here on is a time in microseconds: it is from an answer out
+/// of memory. The agent may be forgotten by the next question.
+const LIVE_CURSORS: i64 = 1_000_000_000_000_000;
+
 /// `GET /api/agents/{id}/events`.
 pub(crate) async fn events(
     State(state): State<Arc<AppState>>,
@@ -725,7 +744,8 @@ pub(crate) async fn events(
     let rows: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT json_build_object('seq', e.id, 'type', e.type, 'agentId', e.agent_id, 'data', e.data,
            'timestamp', {})::text
-         FROM agent_events e WHERE e.agent_id = $1 AND ($2::bigint = 0 OR e.id > $2)
+         FROM agent_events e WHERE e.agent_id = $1 AND CASE WHEN $2::bigint < {LIVE_CURSORS} THEN e.id > $2
+           ELSE e.created_at > 'epoch'::timestamptz + $2 * interval '1 microsecond' END
          ORDER BY e.id ASC LIMIT 200",
         ts("e.created_at")
     )))

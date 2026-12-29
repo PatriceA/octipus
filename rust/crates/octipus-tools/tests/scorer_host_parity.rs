@@ -25,8 +25,7 @@
     clippy::needless_pass_by_value
 )]
 
-#[path = "../../octipus-api/tests/common/mod.rs"]
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

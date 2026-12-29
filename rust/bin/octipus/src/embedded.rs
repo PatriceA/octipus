@@ -37,7 +37,8 @@ use serde_json::json;
 static BUNDLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pg-bundle.tar.gz"));
 const BUNDLE_ID: &str = env!("OCTIPUS_PG_BUNDLE_ID");
 /// Postgres 17, server only (`build.rs`): `import-pglite` of the PGlite 0.3
-/// clusters Octipus v0.1 and v0.2 left.
+/// clusters Octipus v0.1 and v0.2 left. Empty without the
+/// `legacy-pglite-import` feature.
 static LEGACY_BUNDLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pg17-bundle.tar.gz"));
 pub const APP_ROLE: &str = "octipus";
 pub const APP_DB: &str = "octipus";
@@ -451,7 +452,7 @@ async fn provision_scratch(conn: &mut sqlx::PgConnection, password: &str) -> any
 pub fn install_legacy(dir: &Path) -> anyhow::Result<PathBuf> {
     anyhow::ensure!(
         !LEGACY_BUNDLE.is_empty(),
-        "this octipus binary was built without the Postgres 17 import bundle (OCTIPUS_PG_BUNDLE=off or an unsupported target)"
+        "this PGlite database is from Octipus v0.1/v0.2 (Postgres 17) and this octipus binary was built without the Postgres 17 import bundle. Rebuild it with `cargo build --release --features legacy-pglite-import` (and without OCTIPUS_PG_BUNDLE=off); no release tag ships that bundle"
     );
     tar::Archive::new(flate2::read::GzDecoder::new(LEGACY_BUNDLE))
         .unpack(dir)

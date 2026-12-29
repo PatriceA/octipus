@@ -4,8 +4,7 @@
 //! browsers keep working.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../octipus-tools/tests/common/saved.rs"]
-mod saved;
+use crate::saved;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;

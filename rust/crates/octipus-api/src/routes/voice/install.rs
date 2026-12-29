@@ -178,9 +178,7 @@ async fn run(
     catalog_entry(kind, dir, size)?;
     match kind {
         Kind::Whisper => {
-            let root = local::whisper_root()
-                .ok_or("Cannot locate the Octipus installation above the working directory")?;
-            install_whisper(&root, None, &progress).await?;
+            install_whisper(&local::whisper_root(), None, &progress).await?;
         }
         Kind::FasterWhisper => install_faster_whisper(size.unwrap_or("small"), &progress).await?,
         _ => install_kokoro(&local::kokoro_dir(), KOKORO_RELEASE, &progress).await?,

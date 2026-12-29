@@ -1,5 +1,6 @@
 [package]
 name = "octipus-plugins"
+autotests = false
 version = "0.1.0"
 description = "Plugin runtimes of the Octipus Rust backend: wasm components under wasmtime (D6) and sandboxed stdio packages"
 edition.workspace = true
@@ -62,3 +63,7 @@ sha1.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "it"
+path = "tests/main.rs"

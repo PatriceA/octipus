@@ -160,7 +160,6 @@ pub const UNPROVEN: &[(&str, &str)] = &[
     ("/api/settings/", "admins only"),
     ("/api/backups/", "admins only"),
     ("/api/admin/federation/", "admins only"),
-    ("/api/code-index/", "admins only"),
     (
         "/api/chat/approvals/",
         "waits in memory for a running agent",

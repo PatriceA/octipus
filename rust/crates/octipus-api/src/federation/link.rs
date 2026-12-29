@@ -574,7 +574,7 @@ async fn handshake(
     let mut nonce_b = [0u8; NONCE_BYTES];
     rng.fill(&mut nonce_b).map_err(rng_fail)?;
     let ts = now_ms();
-    let version: String = env!("CARGO_PKG_VERSION").chars().take(64).collect();
+    let version: String = octipus_core::install::version().chars().take(64).collect();
     let h = Handshake {
         fields: vec![
             PROTOCOL_VERSION.to_string(),

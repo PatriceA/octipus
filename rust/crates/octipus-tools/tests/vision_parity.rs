@@ -21,8 +21,7 @@
     clippy::format_collect
 )]
 
-#[path = "common/saved.rs"]
-mod saved;
+use crate::saved;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};

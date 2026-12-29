@@ -17,10 +17,8 @@
     clippy::large_futures
 )]
 
-#[path = "../../octipus-db/tests/common/mod.rs"]
-mod common;
-#[path = "../../octipus-models/tests/common/fake_provider.rs"]
-mod fake_provider;
+use crate::common;
+use crate::fake_provider;
 use fake_provider::FakeProvider;
 
 use std::path::PathBuf;

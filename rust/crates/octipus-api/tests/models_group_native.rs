@@ -4,7 +4,7 @@
 //! Rust's (67921d0e, D14).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-mod common;
+use crate::common;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -166,7 +166,7 @@ async fn chunk_b_groups_answer_without_node() {
         let status = tokio::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "chunk_b_groups_answer_without_node",
+                &common::test_name(module_path!(), "chunk_b_groups_answer_without_node"),
                 "--nocapture",
             ])
             .env(CHILD, "1")
@@ -670,7 +670,7 @@ fn group_b_contract_operations_have_native_mounts() {
             );
         }
     }
-    assert_eq!(scoped, 52);
+    assert_eq!(scoped, 55);
 }
 
 /// N1 wave 2 (b2): the rest of `models`, `/api/me/models` and `/v1/models`,

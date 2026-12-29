@@ -4,7 +4,7 @@
 //! (marketplace-updates.ts) and registry installs (registry-install.ts).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use octipus_plugins::marketplace::index::{
@@ -48,19 +48,6 @@ const STATS_CACHE: Duration = Duration::from_mins(10);
 
 fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
-}
-
-/// `getAppVersion`: the `version` of the install's package.json, else `0.0.0`.
-pub(crate) fn app_version() -> &'static str {
-    static V: OnceLock<String> = OnceLock::new();
-    V.get_or_init(|| {
-        crate::routes::voice::speech::octipus_root()
-            .and_then(|d| std::fs::read_to_string(d.join("package.json")).ok())
-            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-            .and_then(|v| v.get("version")?.as_str().map(str::to_owned))
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| "0.0.0".to_owned())
-    })
 }
 
 /// A registry to read (`RegistrySource`).
@@ -1008,7 +995,7 @@ pub(crate) async fn marketplace_listing(
             None => groups.push((k, vec![e])),
         }
     }
-    let app = app_version();
+    let app = octipus_core::install::version();
     let mut plugins: Vec<Value> = groups
         .iter()
         .map(|(_, g)| {
@@ -1242,7 +1229,7 @@ pub(crate) async fn list_updates(ctx: &Ctx) -> Res<Vec<Value>> {
     let rows = ctx.svc.installed().await?;
     let revoked = revoked_versions(&ctx.db, &ctx.p).await?;
     let none = HashMap::new();
-    let app = app_version();
+    let app = octipus_core::install::version();
     let mut indexes: HashMap<String, Option<IndexResult>> = HashMap::new();
     let mut out = Vec::new();
     for row in rows {
@@ -1371,7 +1358,7 @@ pub(crate) async fn resolve_registry_install(ctx: &Ctx, req: &RegistryInstall) -
     } else {
         HashMap::new()
     };
-    let app = app_version();
+    let app = octipus_core::install::version();
     let at = |e: &IndexEntry| format!("{}@{}", e.name, e.version);
     let entry: &IndexEntry = if let Some(v) = &req.version {
         listed

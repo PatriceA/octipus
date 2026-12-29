@@ -26,8 +26,7 @@
     clippy::many_single_char_names
 )]
 
-#[path = "common/saved.rs"]
-mod saved;
+use crate::saved;
 use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader};
 use std::io::{Read as _, Seek as _, Write as _};
@@ -142,7 +141,11 @@ fn supervise(test: &str, deadline: Duration, env: &[(&str, &str)]) -> Supervised
     let marker = format!("{WATCHDOG}={}", uuid::Uuid::new_v4());
     let mut out = tempfile::tempfile().unwrap();
     let mut child = Command::new(std::env::current_exe().unwrap())
-        .args([test, "--exact", "--test-threads=1"])
+        .args([
+            &format!("browser_parity::{test}"),
+            "--exact",
+            "--test-threads=1",
+        ])
         .env(WATCHDOG, &marker[WATCHDOG.len() + 1..])
         .envs(env.iter().copied())
         .stdin(Stdio::null())

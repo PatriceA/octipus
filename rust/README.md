@@ -107,6 +107,12 @@ it with the bundled `pg_dump`. It then restores the dump into a fresh embedded
 cluster as `octipus` and checks every table's row count and content digest
 against the source. Any failure moves the original back.
 
+PGlite directories from Octipus v0.1 and v0.2 are Postgres 17 clusters. The
+import serves them with a server-only Postgres 17 bundle, which adds 29 MB to
+the binary and is therefore only built with
+`cargo build --release --features legacy-pglite-import`. A default build
+refuses such a directory with that hint and leaves it untouched.
+
 ### Serving
 
 `octipus serve` listens on the configured `API_HOST:API_PORT`. It serves
@@ -119,6 +125,14 @@ The HTTP [request pipeline](crates/octipus-api/src/pipeline) handles
 authentication, workspace and space resolution, module guards, limits and
 response shaping. Set `LOG_LEVEL` and `LOG_FORMAT` to adjust the logging
 output. SIGINT and SIGTERM trigger graceful shutdown.
+
+### Disk use of `target/`
+
+Cargo never deletes stale artifacts, so a long-lived checkout's `target/`
+keeps growing (87 GB was measured). `scripts/target-trim.sh` removes the debug
+profile (`target/debug`, the test and dev build) when `target/` exceeds 40 GB
+(`TARGET_TRIM_GB` overrides it) and prints the space it freed. The next test
+build then starts from scratch.
 
 ## Quality gates
 

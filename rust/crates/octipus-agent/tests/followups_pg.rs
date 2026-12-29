@@ -8,8 +8,7 @@
     clippy::many_single_char_names
 )]
 
-#[path = "../../octipus-db/tests/common/mod.rs"]
-mod common;
+use crate::common;
 
 use common::{Pg, repo_root};
 use octipus_agent::service::followups::{Answer, Claim, FollowupStatus, NewFollowup};

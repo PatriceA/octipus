@@ -5,8 +5,7 @@
 // Helpers outside #[test] functions: a panic is how they fail the test.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../octipus-tools/tests/common/saved.rs"]
-mod saved;
+use crate::saved;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::process::Command;
@@ -1575,9 +1574,7 @@ fn docker(args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-#[path = "../../octipus-db/tests/common/reaper.rs"]
-mod reaper;
-use reaper::Reaper;
+use crate::common::Reaper;
 
 /// The container, removed on drop or by the [`Reaper`] if the test process
 /// dies without dropping.

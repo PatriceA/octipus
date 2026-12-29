@@ -20,7 +20,6 @@ pub(crate) mod capabilities;
 pub(crate) mod cases;
 pub(crate) mod channels;
 pub(crate) mod chat;
-pub(crate) mod code_index;
 pub(crate) mod companion;
 pub(crate) mod contacts;
 pub(crate) mod context_hooks;

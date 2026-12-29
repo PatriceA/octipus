@@ -5,7 +5,7 @@
 //! Needs Docker; the container carries `octipus-rust-test=1`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;

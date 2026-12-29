@@ -3,7 +3,7 @@
 //! `PATCH /api/pipelines/{id}/settings`. Harness from `pipelines_dark.rs`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod common;
+use crate::common;
 
 use std::net::SocketAddr;
 use std::sync::Arc;

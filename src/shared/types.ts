@@ -39,6 +39,8 @@ export interface PersonalModelSummary {
   endpoint: string | null;
   isEnabled: boolean;
   hasKey: boolean;
+  /** This row uses the owner’s managed ChatGPT sign-in in their Codex home. */
+  codexChatGpt?: boolean;
   /** Token window and output limit (compaction thresholds derive from the window). */
   contextWindow: number;
   maxTokens: number;

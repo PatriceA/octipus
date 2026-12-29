@@ -17,10 +17,8 @@
 //! Needs Docker (label `octipus-rust-test=1`, removed on drop).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-#[path = "../../octipus-api/tests/common/mod.rs"]
-mod common;
-#[path = "common/saved.rs"]
-mod saved;
+use crate::common;
+use crate::saved;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

@@ -1,5 +1,6 @@
 [package]
 name = "octipus-core"
+autotests = false
 version = "0.1.0"
 description = "Shared configuration and error types for the Octipus Rust backend"
 edition.workspace = true
@@ -21,3 +22,7 @@ tracing-subscriber.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "it"
+path = "tests/main.rs"

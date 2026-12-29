@@ -423,7 +423,7 @@ async fn knowledge(
 ) -> (Knowledge, Arc<QueryEmbedding>) {
     let row = octipus_models::embed::EmbedHost::topic_row(host, "embedding").await;
     let bound = row.as_ref().is_some_and(|r| bound_to(r, "embedding"));
-    let docs = crate::routes::voice::speech::octipus_root()
+    let docs = octipus_core::install::root()
         .unwrap_or_default()
         .join("docs");
     // Node's `resolveModel`: the vectors come from the row whose prefixes and

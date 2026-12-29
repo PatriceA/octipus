@@ -295,8 +295,7 @@ fn walk_ancestors<'s>(s: &'s State, start: &str) -> impl Iterator<Item = &'s Gra
     })
 }
 
-/// The per-root-session registry (`getCallGraph` / `peekCallGraph` /
-/// `releaseCallGraph`).
+/// The per-root-session registry (`getCallGraph` / `peekCallGraph`).
 #[derive(Debug, Default)]
 pub struct CallGraphs(Mutex<HashMap<String, Arc<CallGraph>>>);
 
@@ -320,11 +319,19 @@ impl CallGraphs {
         self.lock().get(root_session_id).cloned()
     }
 
-    /// Drop the graph when the root turn ends; safe to repeat.
+    /// Drop the graph of one session; safe to repeat.
     /// A holder of the old `Arc` sees it empty, as Node's `clear()`.
     pub fn release(&self, root_session_id: &str) {
         if let Some(g) = self.lock().remove(root_session_id) {
             *g.lock() = State::default();
         }
+    }
+
+    /// Drop the graphs of all sessions but those `in_use`, which is asked while
+    /// no graph can be added.
+    pub fn release_unused(&self, in_use: impl FnOnce() -> HashSet<String>) {
+        let mut graphs = self.lock();
+        let in_use = in_use();
+        graphs.retain(|session, _| in_use.contains(session));
     }
 }

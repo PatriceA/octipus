@@ -1437,6 +1437,7 @@ fn app_server(name: &str, after_steer: &[Value]) -> Value {
         json!({ "id": 2, "result": { "thread": { "id": "th-9" } } }).to_string(),
         "@read".into(),
         json!({ "id": 3, "result": { "turn": { "id": "t1" } } }).to_string(),
+        "@read".into(), // best-effort account/rateLimits/read
         note("turn/started", json!({ "turn": { "id": "t1" } })).to_string(),
         note("item/completed", json!({ "turnId": "t1",
             "item": { "type": "reasoning", "id": "r1", "summary": ["app-marker"], "content": [] } })).to_string(),
@@ -1519,11 +1520,12 @@ async fn codex_reads_a_message_in_the_running_turn() {
             "initialized",
             "thread/start",
             "turn/start",
+            "account/rateLimits/read",
             "turn/steer"
         ]
     );
-    assert_eq!(sent[4]["params"]["expectedTurnId"], "t1");
-    assert_eq!(sent[4]["params"]["input"][0]["text"], "Use the v2 API.");
+    assert_eq!(sent[5]["params"]["expectedTurnId"], "t1");
+    assert_eq!(sent[5]["params"]["input"][0]["text"], "Use the v2 API.");
     assert_eq!(
         steps(&trace),
         [
@@ -1534,6 +1536,41 @@ async fn codex_reads_a_message_in_the_running_turn() {
     );
     assert_eq!(trace["state"]["steeringQueue"], json!([]));
     assert_eq!(trace["state"]["pendingGuidance"], 0);
+}
+
+/// A stopped Codex turn returns its unread steer to the worker queue.
+#[tokio::test]
+async fn codex_stop_interrupts_the_turn_and_keeps_unread_steering() {
+    let mut scenario = app_server(
+        "codex-app-stop",
+        &[
+            json!({ "id": 4, "result": { "turnId": "t1" } }),
+            json!({ "method": "item/completed", "params": { "turnId": "t1",
+                "item": { "type": "reasoning", "id": "r2", "summary": ["stop-marker"], "content": [] } } }),
+            json!("@read"),
+            json!({ "id": 5, "result": {} }),
+            json!({ "method": "turn/completed", "params": {
+                "turn": { "id": "t1", "status": "interrupted" } } }),
+        ],
+    );
+    scenario["triggers"].as_array_mut().unwrap().push(json!({
+        "when": "stop-marker", "stop": true
+    }));
+    let (trace, sent) = app_server_trace(scenario).await;
+    assert_eq!(sent.len(), 7, "{sent:#?}");
+    assert_eq!(sent[5]["method"], "turn/steer");
+    assert_eq!(sent[6]["method"], "turn/interrupt");
+    assert_eq!(
+        sent[6]["params"],
+        json!({ "threadId": "th-9", "turnId": "t1" })
+    );
+    assert_eq!(trace["state"]["status"], "stopped");
+    assert_eq!(trace["state"]["runError"], Value::Null);
+    assert_eq!(
+        trace["state"]["steeringQueue"][0]["content"],
+        "Use the v2 API."
+    );
+    assert!(!steps(&trace).contains(&"steering_delivered"));
 }
 
 /// The message arrives as Codex ends its turn: refused, nothing taken. The
@@ -1555,9 +1592,9 @@ async fn codex_answers_a_message_that_missed_its_turn() {
     ))
     .await;
     assert_eq!(trace["outcome"]["result"], "With the v2 API.", "{trace:#}");
-    assert_eq!(sent.len(), 6, "{sent:#?}");
-    assert_eq!(sent[5]["method"], "turn/start");
-    assert_eq!(sent[5]["params"]["input"][0]["text"], "Use the v2 API.");
+    assert_eq!(sent.len(), 7, "{sent:#?}");
+    assert_eq!(sent[6]["method"], "turn/start");
+    assert_eq!(sent[6]["params"]["input"][0]["text"], "Use the v2 API.");
     assert_eq!(steps(&trace).last(), Some(&"steering_delivered"));
     assert_eq!(steps(&trace).len(), 3);
     assert_eq!(trace["state"]["pendingGuidance"], 0);

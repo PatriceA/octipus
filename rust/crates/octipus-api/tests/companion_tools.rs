@@ -5,7 +5,7 @@
 //! turns only and carries the session's labels. Needs Docker.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-mod common;
+use crate::common;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -211,6 +211,58 @@ async fn owner_turn_writes_record_the_quoted_basis() {
             .unwrap();
     assert_eq!(recorded, "ship the release notes tonight");
     let session = started["sessionId"].as_str().unwrap().to_owned();
+
+    let plan_request = json!({
+        "requestKey": "babbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "sessionId": session, "message": "Start the plan", "startPlanRevision": 3,
+    });
+    let old_basis = run(
+        &state,
+        CHAT,
+        "user",
+        "companion__message_session",
+        json!({ "id": id, "input": plan_request, "basis": basis }),
+    )
+    .await;
+    assert!(
+        old_basis
+            .expect_err("starting a plan needs current owner words")
+            .contains("current message")
+    );
+    sql(&pool, &format!(
+        "UPDATE sessions SET metadata = jsonb_build_object('workPlan', jsonb_build_object(
+            'revision', 3, 'current', jsonb_build_object('title', 'Release notes'))) WHERE id = '{session}';
+         INSERT INTO messages (session_id, role, content)
+           VALUES ('{CHAT}', 'user', 'Do not start the plan yet')"
+    )).await;
+    let refusal = run(
+        &state,
+        CHAT,
+        "user",
+        "companion__message_session",
+        json!({ "id": id, "input": plan_request, "basis": { "source": "owner_message", "quote": "start the plan" } }),
+    ).await;
+    assert!(
+        refusal
+            .expect_err("an excerpt of a refusal is not authorization")
+            .contains("explicit instruction")
+    );
+    sql(&pool, &format!("INSERT INTO messages (session_id, role, content) VALUES ('{CHAT}', 'user', 'Start the plan')")).await;
+    let approved = run(
+        &state,
+        CHAT,
+        "user",
+        "companion__message_session",
+        json!({ "id": id, "input": plan_request, "basis": { "source": "owner_message", "quote": "Start the plan" } }),
+    ).await.unwrap();
+    let (revision, proof): (String, String) = sqlx::query_as(
+        "SELECT basis->>'startPlanRevision', basis->>'quote' FROM companion_actions WHERE id = $1::uuid",
+    )
+    .bind(approved["id"].as_str().unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((revision.as_str(), proof.as_str()), ("3", "Start the plan"));
 
     // Continuing a paused session needs the owner's own message, not a goal quote.
     let paused = run(

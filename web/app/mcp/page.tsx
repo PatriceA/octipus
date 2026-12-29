@@ -290,7 +290,7 @@ function AddServerModal({ open, onClose, onAdded }: AddServerModalProps) {
                     <input type="checkbox" checked={stderrAsError} onChange={event => setStderrAsError(event.target.checked)} />
                     Treat stderr output as an error
                   </label>
-                  <p className="text-xs">Turn this off for servers such as CocoIndex that write ordinary progress logs to stderr. Process failures still report errors.</p>
+                  <p className="text-xs">Turn this off for servers that write ordinary progress logs to stderr. Process failures still report errors.</p>
                 </div>
               </details>
 

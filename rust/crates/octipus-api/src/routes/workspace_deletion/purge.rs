@@ -609,7 +609,7 @@ pub(super) async fn kept_files(
     texts(c, &sql, t).await
 }
 
-/// Those of `kept`, `documents` and `indexed` that something names by now: a
+/// Those of `kept` and `documents` that something names by now: a
 /// name is not unique, and a folder can come back.
 pub(super) async fn used_again(
     c: &mut PgConnection,
@@ -618,8 +618,7 @@ pub(super) async fn used_again(
     paths: &[&str],
 ) -> Result<Vec<String>, sqlx::Error> {
     let mut used: Vec<String> = sqlx::query_scalar(
-        "SELECT p FROM unnest($1::text[]) p WHERE p IN (SELECT storage_path FROM documents)
-            OR p IN (SELECT root_path FROM workspace_project_repos) OR p IN (SELECT root_path FROM workspace_repos)",
+        "SELECT p FROM unnest($1::text[]) p WHERE p IN (SELECT storage_path FROM documents)",
     )
     .bind(paths)
     .fetch_all(&mut *c)
@@ -657,12 +656,6 @@ async fn work(
         t,
     )
     .await?;
-    let indexed = texts(c,
-        "SELECT p.root_path FROM (SELECT root_path FROM workspace_project_repos WHERE workspace_id = '$W'::uuid
-            UNION SELECT root_path FROM workspace_repos WHERE workspace_id = '$W'::uuid) p
-          WHERE NOT EXISTS (SELECT 1 FROM workspace_project_repos o WHERE o.root_path = p.root_path AND o.workspace_id <> '$W'::uuid)
-            AND NOT EXISTS (SELECT 1 FROM workspace_repos o WHERE o.root_path = p.root_path AND o.workspace_id IS DISTINCT FROM '$W'::uuid)
-          ORDER BY 1", t).await?;
     let going: Vec<(String, String)> = sqlx::query_as(
         "SELECT kind, id FROM going WHERE kind NOT IN ('swarm_node', 'mail_message') ORDER BY kind, id",
     )
@@ -672,7 +665,7 @@ async fn work(
     Ok(json!({
         "homes": places.homes(&t.id), "keep": keep, "documentsRoot": places.documents_root, "documents": documents,
         "bundles": places.bundles, "folders": folders, "kept": kept,
-        "trajectories": trajectories, "indexed": indexed,
+        "trajectories": trajectories,
         "worktrees": content::worktrees(c, &t.id).await?, "going": going,
     }))
 }
