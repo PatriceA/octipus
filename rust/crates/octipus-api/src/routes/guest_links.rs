@@ -718,8 +718,6 @@ struct Patterns {
     /// account, up to the key: an invite is `/join/<token>`, also inside a
     /// sign-in address's `returnTo`.
     secret_address: Regex,
-    /// A live artifact's address: whoever has the rest of it may open it.
-    artifact_address: Regex,
     /// A share link's token in a query, whatever the address before it.
     share_token: Regex,
     /// Characters that show as nothing or reorder what is around them: zero
@@ -734,9 +732,6 @@ static PATTERNS: LazyLock<Result<Patterns, regex::Error>> = LazyLock::new(|| {
         secret_address: Regex::new(
             r"(/api/media/public/|/api/feeds/calendar/|/invites/|/join/|%2[Ff]join%2[Ff]|/forms/|/guest#)[A-Za-z0-9._~%+=-]{16,}",
         )?,
-        // Whatever stands before it: a host with or without a scheme, a
-        // label, a table bar. [`opens_artifact`] looks at what follows.
-        artifact_address: Regex::new(r#"/a/[a-z0-9][a-z0-9-]*([^\s)\]<>"'`*|]*)"#)?,
         share_token: Regex::new(r"([?&](?:t|vt)=)[A-Za-z0-9._~%+=-]{16,}")?,
         unseen: Regex::new(r"[\p{Default_Ignorable_Code_Point}\x{FFF9}-\x{FFFB}]")?,
     })
@@ -768,8 +763,10 @@ fn opens_artifact(rest: &str) -> bool {
     match after.next() {
         None | Some('?' | '#') => true,
         Some('/') => {
-            let part = after.as_str().split(['/', '?', '#']).next();
-            let part = part.unwrap_or_default();
+            // What is not plain ASCII ends the part: "/…" after a sentence.
+            let part = after.as_str();
+            let end = part.find(|c: char| !(c.is_ascii_alphanumeric() || "._-".contains(c)));
+            let part = &part[..end.unwrap_or(part.len())];
             ["", "embed", "export", "data"]
                 .contains(&part.trim_end_matches(|c: char| c.is_ascii_punctuation()))
         }
@@ -782,25 +779,36 @@ fn opens_artifact(rest: &str) -> bool {
     }
 }
 
+/// `text` with the name in every artifact address replaced. Each `/a/` is
+/// looked at by itself, also one inside another, as whatever stands before it
+/// may be a host with or without a scheme, a label or an earlier address.
+fn without_artifact_names(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    for (at, _) in text.match_indices('/') {
+        let Some(after) = text[at..].strip_prefix("/a/") else {
+            continue;
+        };
+        let rest = after
+            .trim_start_matches(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        let name = after.len() - rest.len();
+        if name == 0 || after.starts_with('-') || !opens_artifact(rest) {
+            continue;
+        }
+        let start = at + "/a/".len();
+        out.push_str(&text[copied..start]);
+        out.push_str("[removed]");
+        copied = start + name;
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
 /// `text` without the addresses a guest could open something with.
 fn redacted(text: &str) -> Result<String, Failure> {
     let p = patterns()?;
     let text = p.secret_address.replace_all(text, "${1}[removed]");
-    let text = p
-        .artifact_address
-        .replace_all(&text, |found: &regex::Captures| {
-            let rest = &found[1];
-            if !opens_artifact(rest) {
-                return found[0].to_owned();
-            }
-            // A sentence's end stays; a path or a query goes with the name.
-            let kept = if rest.starts_with(['/', '?', '#']) {
-                ""
-            } else {
-                rest
-            };
-            format!("/a/[removed]{kept}")
-        });
+    let text = without_artifact_names(&text);
     Ok(p.share_token
         .replace_all(&text, "${1}[removed]")
         .into_owned())

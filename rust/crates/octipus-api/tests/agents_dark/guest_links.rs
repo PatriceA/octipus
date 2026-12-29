@@ -866,6 +866,15 @@ async fn an_artifact_name_goes_and_a_file_path_stays() {
         "https://o.example/a/secretboard, then /a/secretboard/",
         "_https://o.example/a/secretboard_",
         "https://o.example/a/secretboard/export/e1 and https://o.example/a/secretboard#top",
+        // Several with no space between them, and one behind a file's path.
+        "https://o.example/a/secretboard-1,https://o.example/a/secretboard-2",
+        "https://o.example/a/secretboard-3;https://o.example/a/secretboard-4",
+        "https://o.example/a/secretboard-5\u{2014}https://o.example/a/secretboard-6",
+        "https://o.example/a/secretboard-7/,https://o.example/a/secretboard-8",
+        "src/a/lib.rs,https://o.example/a/secretboard-9",
+        "https://o.example/a/b/a/secretboard-10",
+        "https://o.example/a/a/secretboard-11",
+        "/a/secretboard-12/\u{2026} and /a/secretboard-13/\u{3002}",
     ]
     .join("\n");
     let files = "https://github.com/org/repo/blob/main/src/a/lib.rs and src/a/b/c.ts, \
