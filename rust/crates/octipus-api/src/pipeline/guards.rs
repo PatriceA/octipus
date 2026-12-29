@@ -101,21 +101,19 @@ pub fn is_public_route(method: &Method, path: &str) -> bool {
     if matches!(*method, Method::GET | Method::HEAD) && one_segment("/api/feeds/calendar/") {
         return true;
     }
-    // A guest holds only the link's token, sent in a header
-    // (`routes::guest_links`).
     match *method {
-        Method::GET if path == "/api/guest/session" => true,
-        Method::POST if path == "/api/guest/messages" => true,
         Method::GET => {
             one_segment("/api/invites/")
                 || path == "/api/auth/registration"
                 || one_segment("/api/forms/")
+                || one_segment("/api/guest/")
                 || path
                     .strip_prefix("/api/plugin-ui/")
                     .and_then(|r| r.split_once('/'))
                     .is_some_and(|(id, file)| !id.is_empty() && !file.is_empty())
         }
-        Method::POST => one_segment("/api/forms/"),
+        // A guest holds only the secret link (`routes::guest_links`).
+        Method::POST => one_segment("/api/forms/") || one_segment("/api/guest/"),
         _ => false,
     }
 }
@@ -408,10 +406,6 @@ mod tests {
         assert!(!is_public_route(&Method::POST, feed));
         assert!(!is_public_route(&Method::GET, "/api/feeds/calendar/"));
         assert!(!is_public_route(&Method::GET, "/api/me/calendar-feed"));
-        assert!(is_public_route(&Method::GET, "/api/guest/session"));
-        assert!(is_public_route(&Method::POST, "/api/guest/messages"));
-        assert!(!is_public_route(&Method::DELETE, "/api/guest/messages"));
-        assert!(!is_public_route(&Method::GET, "/api/guest/other"));
     }
 
     #[test]

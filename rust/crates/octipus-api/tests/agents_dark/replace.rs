@@ -47,25 +47,16 @@ impl Chat {
         chat
     }
 
-    pub(super) async fn frame(&mut self, frame: Value) {
+    async fn frame(&mut self, frame: Value) {
         self.ws
             .send(Message::Text(frame.to_string().into()))
             .await
             .unwrap();
     }
 
-    /// Stops the conversation and returns what the server says it stopped.
-    pub(super) async fn stop(&mut self) -> Value {
-        self.frame(json!({"type": "session.stop", "sessionId": self.session}))
-            .await;
-        gateway_frame(&mut self.ws, |v| v["event"]["type"] == "session.stopped").await["event"]
-            ["payload"]
-            .clone()
-    }
-
     /// The next frame this test looks at: a delivery or a `chat.*` event of
     /// the turn, as `(kind, payload)`.
-    pub(super) async fn next(&mut self) -> (String, Value) {
+    async fn next(&mut self) -> (String, Value) {
         let f = gateway_frame(&mut self.ws, |v| {
             v["type"] == "chat.delivery"
                 || ["chat.rewound", "chat.sent", "chat.response"]

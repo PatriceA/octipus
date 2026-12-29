@@ -60,6 +60,8 @@ pub mod save;
 pub mod scheduling;
 pub mod scorers;
 pub mod session_level;
+pub mod session_processes;
+pub mod session_prs;
 pub mod shell;
 pub mod space_route;
 pub mod spill;

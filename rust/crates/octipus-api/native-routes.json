@@ -837,6 +837,36 @@
     },
     {
       "method": "GET",
+      "path": "/api/sessions/pull-requests",
+      "group": "sessions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/{id}/pull-requests",
+      "group": "sessions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sessions/{id}/pull-requests",
+      "group": "sessions"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/sessions/{id}/pull-requests/{pullRequestId}",
+      "group": "sessions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/me/workspaces/{id}/settle-actions",
+      "group": "workspaces"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/me/workspaces/{id}/settle-actions",
+      "group": "workspaces"
+    },
+    {
+      "method": "GET",
       "path": "/api/me/calendar-feed",
       "group": "calendar"
     },
@@ -867,32 +897,22 @@
     },
     {
       "method": "DELETE",
-      "path": "/api/sessions/{id}/guest-links/{linkId}",
-      "group": "guest-links"
-    },
-    {
-      "method": "GET",
-      "path": "/api/sessions/{id}/guest-messages",
+      "path": "/api/sessions/{id}/guest-links/{guestLinkId}",
       "group": "guest-links"
     },
     {
       "method": "POST",
-      "path": "/api/sessions/{id}/guest-messages/{messageId}/send",
-      "group": "guest-links"
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/sessions/{id}/guest-messages/{messageId}",
+      "path": "/api/sessions/{id}/guest-messages/{guestMessageId}",
       "group": "guest-links"
     },
     {
       "method": "GET",
-      "path": "/api/guest/session",
+      "path": "/api/guest/{token}",
       "group": "guest-links"
     },
     {
       "method": "POST",
-      "path": "/api/guest/messages",
+      "path": "/api/guest/{token}",
       "group": "guest-links"
     },
     {

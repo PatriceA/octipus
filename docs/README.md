@@ -46,7 +46,6 @@ The current execution reference is [Agent Architecture](AGENT-ARCHITECTURE.md).
 |-----|----------------|
 | [WAYS-TO-WORK.md](WAYS-TO-WORK.md) | Chat, pipeline, to-do, goal or schedule: which one to use for what. |
 | [SPACES.md](SPACES.md) | Personal and shared spaces, access, registration, and personal models. |
-| [GUEST-LINKS.md](GUEST-LINKS.md) | A 24-hour read-only link to one chat for someone without an account: what they see, their messages that wait for you, limits and how to turn links off. |
 | [MONITORS.md](MONITORS.md) | Scheduled checks and their delivery behavior. |
 | [WORK-PLANS.md](WORK-PLANS.md) | Visible execution plans, proposals, and feedback in web and terminal clients. |
 | [CHAT-COMMANDS.md](CHAT-COMMANDS.md) | The `/`-commands available in chat (skills, think, persona, compact, …). |
@@ -70,6 +69,7 @@ The current execution reference is [Agent Architecture](AGENT-ARCHITECTURE.md).
 | [RECORDS.md](RECORDS.md) | Record types with fields a business defines, records validated against them, and public form links that save a record (and open a case) without sign-in. |
 | [MAIL.md](MAIL.md) | Mailboxes over IMAP, POP3 and SMTP: personal and functional (shared) mailboxes, the sync, drafts and approved sends, and which hosts an account may use. |
 | [CALENDAR.md](CALENDAR.md) | The Google and Microsoft 365 calendar page, confirmed event changes, and calendar access for agents. |
+| [GUEST-LINKS.md](GUEST-LINKS.md) | Read-only links to one of your chats for someone without an account, ending after at most 24 hours; guests' messages wait for you to send or dismiss them. |
 | [plans/modules.md](plans/modules.md) | Design: a lean core (the agent runner and dock) and modules a profile switches on; what is core, the first modules, how off is enforced. |
 | [plans/tui-modernization.md](plans/tui-modernization.md) | Plan: the terminal chat and editor — audit findings, whether to stay on pi-tui, the screen and selection model, and the phases. |
 | [plans/ecosystem-learnings-2026-11.md](plans/ecosystem-learnings-2026-11.md) | Plan (after the Rust port): what to take from T3 Code, Orca, OpenBot, OpenMausBot and Hermes Agent — provider terms and subscription logins, agent runtimes (Codex app-server, ACP), Companion, connectors, adoption, business. |

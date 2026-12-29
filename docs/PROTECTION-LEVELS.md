@@ -202,6 +202,9 @@ skill that ships with the install and files of a repository carry no level.
 
 ## Pseudonymization (C6c)
 
+Mail read for a summary, a reply or the inbox triage counts at its own level, as
+what a conversation has read does.
+
 A conversation at level 2 that uses a remote model sends its personal data as
 placeholders: `[PERSON_1]`, `[ADDRESS_1]`, `[PLACE_1]`, `[IBAN_1]`, `[PHONE_1]`,
 `[EMAIL_1]`, `[DATE_1]` (dates of birth) and `[ID_1]` (customer, patient and
@@ -293,6 +296,11 @@ The call is refused before anyone is asked to approve it. An artifact data
 source on a plugin package's server is checked when the agent creates it: it
 refreshes later without the conversation that wrote its arguments.
 Operator-configured MCP servers are not plugin packages and are not gated.
+
+A [model a plugin provides](PLUGIN-PACKAGES.md#model-providers) is a remote
+model, whatever its settings say. It receives at most the level its package may
+see and never level 3 or 4, also with `protection.remoteAtLevel3` on. Level 2
+goes to it as placeholders, as to any remote model.
 
 ## Not yet
 

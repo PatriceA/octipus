@@ -53,6 +53,7 @@ pub mod oauth;
 pub mod pipeline;
 mod pipeline_tools;
 mod plugin_git;
+mod plugin_models;
 mod plugin_runtime;
 pub mod plugin_ticks;
 pub mod policy;
@@ -63,6 +64,8 @@ mod reply_push;
 pub mod repo_graph;
 mod root_tools;
 mod routes;
+#[cfg(test)]
+mod run_protection_tests;
 /// Node's saved answers, for the tests in this crate.
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
@@ -75,6 +78,7 @@ mod schedule_watch;
 mod secret_refs;
 mod secret_requests;
 mod self_changes;
+pub mod session_settle;
 mod settings_registry;
 mod skill_script;
 mod skill_tools;
@@ -234,6 +238,8 @@ pub struct AppState {
     scratch_dsn: Option<Secret>,
     /// The plugin package runtime, built on first use ([`plugin_runtime`]).
     plugin_runtime: tokio::sync::OnceCell<Arc<plugin_runtime::PluginRuntime>>,
+    /// Where pull requests are asked about.
+    github: session_settle::GitHub,
 }
 
 impl AppState {
@@ -264,7 +270,15 @@ impl AppState {
             tool_bridge: Arc::default(),
             scratch_dsn: None,
             plugin_runtime: tokio::sync::OnceCell::new(),
+            github: session_settle::GitHub::default(),
         })
+    }
+
+    /// Where pull requests are asked about (a test's own server).
+    #[must_use]
+    pub fn with_github(mut self, github: session_settle::GitHub) -> Self {
+        self.github = github;
+        self
     }
 
     /// The scratch database `csv_query` runs its SQL on (the embedded
@@ -719,6 +733,7 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     let trajectories = Some("trajectories");
     let orgs = Some("orgs");
     let workspaces = Some("workspaces");
+    let sessions = Some("sessions");
     let workspace = Some("workspace");
     let companion = Some("companion");
     let verification = Some("verification");
@@ -1370,6 +1385,34 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             get(routes::workspace_overview::needs_you),
         ),
         (
+            route("GET", "/api/sessions/pull-requests", sessions),
+            get(routes::session_settle::list),
+        ),
+        (
+            route("GET", "/api/sessions/{id}/pull-requests", sessions),
+            get(routes::session_settle::get),
+        ),
+        (
+            route("POST", "/api/sessions/{id}/pull-requests", sessions),
+            post(routes::session_settle::link),
+        ),
+        (
+            route(
+                "DELETE",
+                "/api/sessions/{id}/pull-requests/{pullRequestId}",
+                sessions,
+            ),
+            delete(routes::session_settle::unlink),
+        ),
+        (
+            route("GET", "/api/me/workspaces/{id}/settle-actions", workspaces),
+            get(routes::session_settle::actions),
+        ),
+        (
+            route("PUT", "/api/me/workspaces/{id}/settle-actions", workspaces),
+            put(routes::session_settle::set_actions),
+        ),
+        (
             route("GET", "/api/me/calendar-feed", calendar),
             get(routes::calendar_feed::status),
         ),
@@ -1387,46 +1430,35 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         ),
         (
             route("GET", "/api/sessions/{id}/guest-links", guest),
-            get(routes::guest_links::links),
+            get(routes::guest_links::list),
         ),
         (
             route("POST", "/api/sessions/{id}/guest-links", guest),
             post(routes::guest_links::create),
         ),
         (
-            route("DELETE", "/api/sessions/{id}/guest-links/{linkId}", guest),
+            route(
+                "DELETE",
+                "/api/sessions/{id}/guest-links/{guestLinkId}",
+                guest,
+            ),
             delete(routes::guest_links::revoke),
-        ),
-        (
-            route("GET", "/api/sessions/{id}/guest-messages", guest),
-            get(routes::guest_links::waiting),
         ),
         (
             route(
                 "POST",
-                "/api/sessions/{id}/guest-messages/{messageId}/send",
+                "/api/sessions/{id}/guest-messages/{guestMessageId}",
                 guest,
             ),
-            post(routes::guest_links::send),
+            post(routes::guest_links::decide),
         ),
         (
-            route(
-                "DELETE",
-                "/api/sessions/{id}/guest-messages/{messageId}",
-                guest,
-            ),
-            delete(routes::guest_links::dismiss),
+            route("GET", "/api/guest/{token}", guest),
+            get(routes::guest_links::read),
         ),
         (
-            route("GET", "/api/guest/session", guest),
-            get(routes::guest_links::guest_session),
-        ),
-        (
-            route("POST", "/api/guest/messages", guest),
-            // Anyone at all may call this, so it reads little.
-            post(routes::guest_links::guest_message).layer(axum::extract::DefaultBodyLimit::max(
-                routes::guest_links::MAX_BODY,
-            )),
+            route("POST", "/api/guest/{token}", guest),
+            post(routes::guest_links::leave),
         ),
         (
             route("POST", "/api/me/workspaces", workspaces),
@@ -3044,23 +3076,10 @@ async fn fallback(
         Ok(req) => req,
         Err(res) => return res,
     };
-    let guest = req.uri().path().trim_end_matches('/') == "/guest";
     if let Some(dir) = &state.web_dist
         && web::eligible(&req)
         && let Some(mut res) = web::serve(dir, &req).await
     {
-        if guest {
-            // The guest page of a conversation's link (`routes::guest_links`):
-            // not for search engines, and it names itself to nobody.
-            for (name, value) in [
-                ("x-robots-tag", "noindex, nofollow"),
-                ("referrer-policy", "no-referrer"),
-                ("x-frame-options", "DENY"),
-            ] {
-                res.headers_mut()
-                    .insert(name, axum::http::HeaderValue::from_static(value));
-            }
-        }
         res.extensions_mut().insert(RouteKind::Static);
         return res;
     }

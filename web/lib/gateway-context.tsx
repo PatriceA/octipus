@@ -18,7 +18,16 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!isAuthenticated) return;
     gateway.start();
-    return () => gateway.stop();
+    const leave = () => gateway.leave();
+    // `persisted`: the browser kept the page and shows it again.
+    const back = (e: PageTransitionEvent) => { if (e.persisted) gateway.retry(); };
+    window.addEventListener('pagehide', leave);
+    window.addEventListener('pageshow', back);
+    return () => {
+      window.removeEventListener('pagehide', leave);
+      window.removeEventListener('pageshow', back);
+      gateway.stop();
+    };
   }, [isAuthenticated]);
 
   return (

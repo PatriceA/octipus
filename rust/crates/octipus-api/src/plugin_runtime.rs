@@ -587,3 +587,6 @@ mod tests {
         assert_eq!(result_text(&json!({})), (String::new(), false));
     }
 }
+
+#[cfg(test)]
+mod provider_tests;

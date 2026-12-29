@@ -462,7 +462,7 @@ impl FakeProvider {
     }
 
     /// Holds every answer until the permit is dropped.
-    pub(super) async fn hold(&self) -> tokio::sync::OwnedSemaphorePermit {
+    async fn hold(&self) -> tokio::sync::OwnedSemaphorePermit {
         Arc::clone(&self.gate)
             .acquire_many_owned(GATE)
             .await
@@ -470,7 +470,7 @@ impl FakeProvider {
     }
 
     /// Waits until the model was asked `n` times in all.
-    pub(super) async fn asked(&self, n: usize) {
+    async fn asked(&self, n: usize) {
         tokio::time::timeout(std::time::Duration::from_mins(1), async {
             while self.seen.lock().unwrap().len() < n {
                 tokio::task::yield_now().await;

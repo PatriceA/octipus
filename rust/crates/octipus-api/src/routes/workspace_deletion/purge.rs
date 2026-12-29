@@ -171,6 +171,8 @@ pub(super) const TABLES: &[(&str, Rule)] = &[
     ("session_guest_links", Cascade),
     ("session_guest_messages", Cascade),
     ("session_instructions", Cascade),
+    ("session_pull_requests", Cascade),
+    ("session_settle_log", Cascade),
     ("space_member_notices", Cascade),
     ("task_note_links", Cascade),
     ("workspace_invites", Cascade),
@@ -178,6 +180,7 @@ pub(super) const TABLES: &[(&str, Rule)] = &[
     ("workspace_models", Cascade),
     ("workspace_project_repos", Cascade),
     ("workspace_projects", Cascade),
+    ("workspace_settle_actions", Cascade),
     // What stays.
     // Who did what and when stays, without its texts.
     ("audit_log", Keep),

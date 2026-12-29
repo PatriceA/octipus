@@ -714,7 +714,7 @@ fn str_list(
 /// `indexPermissionsSchema`: the summary in its schema's key order, defaults filled.
 #[allow(clippy::too_many_lines, clippy::many_single_char_names)] // the permissions schema, field by field
 fn parse_permissions(v: &Value) -> Result<Value, String> {
-    const KEYS: [&str; 18] = [
+    const KEYS: [&str; 19] = [
         "name",
         "version",
         "apiVersion",
@@ -733,6 +733,7 @@ fn parse_permissions(v: &Value) -> Result<Value, String> {
         "trustedInput",
         "maxProtection",
         "companions",
+        "providers",
     ];
     let p = v.as_object().ok_or("value: Expected object")?;
     if let Some(k) = p.keys().find(|k| !KEYS.contains(&k.as_str())) {
@@ -873,6 +874,25 @@ fn parse_permissions(v: &Value) -> Result<Value, String> {
     );
     if let Some(c) = p.get("companions") {
         out.insert("companions".into(), c.clone());
+    }
+    if let Some(providers) = p.get("providers") {
+        // What an update is compared by: the shape must be the summary's.
+        let line = |v: &Value| v.as_str().is_some_and(|s| line_problem(s, 100).is_none());
+        let ok = providers.as_array().is_some_and(|a| {
+            a.len() <= 5
+                && a.iter().all(|x| {
+                    x.as_object().is_some_and(|o| o.len() == 3)
+                        && line(&x["id"])
+                        && line(&x["tool"])
+                        && x["models"]
+                            .as_array()
+                            .is_some_and(|m| m.len() <= 50 && m.iter().all(line))
+                })
+        });
+        if !ok {
+            return Err("providers: Invalid".into());
+        }
+        out.insert("providers".into(), providers.clone());
     }
     Ok(Value::Object(out))
 }

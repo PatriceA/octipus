@@ -891,6 +891,167 @@ pub async fn remove_worktree(
     }
 }
 
+/// Remove the finished swarm worktree `path` (a folder of `root`), only when
+/// nothing goes with it: no run works in it, it holds no uncommitted,
+/// untracked or ignored file, and its HEAD is on a remote, in the project's
+/// checkout or in one of `pushed` (heads known to be on the remote). Its
+/// branch is always kept.
+///
+/// # Errors
+/// Why the worktree stays, in words for its owner.
+pub async fn remove_if_nothing_lost(
+    path: &Path,
+    root: &Path,
+    pushed: &[String],
+) -> Result<(), String> {
+    let id = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| is_valid_worktree_id(n))
+        .ok_or("it is not one of Octipus's worktrees")?;
+    let same_folder = |a: &Path, b: &Path| matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b);
+    if !path.parent().is_some_and(|p| same_folder(p, root)) {
+        return Err("it is not in Octipus's worktree folder".to_owned());
+    }
+    if owned_by_live_process(root, id) {
+        return Err("a run still works in it".to_owned());
+    }
+    let common = read(
+        path,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .await;
+    let common = PathBuf::from(common.stdout.trim())
+        .components()
+        .collect::<PathBuf>();
+    if common.file_name().is_none_or(|n| n != ".git") {
+        return Err("it is no git worktree any more".to_owned());
+    }
+    let repo = common.parent().ok_or("its project is not known")?;
+    let status = read(
+        path,
+        &[
+            "status",
+            "--porcelain",
+            "--ignored",
+            "--untracked-files=all",
+        ],
+    )
+    .await;
+    if !status.ok {
+        return Err(format!("git status failed: {}", status.stderr.trim()));
+    }
+    let shim = fs::symlink_metadata(path.join("node_modules")).is_ok_and(|m| m.is_symlink());
+    let mut ignored = None;
+    for line in status.stdout.lines().filter(|l| !l.is_empty()) {
+        match line.strip_prefix("!! ") {
+            Some("node_modules") if shim => {}
+            Some(file) => ignored = ignored.or(Some(file)),
+            None => return Err("it has uncommitted changes".to_owned()),
+        }
+    }
+    if let Some(file) = ignored {
+        return Err(format!(
+            "it holds files git ignores, which removing it would delete (such as {file})"
+        ));
+    }
+    unseen_by_status(path).await?;
+    let head = rev_parse(path, "HEAD")
+        .await
+        .ok_or("its HEAD could not be read")?;
+    let on_remote = read(
+        repo,
+        &[
+            "for-each-ref",
+            "--contains",
+            &head,
+            "--count=1",
+            "refs/remotes",
+        ],
+    )
+    .await;
+    let mut safe = (on_remote.ok && !on_remote.stdout.trim().is_empty())
+        || is_ancestor(repo, &head, "HEAD").await;
+    for other in pushed {
+        safe = safe || is_ancestor(repo, &head, other).await;
+    }
+    if !safe {
+        return Err(format!(
+            "commit {} is neither pushed nor merged",
+            short(&head)
+        ));
+    }
+    // A submodule's own commits live with the worktree and would go with it.
+    let git_dir = read(path, &["rev-parse", "--path-format=absolute", "--git-dir"]).await;
+    let git_dir = git_dir.stdout.trim();
+    if git_dir.is_empty() || Path::new(git_dir).join("modules").exists() {
+        return Err("it has submodules, whose work cannot be checked".to_owned());
+    }
+    remove_shim(repo, path);
+    // `--force` is what keeps git from running the repository's filters here;
+    // everything it would override was looked at above.
+    must(
+        repo,
+        &["worktree", "remove", "--force", path_str(path)?],
+        Mode::Mutate,
+    )
+    .await?;
+    release_worktree(id);
+    let _ = fs::remove_file(pid_file(root, id));
+    Ok(())
+}
+
+/// What `git status` does not show of the worktree `path`: a repository
+/// inside it (a submodule, or one committed as a gitlink or around tracked
+/// files) has branches, stashes and ignored files of its own, and git does not
+/// look at a file marked skip-worktree or assume-unchanged.
+async fn unseen_by_status(path: &Path) -> Result<(), String> {
+    const REPOSITORY: &str =
+        "it holds another repository or submodules, whose work cannot be checked";
+    let index = read(path, &["ls-files", "--stage", "-v", "-z"]).await;
+    if !index.ok {
+        return Err(format!("git ls-files failed: {}", index.stderr.trim()));
+    }
+    // `<tag> <mode> <object> <stage>\t<file>`.
+    for entry in index.stdout.split('\0').filter(|e| !e.is_empty()) {
+        let (tag, rest) = entry.split_once(' ').unwrap_or((entry, ""));
+        if rest.starts_with("160000 ") {
+            return Err(REPOSITORY.to_owned());
+        }
+        if tag == "S" || tag.chars().any(|c| c.is_ascii_lowercase()) {
+            return Err(
+                "it has files git does not check for changes (skip-worktree or assume-unchanged)"
+                    .to_owned(),
+            );
+        }
+    }
+    let top = path.to_owned();
+    match tokio::task::spawn_blocking(move || has_repository_inside(&top)).await {
+        Ok(Ok(false)) => Ok(()),
+        Ok(Ok(true)) => Err(REPOSITORY.to_owned()),
+        Ok(Err(e)) => Err(format!("it could not be read through: {e}")),
+        Err(e) => Err(format!("it could not be read through: {e}")),
+    }
+}
+
+/// Whether a folder below `top` has its own `.git`. Symlinks are not followed.
+fn has_repository_inside(top: &Path) -> std::io::Result<bool> {
+    let mut folders = vec![top.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder)? {
+            let entry = entry?;
+            if entry.file_name().eq_ignore_ascii_case(".git") {
+                if folder != top {
+                    return Ok(true);
+                }
+            } else if entry.file_type()?.is_dir() {
+                folders.push(entry.path());
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// A mutating call that is neither commit nor merge (no identity lookup).
 async fn read_mutate(cwd: &Path, args: &[&str]) -> GitOut {
     git(cwd, args, Mode::Mutate).await.unwrap_or_default()

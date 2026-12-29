@@ -9,6 +9,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Guest links.** Share one of your personal chats read-only with someone
+  without an account, for up to 24 hours (Session tools → Guest links). The
+  guest sees the chat's words, never its tools or files, and can leave you a
+  message that waits until you send it on or dismiss it. Off with the
+  `sessions.guestLinks` setting, which a policy can lock. Adds migration
+  `0235_session_guest_links`. See [GUEST-LINKS.md](docs/GUEST-LINKS.md).
 - **Desk pet.** The desktop app can keep your companion on screen in a small
   window on top of the others: a badge shows what waits for you and a click
   opens it, it sleeps in a corner when the companion dozes, and there is no
@@ -16,12 +22,28 @@ labels reflect blast radius, not contract guarantees.
   menu or on the Persona page. On Wayland it cannot stay on top or keep its
   place. Tried on Linux under a virtual display only. See
   [DESKTOP.md](docs/DESKTOP.md#desk-pet).
-- **Guest links.** Session tools → Share makes a read-only link to one of your
-  chats for someone without an account, for 24 hours. Anyone who has it can read
-  the title and the text of your and the assistant's messages. A guest can leave
-  a message; it reaches no model until you send it. Protected chats and chats of
-  shared spaces cannot be shared, and `[disable] guest_links = true` in the
-  policy file turns links off. See [GUEST-LINKS.md](docs/GUEST-LINKS.md).
+- **Plugins can provide AI models.** A `wasm` or `package` plugin declares
+  `providers` in its manifest and serves each completion, with tool calls and
+  token counts, from one of its tools; there is no streaming. An administrator
+  binds such a model as the primary or executor model of a text or background
+  topic. It is never the chat's own agent, a backup, the default or picked by
+  name, and it counts as a remote model: Public content only unless the package
+  declares more, never Confidential or Restricted. The plugin SDK gains
+  `provider`, `fetch`, `setting` and `secret`, and `rust/plugins/example-provider`
+  is a starting point. OpenAI- or Anthropic-compatible endpoints need no plugin.
+  See [PLUGIN-PACKAGES.md](docs/PLUGIN-PACKAGES.md#model-providers).
+- **A chat settles when its pull request merges.** A pull request an agent opens
+  is linked to its chat, and you can link or unlink one in the session list
+  (**pull requests**). Octipus checks GitHub with your API connection to
+  `api.github.com` (in a space, the space's connection; an administrator can
+  also rely on the server's `gh` login) and says when it cannot. Kept chats stay,
+  as do chats that are still working or waiting for you, and ones you wrote in
+  or brought back after the merge.
+  See [API.md](docs/API.md#pull-requests-and-settle-actions).
+- **Settle actions for a workspace.** In a workspace's setup, choose whether a
+  settling chat also stops the background commands it started and removes the
+  worktrees made for it. Both are off by default, work that is neither pushed
+  nor merged is kept, and the chat lists what was done.
 - **Codex app-server controls.** Stop a running Codex turn, review eligible
   native approvals, and use ChatGPT rate-limit reset times. Personal Codex
   models can sign in through the ChatGPT device-code flow in My models.
@@ -88,22 +110,23 @@ labels reflect blast radius, not contract guarantees.
 - **A tool called through the API works again after a call that was cut off.** Every
   later call of the same person that way failed until an admin cleaned the database.
 
-- **Background work on protected content stays on local models.** With protection
-  levels on, some calls beside the chat's own answer did not know the level of what
-  they sent: the `/intake` brief, distilling and merging skills and lessons, the
-  category, summary and search index of documents and notes, link suggestions, the
-  search for remembered facts and tools, screenshots and page checks of the browser,
-  phone calls placed from a chat, and agents started by a plugin or an artifact.
-  They now follow the level of the chat or document: a local model does the work, or
-  it is left out with the reason. Unclassified documents count as strictly
-  confidential here too. At level 2, these calls and mail triage send placeholders
-  instead of names. A document or note that the embedding model may not read is
-  saved with everything else and indexed once a local embedding model is bound.
-  Notes, lessons and proposed skills remember which chats they came from, and a
-  deleted chat keeps its level for them. Those from before the update whose chat is
-  gone count as strictly confidential. So do notes from before the update by an agent
-  whose record has been cleaned up (after 14 days by default), even if its chat still
-  exists. They wait for a local embedding model before a changed text is found again. Update installs that use protection levels.
+- **Background work on protected content stays on local models.** With protection levels
+  on, some calls beside the chat's own answer did not know the level of what they sent:
+  the `/intake` brief, distilling and merging skills and lessons, the category, summary
+  and search index of documents and notes, link suggestions, the search for remembered
+  facts and tools, screenshots and page checks of the browser, phone calls placed from a
+  chat, and agents started by a heartbeat, a plugin or an artifact. They now follow the
+  level of the chat or document: a local model does the work, or it is left out with the
+  reason. Unclassified documents count as strictly confidential here too. At level 2,
+  these calls and mail summaries, replies, drafts and triage send placeholders instead
+  of names. A document or note that the embedding model may not read is saved with
+  everything else and indexed once a local embedding model is bound. Notes, lessons and
+  proposed skills remember which chats they came from, and a deleted chat keeps its
+  level for them. Those from before the update whose chat is gone count as strictly
+  confidential. So do notes from before the update by an agent whose record has been
+  cleaned up (after 14 days by default), even if its chat still exists. They wait for a
+  local embedding model before a changed text is found again. Update installs that use
+  protection levels.
 
 - **A running CLI agent gets nothing more once its chat is protected.** With
   protection levels on, a tool result that raised the chat to level 3 or 4 was still
@@ -725,6 +748,16 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **Settings that hold lists or objects.** Advanced configuration showed some
+  as "[object Object]", and typing in one turned the rules into plain text. They
+  are now edited as JSON and checked first, and a value the server refuses no
+  longer looks saved.
+- **One-time schedules in your time zone.** Opening one for editing showed its
+  time in UTC, so changing the date moved the run. The first day you can pick
+  also follows your own calendar now.
+- **Live updates with several tabs.** Pages you had left kept their live
+  connection for the Back button and used up the 20 per person. They now close
+  it, and connect again when you go back.
 - **Two messages sent quickly after each other run in the order you sent them.** On a busy
   server the second could overtake the first and was answered before it.
 - A waiting message no longer disappears from the list above the composer while it still

@@ -83,16 +83,6 @@ const PATHS: &[(&str, &str)] = &[
     ("/api/workspace/repos/", "workspace_repos"),
 ];
 
-/// Further path parameters whose name means another table elsewhere: the path
-/// before them.
-const FURTHER: &[(&str, &str)] = &[
-    ("/api/sessions/{id}/guest-links/", "session_guest_links"),
-    (
-        "/api/sessions/{id}/guest-messages/",
-        "session_guest_messages",
-    ),
-];
-
 /// The table of a further path parameter, a query parameter or a body field.
 const FIELDS: &[(&str, &str)] = &[
     ("accountId", "mail_accounts"),
@@ -103,6 +93,8 @@ const FIELDS: &[(&str, &str)] = &[
     ("changeId", "self_changes"),
     ("createdByAgentId", "agents"),
     ("entryId", "embeddings"),
+    ("guestLinkId", "session_guest_links"),
+    ("guestMessageId", "session_guest_messages"),
     ("id", "documents"),
     ("incidentId", "companion_incidents"),
     ("intoId", "tasks"),
@@ -123,6 +115,7 @@ const FIELDS: &[(&str, &str)] = &[
     ("remoteSpaceId", "remote_spaces"),
     ("planId", "plan_items"),
     ("presetId", "profiles"),
+    ("pullRequestId", "session_pull_requests"),
     ("recipientUserId", "users"),
     ("repoIds", "workspace_repos"),
     ("requestId", "agent_approvals"),
@@ -274,12 +267,7 @@ pub fn request(
         let id = if first {
             first_parameter(path).and_then(|t| ids.get(t).cloned())
         } else {
-            let at = &path[..path.len() - after.len() - name.len() - 2];
-            FURTHER
-                .iter()
-                .find(|(p, _)| *p == at)
-                .and_then(|(_, t)| ids.get(*t).cloned())
-                .or_else(|| field(name, ids))
+            field(name, ids)
         };
         let id = id.or_else(|| (name == "index").then(|| "0".into()));
         out.push_str(&escaped(&id.unwrap_or_else(|| "x".into())));

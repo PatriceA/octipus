@@ -280,11 +280,14 @@ pub async fn check_plugin(dir: &Path, wasm: &Path) -> Report {
         .and_then(Value::as_object)
         .map(|t| t.keys().cloned().collect())
         .unwrap_or_default();
+    let providers = crate::provider::tools(&manifest);
+    declared.extend(providers.iter().map(|t| (*t).to_owned()));
     let mut names: Vec<String> = listed
         .iter()
         .filter_map(|t| t.get("name").and_then(Value::as_str).map(str::to_owned))
         .collect();
     declared.sort();
+    declared.dedup();
     names.sort();
     if declared == names {
         report.passed.push(format!(
@@ -308,6 +311,10 @@ pub async fn check_plugin(dir: &Path, wasm: &Path) -> Report {
         let Some(name) = tool.get("name").and_then(Value::as_str) else {
             continue;
         };
+        // A completion would go out to the model's host.
+        if providers.contains(&name) {
+            continue;
+        }
         let args = fixture_args(tool.get("inputSchema").unwrap_or(&Value::Null));
         match plugin
             .call_tool(name, &args, Some(&meta), &host.grants(), &limits)

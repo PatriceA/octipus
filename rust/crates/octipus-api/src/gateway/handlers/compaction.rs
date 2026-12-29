@@ -10,6 +10,7 @@ use futures_util::future::BoxFuture;
 use octipus_agent::session_compaction::{SessionCompactor, SummaryModel, SummaryModels};
 use octipus_models::content::Content;
 use octipus_models::registry::ModelConfigRow;
+use octipus_models::registry::PLUGIN_PROVIDER;
 use serde_json::Value;
 
 use crate::AppState;
@@ -92,7 +93,16 @@ pub(crate) async fn local_row_for(
         tracing::info!(session_id = content.session(), level, from = %row.name, to = %local.name, "A local model answers instead: the content is protected");
         return Ok(local.clone());
     }
-    let why = policy::missing(&policy, &rows).unwrap_or_else(|| "no local model is set up".into());
+    let mut why =
+        policy::missing(&policy, &rows).unwrap_or_else(|| "no local model is set up".into());
+    if row.provider == PLUGIN_PROVIDER {
+        // Its package's limit, not the local-only level, may be what stops it.
+        why = format!(
+            "{} is a plugin model, which receives at most level {}, and {why}",
+            row.name,
+            policy.local_from(&row) - 1
+        );
+    }
     Err(policy::refusal_for(content, level, &why))
 }
 

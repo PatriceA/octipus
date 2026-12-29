@@ -4,6 +4,7 @@ import { deliveryActivity, updateActivity } from '@/components/chat/activity-sta
 import type { SessionActivity } from '@/components/chat/activity-strip';
 import { SessionList, type SessionInfo, type SessionLifecycle, type SessionListStatus } from '@/components/chat/session-list';
 import { SessionMatches } from '@/components/chat/session-matches';
+import { SessionPullRequests, type SessionPullRequest } from '@/components/chat/session-pull-requests';
 import { useGatewayMessages, useGatewayStatus } from '@/lib/gateway-context';
 import { api } from '@/lib/api';
 import { usePermissions } from '@/lib/permission-context';
@@ -62,6 +63,21 @@ export function LauncherSessionBrowser({
     staleTime: 90_000,
     retry: false,
   });
+  const pullRequestsKey = ['launcher-pull-requests', workspaceId];
+  const linked = useQuery({
+    queryKey: pullRequestsKey,
+    queryFn: async () => {
+      if (api.getWorkspaceId() !== workspaceId) throw new Error('The active workspace changed.');
+      return api.get<{ pullRequests?: SessionPullRequest[] }>('/sessions/pull-requests');
+    },
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+    retry: false,
+  });
+  const pullRequests = new Map<string, SessionPullRequest[]>();
+  for (const link of linked.data?.pullRequests ?? []) pullRequests.set(link.sessionId, [...(pullRequests.get(link.sessionId) ?? []), link]);
+  const [shownId, setShownId] = useState<string | null>(null);
+  const shown = sessions.find(session => session.id === shownId);
   const requests = new Set([...permissions, ...approvals].map(request => request.sessionId));
   const live = new Map((liveWork.data?.sessions ?? []).map(session => [session.id, session]));
   const saved = new Map((savedWork.data?.sessions ?? []).map(session => [session.id, session.state]));
@@ -99,12 +115,21 @@ export function LauncherSessionBrowser({
 
   return <>
     {error && <p role="alert" className="px-3 py-2 text-sm text-error">{error}</p>}
+    {linked.isError && <p role="alert" className="px-3 py-2 text-sm text-error">Could not load the pull requests of your sessions.</p>}
     <SessionList sessions={sessions} activeSessionId={activeSessionId} statuses={statuses} retentionDays={retentionDays} onSelect={onSelect}
       matches={(query, listed) => <SessionMatches workspaceId={workspaceId} query={query} listed={listed} onOpen={onSelect} />}
       onCreate={canWrite ? onCreate : undefined}
       onRename={canWrite ? (id, title) => { void change(id, { title }); } : undefined}
       onTogglePin={canWrite ? (id, pinned) => { void change(id, { pinned }); } : undefined}
       onLifecycle={canWrite ? (id, lifecycle) => { void change(id, lifecycle); } : undefined}
-      onDelete={canWrite ? id => { void change(id); } : undefined} />
+      onDelete={canWrite ? id => { void change(id); } : undefined}
+      pullRequests={pullRequests} onPullRequests={setShownId} />
+    {shown && <SessionPullRequests sessionId={shown.id} title={shown.title} kept={!!shown.pinned} canWrite={canWrite} onClose={() => setShownId(null)}
+      onChanged={() => {
+        // A check may have found a merge, which settles the session.
+        void client.invalidateQueries({ queryKey: pullRequestsKey });
+        void client.invalidateQueries({ queryKey: launcherSessionsKey(workspaceId) });
+        void client.invalidateQueries({ queryKey: ['needs-you'] });
+      }} />}
   </>;
 }

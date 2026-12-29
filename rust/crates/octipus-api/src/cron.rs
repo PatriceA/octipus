@@ -254,6 +254,8 @@ pub mod sweeps;
 /// gate is awaited.
 pub async fn state_tick(state: &Arc<crate::AppState>) {
     maybe_cleanup_sessions(state, Utc::now()).await;
+    // Merged pull requests settle their sessions.
+    crate::session_settle::spawn_sweep(state, Utc::now());
     sweeps::tick(state, Utc::now()).await;
     // Plugin schedules and marketplace ticks, then the listen ticks: spawned,
     // not awaited, as Node fires them from `processCronTick`.
@@ -289,7 +291,7 @@ static LAST_SESSION_CLEANUP: std::sync::atomic::AtomicI64 = std::sync::atomic::A
 const SESSION_DELETE_BATCH: i64 = 500;
 /// `notActivelySupervised` (src/db/repositories/session-repository.ts):
 /// no open companion goal owns the session.
-const NOT_SUPERVISED: &str = "NOT EXISTS (SELECT 1 FROM companion_session_links l JOIN companion_goals g ON g.id = l.goal_id \
+pub(crate) const NOT_SUPERVISED: &str = "NOT EXISTS (SELECT 1 FROM companion_session_links l JOIN companion_goals g ON g.id = l.goal_id \
      WHERE l.session_id = s.id AND l.active AND l.ownership = 'owner' AND g.state NOT IN ('completed', 'cancelled') \
      AND g.user_id = s.user_id AND g.workspace_id = s.workspace_id)";
 
@@ -342,6 +344,8 @@ pub async fn cleanup_sessions(
             "Session cleanup: archived old webchat sessions"
         );
         crate::routes::sessions::sessions_removed(state, &archived);
+        // Idle for a week is settled too.
+        crate::session_settle::actions::spawn(db, archived.clone());
     }
 
     // The policy is read from the database, not the settings snapshot: a

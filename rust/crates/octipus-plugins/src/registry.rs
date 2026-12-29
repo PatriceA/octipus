@@ -42,6 +42,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 use tokio::sync::Notify;
 
+use octipus_models::{ClassifiedError, Completion, Request};
 use octipus_tools::egress_proxy::{PluginEgress, ProxyOptions};
 use octipus_tools::shell::sandbox::SandboxMode;
 
@@ -51,6 +52,7 @@ use crate::in_process::{Before, HookPlugin, HookRuntime};
 use crate::integrity::{CONTENT_MISMATCH_PROBLEM, hash_package_content};
 use crate::pack::SIGNATURE_FILE;
 use crate::package::{Launch, LaunchEgress};
+use crate::provider;
 use crate::service::{HostState, PluginPackages, PluginVault, Res, Revocation, ServerSpec};
 use crate::trust::TrustedPublisher;
 use crate::wasm::{Grants, Limits, WasmPlugin, WasmRuntime};
@@ -203,6 +205,8 @@ impl PluginServers {
         // What may run changed: calls check again.
         lock(&self.checked).clear();
         let rows = svc.installed().await?;
+        // The model rows of the declared providers follow.
+        svc.reconcile_models(&rows).await?;
         let mut next = HashMap::new();
         for row in rows.iter().cloned() {
             let id = server_id(&row.name);
@@ -335,6 +339,7 @@ impl PluginServers {
                 } else {
                     declared_tools(&entry.spec, &offered)
                 };
+                entry.problem = provider::missing_tool(&entry.spec.manifest, &offered);
                 entry.connected = true;
                 entry.runner = Some(runner);
             }
@@ -657,6 +662,127 @@ impl PluginServers {
         out
     }
 
+    /// One completion by `model` of the declared provider `provider` of
+    /// `package`: one call of its provider tool, with no host API grant.
+    ///
+    /// # Errors
+    /// A package that is not running or declares no such provider, a start
+    /// check that now refuses, the runtime's failure, or the provider's own
+    /// error ([`crate::provider::completion`]).
+    pub async fn complete<H: HostState, V: PluginVault>(
+        &self,
+        svc: &PluginPackages<H, V>,
+        package: &str,
+        provider: &str,
+        model: &str,
+        request: &Request,
+    ) -> Result<Completion, ClassifiedError> {
+        let hint = format!("plugin:{package}");
+        let id = server_id(package);
+        let failed = |e: &PluginError| {
+            let code = match e {
+                PluginError::Timeout(_) => "ETIMEDOUT",
+                _ => "",
+            };
+            provider::failed(&hint, format!("{hint}: {e}"), code)
+        };
+        // A completion may come before the first sync of this process ran.
+        if !lock(&self.entries).contains_key(&id) {
+            self.sync_with(svc)
+                .await
+                .map_err(|e| failed(&PluginError::Load(e.to_string())))?;
+        }
+        let (runner, spec, revision) = self.connected(&id).map_err(|e| failed(&e))?;
+        let tool = provider::tool_of(&spec.manifest, provider).ok_or_else(|| {
+            failed(&PluginError::Load(format!(
+                "{package} declares no provider \"{provider}\""
+            )))
+        })?;
+        self.still_approved(svc, package, &revision)
+            .await
+            .map_err(|e| failed(&e))?;
+        let arguments = provider::arguments(provider, model, request);
+        let started = Instant::now();
+        let result = match &*runner {
+            Runner::Package(launch) => {
+                let mut launch = launch.clone();
+                // An answer takes longer than the minute a tool call gets.
+                if spec.manifest.pointer("/server/requestTimeoutMs").is_none() {
+                    launch.timeout = provider::TIMEOUT;
+                }
+                launch.call_tool(tool, &arguments, None).await
+            }
+            Runner::Wasm { plugin, grants, .. } => {
+                let limits = Limits {
+                    timeout: provider::TIMEOUT,
+                    ..self.cfg.limits
+                };
+                plugin
+                    .call_tool(tool, &arguments, None, grants, &limits)
+                    .await
+            }
+            Runner::Hooks { .. } => Err(PluginError::Load(format!(
+                "{package} is an in-process plugin, which provides no models"
+            ))),
+        }
+        .map_err(|e| failed(&e))?;
+        let mut done = provider::completion(&hint, model, &result)?;
+        done.latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        Ok(done)
+    }
+
+    /// The runner of a connected server, its spec and the revision it runs.
+    fn connected(&self, id: &str) -> Result<(Arc<Runner>, ServerSpec, String), PluginError> {
+        let entries = lock(&self.entries);
+        let e = entries
+            .get(id)
+            .ok_or_else(|| PluginError::Load(format!("No plugin server {id}")))?;
+        let runner = e.runner.clone().filter(|_| e.connected).ok_or_else(|| {
+            PluginError::Load(format!(
+                "{id} is not running{}",
+                if e.spec.enabled {
+                    e.problem
+                        .as_deref()
+                        .map(|p| format!(": {p}"))
+                        .unwrap_or_default()
+                } else {
+                    ": the plugin is disabled".to_owned()
+                }
+            ))
+        })?;
+        Ok((runner, e.spec.clone(), e.revision.clone()))
+    }
+
+    /// Disabled, upgraded or reconfigured since it started (the sync that
+    /// write asked for has not run yet, so this runner is stale), or refused
+    /// by a start check.
+    async fn still_approved<H: HostState, V: PluginVault>(
+        &self,
+        svc: &PluginPackages<H, V>,
+        package: &str,
+        revision: &str,
+    ) -> Result<(), PluginError> {
+        match svc
+            .find_row(package)
+            .await
+            .map_err(|e| PluginError::Load(format!("Could not check the package: {e}")))?
+        {
+            Some(row) if row.enabled && row.revision == revision => {}
+            Some(row) if !row.enabled => {
+                return Err(PluginError::Load(format!("{package} is disabled")));
+            }
+            _ => {
+                return Err(PluginError::Load(format!(
+                    "{package} changed since its server started; it runs again after the next sync"
+                )));
+            }
+        }
+        match self.run_problem(svc, package).await {
+            Some(problem) => Err(PluginError::Load(problem)),
+            None => Ok(()),
+        }
+    }
+
     /// The host-written listing of a server (`description` in Node's bridge).
     #[must_use]
     pub fn listing(&self, id: &str) -> Option<String> {
@@ -703,26 +829,7 @@ impl PluginServers {
             }
             (runner, e.spec.package.clone(), e.revision.clone())
         };
-        // Disabled, upgraded or reconfigured since it started: the sync that
-        // write asked for has not run yet, so this runner is stale.
-        match svc
-            .find_row(&package)
-            .await
-            .map_err(|e| PluginError::Load(format!("Could not check the package: {e}")))?
-        {
-            Some(row) if row.enabled && row.revision == revision => {}
-            Some(row) if !row.enabled => {
-                return Err(PluginError::Load(format!("{package} is disabled")));
-            }
-            _ => {
-                return Err(PluginError::Load(format!(
-                    "{package} changed since its server started; it runs again after the next sync"
-                )));
-            }
-        }
-        if let Some(problem) = self.run_problem(svc, &package).await {
-            return Err(PluginError::Load(problem));
-        }
+        self.still_approved(svc, &package, &revision).await?;
         let meta = host.map(|mut grant| {
             let url = match &*runner {
                 Runner::Wasm { grants, .. } => grants.host_api.clone().unwrap_or_default(),

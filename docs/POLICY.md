@@ -14,7 +14,6 @@ inside Octipus, an administrator of Octipus included.
 [disable]
 channels = true  # no Telegram, Slack, Discord, Mattermost, Teams, WhatsApp or email chat
 browser = true   # no browser tools for agents
-guest_links = true  # no guest links to chats (docs/GUEST-LINKS.md)
 
 [vendor_cli]
 max_mode = "workspace"  # or "safe"; see below
@@ -68,8 +67,6 @@ administrator only, or do not add those CLIs as models.
 - `browser = true` removes the agents' browser tools, the browser extension
   included. Web search keeps working. A vendor CLI or an MCP server with a
   browser of its own is not affected.
-- `guest_links = true` stops guest links from being made and ends what the
-  existing ones show.
 - To run signed plugins only, lock `plugins.requireSignature`, and lock
   `plugins.trustedPublishers` too, or an administrator can add a key.
 - The cap is for vendor CLIs. Octipus's own tool permissions, and a pipeline
