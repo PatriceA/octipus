@@ -460,6 +460,9 @@ async fn nobody_reaches_what_belongs_to_somebody_else() {
         |keep: &dyn Fn(&Route) -> bool| routes.iter().filter(|r| keep(r)).collect::<Vec<_>>();
 
     world.alice(&some(&|r| r.1 == "GET")).await;
+    // Reading a skill counts its use up to 5 seconds later; that is still hers.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    world.before = alices_rows(&world.db, &world.rows).await;
     let strangers = ["bob", "carol", "guest", "nobody"];
     world.others(&strangers, &some(&|_| true)).await;
     std::mem::swap(&mut world.sets, &mut tool_sets);
