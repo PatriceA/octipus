@@ -71,7 +71,7 @@ export const destinationGroups: DestinationGroup[] = [
 
 export const settingsDestinations: Destination[] = [
   { id: 'settings', title: 'All settings', href: '/settings', aliases: 'preferences' },
-  ...desktopSettingsGroups.flatMap(group => group.entries.map(entry => ({
+  ...desktopSettingsGroups.flatMap(group => group.entries.map((entry): Destination => ({
       id: entry.href === '/recall' ? 'recall' : entry.tab ?? entry.href!,
       title: entry.title,
       href: entry.href ?? `/settings?tab=${entry.tab}`,
