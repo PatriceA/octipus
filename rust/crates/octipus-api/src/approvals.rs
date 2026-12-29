@@ -618,8 +618,26 @@ fn push(state: &Arc<AppState>, prompt: &Prompt, body: String, event: &Value) {
             ("type".into(), Value::from("approval_required")),
         ]);
         data.extend(workspace);
-        crate::routes::devices::send_to_user(native, &user, "Approval Required", &body, &data)
-            .await;
+        // Through the relay only the chat title (as reply pushes): no tool
+        // call details pass the relay operator or Google.
+        let chat: Option<(Option<String>, Option<i16>)> =
+            sqlx::query_as("SELECT title, protection_level FROM sessions WHERE id = $1::uuid")
+                .bind(data["sessionId"].as_str().unwrap_or_default())
+                .fetch_optional(&native.db)
+                .await
+                .ok()
+                .flatten();
+        let (title, level) = chat.unwrap_or_default();
+        let generic = crate::reply_push::body(title.as_deref(), level);
+        crate::routes::devices::send_to_user(
+            native,
+            &user,
+            "Approval Required",
+            &body,
+            Some(&generic),
+            &data,
+        )
+        .await;
     });
 }
 
