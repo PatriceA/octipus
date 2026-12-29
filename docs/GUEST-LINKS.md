@@ -53,7 +53,8 @@ It never shows:
   guest links, artifact share tokens and the name in an artifact's address are
   replaced by `[removed]` in messages and the title. A key is known by its
   shape and the address it stands in, so a file path such as
-  `app/forms/registration_form.rb` is shown; a key written by itself, or
+  `app/forms/registration_form.rb` is shown (a title may be cut off, so the
+  start of a key that ends it is removed too); a key written by itself, or
   altered, is not recognised. Other secrets written in the chat's words are
   shown as written.
 

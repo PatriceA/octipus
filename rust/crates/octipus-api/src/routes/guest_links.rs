@@ -737,18 +737,11 @@ fn is_key(run: &str, length: usize, hex: bool, after: &str, cut: bool) -> bool {
 /// artifact's share link hold 64 hexadecimal characters, a form's and a public
 /// file's 32 of base64url, a calendar feed's and a guest link's 43; a view
 /// token is a JWT. `cut`: `text` may have been cut off (a title, also one
-/// trimmed to less after the cut), so the start of a key that ends it, in an
-/// address and not in a file's path, counts too.
+/// trimmed to less after the cut), so the start of a key that ends it counts
+/// too: hexadecimal anywhere, another key in an address ([`in_address`]).
 fn without_keys(text: &str, cut: bool) -> String {
-    let at_end = |found: &regex::Captures<'_>| {
-        let before = &text[..found_at(found)];
-        cut && before.len() + found[0].len() == text.len()
-            && (opens_path(before)
-                || before
-                    .rsplit(char::is_whitespace)
-                    .next()
-                    .is_some_and(|word| word.contains("://")))
-    };
+    let at_end =
+        |found: &regex::Captures<'_>| cut && found_at(found) + found[0].len() == text.len();
     let text_keys = SECRET_ADDRESS.replace_all(text, |found: &regex::Captures<'_>| {
         let route = &found[1];
         let (length, hex) = match route {
@@ -756,7 +749,10 @@ fn without_keys(text: &str, cut: bool) -> String {
             "/api/feeds/calendar/" | "/guest/" => (43, false),
             _ => (64, true),
         };
-        if is_key(&found[2], length, hex, "_-", at_end(found)) {
+        // No file's path holds hexadecimal that long; the start of another
+        // key counts only where the route stands in an address.
+        let cut = at_end(found) && (hex || in_address(&text[..found_at(found)]));
+        if is_key(&found[2], length, hex, "_-", cut) {
             format!("{route}[removed]")
         } else {
             found[0].to_owned()
@@ -781,16 +777,34 @@ fn found_at(found: &regex::Captures<'_>) -> usize {
     found.get(0).map_or(0, |all| all.start())
 }
 
-/// Whether a `/` after `before` begins an address's path: at a word's start,
-/// after a host, or under `__artifacts__`; not inside a file's path.
-fn opens_path(before: &str) -> bool {
-    let word = before
+/// The word `before` ends with.
+fn last_word(before: &str) -> &str {
+    before
         .rsplit(|c: char| {
             !c.is_ascii() || c.is_ascii_whitespace() || "()<>[]{}\"'`|,;=*!".contains(c)
         })
         .next()
         .unwrap_or_default()
-        .trim_start_matches('_');
+        .trim_start_matches('_')
+}
+
+/// Whether a route after `before` stands in an address and not in a file's
+/// path: from the root, under `api`, or after a scheme or a host.
+fn in_address(before: &str) -> bool {
+    let word = last_word(before);
+    let first = word.split('/').next().unwrap_or_default();
+    word.is_empty()
+        || word.starts_with('/')
+        || word.contains("://")
+        || first == "api"
+        || first.ends_with(':')
+        || HOST.is_match(first)
+}
+
+/// Whether a `/` after `before` begins an address's path: at a word's start,
+/// after a host, or under `__artifacts__`; not inside a file's path.
+fn opens_path(before: &str) -> bool {
+    let word = last_word(before);
     if word.is_empty() || word.ends_with(':') || word.ends_with("__artifacts__") {
         return true;
     }
@@ -1066,6 +1080,30 @@ mod tests {
             shown_title("Pricing page (branch)").as_deref(),
             Some("Pricing page (branch)")
         );
+    }
+
+    #[test]
+    fn a_cut_key_is_removed_from_an_address_with_no_scheme() {
+        let key = "0f9a".repeat(5);
+        for address in [
+            "o.example/api/invites/",
+            "GET /api/invites/",
+            "api/invites/",
+            "o.example/api/forms/",
+            "GET /api/media/public/",
+            "localhost:3000/api/feeds/calendar/",
+            "POST api/guest/",
+        ] {
+            let title = format!("{address}{key}");
+            let shown = shown_title(&title).unwrap_or_default();
+            assert_eq!(shown, format!("{address}[removed]"));
+        }
+        for path in [
+            "fix app/forms/registration_form",
+            "open components/guest/GuestLinkSettings",
+        ] {
+            assert_eq!(shown_title(path).as_deref(), Some(path));
+        }
     }
 
     #[test]
