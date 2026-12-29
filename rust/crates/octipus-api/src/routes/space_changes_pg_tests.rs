@@ -71,6 +71,10 @@ impl World {
     async fn propose(&self, who: &str, updates: &[(i64, &str)]) -> String {
         let said = self.try_propose(who, updates).await.unwrap();
         assert!(said.starts_with("Not executed yet."), "{said}");
+        assert!(
+            said.contains("Every member of this space except guests can read it"),
+            "{said}"
+        );
         let id: String =
             sqlx::query_scalar("SELECT id::text FROM space_changes ORDER BY number DESC LIMIT 1")
                 .fetch_one(&self.db)
@@ -158,6 +162,13 @@ async fn a_change_is_made_once_and_only_as_approved() {
     for who in ["vic", "gus", "adam"] {
         assert!(offered(who, true).await.is_empty(), "{who}");
     }
+    let specs = project_connection_specs(&w.state, id_of("ed"), Some(SPACE), true).await;
+    let propose = specs.iter().find(|s| s.name.ends_with("__propose"));
+    let said = &propose.unwrap().description;
+    assert!(
+        said.contains("except guests can read the proposal"),
+        "{said}"
+    );
     let err = w
         .read("ed", "update", json!({"id": 1, "text": "x"}))
         .await

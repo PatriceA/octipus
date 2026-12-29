@@ -80,7 +80,7 @@ fn handlers() -> Vec<Handler> {
         },
         Handler {
             name: "propose",
-            description: "Propose a change in an outside system this shared project is connected to, with its tools marked \"propose\". This does not execute anything: an owner or editor of the project has to approve it on the page Changes, and then Octipus makes exactly these calls, in this order. Give complete, final arguments; read the current entry first. Calls that belong together go into one proposal. Never say that a proposed change is done.",
+            description: "Propose a change in an outside system this shared project is connected to, with its tools marked \"propose\". This does not execute anything: an owner or editor of the project has to approve it on the page Changes, and then Octipus makes exactly these calls, in this order. Give complete, final arguments; read the current entry first. Every member of the project except guests can read the proposal, with its reason and arguments, also if this conversation is private; leave out what they should not see. Calls that belong together go into one proposal. Never say that a proposed change is done.",
             parameters: schema(
                 &json!({
                     "connection": text("Name of the connection"),
@@ -408,7 +408,7 @@ impl ProjectConnections {
             ))
         })?;
         Ok(Value::String(format!(
-            "Not executed yet. This is change #{number} for \"{}\" and waits until an owner or editor of this space approves it on the page Changes. Tell the person that it is proposed, not done.",
+            "Not executed yet. This is change #{number} for \"{}\" and waits until an owner or editor of this space approves it on the page Changes. Every member of this space except guests can read it, with its reason and arguments. Tell the person that it is proposed, not done, and who can read it.",
             row.name
         )))
     }
