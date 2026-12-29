@@ -28,7 +28,10 @@ The page `/guest/<token>` shows the chat's title and its messages: what you
 wrote and what the agent answered. It looks for new messages every few seconds.
 It never shows:
 
-- tool calls, tool output or files;
+- tool calls, tool output or files, nor what Octipus adds that names them: a
+  message of files only, `Attached file:` lines, the `Sources` footer, where a
+  voice note is kept and what was said about an image that was not kept (also
+  in the title). An answer that names a file in its own words is shown as is;
 - what a monitor observed: its wake-ups and its notices (the agent's answer to
   a wake-up is an answer like any other);
 - slash commands (`/models`, `/cost`, `/status` …) and their replies, nor a

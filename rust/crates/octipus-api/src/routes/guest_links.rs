@@ -30,6 +30,7 @@ use crate::AppState;
 use crate::companion_supervisor::reports::external_chats_allowed;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply};
+use crate::routes::channels::media::senders_words;
 use crate::routes::sessions::{find_scoped, is_shared_workspace, may_act};
 
 /// The public API path; the app's page is [`PAGE`].
@@ -49,6 +50,8 @@ pub(crate) const MAX_BODY: usize = 64 * 1024;
 /// Messages a read returns: the latest on the first, the next ones after.
 const FIRST_PAGE: i64 = 100;
 const NEXT_PAGE: i64 = 200;
+/// How the web app and quick ask word a message made of files only.
+const FILES_ONLY: &str = "Attached: ";
 
 fn iso(column: &str) -> String {
     format!(r#"to_char({column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')"#)
@@ -448,7 +451,8 @@ pub(crate) async fn read(
     let after = after.filter(|a| is_uuid(a));
     let row = |m: &str| {
         format!(
-            "json_build_object('id', {m}.id, 'role', {m}.role, 'content', {m}.content, 'createdAt', {})",
+            "json_build_object('id', {m}.id, 'role', {m}.role, 'content', {m}.content, 'createdAt', {},
+                'files', coalesce({m}.metadata->>'attachments', '[]') <> '[]')",
             iso(&format!("{m}.created_at"))
         )
     };
@@ -483,13 +487,74 @@ pub(crate) async fn read(
     .bind(&link)
     .fetch_one(db)
     .await?;
+    let messages = shown(&messages)?;
     Ok(private(Reply::ok(json!({
-        "title": title,
+        "title": title.as_deref().and_then(shown_title),
         "expiresAt": expires,
-        "messages": serde_json::from_str::<Value>(&messages).unwrap_or_default(),
+        "messages": messages,
         "waiting": waiting,
     }))))
 }
+
+/// The rows of a read as a guest sees them: each with its [`shown_text`], and
+/// without those of which nothing is left.
+fn shown(rows: &str) -> Result<Vec<Value>, Failure> {
+    let rows: Vec<Value> =
+        serde_json::from_str(rows).map_err(|e| Failure::internal(format!("messages: {e}")))?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|mut row| {
+            let files = row.as_object_mut()?.remove("files") == Some(Value::Bool(true));
+            let text = shown_text(row["role"].as_str()?, row["content"].as_str()?, files)?;
+            row["content"] = text.into();
+            Some(row)
+        })
+        .collect())
+}
+
+/// One message without what names a file, or what Octipus added to it.
+/// `None`: nothing of it is shown.
+fn shown_text(role: &str, content: &str, files: bool) -> Option<String> {
+    let text = if role == "assistant" {
+        // The sources footer Octipus appends names files and addresses.
+        match content.rfind("\n\n_Sources: ") {
+            Some(at) if content.ends_with('_') => &content[..at],
+            _ => content,
+        }
+        .to_owned()
+    } else {
+        // A message of files only says their names, as the client knew them:
+        // not always as the stored files are called.
+        if files && content.starts_with(FILES_ONLY) && !content.contains('\n') {
+            return None;
+        }
+        senders_words(&ATTACHED_LINE.replace_all(content, ""))
+    };
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// The chat's title as a guest reads it. It may be the start of the first
+/// message, so what Octipus added to that one is taken out here too.
+fn shown_title(title: &str) -> Option<String> {
+    // Made from a message of files only, it lists their names, cut off or not.
+    if title.starts_with(FILES_ONLY) {
+        return None;
+    }
+    let title = senders_words(title);
+    // A file an older client named in the message: the line breaks are gone.
+    let title = title
+        .split_once("Attached file: ")
+        .map_or(title.as_str(), |(before, _)| before);
+    let title = title.trim();
+    (!title.is_empty()).then(|| title.to_owned())
+}
+
+/// Files named in the text by an older client (`Attached file: <path>`).
+static ATTACHED_LINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^Attached file: [^\n]*\.octipus/attachments/[^\n]*$")
+        .unwrap_or_else(|e| unreachable!("static pattern: {e}"))
+});
 
 /// `POST /api/guest/{token}` `{ name?, content }`: a guest's message, kept for
 /// the owner. It never reaches the agent on its own.
