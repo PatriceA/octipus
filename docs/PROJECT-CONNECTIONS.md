@@ -153,8 +153,9 @@ with better protected content cannot ask a connection of a lower level, because
 the question leaves Octipus.
 
 A proposed change has the level of the conversation it was prepared in or that of
-the connection, whichever is higher. An agent that reads the change raises its own
-conversation to that level. Members see it on the page whatever its level is.
+the connection, whichever is higher. What the system answers has the level the
+connection has at that time, also if it is lowered or removed later. An agent that
+reads the change raises its own conversation to the highest of them. Members see it on the page whatever its level is.
 If proposing raises a conversation so far that a running CLI agent may get nothing
 more of it, the change is filed all the same; the agent only learns that the call
 ran. The page shows the change.

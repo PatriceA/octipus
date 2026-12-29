@@ -277,13 +277,15 @@ async fn end_call(
     text: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE space_change_calls SET state = $3, result = $4, finished_at = now()
+        "UPDATE space_change_calls SET state = $3, result = $4, finished_at = now(),
+           answer_level = GREATEST(answer_level, (SELECT protection_level FROM space_connections WHERE id = $5::uuid))
           WHERE change_id = $1::uuid AND seq = $2",
     )
     .bind(&change.id)
     .bind(seq)
     .bind(state)
     .bind(text.replace('\0', "\u{fffd}"))
+    .bind(&change.connection_id)
     .execute(c)
     .await?;
     Ok(())
@@ -414,11 +416,13 @@ async fn start(
         return Ok(Err(why));
     }
     let started = sqlx::query(
-        "UPDATE space_change_calls SET state = 'started', started_at = now()
+        "UPDATE space_change_calls SET state = 'started', started_at = now(),
+           answer_level = (SELECT protection_level FROM space_connections WHERE id = $3::uuid)
           WHERE change_id = $1::uuid AND seq = $2 AND state = 'pending'",
     )
     .bind(&now.id)
     .bind(seq)
+    .bind(&now.connection_id)
     .execute(&mut *tx)
     .await?;
     if started.rows_affected() != 1 {

@@ -1227,3 +1227,40 @@ async fn a_change_is_as_protected_as_its_conversation() {
     assert_eq!(fake.updates().len(), 1);
     w.end().await;
 }
+
+/// What the system answered is as protected as the connection was then.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answer_keeps_the_level_the_connection_had() {
+    let w = World::new().await;
+    let fake = Fake::start().await;
+    let plants = w.plants(&fake).await;
+    let level = async |level: i16| {
+        w.ok(
+            "olga",
+            "PATCH",
+            &plants,
+            Some(json!({"protectionLevel": level})),
+        )
+        .await;
+    };
+    // Raised before it runs, or while the answer is on its way.
+    let first = w.propose("cora", &[(1, "wet")]).await;
+    let second = w.propose("cora", &[(2, "wet")]).await;
+    level(3).await;
+    w.approve(&first).await;
+    w.until(&first, "done").await;
+    let held = fake.calling.open.write().await;
+    w.approve(&second).await;
+    fake.calling.reached.notified().await;
+    level(4).await;
+    drop(held);
+    w.until(&second, "done").await;
+    w.ok("olga", "DELETE", &plants, None).await;
+    for (who, number, expected) in [("ed", 1, 3), ("olga", 2, 4)] {
+        let args = json!({"number": number});
+        let read = w.tool_call(turn(who, "user"), "changes", args).await;
+        assert!(read.unwrap().contains("answer of update"));
+        assert_eq!(w.level(who).await, Some(expected), "{who}");
+    }
+    w.end().await;
+}

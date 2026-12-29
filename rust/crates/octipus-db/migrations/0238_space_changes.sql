@@ -66,7 +66,8 @@ CREATE INDEX space_changes_untold_idx ON space_changes (session_id)
   WHERE finished_at IS NOT NULL AND told_at IS NULL;
 --> statement-breakpoint
 -- `arguments` and `check_arguments` are text, not jsonb, which would rewrite
--- numbers: what was approved is what is sent.
+-- numbers: what was approved is what is sent. `answer_level` is the protection
+-- level of `result`: the highest one the connection had during the call.
 CREATE TABLE space_change_calls (
   change_id uuid NOT NULL REFERENCES space_changes(id) ON DELETE CASCADE,
   workspace_id uuid NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
@@ -81,6 +82,7 @@ CREATE TABLE space_change_calls (
   before_hash text,
   state text NOT NULL DEFAULT 'pending',
   result text,
+  answer_level smallint,
   started_at timestamptz,
   finished_at timestamptz,
   PRIMARY KEY (change_id, seq),
@@ -117,7 +119,7 @@ CREATE TRIGGER space_changes_guard BEFORE UPDATE ON space_changes
 -- A call that was sent is never sent again.
 CREATE FUNCTION space_change_call_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
-  moving text[] := ARRAY['state', 'result', 'started_at', 'finished_at'];
+  moving text[] := ARRAY['state', 'result', 'answer_level', 'started_at', 'finished_at'];
 BEGIN
   IF to_jsonb(NEW) - moving IS DISTINCT FROM to_jsonb(OLD) - moving THEN
     RAISE EXCEPTION 'The content of a proposed change cannot be changed';

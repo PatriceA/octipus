@@ -82,6 +82,8 @@ pub(crate) struct Call {
     /// `pending`, `started`, `done`, `failed` or `unclear`.
     pub(crate) state: String,
     pub(crate) result: Option<String>,
+    /// The protection level of `result`: the connection's during the call.
+    pub(crate) answer_level: Option<i16>,
     pub(crate) started_at: Option<String>,
     pub(crate) finished_at: Option<String>,
 }
@@ -177,7 +179,7 @@ pub(crate) async fn calls<'e>(
     let iso = crate::routes::spaces::iso;
     sqlx::query_as(AssertSqlSafe(format!(
         "SELECT seq, tool, tool_hash, arguments, check_tool, check_hash, check_arguments, before_text, before_hash,
-                state, result, {} AS started_at, {} AS finished_at
+                state, result, answer_level, {} AS started_at, {} AS finished_at
            FROM space_change_calls WHERE change_id = $1::uuid ORDER BY seq",
         iso("started_at"),
         iso("finished_at"),
@@ -784,6 +786,7 @@ mod tests {
             before_hash: Some("h".into()),
             state: "pending".into(),
             result: None,
+            answer_level: None,
             started_at: None,
             finished_at: None,
         }

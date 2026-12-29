@@ -654,7 +654,7 @@ CREATE FUNCTION public.space_change_call_guard() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 DECLARE
-  moving text[] := ARRAY['state', 'result', 'started_at', 'finished_at'];
+  moving text[] := ARRAY['state', 'result', 'answer_level', 'started_at', 'finished_at'];
 BEGIN
   IF to_jsonb(NEW) - moving IS DISTINCT FROM to_jsonb(OLD) - moving THEN
     RAISE EXCEPTION 'The content of a proposed change cannot be changed';
@@ -3693,6 +3693,7 @@ CREATE TABLE public.space_change_calls (
     before_hash text,
     state text DEFAULT 'pending'::text NOT NULL,
     result text,
+    answer_level smallint,
     started_at timestamp with time zone,
     finished_at timestamp with time zone,
     CONSTRAINT space_change_calls_state_chk CHECK ((state = ANY (ARRAY['pending'::text, 'started'::text, 'done'::text, 'failed'::text, 'unclear'::text])))

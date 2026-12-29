@@ -107,6 +107,7 @@ fn prepared(releases: &[Release], wanted: Vec<Wanted>) -> Result<Vec<Call>, Stri
             before_hash: None,
             state: "pending".into(),
             result: None,
+            answer_level: None,
             started_at: None,
             finished_at: None,
         });

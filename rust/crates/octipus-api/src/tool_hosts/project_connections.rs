@@ -460,13 +460,16 @@ impl ProjectConnections {
         let calls = connection_changes::calls(db, &found.id)
             .await
             .map_err(bad)?;
-        // It holds what was read there and what the system answered.
+        // It holds what was read there and what the system answered: at least
+        // as protected as it was then, whatever became of the connection.
         let now = space_bridge::row(db, &found.connection_id)
             .await
             .map_err(bad)?;
-        let level = now
-            .map_or(1, |r| r.protection_level)
-            .max(found.protection_level);
+        let level = calls
+            .iter()
+            .filter_map(|c| c.answer_level)
+            .chain(now.map(|r| r.protection_level))
+            .fold(found.protection_level, i16::max);
         self.levels.raise(&ctx.session_id, Some(i64::from(level)));
         self.levels.settle().await;
         let calls: Vec<Value> = calls
