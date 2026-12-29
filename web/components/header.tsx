@@ -22,6 +22,7 @@ import { localDay } from './todos/model';
 import { useNeedsYou } from '@/lib/needs-you';
 import { NeedsYouList } from './needs-you-list';
 import { Portal } from './ui/portal';
+import { WorkspaceHelp } from './help/workspace-help';
 
 interface SearchResult {
   id: string;
@@ -334,6 +335,7 @@ export function Header() {
       <div className="workspace-account ml-auto flex items-center gap-1">
         <SpacePresence />
         <WorkspacePicker />
+        <WorkspaceHelp />
         <button type="button" aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'} title={dark ? 'Switch to light mode' : 'Switch to dark mode'} className="p-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high cursor-pointer" onClick={() => {
           try { setTheme(dark ? 'light' : 'dark'); setThemeError(''); }
           catch { setThemeError('Could not save appearance preference.'); }

@@ -425,8 +425,8 @@ export function DesktopPaneGrid({ children }: { children: ReactNode }) {
       data-moving={primaryPlacement.moving || undefined} data-floating={primaryFloating || undefined}
       data-active={desktop.selected === 'main' || undefined}
       style={{ ...primaryPlacement.frame, zIndex: primaryPlacement.moving ? 20 : desktop.depth('main') }}
-      onPointerDown={primaryFloating ? () => desktop.setSelected('main') : undefined}
-      onFocus={primaryFloating ? () => desktop.setSelected('main') : undefined}>
+      onPointerDown={primaryVisible ? () => desktop.setSelected('main') : undefined}
+      onFocus={primaryVisible ? () => desktop.setSelected('main') : undefined}>
       {!primaryIsDesk && (hasWindowControls || showing > 1 || desktop.focused) && <div className="desktop-pane-bar">
         {primaryChat
           ? <div ref={setChatHeader} className="desktop-pane-chat-header" role="group" aria-label="Conversation header"><span>{primaryTitle}</span></div>
@@ -526,8 +526,8 @@ function Tile({ pane, hidden, floating, primaryIsDesk }: {
 
   return <section hidden={hidden} className="desktop-pane" data-desktop-pane="side" aria-label={`${title} pane`}
     data-floating={floating || undefined} data-moving={moving || undefined} data-active={desktop.selected === pane.id || undefined}
-    onPointerDown={() => { if (floating) desktop.setSelected(pane.id); }}
-    onFocus={() => { if (floating) desktop.setSelected(pane.id); }}
+    onPointerDown={() => { if (!hidden) desktop.setSelected(pane.id); }}
+    onFocus={() => { if (!hidden) desktop.setSelected(pane.id); }}
     style={{ ...frame, zIndex: moving ? 20 : desktop.depth(pane.id) }}>
     <div className="desktop-pane-bar">
       {chat

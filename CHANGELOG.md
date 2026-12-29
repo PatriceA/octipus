@@ -7,6 +7,8 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+- Searchable Help in the workspace header offers guides for the current page
+  and links to the destinations the user can open.
 - On the desktop, **Start a chat** opens a general draft directly. **Development options** keeps the project picker available. A **Needs you** count links to Today.
 
 ## v0.9.0 — The Rust backend (2026-12-29)
