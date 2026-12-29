@@ -190,9 +190,8 @@ impl World {
         None
     }
 
-    /// Queues Companion's work for the routine: the owner's reply from
-    /// Telegram chat 42, handed on.
-    async fn delegate(&self, message: &str) {
+    /// A goal of the routine's workspace that the routine works on.
+    async fn linked_goal(&self) -> String {
         let goal: String = sqlx::query_scalar(
             "INSERT INTO companion_goals (user_id, workspace_id, request_key, title, request, outcome,
                acceptance_criteria, state)
@@ -211,6 +210,13 @@ impl World {
         .execute(&self.db)
         .await
         .unwrap();
+        goal
+    }
+
+    /// Queues Companion's work for the routine: the owner's reply from
+    /// Telegram chat 42, handed on.
+    async fn delegate(&self, message: &str) {
+        let goal = self.linked_goal().await;
         let basis = json!({
             "source": "owner_message", "quote": "rerun the brief",
             "replyTo": { "session": self.routine, "channel": "telegram", "chat": "42" },
@@ -463,6 +469,91 @@ async fn companions_row_records_what_the_owner_answered() {
     );
     let sent = chrono::DateTime::parse_from_rfc3339(meta["sentAt"].as_str().unwrap()).unwrap();
     assert!(sent >= before && sent <= chrono::Utc::now(), "{meta}");
+    world.stop();
+}
+
+/// The tool call a real Companion turn makes: the reply it was started with
+/// is its own message, so the queued work keeps where the answer goes.
+#[tokio::test]
+async fn companions_own_turn_hands_the_reply_origin_on() {
+    use crate::turn_tools::{AgentRef, Turn, executor};
+
+    let (world, gate) = World::gated("coordinate").await;
+    sqlx::query(
+        "INSERT INTO settings (key, value, value_type, category)
+         VALUES ('permissions.rules', '{\"allow\": [\"companion(*)\"]}', 'json', 'test')",
+    )
+    .execute(&world.db)
+    .await
+    .unwrap();
+    let goal = world.linked_goal().await;
+    super::super::continues::remember(
+        &world.db,
+        "telegram",
+        USER,
+        "42",
+        &["900".into()],
+        &world.routine,
+    )
+    .await
+    .unwrap();
+    let replying = tokio::spawn(route(
+        Arc::clone(&world.rig.state),
+        world.rig.channel.clone(),
+        Inbound {
+            chat: "42".into(),
+            user: USER.into(),
+            text: "Rerun it (Bridged question)".into(),
+            message_id: None,
+            in_reply_to: Some("900".into()),
+            attachments: Vec::new(),
+        },
+    ));
+    tokio::time::timeout(std::time::Duration::from_secs(20), gate.0.notified())
+        .await
+        .expect("Companion's turn did not reach the model");
+    let workspace: String =
+        sqlx::query_scalar("SELECT workspace_id::text FROM sessions WHERE id = $1::uuid")
+            .bind(&world.supervisor)
+            .fetch_one(&world.db)
+            .await
+            .unwrap();
+    let turn = Turn {
+        agent: AgentRef::RootOf(world.supervisor.clone()),
+        user_id: USER.into(),
+        session_id: world.supervisor.clone(),
+        workspace_id: Some(workspace),
+        role: "general".into(),
+        root: true,
+        topic: Some("general".into()),
+        model_name: None,
+        funding: Some("own".into()),
+        trigger: "user".into(),
+        companion_revision: None,
+    };
+    let tool = executor(&world.rig.state, turn).await.unwrap();
+    let out = tool(
+        "companion__message_session",
+        json!({ "id": goal,
+            "input": { "requestKey": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+                "sessionId": world.routine, "message": "Rerun it" },
+            "basis": { "source": "owner_message", "quote": "Rerun it" } }),
+    )
+    .expect("served")
+    .await;
+    let kept: Option<String> =
+        sqlx::query_scalar("SELECT (basis->'replyTo')::text FROM companion_actions")
+            .fetch_optional(&world.db)
+            .await
+            .unwrap()
+            .unwrap_or_else(|| panic!("nothing queued: {out:?}"));
+    assert_eq!(
+        kept.map(|k| serde_json::from_str::<Value>(&k).unwrap()),
+        Some(json!({ "session": world.routine, "channel": "telegram", "chat": "42" })),
+        "{out:?}"
+    );
+    gate.1.notify_one();
+    replying.await.unwrap();
     world.stop();
 }
 
