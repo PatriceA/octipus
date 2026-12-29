@@ -476,6 +476,16 @@ impl ModelRegistry {
         for (name,) in &gone {
             self.invalidate_node_cache(name, name).await?;
         }
+        // A lane's executor names its row. One whose row is gone must not come
+        // back with a later package, or version, that takes the name.
+        let unbound = sqlx::query(
+            "UPDATE topics_config SET executor_model = NULL, updated_at = now()
+             WHERE executor_model LIKE 'plugin/%' AND NOT EXISTS (
+                 SELECT 1 FROM model_config m WHERE m.name = topics_config.executor_model)",
+        )
+        .execute(&self.db)
+        .await?;
+        changed |= unbound.rows_affected() > 0;
         for p in packages.iter().filter(|p| p.enabled) {
             for m in &p.models {
                 let name = plugin_model_name(&p.package, &m.id);

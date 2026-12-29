@@ -710,3 +710,43 @@ async fn protected_content_does_not_reach_a_plugin_model() {
     assert!(rig4.ask(Some(&session), "secret plan").await.is_err());
     assert_eq!(rig4.hits(), 1);
 }
+
+#[tokio::test]
+async fn an_uninstalled_plugin_model_leaves_no_executor_behind() {
+    let rig = rig(None).await;
+    let set = async |name: &str| {
+        topics::set_config(
+            State(Arc::clone(&rig.state)),
+            axum::Extension(admin()),
+            UrlPath("build".into()),
+            Bytes::from(json!({ "executorModel": name }).to_string()),
+        )
+        .await
+        .unwrap()
+    };
+    // A name no package provides is no binding waiting for one.
+    let unknown = set("plugin/example-provider/later").await;
+    assert!(unknown.is_error(), "{}", unknown.body());
+    let reply = set(MODEL).await;
+    assert!(!reply.is_error(), "{}", reply.body());
+    rig.runtime
+        .svc
+        .uninstall("example-provider", ADMIN)
+        .await
+        .unwrap();
+    rig.runtime
+        .servers
+        .sync_with(&rig.runtime.svc)
+        .await
+        .unwrap();
+    let left: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM topics_config WHERE executor_model LIKE 'plugin/%'",
+    )
+    .fetch_one(&rig.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        left, 0,
+        "a later package of the same name would take the lane"
+    );
+}

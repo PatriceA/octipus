@@ -457,9 +457,15 @@ pub(crate) async fn set_config(
     }
     if let Some(Some(name)) = &executor
         && is_plugin_model_name(name)
-        && let Some(refusal) = plugin_refusal(topic, name, false)
     {
-        return Ok(refusal);
+        if let Some(refusal) = plugin_refusal(topic, name, false) {
+            return Ok(refusal);
+        }
+        if registry.get_model_any_state(name).await?.is_none() {
+            return Ok(bad_request(&format!(
+                "Model \"{name}\" is not one an installed plugin provides"
+            )));
+        }
     }
     let current = topic_configs(db).await?.remove(topic).unwrap_or_default();
     let executor = executor.unwrap_or(current.executor_model);

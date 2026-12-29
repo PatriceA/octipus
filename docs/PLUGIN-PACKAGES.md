@@ -1406,7 +1406,8 @@ stages, mail triage, the message classifier, side questions, background jobs.
 
 A plugin's model cannot be edited or deleted on the Models page: disable it
 there, or disable or uninstall the package. Uninstalling removes its rows and
-with them the bindings.
+with them the bindings, executor ones included; so does an update that no longer
+declares a model.
 
 ### What the tool gets and answers
 
