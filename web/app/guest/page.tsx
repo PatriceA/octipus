@@ -10,7 +10,9 @@ import { cn } from '@/lib/utils';
 
 /** `guest`: a guest wrote it, and the owner sent it on. */
 interface GuestMessage { id: string; role: 'user' | 'assistant'; content: string; createdAt: string; guest?: boolean }
-interface GuestView { title: string | null; expiresAt: string; messages: GuestMessage[]; waiting: number }
+/** A message left through this link that the owner has not decided yet. */
+interface WaitingMessage { id: string; content: string; createdAt: string }
+interface GuestView { title: string | null; expiresAt: string; messages: GuestMessage[]; waiting: WaitingMessage[] }
 
 /** How often the page asks for what came since. */
 const POLL_MS = 4000;
@@ -113,7 +115,7 @@ function SharedChat({ token }: { token: string }) {
     return () => { stopped = true; clearTimeout(timer); };
   }, [token]);
 
-  const count = view?.messages.length ?? 0;
+  const count = (view?.messages.length ?? 0) + (view?.waiting.length ?? 0);
   useEffect(() => { bottom.current?.scrollIntoView({ block: 'end' }); }, [count]);
 
   if (state === 'loading') {
@@ -131,11 +133,13 @@ function SharedChat({ token }: { token: string }) {
     setBusy(true);
     setError(null);
     try {
-      await guestFetch(token, 'messages', { name: name.trim() || undefined, content: text });
+      const { id } = await guestFetch<{ id: string }>(token, 'messages', { name: name.trim() || undefined, content: text });
       localStorage.setItem(NAME_KEY, name.trim());
+      // Shown at once; the next read has it as the server kept it.
+      const left = { id, content: text.trim(), createdAt: new Date().toISOString() };
       setText('');
       setSent(true);
-      setView(v => v && { ...v, waiting: v.waiting + 1 });
+      setView(v => v && { ...v, waiting: [...v.waiting.filter(m => m.id !== id), left] });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Your message could not be sent.');
     } finally {
@@ -164,6 +168,16 @@ function SharedChat({ token }: { token: string }) {
             </li>
           ))}
         </ol>
+        {view.waiting.length > 0 && (
+          <ol className="flex flex-col gap-2" aria-label="Waiting for the owner">
+            {view.waiting.map(m => (
+              <li key={m.id} className="self-end max-w-[85%] min-w-0 wrap-anywhere rounded-lg border border-dashed border-outline-variant p-3">
+                <p className="text-[11px] font-medium text-on-surface-variant mb-1">Waiting for the owner</p>
+                <p className="text-sm whitespace-pre-wrap">{m.content}</p>
+              </li>
+            ))}
+          </ol>
+        )}
         <div ref={bottom} />
         <form className={cn(CARD, 'p-3 sm:p-4 flex flex-col gap-2')} onSubmit={(e) => { e.preventDefault(); void leave(); }}>
           <p className="text-sm text-on-surface">Leave a message for the owner</p>
@@ -178,7 +192,6 @@ function SharedChat({ token }: { token: string }) {
           <div className="flex items-center gap-3">
             <button type="submit" className={PRIMARY} disabled={busy || !text.trim()}>Send to the owner</button>
             {sent && <span className="flex items-center gap-1 text-sm text-on-surface" role="status"><CheckCircle2 className="w-4 h-4 text-tertiary" />Sent. It waits for the owner.</span>}
-            {!sent && view.waiting > 0 && <span className="text-xs text-on-surface-variant">{view.waiting} waiting for the owner</span>}
           </div>
         </form>
       </div>

@@ -308,7 +308,7 @@ async fn a_guests_message_waits_for_the_owner() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
     }
     let (_, body, _) = send(&app, "GET", &guest, None, Value::Null).await;
-    assert_eq!(body["waiting"], 1);
+    assert_eq!(body["waiting"].as_array().unwrap().len(), 1, "{body}");
 
     let (status, body, _) = send(&app, "GET", &links(CHAT), Some("alice"), Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -1308,4 +1308,41 @@ async fn a_companion_maintenance_chat_is_not_shared() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, body, _) = send(&app, "POST", &links(CHAT), Some("alice"), Value::Null).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
+
+#[tokio::test]
+async fn a_guest_reads_back_their_own_waiting_messages_only() {
+    let (_pg, pool, app) = setup().await;
+    let (_, first) = link(&app, Value::Null).await;
+    let (_, second) = link(&app, Value::Null).await;
+    for content in ["  Can it show yearly prices? ", "And monthly?\r\nBoth."] {
+        let (status, body, _) =
+            send(&app, "POST", &first, None, json!({ "content": content })).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let waiting = |guest: String| {
+        let app = app.clone();
+        async move {
+            let (status, body, _) = send(&app, "GET", &guest, None, Value::Null).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let rows = body["waiting"].as_array().unwrap().clone();
+            assert!(rows.iter().all(|r| r["createdAt"].is_string()), "{body}");
+            rows.iter()
+                .map(|r| r["content"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(
+        waiting(first.clone()).await,
+        ["Can it show yearly prices?", "And monthly?\nBoth."]
+    );
+    assert_eq!(waiting(second).await, Vec::<String>::new());
+
+    // Once decided it no longer waits.
+    exec(
+        &pool,
+        "UPDATE session_guest_messages SET status = 'dismissed'",
+    )
+    .await;
+    assert_eq!(waiting(first).await, Vec::<String>::new());
 }

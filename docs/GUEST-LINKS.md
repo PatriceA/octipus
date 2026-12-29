@@ -72,6 +72,10 @@ Indic scripts, emoji), variation selectors, direction marks and the flags of
 England, Scotland and Wales. A chat holds at most 10 messages waiting for you,
 whichever link they came through.
 
+Until you decide, the guest page shows the text of the messages left through
+that link under **Waiting for the owner**, to everyone who has the link; a
+guest of another link does not see it.
+
 You get one notification when the first message of a batch arrives, with a
 link to the chat. The chat's header shows **1 guest message**. The button opens
 **Guest links**, where each message offers:
@@ -155,7 +159,7 @@ nothing until it is on again. An operator can lock it in the managed policy file
 | `POST /api/sessions/{id}/guest-links` `{ hours? }` | the owner, signed in to the app | a new link: `{ id, path, url, expiresAt }`. `hours` is clamped to 1 minute … 24 hours (default 24) |
 | `DELETE /api/sessions/{id}/guest-links/{linkId}` | the owner, signed in to the app | revokes the link |
 | `POST /api/sessions/{id}/guest-messages/{messageId}` `{ status: "sent" \| "edit" \| "dismissed" }` | the owner, signed in to the app | decides a waiting message: `sent` runs it as a turn marked as the guest's, `edit` only takes it off the list for you to write |
-| `GET /api/guest/session?after={messageId}` | anyone with the link, its token in `x-octipus-guest` | `{ title, expiresAt, messages, waiting }` (a guest's sent message has `guest: true`): the latest 100 messages, or up to 200 after `after` (the latest again if that message is gone); at most 500,000 bytes of text in all |
+| `GET /api/guest/session?after={messageId}` | anyone with the link, its token in `x-octipus-guest` | `{ title, expiresAt, messages, waiting }` (a guest's sent message has `guest: true`; `waiting` is `[{ id, content, createdAt }]`, this link's messages not yet decided): the latest 100 messages, or up to 200 after `after` (the latest again if that message is gone); at most 500,000 bytes of text in all |
 | `POST /api/guest/messages` `{ name?, content }` | anyone with the link, its token in `x-octipus-guest` | leaves a message for the owner |
 
 A link that does not work is always the same `404`, whatever the reason.

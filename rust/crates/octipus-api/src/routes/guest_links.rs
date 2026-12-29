@@ -656,12 +656,18 @@ pub(crate) async fn read(
         .fetch_one(db)
         .await?
     };
-    let waiting: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM session_guest_messages WHERE link_id = $1::uuid AND status = 'waiting'",
-    )
+    // This link's own, so its guest sees what still waits, as they wrote it.
+    let waiting: String = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT coalesce(json_agg(json_build_object('id', id, 'content', content,
+                    'createdAt', {}) ORDER BY created_at, id), '[]')::text
+           FROM session_guest_messages WHERE link_id = $1::uuid AND status = 'waiting'",
+        iso("created_at")
+    )))
     .bind(&link)
     .fetch_one(db)
     .await?;
+    let waiting: Value = serde_json::from_str(&waiting)
+        .map_err(|e| Failure::internal(format!("waiting messages: {e}")))?;
     let messages = shown(&messages)?;
     Ok(private(Reply::ok(json!({
         "title": title.as_deref().and_then(shown_title),

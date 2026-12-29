@@ -13,7 +13,8 @@ labels reflect blast radius, not contract guarantees.
   without an account, for up to 24 hours (Session tools → Guest links). The
   link's token is after `#` and sent in a header, so no access log has it. The
   guest sees the chat's words, never its tools or files, and can leave you a
-  message that waits until you send it on or dismiss it; you are notified
+  message that waits until you send it on or dismiss it (and reads it back
+  on the page meanwhile); you are notified
   when a batch of them arrives. A link takes 5 messages a minute and a chat
   holds 10 waiting ones. A message you send
   runs on the server, marked to the model and in the chat as the guest's, and

@@ -35,7 +35,12 @@ test.describe('guest link page', () => {
           // A guest's message the owner sent on: shown as a guest's, not the owner's.
           { id: 'm0', role: 'user', content: 'What about yearly?', createdAt: '2026-12-28T09:00:00.000Z', guest: true },
         ];
-      return json(route, 200, { title: 'Pricing page', expiresAt: ENDS, messages, waiting: 0 });
+      // What waits is this link's own, with its words.
+      const waiting = [
+        { id: 'gm-0', content: 'Is there a free plan?', createdAt: AT },
+        ...(left ? [{ id: 'gm-1', content: 'Can it show yearly prices?', createdAt: AT }] : []),
+      ];
+      return json(route, 200, { title: 'Pricing page', expiresAt: ENDS, messages, waiting });
     });
     await page.goto(`/guest#${TOKEN}`);
     await expect(page.getByRole('heading', { name: 'Pricing page' })).toBeVisible();
@@ -53,12 +58,17 @@ test.describe('guest link page', () => {
     await expect.poll(() => asked.length, { timeout: 10_000 }).toBeGreaterThan(2);
     expect(asked[2]).toBe('m3');
     await expect(list.getByRole('listitem')).toHaveCount(4);
+    const waiting = page.getByRole('list', { name: 'Waiting for the owner' });
+    await expect(waiting.getByRole('listitem')).toHaveCount(1);
+    await expect(waiting).toContainText('Is there a free plan?');
 
     await page.getByLabel('Your name').fill('Dana');
     await page.getByLabel('Your message').fill('Can it show yearly prices?');
     await page.getByRole('button', { name: 'Send to the owner' }).click();
     await expect(page.getByRole('status')).toContainText('It waits for the owner');
     expect(left).toEqual({ name: 'Dana', content: 'Can it show yearly prices?' });
+    await expect(waiting.getByRole('listitem')).toHaveCount(2);
+    await expect(waiting).toContainText('Can it show yearly prices?');
   });
 
   test('an ended link says so', async ({ unauthenticatedPage: page }) => {
