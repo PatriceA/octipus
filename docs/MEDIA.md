@@ -77,6 +77,13 @@ not wait for OCR: a PDF without a text layer is reported as a scan, and the
 agent reads it with that tool when the question needs it. A file that cannot be
 read is named with the reason. Text files arrive as they are.
 
+Excel attachments include the workbook name, worksheet names and original
+row numbers and column letters. A workbook read error stops the turn and
+appears in chat. The error names an unreadable worksheet when it was identified.
+Repair or replace the workbook and resend the message. The same worksheet
+checks apply when `vision__read_document_text` reads an attachment on demand.
+Formulas without a stored result are reported by cell address.
+
 All files of one message share a text budget: about a quarter of the model's
 context window, between 8 KB and 256 KB. Small files stay whole and the large
 ones share what is left; a file that was cut says how much is shown and where

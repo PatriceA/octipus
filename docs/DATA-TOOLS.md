@@ -108,6 +108,11 @@ tool uses, so traversal and symlink escapes are refused and each user sees
 only their own workspace. `.csv`, `.tsv`, `.txt`, `.xls`, `.xlsx` and `.xlsm`
 are supported by the native tabular reader.
 
+For Excel workbooks, each call loads one worksheet. Pass `sheet` to select it,
+or the first sheet is used. Schema mode lists the workbook's sheet names when
+it has more than one. Use [Documents](DOCUMENTS.md#structured--office-document-parsing)
+or a chat attachment to check workbook coverage and see original cell coordinates.
+
 The tool loads rows into temporary PostgreSQL tables on a dedicated scratch connection. Queries use the same PostgreSQL dialect as `sql_query`, including CTEs, window functions, and `date_trunc`. The transaction rolls back and the connection closes after each call.
 
 Column names are normalised (`Total (USD)` becomes `total_usd`) and duplicates

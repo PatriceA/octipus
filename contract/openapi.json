@@ -16024,6 +16024,37 @@
           }
         ],
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "documents": {
+                      "items": {
+                        "properties": {
+                          "processingError": {
+                            "description": "Reason for a failed document when available.",
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "queue": {
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "documents",
+                    "queue"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Documents visible in the selected workspace and document processing queue status."
+          },
           "401": {
             "content": {
               "application/json": {

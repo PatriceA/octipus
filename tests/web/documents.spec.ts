@@ -22,6 +22,24 @@ test.describe('documents page', () => {
     await expect(page.locator('body')).toBeVisible();
   });
 
+  test('shows the unreadable worksheet in the document list', async ({ authenticatedPage: page }) => {
+    await page.route('**/api/documents**', (route) => json(route, 200, {
+      documents: [{
+        id: 'finance',
+        originalName: 'Finance.xlsx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        size: 1024,
+        status: 'failed',
+        createdAt: '2026-12-29T12:00:00Z',
+        processingError: 'Spreadsheet "Finance.xlsx" is incomplete. Unreadable sheets: "Actuals".',
+      }],
+      queue: { queueLength: 0, isProcessing: false },
+    }));
+    await page.goto('/documents');
+    await expect(page.getByText('failed', { exact: true })).toBeVisible();
+    await expect(page.getByText('Spreadsheet "Finance.xlsx" is incomplete. Unreadable sheets: "Actuals".')).toBeVisible();
+  });
+
   test('an upload goes to the selected workspace', async ({ authenticatedPage: page }) => {
     const asked: string[] = [];
     await page.route('**/api/documents/upload', (route) => {

@@ -1273,6 +1273,26 @@ fn char_class(p: &[char], c: char) -> Option<(bool, &[char])> {
     None
 }
 
+/// A workbook's section path keeps its worksheet name on overflow chunks.
+fn workbook_section_path<'a>(
+    purpose: &str,
+    source_id: &str,
+    path: Option<&'a [String]>,
+) -> Option<&'a [String]> {
+    let path = path?;
+    match path {
+        [workbook, sheet]
+            if purpose == "document"
+                && source_id.starts_with("doc:")
+                && workbook.starts_with("Workbook: \"")
+                && sheet.starts_with("Sheet: \"") =>
+        {
+            Some(path)
+        }
+        _ => None,
+    }
+}
+
 /// The search hit as the model sees it.
 fn hit(r: &SearchResult) -> Value {
     let mut o = Map::new();
@@ -1287,6 +1307,9 @@ fn hit(r: &SearchResult) -> Value {
     o.insert("sourceId".into(), json!(r.source_id));
     if let Some(p) = r.metadata.get("filePath") {
         o.insert("filePath".into(), p.clone());
+    }
+    if let Some(path) = workbook_section_path(&r.purpose, &r.source_id, r.section_path.as_deref()) {
+        o.insert("sectionPath".into(), json!(path));
     }
     if let Some(repo) = &r.repo_id {
         o.insert("repoId".into(), json!(repo));
@@ -1553,11 +1576,19 @@ impl Knowledge {
 
     /// `readById`: the entry with its file path and language.
     async fn read(&self, args: &Map<String, Value>, ctx: &ToolContext) -> Result<Value, ToolError> {
+        type EntryRow = (
+            String,
+            String,
+            String,
+            String,
+            Option<String>,
+            Option<Vec<String>>,
+        );
         let knowledge = self.scope(ctx)?;
         let id = js_string(args.get("id").unwrap_or(&Value::Null));
-        let row: Option<(String, String, String, String, Option<String>)> = if is_uuid(&id) {
+        let row: Option<EntryRow> = if is_uuid(&id) {
             let mut qb = Self::scoped(
-                "SELECT id::text, content, purpose, source_id, metadata::text FROM embeddings WHERE ",
+                "SELECT id::text, content, purpose, source_id, metadata::text, section_path FROM embeddings WHERE ",
                 &knowledge,
                 true,
                 " AND id = ",
@@ -1570,7 +1601,7 @@ impl Knowledge {
         } else {
             None
         };
-        let Some((id, content, purpose, source_id, metadata)) = row else {
+        let Some((id, content, purpose, source_id, metadata, section_path)) = row else {
             return Ok(json!({ "error": "Knowledge entry not found." }));
         };
         self.read_knowledge(&ctx.session_id, std::iter::once(source_id.as_str()))
@@ -1583,6 +1614,9 @@ impl Knowledge {
         o.insert("content".into(), json!(content));
         o.insert("purpose".into(), json!(purpose));
         o.insert("sourceId".into(), json!(source_id));
+        if let Some(path) = workbook_section_path(&purpose, &source_id, section_path.as_deref()) {
+            o.insert("sectionPath".into(), json!(path));
+        }
         for (key, field) in [("filePath", "filePath"), ("language", "language")] {
             if let Some(v) = metadata.get(field) {
                 o.insert(key.into(), v.clone());
