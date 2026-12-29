@@ -98,22 +98,23 @@ labels reflect blast radius, not contract guarantees.
 - **A tool called through the API works again after a call that was cut off.** Every
   later call of the same person that way failed until an admin cleaned the database.
 
-- **Background work on protected content stays on local models.** With protection
-  levels on, some calls beside the chat's own answer did not know the level of what
-  they sent: the `/intake` brief, distilling and merging skills and lessons, the
-  category, summary and search index of documents and notes, link suggestions, the
-  search for remembered facts and tools, screenshots and page checks of the browser,
-  phone calls placed from a chat, and agents started by a plugin or an artifact.
-  They now follow the level of the chat or document: a local model does the work, or
-  it is left out with the reason. Unclassified documents count as strictly
-  confidential here too. At level 2, these calls and mail triage send placeholders
-  instead of names. A document or note that the embedding model may not read is
-  saved with everything else and indexed once a local embedding model is bound.
-  Notes, lessons and proposed skills remember which chats they came from, and a
-  deleted chat keeps its level for them. Those from before the update whose chat is
-  gone count as strictly confidential. So do notes from before the update by an agent
-  whose record has been cleaned up (after 14 days by default), even if its chat still
-  exists. They wait for a local embedding model before a changed text is found again. Update installs that use protection levels.
+- **Background work on protected content stays on local models.** With protection levels
+  on, some calls beside the chat's own answer did not know the level of what they sent:
+  the `/intake` brief, distilling and merging skills and lessons, the category, summary
+  and search index of documents and notes, link suggestions, the search for remembered
+  facts and tools, screenshots and page checks of the browser, phone calls placed from a
+  chat, and agents started by a heartbeat, a plugin or an artifact. They now follow the
+  level of the chat or document: a local model does the work, or it is left out with the
+  reason. Unclassified documents count as strictly confidential here too. At level 2,
+  these calls and mail summaries, replies, drafts and triage send placeholders instead
+  of names. A document or note that the embedding model may not read is saved with
+  everything else and indexed once a local embedding model is bound. Notes, lessons and
+  proposed skills remember which chats they came from, and a deleted chat keeps its
+  level for them. Those from before the update whose chat is gone count as strictly
+  confidential. So do notes from before the update by an agent whose record has been
+  cleaned up (after 14 days by default), even if its chat still exists. They wait for a
+  local embedding model before a changed text is found again. Update installs that use
+  protection levels.
 
 - **A running CLI agent gets nothing more once its chat is protected.** With
   protection levels on, a tool result that raised the chat to level 3 or 4 was still
