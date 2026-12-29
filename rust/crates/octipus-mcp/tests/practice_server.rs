@@ -16,6 +16,7 @@ async fn octipus_reads_and_changes_the_practice_entries() {
     let server = json!({
         "id": "practice", "transport": "stdio", "command": env!("CARGO_BIN_EXE_octipus-mcp"),
         "args": ["practice-server", "--data", file], "isolatedEnv": true, "stderrAsError": false,
+        "requestTimeoutMs": 2_000,
     });
     let open = bridge
         .connect(server.as_object().unwrap().clone())
@@ -30,6 +31,7 @@ async fn octipus_reads_and_changes_the_practice_entries() {
             "get_entry",
             "create_entry",
             "update_entry",
+            "slow_update",
             "delete_entry"
         ]
     );
@@ -50,7 +52,25 @@ async fn octipus_reads_and_changes_the_practice_entries() {
     );
     assert_eq!(call("get_entry", json!({"id": "9"})).await["isError"], true);
 
+    // One that changes the entry and does not say so.
+    let slow = json!({"id": "2", "note": "Dry"});
+    let err = bridge.call_tool("practice", "slow_update", slow).await;
+    assert!(err.unwrap_err().contains("timeout"));
+    let ended = std::time::Instant::now();
     bridge.disconnect_all().await;
+    assert!(ended.elapsed() < std::time::Duration::from_secs(10));
+    assert!(std::fs::read_to_string(&file).unwrap().contains("Dry"));
+    let log = std::fs::read_to_string(dir.join("plants.json.log")).unwrap();
+    let calls: Vec<Value> = log
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let names: Vec<_> = calls.iter().map(|c| c["tool"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        ["update_entry", "get_entry", "get_entry", "slow_update"]
+    );
+    assert_eq!(calls[3]["arguments"], json!({"id": "2", "note": "Dry"}));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
