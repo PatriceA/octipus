@@ -7,6 +7,97 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+## v0.9.0 — The Rust backend (2026-12-29)
+
+**0.9.0 is the first release with the Rust backend.** The API, gateway,
+background workers and standalone MCP server are now Rust binaries
+(`octipus` and `octipus-mcp`); the backend and its runtime image need no
+Node.js. It is also the first release that ships install archives, so the
+native installer no longer has to build from source.
+
+### Highlights
+
+- **Install from a release archive.** `scripts/install.sh` downloads the
+  archive for your platform from this release, verifies its SHA-256 and
+  unpacks the binaries, the built web app, migrations and docs. No compiler is
+  needed: about 170 MB of download and 330 MB on disk, ready in seconds plus
+  the download, where the source build took about ten minutes. Archives are
+  built for Linux x86_64 and, when their builds succeed, ARM Linux and Apple
+  Silicon macOS; other platforms fall back to the source build. `octi update`
+  on an archive installation downloads the next release in place.
+- **Embedded PostgreSQL with pgvector.** On Linux x86_64 the built-in database
+  is a bundled PostgreSQL 18.7 with pgvector instead of PGlite. Windows backend
+  installations use WSL2 or Docker.
+- **Workspaces that keep their own things.** Chats, pipeline runs, notes,
+  hooks and the daily note belong to one workspace. A workspace can have its
+  own models, instructions and repositories, opens as a project, and deleting
+  it deletes its contents after showing what goes and asking for its name.
+- **Agents that keep working.** Chats and pipelines resume by themselves after
+  a provider's usage limit. Messages reach Claude Code, Codex and Antigravity
+  while they work (Antigravity over ACP by default on agy 1.6.4+). A chat
+  settles when the pull request its agent opened merges.
+- **Plugins in WebAssembly and Python.** Plugin manifests accept
+  `runtime: "wasm"`, plugins can provide AI models that an admin binds to
+  lanes, and plugin templates produce Python. The Reader and Research example
+  plugins are Rust.
+- **MCP and secrets.** Browse a list of hosted MCP servers, sign in to remote
+  servers over OAuth, and connect a shared space to an MCP server. Secrets can
+  be references to 1Password or Bitwarden, and an agent can ask for a key with
+  `request_secret`.
+- **Sharing and channels.** Guest links share a personal chat read-only.
+  Discord and Mattermost bots join Slack, and you can reply to a routine from
+  your phone.
+- **Desktop and chat.** A daily brief, approvals from the tray menu,
+  `octipus://` links, an opt-in desk pet, attachments shown in the chat and
+  read by models that support them, Try again and Branch in the web chat, and
+  `octipus eval` for evals that judge the work, not only the answer.
+- **Protection levels use a local model** to replace identifying details
+  before confidential content reaches an external model, and background work
+  and running CLI agents follow the level of their chat.
+
+### Breaking changes and removals
+
+- **The Node.js backend is gone** from the repository, together with the
+  Node.js versions of the Reader and Research plugins. Plugins whose server
+  starts with Node.js, Bun or Deno can no longer be installed; existing ones
+  stay listed but do not start.
+- **PGlite data from Octipus v0.1 and v0.2 is no longer imported by default.**
+  The import of those Postgres 17 clusters needs the `legacy-pglite-import`
+  build feature, which no release archive contains. PGlite data from v0.3 to
+  v0.8.0 is imported as before. See
+  [Upgrading from the Node backend](docs/INSTALLATION.md#upgrading-from-the-node-backend).
+- **CocoIndex Code is removed:** the Knowledge page's code index, its
+  `/api/code-index/cocoindex` routes and the managed `cocoindex-code` MCP
+  server. Its index under `~/.octipus/cocoindex-code` is left for you to
+  delete. Repository maps and symbols are unchanged.
+- **Workspace API.** `DELETE /api/me/workspaces/:id` needs the digest from
+  `GET /api/me/workspaces/:id/deletion` and the workspace's name. A request
+  naming a deleted or unknown workspace in `X-Octipus-Workspace` gets `404
+  workspace_denied` instead of falling back to the default workspace.
+  `projectPath` of a chat message is honoured and validated.
+- **`protection.remoteAtLevel3` needs a local model**; without one, level 3
+  content is refused.
+
+### Upgrading from 0.8.0
+
+1. Back up the database or data directory together with `.env`; `MASTER_KEY`
+   is needed to decrypt the vault.
+2. A Node.js installation cannot update itself to Rust with its own
+   `octi update`. Fast-forward the checkout and run the Rust updater:
+   `git -C ~/.octipus/app pull --ff-only && bash ~/.octipus/app/scripts/update.sh`.
+   It builds the backend, stops the Node backend, imports embedded PGlite data
+   into PostgreSQL (keeping the original as a backup) and relinks `octi`.
+   An installation from v0.1 or v0.2 data needs the `legacy-pglite-import`
+   build first, as described in the installation guide.
+3. Migrations and seeds run during the update (`octipus migrate`,
+   `octipus seed`). This release adds migrations through
+   `0237_space_connections`.
+4. Review plugins that run on Node.js, scripts that delete workspaces or send
+   `X-Octipus-Workspace`, and settings that use `protection.remoteAtLevel3`.
+5. Afterwards, use `octi update` for later releases.
+
+## Development history for 0.9.0
+
 ### Added
 
 - **Guest links.** Share one of your personal chats read-only with someone

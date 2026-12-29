@@ -11,7 +11,9 @@ This doc lists what we are exploring. Order inside each section is rough priorit
 **Completed.** PR #634 merged the Rust backend into `main`. The API,
 gateway, background workers and standalone MCP server run in Rust. The
 [`v0.8.0` tag](https://github.com/PatriceA/octipus/releases/tag/v0.8.0)
-preserves the final Node.js release.
+preserves the final Node.js release;
+[`v0.9.0`](https://github.com/PatriceA/octipus/releases/tag/v0.9.0) is the
+first Rust release.
 
 See the [final port gate and handoff](docs/plans/rust-port-plan.md#final-summary-and-handoff-item-bba0f02f--2026-12-21)
 and the [known-issues register](docs/plans/octipus-known-issues.md).
