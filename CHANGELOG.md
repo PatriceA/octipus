@@ -24,7 +24,11 @@ native installer no longer has to build from source.
   the download, where the source build took about ten minutes. Archives are
   built for Linux x86_64 and, when their builds succeed, ARM Linux and Apple
   Silicon macOS; other platforms fall back to the source build. `octi update`
-  on an archive installation downloads the next release in place.
+  on an archive installation downloads the next release in place. The Linux
+  x86_64 archive needs glibc 2.36 or newer. Embedded storage (below) exists
+  only there: on macOS and ARM Linux the installer asks for an external
+  PostgreSQL (`OCTIPUS_SETUP_STORAGE=external` with
+  `OCTIPUS_SETUP_DATABASE_URL`), or you use Docker.
 - **Embedded PostgreSQL with pgvector.** On Linux x86_64 the built-in database
   is a bundled PostgreSQL 18.7 with pgvector instead of PGlite. Windows backend
   installations use WSL2 or Docker.
@@ -63,8 +67,8 @@ native installer no longer has to build from source.
   stay listed but do not start.
 - **PGlite data from Octipus v0.1 and v0.2 is no longer imported by default.**
   The import of those Postgres 17 clusters needs the `legacy-pglite-import`
-  build feature, which no release archive contains. PGlite data from v0.3 to
-  v0.8.0 is imported as before. See
+  build feature, which no release archive contains. Later PGlite data is
+  imported during the update. See
   [Upgrading from the Node backend](docs/INSTALLATION.md#upgrading-from-the-node-backend).
 - **CocoIndex Code is removed:** the Knowledge page's code index, its
   `/api/code-index/cocoindex` routes and the managed `cocoindex-code` MCP
@@ -74,7 +78,21 @@ native installer no longer has to build from source.
   `GET /api/me/workspaces/:id/deletion` and the workspace's name. A request
   naming a deleted or unknown workspace in `X-Octipus-Workspace` gets `404
   workspace_denied` instead of falling back to the default workspace.
-  `projectPath` of a chat message is honoured and validated.
+  API tokens and agents cannot delete a workspace, and a token with scopes
+  needs `api:write` to create, change or give one away. `projectPath` of a
+  chat message is now honoured: a folder outside the allowed ones is refused,
+  so start the terminal app inside `workspace.additionalPaths` or the
+  workspace files.
+- **Git and folders are checked more strictly.** Folders are compared after
+  links are followed, a pipeline's `repoPath` and `github repo_clone`
+  destinations must lie in the allowed folders, a repository's own git
+  configuration is accepted only from a known list (`include`, `http.*` and
+  `url.*` are refused), and hooks no longer run on pipeline commits and
+  merges. The server needs git 2.31 or newer and a temporary folder or
+  `~/.octipus` that is not mounted `noexec`.
+- **A pipeline that hits a usage limit resumes without asking**, so work the
+  interrupted stage did before the limit can happen twice. Stop the run if
+  that matters.
 - **`protection.remoteAtLevel3` needs a local model**; without one, level 3
   content is refused.
 
@@ -85,7 +103,9 @@ native installer no longer has to build from source.
 2. A Node.js installation cannot update itself to Rust with its own
    `octi update`. Fast-forward the checkout and run the Rust updater:
    `git -C ~/.octipus/app pull --ff-only && bash ~/.octipus/app/scripts/update.sh`.
-   It builds the backend, stops the Node backend, imports embedded PGlite data
+   A checkout updates from source, so this needs a C toolchain, Rust 1.101.0,
+   about 5.5 GB of disk, up to 10 GB of RAM and about ten minutes; it assumes
+   the checkout tracks `main`. It builds the backend, stops the Node backend, imports embedded PGlite data
    into PostgreSQL (keeping the original as a backup) and relinks `octi`.
    An installation from v0.1 or v0.2 data needs the `legacy-pglite-import`
    build first, as described in the installation guide.
@@ -662,8 +682,9 @@ native installer no longer has to build from source.
 
 - **Messages can reach Antigravity while it works.** Set
   `OCTIPUS_ANTIGRAVITY_TRANSPORT=acp` to run it over the Agent Client Protocol.
-  Off by default: Antigravity ends tool calls after 3 minutes in this mode, which
-  Octipus bridges at the cost of extra model requests. See
+  Antigravity ends tool calls after 3 minutes in this mode, which Octipus
+  bridges at the cost of extra model requests. ACP later became
+  the default on agy 1.6.4 and newer (see Changed). See
   [CLI agents](docs/CLI-AGENTS.md#live-messages-for-antigravity-acp).
 
 - **Links that fill in a message.** `/chat?new=1&prompt=…&skill=…` opens a new
