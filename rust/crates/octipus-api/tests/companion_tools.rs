@@ -438,8 +438,9 @@ async fn plan_start_is_bound_to_the_owners_message(
     assert_eq!(serde_json::from_str::<Value>(&kept).unwrap(), from);
 }
 
-/// Queued work answers into a chat only for the reply this turn was started
-/// with: not for one saved with a goal, nor for an older one quoted again.
+/// Queued work answers into a chat when this turn was started by a reply,
+/// whatever words it quotes: not for a reply saved with a goal or quoted
+/// again by a later turn.
 async fn only_the_turns_own_reply_names_a_chat(
     state: &Arc<AppState>,
     pool: &PgPool,
@@ -467,23 +468,32 @@ async fn only_the_turns_own_reply_names_a_chat(
         .unwrap()
     };
     let reply = json!({ "replyTo": { "session": session, "channel": "telegram", "chat": "42" } });
-    sql(pool, &format!("UPDATE messages SET agent_id = 'agent-1', metadata = '{reply}' WHERE session_id = '{CHAT}' AND content = '{ASKED}'")).await;
-    let saved = kept(
-        "cabbbbbb-bbbb-4bbb-8bbb-000000000001",
-        json!({ "source": "goal", "quote": "ship the release notes tonight" }),
-    )
-    .await;
-    assert_eq!(saved, None, "words saved with a goal");
+    let turn = async |agent: &str, content: &str, meta: &Value| {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        sql(pool, &format!("INSERT INTO messages (session_id, role, content, agent_id, metadata) VALUES ('{CHAT}', 'user', '{content}', '{agent}', '{meta}')")).await;
+    };
+    let goal_words = json!({ "source": "goal", "quote": "ship the release notes tonight" });
+    let older_words = json!({ "source": "owner_message", "quote": "Rerun the brief please" });
 
-    sql(pool, &format!("INSERT INTO messages (session_id, role, content, agent_id, metadata) VALUES ('{CHAT}', 'user', 'Rerun the brief please', 'agent-0', '{reply}')")).await;
-    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    sql(pool, &format!("INSERT INTO messages (session_id, role, content, agent_id) VALUES ('{CHAT}', 'user', 'Thanks, carry on', 'agent-1')")).await;
-    let older = kept(
-        "cabbbbbb-bbbb-4bbb-8bbb-000000000002",
-        json!({ "source": "owner_message", "quote": "Rerun the brief please" }),
-    )
-    .await;
+    // Earlier turns were replies; this one is from the web.
+    sql(pool, &format!("UPDATE messages SET agent_id = 'agent-0', metadata = '{reply}' WHERE session_id = '{CHAT}' AND content = '{ASKED}'")).await;
+    turn("agent-0", "Rerun the brief please", &reply).await;
+    turn("agent-1", "Thanks, carry on", &json!({})).await;
+    let saved = kept("cabbbbbb-bbbb-4bbb-8bbb-000000000001", goal_words.clone()).await;
+    assert_eq!(saved, None, "words saved with a goal");
+    let older = kept("cabbbbbb-bbbb-4bbb-8bbb-000000000002", older_words.clone()).await;
     assert_eq!(older, None, "a reply an earlier turn was started with");
+
+    // A one-word reply cannot be quoted, so the basis is something else.
+    turn("agent-1", "yes", &reply).await;
+    for (key, basis) in [
+        ("cabbbbbb-bbbb-4bbb-8bbb-000000000003", goal_words),
+        ("cabbbbbb-bbbb-4bbb-8bbb-000000000004", older_words),
+    ] {
+        let kept = kept(key, basis.clone()).await;
+        let kept = kept.map(|k| serde_json::from_str::<Value>(&k).unwrap());
+        assert_eq!(kept.as_ref(), Some(&reply["replyTo"]), "{basis}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

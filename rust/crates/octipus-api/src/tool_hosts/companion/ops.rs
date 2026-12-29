@@ -923,25 +923,26 @@ impl Companion {
         .map_err(|e| failed(e.to_string()))
     }
 
-    /// The chat reply that started this turn, when the owner's quoted words
-    /// are its own and it answers a notification of `session`. Words saved
-    /// with a goal, or quoted from an earlier reply, name no chat: they would
-    /// send later work's answers and approvals to it.
+    /// The chat reply that started this turn, when it answers a notification
+    /// of `session`. It is read from the turn's own row, whatever words the
+    /// basis quotes: a bare "yes" is too short to be quoted. A web or
+    /// background turn's row holds none, so a reply saved with a goal or
+    /// quoted again later names no chat.
     async fn reply_about(
         &self,
         ctx: &ToolContext,
-        basis: &BasisRecord,
         session: &str,
     ) -> Result<Option<Value>, ToolError> {
-        let (Some(message), "owner_message") = (&basis.message_id, basis.source) else {
+        if !is_uuid(&ctx.session_id) {
             return Ok(None);
-        };
+        }
         // A turn's own row carries the agent that runs it.
         let reply: Option<Option<String>> = sqlx::query_scalar(
             "SELECT (metadata->'replyTo')::text FROM messages
-              WHERE id = $1::uuid AND agent_id = $2",
+              WHERE session_id = $1::uuid AND agent_id = $2 AND role = 'user'
+              ORDER BY created_at DESC, id DESC LIMIT 1",
         )
-        .bind(message)
+        .bind(&ctx.session_id)
         .bind(&ctx.agent_id)
         .fetch_optional(self.pool()?)
         .await
@@ -1141,7 +1142,7 @@ impl Companion {
             }
             // A reply handed on: the session's answer goes back to the chat.
             if let Some(session) = input.get("sessionId").and_then(Value::as_str)
-                && let Some(reply) = self.reply_about(ctx, basis, session).await?
+                && let Some(reply) = self.reply_about(ctx, session).await?
             {
                 proof["replyTo"] = reply;
             }
