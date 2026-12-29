@@ -210,7 +210,7 @@ pub(crate) async fn propose(
         .pop();
     let name = name.map_or_else(|| "A member".to_owned(), |(_, name)| name);
     let title = format!("Change #{} waits for approval", change.number);
-    let body = format!("{name} proposes a change in \"{}\".", now.name);
+    let body = format!("{name}'s agent proposes a change in \"{}\".", now.name);
     tell(
         &mut tx,
         &change,

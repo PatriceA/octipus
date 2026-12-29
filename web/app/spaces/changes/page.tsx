@@ -137,7 +137,7 @@ function Row({ change }: { change: Summary }) {
       </Link>
       <p className="text-[12px] text-on-surface">{stateOf(change)}{change.resolvedAt && ', cleared up'}</p>
       <p className="break-words text-[12px] text-on-surface-variant">
-        {nameOf(change.requester)}, {when(change.createdAt)}
+        {nameOf(change.requester)}’s agent, {when(change.createdAt)}
         {change.state === 'waiting' && <> · expires {when(change.expiresAt)}</>}
       </p>
     </li>
@@ -237,7 +237,7 @@ function Decide({ change, act, busy }: { change: Detail; act: (path: string, bod
   };
   return (
     <section aria-label="Decide" className="space-y-2 border-t border-outline-variant/40 pt-3">
-      {change.own && <p className={warningClass}>You proposed this yourself.</p>}
+      {change.own && <p className={warningClass}>Your own agent proposed this.</p>}
       <label htmlFor={id} className="block text-[12px] text-on-surface">Comment for {nameOf(change.requester)}</label>
       <textarea
         ref={field}
@@ -313,7 +313,7 @@ function ChangeView({ spaceId, changeId }: { spaceId: string; changeId: string }
             #{change.number} in {change.connection.name}: <span aria-live="polite">{stateOf(change)}</span>
           </h2>
           <p className="break-words text-[12px] text-on-surface-variant">
-            Proposed for {nameOf(change.requester)} by their agent, {when(change.createdAt)}
+            {nameOf(change.requester)}’s agent proposed this, {when(change.createdAt)}
             {open && <> · expires {when(change.expiresAt)}</>}
             {' · '}protection level {change.protectionLevel}
             {change.replaces !== null && <> · replaces #{change.replaces}</>}

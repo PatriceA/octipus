@@ -94,8 +94,8 @@ use the connection for about a minute. The agent then says so.
    on that member's model and files them. The arguments must fit the tool's
    description; mistakes go back to the agent. Octipus reads the entry with the
    tool the owner chose and keeps what it looked like.
-2. Nobody can change what was filed. Owners and editors get a
-   notification.
+2. Nobody can change what was filed. Owners and editors get a notification that names
+   the member whose agent proposes it.
 3. An owner or editor opens **Changes** (Space settings → Connections → Proposed
    changes, or the notification). They see exactly what will be sent, how the entry
    looked, and, below that, the reason in the agent's words. Everything is on

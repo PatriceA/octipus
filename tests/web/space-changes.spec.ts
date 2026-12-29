@@ -65,6 +65,7 @@ test('an editor opens a waiting change, reads all of it and approves it with the
   const list = page.getByRole('list', { name: 'Open changes' });
   await expect(list.getByRole('listitem')).toHaveCount(1);
   await expect(list).toContainText('waits for approval');
+  await expect(list).toContainText('cora’s agent, ');
   await list.getByRole('link', { name: '#7 in Plants' }).focus();
   await page.keyboard.press('Enter');
   const one = page.getByRole('region', { name: 'Change', exact: true });
@@ -72,6 +73,7 @@ test('an editor opens a waiting change, reads all of it and approves it with the
   await expect(one.getByLabel('Arguments of call 1')).toHaveText('{\n  "id": "basil",\n  "last_watered": "2026-12-28"\n}');
   await expect(one.getByLabel('Entry before call 1')).toContainText('2026-12-20');
   await expect(one.getByLabel('Arguments of the check of call 1')).toHaveText('{\n  "id": "basil"\n}');
+  await expect(one).toContainText('cora’s agent proposed this, ');
   await expect(one).toContainText('Reason, written by the agent.');
   // What is sent comes before the agent's words, the buttons after both.
   const order = await one.evaluate(el => {
@@ -151,7 +153,7 @@ for (const [name, width, height] of [['desktop', 1280, 900], ['phone', 360, 780]
 
 test('a change is returned only with a comment, and one that somebody else decided shows who', async ({ authenticatedPage: page }) => {
   const state = await open(page, '?change=x1', change({ own: true, madeBefore: [3] }));
-  await expect(page.getByText('You proposed this yourself.')).toBeVisible();
+  await expect(page.getByText('Your own agent proposed this.')).toBeVisible();
   await expect(page.getByText('The same call was sent before, in #3.')).toBeVisible();
   await page.getByRole('button', { name: 'Return with comment' }).click();
   await expect(page.getByRole('alert')).toContainText('Say what should be different');
@@ -220,7 +222,7 @@ test('a list that fails to load is an error, not an empty list', async ({ authen
 test('a notification leads to the change', async ({ authenticatedPage: page }) => {
   await open(page, '', change());
   await page.route('**/api/notifications**', route => json(route, 200, { unread: 1, total: 1, notifications: [{
-    id: 'n1', type: 'space_change_waiting', title: 'Change #7 waits for approval', body: 'cora proposes a change in "Plants".', read: false,
+    id: 'n1', type: 'space_change_waiting', title: 'Change #7 waits for approval', body: 'cora\'s agent proposes a change in "Plants".', read: false,
     createdAt: new Date().toISOString(), metadata: { spaceId: SPACE_ID, connectionChangeId: 'x1', number: 7 },
   }] }));
   await page.goto('/notifications');

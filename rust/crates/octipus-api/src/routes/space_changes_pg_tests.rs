@@ -209,6 +209,11 @@ async fn a_change_is_made_once_and_only_as_approved() {
     ] {
         assert_eq!(w.told(who).await.len(), told, "{who}");
     }
+    let body: String = sqlx::query_scalar("SELECT body FROM notifications LIMIT 1")
+        .fetch_one(&w.db)
+        .await
+        .unwrap();
+    assert_eq!(body, "cora's agent proposes a change in \"Plants\".");
 
     // Who sees it, and who decides.
     let list = format!("{SPACE}/changes");
