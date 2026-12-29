@@ -48,6 +48,9 @@ const MAX_NAME: usize = 60;
 /// Bytes of the request that leaves one, read before the token is looked at:
 /// the longest message fits, also with every character escaped.
 pub(crate) const MAX_BODY: usize = 64 * 1024;
+/// A read's caps: the size of all its messages together and of one.
+const MAX_SHOWN_BYTES: usize = 500_000;
+const MAX_SHOWN_CHARS: usize = 40_000;
 /// Messages a read returns: the latest on the first, the next ones after.
 const FIRST_PAGE: i64 = 100;
 const NEXT_PAGE: i64 = 200;
@@ -478,22 +481,34 @@ pub(crate) async fn read(
             .map(|(_, v)| v.into_owned())
     });
     let after = after.filter(|a| is_uuid(a));
-    let row = |m: &str| {
+    // Both come in the order they are kept in when a page is full ([`shown`]):
+    // the latest first, or after `after` the new ones from the oldest, so that
+    // the next read goes on from them, then the minute before it again.
+    let item = |new: &str| {
         format!(
-            "json_build_object('id', {m}.id, 'role', {m}.role, 'content', {m}.content, 'createdAt', {},
-                'files', coalesce({m}.metadata->>'attachments', '[]') <> '[]')",
-            iso(&format!("{m}.created_at"))
+            "json_build_object('id', m.id, 'role', m.role, 'content', left(m.content, 200000),
+                'createdAt', {}, 'files', coalesce(m.metadata->>'attachments', '[]') <> '[]',
+                'new', {new})",
+            iso("m.created_at")
         )
     };
+    let newer = "(m.created_at, m.id) > (a.created_at, a.id)";
     let messages: String = if let Some(after) = &after {
         sqlx::query_scalar(AssertSqlSafe(format!(
-            "SELECT coalesce(json_agg({} ORDER BY x.created_at, x.id), '[]')::text FROM (
-               SELECT m.* FROM messages m, messages a
+            "SELECT coalesce(json_agg(x.item ORDER BY x.new DESC,
+                       CASE WHEN x.new THEN x.sent END, CASE WHEN x.new THEN x.id END,
+                       x.sent DESC, x.id DESC), '[]')::text FROM (
+               SELECT {} AS item, m.created_at AS sent, m.id, {newer} AS new
+                 FROM messages m, messages a
                 WHERE {WORDS} AND a.id = $2::uuid AND a.session_id = m.session_id
                   AND (m.created_at, m.id) > (a.created_at - interval '1 minute', a.id)
                   AND m.id <> a.id
-                ORDER BY m.created_at, m.id LIMIT {NEXT_PAGE}) x",
-            row("x")
+                ORDER BY new DESC,
+                      CASE WHEN {newer} THEN m.created_at END,
+                      CASE WHEN {newer} THEN m.id END,
+                      m.created_at DESC, m.id DESC
+                LIMIT {NEXT_PAGE}) x",
+            item(newer)
         )))
         .bind(&sid)
         .bind(after)
@@ -501,10 +516,10 @@ pub(crate) async fn read(
         .await?
     } else {
         sqlx::query_scalar(AssertSqlSafe(format!(
-            "SELECT coalesce(json_agg({} ORDER BY x.created_at, x.id), '[]')::text FROM (
-               SELECT m.* FROM messages m WHERE {WORDS}
+            "SELECT coalesce(json_agg(x.item ORDER BY x.sent DESC, x.id DESC), '[]')::text FROM (
+               SELECT {} AS item, m.created_at AS sent, m.id FROM messages m WHERE {WORDS}
                 ORDER BY m.created_at DESC, m.id DESC LIMIT {FIRST_PAGE}) x",
-            row("x")
+            item("false")
         )))
         .bind(&sid)
         .fetch_one(db)
@@ -525,12 +540,14 @@ pub(crate) async fn read(
     }))))
 }
 
-/// The rows of a read as a guest sees them: each with its [`shown_text`], and
-/// without those of which nothing is left.
+/// The rows of a read as a guest sees them, oldest first: each with its
+/// [`shown_text`], without those of which nothing is left, and no more of
+/// `rows` (the ones to keep first) than fits.
 fn shown(rows: &str) -> Result<Vec<Value>, Failure> {
     let rows: Vec<Value> =
         serde_json::from_str(rows).map_err(|e| Failure::internal(format!("messages: {e}")))?;
-    Ok(rows
+    let mut size = 0;
+    let kept: Vec<Value> = rows
         .into_iter()
         .filter_map(|mut row| {
             let files = row.as_object_mut()?.remove("files") == Some(Value::Bool(true));
@@ -538,7 +555,23 @@ fn shown(rows: &str) -> Result<Vec<Value>, Failure> {
             row["content"] = text.into();
             Some(row)
         })
-        .collect())
+        .take_while(|row| {
+            size += row["content"].as_str().map_or(0, str::len);
+            size <= MAX_SHOWN_BYTES
+        })
+        .collect();
+    // The new ones are already oldest first; the rest came latest first.
+    let (mut new, mut messages): (Vec<Value>, Vec<Value>) = kept
+        .into_iter()
+        .partition(|row| row["new"] == Value::Bool(true));
+    messages.reverse();
+    messages.append(&mut new);
+    for row in &mut messages {
+        if let Some(row) = row.as_object_mut() {
+            row.remove("new");
+        }
+    }
+    Ok(messages)
 }
 
 /// One message without what names a file, or what Octipus added to it.
@@ -563,7 +596,7 @@ fn shown_text(role: &str, content: &str, files: bool) -> Option<String> {
     };
     let text = redacted(&text);
     let text = text.trim();
-    (!text.is_empty()).then(|| text.to_owned())
+    (!text.is_empty()).then(|| text.chars().take(MAX_SHOWN_CHARS).collect())
 }
 
 /// The chat's title as a guest reads it. It may be the start of the first

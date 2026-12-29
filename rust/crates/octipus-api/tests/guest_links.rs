@@ -950,3 +950,64 @@ async fn a_level_raised_and_not_yet_stored_stops_a_link() {
     let (status, body, _) = send(&app, "POST", &links(RAISED), Some("alice"), Value::Null).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 }
+
+#[tokio::test]
+async fn a_guest_read_is_bounded_and_still_reaches_the_newest() {
+    let (_pg, pool, app) = setup().await;
+    let (_, guest) = link(&app, Value::Null).await;
+    let (_, body, _) = send(&app, "GET", &guest, None, Value::Null).await;
+    let mut cursor = body["messages"][1]["id"].as_str().unwrap().to_owned();
+    // 30 answers of 30,000 bytes and one far too long, all within a minute.
+    for n in 0..30 {
+        let long = format!("{n:02}{}", "x".repeat(30_000));
+        message(&pool, CHAT, "assistant", &long, Some("a"), json!({})).await;
+    }
+    let longest = format!("30{}", "é".repeat(100_000));
+    message(&pool, CHAT, "assistant", &longest, Some("a"), json!({})).await;
+
+    let size =
+        |m: &[Value]| -> usize { m.iter().map(|m| m["content"].as_str().unwrap().len()).sum() };
+    let (_, body, _) = send(&app, "GET", &guest, None, Value::Null).await;
+    let first = body["messages"].as_array().unwrap();
+    assert!(size(first) <= 500_000, "{}", size(first));
+    let newest = first.last().unwrap()["content"].as_str().unwrap();
+    assert!(newest.starts_with("30"));
+    assert_eq!(newest.chars().count(), 40_000);
+
+    // Later reads are as small, and get every new message in turn.
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..6 {
+        let path = format!("{guest}?after={cursor}");
+        let (_, body, _) = send(&app, "GET", &path, None, Value::Null).await;
+        let page = body["messages"].as_array().unwrap();
+        assert!(size(page) <= 500_000, "{}", size(page));
+        for m in page {
+            seen.insert(m["content"].as_str().unwrap()[..2].to_owned());
+        }
+        cursor = page.last().unwrap()["id"].as_str().unwrap().to_owned();
+    }
+    for n in 0..=30 {
+        assert!(seen.contains(&format!("{n:02}")), "{n} of {seen:?}");
+    }
+
+    // Two written within a millisecond keep the order they were written in,
+    // whatever their ids.
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO messages (id, session_id, role, content, agent_id, created_at)
+             SELECT v.id::uuid, '{CHAT}', 'assistant', v.content, 'a',
+                    date_trunc('milliseconds', now()) + interval '1 second' + v.after
+               FROM (VALUES
+                 ('ffffffff-0000-4000-8000-000000000001', 'sooner', interval '1 microsecond'),
+                 ('00000000-0000-4000-8000-000000000001', 'later', interval '2 microseconds'))
+                 AS v(id, content, after)"
+        ),
+    )
+    .await;
+    for path in [guest.clone(), format!("{guest}?after={cursor}")] {
+        let read = words(&app, &path).await;
+        let at = |w: &str| read.iter().position(|m| m == w).unwrap();
+        assert!(at("sooner") < at("later"), "{path}");
+    }
+}
