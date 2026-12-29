@@ -14,6 +14,7 @@ import { api, ApiError } from '@/lib/api';
 import { ThreadDialog } from './thread-dialogs';
 import { modelUse, WorkspaceModels } from './workspace-models';
 import { WorkspaceRepos } from './workspace-repos';
+import { WorkspaceSettleActions } from './workspace-settle-actions';
 import './project-home.css';
 
 const IDLE = { saving: false, error: '' };
@@ -182,6 +183,7 @@ export function WorkspaceSetup({ workspaceId, name }: { workspaceId: string; nam
       </section>
       <WorkspaceRepos workspaceId={workspaceId} repos={repos} onChange={next => edit(project.revision, { repos: next })} />
       <WorkspaceModels workspaceId={workspaceId} models={models} onChange={next => edit(project.revision, { models: next })} />
+      <WorkspaceSettleActions workspaceId={workspaceId} />
       <footer className="setup-save">
         {error && <p role="alert" className="project-error">{error}</p>}
         <p ref={status} role="status" tabIndex={-1} className="project-hint">{notice || (unsaved && !saving ? 'Unsaved changes. They are kept on this device until you save.' : '')}</p>

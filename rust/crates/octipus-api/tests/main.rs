@@ -79,6 +79,7 @@ mod schedule_resume;
 mod schedule_watch;
 mod self_changes;
 mod session_file_products_native;
+mod session_settle;
 mod soak_boot_workers;
 mod soak_cron_sweeps;
 mod soak_findings;

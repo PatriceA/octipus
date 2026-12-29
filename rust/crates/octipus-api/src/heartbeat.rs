@@ -560,7 +560,7 @@ async fn board_writes_allowed(state: &AppState, db: &PgPool, user: &str) -> bool
 }
 
 /// `defaultGithubAllowed`: an admin without a stored DENY on `github/read`.
-async fn github_allowed(state: &AppState, db: &PgPool, user: &str) -> bool {
+pub(crate) async fn github_allowed(state: &AppState, db: &PgPool, user: &str) -> bool {
     let admin: Option<bool> = sqlx::query_scalar("SELECT is_admin FROM users WHERE id = $1::uuid")
         .bind(user)
         .fetch_optional(db)
