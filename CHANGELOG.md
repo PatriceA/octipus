@@ -7,6 +7,8 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+- Run history now distinguishes queued notifications from sent messages and links to the agent that started. Failed history loads and unconfirmed automation changes show an error.
+
 ## v0.9.0 — The Rust backend (2026-12-29)
 
 **0.9.0 is the first release with the Rust backend.** The API, gateway,

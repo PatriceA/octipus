@@ -43,3 +43,38 @@ test.describe('schedule limits', () => {
     await expect(page.getByText(/your limit of 6 runs in 24 hours/)).toBeVisible();
   });
 });
+
+test('history distinguishes unavailable data, queued delivery and a started agent', async ({ authenticatedPage: page }) => {
+  await stubAllDefaults(page);
+  let failed = true;
+  await page.route('**/api/hooks', route => json(route, 200, { hooks: [hook] }));
+  await page.route('**/api/hooks/h1/executions**', route => {
+    if (failed) return json(route, 403, { error: 'Unavailable' });
+    const row = { hookId: 'h1', source: 'hook', createdAt: new Date().toISOString(), status: 'success' };
+    return json(route, 200, { total: 2, executions: [
+      { ...row, id: 'm', actionType: 'notify', result: { results: [{ success: true }, { success: false, queued: true }, { success: false }], skipped: ['target'] } },
+      { ...row, id: 'a', actionType: 'spawn_agent', result: { agentId: 'run-id' } },
+    ] });
+  });
+  await page.goto('/hooks?view=executions&hook=h1');
+  await expect(page.getByText('no executions yet')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Reload history' })).toBeVisible();
+  failed = false;
+  await page.getByRole('button', { name: 'Reload history' }).click();
+  await page.getByText(/1 sent · 1 queued for retry · 1 failed · 1 skipped/).click();
+  await expect(page.getByText(/Queued messages may arrive later/)).toBeVisible();
+  await page.getByText('Agent started').click();
+  await expect(page.getByRole('link', { name: 'Check agent progress and output' })).toHaveAttribute('href', '/agents/view?id=run-id');
+  await page.getByRole('button', { name: 'Manage automation' }).click();
+  await expect(page.getByRole('button', { name: 'Pause Morning check' })).toBeVisible();
+});
+
+test('a failed pause stays visible and does not replay the automation', async ({ authenticatedPage: page }) => {
+  await stubAllDefaults(page);
+  await page.route('**/api/hooks', route => json(route, 200, { hooks: [hook] }));
+  await page.route('**/api/hooks/h1', route => json(route, 403, { error: 'Denied' }));
+  await page.goto('/hooks?view=tasks');
+  await page.getByRole('button', { name: 'Pause Morning check' }).click();
+  await expect(page.getByText(/Couldn’t confirm the change/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pause Morning check' })).toBeVisible();
+});

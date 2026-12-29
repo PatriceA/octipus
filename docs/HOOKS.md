@@ -642,3 +642,11 @@ All `swarm.*` events participate in the gateway replay buffer (`swarm.*` pattern
 Wake-gate: a task in the background task queue can carry a `wakeGate` (`command` or `http`), evaluated just before the task runs (`rust/crates/octipus-api/src/task_queue.rs`). A gate that says "not now" defers the task. A gate that cannot be evaluated also defers it and counts as drift; a `tool` gate has no evaluator in the Rust backend and always counts as drift. After too many drift skips the task fails closed. Scheduled hooks do not carry a wake gate.
 
 **Last updated 2026-12-26.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
+
+## Checking a run
+
+In **Schedules & hooks**, choose **Executions** or open the execution log beside a schedule. Expand a run to see its recorded result or failure. **Agent started** links to the agent when available. Check there for progress, approvals and output. A successful start alone says nothing about the final report.
+
+Notification counts describe the original attempt. A queued target can receive the message later. Check the destination before sending again. A skipped target may need a new linked chat or administrator approval. **Reload history** only reads the log.
+
+From a schedule’s log, **Manage automation** opens the schedules list. Pause stops future scheduled runs. It cannot recall messages or reverse earlier work. If the change cannot be confirmed, check the current status before trying again.
