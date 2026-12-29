@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window: core APIs, the two backend-URL commands, the companion's tray and notification commands, whether the user is away, and the page of an octipus:// link. The settings store is the Rust side's own; the webview gets no store permission, so the backend URL changes only through set_backend_url's checks. Notifications go through companion_notify, which honours the tray's mute switch, rather than the notification plugin's own commands.",
+  "description": "The main window: core APIs, the two backend-URL commands, the companion's tray and notification commands, whether the user is away, the page of an octipus:// link, and the desk pet's look and switch. The settings store is the Rust side's own; the webview gets no store permission, so the backend URL changes only through set_backend_url's checks. Notifications go through companion_notify, which honours the tray's mute switch, rather than the notification plugin's own commands.",
   "windows": [
     "main"
   ],
@@ -13,6 +13,9 @@
     "allow-companion-notify",
     "allow-companion-requests",
     "allow-companion-away",
-    "allow-take-link"
+    "allow-take-link",
+    "allow-desk-pet-update",
+    "allow-desk-pet-status",
+    "allow-desk-pet-set"
   ]
 }

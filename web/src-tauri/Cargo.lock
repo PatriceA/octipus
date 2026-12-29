@@ -2499,6 +2499,7 @@ dependencies = [
 name = "octipus"
 version = "0.8.0"
 dependencies = [
+ "gtk",
  "log",
  "objc2-core-foundation",
  "objc2-core-graphics",
