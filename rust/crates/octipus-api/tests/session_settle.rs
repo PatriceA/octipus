@@ -895,3 +895,59 @@ async fn a_merge_before_the_owner_came_back_settles_nothing() {
     assert!(alive(started), "what was just started was stopped");
     assert_eq!(octipus_tools::session_processes::stop(&wrote).len(), 1);
 }
+
+/// A chat that still needs its owner stays in view until it no longer does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_that_still_needs_its_owner_is_not_settled() {
+    let w = world().await;
+    let mut chats = Vec::new();
+    for n in 1..=6 {
+        let session = w.chat(n, ALICE, HOME).await;
+        w.says(n, "open", false);
+        w.link(&session, "alice", HOME, n).await;
+        chats.push(session);
+    }
+    let c = &chats;
+    exec(
+        &w.pool,
+        &format!(
+            "INSERT INTO pipelines (root_agent_id, session_id, user_id, title, type, status)
+               VALUES ('r', '{}', '{ALICE}', 't', 'x', 'paused');
+             INSERT INTO agents (id, session_id, user_id, status) VALUES ('f1', '{}', '{ALICE}', 'failed');
+             UPDATE sessions SET metadata = '{{\"workPlan\":{{\"current\":{{\"steps\":[{{\"status\":\"blocked\"}}]}}}}}}'
+               WHERE id = '{}';
+             INSERT INTO permission_requests (user_id, agent_id, session_id, skill_id, action, context)
+               VALUES ('{ALICE}', 'a', '{}', 'shell', 'run', '{{}}');
+             INSERT INTO agent_approvals (id, user_id, session_id, agent_id, boot_id, summary, question)
+               VALUES (gen_random_uuid(), '{ALICE}', '{}', 'a', 'b', 's', 'q');
+             UPDATE sessions SET status = 'failed' WHERE id = '{}'",
+            c[0], c[1], c[2], c[3], c[4], c[5]
+        ),
+    )
+    .await;
+    for n in 1..=6 {
+        w.says(n, "closed", true);
+    }
+    w.sweep_in(10).await;
+    for (n, session) in chats.iter().enumerate() {
+        assert!(!w.settled(session).await, "chat {}", n + 1);
+    }
+
+    exec(
+        &w.pool,
+        &format!(
+            "UPDATE pipelines SET status = 'completed';
+             INSERT INTO agents (id, session_id, user_id, status) VALUES ('f2', '{}', '{ALICE}', 'completed');
+             UPDATE sessions SET metadata = '{{}}' WHERE id = '{}';
+             UPDATE permission_requests SET status = 'approved';
+             UPDATE agent_approvals SET status = 'approved';
+             UPDATE sessions SET status = 'active' WHERE id = '{}'",
+            c[1], c[2], c[5]
+        ),
+    )
+    .await;
+    w.sweep_in(20).await;
+    for (n, session) in chats.iter().enumerate() {
+        assert!(w.settled(session).await, "chat {}", n + 1);
+    }
+}

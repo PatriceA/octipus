@@ -221,6 +221,23 @@ const STALE: &str = "p.merged_at IS NULL
     OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = p.session_id
                 AND m.role = 'user' AND m.created_at > p.merged_at)";
 
+/// A chat `s` that is still working or still needs its owner: it is not
+/// finished with, whatever its pull request says.
+const NEEDS_OWNER: &str = "s.status IN ('paused', 'failed')
+    OR coalesce(s.metadata #> '{workPlan,current,steps}' @> '[{\"status\":\"blocked\"}]', false)
+    OR EXISTS (SELECT 1 FROM agents a WHERE a.session_id = s.id AND a.status = 'running')
+    OR coalesce((SELECT a.status = 'failed' FROM agents a
+                  WHERE a.session_id = s.id AND a.parent_agent_id IS NULL
+                    AND coalesce(a.metadata->>'companionBriefing', 'false') <> 'true'
+                  ORDER BY a.created_at DESC, a.id DESC LIMIT 1), false)
+    OR EXISTS (SELECT 1 FROM pipelines l WHERE l.session_id = s.id
+                AND l.status IN ('planning', 'running', 'awaiting_approval', 'paused'))
+    OR coalesce((SELECT l.status = 'failed' FROM pipelines l WHERE l.session_id = s.id
+                  ORDER BY l.created_at DESC, l.id LIMIT 1), false)
+    OR EXISTS (SELECT 1 FROM permission_requests r WHERE r.session_id = s.id
+                AND r.status = 'pending' AND (r.expires_at IS NULL OR r.expires_at > now()))
+    OR EXISTS (SELECT 1 FROM agent_approvals v WHERE v.session_id = s.id AND v.status = 'pending')";
+
 /// Settle every session whose pull requests are done: one merged since it was
 /// last looked at, and none open.
 async fn settle_merged(db: &PgPool) -> Result<(), sqlx::Error> {
@@ -240,14 +257,11 @@ async fn settle_merged(db: &PgPool) -> Result<(), sqlx::Error> {
     .fetch_all(db)
     .await?;
     for session in done {
-        if busy(db, &session).await? {
-            continue;
-        }
         let mut tx = db.begin().await?;
         // A session an open goal owns is the goal's to finish.
         let found: Option<(bool, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT s.pinned, s.settled_at IS NOT NULL OR s.status = 'completed' FROM sessions s
-              WHERE s.id = $1::uuid AND {} FOR UPDATE OF s",
+              WHERE s.id = $1::uuid AND {} AND NOT ({NEEDS_OWNER}) FOR UPDATE OF s",
             crate::cron::NOT_SUPERVISED
         )))
         .bind(&session)
