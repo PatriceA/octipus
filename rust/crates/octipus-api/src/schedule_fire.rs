@@ -17,6 +17,8 @@
 //! ([`crate::cron::non_native_hooks`]). A schedule with a `watch` is probed
 //! first and skipped while nothing changed ([`crate::schedule_watch`]).
 
+use std::cmp::Ordering;
+
 use chrono::{DateTime, SecondsFormat, Utc};
 use octipus_core::config::Env;
 use octipus_models::js;
@@ -123,7 +125,7 @@ pub(crate) fn js_str(v: &Value) -> String {
     match v {
         Value::Null => "null".into(),
         Value::Bool(b) => b.to_string(),
-        Value::Number(n) => js::number_to_string(n.as_f64().unwrap_or(f64::NAN)),
+        Value::Number(_) => js::stringify(v),
         Value::String(s) => s.clone(),
         Value::Array(a) => a
             .iter()
@@ -510,13 +512,30 @@ fn field_value<'a>(field: &str, ctx: &'a Value) -> Js<'a> {
     cur
 }
 
-/// JavaScript `===` between a reached value and one from the condition JSON.
+/// Two numbers in order. Whole ones are compared as such: as doubles, two
+/// neighbouring ids beyond 2^53 are the same.
+fn order(a: &serde_json::Number, b: &serde_json::Number) -> Option<Ordering> {
+    let whole = |n: &serde_json::Number| {
+        n.as_i64()
+            .map(i128::from)
+            .or_else(|| n.as_u64().map(i128::from))
+    };
+    match (whole(a), whole(b)) {
+        (Some(a), Some(b)) => Some(a.cmp(&b)),
+        _ => a.as_f64()?.partial_cmp(&b.as_f64()?),
+    }
+}
+
+/// JavaScript `===` between a reached value and one from the condition JSON,
+/// with whole numbers compared exactly ([`order`]).
 fn strict_eq(a: Js<'_>, b: Option<&Value>) -> bool {
     match (a, b) {
         (Js::Undefined, None) | (Js::Json(Value::Null), Some(Value::Null)) => true,
         (Js::Json(Value::Bool(x)), Some(Value::Bool(y))) => x == y,
         (Js::Json(Value::String(x)), Some(Value::String(y))) => x == y,
-        (Js::Json(Value::Number(x)), Some(Value::Number(y))) => x.as_f64() == y.as_f64(),
+        (Js::Json(Value::Number(x)), Some(Value::Number(y))) => {
+            order(x, y) == Some(Ordering::Equal)
+        }
         // Objects and arrays are compared by identity: never the same.
         _ => false,
     }
@@ -567,9 +586,11 @@ fn evaluate(operator: &str, value: Js<'_>, expected: Option<&Value>) -> bool {
             }
             _ => false,
         },
-        "gt" | "lt" => match (v.as_f64(), e.as_f64(), v.is_number() && e.is_number()) {
-            (Some(a), Some(b), true) if operator == "gt" => a > b,
-            (Some(a), Some(b), true) => a < b,
+        "gt" | "lt" => match (v, e) {
+            (Value::Number(a), Value::Number(b)) if operator == "gt" => {
+                order(a, b) == Some(Ordering::Greater)
+            }
+            (Value::Number(a), Value::Number(b)) => order(a, b) == Some(Ordering::Less),
             _ => false,
         },
         "in" => e
@@ -1447,6 +1468,34 @@ mod tests {
 
     fn ctx() -> Value {
         json!({"schedule": {"cronExpression": "* * * * *", "scheduledTime": "2026-11-26T10:00:00.000Z", "hookName": "h", "n": 5}})
+    }
+
+    #[test]
+    fn neighbouring_ids_are_not_the_same() {
+        const ID: i64 = 9_007_199_254_740_993;
+        let ctx = json!({"schedule": {"id": ID, "u": u64::MAX}});
+        for (operator, value, passes) in [
+            ("equals", json!(ID), true),
+            ("equals", json!(ID - 1), false),
+            ("equals", json!(ID + 1), false),
+            ("in", json!([ID - 1, ID + 1]), false),
+            ("in", json!([ID - 1, ID]), true),
+            ("gt", json!(ID - 1), true),
+            ("lt", json!(ID + 1), true),
+            ("gt", json!(ID), false),
+            ("gt", json!(1.5), true),
+        ] {
+            let c = cond("schedule.id", operator, Some(value.clone()));
+            assert_eq!(conditions_pass(&c, &ctx), passes, "{operator} {value}");
+        }
+        assert!(conditions_pass(
+            &cond("schedule.u", "gt", Some(json!(u64::MAX - 1))),
+            &ctx
+        ));
+        assert_eq!(
+            interpolate("{{schedule.id}} {{schedule.u}}", &ctx, Utc::now()),
+            "9007199254740993 18446744073709551615"
+        );
     }
 
     fn cond(field: &str, operator: &str, value: Option<Value>) -> Value {

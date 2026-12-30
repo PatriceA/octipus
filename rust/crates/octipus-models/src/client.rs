@@ -842,7 +842,7 @@ fn replay_chunks(c: Completion) -> Vec<StreamChunk> {
         let arguments = tc
             .arguments
             .as_str()
-            .map_or_else(|| crate::js::stringify(&tc.arguments), str::to_owned);
+            .map_or_else(|| crate::js::arguments_text(&tc.arguments), str::to_owned);
         out.push(StreamChunk {
             tool_call_delta: Some(ToolCallDelta {
                 id: tc.id,
@@ -1274,6 +1274,79 @@ fn finish_collected(
 #[cfg(test)]
 mod tests {
     use super::sse_data;
+
+    /// A double from 2^53 up may be rounded already. As a whole number it would
+    /// look exact, whichever way the provider sends its calls.
+    #[tokio::test]
+    async fn a_large_double_of_a_call_stays_one_from_every_provider() {
+        use super::{Completion, Decoder, Dialect, Request, ToolCall, replay_chunks};
+        use serde_json::{Value, json};
+
+        let args: Value = serde_json::from_str(r#"{"id":9007199254740993.0,"n":1.0}"#).unwrap();
+        let leak = concat!(
+            r#"<｜DSML｜function_calls><｜DSML｜invoke name="n">"#,
+            r#"<｜DSML｜parameter name="id" string="false">9007199254740993.0</｜DSML｜parameter>"#,
+            r#"<｜DSML｜parameter name="n" string="false">1.0</｜DSML｜parameter>"#,
+            "</｜DSML｜invoke></｜DSML｜function_calls>",
+        );
+        let v3 = "<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>n\n```json\n\
+                  {\"id\":9007199254740993.0,\"n\":1.0}\n```<｜tool▁call▁end｜>";
+        let call = json!({"name": "n", "arguments": args});
+        let mut cases: Vec<_> = [
+            (
+                Dialect::Ollama,
+                "ollama",
+                json!({"message": {"tool_calls": [{"function": call}]}, "done": true}),
+            ),
+            (
+                Dialect::Gemini,
+                "gemini",
+                json!({"candidates": [{"content": {"parts": [{"functionCall": {"name": "n", "args": args}}]}}]}),
+            ),
+            (
+                Dialect::OpenAi,
+                "deepseek",
+                json!({"choices": [{"delta": {"content": leak}, "finish_reason": "stop"}]}),
+            ),
+            (
+                Dialect::OpenAi,
+                "deepseek",
+                json!({"choices": [{"delta": {"content": v3}, "finish_reason": "stop"}]}),
+            ),
+        ]
+        .into_iter()
+        .map(|(dialect, name, event)| {
+            let mut decoder = Decoder::new(dialect, name, &Request::default());
+            let mut chunks = decoder.event(&event.to_string(), name).unwrap();
+            chunks.extend(decoder.finish());
+            assert!(chunks.iter().any(|c| c.tool_call_delta.is_some()), "{event}");
+            (name, chunks)
+        })
+        .collect();
+        let whole = Completion {
+            tool_calls: vec![ToolCall {
+                id: "1".into(),
+                name: "n".into(),
+                arguments: args,
+            }],
+            content: String::new(),
+            finish_reason: "tool_calls".into(),
+            usage: super::Usage::default(),
+            model: "m".into(),
+            request_id: None,
+            latency_ms: 0,
+            reasoning_content: None,
+            provider_raw: None,
+        };
+        cases.push(("ollama", replay_chunks(whole)));
+        for (name, chunks) in cases {
+            let mut stream = super::ChunkStream::replay(name, chunks);
+            let answer = super::collect(&mut stream, &Request::default(), |_| {}).await;
+            let arguments = &answer.unwrap().tool_calls[0].arguments;
+            assert!(arguments["id"].is_f64(), "{name}: {arguments}");
+            assert_eq!(arguments["n"].as_i64(), Some(1), "{name}: {arguments}");
+        }
+    }
 
     #[test]
     fn a_model_on_the_users_machine_has_time_to_think() {

@@ -840,7 +840,6 @@ fn db_failure(e: &sqlx::Error) -> ToolError {
 fn js_string(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
-        Value::Number(n) => n.as_f64().map_or_else(|| n.to_string(), number_to_string),
         other => octipus_models::js::stringify(other),
     }
 }
@@ -2255,6 +2254,15 @@ impl ToolGroup for Knowledge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_large_number_keeps_its_digits() {
+        assert_eq!(
+            js_string(&json!(9_007_199_254_740_993_i64)),
+            "9007199254740993"
+        );
+        assert_eq!(js_string(&json!(1.0)), "1");
+    }
 
     #[tokio::test]
     async fn query_vectors_preserve_query_and_skip_keyword_embedding() {

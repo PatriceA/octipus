@@ -826,7 +826,11 @@ impl OpenAiStream {
             "deepseek" => {
                 if is_deepseek_template_leak(&self.content) {
                     for c in parse_dsml_tool_calls(&self.content) {
-                        out.push(delta(c.id, Some(c.name), Some(js::stringify(&c.arguments))));
+                        out.push(delta(
+                            c.id,
+                            Some(c.name),
+                            Some(js::arguments_text(&c.arguments)),
+                        ));
                     }
                 }
                 if !js::trim(&self.reasoning).is_empty() {
@@ -934,7 +938,7 @@ fn ollama_event(
         let args = match &tc["function"]["arguments"] {
             Value::String(raw) => raw.clone(),
             Value::Null => "{}".to_owned(),
-            other => js::stringify(other),
+            other => js::arguments_text(other),
         };
         let id = format!("call_{turn}_{next_call}");
         *next_call += 1;

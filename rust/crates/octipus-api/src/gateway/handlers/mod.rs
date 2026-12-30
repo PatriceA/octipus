@@ -1241,7 +1241,7 @@ fn pending_request(r: &octipus_agent::permissions::PendingRequest) -> Value {
     let mut v = json!({"requestId": r.id, "toolId": r.tool_id, "action": r.action});
     for (key, from) in [("toolName", "toolName"), ("args", "toolArguments")] {
         if let Some(x) = r.context.get(from).filter(|x| !x.is_null()) {
-            v[key] = x.clone();
+            v[key] = octipus_models::js::shown(x);
         }
     }
     if let Some(s) = &r.session_id {
@@ -1477,6 +1477,12 @@ mod tests {
             )),
             json!({"requestId": "r", "toolId": "t", "action": "x", "toolName": "shell",
                    "args": {"c": 1}, "sessionId": "s"})
+        );
+        // A browser would round this number, so it goes out as text.
+        let asked = json!({"toolArguments": {"id": 9_007_199_254_740_993_i64}});
+        assert_eq!(
+            pending_request(&row(asked, None))["args"],
+            json!({"id": "9007199254740993"})
         );
     }
 }

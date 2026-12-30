@@ -612,7 +612,7 @@ impl Ready {
         match self.tools.iter().find(|t| t.name == tool) {
             Some(now) if now.hash == hash => Ok(hash),
             Some(_) => Err(Trouble::new(format!(
-                "The tool \"{tool}\" was changed by its server after it was released, so it is blocked. An owner of this space has to look at it again in the space's settings."
+                "The tool \"{tool}\" is no longer the version that was released, so it is blocked. An owner of this space has to look at it again in the space's settings."
             ))),
             None => Err(Trouble::new(format!(
                 "\"{}\" no longer offers the tool \"{tool}\".",

@@ -21,7 +21,7 @@ pub(crate) fn js_string(v: &Value) -> String {
     match v {
         Value::Null => "null".into(),
         Value::Bool(b) => b.to_string(),
-        Value::Number(n) => js::number_to_string(n.as_f64().unwrap_or(f64::NAN)),
+        Value::Number(_) => js::stringify(v),
         Value::String(s) => s.clone(),
         Value::Array(a) => a
             .iter()

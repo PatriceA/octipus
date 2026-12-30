@@ -177,13 +177,43 @@ fn write_json(out: &mut String, v: &Value) {
     }
 }
 
+/// The arguments of a tool call as text that is parsed again: the values of
+/// [`normalize`], with a large double still written as one.
+#[must_use]
+pub fn arguments_text(v: &Value) -> String {
+    normalize(v.clone()).to_string()
+}
+
+/// `v` for a browser that shows it to a person who decides: a whole number that
+/// JavaScript would round (beyond ±(2^53 - 1)) as text with all its digits, so
+/// that what is shown is what is sent. A double reaches both alike.
+#[must_use]
+pub fn shown(v: &Value) -> Value {
+    const SAFE: u64 = (1 << 53) - 1;
+    match v {
+        Value::Number(n)
+            if n.as_i64().map(i64::unsigned_abs).or_else(|| n.as_u64()) > Some(SAFE) =>
+        {
+            Value::String(n.to_string())
+        }
+        Value::Array(a) => a.iter().map(shown).collect(),
+        Value::Object(o) => o.iter().map(|(k, x)| (k.clone(), shown(x))).collect(),
+        other => other.clone(),
+    }
+}
+
 /// `v` as `JSON.parse` would give it to JavaScript: every number a double
 /// (integral ones as integers), object keys in JavaScript property order. A
-/// whole number of up to 64 bits stays as it is, as in [`stringify`].
+/// whole number of up to 64 bits stays as it is, as in [`stringify`]. A double
+/// from 2^53 up stays a double: it may be rounded already, and as an integer
+/// it would look exact.
 #[must_use]
 pub fn normalize(v: Value) -> Value {
     match v {
-        Value::Number(n) if n.is_f64() => n.as_f64().map_or(Value::Null, number),
+        Value::Number(n) if n.is_f64() => match n.as_f64() {
+            Some(f) if f.abs() >= 9_007_199_254_740_992.0 => Value::Number(n),
+            f => f.map_or(Value::Null, number),
+        },
         Value::Array(a) => Value::Array(a.into_iter().map(normalize).collect()),
         Value::Object(mut o) => {
             let keys: Vec<String> = js_keys(&o).into_iter().cloned().collect();
@@ -362,6 +392,35 @@ mod tests {
         assert_eq!(
             stringify(&v),
             r#"{"2":{"1":[1,1e+21],"b":2.5},"10":"t","4294967294":"i","z":1,"01":"x","4294967295":"m"}"#
+        );
+    }
+
+    #[test]
+    fn a_large_double_stays_a_double() {
+        let v: Value = serde_json::from_str(
+            "[9007199254740991.0,9007199254740992.0,-9007199254740992.0,1e16,9007199254740993]",
+        )
+        .unwrap();
+        let n = normalize(v);
+        let doubles: Vec<bool> = n.as_array().unwrap().iter().map(Value::is_f64).collect();
+        assert_eq!(doubles, [false, true, true, true, false]);
+        // The digits a text argument carries are the same as before.
+        assert_eq!(
+            stringify(&n),
+            "[9007199254740991,9007199254740992,-9007199254740992,10000000000000000,9007199254740993]"
+        );
+    }
+
+    #[test]
+    fn shown_numbers_keep_their_digits_in_a_browser() {
+        let v: Value = serde_json::from_str(
+            r#"{"b":9007199254740991,"a":[9007199254740993,{"x":-9007199254740992}],"u":18446744073709551615,
+                "min":-9223372036854775808,"h":2.5,"s":"t","n":null,"t":true}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            shown(&v).to_string(),
+            r#"{"b":9007199254740991,"a":["9007199254740993",{"x":"-9007199254740992"}],"u":"18446744073709551615","min":"-9223372036854775808","h":2.5,"s":"t","n":null,"t":true}"#
         );
     }
 

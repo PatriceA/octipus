@@ -138,7 +138,7 @@ fn coerce_param(raw: &str) -> Value {
             .parse::<i64>()
             .map(Value::from)
             .or_else(|_| t.parse::<u64>().map(Value::from))
-            .unwrap_or_else(|_| js::number(t.parse().unwrap_or(0.0))),
+            .unwrap_or_else(|_| js::normalize(t.parse::<f64>().unwrap_or(0.0).into())),
         _ => serde_json::from_str(t).unwrap_or_else(|_| Value::String(raw.to_owned())),
     }
 }
@@ -199,6 +199,7 @@ mod tests {
         ] {
             assert_eq!(coerce_param(raw), value, "{raw}");
         }
+        assert!(coerce_param("9007199254740993.0").is_f64());
     }
 
     #[test]

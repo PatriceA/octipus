@@ -787,6 +787,18 @@ mod tests {
             .unwrap(),
             "select E'it''s \\\\' where x = E'true' -- $3"
         );
+        // An id names its own row, not the one next to it.
+        assert_eq!(
+            inline_params(
+                "delete from t where id = $1 or id = any($2)",
+                &[
+                    json!(9_007_199_254_740_993_i64),
+                    json!([9_007_199_254_740_995_i64, 1.0])
+                ]
+            )
+            .unwrap(),
+            r#"delete from t where id = E'9007199254740993' or id = any(E'{"9007199254740995","1"}')"#
+        );
         assert_eq!(
             inline_params("select $1", &[json!(1), json!(false)]).unwrap_err(),
             "could not determine data type of parameter $2"
