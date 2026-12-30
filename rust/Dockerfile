@@ -85,7 +85,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/keyrings/pgdg.asc \
     && echo "deb [signed-by=/usr/share/keyrings/pgdg.asc] http://apt.postgresql.org/pub/repos/apt trixie-pgdg main" \
        > /etc/apt/sources.list.d/pgdg.list \
-    && apt-get update && apt-get install -y --no-install-recommends \
+    && apt-get update \
+    # The slim base lags behind Debian's security updates (the image scan
+    # flagged glibc, zstd and passwd fixes it did not have yet).
+    && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends \
     bubblewrap \
     ffmpeg \
     git \
