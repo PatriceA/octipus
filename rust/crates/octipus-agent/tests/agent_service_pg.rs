@@ -259,7 +259,10 @@ fn offers_vault_drafts(messages: &mut [Value]) {
     more(&mut c["registeredToolCount"], 1);
     more(&mut c["toolCount"], 1);
     for total in ["tokens", "prefixTokens"] {
-        more(&mut c["totals"][total], 630);
+        more(
+            &mut c["totals"][total],
+            super::agent_service::VAULT_DRAFT_TOKENS,
+        );
     }
     let sections = c["sections"].as_array_mut().unwrap();
     let guidance = sections
