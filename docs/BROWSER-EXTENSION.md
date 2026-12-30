@@ -213,6 +213,9 @@ The `browser-ext` tool is available to these roles:
   follow the same rule: they open the page in a tab of its own, take the picture
   and close the tab, which needs version 2.3.0. While a chat with Octipus is the active tab, an agent
   names another `tabId` or opens a new tab
+- Commands run one after the other. One for a page that does not answer fails
+  after a few seconds, at most 25 while the page still loads or shows a dialog.
+  `close_tab` and `navigate` still work on such a tab: its own address decides
 - The addresses of Octipus are `oauth.publicUrl` or `PUBLIC_URL`,
   `voice.publicUrl`, `api.corsOrigins` where you set it, and the address the
   extension connects to. On the ports it listens on, and those

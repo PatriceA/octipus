@@ -8,6 +8,7 @@ type Frame = { frameId: number; documentId?: string; result?: string[] };
 type Extension = {
   isOwn(text: string): boolean;
   executeCommandNow(command: string, params: object, own?: Sent): Promise<unknown>;
+  executeCommand(command: string, params: object, own?: Sent): Promise<unknown>;
 };
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -81,11 +82,19 @@ it('keeps off a tab that shows Octipus, also in a frame', async () => {
 
 const OCTIPUS = 'http://localhost:3005/chat';
 const LEADS_THERE = 'https://example.com/go';
+// Its server takes the connection and says nothing: no script ever returns.
+const SILENT = 'https://example.com/silent';
+// A click there opens a dialog: that script does not return.
+const DIALOG = 'https://example.com/dialog';
+// It is ready after 20 seconds.
+const SLOW = 'https://example.com/slow';
+// It never finishes loading: only a script that does not wait for that runs.
+const UNFINISHED = 'https://example.com/unfinished';
 
 type Tab = { id: number; url: string; active: boolean; windowId: number };
 
 /** A browser with Octipus in front (1) and another page (2). A page never says
- *  that it has loaded, so every wait runs to its end, at once. `onCapture` is
+ *  that it has loaded, so every wait runs to its end, once nothing else goes on. `onCapture` is
  *  what happens while a picture is taken. */
 async function browser(onCapture: (tabs: Tab[]) => void = () => {}, stored: Record<string, unknown> = {}) {
   const { extension: ext, context } = extension({ id: 1, url: OCTIPUS });
@@ -112,15 +121,29 @@ async function browser(onCapture: (tabs: Tab[]) => void = () => {}, stored: Reco
     { name: 'theme', value: 'dark' },
   ];
   const set: object[] = [];
+  const ran: string[] = [];
+  const calls: unknown[][] = [];
+  const waits: number[] = [];
+  let clock = 0;
   Object.assign(context, {
-    setTimeout: (run: () => void) => queueMicrotask(run),
+    Date: { now: () => clock },
+    setTimeout: (run: () => void, ms: number) => {
+      waits.push(ms);
+      return setTimeout(run);
+    },
+    clearTimeout: (timer: NodeJS.Timeout) => clearTimeout(timer),
     chrome: {
       storage: { local: { get: async () => stored, set: async () => {} } },
       windows: { update: async () => {} },
       cookies: { getAll: async () => cookies, set: async (cookie: object) => set.push(cookie) },
       scripting: {
-        executeScript: async ({ target }: { target: { tabId: number } }) => {
-          const { url } = find(target.tabId);
+        executeScript: async (call: { target: { tabId: number }; injectImmediately?: boolean; func: { name: string }; args?: unknown[] }) => {
+          const { url } = find(call.target.tabId);
+          if (url === SILENT || (url === UNFINISHED && !call.injectImmediately)) await new Promise(() => {});
+          ran.push(call.func.name);
+          if (call.args) calls.push(call.args);
+          else if (url === SLOW && !call.injectImmediately) clock += 20000;
+          if (url === DIALOG && call.args) await new Promise(() => {});
           return [{ frameId: 0, documentId: 'd', result: [url, new URL(url).origin] }];
         },
       },
@@ -142,8 +165,8 @@ async function browser(onCapture: (tabs: Tab[]) => void = () => {}, stored: Reco
       },
     },
   });
-  const run = (command: string, params: object) => ext.executeCommandNow(command, params, installs[0].sent);
-  return { run, tabs, set };
+  const run = (command: string, params: object) => ext.executeCommand(command, params, installs[0].sent);
+  return { run, tabs, set, ran, calls, waits };
 }
 
 const front = (tabs: Tab[]) => tabs.filter((t) => t.active).map((t) => t.id);
@@ -181,6 +204,68 @@ it('hands on no picture when the tab changed while it was taken', async () => {
   await expect(other.run('screenshot', { tabId: 2 })).rejects.toThrow('Another tab came to the front');
   const moved = await browser((tabs) => (tabs[1].url = OCTIPUS));
   await expect(moved.run('screenshot', { tabId: 2 })).rejects.toThrow('This is Octipus itself');
+});
+
+it('refuses a page that never answers and goes on with the next command', async () => {
+  const { run, tabs, ran } = await browser();
+  const capture = run('capture_page', { url: SILENT });
+  const next = run('get_tabs', {});
+  await expect(capture).rejects.toThrow('The page does not answer');
+  await expect(next).resolves.toMatchObject({ tabs: [{ id: 1 }] });
+  expect(tabs.map((t) => t.id)).toEqual([1, 2]);
+  expect(front(tabs)).toEqual([1]);
+
+  for (const url of [SILENT, UNFINISHED]) {
+    tabs[1].url = url;
+    ran.length = 0;
+    await expect(run('click', { selector: 'a', tabId: 2 })).rejects.toThrow('The page does not answer');
+    // Nor does the click come later.
+    expect(ran).not.toContain('clickElement');
+  }
+  // The tab can still go elsewhere or be closed, unless it shows Octipus.
+  await expect(run('navigate', { url: 'https://example.com/', tabId: 2 })).resolves.toMatchObject({ tabId: 2 });
+  await run('click', { selector: 'a', tabId: 2 });
+  expect(ran).toContain('clickElement');
+});
+
+it('answers before the server gives up', async () => {
+  const { run, tabs, calls, waits } = await browser();
+  await run('new_tab', { url: SILENT });
+  await run('navigate', { url: SILENT, tabId: 2 });
+  expect(Math.max(...waits)).toBeLessThanOrEqual(25000);
+
+  // The page has the click, so nobody may say that nothing happened.
+  tabs[1].url = DIALOG;
+  await expect(run('click', { selector: 'a', tabId: 2 })).rejects.toThrow('The action may have happened');
+
+  // Loading took part of the time: the page still says what it did not find.
+  tabs[1].url = SLOW;
+  await run('wait_for', { text: 'Ready', timeout: 24000, tabId: 2 });
+  expect(calls.at(-1)).toEqual([null, 'Ready', 4000]);
+});
+
+it('closes and leaves a tab that does not answer by its own address', async () => {
+  const { run, tabs } = await browser();
+  tabs[1].url = SILENT;
+  await expect(run('close_tab', { tabId: 2 })).resolves.toMatchObject({ closed: true });
+  const { tabId } = (await run('new_tab', { url: SILENT })) as { tabId: number };
+  const opened = tabs.find((t) => t.id === tabId) as Tab & { pendingUrl?: string };
+  for (const command of ['close_tab', 'navigate']) {
+    const go = (id: number) => run(command, { url: 'https://example.com/', tabId: id });
+    await expect(go(1)).rejects.toThrow('This is Octipus itself');
+    // The address it is on its way to counts too.
+    Object.assign(opened, { url: '', pendingUrl: OCTIPUS });
+    await expect(go(tabId)).rejects.toThrow('This is Octipus itself');
+    // No address: only a tab the extension opened.
+    tabs.push({ id: 9, url: '', active: false, windowId: 1 });
+    await expect(go(9)).rejects.toThrow('Nobody can tell what this tab shows');
+    tabs.pop();
+  }
+  Object.assign(opened, { url: '', pendingUrl: undefined });
+  await run('navigate', { url: SILENT, tabId });
+  Object.assign(opened, { url: '', pendingUrl: undefined });
+  await run('close_tab', { tabId });
+  expect(tabs.map((t) => t.id)).toEqual([1]);
 });
 
 it('takes the picture of a page in a tab of its own and always closes it', async () => {

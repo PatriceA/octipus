@@ -91,6 +91,7 @@ labels reflect blast radius, not contract guarantees.
   after a redirect and whatever you allowed, and never return its session cookie.
   That covers the ports `docker-compose.yml` publishes, IP addresses and names of
   your own network; set `PUBLIC_URL` if you open Octipus under a public name.
+  A page that never answers no longer holds up the commands after it.
   Update, then reload the browser extension (2.3.0, Chrome 106 or newer). See
   [BROWSER-EXTENSION.md](docs/BROWSER-EXTENSION.md#security).
 - **Plugin tools take every check of a turn.** A plugin package's tool called by an
