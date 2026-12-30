@@ -25,8 +25,9 @@ pub(crate) struct ApiBrowserExt {
     pub(crate) db: PgPool,
 }
 
-/// The port in `value` as compose publishes it: `3015`, `127.0.0.1:3015` or
-/// `[::1]:3015`.
+/// The port compose publishes, as `value` sets it: `3015`. The interface is in
+/// `OCTIPUS_BIND`; one in front of the port (`127.0.0.1:3015`, `[::1]:3015`),
+/// as older settings have it, is left out.
 fn published_port(key: &str, value: &str) -> Option<u16> {
     let port = value.rsplit(':').next().unwrap_or_default().trim();
     let port = port.parse().ok();
@@ -255,7 +256,10 @@ mod tests {
             let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
             let text = std::fs::read_to_string(format!("{root}/{file}")).unwrap();
             for port in ["OCTIPUS_API_PORT", "OCTIPUS_WEB_PORT"] {
-                assert!(text.contains(&format!("- \"${{{port}:-")), "{file}: {port}");
+                let published = text.lines().any(|line| {
+                    line.trim().starts_with("- \"") && line.contains(&format!("${{{port}:-"))
+                });
+                assert!(published, "{file}: {port}");
                 assert!(
                     text.contains(&format!("- {port}=${{{port}:-")),
                     "{file}: {port}"

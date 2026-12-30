@@ -196,4 +196,4 @@ Limits:
 
 [flow_guard.rs](../rust/crates/octipus-tools/src/flow_guard.rs) defines flow rules for tools that read untrusted or private data and tools that send data out.
 
-**Last updated 2026-12-28.** Checked against the Rust source and local documentation links. Runtime examples were not executed.
+**Last updated 2026-12-29.** Checked against the Rust source and local documentation links. Runtime examples were not executed.
