@@ -48,6 +48,11 @@ pub(super) fn variants(server: &Server) -> Vec<String> {
 /// name that says login, as programs, JSON and Python write it.
 #[must_use]
 pub fn without_secrets(text: &str) -> String {
+    without_secrets_of(text, text)
+}
+
+/// `part` of `text` without what looks like a login in `text`.
+pub(super) fn without_secrets_of(text: &str, part: &str) -> String {
     let mut found = Found::default();
     let words: Vec<&str> = text.split(ends_word).filter(|w| !w.is_empty()).collect();
     for (i, word) in words.iter().enumerate() {
@@ -78,7 +83,7 @@ pub fn without_secrets(text: &str) -> String {
             }
         }
     }
-    mask_credentials(text, &credential_variants(&found.0))
+    mask_credentials(part, &credential_variants(&found.0))
 }
 
 fn is_scheme(word: &str) -> bool {

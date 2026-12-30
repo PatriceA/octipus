@@ -26,7 +26,7 @@ use octipus_tools::credential_redaction::{
 };
 use octipus_tools::mcp_client::config::Server;
 use octipus_tools::mcp_client::transport::{
-    self, BoundSession, Event, Events, MAX_MESSAGE_BYTES, StreamableSession, Transport,
+    self, BoundSession, Event, Events, MAX_MESSAGE_BYTES, Said, StreamableSession, Transport,
     TrustedConnector,
 };
 use serde_json::{Map, Value, json};
@@ -134,7 +134,10 @@ fn forward(mut inner: mpsc::UnboundedReceiver<Event>, outer: Events, masks: Mask
                     ),
                 },
                 Event::Error(e) => Event::Error(masked(&e)),
-                Event::Reported(e) => Event::Reported(masked(&e)),
+                Event::Reported(said) => Event::Reported(Said {
+                    text: masked(&said.text),
+                    new: masked(&said.new),
+                }),
                 Event::Failed { id, error } => Event::Failed {
                     id,
                     error: masked(&error),

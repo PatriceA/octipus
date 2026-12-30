@@ -28,13 +28,21 @@ pub enum Event {
     Error(String),
     /// The server's program wrote this on its error output: the calls in
     /// flight fail, but the words are for an administrator.
-    Reported(String),
+    Reported(Said),
     /// Only the request with this id got no answer.
     Failed {
         id: u64,
         error: String,
     },
     Close,
+}
+
+/// What a program wrote on its error output: the end of it all, and the part
+/// that was not reported before.
+#[derive(Debug, Clone, Default)]
+pub struct Said {
+    pub text: String,
+    pub new: String,
 }
 
 /// The largest message a server may send, unless its config says less
@@ -61,6 +69,10 @@ struct Tail {
     bytes: Vec<u8>,
     /// The beginning was dropped.
     cut: bool,
+    /// How much of `bytes` was reported.
+    told: usize,
+    /// Some of what was dropped was not.
+    missed: bool,
 }
 
 impl Tail {
@@ -71,26 +83,36 @@ impl Tail {
             // be known as one.
             let end = |stop: fn(&u8) -> bool| self.bytes[over..].iter().position(stop);
             let end = end(|b| *b == b'\n').or_else(|| end(u8::is_ascii_whitespace));
-            self.bytes
-                .drain(..end.map_or(self.bytes.len(), |at| over + at + 1));
+            let gone = end.map_or(self.bytes.len(), |at| over + at + 1);
+            self.bytes.drain(..gone);
+            self.missed |= gone > self.told;
+            self.told = self.told.saturating_sub(gone);
             self.cut = true;
         }
     }
 
-    fn text(&self) -> String {
-        let text = String::from_utf8_lossy(&self.bytes);
-        let start = if self.cut { "[cut]\n" } else { "" };
-        format!("{start}{text}")
+    /// All of it.
+    fn all(&mut self) -> Said {
+        self.report(self.bytes.len())
     }
 
-    /// [`Self::text`] without a line that is still being written.
-    fn lines(&self) -> String {
+    /// All but a line that is still being written.
+    fn lines(&mut self) -> Said {
         let end = self.bytes.iter().rposition(|b| *b == b'\n');
-        Self {
-            bytes: self.bytes[..end.map_or(0, |at| at + 1)].to_vec(),
-            cut: self.cut,
-        }
-        .text()
+        self.report(end.map_or(0, |at| at + 1))
+    }
+
+    fn report(&mut self, end: usize) -> Said {
+        let part = |cut: bool, from: usize| {
+            let start = if cut { "[cut]\n" } else { "" };
+            format!("{start}{}", String::from_utf8_lossy(&self.bytes[from..end]))
+        };
+        let said = Said {
+            text: part(self.cut, 0),
+            new: part(self.missed, self.told.min(end)),
+        };
+        (self.told, self.missed) = (end, false);
+        said
     }
 }
 
@@ -531,7 +553,7 @@ impl Stdio {
                     let _ = err_events.send(Event::Reported(tail.lines()));
                 }
             }
-            tail.text()
+            tail.all()
         });
         let (etx, erx) = watch::channel(false);
         let ended = Arc::clone(&closed);
@@ -545,7 +567,7 @@ impl Stdio {
             let last = err.await.unwrap_or_default();
             // A server that gave up said why last. One that was told to stop
             // did not give up.
-            if failed && !ended.load(Ordering::SeqCst) && !last.is_empty() {
+            if failed && !ended.load(Ordering::SeqCst) && !last.text.is_empty() {
                 let _ = events.send(Event::Reported(last));
             }
             let _ = events.send(Event::Close);
@@ -878,15 +900,15 @@ mod tail_tests {
         for piece in ["Trace", "back:\n  line 1\n", "ValueError: ", "no key"] {
             tail.push(piece.as_bytes());
         }
-        assert_eq!(tail.text(), "Traceback:\n  line 1\nValueError: no key");
         // While it writes, only what is complete: half a login is not known.
-        assert_eq!(tail.lines(), "Traceback:\n  line 1\n");
+        assert_eq!(tail.lines().text, "Traceback:\n  line 1\n");
+        assert_eq!(tail.all().text, "Traceback:\n  line 1\nValueError: no key");
 
         let mut tail = Tail::default();
         for n in 0..2_000 {
             tail.push(format!("line {n}\n").as_bytes());
         }
-        let text = tail.text();
+        let text = tail.all().text;
         assert!(text.len() <= MAX_TAIL_BYTES + 6, "{}", text.len());
         assert!(text.starts_with("[cut]\nline "), "{text}");
         assert!(text.ends_with("\nline 1999\n"), "{text}");
@@ -894,8 +916,25 @@ mod tail_tests {
         // One endless line: from the start of a word, else nothing of it.
         let mut tail = Tail::default();
         tail.push("x".repeat(5_000).as_bytes());
-        assert_eq!(tail.text(), "[cut]\n");
+        assert_eq!(tail.all().text, "[cut]\n");
         tail.push(b"y z");
-        assert_eq!(tail.text(), "[cut]\ny z");
+        assert_eq!(tail.all().text, "[cut]\ny z");
+    }
+
+    #[test]
+    fn a_report_says_what_is_new() {
+        let mut tail = Tail::default();
+        let mut new = |piece: &str| {
+            tail.push(piece.as_bytes());
+            tail.lines().new
+        };
+        assert_eq!(new("one\ntw"), "one\n");
+        assert_eq!(new("o"), "");
+        assert_eq!(new("\nthree\n"), "two\nthree\n");
+        // Also when the beginning is dropped meanwhile.
+        let long = "x".repeat(MAX_TAIL_BYTES - 5) + "\n";
+        assert_eq!(new(&long), long);
+        assert_eq!(new("four\nfi"), "four\n");
+        assert_eq!(tail.all().new, "fi");
     }
 }

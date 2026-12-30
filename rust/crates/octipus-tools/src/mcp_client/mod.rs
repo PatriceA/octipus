@@ -956,19 +956,25 @@ impl Bridge {
                     conn.set_status(Status::Error, Some(err.clone()));
                     conn.rpc.cleanup(&err);
                 }
-                Event::Reported(text) => {
-                    let text = conn.rpc.said(&text);
+                Event::Reported(said) => {
+                    let transport::Said { text, new } = conn.rpc.said(&said);
                     {
                         let mut inner = self.inner();
                         if inner.intentional.contains(&conn.id) {
-                            tracing::debug!(server_id = conn.id, text, "MCP server stopped");
+                            tracing::debug!(server_id = conn.id, text = new, "MCP server stopped");
                             continue;
                         }
                         if !text.is_empty() {
-                            inner.said.insert(conn.id.clone(), text.clone());
+                            inner.said.insert(conn.id.clone(), text);
                         }
                     }
-                    tracing::error!(server_id = conn.id, text, "MCP server reported an error");
+                    if !new.is_empty() {
+                        tracing::error!(
+                            server_id = conn.id,
+                            text = new,
+                            "MCP server reported an error"
+                        );
+                    }
                     conn.set_status(Status::Error, Some(REPORTED.into()));
                     conn.rpc.cleanup(REPORTED);
                 }
