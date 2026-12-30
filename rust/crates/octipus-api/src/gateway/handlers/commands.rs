@@ -54,7 +54,7 @@ static COMMANDS: &[Def] = &[
     def(
         "skills",
         &[],
-        "List or select skills: /skills <id or name> always|session|auto [--global]",
+        "List or select skills: /skills <id or name> always|session|auto [--global|--workspace]",
     ),
     def(
         "work-plan",

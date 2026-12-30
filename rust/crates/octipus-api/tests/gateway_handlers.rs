@@ -595,7 +595,12 @@ async fn command_registry_stateless_results_match_node() {
     ] {
         let frame = json!({"name": name});
         let actual = command(&mut rust, frame).await;
-        let want = saved::saved("commands", name);
+        let mut want = saved::saved("commands", name);
+        if let Some(text) = want["result"].as_str() {
+            // `--workspace` came after them.
+            want["result"] =
+                json!(text.replace("|auto [--global]", "|auto [--global|--workspace]"));
+        }
         assert_eq!(actual, want, "command {name:?}");
     }
     rust.close(None).await.unwrap();

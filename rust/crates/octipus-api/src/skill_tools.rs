@@ -155,7 +155,7 @@ pub(crate) fn full_text(skill: &Value) -> String {
     if is_external(id) {
         let _ = write!(
             out,
-            "\n\n## Octipus skill bundle access\nUse read_skill_resource with skill_id={id:?} and a relative path to read supporting files or list directories. Do not read the external skill directory through filesystem tools.\nPackaged scripts need run_skill_script, which this backend does not run yet.\n"
+            "\n\n## Octipus skill bundle access\nUse read_skill_resource with skill_id={id:?} and a relative path to read supporting files or list directories. Do not read the external skill directory through filesystem tools.\nRun packaged scripts with run_skill_script.\n"
         );
     }
     out
