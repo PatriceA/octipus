@@ -104,9 +104,10 @@ fn prepared(releases: &[Release], wanted: Vec<Wanted>) -> Result<Vec<Call>, Stri
             })?),
         };
         let check_arguments = check_arguments(release, &arguments)?;
+        let entry = check_arguments.as_deref().map(meant);
         if let Some(other) = out.iter().find(|c| {
             check.is_some_and(|k| c.check_tool.as_ref() == Some(&k.name))
-                && c.check_arguments == check_arguments
+                && c.check_arguments.as_deref().map(meant) == entry
         }) {
             return Err(format!(
                 "Calls {} and {seq} change the same entry. Put both changes into one call, or propose the second one when the first is done.",
@@ -133,10 +134,34 @@ fn prepared(releases: &[Release], wanted: Vec<Wanted>) -> Result<Vec<Call>, Stri
     Ok(out)
 }
 
-fn as_sent(calls: &[Call]) -> Vec<(&str, &str)> {
+/// Canonical `arguments` to compare: 1.0 is 1. What is stored and sent stays as
+/// it was given.
+fn meant(arguments: &str) -> Value {
+    fn plain(v: &mut Value) {
+        match v {
+            Value::Number(n) if n.is_f64() => {
+                #[allow(clippy::cast_possible_truncation)] // whole and in range
+                if let Some(f) = n.as_f64()
+                    && f.fract() == 0.0
+                    && f.abs() < EXACT
+                {
+                    *v = json!(f as i64);
+                }
+            }
+            Value::Array(a) => a.iter_mut().for_each(plain),
+            Value::Object(o) => o.values_mut().for_each(plain),
+            _ => {}
+        }
+    }
+    let mut v = serde_json::from_str(arguments).unwrap_or_else(|_| json!(arguments));
+    plain(&mut v);
+    v
+}
+
+fn as_sent(calls: &[Call]) -> Vec<(&str, Value)> {
     calls
         .iter()
-        .map(|c| (c.tool.as_str(), c.arguments.as_str()))
+        .map(|c| (c.tool.as_str(), meant(&c.arguments)))
         .collect()
 }
 
@@ -525,6 +550,10 @@ mod tests {
                     ("update", json!({"id": 1})),
                     ("update", json!({"id": 1, "text": "x"})),
                 ],
+                "same entry",
+            ),
+            (
+                vec![("update", json!({"id": 1})), ("update", json!({"id": 1.0}))],
                 "same entry",
             ),
         ] {

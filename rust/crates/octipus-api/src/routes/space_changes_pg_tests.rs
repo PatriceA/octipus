@@ -1508,3 +1508,32 @@ async fn a_change_whose_calls_are_all_done_ends_as_done() {
     assert!(fake.updates().is_empty());
     w.end().await;
 }
+
+/// A number with and without a point is the same call for the warning and for
+/// a second proposal; what is stored and sent is what was given.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_same_number_written_differently_is_the_same_call() {
+    let w = World::new().await;
+    let fake = Fake::start().await;
+    w.plants(&fake).await;
+    let propose = async |id: Value| {
+        let calls = json!([{"tool": "update", "arguments": {"id": id, "text": "wet"}}]);
+        let args = json!({"connection": "plants", "reason": "r", "calls": calls});
+        w.tool_call(turn("cora", "user"), "propose", args).await
+    };
+    let first = w.propose("cora", &[(1, "wet")]).await;
+    let err = propose(json!(1.0)).await.unwrap_err();
+    assert!(err.contains("already proposed as change #1"), "{err}");
+    w.approve(&first).await;
+    w.until(&first, "done").await;
+    propose(json!(1.0)).await.unwrap();
+    let id: String = sqlx::query_scalar("SELECT id::text FROM space_changes WHERE number = 2")
+        .fetch_one(&w.db)
+        .await
+        .unwrap();
+    let again = w.change(&format!("{SPACE}/changes/{id}")).await;
+    assert_eq!(again["madeBefore"], json!([1]));
+    let shown = again["calls"][0]["arguments"].as_str().unwrap();
+    assert!(shown.contains(r#""id": 1.0"#), "{shown}");
+    w.end().await;
+}
