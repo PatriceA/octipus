@@ -483,8 +483,8 @@ async fn flip(
     Ok(flipped.is_some())
 }
 
-/// The proposals a skill came from say what it carries, so they are where the
-/// skill is: one that applies to everything stays when the workspace it was
+/// The proposals a skill came from say what it carries, and those that would
+/// change it are about its text, so they are where the skill is: one that applies to everything stays when the workspace it was
 /// learned in is deleted.
 pub(crate) async fn follow_skill(
     tx: &mut sqlx::PgConnection,
@@ -492,7 +492,7 @@ pub(crate) async fn follow_skill(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE skill_proposals p SET workspace_id = s.workspace_id FROM skills s
-          WHERE s.id = $1 AND p.promoted_skill_id = s.id
+          WHERE s.id = $1 AND s.id IN (p.promoted_skill_id, p.target_skill_id)
             AND p.workspace_id IS DISTINCT FROM s.workspace_id",
     )
     .bind(skill)

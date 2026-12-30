@@ -359,6 +359,32 @@ async fn the_owner_chooses_where_a_skill_applies() {
             .unwrap();
     assert_eq!(followed, None);
     ok(&app, WS_B, "GET", "/api/skills/skill-a", Value::Null).await;
+    // So is a change to it that waits for approval.
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO skill_proposals (last_exemplar_at, user_id, fingerprint, name, description, draft_prompt_template, kind, status, target_skill_id, workspace_id)
+               VALUES (now(), '{ALICE}', 'p', 'Lantern a', 'd', 'x', 'patch', 'pending', 'skill-a', NULL)"
+        ),
+    )
+    .await;
+    for place in [json!(WS_B), Value::Null] {
+        let body = json!({ "workspaceId": place });
+        ok(
+            &app,
+            WS_A,
+            "PATCH",
+            "/api/skills/skill-a?allWorkspaces=true",
+            body,
+        )
+        .await;
+        let at: Vec<Option<String>> =
+            sqlx::query_scalar("SELECT workspace_id::text FROM skill_proposals")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(at, vec![place.as_str().map(str::to_owned); 2]);
+    }
 
     // Only a skill for everything becomes an organization's.
     exec(&pool, &format!("UPDATE users SET is_admin = true WHERE id = '{ALICE}'; UPDATE kv_store SET value = replace(value::text, '\"isAdmin\":false', '\"isAdmin\":true')")).await;
