@@ -150,6 +150,8 @@ labels reflect blast radius, not contract guarantees.
   pipeline step requires, are loaded in full again into the agents of a
   conversation: the chat, its children, workers, routines and pipeline steps.
   A step whose skill is gone fails with the name of the skill.
+- **Skill suggestions.** Going from the skills page to its suggestions and back
+  no longer shows an empty list or no count until the server has answered.
 - **Pictures of web pages leave your tabs alone.** On an install without Chromium,
   the `visual` tools loaded the page in the tab you had in front. They now open a tab
   of its own and close it afterwards, also when no picture could be taken. You stay

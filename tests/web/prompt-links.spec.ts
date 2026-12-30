@@ -36,8 +36,8 @@ test('a link fills the draft once, without its hidden characters, and sends noth
 
 test('Try skill opens a chat that names the skill', async ({ authenticatedPage: page }) => {
   const sent = await setup(page);
-  await page.route('**/api/skills**', route => json(route, 200, { skills: [
-    { id: 's1', name: 'Weekly "review"', category: 'coding', description: 'd', principles: [], bestPractices: [], antiPatterns: [], frameworks: [], isSystem: false },
+  await page.route(/\/api\/skills(\?.*)?$/, route => json(route, 200, { skills: [
+    { id: 's1', name: 'Weekly "review"', category: 'coding', description: 'd', principles: [], bestPractices: [], antiPatterns: [], frameworks: [], isSystem: false, workspaceId: null },
   ] }));
   await page.goto('/skills');
   await page.getByRole('link', { name: 'Try skill' }).click();
@@ -59,8 +59,8 @@ test('a link names a role, and Try skill writes the skill\'s own example', async
   await expect(composer(page)).toHaveValue('Delegate this to the "researcher" role.\nLook it up');
   await expect(page).toHaveURL(/\/chat\?session=from-link$/);
   await composer(page).fill('');
-  await page.route('**/api/skills**', route => json(route, 200, { skills: [
-    { id: 's1', name: 'Weekly review', category: 'coding', description: 'd', examplePrompt: 'Plan my week.', principles: [], bestPractices: [], antiPatterns: [], frameworks: [], isSystem: false },
+  await page.route(/\/api\/skills(\?.*)?$/, route => json(route, 200, { skills: [
+    { id: 's1', name: 'Weekly review', category: 'coding', description: 'd', examplePrompt: 'Plan my week.', principles: [], bestPractices: [], antiPatterns: [], frameworks: [], isSystem: false, workspaceId: null },
   ] }));
   await page.goto('/skills');
   await page.getByRole('link', { name: 'Try skill' }).click();

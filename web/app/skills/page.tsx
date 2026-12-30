@@ -32,6 +32,7 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { trySkillHref } from '@/lib/prompt-link';
 import { cn } from '@/lib/utils';
+import type { ProposalList } from '../../../src/shared/skill-proposals';
 
 interface Skill {
   id: string;
@@ -1018,25 +1019,14 @@ export default function SkillsPage() {
   const [exchange, setExchange] = useState<'export' | 'import' | 'package' | null>(null);
 
   // Pending distilled proposals — surfaced as a count on the Proposals link so
-  // the queue is visible from the page people actually open.
-  //
-  // Returns the ARRAY, not the response envelope: /skills/proposals shares this
-  // cache key and maps over it directly, so seeding the key with `{proposals}`
-  // here crashed that page with "map is not a function" the moment someone
-  // followed the link. One key, one shape.
+  // the queue is visible from the page people actually open. The Suggestions
+  // page reads the same cache entry, so both store the answer as it comes.
   const { data: proposals } = useQuery({
     queryKey: ['skill-proposals'],
-    queryFn: async () => {
-      try {
-        const res = await api.get<{ proposals: { id: string }[] }>('/skills/proposals');
-        return res.proposals ?? [];
-      } catch {
-        return [];
-      }
-    },
+    queryFn: () => api.get<ProposalList>('/skills/proposals'),
     refetchInterval: 60_000,
   });
-  const pendingProposals = proposals?.length ?? 0;
+  const pendingProposals = proposals?.proposals.length ?? 0;
 
   const { data, isLoading, error: skillsError } = useQuery({
     queryKey: ['skills'],

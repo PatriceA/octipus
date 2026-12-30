@@ -52,6 +52,12 @@ export interface SkillProposalView {
   stale?: boolean;
 }
 
+/** `GET /api/skills/proposals`. */
+export interface ProposalList {
+  proposals: SkillProposalView[];
+  candidateCount: number;
+}
+
 /**
  * How many distinct sessions a proposal was seen in: session ids parsed from
  * `learning:<job>:session:<id>` and `session:<id>`; any other ref (`text`,

@@ -63,6 +63,18 @@ test.describe('skill proposals page', () => {
     await stubProposals(page);
   });
 
+  test('the suggestions and their count stay on screen when going from one page to the other', async ({ authenticatedPage: page }) => {
+    await page.goto('/skills');
+    const views = page.getByRole('navigation', { name: 'Skills views' });
+    await expect(views.getByRole('link', { name: 'Suggestions (3)' })).toBeVisible();
+    // From here on the server is slow: what is shown was read before.
+    await page.route(isProposalsList, () => {});
+    await views.getByRole('link', { name: 'Suggestions (3)' }).click();
+    await expect(page.getByRole('article')).toHaveCount(3);
+    await views.getByRole('link', { name: 'Skills', exact: true }).click();
+    await expect(views.getByRole('link', { name: 'Suggestions (3)' })).toBeVisible();
+  });
+
   test('cards keep the served order and say how often each was seen', async ({ authenticatedPage: page }) => {
     await page.goto('/skills/proposals');
     const cards = page.getByRole('article');

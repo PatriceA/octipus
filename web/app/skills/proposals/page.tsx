@@ -11,18 +11,13 @@ import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { computeLineDiff } from '../../../../src/shared/diff';
 import type { ConsolidationReport } from '../../../../src/shared/learning';
-import type { SkillProposalView as SkillProposal } from '../../../../src/shared/skill-proposals';
+import type { ProposalList, SkillProposalView as SkillProposal } from '../../../../src/shared/skill-proposals';
 
 const KIND_TITLE: Record<SkillProposal['kind'], string> = {
   skill: 'Approving creates a reusable skill',
   expert: 'Approving creates a custom expert',
   patch: 'Approving replaces one passage of an existing learned skill',
 };
-
-interface ProposalList {
-  proposals: SkillProposal[];
-  candidateCount: number;
-}
 
 const BADGE = 'px-1.5 py-0.5 text-[10px] uppercase tracking-wider font-mono leading-none border rounded-lg whitespace-nowrap';
 const SMALL_BUTTON = 'flex items-center gap-1.5 px-2.5 py-1 border rounded-lg text-xs disabled:opacity-50 cursor-pointer disabled:cursor-default';
