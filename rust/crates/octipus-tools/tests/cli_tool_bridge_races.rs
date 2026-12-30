@@ -166,3 +166,43 @@ async fn each_expired_approval_cancels_its_call_once() {
     assert_eq!(executions.load(Ordering::SeqCst), 3);
     bridge.close().await;
 }
+
+/// A CLI agent's tools get the whole numbers it sent, it gets theirs, and its
+/// retry key tells two of them apart.
+#[tokio::test]
+async fn whole_numbers_keep_their_digits() {
+    let tools: bridge::ToolsFn = Arc::new(|| {
+        vec![BridgeTool::new(
+            "write",
+            "",
+            json!({ "type": "object", "properties": {} }),
+        )]
+    });
+    let execute: bridge::ExecuteFn = Arc::new(|_, args| {
+        async move { Ok(json!({ "content": [], "got": args, "next": 9_007_199_254_740_995_i64 })) }
+            .boxed()
+    });
+    let bridge = bridge::start(BridgeOptions::new(tools, execute, Arc::new(|| true)))
+        .await
+        .unwrap();
+    let http = reqwest::Client::new();
+    let send = async |id: &str| {
+        let body = format!(r#"{{"name":"write","arguments":{{"id":{id},"clientRequestId":"k"}}}}"#);
+        let res = http
+            .post(format!("{}/call", bridge.url))
+            .bearer_auth(&bridge.key)
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        res.text().await.unwrap()
+    };
+    let first = send("9007199254740993").await;
+    assert!(
+        first.contains(r#""got":{"id":9007199254740993},"next":9007199254740995"#),
+        "{first}"
+    );
+    let other = send("9007199254740992").await;
+    assert!(other.contains("CLIENT_REQUEST_ID_REUSED"), "{other}");
+    bridge.close().await;
+}

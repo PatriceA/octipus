@@ -41,6 +41,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
+- **Large whole numbers.** An id beyond 2^53 reaches a tool, an MCP server or a
+  CLI agent with the digits the model wrote, and comes back so. It was rounded on
+  the way, so that a call could act on another entry than the one that was meant
+  and approved. Numbers beyond 64 bits are still rounded, and so are those a
+  code mode script handles. A shared-space connection tool whose definition holds
+  such a number has to be released again.
 - **Guest links.** **Send** now runs a guest's message on the server, marked to
   the model and in the chat as the guest's and never as your own words; it
   waits again if the turn never stored it, as when a usage limit refuses it.

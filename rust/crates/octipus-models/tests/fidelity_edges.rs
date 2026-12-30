@@ -287,8 +287,9 @@ async fn benchmark_fragmented_reasoning() {
 
 // Expected bytes use JavaScript JSON.stringify, including even-digit ties,
 // signed zero, scientific-notation thresholds and integer-index key order.
+// Only a whole number of 64 bits keeps its digits, which JavaScript rounds.
 const NUMERIC_ARGUMENTS: &str = r#"{"tail":0.167041778564453125,"10":12.3944854736328125,"2":[0.75852203369140625,-0.0,1e-7,1e-6,1e20,1e21,5e-324],"01":9007199254740993}"#;
-const JS_ARGUMENTS: &str = r#"{"2":[0.7585220336914062,0,1e-7,0.000001,100000000000000000000,1e+21,5e-324],"10":12.394485473632812,"tail":0.16704177856445312,"01":9007199254740992}"#;
+const JS_ARGUMENTS: &str = r#"{"2":[0.7585220336914062,0,1e-7,0.000001,100000000000000000000,1e+21,5e-324],"10":12.394485473632812,"tail":0.16704177856445312,"01":9007199254740993}"#;
 
 fn with_numeric_call(arguments: Value) -> Request {
     let mut assistant = Message::user("");
@@ -351,7 +352,7 @@ async fn collected_numeric_arguments_resend_without_rounding_or_order_drift() {
     let completion = collect(&mut stream, &request("m"), |_| {}).await.unwrap();
     assert_eq!(completion.tool_calls.len(), 1);
     let arguments = completion.tool_calls[0].arguments.clone();
-    assert_eq!(arguments["01"].as_u64(), Some(9_007_199_254_740_992));
+    assert_eq!(arguments["01"].as_u64(), Some(9_007_199_254_740_993));
     let provider = Provider::new("openai", Dialect::OpenAi, "http://127.0.0.1", None).unwrap();
     let prepared = provider
         .prepare(&with_numeric_call(arguments), false)
@@ -360,4 +361,71 @@ async fn collected_numeric_arguments_resend_without_rounding_or_order_drift() {
         prepared.body["messages"][1]["tool_calls"][0]["function"]["arguments"],
         JS_ARGUMENTS
     );
+}
+
+/// The number of a call goes back to the provider as the model wrote it, in
+/// the arguments and in what the tool answered.
+#[tokio::test]
+async fn whole_numbers_go_back_to_the_provider_with_their_digits() {
+    const REPLY: &str =
+        "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n";
+    let mut asks = Message::user("");
+    asks.role = Role::Assistant;
+    asks.tool_calls = vec![ToolCall {
+        id: "c1".into(),
+        name: "get".into(),
+        arguments: json!({ "id": 9_007_199_254_740_993_i64, "n": 1.0 }),
+    }];
+    let mut answer = Message::user(r#"{"next":9007199254740995}"#);
+    answer.role = Role::Tool;
+    answer.tool_call_id = Some("c1".into());
+    answer.name = Some("get".into());
+    let mut req = request("m");
+    req.messages.extend([asks, answer]);
+    for (name, dialect, call) in [
+        (
+            "openai",
+            Dialect::OpenAi,
+            r#""arguments":"{\"id\":9007199254740993,\"n\":1}""#,
+        ),
+        (
+            "anthropic",
+            Dialect::Anthropic,
+            r#""input":{"id":9007199254740993,"n":1}"#,
+        ),
+        (
+            "gemini",
+            Dialect::Gemini,
+            r#""args":{"id":9007199254740993,"n":1}"#,
+        ),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let peer = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut sent = Vec::new();
+            let mut buf = [0_u8; 4096];
+            // Every body here ends after the tool's answer.
+            while !String::from_utf8_lossy(&sent).contains("9007199254740995") {
+                let n = socket.read(&mut buf).await.unwrap();
+                assert!(n > 0, "{}", String::from_utf8_lossy(&sent));
+                sent.extend_from_slice(&buf[..n]);
+            }
+            let head = format!(
+                "HTTP/1.1 200 X\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                REPLY.len()
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(REPLY.as_bytes()).await.unwrap();
+            String::from_utf8(sent).unwrap()
+        });
+        let provider = Provider::new(name, dialect, &url, Some("k".into())).unwrap();
+        // Only what is sent matters.
+        let _ = provider.stream(&req).await;
+        let sent = tokio::time::timeout(Duration::from_secs(10), peer)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(sent.contains(call), "{name}: {sent}");
+    }
 }

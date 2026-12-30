@@ -402,3 +402,69 @@ done"#;
     assert!(log.contains("MCP server connected"), "{log}");
     assert!(!log.contains("ERROR"), "{log}");
 }
+
+/// Every server gets the whole numbers it was sent, and its own arrive as they
+/// were; one with a point stays as JavaScript writes it.
+#[tokio::test]
+async fn whole_numbers_keep_their_digits_both_ways() {
+    const GIVEN: &str =
+        r#"{"id":9007199254740993,"low":-9223372036854775808,"top":18446744073709551615,"n":1.0}"#;
+    const SENT: &str =
+        r#"{"id":9007199254740993,"low":-9223372036854775808,"top":18446744073709551615,"n":1}"#;
+    const ANSWER: &str = r#"{"structuredContent":{"id":9007199254740995,"n":1.0}}"#;
+    let args = || serde_json::from_str::<Value>(GIVEN).unwrap();
+    let check = |result: &Value, raw: &str| {
+        let call = raw.lines().find(|l| l.contains("tools/call")).unwrap();
+        assert!(call.contains(&format!(r#""arguments":{SENT}"#)), "{call}");
+        assert_eq!(
+            crate::format::sanitize_tool_output(result),
+            r#"{"structuredContent":{"id":9007199254740995,"n":1}}"#
+        );
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    let script = r#"
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$1"
+  id=$(printf '%s' "$line" | sed -n 's/^{"jsonrpc":"2.0","id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id" ;;
+    *'"tools/call"'*) printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$2" ;;
+    *'"shutdown"'*) exit 0 ;;
+  esac
+done"#;
+    let server = json!({"id": "stdio", "command": "sh", "args": ["-c", script, "sh", log, ANSWER]});
+    let bridge = bridge_of(&server).await.unwrap();
+    let result = bridge.call_tool("stdio", "get", args()).await.unwrap();
+    check(&result, &std::fs::read_to_string(&log).unwrap());
+    bridge.disconnect_all().await;
+
+    let raw = Arc::new(Mutex::new(String::new()));
+    let seen = Arc::clone(&raw);
+    let answer = move |body: String| {
+        let msg: Value = serde_json::from_str(&body).unwrap();
+        let mut seen = seen.lock().unwrap();
+        seen.push_str(&body);
+        seen.push('\n');
+        let result = if msg["method"] == "tools/call" {
+            ANSWER
+        } else {
+            "{}"
+        };
+        let reply = msg.get("id").map_or_else(String::new, |id| {
+            format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{result}}}"#)
+        });
+        async move { ([("content-type", "application/json")], reply) }
+    };
+    let app = Router::new().route("/mcp", axum::routing::post(answer));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let server = json!({"id": "http", "transport": "streamable-http", "sseUrl": url});
+    let bridge = bridge_of(&server).await.unwrap();
+    let result = bridge.call_tool("http", "get", args()).await.unwrap();
+    check(&result, &raw.lock().unwrap());
+    bridge.disconnect_all().await;
+    task.abort();
+}

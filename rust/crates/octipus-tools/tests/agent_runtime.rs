@@ -10,9 +10,10 @@ use fake_provider::FakeProvider;
 use std::sync::Arc;
 use std::time::Duration;
 
-use octipus_agent::{Agent, LoopConfig, RunEnd};
-use octipus_models::Role;
+use octipus_agent::{Agent, LoopConfig, RunEnd, Tool};
+use octipus_models::{Dialect, Provider, Role, ToolSpec};
 use octipus_tools::format::agent_tools;
+use octipus_tools::mcp_client::Bridge;
 use octipus_tools::{Filesystem, ToolContext, ToolGroup, WorkspaceConfig};
 use serde_json::json;
 
@@ -82,4 +83,76 @@ async fn filesystem_calls_run_through_the_agent_loop() {
     );
 
     assert_eq!(fake.finish().len(), 3);
+}
+
+/// The id a model wrote reaches an MCP server as it is, and the server's own
+/// reaches the model: from the provider's answer to the bytes on the pipe.
+#[tokio::test]
+async fn a_large_id_goes_from_the_model_to_an_mcp_server_and_back() {
+    const SERVER: &str = r#"
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$1"
+  id=$(printf '%s' "$line" | sed -n 's/^{"jsonrpc":"2.0","id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id" ;;
+    *'"tools/call"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"next":9007199254740995}}\n' "$id" ;;
+    *'"shutdown"'*) exit 0 ;;
+  esac
+done"#;
+    let rules = json!([
+        { "match": { "afterTool": false },
+          "reply": { "toolCalls": [{ "name": "get", "arguments": { "id": 9_007_199_254_740_993_i64 } }] } },
+        { "match": { "afterTool": true, "anyText": "\\{\"next\":9007199254740995\\}" }, "reply": { "text": "Done." } },
+    ]);
+    for (name, dialect, path) in [
+        ("openai", Dialect::OpenAi, "/v1"),
+        ("anthropic", Dialect::Anthropic, "/v1"),
+        ("ollama", Dialect::Ollama, ""),
+    ] {
+        let fake = FakeProvider::start(json!({ "rules": rules })).await;
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("log");
+        let server = json!({"id": "ids", "command": "sh", "args": ["-c", SERVER, "sh", log]});
+        let bridge = Arc::new(Bridge::default());
+        bridge
+            .connect(server.as_object().unwrap().clone())
+            .await
+            .unwrap();
+        let caller = Arc::clone(&bridge);
+        let spec = ToolSpec {
+            name: "get".into(),
+            description: "Get a thing.".into(),
+            parameters: json!({ "type": "object", "properties": {} }),
+            strict: false,
+        };
+        let get = Tool::new(spec, move |args| {
+            let bridge = Arc::clone(&caller);
+            async move {
+                let result = bridge.call_tool("ids", "get", args).await?;
+                Ok(octipus_tools::format::sanitize_tool_output(&result))
+            }
+        });
+        let config = LoopConfig {
+            model: "fake-model".into(),
+            max_iterations: 3,
+            context_window: 100_000,
+            max_token_budget: 0,
+            tool_output_soft_cap: 1_000,
+            retry_backoff: Duration::from_millis(1),
+        };
+        let base = format!("{}{path}", fake.url);
+        let provider = Provider::new(name, dialect, base, Some("k".into())).unwrap();
+        let mut agent = Agent::new(provider, config, "sys", vec![get]);
+        let out = agent.run("get it").await.unwrap();
+        assert_eq!(out.text, "Done.", "{name}");
+        bridge.disconnect_all().await;
+        let raw = std::fs::read_to_string(&log).unwrap();
+        assert!(
+            raw.contains(
+                r#""method":"tools/call","params":{"name":"get","arguments":{"id":9007199254740993}}}"#
+            ),
+            "{name}: {raw}"
+        );
+        assert_eq!(fake.finish().len(), 2, "{name}");
+    }
 }

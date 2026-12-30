@@ -135,6 +135,9 @@ pub fn truthy(v: &Value) -> bool {
 /// string (tool-call arguments): numbers print as JavaScript numbers (`1`, not
 /// `1.0`; `1e+21`) and object keys that are array indices come first in
 /// ascending order, the rest in insertion order.
+///
+/// Not as JavaScript, a whole number of up to 64 bits keeps its digits: it is
+/// an id more often than not, and beyond 2^53 a rounded one names another thing.
 #[must_use]
 pub fn stringify(v: &Value) -> String {
     let mut out = String::new();
@@ -144,6 +147,7 @@ pub fn stringify(v: &Value) -> String {
 
 fn write_json(out: &mut String, v: &Value) {
     match v {
+        Value::Number(n) if !n.is_f64() => out.push_str(&n.to_string()),
         Value::Number(n) => {
             out.push_str(&n.as_f64().map_or_else(|| "null".into(), number_to_string));
         }
@@ -174,11 +178,12 @@ fn write_json(out: &mut String, v: &Value) {
 }
 
 /// `v` as `JSON.parse` would give it to JavaScript: every number a double
-/// (integral ones as integers), object keys in JavaScript property order.
+/// (integral ones as integers), object keys in JavaScript property order. A
+/// whole number of up to 64 bits stays as it is, as in [`stringify`].
 #[must_use]
 pub fn normalize(v: Value) -> Value {
     match v {
-        Value::Number(n) => n.as_f64().map_or(Value::Null, number),
+        Value::Number(n) if n.is_f64() => n.as_f64().map_or(Value::Null, number),
         Value::Array(a) => Value::Array(a.into_iter().map(normalize).collect()),
         Value::Object(mut o) => {
             let keys: Vec<String> = js_keys(&o).into_iter().cloned().collect();
@@ -366,11 +371,20 @@ mod tests {
             serde_json::from_str(r#"{"b":1.0,"1":[2.5,12345678901234567890],"a":null}"#).unwrap();
         let n = normalize(v);
         assert_eq!(n["b"].as_i64(), Some(1));
-        assert_eq!(n["1"][1].as_f64(), Some(12_345_678_901_234_567_000.0));
+        assert_eq!(n["1"][1].as_u64(), Some(12_345_678_901_234_567_890));
         assert_eq!(
             n.as_object().unwrap().keys().collect::<Vec<_>>(),
             ["1", "b", "a"]
         );
+    }
+
+    #[test]
+    fn whole_numbers_of_64_bits_keep_their_digits() {
+        let given = r#"{"a":[9007199254740993,-9223372036854775808,18446744073709551615],"b":[1.0,-0.0,1e3,0.1,1e21]}"#;
+        let sent = r#"{"a":[9007199254740993,-9223372036854775808,18446744073709551615],"b":[1,0,1000,0.1,1e+21]}"#;
+        let v: Value = serde_json::from_str(given).unwrap();
+        assert_eq!(stringify(&v), sent);
+        assert_eq!(stringify(&normalize(v)), sent);
     }
 
     #[test]
