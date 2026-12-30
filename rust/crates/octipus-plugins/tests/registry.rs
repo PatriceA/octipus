@@ -875,7 +875,7 @@ for line in sys.stdin:
         open(broken, "w").close()
         die()
     if msg["method"] == "tools/call":
-        answer["error"] = {"code": -32602, "message": "no such garden"}
+        answer["error"] = {"code": -32602, "message": "no such garden, password=hunter2pass" + " x" * 9000}
     if "id" in msg:
         print(json.dumps(answer), flush=True)
 "#;
@@ -923,7 +923,10 @@ for line in sys.stdin:
             .to_string()
     };
     // Its answer to the call is no last word.
-    assert!(call("refuse").await.contains("no such garden"));
+    let refused = call("refuse").await;
+    assert!(refused.contains("no such garden"), "{refused}");
+    assert!(!refused.contains("hunter2pass"), "{refused}");
+    assert!(refused.len() < 1_100, "{refused}");
     // A crash in a call, then one at the start.
     assert_eq!(call("crash").await, octipus_plugins::BROKEN);
     reg.sync_with(&svc).await.unwrap();

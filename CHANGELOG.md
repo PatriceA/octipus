@@ -118,7 +118,8 @@ labels reflect blast radius, not contract guarantees.
   wrote before it failed was handed to whoever called it, also by a slash command,
   with logins in it. The caller now gets a plain sentence. The log, the MCP page and
   the problem shown for a plugin that did not start have the lines, with known forms
-  of logins masked.
+  of logins masked. An error a plugin answers with is cut to 1,000 characters and
+  masked the same way, and a very long one no longer uses up the server's memory.
 
 ### Fixed
 

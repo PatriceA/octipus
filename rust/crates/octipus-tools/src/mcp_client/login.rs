@@ -43,12 +43,36 @@ pub(super) fn variants(server: &Server) -> Vec<String> {
     credential_variants(&found.0)
 }
 
+/// How much of a text [`without_secrets`] keeps.
+const MAX_TEXT_BYTES: usize = 4 * 1024;
+
 /// `text` without what looks like a login in it, for one the config does not
 /// know: a token, the password of an address, `Bearer x` and the value of a
-/// name that says login, as programs, JSON and Python write it.
+/// name that says login, as programs, JSON and Python write it. Of a long text
+/// only the end, from the start of a line if there is one.
 #[must_use]
 pub fn without_secrets(text: &str) -> String {
-    without_secrets_of(text, text)
+    if text.len() <= MAX_TEXT_BYTES {
+        return without_secrets_of(text, text);
+    }
+    // The name of a login may stand right before the part that is kept.
+    let seen = end_of(text, 2 * MAX_TEXT_BYTES);
+    let masked = without_secrets_of(seen, seen);
+    let whole = if seen.len() < text.len() {
+        // What it begins with may be half a login.
+        let after = masked
+            .split_once('\n')
+            .or_else(|| masked.split_once(char::is_whitespace));
+        after.map_or("", |(_, rest)| rest)
+    } else {
+        &masked
+    };
+    format!("[cut] {}", end_of(whole, MAX_TEXT_BYTES))
+}
+
+/// The last `max` bytes of `text`, in whole characters.
+fn end_of(text: &str, max: usize) -> &str {
+    &text[text.ceil_char_boundary(text.len().saturating_sub(max))..]
 }
 
 /// `part` of `text` without what looks like a login in `text`.
@@ -72,7 +96,18 @@ pub(super) fn without_secrets_of(text: &str, part: &str) -> String {
             found.add(next, true);
         }
     }
-    for (name, value) in assigned(text).into_iter().chain(options(text)) {
+    let assigned = assigned(text);
+    // `{"name": "password", "value": "x"}`
+    let listed = assigned.windows(2).filter_map(|pair| match pair {
+        [(name, said), (value, login)]
+            if name.eq_ignore_ascii_case("name") && value.eq_ignore_ascii_case("value") =>
+        {
+            Some((*said, *login))
+        }
+        _ => None,
+    });
+    let named = assigned.iter().copied().chain(listed);
+    for (name, value) in named.chain(options(text)) {
         if says_login(name) && !says_error(name) && !says_variable(value) && !says_place(value) {
             // A phrase is one value; `Bearer x` and cookies are looked into.
             let first = value.split(' ').next().unwrap_or_default();
@@ -106,7 +141,15 @@ fn in_name(c: char) -> bool {
 /// both or without.
 fn assigned(text: &str) -> Vec<(&str, &str)> {
     let mut found = Vec::new();
+    // The line `at` is in: its end, its last `=`, and whether a cookie took it
+    // to its end. Then what follows a second one is in there already.
+    let (mut end, mut last, mut taken) = (0, 0, false);
     for (at, sign) in text.match_indices(['=', ':']) {
+        if at >= end {
+            end = text[at..].find('\n').map_or(text.len(), |n| at + n);
+            last = text[at..end].rfind('=').map_or(0, |n| at + n);
+            taken = false;
+        }
         let after = &text[at + 1..];
         // `https://`, `module::name`
         if sign == ":" && (after.starts_with("//") || after.starts_with(':')) {
@@ -120,12 +163,13 @@ fn assigned(text: &str) -> Vec<(&str, &str)> {
             continue;
         }
         let after = after.trim_start_matches(['=', ':', '>']);
-        let line = after.lines().next().unwrap_or_default().trim();
-        if name.to_lowercase().contains("cookie")
-            && !line.starts_with(is_quote)
-            && line.contains('=')
-        {
-            found.push((name, line));
+        let from = text.len() - after.len();
+        let line = text[from..end].trim();
+        if name.to_lowercase().contains("cookie") && !line.starts_with(is_quote) && last >= from {
+            if !taken {
+                found.push((name, line));
+                taken = !says_error(name);
+            }
         } else if let Some(value) = value(after) {
             found.push((name, value));
         }
@@ -495,6 +539,10 @@ mod tests {
                 r#"{"Authorization": "Bearer abcd1234"} abcd1234"#,
                 r##"{"Authorization": "#"} #"##,
             ),
+            (
+                r#"[{"name": "password", "value": "hunter2pass"}, {"name": "plant", "value": "rose"}]"#,
+                r##"[{"name": "password", "value": "#"}, {"name": "plant", "value": "rose"}]"##,
+            ),
             (r#"{"Cookie": "sid=c00kie; a=1"}"#, r##"{"Cookie": "#"}"##),
             // Settings files and command lines
             ("password = hunter2pass", "password = #"),
@@ -505,6 +553,11 @@ mod tests {
                 "auth:\n  user: ann\n  password: #",
             ),
             ("Cookie: sid=c00kie; a=1\nHost: x", "Cookie: #\nHost: x"),
+            (
+                "Cookie: a=1; cookie=c00kie\nCookie: b=rose1",
+                "Cookie: #\nCookie: #",
+            ),
+            ("CookieError: Cookie: sid=c00kie", "CookieError: Cookie: #"),
             (
                 "run --password hunter2pass --port 80",
                 "run --password # --port 80",
@@ -522,6 +575,43 @@ mod tests {
                 without_secrets(said)
             );
         }
+    }
+
+    #[test]
+    fn a_long_text_takes_little_time_and_memory() {
+        let start = std::time::Instant::now();
+        let line = "cookie=a ".repeat(1024 * 1024 / 9);
+        let found: usize = assigned(&line).iter().map(|(_, value)| value.len()).sum();
+        assert!(found <= line.len(), "{found}");
+        assert!(without_secrets(&line).len() <= MAX_TEXT_BYTES + 6);
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn of_a_long_text_the_end_is_kept() {
+        // The cut goes through a character, and later through the login.
+        for more in 0..20 {
+            let login = format!("password=hunter2pass {}", "é".repeat(2042 + more));
+            let said = without_secrets(&format!("{}{login}", "x\n".repeat(9000)));
+            assert!(said.starts_with("[cut] ") && said.ends_with('é'), "{said}");
+            assert!(!said.contains("pass "), "{said}");
+        }
+        // The part that is looked at begins somewhere in the first lines, and
+        // the token after them is masked: all of that part is shown.
+        let first = "Cookie: theme=x; sid=c00kie99; b=2\nAuthorization: Bearer abcd1234\n";
+        for more in 0..first.len() {
+            let token = "7".repeat(2 * MAX_TEXT_BYTES - more - "token=a end".len());
+            let text = format!("{}{first}token=a{token} end", "x\n".repeat(99));
+            let said = without_secrets(&text);
+            assert!(said.ends_with(" end"), "{said}");
+            for part in ["c00", "ie99", "abcd", "234"] {
+                assert!(!said.contains(part), "{more}: {said}");
+            }
+        }
+        // What is masked can leave little of the part that is looked at.
+        let long = format!("{}token={} end", "a1".repeat(9000), "b2".repeat(4000));
+        assert_eq!(without_secrets(&long), "[cut] end");
+        assert_eq!(without_secrets("é end"), "é end");
     }
 
     #[test]
