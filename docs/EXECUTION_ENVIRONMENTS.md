@@ -110,8 +110,8 @@ Interactive and background policies are separate:
   needs MCP tools, set its environment's background work to Ask or Automatic, or
   give the schedule another environment.
 
-A plugin tool with an effect outside Octipus (`external`) is confirmed by a
-person each time; Automatic does not approve it.
+A plugin tool with an effect outside Octipus (`external`) needs a person's
+approval of exactly that call; Automatic does not approve it.
 
 Stored explicit **DENY**, shared-space membership/role rules and remote-member
 boundaries remain authoritative. Automatically sending private/credential-tainted

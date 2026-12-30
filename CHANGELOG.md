@@ -97,9 +97,10 @@ labels reflect blast radius, not contract guarantees.
   agent now also goes through the flow guard, the execution environment and the
   rules of a shared space, and a tool that needs an approval asks you in the chat
   instead of being refused. What plugins and MCP servers answer, errors included,
-  counts as text from outside. A tool with an effect outside Octipus (`external`) is
-  confirmed for each call: an approval of a whole pipeline or goal and an environment
-  that approves automatically no longer cover it. See [PLUGIN-PACKAGES.md](docs/PLUGIN-PACKAGES.md#contributions).
+  counts as text from outside. A tool with an effect outside Octipus (`external`)
+  now needs an approval of exactly this call: an approval of a whole pipeline or goal
+  and an environment that approves automatically no longer cover it. A pipeline stage
+  may repeat an approved call with the same arguments. See [PLUGIN-PACKAGES.md](docs/PLUGIN-PACKAGES.md#contributions).
 - **No MCP tool counts as reading by its name.** In a shared space, a tool of the
   install's MCP servers ran for owners and editors when its name began like a read,
   such as `get_…`. Its name and its own hints prove nothing, so all of them are

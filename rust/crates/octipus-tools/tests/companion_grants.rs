@@ -321,6 +321,12 @@ async fn companion_goal_profile_grants_only_while_every_row_holds() {
         route(&db, &c, &inside, None).await,
         granted("companion-goal")
     );
+    // A call that is confirmed by itself is not covered.
+    let each = ApprovalCall {
+        each_call: true,
+        ..shell("anything --at-all", "/repo/sub")
+    };
+    assert_eq!(route(&db, &c, &each, None).await, asks());
     // A run profile carries data-flow consent: a flow-guard ask is covered too.
     assert_eq!(
         route(&db, &c, &inside, Some("flow-guard")).await,

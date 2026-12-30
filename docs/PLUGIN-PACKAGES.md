@@ -203,9 +203,10 @@ breaker all apply. Nothing a contribution does waves a call through.
 A call by an agent takes every check of that turn's other tools as well: the
 [flow guard](FLOW-GUARD.md), the execution environment, a read-only turn, and in
 a shared space the membership. A `write` or `external` tool asks the person of
-an attended chat. Each call of an `external` tool is confirmed by itself: no
-rule, no environment that approves automatically and no approval of a whole
-pipeline or companion goal covers it, only an approval of exactly this call.
+an attended chat. An `external` tool runs only on an approval of exactly this
+call: no rule, no environment that approves automatically and no approval of a
+whole pipeline or companion goal covers it. An approval given to a pipeline
+stage also covers the same call with the same arguments if the stage repeats it.
 A tool approved as `read` also runs in the background of an environment set to
 [Read only](EXECUTION_ENVIRONMENTS.md).
 
