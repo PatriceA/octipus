@@ -16,7 +16,7 @@
 //! Every walk is iterative: a hostile page nested a hundred thousand deep
 //! must not overflow the stack.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -194,12 +194,19 @@ fn by_tag(root: &Handle, name: &str) -> Vec<Handle> {
         .collect()
 }
 
-/// domutils `removeElement`.
-fn detach(h: &Handle) {
-    let Some(parent) = h.parent.take().and_then(|w| w.upgrade()) else {
-        return;
-    };
-    parent.children.borrow_mut().retain(|c| !Rc::ptr_eq(c, h));
+/// domutils `removeElement` for each of `gone`, in one pass over the children
+/// of each parent: a page can have hundreds of thousands in a row.
+fn detach(gone: &[Handle]) {
+    let all: HashSet<_> = gone.iter().map(Rc::as_ptr).collect();
+    let mut done = HashSet::new();
+    for h in gone {
+        if let Some(parent) = h.parent.take().and_then(|w| w.upgrade())
+            && done.insert(Rc::as_ptr(&parent))
+        {
+            let mut children = parent.children.borrow_mut();
+            children.retain(|c| !all.contains(&Rc::as_ptr(c)));
+        }
+    }
 }
 
 /// domutils `textContent`.
@@ -450,9 +457,7 @@ fn extract_article(html: &str, url: &str) -> Option<Article> {
     );
 
     for t in STRIP_TAGS {
-        for el in by_tag(doc, t) {
-            detach(&el);
-        }
+        detach(&by_tag(doc, t));
     }
 
     let scored = scores(doc);
@@ -497,16 +502,16 @@ fn extract_article(html: &str, url: &str) -> Option<Article> {
         });
     };
     // `pruneChrome`.
-    for el in elements(&main) {
+    let mut chrome = elements(&main);
+    chrome.retain(|el| {
         let sig = format!(
             "{} {}",
-            attr(&el, "class").unwrap_or_default(),
-            attr(&el, "id").unwrap_or_default()
+            attr(el, "class").unwrap_or_default(),
+            attr(el, "id").unwrap_or_default()
         );
-        if !js::trim(&sig).is_empty() && CHROME_RE.is_match(&sig) {
-            detach(&el);
-        }
-    }
+        !js::trim(&sig).is_empty() && CHROME_RE.is_match(&sig)
+    });
+    detach(&chrome);
     let content_html = js::trim(&WS_NEWLINE.replace_all(&serialize(&main), "\n")).to_owned();
     let text = text_content(&main);
     let text = BLANKS.replace_all(&text, " ");

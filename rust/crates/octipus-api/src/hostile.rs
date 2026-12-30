@@ -174,6 +174,11 @@ fn html() {
     assert!(crate::html_tree::parse(&"<table>&".repeat(40_000)).is_some());
     let took = start.elapsed();
     assert!(took < std::time::Duration::from_secs(5), "tables: {took:?}");
+    // Each of them is left out of what an agent reads.
+    let start = std::time::Instant::now();
+    plugin_host::hostile_page(&"<input>".repeat(40_000));
+    let took = start.elapsed();
+    assert!(took < std::time::Duration::from_secs(5), "inputs: {took:?}");
     check(text(HTML, &[PAGE]), |t| {
         let _ = email::sanitize_mail(&t);
         let _ = mail::parse::sanitize_email_html(&t);
