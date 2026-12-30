@@ -22,14 +22,16 @@ use crate::pipeline::Native;
 pub(crate) const VAULT_NAME: &str = "web_push_vapid";
 /// Push services browsers use; nothing else is ever posted to (a token is
 /// user input, so an open endpoint would be a server-side request forgery).
-const PUSH_HOSTS: [&str; 4] = [
-    ".googleapis.com",
-    ".mozilla.com",
-    ".push.apple.com",
-    ".notify.windows.com",
+const PUSH_HOSTS: [&str; 3] = [
+    "fcm.googleapis.com",
+    "android.googleapis.com",
+    "updates.push.services.mozilla.com",
 ];
-/// Fits one 4096-octet record with the JSON around it.
-const MAX_BODY: usize = 1500;
+/// Push services whose hosts vary below one domain.
+const PUSH_DOMAINS: [&str; 2] = [".push.apple.com", ".notify.windows.com"];
+/// The serialized payload must fit one 4096-octet record (minus the 86-octet
+/// header, padding delimiter and tag); kept well below that.
+const MAX_PLAINTEXT: usize = 3800;
 const TTL_SECS: u32 = 86_400;
 
 fn b64(raw: &str) -> Option<Vec<u8>> {
@@ -49,7 +51,9 @@ pub(crate) fn parse(token: &str) -> Option<Subscription> {
     let v: Value = serde_json::from_str(token).ok()?;
     let endpoint = url::Url::parse(v["endpoint"].as_str()?).ok()?;
     let host = endpoint.host_str()?;
-    if endpoint.scheme() != "https" || !PUSH_HOSTS.iter().any(|s| host.ends_with(s)) {
+    if endpoint.scheme() != "https"
+        || !(PUSH_HOSTS.contains(&host) || PUSH_DOMAINS.iter().any(|d| host.ends_with(d)))
+    {
         return None;
     }
     let p256dh = b64(v["keys"]["p256dh"].as_str()?).filter(|k| k.len() == 65)?;
@@ -143,8 +147,9 @@ pub(crate) async fn key(native: &Native) -> Result<Arc<EcdsaKeyPair>, String> {
     let stored = crate::routes::vault::install_secret(&native.db, &keys, VAULT_NAME)
         .await
         .map_err(|e| e.to_string())?;
-    let pkcs8 = if let Some(p) = stored.as_deref().and_then(b64) {
-        p
+    let pkcs8 = if let Some(raw) = stored.as_deref() {
+        // Never replace an unreadable key: every subscription depends on it.
+        b64(raw).ok_or("stored VAPID key unreadable")?
     } else {
         let p = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng)
             .map_err(|_| "VAPID key generation failed")?;
@@ -190,29 +195,59 @@ async fn contact(native: &Native) -> String {
 /// What the service worker shows (web/public/sw.js): title, body, the page
 /// to open and a tag that collapses repeats of one chat or request.
 fn payload(title: &str, body: &str, data: &Map<String, Value>) -> Vec<u8> {
-    let mut cut = body.len().min(MAX_BODY);
-    while !body.is_char_boundary(cut) {
-        cut -= 1;
-    }
     let session = data.get("sessionId").and_then(Value::as_str);
+    // `sessionHref` (web/lib/workspace-links.ts): an empty workspace makes the
+    // app ask the server which one the chat is in.
     let url = session.map_or_else(
         || "/".to_owned(),
         |s| {
-            format!(
-                "/chat?session={}",
-                url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>()
-            )
+            let ws = data
+                .get("workspaceId")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let q = url::form_urlencoded::Serializer::new(String::new())
+                .append_pair("session", s)
+                .append_pair("workspace", ws)
+                .finish();
+            format!("/chat?{q}")
         },
     );
     let tag = data.get("requestId").and_then(Value::as_str).or(session);
-    json!({ "title": title, "body": &body[..cut], "url": url, "tag": tag, "data": data })
-        .to_string()
-        .into_bytes()
+    let title = prefix(title, 200);
+    let mut data = Some(data);
+    let ser = |body: &str, data: Option<&Map<String, Value>>| {
+        json!({ "title": title, "body": body, "url": url, "tag": tag, "data": data }).to_string()
+    };
+    if ser("", data).len() > MAX_PLAINTEXT {
+        // ponytail: only an oversized `data` gets here; the page link survives.
+        data = None;
+    }
+    // Escaping grows a byte up to six-fold: the longest body prefix whose
+    // serialized form fits, by bisection.
+    let (mut lo, mut hi) = (0, body.len() + 1);
+    while hi - lo > 1 {
+        let mid = usize::midpoint(lo, hi);
+        if ser(prefix(body, mid), data).len() <= MAX_PLAINTEXT {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    ser(prefix(body, lo), data).into_bytes()
+}
+
+/// The longest prefix of `s` of at most `max` bytes on a char boundary.
+fn prefix(s: &str, max: usize) -> &str {
+    let mut cut = s.len().min(max);
+    while !s.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    &s[..cut]
 }
 
 /// The web half of `devices::send_to_user`: one POST per subscription.
 /// Returns the accepted count and the tokens the push service called gone
-/// (404/410, or no longer a valid subscription). Never logs tokens or text.
+/// (401/403/404/410, or no longer a valid subscription). Never logs tokens or text.
 pub(crate) async fn send(
     native: &Native,
     tokens: &[String],
@@ -280,7 +315,8 @@ pub(crate) async fn send(
             .await;
         match res.map(|r| r.status().as_u16()) {
             Ok(200..=299) => accepted += 1,
-            Ok(404 | 410) => dead.push(token.clone()),
+            // 401/403: the subscription was made with another VAPID key.
+            Ok(401 | 403 | 404 | 410) => dead.push(token.clone()),
             Ok(status) => tracing::warn!(status, "web push rejected"),
             Err(err) => tracing::warn!(err = %err.without_url(), "web push failed"),
         }
@@ -362,15 +398,50 @@ mod tests {
         assert!(parse(&sub("http://fcm.googleapis.com/fcm/send/x", auth)).is_none());
         assert!(parse(&sub("https://169.254.169.254/latest", auth)).is_none());
         assert!(parse(&sub("https://evil.example/x.googleapis.com", auth)).is_none());
+        assert!(parse(&sub("https://storage.googleapis.com/bucket", auth)).is_none());
+        assert!(
+            parse(&sub(
+                "https://wns2-db5p.notify.windows.com/w/?token=x",
+                auth
+            ))
+            .is_some()
+        );
+        assert!(
+            parse(&sub(
+                "https://updates.push.services.mozilla.com/wpush/v2/x",
+                auth
+            ))
+            .is_some()
+        );
         assert!(parse("fcm-token-not-json").is_none());
     }
 
     #[test]
     fn payload_links_the_chat_and_stays_in_one_record() {
-        let data = Map::from_iter([("sessionId".to_owned(), Value::from("s 1"))]);
+        let data = Map::from_iter([
+            ("sessionId".to_owned(), Value::from("s 1")),
+            ("workspaceId".to_owned(), Value::from("w&2")),
+        ]);
         let v: Value = serde_json::from_slice(&payload("T", &"é".repeat(2000), &data)).unwrap();
-        assert_eq!(v["url"], "/chat?session=s+1");
+        assert_eq!(v["url"], "/chat?session=s+1&workspace=w%262");
         assert_eq!(v["tag"], "s 1");
-        assert!(v.to_string().len() < 3993);
+        let none = Map::from_iter([("sessionId".to_owned(), Value::from("s"))]);
+        let v: Value = serde_json::from_slice(&payload("T", "hi", &none)).unwrap();
+        assert_eq!(
+            (v["url"].as_str(), v["body"].as_str()),
+            (Some("/chat?session=s&workspace="), Some("hi"))
+        );
+        // Quotes and control characters grow up to six-fold when escaped.
+        for body in [
+            "\"".repeat(5000),
+            "\u{1}".repeat(5000),
+            "a\n\u{7f}é\\".repeat(900),
+        ] {
+            let out = payload(&"\u{2}".repeat(500), &body, &data);
+            assert!(out.len() <= MAX_PLAINTEXT, "{}", out.len());
+            let v: Value = serde_json::from_slice(&out).unwrap();
+            assert!(!v["body"].as_str().unwrap().is_empty());
+            assert!(out.len() > MAX_PLAINTEXT - 16, "cut no more than needed");
+        }
     }
 }

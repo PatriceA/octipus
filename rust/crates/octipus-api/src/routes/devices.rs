@@ -42,6 +42,8 @@ const EPHEMERAL_TTL_MAX_MS: f64 = 300_000.0;
 const MAX_SESSIONS: usize = 20;
 const MAX_EPHEMERAL_SESSIONS: usize = 50;
 const APPWRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Web Push subscriptions kept per user; older ones are dropped at register.
+const MAX_WEB_SUBSCRIPTIONS: i64 = 10;
 
 /// Requests whose body the hand-over reads.
 pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
@@ -880,6 +882,18 @@ pub(crate) async fn put_push_token(
     .bind(device_name)
     .execute(db)
     .await?;
+    if platform == "web" {
+        // Each browser profile and re-subscription adds a row: keep the newest.
+        sqlx::query(
+            "DELETE FROM push_tokens WHERE id IN (SELECT id FROM push_tokens
+               WHERE user_id = $1::uuid AND platform = 'web'
+               ORDER BY last_seen_at DESC, created_at DESC OFFSET $2)",
+        )
+        .bind(&user.id)
+        .bind(MAX_WEB_SUBSCRIPTIONS)
+        .execute(db)
+        .await?;
+    }
     let cfg = push_config(native).await;
     let error = match &cfg.appwrite {
         Some(aw) if platform != "web" => {

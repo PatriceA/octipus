@@ -276,7 +276,9 @@ Firebase setup. The install signs requests with a VAPID key (RFC 8292) that it
 generates on first use and keeps in the system vault as `web_push_vapid`,
 which no agent or route can read. The VAPID contact is `oauth.publicUrl` (or
 `PUBLIC_URL`) when it is an https address. Subscriptions the push service
-reports as gone are deleted.
+reports as gone or as made with another key are deleted, signing out removes
+the browser's subscription, and each user keeps at most ten (the oldest is
+dropped).
 
 ## Leave
 

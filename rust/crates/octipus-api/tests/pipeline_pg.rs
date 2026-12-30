@@ -9651,6 +9651,7 @@ async fn push_token_refresh_without_name_keeps_stored_name() {
 // reserved vault entry, and the switch's DELETE with the percent-encoded
 // subscription JSON (slashes included) removes the row.
 #[tokio::test]
+#[allow(clippy::too_many_lines)] // One ordered register → take over → delete → cap sequence.
 async fn web_push_subscription_registers_and_deletes_by_encoded_json() {
     let (_pg, pool) = start().await;
     let w = World::new(
@@ -9699,6 +9700,21 @@ async fn web_push_subscription_registers_and_deletes_by_encoded_json() {
     assert_eq!(put.0, StatusCode::OK, "{}", put.1);
     assert_eq!(put.1["registered"], true);
     assert_eq!(put.1["pushConfigured"], true);
+    // Another account signing in on the same browser takes the row over.
+    w.session("wp-bob", BOB, 3_600_000, 0).await;
+    let bob = [("authorization", "Bearer wp-bob")];
+    let body = json!({"token": token, "platform": "web"});
+    let moved = w
+        .call_json("PUT", "/api/devices/push-token", &bob, &body)
+        .await;
+    assert_eq!(moved.1["registered"], true, "{}", moved.1);
+    let owner = "SELECT user_id::text FROM push_tokens WHERE platform = 'web'";
+    assert_eq!(w.scalar(owner).await.as_deref(), Some(BOB));
+    let back = w
+        .call_json("PUT", "/api/devices/push-token", &alice, &body)
+        .await;
+    assert_eq!(back.0, StatusCode::OK, "{}", back.1);
+    assert_eq!(w.scalar(owner).await.as_deref(), Some(ALICE));
     let encoded: String = token
         .bytes()
         .map(|b| {
@@ -9722,6 +9738,27 @@ async fn web_push_subscription_registers_and_deletes_by_encoded_json() {
             .await
             .as_deref(),
         Some("0")
+    );
+    // At most ten web subscriptions per user: the oldest goes.
+    for i in 0..11 {
+        let t = sub(&format!(
+            "https://updates.push.services.mozilla.com/wpush/v2/{i}"
+        ));
+        let r = w
+            .call_json(
+                "PUT",
+                "/api/devices/push-token",
+                &alice,
+                &json!({"token": t, "platform": "web"}),
+            )
+            .await;
+        assert_eq!(r.0, StatusCode::OK, "{}", r.1);
+    }
+    assert_eq!(
+        w.scalar("SELECT count(*)::text || '/' || bool_and(token NOT LIKE '%/v2/0\"%')::text FROM push_tokens")
+            .await
+            .as_deref(),
+        Some("10/true")
     );
     w.pool.close().await;
 }

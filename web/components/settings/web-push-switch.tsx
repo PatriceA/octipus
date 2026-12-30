@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { currentSubscription, forgetSubscription, registerSubscription } from '@/lib/web-push';
 
 /** Why this browser cannot take pushes, or null when it can. */
 function unsupported(): string | null {
@@ -20,10 +21,6 @@ function keyBytes(b64url: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(b64), c => c.charCodeAt(0));
 }
 
-async function currentSubscription(): Promise<PushSubscription | null> {
-  const reg = await navigator.serviceWorker.getRegistration('/');
-  return reg ? reg.pushManager.getSubscription() : null;
-}
 
 /** "Notify me on this device": Web Push for the installed web app (web/public/sw.js). */
 export function WebPushSwitch() {
@@ -34,7 +31,14 @@ export function WebPushSwitch() {
 
   useEffect(() => {
     if (reason) return;
-    currentSubscription().then(sub => setOn(!!sub)).catch(() => setOn(false));
+    // On only when the server has it for this account: registering again
+    // takes over a subscription another account left on this browser.
+    currentSubscription()
+      .then(async sub => {
+        if (sub) await registerSubscription(sub);
+        setOn(!!sub);
+      })
+      .catch(() => setOn(false));
   }, [reason]);
 
   const enable = async () => {
@@ -50,29 +54,19 @@ export function WebPushSwitch() {
     // A subscription made with another key is refused by the push service.
     if (existing) await existing.unsubscribe();
     const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) });
-    const result = await api.put<{ registered?: boolean; error?: string }>('/devices/push-token', {
-      token: JSON.stringify(sub),
-      platform: 'web',
-      deviceName: navigator.userAgent.slice(0, 120),
-    });
-    if (!result.registered) {
+    try {
+      await registerSubscription(sub);
+    } catch (err) {
       await sub.unsubscribe();
-      throw new Error(result.error || 'Could not register this device.');
+      throw err;
     }
-  };
-
-  const disable = async () => {
-    const sub = await currentSubscription();
-    if (!sub) return;
-    await api.delete(`/devices/push-token/${encodeURIComponent(JSON.stringify(sub))}`);
-    await sub.unsubscribe();
   };
 
   const toggle = async () => {
     setBusy(true);
     setError(null);
     try {
-      if (on) await disable();
+      if (on) await forgetSubscription();
       else await enable();
       setOn(!on);
     } catch (err) {
