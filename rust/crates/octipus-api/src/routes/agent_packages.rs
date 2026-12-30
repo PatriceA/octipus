@@ -522,7 +522,8 @@ async fn export(
         };
         package.roles.push(role);
     }
-    let found = skill_exchange::visible_skills(db, user, &ask.skills).await?;
+    let found =
+        skill_exchange::visible_skills(db, user, &ask.skills, principal.workspace_id()).await?;
     for id in &ask.skills {
         let Some(row) = found.iter().find(|r| r["id"] == *id) else {
             return Ok(refuse(

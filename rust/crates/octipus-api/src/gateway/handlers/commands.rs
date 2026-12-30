@@ -841,9 +841,15 @@ impl Dispatcher {
             .await?;
         }
         text(
-            crate::routes::skills::selection_command(&state, ctx.user, ctx.session, ctx.raw)
-                .await
-                .map_err(|e| e.to_string())?,
+            crate::routes::skills::selection_command(
+                &state,
+                ctx.user,
+                ctx.session,
+                ctx.workspace,
+                ctx.raw,
+            )
+            .await
+            .map_err(|e| e.to_string())?,
         )
     }
 
@@ -1337,13 +1343,26 @@ fn parse_int(s: &str) -> Option<i64> {
     digits[..end].parse::<i64>().ok().map(|n| sign * n)
 }
 
-/// `/proposals [approve|reject <n>]`: the caller's own pending proposals.
+/// `/proposals [approve|reject <n>]`: the caller's own pending proposals, of
+/// the chat's workspace and of none.
 async fn proposals(ctx: &Ctx<'_>) -> Result<Out, String> {
     use crate::routes::skill_proposals::{
         ApproveError, ApproveOptions, approve, list_pending, reject,
     };
     let e = |e: sqlx::Error| e.to_string();
-    let pending = list_pending(ctx.db, ctx.user).await.map_err(e)?;
+    // A chat decides the workspace, also when another one is selected.
+    let of_chat: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT workspace_id::text FROM sessions WHERE id::text = $1 AND user_id::text = $2",
+    )
+    .bind(ctx.session)
+    .bind(ctx.user)
+    .fetch_optional(ctx.db)
+    .await
+    .map_err(e)?;
+    let ws = of_chat.unwrap_or_else(|| ctx.workspace.map(str::to_owned));
+    let pending = list_pending(ctx.db, ctx.user, ws.as_deref())
+        .await
+        .map_err(e)?;
     let action = ctx.args.first().copied().unwrap_or_default().to_lowercase();
     if action.is_empty() {
         if pending.is_empty() {

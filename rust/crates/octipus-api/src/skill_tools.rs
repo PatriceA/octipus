@@ -214,10 +214,12 @@ async fn record_skill_load(c: &Caller, state: &AppState, skill_id: &str) {
 }
 
 /// `cliSkillIndex`'s body: the role's active assignments (minus the CLI's own
-/// `native` ones) as `buildPromptSummary`; empty when it has none.
+/// `native` ones) as `buildPromptSummary`, for a run in the workspace `ws`;
+/// empty when it has none.
 pub(crate) async fn role_skill_index(
     state: &AppState,
     user: &str,
+    ws: Option<&str>,
     role: &str,
     native: Option<&str>,
 ) -> Result<String, String> {
@@ -231,7 +233,7 @@ pub(crate) async fn role_skill_index(
     if ids.is_empty() {
         return Ok(String::new());
     }
-    let found = skills::get_by_ids(state, &snap, &ids, Some(user))
+    let found = skills::get_by_ids(state, &snap, &ids, Some(user), ws)
         .await
         .map_err(|e| e.to_string())?;
     if found.is_empty() {
@@ -288,10 +290,11 @@ fn is_skill_md(path: &str) -> bool {
 pub(crate) async fn bundle_root(
     state: &AppState,
     user: &str,
+    ws: Option<&str>,
     skill_id: &str,
 ) -> Result<PathBuf, String> {
     let snap = skills::snapshot(state).await.map_err(|e| e.to_string())?;
-    let Some(skill) = skills::registry_get(state, &snap, skill_id, Some(user))
+    let Some(skill) = skills::registry_get(state, &snap, skill_id, Some(user), ws)
         .await
         .map_err(|e| e.to_string())?
     else {
@@ -382,10 +385,11 @@ pub(crate) async fn templates(c: &Caller) -> Result<Vec<Value>, String> {
 pub(crate) async fn call(c: &Caller, name: &str, args: Value) -> Result<String, String> {
     let state = c.state.upgrade().ok_or("front shut down")?;
     let p = principal(c).await;
+    let ws = c.workspace_id.as_deref();
     match name {
         "list_skills" => {
             let snap = skills::snapshot(&state).await.map_err(|e| e.to_string())?;
-            let all = skills::all_skills(&state, &snap, Some(&c.user_id))
+            let all = skills::all_skills(&state, &snap, Some(&c.user_id), ws)
                 .await
                 .map_err(|e| e.to_string())?;
             let out: Vec<Value> = all
@@ -403,7 +407,7 @@ pub(crate) async fn call(c: &Caller, name: &str, args: Value) -> Result<String, 
                 .as_str()
                 .ok_or("get_skill: 'skill_id' must be a string.")?;
             let snap = skills::snapshot(&state).await.map_err(|e| e.to_string())?;
-            let skill = skills::registry_get(&state, &snap, id, Some(&c.user_id))
+            let skill = skills::registry_get(&state, &snap, id, Some(&c.user_id), ws)
                 .await
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| {
@@ -423,6 +427,11 @@ pub(crate) async fn call(c: &Caller, name: &str, args: Value) -> Result<String, 
         }
         "update_skill" => {
             let id = text(&args, "skill_id").ok_or("skill_id must be a non-empty string")?;
+            if args.get("workspaceId").is_some() {
+                return Err(
+                    "Where a skill applies is the user's choice, on the Skills page.".into(),
+                );
+            }
             let mut fields = args.clone();
             fields.as_object_mut().map(|o| o.remove("skill_id"));
             let db = state.db().map_err(|e| e.to_string())?.clone();
@@ -432,6 +441,7 @@ pub(crate) async fn call(c: &Caller, name: &str, args: Value) -> Result<String, 
                 State(state.clone()),
                 axum::Extension(p),
                 crate::routes::DecodedParam(id),
+                axum::extract::RawQuery(None),
                 Bytes::from(fields.to_string()),
             )
             .await;
@@ -446,7 +456,7 @@ pub(crate) async fn call(c: &Caller, name: &str, args: Value) -> Result<String, 
             let (Some(id), Some(path)) = (text(&args, "skill_id"), text(&args, "path")) else {
                 return Err("skill_id and path must be strings.".into());
             };
-            let root = bundle_root(&state, &c.user_id, &id).await?;
+            let root = bundle_root(&state, &c.user_id, ws, &id).await?;
             tokio::task::spawn_blocking(move || read_resource(&root, &path))
                 .await
                 .map_err(|e| e.to_string())?

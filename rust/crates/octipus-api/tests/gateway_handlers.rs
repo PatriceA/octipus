@@ -526,6 +526,51 @@ fn result(v: &Value) -> &str {
         .unwrap_or_else(|| panic!("no result: {v}"))
 }
 
+/// `/proposals` lists what was learned in the workspace of the chat, and what
+/// was learned in none.
+#[tokio::test]
+async fn proposals_are_those_of_the_chats_workspace() {
+    const A: &str = "bbbbbbbb-0000-4000-8000-0000000000a9";
+    const B: &str = "bbbbbbbb-0000-4000-8000-0000000000b9";
+    let (_pg, pool) = world().await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM skill_proposals;
+         INSERT INTO workspaces (id, user_id, slug, name, files_dir, kind) VALUES ('{B}', '{ADMIN}', 'b9', 'B', 'b9', 'personal');
+         INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id) VALUES ('{B}', '{ADMIN}', '{B}', 'webchat', 'b9');
+         INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id)
+         SELECT '{A}', '{ADMIN}', id, 'webchat', 'a9' FROM workspaces WHERE user_id = '{ADMIN}' AND is_default;
+         INSERT INTO skill_proposals (user_id, fingerprint, name, description, draft_prompt_template, kind, status, last_exemplar_at, workspace_id)
+         SELECT '{ADMIN}', n, n, 'd', 'x', 'skill', 'pending', now(), w FROM (
+           SELECT 'learned-b' AS n, '{B}'::uuid AS w UNION ALL SELECT 'learned-nowhere', NULL
+           UNION ALL SELECT 'learned-default', id FROM workspaces WHERE user_id = '{ADMIN}' AND is_default) x;"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let f = front(&pool, &[]).await;
+    let mut got = vec![];
+    let mut rust = open(&f, "admin-token", &mut got).await;
+    for (frame, here, elsewhere) in [
+        (
+            json!({"name": "proposals", "sessionId": B}),
+            "learned-b",
+            "learned-default",
+        ),
+        (
+            json!({"name": "proposals", "sessionId": A}),
+            "learned-default",
+            "learned-b",
+        ),
+    ] {
+        let reply = command(&mut rust, frame).await;
+        let text = result(&reply);
+        assert!(
+            text.contains(here) && text.contains("learned-nowhere") && !text.contains(elsewhere),
+            "{text}"
+        );
+    }
+}
+
 /// Node's saved command results, rather than source-derived strings.
 #[tokio::test]
 async fn command_registry_stateless_results_match_node() {
@@ -1126,7 +1171,19 @@ async fn stateful_commands_match_node() {
         if let Some(text) = want["reply"]["result"].as_str() {
             // Saved on 2026-12-23: a rejected proposal rests for 90 days.
             let until = (chrono::Utc::now() + chrono::Duration::days(90)).format("%Y-%m-%d");
-            want["reply"]["result"] = json!(text.replace("2027-03-23", &until.to_string()));
+            // `--workspace` came after them.
+            want["reply"]["result"] = json!(
+                text.replace("2027-03-23", &until.to_string())
+                    .replace("cannot use --global.", "cannot use --global or --workspace.")
+                    .replace(
+                        "all chats. Session",
+                        "all chats, with --workspace for those of this workspace. Session"
+                    )
+                    .replace(
+                        "| /skills <id or name> auto --global",
+                        "| /skills <id or name> auto --global | /skills <id or name> always|auto --workspace"
+                    )
+            );
         }
         assert_eq!(any_order(actual), want["reply"], "reply to {frame}");
         assert_eq!(

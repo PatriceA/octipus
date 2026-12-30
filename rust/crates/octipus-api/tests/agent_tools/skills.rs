@@ -141,6 +141,8 @@ async fn a_vendor_cli_gets_selected_skills_and_a_room_does_not() {
         "UPDATE model_config SET provider = 'cli', model_id = 'cli/claude', endpoint = NULL WHERE name = 'chat-model'",
     )
     .await;
+    // The row of the model is kept for a while.
+    let app = router(whole(&pool));
     let (status, body) = chat(&app, "one").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(

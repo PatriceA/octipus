@@ -28,7 +28,7 @@ async fn save(app: &Router, ws: &str, revision: u32, change: Value) {
 }
 
 /// The system text of a model request.
-fn system(request: &Value) -> String {
+pub(super) fn system(request: &Value) -> String {
     let of = |m: &Value| match &m["content"] {
         Value::String(s) => s.clone(),
         parts => parts

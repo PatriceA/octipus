@@ -83,7 +83,7 @@ fn skill_json() -> String {
            'description', s.description, 'content', s.content, 'principles', s.principles,
            'bestPractices', s.best_practices, 'antiPatterns', s.anti_patterns,
            'frameworks', s.frameworks, 'isSystem', s.is_system, 'userId', s.user_id,
-           'orgId', s.org_id, 'triggers', s.triggers,
+           'orgId', s.org_id, 'workspaceId', s.workspace_id, 'triggers', s.triggers,
            'descriptionEmbedding', (s.description_embedding::text)::json,
            'descriptionHash', s.description_hash, 'alwaysInject', s.always_inject,
            'lastUsedAt', {}, 'usageCount', s.usage_count, 'archivedAt', {},
@@ -477,6 +477,22 @@ pub(crate) async fn add_skill(
     Path(org): Path<String>,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
+    let b = body(&bytes)?;
+    let id = string(&b, "skillId", 0, usize::MAX, true)?.unwrap_or_default();
+    if let Some(reply) = denied(&principal) {
+        return Ok(reply);
+    }
+    let of_workspace: Option<bool> =
+        sqlx::query_scalar("SELECT workspace_id IS NOT NULL FROM skills WHERE id = $1")
+            .bind(id)
+            .fetch_optional(state.db()?)
+            .await?;
+    if of_workspace == Some(true) {
+        return Ok(error(
+            StatusCode::CONFLICT,
+            "This skill applies to one workspace. Make it apply to every workspace before sharing it.",
+        ));
+    }
     assign(&state, &principal, &SKILLS, "skillId", &org, &bytes).await
 }
 

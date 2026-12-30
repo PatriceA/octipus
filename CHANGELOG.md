@@ -38,6 +38,16 @@ labels reflect blast radius, not contract guarantees.
   entry is still the same. A call without an answer is marked as unclear and never
   repeated by itself. The space's new page Changes shows what waits and the log. See
   [Proposed changes](docs/PROJECT-CONNECTIONS.md#proposed-changes).
+- **Skills for one workspace.** A skill of your own can apply to one of your
+  workspaces, as a memory can. Chats, agents, pipelines and routines of other
+  workspaces do not see or run it. **Always** can be set for one workspace too, so a
+  shipped or shared skill can be on in one place only. A skill learned from work in a
+  workspace is suggested for that workspace, and you can let it apply everywhere. The
+  Skills page shows and changes where each skill applies; the project home links to
+  the skills used there. Deleting a workspace deletes its skills. Existing skills
+  apply to all workspaces as before, and `GET /api/skills` lists the skills of the
+  selected workspace unless `allWorkspaces=true` is asked for. See
+  [Skills of one workspace](docs/skill-selection.md#skills-of-one-workspace).
 
 ### Changed
 

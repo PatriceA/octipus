@@ -1076,6 +1076,7 @@ async fn a_stage_gets_the_workspace_instructions() {
          INSERT INTO workspace_models (workspace_id, scope, name, slot, model_name) SELECT id, 'topic', 'build', 'primary', 'ws-model' FROM workspaces;
          INSERT INTO workspace_models (workspace_id, scope, name, slot, model_name) SELECT id, 'topic', 'build', 'backup', 'ws-spare' FROM workspaces;
          INSERT INTO skills (id, name, description, content, user_id) SELECT 'step-skill', 'Step skill', 'd', 'STEP-SKILL-TEXT', id FROM users WHERE username = 'alice';
+             UPDATE skills s SET workspace_id = w.id FROM workspaces w WHERE w.user_id = s.user_id AND w.is_default;
          INSERT INTO skill_selections (user_id, skill_id, mode) SELECT user_id::text, id, 'always' FROM skills WHERE id = 'step-skill';
          INSERT INTO skills (id, name, description, content, user_id) SELECT 'always-skill', 'Always skill', 'd', 'ALWAYS-SKILL-TEXT', user_id FROM skills WHERE id = 'step-skill';
          INSERT INTO skill_selections (user_id, skill_id, mode) SELECT user_id::text, id, 'always' FROM skills WHERE id = 'always-skill';
@@ -1134,7 +1135,8 @@ async fn a_stage_gets_the_workspace_instructions() {
     drop(pg);
 }
 
-/// A step never runs without a skill it names.
+/// A step never runs without a skill it names, also when it is there for
+/// another workspace only.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stage_without_its_skill_does_not_run() {
     let (pg, _url, pool) = common::start_pg().await;
@@ -1143,30 +1145,39 @@ async fn a_stage_without_its_skill_does_not_run() {
     seed(&pool, &fake, root.path()).await;
     exec(
         &pool,
-        "INSERT INTO pipeline_templates (name, description, is_preset, steps) VALUES
-           ('gone', 'Gone', false, '[{\"name\": \"One\", \"topic\": \"walk-auditor\", \"promptTemplate\": \"only stage\", \"skillIds\": [\"no-such-skill\"]}]'::jsonb);",
+        &format!(
+            "INSERT INTO workspaces (id, user_id, slug, name, files_dir, kind) VALUES ('bbbbbbbb-0000-4000-8000-0000000000b1', '{ALICE}', 'b', 'B', 'b', 'personal');
+             INSERT INTO skills (id, name, description, content, user_id, workspace_id) VALUES ('skill-of-b', 'B', 'd', 'c', '{ALICE}', 'bbbbbbbb-0000-4000-8000-0000000000b1');
+             INSERT INTO pipeline_templates (name, description, is_preset, steps)
+               SELECT s, 'Gone', false, jsonb_build_array(jsonb_build_object('name', 'One', 'topic', 'walk-auditor', 'promptTemplate', 'only stage', 'skillIds', jsonb_build_array(s)))
+                 FROM (VALUES ('no-such-skill'), ('skill-of-b')) AS v(s);"
+        ),
     )
     .await;
     let app = router(state(&pool));
-    let (status, body) = request(
-        &app,
-        "POST",
-        "/api/pipelines",
-        Some(json!({"templateName": "gone", "description": "Check"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
-    let id = body["pipelineId"].as_str().unwrap();
-    let end = wait_for(&pool, id, &["completed", "failed", "paused", "stopped"]).await;
-    let nodes: Vec<String> = sqlx::query_scalar("SELECT n::text FROM pipeline_nodes n")
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-    assert_ne!(end, "completed", "{nodes:?}");
-    assert!(
-        nodes.iter().any(|n| n.contains("no-such-skill")),
-        "it says which one: {nodes:?}"
-    );
+    for skill in ["no-such-skill", "skill-of-b"] {
+        let (status, body) = request(
+            &app,
+            "POST",
+            "/api/pipelines",
+            Some(json!({"templateName": skill, "description": "Check"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        let id = body["pipelineId"].as_str().unwrap();
+        let end = wait_for(&pool, id, &["completed", "failed", "paused", "stopped"]).await;
+        let nodes: Vec<String> =
+            sqlx::query_scalar("SELECT n::text FROM pipeline_nodes n WHERE pipeline_id::text = $1")
+                .bind(id)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_ne!(end, "completed", "{nodes:?}");
+        assert!(
+            nodes.iter().any(|n| n.contains(skill)),
+            "it says which one: {nodes:?}"
+        );
+    }
     let sent = json!(*fake.chats.lock().unwrap()).to_string();
     assert!(!sent.contains("only stage"), "{sent}");
     drop(fake);
@@ -1218,6 +1229,7 @@ async fn a_lane_gets_the_workspace_instructions() {
              INSERT INTO workspace_models (workspace_id, scope, name, slot, model_name) SELECT id, 'role', 'walk-auditor', 'primary', 'ws-model' FROM workspaces;
              INSERT INTO workspace_models (workspace_id, scope, name, slot, model_name) SELECT id, 'topic', 'build', 'backup', 'ws-spare' FROM workspaces;
              INSERT INTO skills (id, name, description, content, user_id) SELECT 'step-skill', 'Step skill', 'd', 'STEP-SKILL-TEXT', id FROM users WHERE username = 'alice';
+             UPDATE skills s SET workspace_id = w.id FROM workspaces w WHERE w.user_id = s.user_id AND w.is_default;
              INSERT INTO pipeline_templates (name, description, is_preset, steps) VALUES
                ('lanes', 'Lanes', false, '[
                  {{\"name\": \"Plan\", \"topic\": \"walk-auditor\", \"promptTemplate\": \"plan it\"}},

@@ -33,6 +33,8 @@ mod workspace_models;
 mod workspace_project;
 #[path = "agent_tools/workspace_reading.rs"]
 mod workspace_reading;
+#[path = "agent_tools/workspace_skills.rs"]
+mod workspace_skills;
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;

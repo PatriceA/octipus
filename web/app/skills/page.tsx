@@ -4,7 +4,7 @@ import { SkillUsage } from '@/components/skills/skill-usage';
 import { AgentPackageDialog } from '@/components/skills/agent-package';
 import { ExportSkillsDialog, ImportSkillsDialog } from '@/components/skills/skill-exchange';
 
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   BookOpen,
   ChevronDown,
@@ -23,7 +23,9 @@ import {
   Package,
 } from 'lucide-react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
+import { AppliesTo, AppliesToSelect } from '@/components/applies-to';
 import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { PageHeader } from '@/components/ui/page-header';
 import { Portal } from '@/components/ui/portal';
@@ -32,6 +34,7 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { trySkillHref } from '@/lib/prompt-link';
 import { cn } from '@/lib/utils';
+import { useWorkspace } from '@/lib/workspace-context';
 import type { ProposalList } from '../../../src/shared/skill-proposals';
 
 interface Skill {
@@ -47,6 +50,10 @@ interface Skill {
   /** A SKILL.md's `example-prompt`. */
   examplePrompt?: string;
   isSystem: boolean;
+  /** Null: used in every workspace. */
+  workspaceId: string | null;
+  /** The caller may choose where it applies. */
+  canMove?: boolean;
   mounted?: boolean;
   canEdit?: boolean;
   canDelete?: boolean;
@@ -77,6 +84,9 @@ const CATEGORIES = [
   'communication',
   'general',
 ];
+
+/** This page looks after the skills of every workspace, whichever is selected. */
+const EVERY = 'allWorkspaces=true';
 
 interface TopicOption {
   value: string;
@@ -235,6 +245,7 @@ function CreateSkillDialog({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState('');
   const [category, setCategory] = useState('general');
   const [description, setDescription] = useState('');
+  const [appliesTo, setAppliesTo] = useState<string | null>(null);
   const [content, setContent] = useState('');
   const [principles, setPrinciples] = useState<string[]>([]);
   const [bestPractices, setBestPractices] = useState<string[]>([]);
@@ -268,6 +279,7 @@ function CreateSkillDialog({ onClose }: { onClose: () => void }) {
       const created = await api.post<{ id: string }>('/skills', {
         name: name.trim(),
         category,
+        workspaceId: appliesTo,
         description: description.trim() || (mode === 'markdown' ? content.trim().split('\n')[0].replace(/^#\s*/, '').slice(0, 200) : ''),
         content: mode === 'markdown' ? content : '',
         principles: mode === 'structured' ? principles : [],
@@ -280,7 +292,7 @@ function CreateSkillDialog({ onClose }: { onClose: () => void }) {
       if (isAdmin && created?.id && topics.length > 0) {
         await Promise.all(
           topics.map((topic) =>
-            api.post('/skills/topics', { skillId: created.id, topic, isActive: true }).catch(() => null),
+            api.post(`/skills/topics?${EVERY}`, { skillId: created.id, topic, isActive: true }).catch(() => null),
           ),
         );
       }
@@ -341,6 +353,12 @@ function CreateSkillDialog({ onClose }: { onClose: () => void }) {
               </select>
               <p className="text-xs text-on-surface-variant mt-1">UI grouping — does not affect agent discovery.</p>
             </div>
+          </div>
+
+          <div>
+            <label htmlFor="new-skill-applies-to" className="block text-sm font-medium text-on-surface/80 mb-1">Applies to</label>
+            <AppliesToSelect id="new-skill-applies-to" value={appliesTo} onChange={setAppliesTo}
+              className="w-full px-3 py-2 bg-surface-container border border-outline-variant/10 rounded-lg text-sm focus:ring-2 focus:ring-primary text-on-surface" />
           </div>
 
           {isAdmin && <div>
@@ -464,7 +482,7 @@ function TopicAssignmentsPanel({ skillId }: { skillId: string }) {
   const queryClient = useQueryClient();
   const { data, isLoading } = useQuery<{ assignments: TopicAssignment[] }>({
     queryKey: ['skill-topic-assignments', skillId],
-    queryFn: async () => api.get(`/skills/topics?skillId=${encodeURIComponent(skillId)}`),
+    queryFn: async () => api.get(`/skills/topics?skillId=${encodeURIComponent(skillId)}&${EVERY}`),
   });
   const [pending, setPending] = useState<string | null>(null);
   const topicOptions = useTopicOptions();
@@ -479,7 +497,7 @@ function TopicAssignmentsPanel({ skillId }: { skillId: string }) {
     try {
       const existing = byTopic.get(topic);
       if (!existing) {
-        await api.post('/skills/topics', { skillId, topic, isActive: true });
+        await api.post(`/skills/topics?${EVERY}`, { skillId, topic, isActive: true });
       } else if (existing.isActive) {
         // Active → inactive
         await api.patch(`/skills/topics/${existing.id}`, { isActive: false });
@@ -506,7 +524,7 @@ function TopicAssignmentsPanel({ skillId }: { skillId: string }) {
       if (isActive) {
         for (const opt of topicOptions) {
           if (!byTopic.has(opt.value)) {
-            await api.post('/skills/topics', { skillId, topic: opt.value, isActive: true });
+            await api.post(`/skills/topics?${EVERY}`, { skillId, topic: opt.value, isActive: true });
           }
         }
       }
@@ -608,7 +626,7 @@ function EditSkillDialog({ skill, onClose }: { skill: Skill; onClose: () => void
     setError('');
     setSubmitting(true);
     try {
-      await api.patch(`/skills/${skill.id}`, {
+      await api.patch(`/skills/${skill.id}?${EVERY}`, {
         name: name.trim(),
         category,
         description: description.trim(),
@@ -768,7 +786,7 @@ function DeleteSkillDialog({ skill, onClose }: { skill: Skill; onClose: () => vo
     setError('');
     setDeleting(true);
     try {
-      const result = await api.delete<{ deleted?: boolean; error?: string }>(`/skills/${encodeURIComponent(skill.id)}`);
+      const result = await api.delete<{ deleted?: boolean; error?: string }>(`/skills/${encodeURIComponent(skill.id)}?${EVERY}`);
       if (!result.deleted) throw new Error(result.error || 'Skill was not removed');
       queryClient.invalidateQueries({ queryKey: ['skills'] });
       queryClient.invalidateQueries({ queryKey: ['skill-usage'] });
@@ -829,6 +847,24 @@ function DeleteSkillDialog({ skill, onClose }: { skill: Skill; onClose: () => vo
   );
 }
 
+/** Where the user's own skill applies; a change is saved at once and leaves its text alone. */
+function PlaceControl({ skill }: { skill: Skill }) {
+  const queryClient = useQueryClient();
+  const move = useMutation({
+    mutationFn: (workspaceId: string | null) => api.patch(`/skills/${encodeURIComponent(skill.id)}?${EVERY}`, { workspaceId }),
+    onSuccess: () => Promise.all(['skills', 'skill-usage', 'skill-proposals'].map(key => queryClient.invalidateQueries({ queryKey: [key] }))),
+  });
+  return <div className="text-sm">
+    <label htmlFor={`applies-to-${skill.id}`} className="section-label mb-2 block">Applies to</label>
+    <AppliesToSelect id={`applies-to-${skill.id}`} value={move.isPending ? move.variables : skill.workspaceId} disabled={move.isPending} onChange={id => move.mutate(id)}
+      className="max-w-full px-3 py-2 bg-surface-container-low border border-outline-variant rounded-lg text-on-surface" />
+    <p className="mt-1 text-xs text-on-surface-variant">
+      {skill.workspaceId === null ? 'Every chat and agent of yours can use it.' : 'Chats and agents of other workspaces do not see it.'}
+    </p>
+    {move.isError && <p role="alert" className="mt-1 text-error">{move.error.message}</p>}
+  </div>;
+}
+
 // --- Skill Card ---
 function SkillCard({
   skill,
@@ -873,6 +909,7 @@ function SkillCard({
         </button>
 
         <div className="flex flex-wrap items-center gap-2 wrap-anywhere">
+          <AppliesTo id={skill.workspaceId} />
           <span className={cn('px-2 py-0.5 text-xs rounded-full font-medium', getCategoryColor(skill.category))}>
             Category: {skill.category}
           </span>
@@ -916,6 +953,7 @@ function SkillCard({
 
       {expanded && (
         <div className="border-t border-outline-variant/10 p-4 space-y-4">
+          {skill.canMove && <PlaceControl skill={skill} />}
           {skill.mounted && <TopicAssignmentsPanel skillId={skill.id} />}
           {!!skill.sources?.length && <div className="text-xs text-on-surface-variant space-y-1">
             <h4 className="section-label">{skill.sources.length > 1 ? 'Sources (duplicates combined)' : 'Source'}</h4>
@@ -1013,6 +1051,10 @@ export default function SkillsPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
   const [topicFilter, setTopicFilter] = useState<string>('');
+  const { activeWorkspace } = useWorkspace();
+  const personalId = activeWorkspace?.kind === 'personal' ? activeWorkspace.id : null;
+  const show = useSearchParams().get('show');
+  const [placeFilter, setPlaceFilter] = useState<'all' | 'here' | 'only'>(show === 'here' ? 'here' : 'all');
   const [showCreate, setShowCreate] = useState(false);
   const [editingSkill, setEditingSkill] = useState<Skill | null>(null);
   const [deletingSkill, setDeletingSkill] = useState<Skill | null>(null);
@@ -1023,14 +1065,14 @@ export default function SkillsPage() {
   // page reads the same cache entry, so both store the answer as it comes.
   const { data: proposals } = useQuery({
     queryKey: ['skill-proposals'],
-    queryFn: () => api.get<ProposalList>('/skills/proposals'),
+    queryFn: () => api.get<ProposalList>(`/skills/proposals?${EVERY}`),
     refetchInterval: 60_000,
   });
   const pendingProposals = proposals?.proposals.length ?? 0;
 
   const { data, isLoading, error: skillsError } = useQuery({
-    queryKey: ['skills'],
-    queryFn: () => api.get<{ skills: Skill[] }>('/skills'),
+    queryKey: ['skills', 'all'],
+    queryFn: () => api.get<{ skills: Skill[] }>(`/skills?${EVERY}`),
   });
 
   const topicOptions = useTopicOptions();
@@ -1042,7 +1084,7 @@ export default function SkillsPage() {
     queryKey: ['skill-topic-assignments-all'],
     queryFn: async () => {
       try {
-        return await api.get('/skills/topics');
+        return await api.get(`/skills/topics?${EVERY}`);
       } catch {
         return { assignments: [] };
       }
@@ -1062,6 +1104,7 @@ export default function SkillsPage() {
   const categories = Array.from(new Set(skills.map((s) => s.category))).sort();
 
   const filtered = skills.filter((s) => {
+    if (placeFilter !== 'all' && s.workspaceId !== personalId && (placeFilter === 'only' || s.workspaceId !== null)) return false;
     if (categoryFilter && s.category !== categoryFilter) return false;
     if (topicFilter && !(activeTopicsBySkill.get(s.id) ?? []).includes(topicFilter)) return false;
     if (!searchQuery) return true;
@@ -1159,6 +1202,16 @@ export default function SkillsPage() {
             <option key={opt.value} value={opt.value}>{opt.label}</option>
           ))}
         </select>
+        <select
+          value={placeFilter}
+          onChange={(e) => setPlaceFilter(e.target.value as typeof placeFilter)}
+          aria-label="Filter by workspace"
+          className="max-w-full px-3 py-1.5 bg-surface-container border border-outline-variant/10 rounded-lg text-xs text-on-surface focus:ring-2 focus:ring-primary cursor-pointer"
+        >
+          <option value="all">Skills of any workspace</option>
+          <option value="here">Used in this workspace</option>
+          {personalId && <option value="only">Only for this workspace</option>}
+        </select>
         <div className="flex gap-1.5 flex-wrap">
           <button
             onClick={() => setCategoryFilter(null)}
@@ -1220,7 +1273,7 @@ export default function SkillsPage() {
       {deletingSkill && <DeleteSkillDialog skill={deletingSkill} onClose={() => setDeletingSkill(null)} />}
       {exchange === 'export' && <ExportSkillsDialog skills={filtered} onClose={() => setExchange(null)} />}
       {exchange === 'import' && <ImportSkillsDialog isAdmin={isAdmin} onClose={() => setExchange(null)} />}
-      {exchange === 'package' && <AgentPackageDialog skills={skills} isAdmin={isAdmin} onClose={() => setExchange(null)} />}
+      {exchange === 'package' && <AgentPackageDialog skills={skills.filter(s => s.workspaceId === null || s.workspaceId === personalId)} isAdmin={isAdmin} onClose={() => setExchange(null)} />}
     </div>
   );
 }

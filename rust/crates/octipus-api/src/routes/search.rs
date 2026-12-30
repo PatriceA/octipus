@@ -252,17 +252,15 @@ pub(crate) async fn search(
         workspace_rule("h.workspace_id", "$4")
     );
     let hooks = json_rows(db, &hooks_sql, &user.id, &pattern, lim, &ws);
-    let skills = json_rows(
-        db,
+    let skills_sql = format!(
         "SELECT json_build_object('id', id, 'name', name, 'description', description, 'category', category)::text
          FROM skills WHERE (is_system = true OR user_id::text = $1
              OR org_id IN (SELECT org_id FROM org_members WHERE user_id::text = $1))
+           AND {}
            AND (name ILIKE $2 OR description ILIKE $2) LIMIT $3",
-        &user.id,
-        &pattern,
-        lim,
-        &[],
+        workspace_rule("workspace_id", "$4")
     );
+    let skills = json_rows(db, &skills_sql, &user.id, &pattern, lim, &ws);
     let models = async {
         let rows = ModelRegistry::new(db.clone())
             .get_models_for_user(&user.id)

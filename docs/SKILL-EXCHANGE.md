@@ -72,6 +72,8 @@ Skills → **Export**, tick the skills, **Download**. Or
 
 - You export what you can see: system skills, your own and your
   organizations' (an administrator: any skill).
+- A bundle does not say which workspace a skill applied to. An imported skill
+  applies to all workspaces, and only the names of such skills collide with it.
 - Mounted skills are not exported. Their folder can hold scripts and other
   files a bundle has no room for; copy the folder instead.
 - **A server export is unsigned**, and says so. An Octipus holds no publisher

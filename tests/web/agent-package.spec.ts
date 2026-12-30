@@ -13,7 +13,7 @@ const preview = {
 };
 
 test('a package is read in full, and only what is ticked is installed', async ({ authenticatedPage: page }) => {
-  await page.route('**/api/skills', route => json(route, 200, { skills: [] }));
+  await page.route(/\/api\/skills(\?.*)?$/, route => json(route, 200, { skills: [] }));
   await page.route('**/api/agent-packages/preview', route => json(route, 200, preview));
   let sent: Record<string, unknown> | null = null;
   await page.route('**/api/agent-packages/install', route => {
@@ -40,7 +40,7 @@ test('a package is read in full, and only what is ticked is installed', async ({
 });
 
 test('sharing shows the warnings before the download', async ({ authenticatedPage: page }) => {
-  await page.route('**/api/skills', route => json(route, 200, { skills: [] }));
+  await page.route(/\/api\/skills(\?.*)?$/, route => json(route, 200, { skills: [] }));
   await page.route('**/api/hooks', route => json(route, 200, { hooks: [
     { id: 'h1', name: 'Month end', trigger: 'schedule', action: 'spawn_agent', triggerConfig: { cronExpression: '0 9 1 * *' } },
     { id: 'h2', name: 'Disk watch', trigger: 'schedule', action: 'spawn_agent', triggerConfig: { cronExpression: '* * * * *', watch: {} } },

@@ -4,11 +4,12 @@ The WebUI, TUI and TUI Editor share the same saved skill selection.
 
 - **Automatic:** normal discovery; the agent loads relevant skills on demand.
 - **Always:** your personal default for every chat. The full skill is loaded into the main agent and subagents, with instructions to apply it when relevant.
+- **Always in this workspace:** the same for the chats of one workspace of yours, so a shipped or shared skill can be on there only.
 - **This session:** loads the full skill only in this conversation. It survives restarts, compaction and `/clear`.
 
 A conversation that others read, such as a room, a shared space or a group channel, does not load your own selection.
 
-In the WebUI, open **Skills** above the chat timeline to select skills for the current session. Open **Skills** on the Skills management page to edit your defaults. Selecting Automatic in a chat overrides an Always default only for that chat; selecting Always clears that chat's override. Other sessions keep their explicit overrides.
+In the WebUI, open **Skills** above the chat timeline to select skills for the current session. Open **Skills** on the Skills management page to edit your defaults. Selecting Automatic in a chat overrides an Always default only for that chat; selecting Always clears that chat's override. Other sessions keep their explicit overrides. A chat's own choice comes first, then Always in its workspace, then Always. Always for every chat takes the place of Always for single workspaces, and the other way round.
 
 The same commands work in all three chat clients:
 
@@ -18,9 +19,11 @@ The same commands work in all three chat clients:
 /skills technical-writing always
 /skills technical-writing auto
 /skills technical-writing auto --global
+/skills technical-writing always --workspace
+/skills technical-writing auto --workspace
 ```
 
-Use the id shown by `/skills`, or an unambiguous skill name. `auto --global` removes the Always default; `auto` in a chat changes only that session. TUI clients can select skills before their first message.
+Use the id shown by `/skills`, or an unambiguous skill name. `auto --global` removes the Always default; `auto` in a chat changes only that session. `--workspace` means the workspace of the chat. When a skill of the workspace and one for all workspaces share a name, the name means the workspace's own. TUI clients can select skills before their first message.
 
 Changes apply to newly started turns and agents. Existing running agents keep their current instructions. Mounted SKILL.md files are selectable too. If a selected skill disappears from its source or becomes inaccessible, the next agent fails visibly; choose Automatic to remove the unavailable selection.
 
@@ -29,6 +32,16 @@ On the Skills page, **Remove from Octipus** removes a mounted or shared skill fr
 Multiple paths to the same physical SKILL.md (including junctions/symlinks) are combined, with all sources shown on the expanded card. Identical standalone copies are combined too. Same-name variants and separate directories with supporting assets remain distinct. Old source IDs remain aliases, so existing selections continue to work.
 
 The complete skill content is retained in system context across compaction. This guarantees loading, not perfect model compliance, and adds the full skill's token cost. Skill selection does not grant tool permissions.
+
+## Skills of one workspace
+
+A skill of your own applies to **All workspaces** or to one of your own workspaces, like a memory. Set it on the Skills page: expand the skill and choose under **Applies to**, or choose it when you create the skill. The change is saved at once and does not count as an edit of the skill's text. Existing and imported skills apply to all workspaces, and so do shipped, mounted and organization skills, whose place cannot be changed; set those to **Always in this workspace** instead.
+
+Chats of another workspace do not have the skill: it is not in the skill list an agent gets, not found by name, search, `/skills` or the skill tools, and never chosen by itself. Agents, threads, pipelines, routines and command-line agents follow the workspace of their conversation. A pipeline step that names a skill of another workspace fails and says so.
+
+When a skill moves to one workspace, choices for it in other workspaces and in their chats are removed. A skill learned from work in a workspace is suggested for that workspace; you can choose another place when you approve it. Two suggestions, or a suggestion and a skill, are merged only when they apply to the same place. Making a workspace skill part of an organization is refused until it applies to all workspaces.
+
+Deleting the workspace deletes its skills, suggestions and choices. The list shown before the deletion counts the skills and suggestions.
 
 ## Skills for pipeline steps
 

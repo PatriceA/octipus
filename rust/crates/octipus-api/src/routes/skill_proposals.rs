@@ -19,6 +19,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{AssertSqlSafe, PgPool};
 
+use octipus_rag::workspace_rule;
+
 use super::notes::{body_object, opt_str, rows};
 use super::skill_registry::is_external;
 use crate::AppState;
@@ -59,6 +61,27 @@ pub(crate) struct ApproveOptions<'a> {
     pub name: Option<&'a str>,
     pub system_prompt: Option<&'a str>,
     pub actor: Option<&'a str>,
+    /// Where the skill applies: absent as proposed, `Some(None)` to
+    /// everything, else to that workspace of the owner.
+    #[allow(clippy::option_option)] // absent, null or an id
+    pub workspace: Option<Option<&'a str>>,
+}
+
+/// The workspace a skill learned in `ws` is proposed for: `user`'s own
+/// personal one, else none (a shared space, no workspace).
+pub(crate) async fn place_of(
+    db: &PgPool,
+    user: &str,
+    ws: Option<&str>,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT id::text FROM workspaces
+          WHERE id::text = $1 AND user_id::text = $2 AND kind = 'personal'",
+    )
+    .bind(ws)
+    .bind(user)
+    .fetch_optional(db)
+    .await
 }
 
 /// `ApproveResult`: the skill written and its whole row (`record`, Drizzle's
@@ -76,8 +99,13 @@ impl From<sqlx::Error> for ApproveError {
 }
 
 /// `listPendingProposals(user, { order: 'surfaced' })`: oldest shown first,
-/// so a row number names the row the user read.
-pub(crate) async fn list_pending(db: &PgPool, user: &str) -> Result<Vec<Proposal>, sqlx::Error> {
+/// so a row number names the row the user read. Those of the workspace `ws`
+/// and of none.
+pub(crate) async fn list_pending(
+    db: &PgPool,
+    user: &str,
+    ws: Option<&str>,
+) -> Result<Vec<Proposal>, sqlx::Error> {
     type Row = (
         String,
         String,
@@ -87,12 +115,14 @@ pub(crate) async fn list_pending(db: &PgPool, user: &str) -> Result<Vec<Proposal
         Option<String>,
         Option<String>,
     );
-    let rows: Vec<Row> = sqlx::query_as(
+    let rows: Vec<Row> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT id::text, name, description, kind::text, exemplar_count, patch_old_text, patch_new_text
-           FROM skill_proposals WHERE status = 'pending' AND user_id = $1::uuid
+           FROM skill_proposals WHERE status = 'pending' AND user_id = $1::uuid AND {}
           ORDER BY (status = 'candidate'), coalesce(surfaced_at, created_at) ASC, created_at ASC, id ASC",
-    )
+        workspace_rule("workspace_id", "$2")
+    )))
     .bind(user)
+    .bind(ws)
     .fetch_all(db)
     .await?;
     Ok(rows
@@ -145,6 +175,7 @@ pub(crate) async fn approve(
     Ok(approved)
 }
 
+#[allow(clippy::too_many_lines)] // one transaction
 async fn promote(
     db: &PgPool,
     id: &str,
@@ -161,10 +192,11 @@ async fn promote(
         Option<String>,
         Option<String>,
         Option<String>,
+        Option<String>,
     );
     let row: Option<Row> = sqlx::query_as(
         "SELECT user_id::text, kind::text, name, description, draft_prompt_template,
-                target_skill_id, patch_old_text, patch_new_text, base_content_hash
+                target_skill_id, patch_old_text, patch_new_text, base_content_hash, workspace_id::text
            FROM skill_proposals
           WHERE id = $1::uuid AND status IN ('pending', 'candidate')
             AND ($2::uuid IS NULL OR user_id = $2::uuid) LIMIT 1",
@@ -173,19 +205,32 @@ async fn promote(
     .bind(user)
     .fetch_optional(db)
     .await?;
-    let Some((owner, kind, name, description, content, target, old, new, base)) = row else {
+    let Some((owner, kind, name, description, content, target, old, new, base, learned_in)) = row
+    else {
         return Ok(None);
     };
     if kind == "patch" {
-        if opts.name.is_some() || opts.system_prompt.is_some() {
+        if opts.name.is_some() || opts.system_prompt.is_some() || opts.workspace.is_some() {
             return Err(ApproveError::Refused(
                 "override",
-                "A patch proposal is approved as proposed; it takes no name or content override."
+                "A patch proposal is approved as proposed; it takes no name, content or workspace override."
                     .into(),
             ));
         }
         return apply_patch(db, id, &owner, target, old, new, base).await;
     }
+    let place = opts
+        .workspace
+        .map_or(learned_in, |chosen| chosen.map(str::to_owned));
+    if let Some(Some(ws)) = opts.workspace
+        && place_of(db, &owner, Some(ws)).await?.is_none()
+    {
+        return Err(ApproveError::Refused(
+            "workspace",
+            "Workspace not found".into(),
+        ));
+    }
+    let place = place.as_deref();
     let name = opts.name.map_or(name, str::to_owned);
     let content = opts.system_prompt.map_or(content, str::to_owned);
     // The owner's own words lock the skill against learning patches.
@@ -193,7 +238,7 @@ async fn promote(
         (opts.name.is_some() || opts.system_prompt.is_some()) && opts.actor == Some(owner.as_str());
     let normalized = normalize_skill_name(&name);
     let mut tx = db.begin().await?;
-    let duplicate = duplicate_of(&mut tx, &owner, &normalized).await?;
+    let duplicate = duplicate_of(&mut tx, &owner, &normalized, place).await?;
     if duplicate.as_ref().is_some_and(|(_, edited)| *edited) {
         return Err(ApproveError::Refused(
             "locked",
@@ -220,8 +265,8 @@ async fn promote(
         .fetch_optional(&mut *tx)
         .await?,
         None => sqlx::query_as(AssertSqlSafe(format!(
-            "INSERT INTO skills AS s (id, name, description, content, category, is_system, user_id, owner_edited_at)
-             VALUES ($1, $2, $3, $4, 'general', false, $5::uuid, CASE WHEN $6 THEN now() END)
+            "INSERT INTO skills AS s (id, name, description, content, category, is_system, user_id, owner_edited_at, workspace_id)
+             VALUES ($1, $2, $3, $4, 'general', false, $5::uuid, CASE WHEN $6 THEN now() END, $7::uuid)
              RETURNING s.id, s.name, {record}"
         )))
         .bind(uuid::Uuid::new_v4().to_string())
@@ -230,6 +275,7 @@ async fn promote(
         .bind(&content)
         .bind(&owner)
         .bind(owner_written)
+        .bind(place)
         .fetch_optional(&mut *tx)
         .await?,
     };
@@ -243,6 +289,7 @@ async fn promote(
     if !flip(&mut tx, id, &skill_id, "('pending', 'candidate')").await? {
         return Ok(None);
     }
+    follow_skill(&mut tx, &skill_id).await?;
     tx.commit().await?;
     tracing::info!(
         proposal_id = id,
@@ -257,26 +304,28 @@ async fn promote(
     }))
 }
 
-/// The owner's live skill whose normalized name is `normalized` (id, owner
-/// edited), looked up inside the transaction and held until commit: an
-/// owner edit landing meanwhile waits, and is not overwritten. A name
-/// normalizing to nothing never merges.
+/// The owner's live skill for the same `place` whose normalized name is
+/// `normalized` (id, owner edited), looked up inside the transaction and held
+/// until commit: an owner edit landing meanwhile waits, and is not
+/// overwritten. A name normalizing to nothing never merges.
 async fn duplicate_of(
     tx: &mut sqlx::PgConnection,
     owner: &str,
     normalized: &str,
+    place: Option<&str>,
 ) -> Result<Option<(String, bool)>, sqlx::Error> {
     if normalized.is_empty() {
         return Ok(None);
     }
     sqlx::query_as(
         "SELECT id, owner_edited_at IS NOT NULL FROM skills
-          WHERE user_id = $1::uuid AND archived_at IS NULL
+          WHERE user_id = $1::uuid AND archived_at IS NULL AND workspace_id IS NOT DISTINCT FROM $3::uuid
             AND trim(both '-' from lower(regexp_replace(name, '[^a-zA-Z0-9]+', '-', 'g'))) = $2
           LIMIT 1 FOR UPDATE",
     )
     .bind(owner)
     .bind(normalized)
+    .bind(place)
     .fetch_optional(tx)
     .await
 }
@@ -432,6 +481,24 @@ async fn flip(
     .fetch_optional(tx)
     .await?;
     Ok(flipped.is_some())
+}
+
+/// The proposals a skill came from say what it carries, so they are where the
+/// skill is: one that applies to everything stays when the workspace it was
+/// learned in is deleted.
+pub(crate) async fn follow_skill(
+    tx: &mut sqlx::PgConnection,
+    skill: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE skill_proposals p SET workspace_id = s.workspace_id FROM skills s
+          WHERE s.id = $1 AND p.promoted_skill_id = s.id
+            AND p.workspace_id IS DISTINCT FROM s.workspace_id",
+    )
+    .bind(skill)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// `applySkillPatch`: `content` with the one occurrence of `old` replaced.
@@ -654,7 +721,7 @@ fn owner_filter(principal: &Principal) -> Option<&str> {
 /// `toProposalViews` columns of a `skill_proposals` row (alias `p`), the
 /// nearest live skill (`sim_*`, `similarSkillsOf`) and, for a patch, its
 /// skill's current content (`withPatchContext`).
-const VIEW_SQL: &str = r#"SELECT json_build_object('id', p.id, 'userId', p.user_id,
+const VIEW_SQL: &str = r#"SELECT json_build_object('id', p.id, 'userId', p.user_id, 'workspaceId', p.workspace_id,
     'fingerprint', p.fingerprint, 'name', p.name, 'description', p.description,
     'draftPromptTemplate', p.draft_prompt_template, 'exemplarCount', p.exemplar_count,
     'lastExemplarAt', to_char(p.last_exemplar_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
@@ -673,6 +740,7 @@ LEFT JOIN LATERAL (
   SELECT k.id, k.name, 1 - (k.description_embedding <=> p.embedding) AS similarity
     FROM skills k
    WHERE (k.user_id = p.user_id OR k.is_system = true) AND k.archived_at IS NULL
+     AND (k.workspace_id IS NULL OR k.workspace_id = p.workspace_id)
      AND k.description_embedding IS NOT NULL
      AND vector_dims(k.description_embedding) = vector_dims(p.embedding)
    ORDER BY k.description_embedding <=> p.embedding LIMIT 1
@@ -752,8 +820,9 @@ async fn related_similarity(state: &AppState) -> f64 {
 }
 
 /// `GET /api/skills/proposals`: the open proposals (candidates too with
-/// `include=candidates`) and the candidate count. Any other `include` value
-/// is a 422.
+/// `include=candidates`) and the candidate count, of the selected workspace
+/// and of none, or of every workspace with `allWorkspaces=true`. Any other
+/// `include` value is a 422.
 pub(crate) async fn list_route(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
@@ -766,6 +835,7 @@ pub(crate) async fn list_route(
         Some(_) => return Err(Failure::Validation("query".into())),
     };
     let owner = owner_filter(&principal);
+    let ws = super::skills::reach(&principal, query.as_deref());
     let db = state.db()?;
     let statuses: &[&str] = if candidates {
         &["pending", "candidate"]
@@ -774,17 +844,22 @@ pub(crate) async fn list_route(
     };
     let found: Vec<ViewRow> = sqlx::query_as(AssertSqlSafe(format!(
         "{VIEW_SQL} WHERE p.status::text = ANY($1) AND ($2::uuid IS NULL OR p.user_id = $2::uuid)
-          ORDER BY (p.status = 'candidate'), p.exemplar_count DESC, p.created_at ASC, p.id ASC"
+            AND {}
+          ORDER BY (p.status = 'candidate'), p.exemplar_count DESC, p.created_at ASC, p.id ASC",
+        workspace_rule("p.workspace_id", "$3")
     )))
     .bind(statuses)
     .bind(owner)
+    .bind(&ws)
     .fetch_all(db)
     .await?;
-    let count: i64 = sqlx::query_scalar(
+    let count: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT count(*) FROM skill_proposals
-          WHERE status = 'candidate' AND ($1::uuid IS NULL OR user_id = $1::uuid)",
-    )
+          WHERE status = 'candidate' AND ($1::uuid IS NULL OR user_id = $1::uuid) AND {}",
+        workspace_rule("workspace_id", "$2")
+    )))
     .bind(owner)
+    .bind(&ws)
     .fetch_one(db)
     .await?;
     let proposals = views(found, related_similarity(&state).await)?;
@@ -821,7 +896,8 @@ pub(crate) async fn bulk_reject_route(
 }
 
 /// `POST /api/skills/proposals/{id}/approve`: optional body `{ name?,
-/// systemPrompt? }` (an empty body is none). `skill` is the whole row the
+/// systemPrompt?, workspaceId? }` (an empty body is none; `workspaceId: null`
+/// makes the skill apply to everything). `skill` is the whole row the
 /// approval wrote; a refusal keeps the proposal pending and says why.
 pub(crate) async fn approve_route(
     State(state): State<Arc<AppState>>,
@@ -838,6 +914,7 @@ pub(crate) async fn approve_route(
         name: opt_str(&b, "name")?,
         system_prompt: opt_str(&b, "systemPrompt")?,
         actor: principal.user.as_ref().map(|u| u.id.as_str()),
+        workspace: super::skills::place(&b)?,
     };
     match approve(state.db()?, &id, owner_filter(&principal), &opts).await {
         Ok(None) => Ok(Reply::status(
@@ -851,10 +928,10 @@ pub(crate) async fn approve_route(
             })))
         }
         Err(ApproveError::Refused(code, error)) => Ok(Reply::status(
-            if code == "override" {
-                StatusCode::BAD_REQUEST
-            } else {
-                StatusCode::CONFLICT
+            match code {
+                "override" => StatusCode::BAD_REQUEST,
+                "workspace" => StatusCode::NOT_FOUND,
+                _ => StatusCode::CONFLICT,
             },
             json!({ "error": error, "code": code }),
         )),

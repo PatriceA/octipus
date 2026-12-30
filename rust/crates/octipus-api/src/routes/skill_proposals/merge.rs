@@ -52,6 +52,9 @@ Never rename the skill."#;
 pub(super) struct Row {
     pub(super) id: String,
     pub(super) user_id: String,
+    /// The workspace it was learned in; its texts are only merged with others
+    /// of the same one.
+    pub(super) workspace_id: Option<String>,
     pub(super) status: String,
     pub(super) kind: String,
     pub(super) name: String,
@@ -77,10 +80,13 @@ pub(super) type RowTuple = (
     String,
     Option<String>,
     i32,
+    Option<String>,
 );
 
-pub(super) const ROW_SQL: &str = "SELECT id::text, user_id::text, status::text, kind::text, name, description,
-    draft_prompt_template, signal, source_refs::text, source_ref, exemplar_count FROM skill_proposals";
+pub(super) const ROW_SQL: &str =
+    "SELECT id::text, user_id::text, status::text, kind::text, name, description,
+    draft_prompt_template, signal, source_refs::text, source_ref, exemplar_count,
+    workspace_id::text FROM skill_proposals";
 
 pub(super) fn row(t: RowTuple) -> Row {
     Row {
@@ -95,6 +101,7 @@ pub(super) fn row(t: RowTuple) -> Row {
         source_refs: serde_json::from_str(&t.8).unwrap_or_default(),
         source_ref: t.9,
         exemplar_count: t.10,
+        workspace_id: t.11,
         learned: None,
     }
 }
@@ -218,6 +225,12 @@ async fn merge_proposals(
     }
     if r.user_id != target.user_id {
         return refuse("owner", "The two proposals belong to different users.");
+    }
+    if r.workspace_id != target.workspace_id {
+        return refuse(
+            "workspace",
+            "The two proposals were learned in different workspaces. Approve or reject them one by one.",
+        );
     }
     for p in [r, target] {
         if !is_open(&p.status) {
@@ -562,8 +575,7 @@ async fn ask_merge_model(
         MERGE_PROMPT,
         input,
         &target.user_id,
-        // A proposed skill belongs to the user, not to a workspace.
-        None,
+        target.workspace_id.as_deref(),
         "skill-proposal-merge",
         &target.id,
         carries,

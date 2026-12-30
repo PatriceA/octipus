@@ -117,7 +117,8 @@ Skills are domain knowledge documents (markdown with principles, best practices,
 Skill discovery picks the skills listed in a
 specialist's (`spawnWorker`) or swarm child's index from the task text. Two
 kinds of skill are candidates; an archived skill (`archived_at` set) is
-neither:
+neither, and a skill of one workspace is one only in the conversations of that
+workspace ([skills of one workspace](skill-selection.md#skills-of-one-workspace)):
 
 - **Assigned**: an active `skill_topic_assignments` row for the agent's role,
   or for the lane that role resolves to. The assignment UI lists lanes, so an
@@ -237,7 +238,9 @@ covers it ([the life of a skill proposal](SESSION-LEARNING.md#the-life-of-a-skil
 proposal. It branches on `kind`:
 
 - `kind = 'skill'` → inserts a row into the `skills` table (a distilled
-  procedure), or merges into the same-named skill. The skill has no topic
+  procedure), or merges into the same-named skill of the same workspace. It is
+  for the workspace the proposal was learned in, unless you choose another place.
+  The skill has no topic
   assignment, so it is a learned skill ([Skill discovery](#skill-discovery)):
   a candidate for every role of the approving user and for their root turn,
   with no further step. Its description embedding is computed right after the

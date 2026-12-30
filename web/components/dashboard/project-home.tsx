@@ -69,7 +69,7 @@ function Home({ workspaceId, name }: { workspaceId: string; name: string }) {
       {panel('threads', <ProjectThreads workspaceId={workspaceId} threads={threads} onMore={limit < THREADS_LIMIT.max ? () => setLimit(THREADS_LIMIT.max) : undefined} />)}
     </div>
     <nav aria-label="More in this workspace" className="project-links">
-      <Link href="/tasks">To-dos</Link><Link href="/companion">Goals &amp; reports</Link><Link href="/agents">Activity &amp; system details</Link><Link href="/settings?tab=usage">Usage &amp; budgets</Link>
+      <Link href="/tasks">To-dos</Link><Link href="/companion">Goals &amp; reports</Link><Link href="/skills?show=here">Skills</Link><Link href="/agents">Activity &amp; system details</Link><Link href="/settings?tab=usage">Usage &amp; budgets</Link>
     </nav>
   </div>;
 }

@@ -1473,7 +1473,8 @@ async fn root_setup(
     } else {
         crate::workspace_project::instructions(&db, &session_id).await?
     };
-    let selected_skills = if email || group || remote.is_some() || briefing || companion.maintenance {
+    let selected_skills = if email || group || remote.is_some() || briefing || companion.maintenance
+    {
         String::new()
     } else {
         crate::selected_skills::block(&state, &user, &session_id, &[]).await?

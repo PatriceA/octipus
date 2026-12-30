@@ -1,0 +1,167 @@
+import AxeBuilder from '@axe-core/playwright';
+import type { Page } from '@playwright/test';
+import type { SkillProposalView } from '../../src/shared/skill-proposals';
+import { json } from './fixtures/api-stubs';
+import { expect, test } from './fixtures/auth';
+import { stubGateway } from './fixtures/gateway';
+import { openProject, threadList } from './fixtures/threads';
+
+/** Where a skill applies: everywhere, or in one workspace. Solar map is selected. */
+
+const skill = (id: string, name: string, workspaceId: string | null, more: object = {}) => ({
+  id, name, category: 'general', description: `How to ${name.toLowerCase()}`, content: `# ${name}`, principles: [], bestPractices: [],
+  antiPatterns: [], frameworks: [], isSystem: false, workspaceId, canMove: true, mounted: false, canEdit: true, canDelete: true, removeOnly: false, ...more,
+});
+const phone = { width: 360, height: 780 };
+const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+
+async function open(page: Page) {
+  await openProject(page);
+  const skills = [skill('s-merge', 'Merge requests', 'ws-solar'), skill('s-water', 'Water the plants', 'ws-garden'), skill('s-write', 'Write plainly', null),
+    skill('s-shared', 'Refactor code', null, { isSystem: true, canMove: false, canEdit: false, removeOnly: true })];
+  const sent: { method: string; path: string; body: unknown }[] = [];
+  const asked: string[] = [];
+  await page.route(/\/api\/skills(\?.*)?$/, route => {
+    if (route.request().method() === 'POST') {
+      sent.push({ method: 'POST', path: '/api/skills', body: route.request().postDataJSON() });
+      return json(route, 201, { id: 'new' });
+    }
+    asked.push(new URL(route.request().url()).search);
+    return json(route, 200, { skills });
+  });
+  await page.route(/\/api\/skills\/s-/, route => {
+    const body = route.request().postDataJSON() as { workspaceId: string | null };
+    const url = new URL(route.request().url());
+    sent.push({ method: route.request().method(), path: url.pathname + url.search, body });
+    skills.find(s => url.pathname.endsWith(s.id))!.workspaceId = body.workspaceId;
+    return json(route, 200, {});
+  });
+  return { sent, asked };
+}
+const names = (page: Page) => page.getByRole('main').getByRole('heading', { level: 3 });
+
+for (const [name, size] of [['desktop', { width: 1280, height: 900 }], ['phone', phone]] as const) {
+  test(`the skills page shows where a skill applies and changes it on a ${name}`, async ({ authenticatedPage: page }) => {
+    await page.setViewportSize(size);
+    const { sent, asked } = await open(page);
+    await page.goto('/skills');
+    await expect(names(page)).toHaveText(['Merge requests', 'Water the plants', 'Write plainly', 'Refactor code']);
+    expect(asked[0]).toBe('?allWorkspaces=true');
+    const main = page.getByRole('main');
+    await expect(main.getByTitle('Used only in this one workspace')).toHaveText(['This workspace', 'Only in Garden']);
+    await expect(main.getByTitle('Used in every workspace')).toHaveCount(2);
+
+    // A shared skill has no place to choose.
+    await page.getByRole('button', { name: /^Refactor code/ }).click();
+    await expect(page.getByLabel('Applies to')).toHaveCount(0);
+    await page.getByRole('button', { name: /^Refactor code/ }).click();
+
+    await page.getByRole('button', { name: /^Merge requests/ }).click();
+    const place = page.getByLabel('Applies to');
+    await expect(place).toHaveValue('ws-solar');
+    await expect(place.locator('option')).toHaveText(['All workspaces', 'Only in Default', 'This workspace', 'Only in Garden']);
+    await expect(page.getByText('Chats and agents of other workspaces do not see it.')).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath(`skills-${name}.png`), fullPage: true });
+    await place.selectOption({ label: 'All workspaces' });
+    await expect(page.getByText('Every chat and agent of yours can use it.')).toBeVisible();
+    await expect(main.getByTitle('Used in every workspace')).toHaveCount(3);
+    expect(sent).toEqual([{ method: 'PATCH', path: '/api/skills/s-merge?allWorkspaces=true', body: { workspaceId: null } }]);
+    expect(await fits(page)).toBe(true);
+    expect((await new AxeBuilder({ page }).include('main').withRules(['label', 'select-name', 'button-name']).analyze()).violations).toEqual([]);
+  });
+
+  test(`a suggested skill is for the workspace it was learned in, unless the user says otherwise, on a ${name}`, async ({ authenticatedPage: page }) => {
+    await page.setViewportSize(size);
+    await open(page);
+    const now = '2026-12-28T10:00:00Z';
+    const proposal = (id: string, workspaceId: string | null, kind: SkillProposalView['kind'] = 'skill'): SkillProposalView => ({
+      id, name: id, userId: 'e2e-user-id', workspaceId, fingerprint: id, description: `About ${id}`, draftPromptTemplate: `# ${id}`, exemplarCount: 1, lastExemplarAt: now,
+      kind, sourceRef: null, status: 'pending', createdAt: now, targetSkillId: null, patchOldText: null, patchNewText: null, baseContentHash: null,
+      promotedSkillId: null, sourceRefs: [], sessionCount: 1, signal: 'procedure', previousDraft: null, surfacedAt: now, mergedIntoId: null, similarSkill: null,
+    });
+    await page.route(/\/api\/skills\/proposals(\?.*)?$/, route => json(route, 200, {
+      proposals: [proposal('release-steps', 'ws-solar'), proposal('panel-check', 'ws-solar'), proposal('watering', 'ws-garden'), proposal('typo-fix', null, 'patch')], candidateCount: 0 }));
+    const approved: unknown[] = [];
+    await page.route('**/api/skills/proposals/*/approve', route => {
+      approved.push(route.request().postDataJSON());
+      return json(route, 200, { ok: true });
+    });
+    await page.goto('/skills/proposals');
+    const card = (id: string) => page.getByRole('article', { name: id, exact: true });
+    await expect(card('release-steps').getByTitle('Used only in this one workspace')).toHaveText('This workspace');
+    await expect(card('watering').getByTitle('Used only in this one workspace')).toHaveText('Only in Garden');
+    // Only those of one place are merged.
+    await expect(card('release-steps').getByLabel('Merge release-steps into').locator('option')).toHaveText(['Merge into…', 'panel-check']);
+    await expect(card('watering').getByLabel('Merge watering into')).toHaveCount(0);
+    await expect(card('typo-fix').getByLabel('Where typo-fix applies')).toHaveCount(0);
+    await page.screenshot({ path: test.info().outputPath(`suggestions-${name}.png`), fullPage: true });
+    await card('release-steps').getByRole('button', { name: 'Approve' }).click();
+    await expect.poll(() => approved).toEqual([{}]);
+    await card('watering').getByLabel('Where watering applies').selectOption({ label: 'All workspaces' });
+    await card('watering').getByRole('button', { name: 'Approve' }).click();
+    await expect.poll(() => approved).toEqual([{}, { workspaceId: null }]);
+    expect(await fits(page)).toBe(true);
+  });
+}
+
+test('a refused move is said and the skill stays where it was', async ({ authenticatedPage: page }) => {
+  await open(page);
+  await page.route(/\/api\/skills\/s-write/, route => json(route, 409, { error: 'It is being deleted' }));
+  await page.goto('/skills');
+  await page.getByRole('button', { name: /^Write plainly/ }).click();
+  await page.getByLabel('Applies to').selectOption('ws-solar');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('It is being deleted');
+  await expect(page.getByLabel('Applies to')).toHaveValue('');
+});
+
+test('a new skill can be made for one workspace', async ({ authenticatedPage: page }) => {
+  const { sent } = await open(page);
+  await page.goto('/skills');
+  await page.getByRole('button', { name: 'Create Skill' }).click();
+  await page.getByPlaceholder('Skill name').fill('Panel check');
+  await page.getByLabel('Applies to').selectOption('ws-garden');
+  await page.getByPlaceholder(/# My Skill/).fill('# Panel check');
+  await page.locator('form').getByRole('button', { name: 'Create Skill' }).click();
+  await expect.poll(() => sent).toHaveLength(1);
+  expect(sent[0].body).toMatchObject({ name: 'Panel check', workspaceId: 'ws-garden' });
+});
+
+test('the project home leads to the skills used in this workspace', async ({ authenticatedPage: page }) => {
+  await stubGateway(page);
+  await open(page);
+  await page.route('**/api/companion/settings', route => json(route, 200, { enabled: true, supervisorSessionId: 'controller', modelName: 'Steady', autonomy: 'coordinate', revision: 1 }));
+  await page.route('**/api/sessions/controller/messages?*', route => json(route, 200, { messages: [] }));
+  await page.route('**/api/companion/threads?*', route => json(route, 200, threadList([])));
+  await page.goto('/');
+  await page.getByRole('navigation', { name: 'More in this workspace' }).getByRole('link', { name: 'Skills' }).click();
+  await expect(names(page)).toHaveText(['Merge requests', 'Write plainly', 'Refactor code']);
+  await page.getByLabel('Filter by workspace').selectOption('only');
+  await expect(names(page)).toHaveText(['Merge requests']);
+  await page.getByLabel('Filter by workspace').selectOption('all');
+  await expect(names(page)).toHaveCount(4);
+});
+
+test('Always can be set for one workspace', async ({ authenticatedPage: page }) => {
+  await open(page);
+  const entry = (id: string, name: string, more: object = {}) => ({ id, name, description: '', mode: 'automatic', available: true, workspaceId: null,
+    alwaysEverywhere: false, alwaysWorkspaceIds: [] as string[], ...more });
+  const skills = [entry('s-shared', 'Refactor code', { alwaysWorkspaceIds: ['ws-garden'] }), entry('s-merge', 'Merge requests', { workspaceId: 'ws-solar' })];
+  const sent: unknown[] = [];
+  await page.route('**/api/skills/usage**', route => {
+    if (route.request().method() === 'GET') return json(route, 200, { skills });
+    sent.push(route.request().postDataJSON());
+    Object.assign(skills[0], { mode: 'always', alwaysWorkspaceIds: ['ws-garden', 'ws-solar'] });
+    return json(route, 200, { saved: true });
+  });
+  await page.goto('/skills');
+  await page.getByRole('main').getByRole('button', { name: /^▸ Skills/ }).click();
+  const shared = page.getByLabel('Refactor code', { exact: true });
+  await expect(page.getByText('Always on in Garden')).toBeVisible();
+  await expect(shared).toHaveValue('automatic');
+  await shared.selectOption({ label: 'Always in this workspace' });
+  await expect(shared).toHaveValue('workspace');
+  expect(sent).toEqual([{ skillId: 's-shared', mode: 'always', workspaceId: 'ws-solar' }]);
+  // A skill of one workspace cannot be on in all of them.
+  await expect(page.getByLabel('Merge requests', { exact: true }).locator('option')).toHaveText(['Automatic', 'Always in this workspace']);
+  await page.screenshot({ path: test.info().outputPath('always.png') });
+});

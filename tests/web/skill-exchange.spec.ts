@@ -2,14 +2,14 @@ import { json } from './fixtures/api-stubs';
 import { expect, test } from './fixtures/auth';
 
 const own = { id: 'own-1', name: 'Release notes', category: 'writing', description: 'Write release notes', content: 'Lead with the change.',
-  principles: [], bestPractices: [], antiPatterns: [], frameworks: [], isSystem: false, mounted: false, canEdit: true, canDelete: true, removeOnly: false };
+  principles: [], bestPractices: [], antiPatterns: [], frameworks: [], isSystem: false, workspaceId: null, mounted: false, canEdit: true, canDelete: true, removeOnly: false };
 const mounted = { ...own, id: 'external:agents-user:pdf:SKILL', name: 'PDF tools', description: 'Mounted', mounted: true, isSystem: true };
 
 const bundle = { format: 'octipus-skill-bundle', version: 1, contentHash: `sha256:${'a'.repeat(64)}`, signature: null,
   skills: [{ name: 'Release notes', category: 'writing', description: 'Write release notes', content: 'Lead with the change.', principles: [], bestPractices: [], antiPatterns: [], frameworks: [] }] };
 
 test('export downloads a bundle of the chosen skills; mounted skills are not offered', async ({ authenticatedPage: page }) => {
-  await page.route('**/api/skills', route => json(route, 200, { skills: [own, mounted] }));
+  await page.route(/\/api\/skills(\?.*)?$/, route => json(route, 200, { skills: [own, mounted] }));
   let asked = '';
   await page.route('**/api/skills/exchange/export*', route => {
     asked = new URL(route.request().url()).searchParams.get('ids') ?? '';
@@ -28,7 +28,7 @@ test('export downloads a bundle of the chosen skills; mounted skills are not off
 });
 
 test('import previews the full content and the collision, and installs only the explicit choice', async ({ authenticatedPage: page }) => {
-  await page.route('**/api/skills', route => json(route, 200, { skills: [own] }));
+  await page.route(/\/api\/skills(\?.*)?$/, route => json(route, 200, { skills: [own] }));
   let installed: Record<string, unknown> | null = null;
   await page.route('**/api/skills/exchange/preview', route => json(route, 200, {
     source: 'bundle', url: null, contentHash: bundle.contentHash, installable: true, refusal: null,
@@ -61,7 +61,7 @@ test('import previews the full content and the collision, and installs only the 
 });
 
 test('a bundle the trust settings refuse cannot be installed', async ({ authenticatedPage: page }) => {
-  await page.route('**/api/skills', route => json(route, 200, { skills: [] }));
+  await page.route(/\/api\/skills(\?.*)?$/, route => json(route, 200, { skills: [] }));
   await page.route('**/api/skills/exchange/preview', route => json(route, 200, {
     source: 'skill_md', url: null, contentHash: bundle.contentHash, installable: false,
     refusal: 'Not signed; plugins.requireSignature accepts only bundles signed by a trusted publisher',

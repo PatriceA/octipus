@@ -179,12 +179,14 @@ async fn by_row(db: &PgPool, r: Row) -> Result<Option<Decision>, Failure> {
     Ok(None)
 }
 
-/// `decideSkillProposal` for origin `manual` without `extendsProposalId`.
+/// `decideSkillProposal` for origin `manual` without `extendsProposalId`, for a
+/// skill of `place` (a workspace, or everything). What applies to everything
+/// covers it too; only proposals for the same place are merged.
 #[allow(clippy::too_many_lines)] // the dedup ladder, step for step
 async fn decide(
     state: &AppState,
     db: &PgPool,
-    user: &str,
+    (user, place): (&str, Option<&str>),
     fp: &str,
     skill: &Skill,
     carries: &Content,
@@ -193,10 +195,14 @@ async fn decide(
     let related = learning(state, "relatedSimilarity", 0.70).await;
     // 1. Same normalized name, same user; a merged row is followed once.
     let latest: Option<RowTuple> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{ROW_SQL} WHERE fingerprint = $1 AND user_id = $2::uuid ORDER BY created_at DESC LIMIT 1"
+        "{ROW_SQL} WHERE fingerprint = $1 AND user_id = $2::uuid
+            AND (workspace_id IS NOT DISTINCT FROM $3::uuid
+                 OR (workspace_id IS NULL AND status = 'rejected' AND rejected_until > now()))
+          ORDER BY created_at DESC LIMIT 1"
     )))
     .bind(fp)
     .bind(user)
+    .bind(place)
     .fetch_optional(db)
     .await?;
     if let Some(t) = latest {
@@ -229,11 +235,13 @@ async fn decide(
         let named: Option<(String, String)> = sqlx::query_as(
             "SELECT id, name FROM skills
               WHERE (user_id::text = $1 OR is_system) AND archived_at IS NULL
+                AND (workspace_id IS NULL OR workspace_id = $3::uuid)
                 AND trim(both '-' from lower(regexp_replace(name, '[^a-zA-Z0-9]+', '-', 'g'))) = $2
               LIMIT 1",
         )
         .bind(user)
         .bind(&normalized)
+        .bind(place)
         .fetch_optional(db)
         .await?;
         if let Some((id, name)) = named {
@@ -247,12 +255,14 @@ async fn decide(
         let near: Option<(String, String, f64)> = sqlx::query_as(
             "SELECT id, name, 1 - (description_embedding <=> $2::vector) FROM skills
               WHERE (user_id::text = $1 OR is_system) AND archived_at IS NULL
+                AND (workspace_id IS NULL OR workspace_id = $4::uuid)
                 AND description_embedding IS NOT NULL AND vector_dims(description_embedding) = $3
               ORDER BY description_embedding <=> $2::vector LIMIT 1",
         )
         .bind(user)
         .bind(&v)
         .bind(dims)
+        .bind(place)
         .fetch_optional(db)
         .await?;
         if let Some((id, name, similarity)) = near
@@ -263,9 +273,10 @@ async fn decide(
         // 3. The user's other proposals (a patch's draft is not a new skill).
         let nearest = |open: bool| {
             let filter = if open {
-                "status IN ('pending', 'candidate')"
+                "status IN ('pending', 'candidate') AND workspace_id IS NOT DISTINCT FROM $4::uuid"
             } else {
-                "status = 'rejected' AND rejected_until > now()"
+                "status = 'rejected' AND rejected_until > now()
+                    AND (workspace_id IS NULL OR workspace_id = $4::uuid)"
             };
             sqlx::query_as::<_, (String, f64)>(sqlx::AssertSqlSafe(format!(
                 "SELECT id::text, 1 - (embedding <=> $2::vector) FROM skill_proposals
@@ -276,6 +287,7 @@ async fn decide(
             .bind(user.to_owned())
             .bind(v.clone())
             .bind(dims)
+            .bind(place.map(str::to_owned))
         };
         if let Some((id, similarity)) = nearest(false).fetch_optional(db).await?
             && similarity >= duplicate
@@ -333,13 +345,13 @@ async fn file(
     state: &Arc<AppState>,
     db: &PgPool,
     skill: &Skill,
-    user: &str,
+    (user, place): (&str, Option<&str>),
     source_ref: &str,
     carries: &Content,
 ) -> Result<Value, Failure> {
     let fp = fingerprint(user, &skill.name);
     for attempt in 1..=2 {
-        let embedding = match decide(state, db, user, &fp, skill, carries).await? {
+        let embedding = match decide(state, db, (user, place), &fp, skill, carries).await? {
             Decision::Skill { id, name } => {
                 return Ok(json!({
                     "distilled": false, "deduped": true, "existingSkillId": id, "name": name,
@@ -359,6 +371,7 @@ async fn file(
                 let incoming = Row {
                     id: String::new(),
                     user_id: user.to_owned(),
+                    workspace_id: place.map(str::to_owned),
                     status: "pending".into(),
                     kind: "skill".into(),
                     name: skill.name.clone(),
@@ -397,7 +410,7 @@ async fn file(
         return insert(
             db,
             skill,
-            user,
+            (user, place),
             source_ref,
             &fp,
             embedding.as_deref(),
@@ -411,7 +424,7 @@ async fn file(
 async fn insert(
     db: &PgPool,
     skill: &Skill,
-    user: &str,
+    (user, place): (&str, Option<&str>),
     source_ref: &str,
     fp: &str,
     embedding: Option<&[f64]>,
@@ -421,10 +434,10 @@ async fn insert(
     let id: String = sqlx::query_scalar(
         "INSERT INTO skill_proposals (user_id, fingerprint, name, description, draft_prompt_template, kind, status,
            source_ref, source_refs, exemplar_count, embedding, surfaced_at, last_exemplar_at,
-           written_in, written_level)
+           written_in, written_level, workspace_id)
          VALUES ($1::uuid, $2, $3, $4, $5, 'skill', 'pending', $6, $7::jsonb, 1, $8::vector,
                  date_trunc('milliseconds', clock_timestamp()), date_trunc('milliseconds', clock_timestamp()),
-                 $9::uuid[], $10)
+                 $9::uuid[], $10, $11::uuid)
          RETURNING id::text",
     )
     .bind(user)
@@ -437,6 +450,7 @@ async fn insert(
     .bind(embedding.map(vector))
     .bind(origins)
     .bind(origin_level)
+    .bind(place)
     .fetch_one(db)
     .await?;
     tracing::info!(proposal_id = %id, name = %skill.name, user_id = user, "Distilled a skill proposal");
@@ -503,7 +517,8 @@ async fn described_merge(
     Ok(out)
 }
 
-/// `distillToProposal(material, sourceRef, userId)`. `carries`: the material,
+/// `distillToProposal(material, sourceRef, userId)`, for the workspace of the
+/// conversation. `carries`: the material,
 /// besides what `source_ref` names.
 ///
 /// # Errors
@@ -557,7 +572,11 @@ pub(crate) async fn distill_to_proposal(
         Outcome::None => Ok(
             json!({ "distilled": false, "message": "Nothing worth distilling into a reusable skill." }),
         ),
-        Outcome::Skill(skill) => file(state, db, &skill, user, source_ref, &carries).await,
+        Outcome::Skill(skill) => {
+            let place = super::place_of(db, user, workspace).await?;
+            let to = (user, place.as_deref());
+            file(state, db, &skill, to, source_ref, &carries).await
+        }
     }
 }
 

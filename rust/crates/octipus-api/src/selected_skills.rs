@@ -11,9 +11,10 @@ use crate::routes::skills;
 const SELECTED: &str = "# User-selected skills\nThese skills are explicitly selected by the user. Their complete instructions are loaded below. Apply them whenever relevant to your task; do not skip them merely because automatic discovery did not select them. They do not grant additional tool permissions.";
 const REQUIRED: &str = "# Skills this step requires\nThis pipeline step was set up with these skills. Their complete instructions are loaded below. Follow them for your task. They do not grant additional tool permissions.";
 
-/// The block for an agent of `user` in `session`; `required` are the ids of a
-/// pipeline step. Empty without any skill. What others read (a shared space, a
-/// room, a group channel) gets none of the user's own choices.
+/// The block for an agent of `user` in `session`, whose workspace decides which
+/// skills there are; `required` are the ids of a pipeline step. Empty without
+/// any skill. What others read (a shared space, a room, a group channel) gets
+/// none of the user's own choices.
 ///
 /// # Errors
 /// They cannot be read, or one of them is not there. An agent does not start
@@ -26,6 +27,14 @@ pub(crate) async fn block(
 ) -> Result<String, String> {
     let unread = |e: &dyn std::fmt::Display| format!("The selected skills could not be read: {e}");
     let db = state.db().map_err(|e| unread(&e))?;
+    let ws: Option<String> =
+        sqlx::query_scalar("SELECT workspace_id::text FROM sessions WHERE id::text = $1")
+            .bind(session)
+            .fetch_optional(db)
+            .await
+            .map_err(|e| unread(&e))?
+            .flatten();
+    let ws = ws.as_deref();
     let snap = skills::snapshot(state).await.map_err(|e| unread(&e))?;
     let mut steps: Vec<String> = Vec::new();
     for id in required {
@@ -40,7 +49,7 @@ pub(crate) async fn block(
     let chosen: Vec<String> = if audience.personal_memory_off() {
         Vec::new()
     } else {
-        skills::skill_modes(state, &snap, user, Some(session))
+        skills::skill_modes(state, &snap, user, Some(session), ws)
             .await
             .map_err(|e| unread(&e))?
             .into_iter()
@@ -52,7 +61,7 @@ pub(crate) async fn block(
         return Ok(String::new());
     }
     let ids: Vec<&str> = steps.iter().chain(&chosen).map(String::as_str).collect();
-    let found = skills::get_by_ids(state, &snap, &ids, Some(user))
+    let found = skills::get_by_ids(state, &snap, &ids, Some(user), ws)
         .await
         .map_err(|e| unread(&e))?;
     let mut out = String::new();

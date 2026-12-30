@@ -214,7 +214,7 @@ pub(crate) async fn run(c: &Caller, state: &Arc<AppState>, args: &Value) -> Resu
             "Script execution requires this skill to be assigned to the agent role.".into(),
         );
     }
-    let root = bundle_root(state, &c.user_id, &skill_id).await?;
+    let root = bundle_root(state, &c.user_id, c.workspace_id.as_deref(), &skill_id).await?;
     let entry = resolve_in_bundle(&root, &script)?;
     if !entry.is_file() {
         return Err("Skill script must be a file.".into());

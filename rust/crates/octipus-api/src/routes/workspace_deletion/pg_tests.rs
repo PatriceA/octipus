@@ -167,7 +167,9 @@ fn special(s: Scope, table: &str, column: &str) -> Option<String> {
         ("session_settle_log", "action") => q("clean_worktrees"),
         ("session_settle_log", "outcome") => q("done"),
         ("sessions", "context") => q(r#"{"private":"text"}"#),
+        ("skill_selections", "scope") if s.kind.is_some() => q(&format!("workspace:{}", s.ws())),
         ("skill_selections", "scope") => q(&s.id("sessions")),
+        ("skill_selections", "mode") if s.kind.is_some() => q("always"),
         ("skill_selections", "mode") => q("session"),
         ("space_member_notices" | "spend_budgets", "period") => q("month"),
         ("space_connections", "transport") => q("stdio"),
@@ -698,7 +700,10 @@ async fn everything_of_the_workspace_goes_and_nothing_else() {
     exec(&w.pool, &format!(
         "INSERT INTO vault (user_id, scope, name, credential_type, encrypted_value, encryption_iv, encryption_auth_tag)
            SELECT 'system', 'system', 'mail:' || id || ':incoming', 'api_key', 'x', 'x', 'x' FROM mail_accounts;
-         UPDATE vault SET user_id = '{ALICE}' WHERE scope = 'user' AND workspace_id IS NULL;")).await;
+         UPDATE vault SET user_id = '{ALICE}' WHERE scope = 'user' AND workspace_id IS NULL;
+         INSERT INTO skill_selections (user_id, skill_id, scope, mode) VALUES
+           ('{ALICE}', 'shipped', '{0}', 'session'), ('{ALICE}', '{1}', '', 'always'), ('{ALICE}', 'shipped', '', 'always');",
+        GOES.id("sessions"), GOES.id("skills"))).await;
     let before = all_rows(&w.pool).await;
     let shown = w.preview().await;
     let numbers: BTreeMap<&str, i64> = shown["counts"]
@@ -714,6 +719,8 @@ async fn everything_of_the_workspace_goes_and_nothing_else() {
         ("tasks", "tasks"),
         ("taskLists", "task_lists"),
         ("memoryFacts", "memories"),
+        ("skills", "skills"),
+        ("skillProposals", "skill_proposals"),
         ("artifacts", "artifacts"),
         ("schedules", "hooks"),
         ("pipelines", "pipelines"),
@@ -750,6 +757,7 @@ async fn everything_of_the_workspace_goes_and_nothing_else() {
             "global_entries",
             "repository",
             "scan_folder",
+            "learned",
             "usage_history",
             "audit_history",
             "backups"

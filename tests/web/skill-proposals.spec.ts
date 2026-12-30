@@ -9,7 +9,7 @@ const NOW = '2026-11-20T10:00:00Z';
 
 function proposal(over: Partial<SkillProposalView> & Pick<SkillProposalView, 'id' | 'name'>): SkillProposalView {
   return {
-    userId: 'e2e-user-id', fingerprint: `fp-${over.id}`, description: `About ${over.name}`,
+    userId: 'e2e-user-id', workspaceId: null, fingerprint: `fp-${over.id}`, description: `About ${over.name}`,
     draftPromptTemplate: `# ${over.name}\n1. Do the thing.\n`, exemplarCount: 1, lastExemplarAt: NOW,
     kind: 'skill', sourceRef: null, status: 'pending', createdAt: NOW, targetSkillId: null,
     patchOldText: null, patchNewText: null, baseContentHash: null, promotedSkillId: null,
@@ -150,7 +150,7 @@ test.describe('skill proposals page', () => {
     await stubProposals(page, [...PENDING, patch]);
     await page.goto('/skills/proposals');
     await expect(card(page, 'deploy-service').getByRole('combobox')).toHaveCount(0);
-    await expect(card(page, 'release-checklist').getByRole('combobox').locator('option')).toHaveText(['Merge into…', 'db-migration-review', 'flaky-test-triage']);
+    await expect(card(page, 'release-checklist').getByLabel('Merge release-checklist into').locator('option')).toHaveText(['Merge into…', 'db-migration-review', 'flaky-test-triage']);
   });
 
   test('consolidate now shows its report as one sentence', async ({ authenticatedPage: page }) => {

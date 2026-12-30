@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Eye, GitMerge, Layers, Loader2, X } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
+import { AppliesTo, AppliesToSelect } from '@/components/applies-to';
 import DiffView from '@/components/chat/diff-view';
 import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { PageHeader } from '@/components/ui/page-header';
@@ -60,17 +61,19 @@ export default function SkillProposalsPage() {
   const [report, setReport] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [mergeTargets, setMergeTargets] = useState<Record<string, string>>({});
+  /** Where the user wants a skill to apply, when not as proposed. */
+  const [places, setPlaces] = useState<Record<string, string | null>>({});
   const [candidatesOpen, setCandidatesOpen] = useState(false);
 
   const { data, isLoading } = useQuery({
     queryKey: ['skill-proposals'],
-    queryFn: () => api.get<ProposalList>('/skills/proposals'),
+    queryFn: () => api.get<ProposalList>('/skills/proposals?allWorkspaces=true'),
     refetchInterval: 60_000,
   });
   const candidates = useQuery({
     queryKey: ['skill-proposals', 'candidates'],
     queryFn: async () => {
-      const res = await api.get<ProposalList>('/skills/proposals?include=candidates');
+      const res = await api.get<ProposalList>('/skills/proposals?include=candidates&allWorkspaces=true');
       return res.proposals.filter((p) => p.status === 'candidate');
     },
     enabled: candidatesOpen,
@@ -96,7 +99,7 @@ export default function SkillProposalsPage() {
     }
   }
 
-  const approve = (p: SkillProposal) => run(p.id, async () => { await api.post(`/skills/proposals/${p.id}/approve`, {}); });
+  const approve = (p: SkillProposal) => run(p.id, async () => { await api.post(`/skills/proposals/${p.id}/approve`, p.id in places ? { workspaceId: places[p.id] } : {}); });
   const reject = (p: SkillProposal) => run(p.id, async () => { await api.post(`/skills/proposals/${p.id}/reject`, {}); });
   const surface = (p: SkillProposal) => run(p.id, async () => { await api.post(`/skills/proposals/${p.id}/surface`, {}); });
   const merge = (p: SkillProposal, intoId: string) => run(p.id, async () => {
@@ -202,7 +205,7 @@ export default function SkillProposalsPage() {
         <div className="space-y-3 stagger">
           {proposals.map((p) => {
             const seen = seenText(p);
-            const others = mergeable.filter((o) => o.id !== p.id);
+            const others = mergeable.filter((o) => o.id !== p.id && o.workspaceId === p.workspaceId);
             const target = mergeTargets[p.id] ?? '';
             return (
               <article
@@ -233,6 +236,7 @@ export default function SkillProposalsPage() {
                           from your correction
                         </span>
                       )}
+                      <AppliesTo id={p.workspaceId} />
                       {busy === p.id && <span aria-hidden className="dot dot-live bg-primary text-primary shrink-0" />}
                     </div>
                     <div className="text-sm text-on-surface-variant mb-2">{p.description}</div>
@@ -251,7 +255,10 @@ export default function SkillProposalsPage() {
                       {p.sourceRef && <span className="break-all" title="Where this proposal was first drafted from; later sightings are counted in seen N×">first drafted from: {p.sourceRef}</span>}
                     </div>
                   </div>
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {p.kind !== 'patch' && <AppliesToSelect label={`Where ${p.name} applies`} value={p.id in places ? places[p.id] : p.workspaceId}
+                      disabled={busy === p.id} onChange={(id) => setPlaces((prev) => ({ ...prev, [p.id]: id }))}
+                      className="max-w-56 px-2 py-1.5 bg-surface-container border border-outline-variant/30 rounded-lg text-sm text-on-surface" />}
                     <button
                       type="button"
                       onClick={() => approve(p)}
@@ -358,6 +365,7 @@ export default function SkillProposalsPage() {
                       <span className={cn(BADGE, 'border-outline-variant/30 bg-surface-container-high text-on-surface-variant')} title={KIND_TITLE[c.kind]}>
                         → {c.kind}
                       </span>
+                      <AppliesTo id={c.workspaceId} />
                     </div>
                     <div className="text-xs text-on-surface-variant">{c.description}</div>
                     <div className="text-xs text-on-surface-variant">last seen {new Date(c.lastExemplarAt).toLocaleDateString()}</div>

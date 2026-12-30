@@ -49,7 +49,11 @@ const VALUES: &[(&str, &str)] = &[
     ("federation_instances.instance_id", "rpad('{set}', 26, 'a')"),
     ("monitors.interval_seconds", "60"),
     ("remote_spaces.host_instance_id", "rpad('{set}', 26, 'a')"),
+    // A skill is for one workspace or shared with an organisation, never both.
+    ("own:skills.org_id", "NULL"),
+    ("team:skills.workspace_id", "NULL"),
     ("skill_selections.mode", "'always'"),
+    ("skill_selections.workspace_id", "NULL"),
     ("team:sessions.kind", "'room'"),
     ("team:sessions.room_visibility", "'space'"),
 ];

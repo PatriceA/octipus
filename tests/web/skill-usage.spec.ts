@@ -12,7 +12,7 @@ test('chat skill modes persist on reopen and default controls omit session-only 
       modes.set(body.sessionId ?? '', body.mode);
       return json(route, 200, { saved: true });
     }
-    return json(route, 200, { skills: [{ id: 'writing', name: 'Writing', description: 'Write clearly.',
+    return json(route, 200, { skills: [{ id: 'writing', name: 'Writing', description: 'Write clearly.', workspaceId: null, alwaysEverywhere: modes.get(scope) === 'always', alwaysWorkspaceIds: [],
       mode: modes.get(scope) ?? 'automatic', available: true }] });
   });
   await page.goto('/chat');
@@ -30,7 +30,7 @@ test('chat skill modes persist on reopen and default controls omit session-only 
   await page.goto('/skills');
   await page.getByRole('main').getByRole('button', { name: /Skills/ }).click();
   const choice = page.getByLabel('Writing', { exact: true });
-  await expect(choice.locator('option')).toHaveCount(2);
+  await expect(choice.locator('option')).toHaveCount(3);
   await choice.selectOption('always');
   await expect(choice).toHaveValue('always');
   expect(updates.at(-1)).toEqual({ skillId: 'writing', mode: 'always' });

@@ -384,7 +384,8 @@ async fn fits(db: &PgPool, content: &Content, ceiling: Option<i64>) -> bool {
 /// `gatherReviewContext` without embeddings: the most recent open proposals,
 /// learned-skill names and lesson notes, nearest-first interleaved within
 /// `MAX_EXISTING_CHARS` (`boundExisting`). What was learned in a conversation
-/// above `ceiling` is left out: it would raise what the review carries.
+/// above `ceiling` is left out: it would raise what the review carries. Only
+/// what `workspace` reaches: its own and what applies to everything.
 #[allow(clippy::too_many_lines)] // three lists, read, bounded and interleaved
 pub(crate) async fn gather_existing(
     db: &PgPool,
@@ -394,20 +395,26 @@ pub(crate) async fn gather_existing(
 ) -> Result<Existing, sqlx::Error> {
     // Enough of them that those left out for their level make room for others.
     let read = if ceiling.is_some() { 200 } else { MAX_LISTED };
-    let mut proposals: Vec<(String, String, String, String)> = sqlx::query_as(
-        "SELECT id::text, name, description, draft_prompt_template FROM skill_proposals
-          WHERE user_id = $1::uuid AND kind::text <> 'patch' AND status::text IN ('pending', 'candidate')
-          ORDER BY created_at DESC LIMIT $2",
-    )
-    .bind(user)
-    .bind(read)
-    .fetch_all(db)
-    .await?;
-    let skills: Vec<(String, String)> = sqlx::query_as(
-        "SELECT id, name FROM skills WHERE user_id::text = $1 AND NOT is_system AND archived_at IS NULL
+    let here = octipus_rag::workspace_rule("workspace_id", "$3");
+    let mut proposals: Vec<(String, String, String, String)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT id::text, name, description, draft_prompt_template FROM skill_proposals
+              WHERE user_id = $1::uuid AND kind::text <> 'patch'
+                AND status::text IN ('pending', 'candidate') AND {here}
+              ORDER BY created_at DESC LIMIT $2"
+        )))
+        .bind(user)
+        .bind(read)
+        .bind(workspace)
+        .fetch_all(db)
+        .await?;
+    let skills: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT id, name FROM skills WHERE user_id::text = $1 AND NOT is_system AND archived_at IS NULL AND {}
           ORDER BY last_used_at DESC NULLS LAST, updated_at DESC LIMIT 30",
-    )
+        octipus_rag::workspace_rule("workspace_id", "$2")
+    )))
     .bind(user)
+    .bind(workspace)
     .fetch_all(db)
     .await?;
     let mut notes: Vec<(String, String, String, String)> = sqlx::query_as(
@@ -966,27 +973,33 @@ pub(crate) async fn count_sighting(
 }
 
 /// `learning.*` caps, then the proposal row of a learned skill
-/// (`insertProposal`); an existing proposal of the same name is a duplicate.
+/// (`insertProposal`), for the conversation's `workspace`; an existing proposal or skill of the
+/// same name there or for everything is a duplicate.
 #[allow(clippy::too_many_lines)] // Node's insertProposal path, one flow
 async fn file_skill(
     state: &AppState,
     db: &PgPool,
     item: &SkillItem,
     user: &str,
+    workspace: Option<&str>,
     source_ref: &str,
 ) -> Result<Value, String> {
     let e = |e: sqlx::Error| e.to_string();
+    let place = crate::routes::skill_proposals::place_of(db, user, workspace)
+        .await
+        .map_err(e)?;
     let name = filter_pii(&item.name).0;
     let fingerprint = skill_fingerprint(user, &name);
     let existing: Option<String> = sqlx::query_scalar(
         "SELECT id::text FROM skill_proposals WHERE user_id = $1::uuid AND fingerprint = $2
-           AND kind::text <> 'patch'
+           AND kind::text <> 'patch' AND (workspace_id IS NULL OR workspace_id = $3::uuid)
            AND (status::text IN ('pending', 'candidate')
                 OR (status::text = 'rejected' AND rejected_until > now()))
          ORDER BY created_at DESC LIMIT 1",
     )
     .bind(user)
     .bind(&fingerprint)
+    .bind(&place)
     .fetch_optional(db)
     .await
     .map_err(e)?;
@@ -1003,11 +1016,13 @@ async fn file_skill(
         let live: Option<String> = sqlx::query_scalar(
             "SELECT id FROM skills
               WHERE (user_id::text = $1 OR is_system) AND archived_at IS NULL
+                AND (workspace_id IS NULL OR workspace_id = $3::uuid)
                 AND trim(both '-' from lower(regexp_replace(name, '[^a-zA-Z0-9]+', '-', 'g'))) = $2
               LIMIT 1",
         )
         .bind(user)
         .bind(&normalized)
+        .bind(&place)
         .fetch_optional(db)
         .await
         .map_err(e)?;
@@ -1052,9 +1067,9 @@ async fn file_skill(
     let id: String = sqlx::query_scalar(
         "INSERT INTO skill_proposals (user_id, fingerprint, name, description, draft_prompt_template,
                 kind, status, source_ref, source_refs, exemplar_count, signal, surfaced_at, last_exemplar_at,
-                written_in, written_level)
+                written_in, written_level, workspace_id)
          VALUES ($1::uuid, $2, $3, $4, $5, 'skill', $6::skill_proposal_status, $7, jsonb_build_array($7::text), 1, $8,
-                 CASE WHEN $6 = 'pending' THEN now() END, now(), $9::uuid[], $10)
+                 CASE WHEN $6 = 'pending' THEN now() END, now(), $9::uuid[], $10, $11::uuid)
          RETURNING id::text",
     )
     .bind(user)
@@ -1067,6 +1082,7 @@ async fn file_skill(
     .bind(item.signal)
     .bind(origins)
     .bind(origin_level)
+    .bind(&place)
     .fetch_one(db)
     .await
     .map_err(e)?;
@@ -1517,6 +1533,7 @@ async fn run(
                 db,
                 item,
                 &job.user_id,
+                job.workspace_id.as_deref(),
                 &format!("learning:{}:session:{session}", job.id),
             )
             .await

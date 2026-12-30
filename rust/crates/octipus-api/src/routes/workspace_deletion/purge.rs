@@ -67,7 +67,9 @@ pub(super) const TABLES: &[(&str, Rule)] = &[
         "workspace_id = '$W'::uuid OR root_session_id IN (SELECT id::uuid FROM going WHERE kind = 'session')")),
     ("agents", Late(
         "workspace_id = '$W'::uuid OR session_id IN (SELECT id::uuid FROM going WHERE kind = 'session')")),
-    ("skill_selections", Late("scope IN (SELECT id FROM going WHERE kind = 'session')")),
+    ("skill_selections", Late(
+        "workspace_id = '$W'::uuid OR scope IN (SELECT id FROM going WHERE kind = 'session')
+         OR skill_id IN (SELECT id FROM going WHERE kind = 'skill')")),
     ("hook_thread_sessions", Late(OF_SESSION)),
     // Results of a schedule for every workspace that ran in its chats.
     ("hook_executions", Late(
@@ -82,8 +84,8 @@ pub(super) const TABLES: &[(&str, Rule)] = &[
          OR repo_id IN (SELECT id::uuid FROM going WHERE kind = 'repo')
          OR source_id IN (SELECT 'note:' || id FROM going WHERE kind = 'note')")),
     ("knowledge_links", Delete(
-        "workspace_id = '$W'::uuid OR from_id IN (SELECT id::uuid FROM going WHERE kind <> 'agent' AND kind <> 'swarm_node')")),
-    ("case_links", Delete("entity_id IN (SELECT id::uuid FROM going WHERE kind <> 'agent' AND kind <> 'swarm_node')")),
+        "workspace_id = '$W'::uuid OR from_id IN (SELECT id::uuid FROM going WHERE kind NOT IN ('agent', 'swarm_node', 'skill'))")),
+    ("case_links", Delete("entity_id IN (SELECT id::uuid FROM going WHERE kind NOT IN ('agent', 'swarm_node', 'skill'))")),
     ("email_triage_labels", Delete(
         OF_MAIL)),
     ("email_handled", Delete(
@@ -105,6 +107,10 @@ pub(super) const TABLES: &[(&str, Rule)] = &[
     ("record_types", Delete(OF_WORKSPACE)),
     ("contacts", Delete(OF_WORKSPACE)),
     ("memories", Delete(OF_WORKSPACE)),
+    // A skill that applies to everything keeps its proposal: that one names no
+    // workspace.
+    ("skills", Delete(OF_WORKSPACE)),
+    ("skill_proposals", Delete(OF_WORKSPACE)),
     ("space_memory", Delete(OF_WORKSPACE)),
     ("artifacts", Delete(OF_WORKSPACE)),
     // The signed-in mail passwords are the server's rows, one per account.
@@ -199,8 +205,8 @@ pub(super) const TABLES: &[(&str, Rule)] = &[
 ];
 
 /// The tables without anything of a single workspace: of the server, of a
-/// person or of an organisation. What was learned in a workspace and proposed
-/// as a skill or noted in a profile belongs to the person.
+/// person or of an organisation. What was learned in a workspace and noted in a
+/// profile belongs to the person.
 #[cfg(test)]
 pub(super) const GLOBAL: &[&str] = &[
     "api_tokens",
@@ -240,10 +246,8 @@ pub(super) const GLOBAL: &[&str] = &[
     "roles",
     "settings",
     "skill_permissions",
-    "skill_proposals",
     "skill_registry_installs",
     "skill_topic_assignments",
-    "skills",
     "topics_config",
     "user_model_bindings",
     "user_quotas",
@@ -274,6 +278,7 @@ const GOING: &[(&str, &str)] = &[
     ("case", "SELECT x.id::text FROM cases x WHERE x.workspace_id = '$W'::uuid"),
     ("contact", "SELECT x.id::text FROM contacts x WHERE x.workspace_id = '$W'::uuid"),
     ("memory", "SELECT x.id::text FROM memories x WHERE x.workspace_id = '$W'::uuid"),
+    ("skill", "SELECT x.id FROM skills x WHERE x.workspace_id = '$W'::uuid"),
     ("mail_account", "SELECT x.id::text FROM mail_accounts x WHERE x.workspace_id = '$W'::uuid"),
     ("mail_message", "SELECT x.id::text FROM mail_messages x WHERE x.workspace_id = '$W'::uuid
         OR x.account_id IN (SELECT id::uuid FROM going WHERE kind = 'mail_account')"),
@@ -292,7 +297,7 @@ const DETACH: &[&str] = &[
         AND superseded_by IN (SELECT id::uuid FROM going WHERE kind = 'memory')",
     "UPDATE knowledge_links SET to_id = NULL, to_type = NULL, updated_at = date_trunc('milliseconds', clock_timestamp())
       WHERE workspace_id IS DISTINCT FROM '$W'::uuid
-        AND to_id IN (SELECT id::uuid FROM going WHERE kind <> 'agent' AND kind <> 'swarm_node')",
+        AND to_id IN (SELECT id::uuid FROM going WHERE kind NOT IN ('agent', 'swarm_node', 'skill'))",
     "UPDATE contacts SET organization_id = NULL, updated_at = date_trunc('milliseconds', clock_timestamp())
       WHERE workspace_id IS DISTINCT FROM '$W'::uuid
         AND organization_id IN (SELECT id::uuid FROM going WHERE kind = 'contact')",

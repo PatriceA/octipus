@@ -1097,8 +1097,7 @@ async fn run_child(
     } else {
         role.system_prompt.clone()
     };
-    let skills =
-        topic_skill_index(&caller.db, &caller.user_id, params.role, &params.task_brief).await;
+    let skills = topic_skill_index(&caller, params.role, &params.task_brief).await;
     // A keyed child puts its brief-selected skills after the volatile marker
     // (`KEYED_CHILD_VOLATILE_MARKER`): a resumed CLI run re-sends only that
     // tail, and its vendor session is fingerprinted on what precedes it.
@@ -2314,8 +2313,9 @@ pub(crate) fn skill_line(id: &str, name: &str, description: &str) -> String {
 // ponytail: the vector set (query embedding) and mounted external skills
 // are not ported: with an embedding model bound only the stale learned
 // fallback stands in; a space child is treated as a personal one.
-async fn topic_skill_index(db: &PgPool, user: &str, role: &str, brief: &str) -> String {
-    match discover_skills(db, user, role, brief).await {
+async fn topic_skill_index(caller: &Caller, role: &str, brief: &str) -> String {
+    let ws = caller.workspace_id.as_deref();
+    match discover_skills(&caller.db, &caller.user_id, ws, role, brief).await {
         Ok(lines) if !lines.is_empty() => format!(
             "# Domain Knowledge (topic index)\nAvailable skills (call `get_skill` with the id to load the full spec):\n{}",
             lines.join("\n")
@@ -2328,9 +2328,11 @@ async fn topic_skill_index(db: &PgPool, user: &str, role: &str, brief: &str) -> 
     }
 }
 
+/// Only skills that the workspace `ws` reaches are looked at.
 async fn discover_skills(
     db: &PgPool,
     user: &str,
+    ws: Option<&str>,
     role: &str,
     brief: &str,
 ) -> Result<Vec<String>, sqlx::Error> {
@@ -2338,6 +2340,7 @@ async fn discover_skills(
         WHERE a.skill_id = s.id AND a.topic = ANY($2) AND a.is_active)";
     const LEARNED: &str = "(s.user_id = $1::uuid AND NOT s.is_system AND NOT EXISTS
         (SELECT 1 FROM skill_topic_assignments a WHERE a.skill_id = s.id))";
+    let here = octipus_rag::workspace_rule("s.workspace_id", "$3");
     let mut names = vec![role.to_owned()];
     let canonical = octipus_agent::swarm::canonical_topic(role);
     if canonical != role {
@@ -2347,10 +2350,11 @@ async fn discover_skills(
     // always_inject, the stale fallback (both assigned) and trigger hits.
     let rows: Vec<(String, String, bool, bool, bool)> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT s.id, s.triggers::text, s.always_inject, s.description_embedding IS NULL, {ASSIGNED}
-         FROM skills s WHERE s.archived_at IS NULL AND ({ASSIGNED} OR {LEARNED})"
+         FROM skills s WHERE s.archived_at IS NULL AND ({ASSIGNED} OR {LEARNED}) AND {here}"
     )))
     .bind(user)
     .bind(&names)
+    .bind(ws)
     .fetch_all(db)
     .await?;
     let mut ids: Vec<String> = rows
@@ -2367,9 +2371,11 @@ async fn discover_skills(
         "ORDER BY s.last_used_at DESC NULLS LAST, s.created_at DESC, s.id LIMIT 10"
     };
     let recent: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-        "SELECT s.id FROM skills s WHERE s.archived_at IS NULL AND {LEARNED} {learned}"
+        "SELECT s.id FROM skills s WHERE s.archived_at IS NULL AND {LEARNED} AND {} {learned}",
+        octipus_rag::workspace_rule("s.workspace_id", "$2")
     )))
     .bind(user)
+    .bind(ws)
     .fetch_all(db)
     .await?;
     ids.extend(recent);

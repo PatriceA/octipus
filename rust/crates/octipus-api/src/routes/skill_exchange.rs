@@ -21,11 +21,12 @@ use sha2::{Digest, Sha256};
 use super::notes::{body_object, rows, utf16_len};
 use super::notifications::query_map;
 use super::skill_registry::{is_external, parse_skill_md_keys};
-use super::skills::{VISIBLE, all_skills, snapshot};
+use super::skills::{VISIBLE, all_skills, reach, snapshot};
 use crate::AppState;
 use crate::host_schema::{self, Field, S};
 use crate::pipeline::settings::Settings;
 use crate::pipeline::{Failure, Principal, Reply, User, js_trim};
+use octipus_rag::workspace_rule;
 
 const FORMAT: &str = "octipus-skill-bundle";
 /// `MAX_BUNDLE_BYTES`.
@@ -119,7 +120,8 @@ pub(crate) async fn export(
             "Mounted skills are not exported: they can carry supporting files a bundle has no room for. Copy their SKILL.md folder instead.",
         ));
     }
-    let found = visible_skills(state.db()?, user, &ids).await?;
+    let ws = reach(&principal, raw.as_deref());
+    let found = visible_skills(state.db()?, user, &ids, ws.as_deref()).await?;
     if found.len() != ids.len() {
         return Ok(status(
             StatusCode::NOT_FOUND,
@@ -152,11 +154,13 @@ pub(crate) async fn export(
     })))
 }
 
-/// The rows of `ids` the caller may read, with their ids.
+/// The rows of `ids` the caller may read from the workspace `ws`, with their
+/// ids.
 pub(crate) async fn visible_skills(
     db: &sqlx::PgPool,
     user: &User,
     ids: &[String],
+    ws: Option<&str>,
 ) -> Result<Vec<Value>, Failure> {
     let columns = "json_build_object('id', s.id, 'name', s.name, 'category', s.category,
         'description', s.description, 'content', s.content, 'principles', s.principles,
@@ -164,17 +168,21 @@ pub(crate) async fn visible_skills(
         'frameworks', s.frameworks, 'examplePrompt', s.example_prompt)::text";
     let texts: Vec<String> = if user.is_admin {
         sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT {columns} FROM skills s WHERE s.id = ANY($1)"
+            "SELECT {columns} FROM skills s WHERE s.id = ANY($1) AND {}",
+            workspace_rule("s.workspace_id", "$2")
         )))
         .bind(ids)
+        .bind(ws)
         .fetch_all(db)
         .await?
     } else {
         sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT {columns} FROM skills s WHERE s.id = ANY($2) AND {VISIBLE}"
+            "SELECT {columns} FROM skills s WHERE s.id = ANY($2) AND {VISIBLE} AND {}",
+            workspace_rule("s.workspace_id", "$3")
         )))
         .bind(&user.id)
         .bind(ids)
+        .bind(ws)
         .fetch_all(db)
         .await?
     };
@@ -604,7 +612,8 @@ impl Collision {
 }
 
 /// `collisions(actor)`: what the caller sees by lower-case name; their own
-/// copy wins a clash.
+/// copy wins a clash. An import applies to everything, so a skill of one
+/// workspace is no clash.
 async fn collisions(
     state: &AppState,
     user_id: &str,
@@ -613,7 +622,10 @@ async fn collisions(
     let snap = snapshot(state).await?;
     let owner = (user_id != "system").then_some(user_id);
     let mut out: HashMap<String, Collision> = HashMap::new();
-    for row in all_skills(state, &snap, Some(user_id)).await? {
+    for row in all_skills(state, &snap, Some(user_id), None).await? {
+        if !row["workspaceId"].is_null() {
+            continue;
+        }
         let id = row["id"].as_str().unwrap_or_default().to_owned();
         let kind = if is_external(&id) {
             "mounted"
@@ -961,7 +973,8 @@ async fn install_import(
             }
             Some(u) => {
                 sqlx::query_as(sqlx::AssertSqlSafe(format!(
-                    "SELECT s.id, s.name FROM skills s WHERE lower(trim(s.name)) = ANY($2) AND {VISIBLE}"
+                    "SELECT s.id, s.name FROM skills s WHERE lower(trim(s.name)) = ANY($2)
+                       AND s.workspace_id IS NULL AND {VISIBLE}"
                 )))
                 .bind(u)
                 .bind(&creating)
