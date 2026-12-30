@@ -25,14 +25,16 @@ export function SkillUsage({ sessionId, running = false }: { sessionId?: string;
   const [search, setSearch] = useState('');
   const client = useQueryClient();
   const { activeWorkspace, workspaces } = useWorkspace();
-  const workspaceId = activeWorkspace?.kind === 'personal' ? activeWorkspace.id : undefined;
   const choiceOf = (skill: SkillChoice): Choice =>
     skill.mode === 'always' && !skill.alwaysEverywhere ? 'workspace' : skill.mode;
   const query = useQuery({
     queryKey: ['skill-usage', sessionId ?? 'defaults', activeWorkspace?.id],
-    queryFn: () => api.get<{ skills: SkillChoice[] }>(`/skills/usage${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''}`),
+    queryFn: () => api.get<{ skills: SkillChoice[]; workspaceId: string | null }>(`/skills/usage${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''}`),
     enabled: !!sessionId || open,
   });
+  // A chat counts in its own workspace, and an old one may be in none.
+  const workspaceId = activeWorkspace?.kind !== 'personal' ? undefined
+    : sessionId ? query.data?.workspaceId ?? undefined : activeWorkspace.id;
   const save = useMutation({
     mutationFn: ({ skillId, choice }: { skillId: string; choice: Choice }) => api.patch('/skills/usage',
       choice === 'workspace' ? { skillId, mode: 'always', sessionId, workspaceId } : { skillId, mode: choice, sessionId }),
@@ -75,7 +77,7 @@ export function SkillUsage({ sessionId, running = false }: { sessionId?: string;
                 className="min-w-0 max-w-[50%] border border-outline-variant bg-surface px-2 py-1.5 rounded-lg">
                 <option value="automatic">Automatic</option>
                 {(skill.workspaceId === null || choice === 'always') && <option value="always" disabled={!skill.available}>Always</option>}
-                {(workspaceId || choice === 'workspace') && <option value="workspace" disabled={!skill.available}>Always in this workspace</option>}
+                {(workspaceId || choice === 'workspace') && <option value="workspace" disabled={!skill.available}>{skill.alwaysEverywhere ? 'Always in this workspace only (replaces Always)' : 'Always in this workspace'}</option>}
                 {sessionId && <option value="session" disabled={!skill.available}>This session</option>}
               </select>
             </div>

@@ -4,7 +4,7 @@ The WebUI, TUI and TUI Editor share the same saved skill selection.
 
 - **Automatic:** normal discovery; the agent loads relevant skills on demand.
 - **Always:** your personal default for every chat. The full skill is loaded into the main agent and subagents, with instructions to apply it when relevant.
-- **Always in this workspace:** the same for the chats of one workspace of yours, so a shipped or shared skill can be on there only.
+- **Always in this workspace:** the same for the chats of one workspace of yours, so a shipped or shared skill can be on there only. It is offered in a chat of a workspace, and on the Skills page for the selected one.
 - **This session:** loads the full skill only in this conversation. It survives restarts, compaction and `/clear`.
 
 A conversation that others read, such as a room, a shared space or a group channel, does not load your own selection.
@@ -41,7 +41,7 @@ The complete skill content is retained in system context across compaction. This
 
 ## Skills of one workspace
 
-A skill of your own applies to **All workspaces** or to one of your own workspaces, like a memory. Set it on the Skills page: expand the skill and choose under **Applies to**, or choose it when you create the skill. The change is saved at once and does not count as an edit of the skill's text. Existing and imported skills apply to all workspaces, and so do shipped, mounted and organization skills, whose place cannot be changed; set those to **Always in this workspace** instead.
+A skill of your own applies to **All workspaces** or to one of your own workspaces, like a memory. Set it on the Skills page: expand the skill, choose under **Applies to** and press **Move**, or choose it when you create the skill. Before you move it, the page says which choices the move removes. A move does not count as an edit of the skill's text. Existing and imported skills apply to all workspaces, and so do shipped, mounted and organization skills, whose place cannot be changed; set those to **Always in this workspace** instead.
 
 Chats of another workspace do not have the skill: it is not in the skill list an agent gets, not found by name, search, `/skills` or the skill tools, and never chosen by itself. Agents, threads, pipelines, routines and command-line agents follow the workspace of their conversation. A pipeline step that names a skill of another workspace fails and says so.
 

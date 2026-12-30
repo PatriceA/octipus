@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import type { SkillProposalView } from '../../src/shared/skill-proposals';
-import { json } from './fixtures/api-stubs';
+import { json, openChatTool } from './fixtures/api-stubs';
 import { expect, test } from './fixtures/auth';
 import { stubGateway } from './fixtures/gateway';
 import { openProject, threadList } from './fixtures/threads';
@@ -36,6 +36,7 @@ async function open(page: Page) {
     skills.find(s => url.pathname.endsWith(s.id))!.workspaceId = body.workspaceId;
     return json(route, 200, {});
   });
+  await page.route('**/api/skills/usage?allWorkspaces=true', route => json(route, 200, { skills: [] }));
   return { sent, asked };
 }
 const names = (page: Page) => page.getByRole('main').getByRole('heading', { level: 3 });
@@ -63,7 +64,10 @@ for (const [name, size] of [['desktop', { width: 1280, height: 900 }], ['phone',
     await expect(page.getByText('Chats and agents of other workspaces do not see it.')).toBeVisible();
     await page.screenshot({ path: test.info().outputPath(`skills-${name}.png`), fullPage: true });
     await place.selectOption({ label: 'All workspaces' });
-    await expect(page.getByText('Every chat and agent of yours can use it.')).toBeVisible();
+    await expect(page.getByText('After the move, every chat and agent of yours can use it.')).toBeVisible();
+    expect(sent).toEqual([]);
+    await page.getByRole('button', { name: 'Move', exact: true }).click();
+    await expect(page.getByText('Every chat and agent of yours can use it.', { exact: true })).toBeVisible();
     await expect(main.getByTitle('Used in every workspace')).toHaveCount(3);
     expect(sent).toEqual([{ method: 'PATCH', path: '/api/skills/s-merge?allWorkspaces=true', body: { workspaceId: null } }]);
     expect(await fits(page)).toBe(true);
@@ -110,8 +114,58 @@ test('a refused move is said and the skill stays where it was', async ({ authent
   await page.goto('/skills');
   await page.getByRole('button', { name: /^Write plainly/ }).click();
   await page.getByLabel('Applies to').selectOption('ws-solar');
+  await page.getByRole('button', { name: 'Move', exact: true }).click();
   await expect(page.getByRole('main').getByRole('alert')).toContainText('It is being deleted');
-  await expect(page.getByLabel('Applies to')).toHaveValue('');
+  await expect(page.getByRole('main').getByTitle('Used in every workspace')).toHaveCount(2);
+  // The choice is still there to try again, or to take back.
+  await expect(page.getByLabel('Applies to')).toHaveValue('ws-solar');
+  await page.getByLabel('Applies to').selectOption('');
+  await expect(page.getByRole('main').getByRole('alert')).toHaveCount(0);
+});
+
+for (const [name, size] of [['desktop', { width: 1280, height: 900 }], ['phone', phone]] as const) {
+  test(`with the keyboard a skill moves only by Move, which says what is lost, on a ${name}`, async ({ authenticatedPage: page }) => {
+    await page.setViewportSize(size);
+    const { sent } = await open(page);
+    const usage = { id: 's-write', alwaysEverywhere: false, alwaysWorkspaceIds: ['ws-solar', 'ws-garden'] };
+    await page.route('**/api/skills/usage?allWorkspaces=true', route => json(route, 200, { skills: [usage] }));
+    await page.goto('/skills');
+    await page.getByRole('button', { name: /^Write plainly/ }).click();
+    const place = page.getByLabel('Applies to');
+    const move = page.getByRole('button', { name: 'Move', exact: true });
+    await expect(move).toHaveAttribute('aria-disabled', 'true');
+    await place.focus();
+    // Through the list: Only in Default, This workspace.
+    await page.keyboard.press('ArrowDown');
+    await expect(place).toHaveValue('ws-1');
+    await page.keyboard.press('ArrowDown');
+    await expect(place).toHaveValue('ws-solar');
+    await expect(place).toBeFocused();
+    await expect(page.getByText('It is set to Always in Garden. That choice is removed.')).toBeVisible();
+    await expect(page.getByText('Choices made for it in chats of other workspaces are removed too.')).toBeVisible();
+    expect(sent).toEqual([]);
+    expect(await fits(page)).toBe(true);
+    await page.screenshot({ path: test.info().outputPath(`move-${name}.png`), fullPage: true });
+    await page.keyboard.press('Tab');
+    await expect(move).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('Chats and agents of other workspaces do not see it.', { exact: true })).toBeVisible();
+    expect(sent).toEqual([{ method: 'PATCH', path: '/api/skills/s-write?allWorkspaces=true', body: { workspaceId: 'ws-solar' } }]);
+    await expect(move).toBeFocused();
+    // Nothing is left to move.
+    await page.keyboard.press('Enter');
+    expect(sent).toHaveLength(1);
+    expect((await new AxeBuilder({ page }).include('main').withRules(['label', 'select-name', 'button-name']).analyze()).violations).toEqual([]);
+  });
+}
+
+test('a skill that is Always on everywhere says where that still counts', async ({ authenticatedPage: page }) => {
+  await open(page);
+  await page.route('**/api/skills/usage?allWorkspaces=true', route => json(route, 200, { skills: [{ id: 's-write', alwaysEverywhere: true, alwaysWorkspaceIds: [] }] }));
+  await page.goto('/skills');
+  await page.getByRole('button', { name: /^Write plainly/ }).click();
+  await page.getByLabel('Applies to').selectOption('ws-garden');
+  await expect(page.getByText('It is set to Always for every chat. That then counts only in: Garden.')).toBeVisible();
 });
 
 test('a new skill can be made for one workspace', async ({ authenticatedPage: page }) => {
@@ -139,6 +193,21 @@ test('the project home leads to the skills used in this workspace', async ({ aut
   await expect(names(page)).toHaveText(['Merge requests']);
   await page.getByLabel('Filter by workspace').selectOption('all');
   await expect(names(page)).toHaveCount(4);
+});
+
+test('a chat offers Always in this workspace only when it belongs to it', async ({ authenticatedPage: page }) => {
+  await open(page);
+  let of: string | null = null;
+  await page.route('**/api/skills/usage**', route => json(route, 200, { workspaceId: of, skills: [
+    { id: 's-shared', name: 'Refactor code', description: '', mode: 'always', available: true, workspaceId: null, alwaysEverywhere: true, alwaysWorkspaceIds: [] }] }));
+  await page.goto('/chat?session=sess-1');
+  await openChatTool(page, 'Skills');
+  const options = page.getByLabel('Refactor code', { exact: true }).locator('option');
+  await expect(options).toHaveText(['Automatic', 'Always', 'This session']);
+  of = 'ws-solar';
+  await page.reload();
+  await openChatTool(page, 'Skills');
+  await expect(options).toHaveText(['Automatic', 'Always', 'Always in this workspace only (replaces Always)', 'This session']);
 });
 
 test('a chat says when it goes on without a selected skill, and the notification leads to the skills', async ({ authenticatedPage: page }) => {

@@ -25,7 +25,7 @@ import {
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
-import { AppliesTo, AppliesToSelect } from '@/components/applies-to';
+import { AppliesTo, AppliesToSelect, useAppliesTo } from '@/components/applies-to';
 import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { PageHeader } from '@/components/ui/page-header';
 import { Portal } from '@/components/ui/portal';
@@ -847,19 +847,49 @@ function DeleteSkillDialog({ skill, onClose }: { skill: Skill; onClose: () => vo
   );
 }
 
-/** Where the user's own skill applies; a change is saved at once and leaves its text alone. */
+/** Where the user's own skill applies. Choosing changes nothing: arrow keys go through the list. "Move" does, and leaves its text alone. */
 function PlaceControl({ skill }: { skill: Skill }) {
   const queryClient = useQueryClient();
+  const { workspaces } = useWorkspace();
+  const where = useAppliesTo();
+  const [draft, setDraft] = useState<string | null>();
+  const place = draft === undefined ? skill.workspaceId : draft;
+  const changed = place !== skill.workspaceId;
+  const { data: usage } = useQuery({
+    queryKey: ['skill-usage', 'all'],
+    queryFn: () => api.get<{ skills: { id: string; alwaysEverywhere: boolean; alwaysWorkspaceIds: string[] }[] }>(`/skills/usage?${EVERY}`),
+    enabled: changed && place !== null,
+  });
+  const choice = usage?.skills.find(entry => entry.id === skill.id);
+  const lost = workspaces.filter(own => own.id !== place && choice?.alwaysWorkspaceIds.includes(own.id)).map(own => own.name);
   const move = useMutation({
     mutationFn: (workspaceId: string | null) => api.patch(`/skills/${encodeURIComponent(skill.id)}?${EVERY}`, { workspaceId }),
-    onSuccess: () => Promise.all(['skills', 'skill-usage', 'skill-proposals'].map(key => queryClient.invalidateQueries({ queryKey: [key] }))),
+    onSuccess: async (_, workspaceId) => {
+      await Promise.all(['skills', 'skill-usage', 'skill-proposals'].map(key => queryClient.invalidateQueries({ queryKey: [key] })));
+      setDraft(current => current === workspaceId ? undefined : current);
+    },
   });
+  const idle = !changed || move.isPending;
   return <div className="text-sm">
     <label htmlFor={`applies-to-${skill.id}`} className="section-label mb-2 block">Applies to</label>
-    <AppliesToSelect id={`applies-to-${skill.id}`} value={move.isPending ? move.variables : skill.workspaceId} disabled={move.isPending} onChange={id => move.mutate(id)}
-      className="max-w-full px-3 py-2 bg-surface-container-low border border-outline-variant rounded-lg text-on-surface" />
-    <p className="mt-1 text-xs text-on-surface-variant">
-      {skill.workspaceId === null ? 'Every chat and agent of yours can use it.' : 'Chats and agents of other workspaces do not see it.'}
+    <div className="flex flex-wrap items-center gap-2">
+      <AppliesToSelect id={`applies-to-${skill.id}`} value={place} onChange={id => { move.reset(); setDraft(id); }}
+        className="max-w-full px-3 py-2 bg-surface-container-low border border-outline-variant rounded-lg text-on-surface" />
+      {/* Not `disabled`: that would take the keyboard focus away as soon as it is pressed. */}
+      <button type="button" aria-disabled={idle} aria-describedby={`applies-to-${skill.id}-note`} onClick={() => { if (!idle) move.mutate(place); }}
+        className="px-3 py-2 rounded-lg border border-outline-variant text-on-surface cursor-pointer aria-disabled:opacity-50 aria-disabled:cursor-default">
+        {move.isPending ? 'Moving…' : 'Move'}
+      </button>
+    </div>
+    <p id={`applies-to-${skill.id}-note`} role="status" className="mt-1 text-xs text-on-surface-variant">
+      {!changed ? skill.workspaceId === null ? 'Every chat and agent of yours can use it.' : 'Chats and agents of other workspaces do not see it.'
+        : place === null ? 'After the move, every chat and agent of yours can use it.'
+          : <>
+            After the move, chats and agents of other workspaces do not see it.
+            {lost.length > 0 && <strong className="text-warning"> It is set to Always in {lost.join(', ')}. That choice is removed.</strong>}
+            {choice?.alwaysEverywhere && <strong className="text-warning"> It is set to Always for every chat. That then counts only in: {where(place).replace(/^Only in /, '')}.</strong>}
+            {' '}Choices made for it in chats of other workspaces are removed too.
+          </>}
     </p>
     {move.isError && <p role="alert" className="mt-1 text-error">{move.error.message}</p>}
   </div>;

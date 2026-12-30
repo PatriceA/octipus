@@ -376,6 +376,7 @@ async fn the_owner_chooses_where_a_skill_applies() {
 
 /// "Always" for one workspace, for every chat and in a chat.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[allow(clippy::too_many_lines)] // one skill, set in every way there is
 async fn always_can_be_set_for_one_workspace() {
     let (pg, _url, pool) = common::start_pg().await;
     let root = tempfile::tempdir().unwrap();
@@ -415,6 +416,22 @@ async fn always_can_be_set_for_one_workspace() {
         (mode(WS_A, CHAT).await, mode(WS_B, CHAT_B).await),
         ("always".into(), "automatic".into())
     );
+    // The answer says which workspace counts; a chat may be in none.
+    let loose = "cccccccc-0000-4000-8000-00000000000c";
+    exec(
+        &pool,
+        &format!("INSERT INTO sessions (id, user_id, channel_type, channel_id, kind) VALUES ('{loose}', '{ALICE}', 'webchat', 'cl', 'chat')"),
+    )
+    .await;
+    for (query, ws) in [
+        (String::new(), json!(WS_A)),
+        (format!("?sessionId={CHAT}"), json!(WS_A)),
+        (format!("?sessionId={loose}"), Value::Null),
+    ] {
+        let path = format!("/api/skills/usage{query}");
+        let said = ok(&app, WS_A, "GET", &path, Value::Null).await;
+        assert_eq!(said["workspaceId"], ws, "{path}");
+    }
     set(here(WS_B, "always")).await;
     set(here(WS_A, "automatic")).await;
     assert_eq!(

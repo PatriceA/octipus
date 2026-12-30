@@ -901,7 +901,8 @@ pub(crate) async fn usage(
         let text = "This selected skill is unavailable. Choose Automatic to continue without it.";
         skills.push(entry(id, &Value::Null, &id.into(), &text.into(), false));
     }
-    Ok(Reply::ok(json!({ "skills": skills })))
+    // `workspaceId`: whose choices count here; a chat may be in no workspace.
+    Ok(Reply::ok(json!({ "skills": skills, "workspaceId": ws })))
 }
 
 /// The `PATCH /api/skills/usage` body schema.
