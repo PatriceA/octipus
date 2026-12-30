@@ -796,6 +796,11 @@
       "group": "devices"
     },
     {
+      "method": "GET",
+      "path": "/api/devices/web-push-key",
+      "group": "devices"
+    },
+    {
       "method": "PUT",
       "path": "/api/devices/push-token",
       "group": "devices"

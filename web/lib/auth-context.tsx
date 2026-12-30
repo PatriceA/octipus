@@ -10,6 +10,7 @@ import { clearChatDrafts } from './chat-drafts';
 import { forgetWorkspace } from './last-workspace';
 import { clearNoteDrafts } from './note-drafts';
 import { forgetUnsentLines } from './unsent-line';
+import { forgetSubscription } from './web-push';
 
 interface User {
   id: string;
@@ -68,6 +69,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [become]);
 
   const logout = useCallback(async () => {
+    // The next account on this browser must not get this one's pushes.
+    await forgetSubscription().catch(err => console.warn('push subscription not removed', err));
     // Only the server can end the session: scripts cannot remove its cookie.
     await api.post('/auth/logout');
     // Drafts kept in this browser belong to the account leaving.

@@ -44,7 +44,7 @@ const TELEPHONY_SECRET_NAMES: [&str; 10] = [
 /// `RESERVED_SECRET_NAMES`: the install's own secrets. No route, agent tool
 /// or reference by name reads them; only [`install_secret`].
 /// Also spelled out in `RESERVED_HIDDEN`.
-pub(crate) const RESERVED: [&str; 2] = ["federation.identity", "relay_token"];
+pub(crate) const RESERVED: [&str; 3] = ["federation.identity", "relay_token", "web_push_vapid"];
 
 pub(crate) fn reserved(name: &str) -> bool {
     RESERVED.contains(&name)
@@ -451,7 +451,7 @@ async fn stored(
 }
 
 const RESERVED_HIDDEN: &str = "(SELECT * FROM vault
-    WHERE NOT (user_id = 'system' AND name IN ('federation.identity', 'relay_token'))) vault";
+    WHERE NOT (user_id = 'system' AND name IN ('federation.identity', 'relay_token', 'web_push_vapid'))) vault";
 
 async fn stored_any(
     db: &PgPool,
