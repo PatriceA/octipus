@@ -48,8 +48,9 @@ labels reflect blast radius, not contract guarantees.
   an automation tell neighbouring ids apart. Numbers beyond 64 bits are still
   rounded, as are large whole numbers written with a point or an exponent. A large
   id also loses digits in a code mode script, in a page of a plugin or an MCP app,
-  in a form that loads and saves stored JSON, and in the tool activity of a chat. A shared-space connection tool whose definition holds such
-  a number has to be released again.
+  in a form that loads and saves stored JSON, and in the tool activity of a chat.
+  A shared-space connection tool whose definition holds such a number has to be
+  released again.
 - **Guest links.** **Send** now runs a guest's message on the server, marked to
   the model and in the chat as the guest's and never as your own words; it
   waits again if the turn never stored it, as when a usage limit refuses it.

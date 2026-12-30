@@ -56,8 +56,10 @@ pub struct Rpc {
     logins: Vec<String>,
     /// In everything it sends, else only in its errors.
     mask_all: bool,
-    /// Tool calls go out with exactly the numbers they were given, and their
-    /// results come back so; else both are rounded as JavaScript does it.
+    /// Tool calls go out with their numbers and keys written as they were
+    /// given, and their results come back so; else both are written as
+    /// JavaScript does it (`1` for `1.0`). A whole number of up to 64 bits
+    /// keeps its digits either way.
     exact: bool,
     /// Requests and notifications from the server (`emit('request')`).
     inbound: mpsc::UnboundedSender<Value>,
