@@ -194,7 +194,7 @@ pub(crate) async fn taken_names(
     state: &AppState,
     user: &User,
 ) -> Result<std::collections::HashSet<String>, Failure> {
-    Ok(collisions(state, &user.id, user.is_admin)
+    Ok(collisions(state, &user.id, user.is_admin, &[])
         .await?
         .into_keys()
         .collect())
@@ -279,6 +279,15 @@ struct Import {
     signature: Option<SignatureFile>,
     url: Option<String>,
     registry: Option<registry::Source>,
+}
+
+impl Import {
+    /// The skills an earlier install of this registry listing wrote.
+    fn installed(&self) -> &[String] {
+        self.registry
+            .as_ref()
+            .map_or(&[], registry::Source::installed_skills)
+    }
 }
 
 fn no_control(s: &str) -> bool {
@@ -613,20 +622,27 @@ impl Collision {
 
 /// `collisions(actor)`: what the caller sees by lower-case name; their own
 /// copy wins a clash. An import applies to everything, so a skill of one
-/// workspace is no clash.
+/// workspace is no clash, unless it is one of `installed`: those the same
+/// registry listing brought in before. They are what an update changes,
+/// wherever their owner moved them, so they go before a general skill.
 async fn collisions(
     state: &AppState,
     user_id: &str,
     admin: bool,
+    installed: &[String],
 ) -> Result<HashMap<String, Collision>, Failure> {
     let snap = snapshot(state).await?;
     let owner = (user_id != "system").then_some(user_id);
     let mut out: HashMap<String, Collision> = HashMap::new();
-    for row in all_skills(state, &snap, Some(user_id), None).await? {
-        if !row["workspaceId"].is_null() {
+    let before = |id: &str| installed.iter().any(|known| known == id);
+    let mut all = all_skills(state, &snap, Some(user_id), None).await?;
+    // The last own one of a name wins.
+    all.sort_by_key(|row| before(row["id"].as_str().unwrap_or_default()));
+    for row in all {
+        let id = row["id"].as_str().unwrap_or_default().to_owned();
+        if !row["workspaceId"].is_null() && !before(&id) {
             continue;
         }
-        let id = row["id"].as_str().unwrap_or_default().to_owned();
         let kind = if is_external(&id) {
             "mounted"
         } else if row["isSystem"] == true {
@@ -677,7 +693,7 @@ pub(crate) async fn preview(
     };
     let trust = bundle::trust(&state, &import).await?;
     import.warnings.extend(trust.warning);
-    let existing = collisions(&state, &user.id, user.is_admin).await?;
+    let existing = collisions(&state, &user.id, user.is_admin, import.installed()).await?;
     let skills: Vec<Value> = import
         .skills
         .iter()
@@ -927,7 +943,7 @@ async fn install_import(
     if let Some(refusal) = trust.refusal {
         return Ok(Err(Refusal::bad(refusal)));
     }
-    let existing = collisions(state, &user.id, user.is_admin).await?;
+    let existing = collisions(state, &user.id, user.is_admin, import.installed()).await?;
     let plans = match plan(&import, decisions, &existing) {
         Ok(p) => p,
         Err(r) => return Ok(Err(r)),

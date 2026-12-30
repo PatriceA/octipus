@@ -74,6 +74,9 @@ Skills → **Export**, tick the skills, **Download**. Or
   organizations' (an administrator: any skill).
 - A bundle does not say which workspace a skill applied to. An imported skill
   applies to all workspaces, and only the names of such skills collide with it.
+  The skill that the same registry listing installed before is the exception: it
+  collides wherever you have moved it, so an update changes that one and leaves
+  it there.
 - Mounted skills are not exported. Their folder can hold scripts and other
   files a bundle has no room for; copy the folder instead.
 - **A server export is unsigned**, and says so. An Octipus holds no publisher
