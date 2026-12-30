@@ -86,6 +86,14 @@ labels reflect blast radius, not contract guarantees.
     (`http://localhost:3008`) call the API with your cookies.
   - The web app loads its fonts from Octipus instead of Google Fonts.
 
+### Fixed
+
+- **A broken GIF can no longer crash the server.** A file of 40 bytes could name
+  a frame of 17 GB, which was reserved at once. A picture now gets about twice
+  the memory its size needs, and at least 64 MB.
+- **Pages and mails with thousands of tables are read quickly.** The time grew
+  with the square of their number.
+
 ## v0.9.0 — The Rust backend (2026-12-29)
 
 **0.9.0 is the first release with the Rust backend.** The API, gateway,

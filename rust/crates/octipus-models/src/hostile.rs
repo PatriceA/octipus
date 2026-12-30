@@ -114,6 +114,12 @@ fn pictures() {
     })
     .collect();
     let folder = tempfile::tempdir().unwrap();
+    // A picture of 3x2 pixels with a frame of 65,535x65,535: 17 GB.
+    let mut huge = b"GIF89a\x03\0\x02\0\x80\0\0\0\0\0\0\0\0".to_vec();
+    huge.extend(b"\x2c\0\0\0\0\xff\xff\xff\xff\0\x02\x02\x84\x5f\0\x3b");
+    let refused = media::normalize_image_bytes(&huge, &folder.path().to_string_lossy());
+    let why = format!("{:?}", refused.unwrap_err());
+    assert!(why.contains("emory"), "{why}");
     check(bytes(samples), |b| {
         let _ = media::normalize_image_bytes(&b, &folder.path().to_string_lossy());
     });

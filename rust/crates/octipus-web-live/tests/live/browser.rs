@@ -414,6 +414,23 @@ pub fn env(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set: run scripts/web-live.sh"))
 }
 
+/// The code in the server's log that the first account needs when the browser
+/// counts as another machine, as with the Docker image.
+fn setup_code() -> String {
+    let log = std::process::Command::new("bash")
+        .args([&env("OCTIPUS_LIVE_SERVER"), "log"])
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&log.stdout);
+    let (_, code) = log
+        .rsplit_once("setup_code")
+        .expect("the server logged a setup code");
+    code.trim_start_matches(|c: char| !c.is_ascii_alphanumeric())
+        .chars()
+        .take(11)
+        .collect()
+}
+
 /// Sign in as the admin of the other live tests. On an empty install create
 /// the account and set up the model first, so this test also runs alone.
 pub async fn sign_in(tab: &Tab) {
@@ -430,6 +447,9 @@ pub async fn sign_in(tab: &Tab) {
     tab.fill("#login-email", ADMIN.1).await;
     tab.fill("#login-password", ADMIN.2).await;
     tab.fill("#login-confirmPassword", ADMIN.2).await;
+    if env("OCTIPUS_LIVE_REMOTE") == "1" {
+        tab.fill("#login-setupCode", &setup_code()).await;
+    }
     tab.click("form button[type=submit]", "").await;
 
     let guide = |css: &str| format!("[data-testid=onboarding] {css}");
