@@ -346,6 +346,7 @@ async function keepOffOwn(tab) {
   } catch (err) {
     if (err instanceof NoAnswer) throw new Error(`${err.message}, so nobody can tell what it shows. Open another page in a new tab.`);
     // A page no script may enter (chrome://, an error page).
+    tab.unreachable = /error page/i.test(err.message);
   }
   // The origin of a sandboxed frame reads 'null'.
   const shown = frames.flatMap((f) => f.result || []).filter((text) => text !== 'null');
@@ -407,19 +408,31 @@ async function tabToLeave(params) {
 
 // ── Original Commands ──
 
+/** `ms` pass, or less when `complete` and the tab's page has loaded. Fails as
+ *  soon as the tab closes. */
+function pause(tabId, ms, complete) {
+  return new Promise((resolve, reject) => {
+    const done = (end, value) => {
+      clearTimeout(timer);
+      chrome.tabs.onUpdated.removeListener(updated);
+      chrome.tabs.onRemoved.removeListener(removed);
+      end(value);
+    };
+    const updated = (id, { status }) => {
+      if (complete && id === tabId && status === 'complete') done(resolve);
+    };
+    const removed = (id) => {
+      if (id === tabId) done(reject, new Error('The tab was closed'));
+    };
+    chrome.tabs.onUpdated.addListener(updated);
+    chrome.tabs.onRemoved.addListener(removed);
+    const timer = setTimeout(() => done(resolve), ms);
+  });
+}
+
 /** Until the tab's page has loaded, at most `ms`. */
 function loaded(tabId, ms) {
-  return new Promise((resolve) => {
-    const done = () => {
-      chrome.tabs.onUpdated.removeListener(listener);
-      resolve();
-    };
-    const listener = (updatedTabId, changeInfo) => {
-      if (updatedTabId === tabId && changeInfo.status === 'complete') done();
-    };
-    chrome.tabs.onUpdated.addListener(listener);
-    setTimeout(done, ms);
-  });
+  return pause(tabId, ms, true);
 }
 
 async function cmdNavigate({ url, tabId }) {
@@ -437,7 +450,11 @@ async function cmdNavigate({ url, tabId }) {
 }
 
 async function cmdScreenshot({ tabId, format }) {
-  const tab = await getTargetTab({ tabId });
+  return picture(await getTargetTab({ tabId }), format);
+}
+
+/** What the checked `tab` shows, in front. */
+async function picture(tab, format) {
   await chrome.windows.update(tab.windowId, { focused: true });
   await chrome.tabs.update(tab.id, { active: true });
   await new Promise(r => setTimeout(r, 200));
@@ -456,15 +473,23 @@ async function cmdScreenshot({ tabId, format }) {
  *  when the server gave up or went away. The server waits 30 seconds. */
 async function cmdCapturePage({ url, settle }) {
   if (!url) throw new Error('Missing url parameter');
-  const [front] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!/^https?:\/\//i.test(url)) throw new Error('Only http and https pages can be captured');
+  let [front] = await chrome.tabs.query({ active: true, currentWindow: true });
   const tab = await chrome.tabs.create({ url, active: true });
+  const inFront = () => chrome.tabs.query({ active: true, windowId: tab.windowId });
   try {
     await loaded(tab.id, 20000);
-    await new Promise(r => setTimeout(r, settle || 0));
-    return await cmdScreenshot({ tabId: tab.id });
+    await pause(tab.id, settle || 0);
+    const checked = await getTargetTab({ tabId: tab.id });
+    if (checked.unreachable) throw new Error('The page could not be reached');
+    // The person may have gone to another tab: that is where they want to be.
+    const [now] = await inFront();
+    if (now && now.id !== tab.id) front = now;
+    return await picture(checked);
   } finally {
+    const [now] = await inFront().catch(() => []);
     await inTime(chrome.tabs.remove(tab.id), 3000).catch(() => {});
-    if (front) await chrome.tabs.update(front.id, { active: true }).catch(() => {});
+    if (front && now?.id === tab.id) await chrome.tabs.update(front.id, { active: true }).catch(() => {});
   }
 }
 

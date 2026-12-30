@@ -93,6 +93,9 @@ const UNFINISHED = 'https://example.com/unfinished';
 
 type Tab = { id: number; url: string; active: boolean; windowId: number };
 
+// Nobody listens there: the browser shows a page of its own.
+const DOWN = 'https://example.com/down';
+
 /** A browser with Octipus in front (1) and another page (2). A page never says
  *  that it has loaded, so every wait runs to its end, once nothing else goes on. `onCapture` is
  *  what happens while a picture is taken. */
@@ -125,11 +128,20 @@ async function browser(onCapture: (tabs: Tab[]) => void = () => {}, stored: Reco
   const calls: unknown[][] = [];
   const waits: number[] = [];
   let clock = 0;
+  const timers: ((tabs: Tab[]) => void)[] = [];
+  const closed = new Set<(id: number) => void>();
+  const close = (id: number) => {
+    tabs.splice(tabs.indexOf(find(id)), 1);
+    for (const tell of closed) tell(id);
+  };
   Object.assign(context, {
     Date: { now: () => clock },
     setTimeout: (run: () => void, ms: number) => {
       waits.push(ms);
-      return setTimeout(run);
+      return setTimeout(() => {
+        timers.shift()?.(tabs);
+        run();
+      });
     },
     clearTimeout: (timer: NodeJS.Timeout) => clearTimeout(timer),
     chrome: {
@@ -140,6 +152,7 @@ async function browser(onCapture: (tabs: Tab[]) => void = () => {}, stored: Reco
         executeScript: async (call: { target: { tabId: number }; injectImmediately?: boolean; func: { name: string }; args?: unknown[] }) => {
           const { url } = find(call.target.tabId);
           if (url === SILENT || (url === UNFINISHED && !call.injectImmediately)) await new Promise(() => {});
+          if (url === DOWN) throw new Error('Frame with ID 0 is showing error page');
           ran.push(call.func.name);
           if (call.args) calls.push(call.args);
           else if (url === SLOW && !call.injectImmediately) clock += 20000;
@@ -149,6 +162,10 @@ async function browser(onCapture: (tabs: Tab[]) => void = () => {}, stored: Reco
       },
       tabs: {
         onUpdated: { addListener: () => {}, removeListener: () => {} },
+        onRemoved: {
+          addListener: (tell: (id: number) => void) => closed.add(tell),
+          removeListener: (tell: (id: number) => void) => closed.delete(tell),
+        },
         get: async (id: number) => ({ ...find(id) }),
         query: async () => tabs.filter((t) => t.active).map((t) => ({ ...t })),
         create: async (to: object) => {
@@ -156,7 +173,7 @@ async function browser(onCapture: (tabs: Tab[]) => void = () => {}, stored: Reco
           return change(tabs[tabs.length - 1], to);
         },
         update: async (id: number, to: object) => change(find(id), to),
-        remove: async (id: number) => void tabs.splice(tabs.indexOf(find(id)), 1),
+        remove: async (id: number) => close(id),
         captureVisibleTab: async () => {
           const shown = tabs.find((t) => t.active)?.url;
           onCapture(tabs);
@@ -166,7 +183,7 @@ async function browser(onCapture: (tabs: Tab[]) => void = () => {}, stored: Reco
     },
   });
   const run = (command: string, params: object) => ext.executeCommand(command, params, installs[0].sent);
-  return { run, tabs, set, ran, calls, waits };
+  return { run, tabs, set, ran, calls, waits, timers, close };
 }
 
 const front = (tabs: Tab[]) => tabs.filter((t) => t.active).map((t) => t.id);
@@ -283,6 +300,35 @@ it('takes the picture of a page in a tab of its own and always closes it', async
     expect(tabs.map((t) => t.url)).toEqual([OCTIPUS, 'https://example.com/']);
     expect(front(tabs)).toEqual([1]);
   }
+  const down = await browser();
+  await expect(down.run('capture_page', { url: DOWN })).rejects.toThrow('The page could not be reached');
+  for (const url of ['file:///etc/hostname', 'chrome://version', 'data:text/html,x']) {
+    await expect(down.run('capture_page', { url })).rejects.toThrow('Only http and https');
+  }
+  expect(down.tabs.map((t) => t.id)).toEqual([1, 2]);
   const protectedLogin = await browser(undefined, { octipusLoginProtected: true });
   await expect(protectedLogin.run('capture_page', { url: page })).rejects.toThrow('Saved Login');
+});
+
+it('leaves the person in the tab they went to during a capture', async () => {
+  const page = 'https://example.com/page';
+  const goTo = (tabs: Tab[]) => tabs.forEach((t) => (t.active = t.id === 2));
+  // While the page loads: it comes to the front for the picture only.
+  const loading = await browser();
+  loading.timers.push(goTo);
+  await expect(loading.run('capture_page', { url: page })).resolves.toMatchObject({ image: page });
+  expect(front(loading.tabs)).toEqual([2]);
+  // While the picture is taken: they stay where they are.
+  const taking = await browser(goTo);
+  await expect(taking.run('capture_page', { url: page })).rejects.toThrow('Another tab came to the front');
+  expect(front(taking.tabs)).toEqual([2]);
+});
+
+it('ends a capture when the person closes its tab', async () => {
+  const { run, tabs, timers, close } = await browser();
+  let waits = 0;
+  timers.push(() => close(3), () => waits++);
+  await expect(run('capture_page', { url: 'https://example.com/page' })).rejects.toThrow('The tab was closed');
+  expect(waits).toBe(0);
+  expect(tabs.map((t) => t.id)).toEqual([1, 2]);
 });

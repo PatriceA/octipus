@@ -124,7 +124,9 @@ labels reflect blast radius, not contract guarantees.
 
 - **Pictures of web pages leave your tabs alone.** On an install without Chromium,
   the `visual` tools loaded the page in the tab you had in front. They now open a tab
-  of its own and close it afterwards, also when no picture could be taken.
+  of its own and close it afterwards, also when no picture could be taken. You stay
+  in the tab you went to meanwhile, and closing the page's tab ends the picture. A
+  page that cannot be reached is an error, no picture of the browser's error page.
 - **MCP servers may log.** A local MCP server that wrote a line to its error output
   failed every call in progress. Such lines are now ignored unless you switch on
   "Treat stderr output as an error" for the server, which was the default. Servers
