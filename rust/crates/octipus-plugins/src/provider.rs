@@ -14,7 +14,7 @@ use octipus_models::{
 };
 use serde_json::{Map, Value, json};
 
-use crate::PluginError;
+use crate::{BROKEN, PluginError};
 
 /// The wall clock of one completion of a `wasm` provider (a `package` one has
 /// its own `server.requestTimeoutMs`).
@@ -23,9 +23,6 @@ pub const TIMEOUT: Duration = Duration::from_mins(10);
 /// The context window and output limit of a model that declares none.
 const CONTEXT_WINDOW: i32 = 128_000;
 const MAX_TOKENS: i32 = 8_192;
-
-/// What a turn is told of a server that broke.
-const BROKEN: &str = "the plugin's server failed; an administrator finds why in the server log";
 
 /// The models `manifest` declares, each with the highest protection level
 /// (`max_protection`) its package may receive.
@@ -166,9 +163,11 @@ pub fn arguments(provider: &str, model: &str, req: &Request) -> Value {
 #[must_use]
 pub fn failed(hint: &str, error: &PluginError) -> ClassifiedError {
     let (message, code) = match error {
-        PluginError::Crashed(_) | PluginError::Protocol(_) | PluginError::Engine(_) => {
-            let said = octipus_tools::mcp_client::without_secrets(&error.to_string());
-            tracing::error!(plugin = hint, %said, "The server of a plugin's model failed");
+        PluginError::Crashed(_)
+        | PluginError::Protocol(_)
+        | PluginError::Engine(_)
+        | PluginError::Refused(_) => {
+            tracing::error!(plugin = hint, said = %error.masked(), "The server of a plugin's model failed");
             (BROKEN.to_owned(), "")
         }
         PluginError::Timeout(_) => (error.to_string(), "ETIMEDOUT"),

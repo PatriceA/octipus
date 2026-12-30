@@ -1809,11 +1809,11 @@ mod tests {
                 .with_native(native),
         );
 
-        // Its server ends at once: what it adds to a chat does not need it.
+        // Its server breaks at once: what it adds to a chat does not need it.
         let manifest = json!({
             "name": "greeter", "version": "1.0.0", "apiVersion": "1.0.0",
             "title": "Greeter", "description": "Greets",
-            "server": {"command": "false", "args": []},
+            "server": {"command": "sh", "args": ["server.sh"]},
             "tools": {"hello": {"effect": "read", "description": "Greet"}},
             "commands": [{"name": "greet", "tool": "hello", "description": "Say hello"}],
             "prompt": {"file": "prompt.md"},
@@ -1821,6 +1821,7 @@ mod tests {
         let file = |name: &str, text: &str| std::fs::write(source.path().join(name), text).unwrap();
         file("octipus-plugin.json", &manifest.to_string());
         file("prompt.md", "Greet with the hello tool.");
+        file("server.sh", "echo 'password = hunter2pass' >&2\nexit 1\n");
         let plugins = state.plugins().await.unwrap();
         let installed = plugins
             .svc
@@ -1870,10 +1871,11 @@ mod tests {
         let unknown =
             |name| format!("Unknown command: /{name}. Use /help to see available commands.");
         let (own, space) = said.split_at(5);
-        assert!(
-            own[..2].iter().all(|s| !s.contains("Unknown command")),
-            "{own:?}"
-        );
+        // The words of the server are not for whoever types the command.
+        for answer in &own[..2] {
+            assert!(answer.contains(octipus_plugins::BROKEN), "{answer}");
+            assert!(!answer.contains("password"), "{answer}");
+        }
         assert_eq!(own[2], unknown("hello"));
         assert!(own[3].contains("/greet — Say hello"), "{}", own[3]);
         assert!(own[4].contains("Greet with the hello tool."), "{}", own[4]);

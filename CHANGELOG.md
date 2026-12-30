@@ -112,9 +112,11 @@ labels reflect blast radius, not contract guarantees.
 - **A shared space does not show the install's MCP servers and plugins.** Its agents
   could learn the names of servers, tools and plugin tools they may not call. Prompt
   sections and slash commands of plugins are gone there too, as they could not work.
-- **Last words of an MCP server go to administrators only.** What a server wrote
-  before it failed was handed to whoever called it, with logins in it. The caller now
-  gets a plain sentence; the MCP page and the log show the lines with logins masked.
+- **Last words of an MCP server or plugin go to administrators only.** What a server
+  wrote before it failed was handed to whoever called it, also by a slash command,
+  with logins in it. The caller now gets a plain sentence. The log, the MCP page and
+  the problem shown for a plugin that did not start have the lines, with known forms
+  of logins masked.
 
 ### Fixed
 

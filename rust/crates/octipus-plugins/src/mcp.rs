@@ -58,7 +58,7 @@ pub(crate) fn results(session: &Session, ids: &[u64]) -> Result<Vec<Value>, Plug
                     ))
                 })?;
             if let Some(err) = answer.get("error") {
-                return Err(PluginError::Protocol(format!("the server refused: {err}")));
+                return Err(PluginError::Refused(err.to_string()));
             }
             Ok(answer.get("result").cloned().unwrap_or(Value::Null))
         })

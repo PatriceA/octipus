@@ -209,6 +209,11 @@ pipeline or companion goal covers it, only an approval of exactly this call.
 A tool approved as `read` also runs in the background of an environment set to
 [Read only](EXECUTION_ENVIRONMENTS.md).
 
+When a server breaks during a call or does not start, whoever called it, also by
+a slash command, only learns that. What the server wrote last is in the server
+log, and after a failed start in the package's problem that administrators see,
+with known forms of logins masked. An error the tool answers with is passed on.
+
 A [shared space](SPACES.md) has nothing of a package: no tool, slash command,
 prompt section or turn context, and each call is refused. A [model](#model-providers)
 that a package provides is a model like any other there: sub-agents of a space

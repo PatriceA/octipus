@@ -145,7 +145,34 @@ struct Entry {
     runner: Option<Arc<Runner>>,
     connected: bool,
     problem: Option<String>,
+    /// `problem` holds what the plugin's program wrote.
+    broken: bool,
     tools: Vec<PluginTool>,
+}
+
+impl Entry {
+    fn did_not_start(&mut self, e: &PluginError) {
+        let said = e.masked();
+        tracing::warn!(pkg = %self.spec.package, err = %said, "Plugin package server did not start");
+        self.problem = Some(format!("Could not start the server: {said}"));
+        self.broken = e.has_last_words() || matches!(e, PluginError::Refused(_));
+    }
+
+    /// Its runner, or why it does not run, as a caller may read it.
+    fn running(&self, id: &str) -> Result<Arc<Runner>, PluginError> {
+        if let Some(runner) = self.runner.as_ref().filter(|_| self.connected) {
+            return Ok(Arc::clone(runner));
+        }
+        let why = if !self.spec.enabled {
+            Some("the plugin is disabled")
+        } else if self.broken {
+            Some(crate::BROKEN)
+        } else {
+            self.problem.as_deref()
+        };
+        let why = why.map(|w| format!(": {w}")).unwrap_or_default();
+        Err(PluginError::Load(format!("{id} is not running{why}")))
+    }
 }
 
 /// The plugin servers of this host.
@@ -220,6 +247,7 @@ impl PluginServers {
                     let problem = Some(format!("Could not prepare the server: {e}"));
                     if let Some(mut old) = lock(&self.entries).remove(&id) {
                         old.problem = problem;
+                        old.broken = false;
                         next.insert(id, old);
                     }
                 }
@@ -262,6 +290,7 @@ impl PluginServers {
             runner: None,
             connected: false,
             problem: None,
+            broken: false,
             tools: Vec::new(),
         };
         if !entry.spec.enabled {
@@ -343,10 +372,7 @@ impl PluginServers {
                 entry.connected = true;
                 entry.runner = Some(runner);
             }
-            Err(e) => {
-                tracing::warn!(pkg = %name, err = %e, "Plugin package server did not start");
-                entry.problem = Some(format!("Could not start the server: {e}"));
-            }
+            Err(e) => entry.did_not_start(&e),
         }
         Ok(Some(entry))
     }
@@ -517,7 +543,7 @@ impl PluginServers {
             match plugin
                 .tool_before(tool, &args, &self.cfg.limits)
                 .await
-                .map_err(|e| hook_failed(&name, "tool:before", &e))?
+                .map_err(|e| hook_failed(&name, "tool:before", e))?
             {
                 Before::Proceed => {}
                 Before::Rewrite(next) => {
@@ -552,7 +578,7 @@ impl PluginServers {
             if let Some(next) = plugin
                 .tool_after(tool, args, status, result.as_ref(), &self.cfg.limits)
                 .await
-                .map_err(|e| hook_failed(&name, "tool:after", &e))?
+                .map_err(|e| hook_failed(&name, "tool:after", e))?
             {
                 result = Some(next);
             }
@@ -581,7 +607,7 @@ impl PluginServers {
                 Ok(Some(text)) if !text.trim().is_empty() => out.push((name, text)),
                 Ok(_) => {}
                 Err(e) => {
-                    tracing::warn!(pkg = %name, err = %e, "In-process plugin prompt section failed; skipped");
+                    tracing::warn!(pkg = %name, err = %e.masked(), "In-process plugin prompt section failed; skipped");
                 }
             }
         }
@@ -687,13 +713,16 @@ impl PluginServers {
                 .map_err(|e| failed(&PluginError::Load(e.to_string())))?;
         }
         let (runner, spec, revision) = self.connected(&id).map_err(|e| {
-            // The problem of one that should run can hold what its program wrote.
-            let broken = lock(&self.entries).get(&id).is_some_and(|e| e.spec.enabled);
-            failed(&if broken {
-                PluginError::Protocol(e.to_string())
-            } else {
-                e
-            })
+            // Why one that should run does not is for the log.
+            let entries = lock(&self.entries);
+            let problem = entries
+                .get(&id)
+                .filter(|e| e.spec.enabled)
+                .map(|e| e.problem.clone().unwrap_or_default());
+            drop(entries);
+            failed(&problem.map_or(e, |p| {
+                PluginError::Protocol(format!("{id} is not running: {p}"))
+            }))
         })?;
         let tool = provider::tool_of(&spec.manifest, provider).ok_or_else(|| {
             failed(&PluginError::Load(format!(
@@ -739,20 +768,7 @@ impl PluginServers {
         let e = entries
             .get(id)
             .ok_or_else(|| PluginError::Load(format!("No plugin server {id}")))?;
-        let runner = e.runner.clone().filter(|_| e.connected).ok_or_else(|| {
-            PluginError::Load(format!(
-                "{id} is not running{}",
-                if e.spec.enabled {
-                    e.problem
-                        .as_deref()
-                        .map(|p| format!(": {p}"))
-                        .unwrap_or_default()
-                } else {
-                    ": the plugin is disabled".to_owned()
-                }
-            ))
-        })?;
-        Ok((runner, e.spec.clone(), e.revision.clone()))
+        Ok((e.running(id)?, e.spec.clone(), e.revision.clone()))
     }
 
     /// Disabled, upgraded or reconfigured since it started (the sync that
@@ -800,7 +816,7 @@ impl PluginServers {
     ///
     /// # Errors
     /// An unknown or stopped server, an undeclared tool, a start check that
-    /// now refuses, or the runtime's failure.
+    /// now refuses, or the runtime's failure ([`PluginError::for_caller`]).
     pub async fn call<H: HostState, V: PluginVault>(
         &self,
         svc: &PluginPackages<H, V>,
@@ -814,15 +830,7 @@ impl PluginServers {
             let e = entries
                 .get(id)
                 .ok_or_else(|| PluginError::Load(format!("No plugin server {id}")))?;
-            let runner = e.runner.clone().filter(|_| e.connected).ok_or_else(|| {
-                PluginError::Load(format!(
-                    "{id} is not running{}",
-                    e.problem
-                        .as_deref()
-                        .map(|p| format!(": {p}"))
-                        .unwrap_or_default()
-                ))
-            })?;
+            let runner = e.running(id)?;
             if !e.tools.iter().any(|t| t.name == tool) {
                 return Err(PluginError::Load(format!(
                     "{tool} is not a tool {} declares",
@@ -840,7 +848,7 @@ impl PluginServers {
             grant.insert("url".into(), Value::String(url));
             json!({ PLUGIN_HOST_META_KEY: grant })
         });
-        match &*runner {
+        let answer = match &*runner {
             Runner::Package(launch) => launch.call_tool(tool, arguments, meta.as_ref()).await,
             Runner::Wasm { plugin, grants, .. } => {
                 plugin
@@ -848,19 +856,22 @@ impl PluginServers {
                     .await
             }
             // No host API grant: an in-process plugin has no host API calls.
-            Runner::Hooks { plugin, .. } => {
-                let (is_error, value) =
-                    match plugin.call_tool(tool, arguments, &self.cfg.limits).await? {
+            Runner::Hooks { plugin, .. } => plugin
+                .call_tool(tool, arguments, &self.cfg.limits)
+                .await
+                .map(|answer| {
+                    let (is_error, value) = match answer {
                         Ok(v) => (false, v),
                         Err(e) => (true, Value::String(e)),
                     };
-                let text = match value {
-                    Value::String(t) => t,
-                    other => other.to_string(),
-                };
-                Ok(json!({ "content": [{ "type": "text", "text": text }], "isError": is_error }))
-            }
-        }
+                    let text = match value {
+                        Value::String(t) => t,
+                        other => other.to_string(),
+                    };
+                    json!({ "content": [{ "type": "text", "text": text }], "isError": is_error })
+                }),
+        };
+        answer.map_err(|e| e.for_caller(&package))
     }
 
     /// `packageRunProblem`: the start check, cached for [`RUN_CHECK_TTL`].
@@ -950,7 +961,8 @@ fn hook_tools(spec: &ServerSpec, offered: &[Value]) -> Vec<PluginTool> {
         .collect()
 }
 
-fn hook_failed(package: &str, hook: &str, e: &PluginError) -> PluginError {
+fn hook_failed(package: &str, hook: &str, e: PluginError) -> PluginError {
+    let e = e.for_caller(package);
     PluginError::Crashed(format!("in-process plugin {package} failed in {hook}: {e}"))
 }
 

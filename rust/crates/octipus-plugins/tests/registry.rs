@@ -855,6 +855,89 @@ async fn the_start_check_enforces_the_sandbox_and_the_approved_content() {
     );
 }
 
+/// What a server wrote when it broke is for administrators, with its logins
+/// masked: a caller only learns that it broke.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_last_words_of_a_server_do_not_reach_a_caller() {
+    const SERVER: &str = r#"
+import json, os, sys
+broken = os.path.join(os.environ["OCTIPUS_PLUGIN_DATA_DIR"], "broken")
+def die():
+    sys.exit('Traceback: {"password": "hunter2pass"}')
+if os.path.exists(broken):
+    die()
+for line in sys.stdin:
+    msg = json.loads(line)
+    answer = {"jsonrpc": "2.0", "id": msg.get("id"), "result": {}}
+    if msg["method"] == "tools/list":
+        answer["result"] = {"tools": [{"name": n} for n in ("crash", "refuse")]}
+    if msg["method"] == "tools/call" and msg["params"]["name"] == "crash":
+        open(broken, "w").close()
+        die()
+    if msg["method"] == "tools/call":
+        answer["error"] = {"code": -32602, "message": "no such garden"}
+    if "id" in msg:
+        print(json.dumps(answer), flush=True)
+"#;
+    let pg = Pg::start();
+    let pool = migrated(&pg.url).await;
+    let (ws, source) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let manifest = json!({
+        "name": "breaker", "version": "1.0.0", "apiVersion": "1.0.0",
+        "title": "Breaker", "description": "Breaks",
+        "server": { "command": "python3", "args": ["server.py"] },
+        "tools": {
+            "crash": { "effect": "read", "description": "Break" },
+            "refuse": { "effect": "read", "description": "Refuse" }
+        },
+    });
+    std::fs::write(
+        source.path().join("octipus-plugin.json"),
+        manifest.to_string(),
+    )
+    .unwrap();
+    std::fs::write(source.path().join("server.py"), SERVER).unwrap();
+    let vault = MemVault::default();
+    let reg = registry(None, None);
+    let svc = PluginPackages::new(
+        pool.clone(),
+        config(ws.path(), sandbox(false, None)),
+        registry_host(&reg),
+        &vault,
+    );
+    svc.install_from_directory(source.path(), ACTOR, &InstallOptions::default())
+        .await
+        .unwrap();
+    let on = Change {
+        enabled: Some(true),
+        ..Change::default()
+    };
+    svc.configure("breaker", &on, ACTOR).await.unwrap();
+    reg.sync_with(&svc).await.unwrap();
+    assert!(reg.servers()[0].connected, "{:?}", reg.servers()[0]);
+
+    let call = async |tool: &str| {
+        reg.call(&svc, "plugin-breaker", tool, &json!({}), None)
+            .await
+            .unwrap_err()
+            .to_string()
+    };
+    // Its answer to the call is no last word.
+    assert!(call("refuse").await.contains("no such garden"));
+    // A crash in a call, then one at the start.
+    assert_eq!(call("crash").await, octipus_plugins::BROKEN);
+    reg.sync_with(&svc).await.unwrap();
+    assert!(!reg.servers()[0].connected);
+    assert_eq!(
+        call("crash").await,
+        format!("plugin-breaker is not running: {}", octipus_plugins::BROKEN)
+    );
+    let view = svc.package_view("breaker").await.unwrap();
+    let problem = view["problem"].as_str().unwrap();
+    assert!(problem.contains("Traceback"), "{problem}");
+    assert!(!problem.contains("hunter2pass"), "{problem}");
+}
+
 /// in-process.isolation.test.ts on this host (D14): an in-process package
 /// installs and lists, but never gets a server and never starts.
 #[tokio::test(flavor = "multi_thread")]

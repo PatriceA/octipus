@@ -68,11 +68,42 @@ pub enum PluginError {
     /// The plugin's answers broke the MCP stdio protocol.
     #[error("{0}")]
     Protocol(String),
+    /// The plugin answered a request with an error.
+    #[error("the server refused: {0}")]
+    Refused(String),
+    /// One of the above whose words are only for the log
+    /// ([`PluginError::for_caller`]).
+    #[error("{BROKEN}")]
+    Broken,
 }
+
+/// What a caller is told of a plugin that broke.
+pub const BROKEN: &str = "the plugin's server failed; an administrator finds why in the server log";
 
 impl PluginError {
     fn engine(e: impl std::fmt::Display) -> Self {
         Self::Engine(e.to_string())
+    }
+
+    /// Whether it holds what the plugin's program wrote when it broke.
+    fn has_last_words(&self) -> bool {
+        matches!(self, Self::Crashed(_) | Self::Protocol(_) | Self::Engine(_))
+    }
+
+    /// Without what looks like a login, for the log and for administrators.
+    fn masked(&self) -> String {
+        octipus_tools::mcp_client::without_secrets(&self.to_string())
+    }
+
+    /// The error as whoever called the plugin `name` may read it: the words a
+    /// program left when it broke go to the log.
+    #[must_use]
+    pub fn for_caller(self, name: &str) -> Self {
+        if self.has_last_words() {
+            tracing::error!(plugin = name, said = %self.masked(), "A plugin's server failed");
+            return Self::Broken;
+        }
+        self
     }
 
     /// A trap, sorted into fuel, memory or a crash.
