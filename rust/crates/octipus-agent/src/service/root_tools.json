@@ -8137,7 +8137,7 @@
    },
    {
     "name": "request_secret",
-    "description": "Ask the user for a key, token or password that a task needs. The user enters it on a card in the web app and it goes straight into their vault: you never see it. Never ask for a secret in chat text. For an HTTP API, describe the connection too, so that the user can allow it on the same card and you can call the API with connections__request.",
+    "description": "Draft a vault entry and wait for the user to enter private fields in the Octipus dialog. Never ask for credentials in chat or include them in tool arguments. For an API supply connection, then use connections__request only if approved. For a website login supply loginOrigin instead. Otherwise request a single secret. Do not repeat a declined request.",
     "parameters": {
      "type": "object",
      "properties": {
@@ -8171,7 +8171,7 @@
         },
         "auth": {
          "type": "object",
-         "description": "{type: bearer}, {type: header, name, prefix?}, {type: basic, username} or {type: basic-token}",
+         "description": "Use login for HTTP Basic with a private username and password, login-token with loginPath for JSON sign-in, bearer or basic-token for a token, or header with name and optional prefix for an API key. Use basic only for a public fixed username.",
          "properties": {
           "type": {
            "type": "string",
@@ -8179,7 +8179,9 @@
             "bearer",
             "header",
             "basic",
-            "basic-token"
+            "basic-token",
+            "login",
+            "login-token"
            ]
           },
           "name": {
@@ -8189,7 +8191,53 @@
            "type": "string"
           },
           "username": {
+           "type": "string",
+           "description": "Public constant only. Use login to request a private username."
+          },
+          "loginPath": {
            "type": "string"
+          },
+          "refreshPath": {
+           "type": "string"
+          },
+          "usernameField": {
+           "type": "string"
+          },
+          "passwordField": {
+           "type": "string"
+          },
+          "accessTokenField": {
+           "type": "string"
+          },
+          "refreshTokenField": {
+           "type": "string"
+          },
+          "expiresInField": {
+           "type": "string"
+          },
+          "refreshTokenRequestField": {
+           "type": "string"
+          },
+          "language": {
+           "type": "string"
+          },
+          "sessionTtlSeconds": {
+           "type": "integer"
+          },
+          "csrf": {
+           "type": "object",
+           "properties": {
+            "query": {
+             "type": "string"
+            },
+            "header": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "query",
+            "header"
+           ]
           }
          },
          "required": [
@@ -8217,6 +8265,10 @@
         "auth",
         "methods"
        ]
+      },
+      "loginOrigin": {
+       "type": "string",
+       "description": "Website Login only. Exact HTTPS origin without path. Omit for an API connection."
       }
      },
      "required": [

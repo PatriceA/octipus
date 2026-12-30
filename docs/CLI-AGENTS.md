@@ -498,7 +498,7 @@ terminal cannot resolve them either.
   `connections__request`, `connections__git_fetch` and `connections__git_push`
   use it. See [Authenticated connections](AUTHENTICATED-CONNECTIONS.md).
 - Websites: `browser__fill_login` with the name of a saved Login.
-- A key that is missing: `request_secret` shows you a card to enter it. See
+- For a missing key or login, `request_secret` opens a vault draft in the web app. See
   [An agent asks for a key](AUTHENTICATED-CONNECTIONS.md#an-agent-asks-for-a-key).
 
 Managed CLI agents receive these instructions in their system prompt.

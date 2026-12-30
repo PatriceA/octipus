@@ -144,6 +144,21 @@ export const helpTopics: readonly HelpTopic[] = [
     recovery: 'If you are not the person who can decide, share the action name and originating session with the workspace owner. Ask the agent to revise the request if its scope is unclear.',
   },
   {
+    id: 'vault',
+    title: 'Connect a service without sharing your password in chat',
+    summary: 'Review a vault draft, enter a private key or login, and let the session continue.',
+    keywords: 'vault draft credentials secret login username password token API key connection sign in',
+    destinations: ['/secrets', 'sessions'],
+    context: ['sessions'],
+    steps: [
+      'Tell the agent which service you need and ask for a vault draft. Never paste the credentials into a chat message.',
+      'In Review vault draft, verify the site address and the requested actions. Decline if you do not recognize the service or the access looks too broad.',
+      'Enter the private fields in the dialog. Save and allow this API enables the connection for authorized agents. Only save leaves the proposed API disabled. Existing connections keep using a replaced key.',
+    ],
+    example: 'Prepare a vault draft to read reports from our accounting service. Ask only for read access.',
+    recovery: 'Review later clears the fields. Reopen the draft in the session within an hour. Use Secrets to review a saved entry or remove its API connection.',
+  },
+  {
     id: 'access',
     title: 'Fix missing workspace or tool access',
     summary: 'Check your workspace and find the person who can restore access.',

@@ -432,7 +432,8 @@ impl Manager {
         if approved && self.active().get(id).is_some_and(secret) {
             return Ok(Decision::Refused(ENTER_SECRET.into()));
         }
-        self.settle(state, id, responder, approved, response).await
+        self.settle(state, id, responder, approved, response, None)
+            .await
     }
 
     /// The secret that request `id` of `user` asks for is in the vault.
@@ -442,8 +443,9 @@ impl Manager {
         id: &str,
         user: &str,
         how: &str,
+        tx: sqlx::Transaction<'_, sqlx::Postgres>,
     ) -> Result<Decision, Failure> {
-        self.settle(state, id, Responder::Owner(user), true, Some(how))
+        self.settle(state, id, Responder::Owner(user), true, Some(how), Some(tx))
             .await
     }
 
@@ -454,6 +456,7 @@ impl Manager {
         responder: Responder<'_>,
         approved: bool,
         response: Option<&str>,
+        draft: Option<sqlx::Transaction<'_, sqlx::Postgres>>,
     ) -> Result<Decision, Failure> {
         if !is_uuid(id) {
             return Ok(Decision::Missing);
@@ -461,6 +464,7 @@ impl Manager {
         let db = state.db()?;
         let active = self.active().get(id).map(|w| w.prompt.clone());
         let Some(prompt) = active else {
+            drop(draft);
             return lookup(db, id, responder.owner()).await;
         };
         if let Some(owner) = responder.owner() {
@@ -473,7 +477,11 @@ impl Manager {
         let actor = responder.actor();
         let fallback = if approved { "approved" } else { "denied" };
         let text = response.filter(|s| !s.is_empty()).unwrap_or(fallback);
-        let mut tx = db.begin().await?;
+        // Commit credentials only if this exact pending approval is still ours.
+        let mut tx = match draft {
+            Some(tx) => tx,
+            None => db.begin().await?,
+        };
         let updated: Option<String> = sqlx::query_scalar(
             "UPDATE agent_approvals SET status = $2, response = $3, resolved_by = $4::uuid,
                resolved_at = now() WHERE id = $1::uuid AND status = 'pending' AND boot_id = $5
