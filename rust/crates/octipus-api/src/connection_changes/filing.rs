@@ -20,6 +20,8 @@ use crate::turn_tools::tool_hosts::project_connections::text_of;
 const MAX_CALLS: usize = 20;
 const MAX_ARGUMENT_BYTES: usize = 64 * 1024;
 const MAX_REASON_CHARS: usize = 2000;
+/// 2^53: from here on a number with a point or an exponent has gaps.
+const EXACT: f64 = 9_007_199_254_740_992.0;
 /// Of one member for one connection.
 const MAX_OPEN: usize = 20;
 
@@ -47,6 +49,17 @@ fn valid(release: &Release, arguments: &Value) -> Result<(), String> {
     }
 }
 
+/// Whether `v` has a whole number that may not be the one that was given: one
+/// that does not fit an integer was rounded when it was read.
+fn rounded(v: &Value) -> bool {
+    match v {
+        Value::Number(n) => n.is_f64() && n.as_f64().is_none_or(|f| f.abs() >= EXACT),
+        Value::Array(a) => a.iter().any(rounded),
+        Value::Object(o) => o.values().any(rounded),
+        _ => false,
+    }
+}
+
 /// Checks the wanted calls against `releases`; what the entries are now is
 /// not known yet.
 fn prepared(releases: &[Release], wanted: Vec<Wanted>) -> Result<Vec<Call>, String> {
@@ -66,6 +79,11 @@ fn prepared(releases: &[Release], wanted: Vec<Wanted>) -> Result<Vec<Call>, Stri
             ));
         }
         let arguments = Value::Object(arguments);
+        if rounded(&arguments) {
+            return Err(format!(
+                "The arguments of \"{tool}\" have a whole number that is too large to be kept exactly."
+            ));
+        }
         let text = canonical(&arguments);
         if text.len() > MAX_ARGUMENT_BYTES {
             return Err(format!("The arguments of \"{tool}\" are too long."));
@@ -447,6 +465,7 @@ mod tests {
             release("add", "propose", None),
         ];
         let with = |calls: &[(&str, Value)]| try_with(&releases, calls);
+        let read = |text: &str| serde_json::from_str::<Value>(text).unwrap();
         let calls = with(&[
             ("update", json!({"text": "b", "id": 1})),
             ("add", json!({"id": 1})),
@@ -456,6 +475,11 @@ mod tests {
         assert_eq!(calls[0].check_arguments.as_deref(), Some(r#"{"id":1}"#));
         assert_eq!(calls[0].check_hash.as_deref(), Some("hash of get"));
         assert!(calls[1].check_tool.is_none());
+
+        for exact in ["18446744073709551615", "-9223372036854775808", "1.0", "0.1"] {
+            let args = read(&format!(r#"{{"id":1,"text":{exact}}}"#));
+            assert!(with(&[("add", args)]).unwrap()[0].arguments.contains(exact));
+        }
 
         let many: Vec<_> = (0..21).map(|i| ("add", json!({"id": i}))).collect();
         for (calls, why) in [
@@ -479,6 +503,18 @@ mod tests {
             (
                 vec![("add", json!({"id": 1, "text": "\0"}))],
                 "stored exactly",
+            ),
+            (
+                vec![("add", read(r#"{"id": 1, "text": [18446744073709551616]}"#))],
+                "whole number that is too large",
+            ),
+            (
+                vec![("add", read(r#"{"id": -9223372036854775809}"#))],
+                "whole number that is too large",
+            ),
+            (
+                vec![("add", read(r#"{"id": 9007199254740993.0}"#))],
+                "whole number that is too large",
             ),
             (
                 vec![("add", json!({"id": 1, "text": "x".repeat(70_000)}))],
