@@ -7,7 +7,9 @@ and the direct setup stays the alternative for each feature: your own
 Telegram bot token, your own Firebase service account for mobile pushes, and
 your own tunnel or reverse proxy for webhooks.
 
-The relay is invite-only for now.
+The relay is invite-only for now. During this first phase it runs on a single
+home server and may be unavailable at times; every feature also works with the
+direct setup.
 
 ## What it does
 
@@ -19,12 +21,16 @@ relay, and Octipus fetches them with a long-running HTTPS request.
 |---|---|---|
 | Enrollment and the message queue | Settings → Connections → Relay | available |
 | Shared Telegram bot, no BotFather setup | `relay.telegram` | available |
+| Shared Slack app, no own Slack app | `relay.slack` | available |
 | Pushes to the official mobile app without your own Firebase project | `relay.push` | available |
 | A public address for webhooks (GitHub, WhatsApp, Teams, …) without a tunnel | `relay.ingress` | available |
 
 The switches are on the Relay settings page.
 
 ## What the relay sees
+
+The [relay privacy page](https://octipus.cc/relay-privacy/) states the same
+for people who do not read code.
 
 - **Routing data.** Which install a message is for, its kind and when it
   arrived. The relay logs install ids and message kinds, never message
@@ -37,6 +43,10 @@ The switches are on the Relay settings page.
   24 hours if it never does.
 - **Push notifications** carry no answer content: only that something is
   waiting for you.
+- **Slack bot tokens.** The relay keeps the bot token of each linked Slack
+  workspace, encrypted at rest, and deletes it when the workspace is unlinked,
+  the app is uninstalled or its token revoked in Slack, or the install leaves
+  the relay. Your install never sees it.
 
 The relay stores a hash of your install's token, never the token itself. The
 token is kept in your install's vault as the system secret `relay_token`.
@@ -110,6 +120,168 @@ on the bot makes Telegram answer 409, and the relay logs that. The install's
 relay token is part of the `/tg/bot<token>/…` paths, as Telegram's own bot
 token is; the relay does not log request paths, and nothing in front of it
 may log them either (cloudflared does not by default).
+
+## Slack
+
+The relay runs one Slack app. An administrator links one Slack workspace to
+the install, and the relay then forwards that workspace's events and slash
+commands to it. See
+[CHANNELS.md → Slack through the hosted relay](CHANNELS.md#slack-through-the-hosted-relay)
+for the install's side.
+
+- **Exclusive with an own app.** `relay.slack` is ignored while
+  `slack.botToken` is set. The switch takes effect after a restart.
+- **Same adapter, no Socket Mode.** Octipus runs its normal Slack adapter
+  with its relay token in place of a bot token. Events and slash commands
+  reach the relay over HTTPS (the Events API), are queued for the install
+  as `slack` messages shaped like Socket Mode envelopes, and arrive through
+  the install's normal poll of `/v1/poll`. The adapter's Web API calls go to
+  `/slack/api/<method>`; the relay sends them on to Slack with the
+  workspace's bot token. Only the methods the adapter uses pass
+  (`auth.test`, `users.info`, `chat.postMessage`, `chat.postEphemeral`,
+  `chat.getPermalink`, `conversations.info`, `conversations.history`,
+  `conversations.replies`, `files.getUploadURLExternal`,
+  `files.completeUploadExternal`); every other method answers
+  `{"ok": false, "error": "unknown_method"}`. Shared files are fetched
+  through `/slack/file`, from `files.slack.com` only. Uploads and slash
+  command answers go from the install straight to Slack's upload and
+  `response_url` addresses, which carry no token.
+- **Isolation.** One workspace links to one install, and one install has
+  one workspace; linking another replaces the first. A call always uses the
+  bot token of the caller's own workspace; an install without one gets
+  `not_authed`, and a call naming another `team_id` is refused. Events of a
+  workspace that is not linked are accepted and dropped, and slash commands
+  there answer that the workspace is not linked.
+- **Signed requests only.** Every request to `/slack/events` and
+  `/slack/commands` must carry a valid `X-Slack-Signature` (HMAC-SHA256 with
+  the app's signing secret over `v0:<timestamp>:<body>`) with a timestamp
+  within five minutes; anything else answers `401`.
+- **Linking.** Settings → Relay → Link Slack workspace opens a one-use link
+  (15 minutes) on the relay. Its page names the install and the account
+  that made it before it sends the browser to Slack's consent screen, so a
+  link that reaches someone else cannot link their workspace without them
+  seeing whose it becomes. A workspace linked to another install is refused
+  until it is unlinked there. Organization-wide (Enterprise Grid) installs
+  are not supported.
+- **Unlinking.** Unlink Slack workspace calls `DELETE /v1/slack/team`: the
+  relay deletes the route and the token and uninstalls the app from the
+  workspace. Removing the app in Slack (`app_uninstalled`, or
+  `tokens_revoked` for its bot token) deletes them too.
+- **Limits.** At most 900 Slack messages wait for an install
+  (`limits.slack_depth`); past that, and while an install is disabled, new
+  events are dropped (Slack still gets `200`, so it does not retry). Slack's
+  own rate limits apply per workspace, so installs do not share them.
+
+Users still link their own Slack accounts with a link code (send `link` to
+the app, or `/link`), as with an own app.
+
+### Setting up the Slack app (relay operators)
+
+1. At [api.slack.com/apps](https://api.slack.com/apps), select **Create New
+   App** → **From an app manifest**, pick a workspace you administer (the
+   app's home; it can be installed anywhere later), and paste the manifest
+   below. Replace `relay.octipus.cc` if the relay has another address.
+2. Under **Manage Distribution**, complete the checklist and select
+   **Activate Public Distribution**, so other workspaces can install it.
+3. Under **Basic Information → App Credentials**, copy the **Client ID**,
+   **Client Secret** and **Signing Secret**.
+4. On the relay host, store the secrets in files readable only by the relay,
+   and create the token key:
+
+   ```bash
+   printf '%s' '<client secret>'  > slack_client_secret
+   printf '%s' '<signing secret>' > slack_signing_secret
+   openssl rand -base64 32        > slack_token_key
+   chmod 600 slack_client_secret slack_signing_secret slack_token_key
+   ```
+
+   Keep `slack_token_key` with the database backups: without it the stored
+   bot tokens cannot be decrypted, and every workspace must be linked again.
+5. Give the relay these variables and restart it:
+
+   | Variable | Value |
+   |---|---|
+   | `SLACK_CLIENT_ID` | the Client ID |
+   | `SLACK_CLIENT_SECRET_FILE` | path of `slack_client_secret` |
+   | `SLACK_SIGNING_SECRET_FILE` | path of `slack_signing_secret` |
+   | `SLACK_TOKEN_KEY_FILE` | path of `slack_token_key` (32 random bytes, base64) |
+
+   With none of them set, Slack is off and the Slack routes answer 404. With
+   only some set, the relay refuses to start. The start line logs
+   `slack=true` when Slack is on.
+6. Back in the app settings, open **Event Subscriptions**. Slack verifies
+   the Request URL as soon as the relay answers with the signing secret
+   (the manifest sets it; select **Retry** if it shows an error from before
+   the restart).
+
+The manifest:
+
+```yaml
+display_information:
+  name: Octipus
+  description: Your self-hosted Octipus assistant in Slack
+features:
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+  bot_user:
+    display_name: Octipus
+    always_online: true
+  slash_commands:
+    - command: /link
+      url: https://relay.octipus.cc/slack/commands
+      description: Get a code to link your Slack account to Octipus
+      should_escape: false
+    - command: /steer
+      url: https://relay.octipus.cc/slack/commands
+      description: Steer the running Octipus turn
+      usage_hint: "[instruction]"
+      should_escape: false
+oauth_config:
+  redirect_urls:
+    - https://relay.octipus.cc/slack/oauth/callback
+  scopes:
+    bot:
+      - app_mentions:read
+      - channels:history
+      - channels:read
+      - chat:write
+      - commands
+      - files:read
+      - files:write
+      - groups:history
+      - groups:read
+      - im:history
+      - im:read
+      - mpim:history
+      - mpim:read
+      - reactions:read
+      - users:read
+settings:
+  event_subscriptions:
+    request_url: https://relay.octipus.cc/slack/events
+    bot_events:
+      - app_mention
+      - app_uninstalled
+      - message.channels
+      - message.groups
+      - message.im
+      - message.mpim
+      - reaction_added
+      - reaction_removed
+      - tokens_revoked
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false
+```
+
+The scopes must match what the relay asks for in its install link
+(`SCOPES` in `rust/bin/octipus-relay/src/slack.rs`); a scope missing from
+the app makes Slack refuse the install with `invalid_scope`. Interactivity
+stays off: the adapter uses no buttons or other block actions. Token
+rotation must stay off, because the relay stores the bot token it gets at
+install and does not refresh it.
 
 ## Webhooks
 

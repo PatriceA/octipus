@@ -4554,6 +4554,17 @@
       }
     },
     {
+      "key": "relay.slack",
+      "category": "relay",
+      "valueType": "boolean",
+      "defaultValue": false,
+      "description": "Use the relay's shared Slack app. Ignored while own Slack tokens are set; takes effect after a restart.",
+      "isSecret": false,
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
       "key": "relay.push",
       "category": "relay",
       "valueType": "boolean",

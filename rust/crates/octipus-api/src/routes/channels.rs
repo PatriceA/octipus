@@ -177,6 +177,13 @@ pub(crate) async fn start(state: Arc<AppState>) {
         } else {
             tracing::warn!("Slack tokens not configured");
         }
+    } else if let Some((token, base)) = crate::hosted_relay::slack(&state).await {
+        // The relay's shared app: events come through the relay poll.
+        let s = slack::Slack::relayed(token, &base, weak.clone());
+        registry::register(s.clone());
+        tokio::spawn(s.run());
+        crate::hosted_relay::SLACK_ACTIVE.store(true, std::sync::atomic::Ordering::Release);
+        started.push("slack (relay)");
     }
     if start_discord(&state, weak.clone()).await {
         started.push("discord");
@@ -306,6 +313,7 @@ async fn start_teams(state: &AppState, db: &PgPool, weak: std::sync::Weak<AppSta
 pub(crate) fn stop() {
     crate::hosted_relay::stop();
     crate::hosted_relay::TELEGRAM_ACTIVE.store(false, std::sync::atomic::Ordering::Release);
+    crate::hosted_relay::SLACK_ACTIVE.store(false, std::sync::atomic::Ordering::Release);
     for kind in delivery::EXTERNAL {
         registry::unregister(kind);
     }

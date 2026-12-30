@@ -5,7 +5,7 @@ import { Loader2 } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '@/lib/api';
 
-type Feature = 'telegram' | 'push' | 'ingress';
+type Feature = 'telegram' | 'slack' | 'push' | 'ingress';
 interface RelayStatus {
   enrolled: boolean;
   instanceId: string | null;
@@ -16,11 +16,13 @@ interface RelayStatus {
   lastError: string | null;
   features: Record<Feature, boolean>;
   telegramActive: boolean;
+  slackActive: boolean;
   ingressUrl: string | null;
 }
 
 const FEATURES: Array<[Feature, string, string]> = [
   ['telegram', 'Shared Telegram bot', 'ignored while an own Telegram bot token is set; takes effect after a restart'],
+  ['slack', 'Shared Slack app', 'ignored while own Slack tokens are set; takes effect after a restart'],
   ['push', 'Mobile app pushes', ''],
   ['ingress', 'Public webhook address', 'webhooks reach this install through the relay; applies within a minute'],
 ];
@@ -48,8 +50,17 @@ export function RelayTab() {
     mutationFn: ([key, value]: [Feature, boolean]) => api.put(`/settings/relay.${key}`, { value }),
     onSuccess: refresh,
   });
+  const slackLink = useMutation({
+    mutationFn: () => api.post<{ url: string }>('/admin/relay/slack', {}),
+    // A blocked popup falls back to this tab.
+    onSuccess: ({ url }) => { const tab = window.open(url, '_blank'); if (tab) tab.opener = null; else window.location.assign(url); },
+  });
+  const slackUnlink = useMutation({
+    mutationFn: () => api.delete<{ unlinked: boolean }>('/admin/relay/slack'),
+    onSuccess: ({ unlinked }) => setNotice(unlinked ? 'Slack workspace unlinked.' : 'No Slack workspace was linked.'),
+  });
   const relay = status.data;
-  const failed = status.error ?? enroll.error ?? leave.error ?? toggle.error;
+  const failed = status.error ?? enroll.error ?? leave.error ?? toggle.error ?? slackLink.error ?? slackUnlink.error;
   const busy = enroll.isPending || leave.isPending;
 
   return (
@@ -57,7 +68,7 @@ export function RelayTab() {
       <div>
         <h2 className="text-lg font-extrabold tracking-tighter text-on-surface">Relay</h2>
         <p className="text-sm text-on-surface-variant mt-1">
-          Optional. The hosted relay lets this install use a shared Telegram bot, push to the official mobile app and receive public webhooks
+          Optional. The hosted relay lets this install use a shared Telegram bot and Slack app, push to the official mobile app and receive public webhooks
           without a tunnel. Your own bot tokens, Firebase setup and tunnel keep working without it.
           The relay sees the messages it forwards and keeps them until this install fetches them, at most 24 hours.
         </p>
@@ -122,6 +133,19 @@ export function RelayTab() {
           ))}
           {relay.telegramActive && (
             <p className="text-sm text-on-surface-variant">Telegram runs on the relay&apos;s bot. Users link their chat under Link account.</p>
+          )}
+          {relay.slackActive && (
+            <div className="flex flex-wrap items-center gap-2 text-sm text-on-surface">
+              <span className="text-on-surface-variant">Slack runs on the relay&apos;s app. Link the workspace once; users then link their accounts by sending <code>link</code> to the app.</span>
+              <button type="button" disabled={slackLink.isPending} onClick={() => slackLink.mutate()}
+                className="px-3 py-1.5 rounded-lg border border-outline-variant hover:bg-surface-container text-sm disabled:opacity-50">
+                {slackLink.isPending ? 'Opening…' : 'Link Slack workspace'}
+              </button>
+              <button type="button" disabled={slackUnlink.isPending} onClick={() => { if (window.confirm('Unlink the Slack workspace? The app is removed from it.')) slackUnlink.mutate(); }}
+                className="px-3 py-1.5 rounded-lg border border-outline-variant hover:bg-surface-container text-sm disabled:opacity-50">
+                {slackUnlink.isPending ? 'Unlinking…' : 'Unlink Slack workspace'}
+              </button>
+            </div>
           )}
           {relay.features.ingress && relay.ingressUrl && (
             <div className="text-sm text-on-surface space-y-1">

@@ -3051,6 +3051,16 @@
       "group": "admin"
     },
     {
+      "method": "POST",
+      "path": "/api/admin/relay/slack",
+      "group": "admin"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/admin/relay/slack",
+      "group": "admin"
+    },
+    {
       "method": "GET",
       "path": "/api/me/relay/telegram-link",
       "group": "channels"

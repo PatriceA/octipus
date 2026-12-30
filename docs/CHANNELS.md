@@ -248,6 +248,31 @@ Requests" error past that, and the adapter retries later.
 > curl -H "Authorization: Bearer xoxb-…" https://slack.com/api/auth.test   # expect "ok":true
 > ```
 
+### Slack through the hosted relay
+
+An install enrolled with the [hosted relay](RELAY.md#slack) can use the
+relay's shared Octipus Slack app instead of creating its own app. An
+administrator turns on **Shared Slack app** (`relay.slack`) on the Relay
+settings page and restarts Octipus: the Slack adapter starts only when the
+server starts. The setting has no effect while an own bot token
+(`slack.botToken` or `SLACK_BOT_TOKEN`) is set: an own app and the shared app
+are mutually exclusive, and the own app wins. No app token, signing secret or
+Socket Mode is needed.
+
+To link the workspace, select **Link Slack workspace** on the Relay page. A
+relay page opens that names this install and your account; continue to
+Slack, pick the workspace and allow the app. The link works once, for 15
+minutes. One workspace links to one install: linking another workspace
+replaces the first, and a workspace already linked to another install must be
+unlinked there first. Each Slack user then links their own account as usual:
+send `link` to the app (or use `/link`) and enter the code under Settings →
+Channels.
+
+To disconnect, select **Unlink Slack workspace** on the Relay page. The relay
+deletes the workspace's bot token and removes the app from the workspace.
+Removing the app in Slack has the same effect. `channel_history` and
+`channel_search` need an own bot token and do not work through the relay.
+
 ### Configuration
 
 | Setting | Env Var | Store | Description |
