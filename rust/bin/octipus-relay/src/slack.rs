@@ -29,7 +29,9 @@ const MAX_SKEW_SECS: u64 = 5 * 60;
 /// File downloads passed on to the install.
 const MAX_FILE: usize = 20 * 1024 * 1024;
 /// Bot scopes the adapter needs (docs/CHANNELS.md, "Slack").
-pub const SCOPES: &str = "app_mentions:read,channels:history,channels:read,chat:write,commands,files:read,files:write,groups:history,groups:read,im:history,im:read,mpim:history,mpim:read,reactions:read,users:read";
+pub const SCOPES: &str = "channels:history,channels:read,chat:write,commands,files:read,files:write,groups:history,groups:read,im:history,im:read,mpim:history,mpim:read,reactions:read,users:read";
+/// The event types the adapter handles; others are not queued.
+const EVENTS: &[&str] = &["message", "reaction_added", "reaction_removed"];
 /// The Web API methods the adapter calls; every other method is refused.
 const METHODS: &[&str] = &[
     "auth.test",
@@ -77,8 +79,10 @@ impl App {
             key: LessSafeKey::new(key),
             base: base.trim_end_matches('/').to_owned(),
             files: reqwest::Url::parse(files)?,
+            // No redirects: a bot token must only go where it was sent.
             http: reqwest::Client::builder()
                 .timeout(Duration::from_secs(30))
+                .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .unwrap_or_default(),
         })
@@ -284,12 +288,13 @@ async fn install(
     Query(q): Query<InstallQuery>,
 ) -> Result<Response, Error> {
     let app = app(&relay)?;
+    let token = q.token.trim();
     let link: Option<(String, Option<String>)> = sqlx::query_as(
         "SELECT i.name, l.account FROM pending_links l JOIN instances i ON i.id = l.instance_id
          WHERE l.token_hash = $1 AND l.kind = 'slack' AND l.expires_at > now()
            AND i.disabled_at IS NULL",
     )
-    .bind(hash(&q.token))
+    .bind(hash(token))
     .fetch_optional(&relay.db)
     .await?;
     let Some((name, account)) = link else {
@@ -299,7 +304,7 @@ async fn install(
         ("client_id", app.client_id.as_str()),
         ("scope", SCOPES),
         ("redirect_uri", &App::redirect_uri(&relay.public_url)),
-        ("state", q.token.trim()),
+        ("state", token),
     ])
     .map_err(|e| Error::Internal(e.to_string()))?;
     let url = format!("{}/oauth/v2/authorize?{params}", app.base);
@@ -308,7 +313,7 @@ async fn install(
         "Link a Slack workspace",
         &format!(
             "<p>Add the Octipus app to a Slack workspace for the Octipus install <strong>{}</strong> (account {}).</p>\
-             <p>Messages to the app in that workspace then reach this install. Only continue if this is your install.</p>\
+             <p>Messages to the app in that workspace then reach this install. Only continue if you asked for this link.</p>\
              <p><a href=\"{}\">Continue to Slack</a></p>",
             escape(&name),
             escape(account.as_deref().unwrap_or("unknown")),
@@ -341,18 +346,19 @@ async fn callback(
     let (Some(code), Some(state)) = (q.code, q.state) else {
         return Ok(expired());
     };
+    let (code, state) = (code.trim(), state.trim());
     let link: Option<(String, String)> = sqlx::query_as(
         "SELECT l.instance_id::text, i.name FROM pending_links l JOIN instances i ON i.id = l.instance_id
          WHERE l.token_hash = $1 AND l.kind = 'slack' AND l.expires_at > now()
            AND i.disabled_at IS NULL",
     )
-    .bind(hash(&state))
+    .bind(hash(state))
     .fetch_optional(&relay.db)
     .await?;
     let Some((instance, name)) = link else {
         return Ok(expired());
     };
-    let v = match exchange(app, &relay.public_url, &code).await? {
+    let v = match exchange(app, &relay.public_url, code).await? {
         Ok(v) => v,
         Err(refused) => return Ok(refused),
     };
@@ -368,12 +374,19 @@ async fn callback(
     let sealed = app.seal(team, token)?;
     // One transaction: the token is spent exactly when the team is linked.
     let mut tx = relay.db.begin().await?;
-    let linked: Option<String> = sqlx::query_scalar(
-        "SELECT instance_id::text FROM slack_teams WHERE team_id = $1 FOR UPDATE",
-    )
-    .bind(team)
-    .fetch_optional(&mut *tx)
-    .await?;
+    // Concurrent callbacks for the same install or team wait for each other
+    // (a row lock cannot lock a team that has no row yet). Always install,
+    // then team: no lock cycle.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('slack:' || $1)), pg_advisory_xact_lock(hashtext('slack:' || $2))")
+        .bind(&instance)
+        .bind(team)
+        .execute(&mut *tx)
+        .await?;
+    let linked: Option<String> =
+        sqlx::query_scalar("SELECT instance_id::text FROM slack_teams WHERE team_id = $1")
+            .bind(team)
+            .fetch_optional(&mut *tx)
+            .await?;
     if linked.is_some_and(|o| o != instance) {
         return Ok(page(
             StatusCode::CONFLICT,
@@ -382,7 +395,7 @@ async fn callback(
         ));
     }
     let spent = sqlx::query("DELETE FROM pending_links WHERE token_hash = $1")
-        .bind(hash(&state))
+        .bind(hash(state))
         .execute(&mut *tx)
         .await?
         .rows_affected();
@@ -390,11 +403,14 @@ async fn callback(
         return Ok(expired());
     }
     // One workspace per install: linking another replaces the old one.
-    sqlx::query("DELETE FROM slack_teams WHERE instance_id = $1::uuid AND team_id <> $2")
-        .bind(&instance)
-        .bind(team)
-        .execute(&mut *tx)
-        .await?;
+    let replaced: Option<(String, Vec<u8>)> = sqlx::query_as(
+        "DELETE FROM slack_teams WHERE instance_id = $1::uuid AND team_id <> $2
+         RETURNING team_id, bot_token",
+    )
+    .bind(&instance)
+    .bind(team)
+    .fetch_optional(&mut *tx)
+    .await?;
     sqlx::query(
         "INSERT INTO slack_teams (team_id, instance_id, team_name, bot_token)
          VALUES ($1, $2::uuid, $3, $4)
@@ -408,6 +424,9 @@ async fn callback(
     .await?;
     tx.commit().await?;
     tracing::info!(instance_id = %instance, "slack workspace linked");
+    if let Some((old, sealed)) = replaced {
+        uninstall(app, &instance, &old, &sealed).await;
+    }
     Ok(page(
         StatusCode::OK,
         "Slack workspace linked",
@@ -454,6 +473,13 @@ async fn exchange(app: &App, public: &str, code: &str) -> Result<Result<Value, R
         return Ok(refuse(&format!("Slack refused the installation: {why}.")));
     }
     if v["is_enterprise_install"] == true {
+        // Not kept, so not left valid either (best effort).
+        let _ = app
+            .http
+            .post(format!("{}/api/auth.revoke", app.base))
+            .bearer_auth(v["access_token"].as_str().unwrap_or_default())
+            .send()
+            .await;
         return Ok(refuse(
             "Organization-wide installs are not supported. Install the app into one workspace.",
         ));
@@ -478,7 +504,14 @@ async fn unlink(
         return Err(Error::NotFound("no Slack workspace linked to this install"));
     };
     tracing::info!(instance_id = %i.id, "slack workspace unlinked by its install");
-    let uninstalled = match app.open(&team, &sealed) {
+    uninstall(app, &i.id, &team, &sealed).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `apps.uninstall` with the team's own token (best effort): an unlinked
+/// workspace keeps no app that answers nobody.
+async fn uninstall(app: &App, instance: &str, team: &str, sealed: &[u8]) {
+    let done = match app.open(team, sealed) {
         Ok(token) => app
             .http
             .post(format!("{}/api/apps.uninstall", app.base))
@@ -492,10 +525,9 @@ async fn unlink(
             .is_ok_and(|r| r.status().is_success()),
         Err(_) => false,
     };
-    if !uninstalled {
-        tracing::warn!(instance_id = %i.id, "slack app not uninstalled from the unlinked workspace");
+    if !done {
+        tracing::warn!(instance_id = %instance, "slack app not uninstalled from the unlinked workspace");
     }
-    Ok(StatusCode::NO_CONTENT)
 }
 
 // ── inbound: Events API and slash commands ──────────────────────────────
@@ -545,21 +577,23 @@ async fn events(State(relay): State<Relay>, headers: HeaderMap, body: Bytes) -> 
         (Some("url_verification"), _) => {
             return Json(json!({"challenge": v["challenge"]})).into_response();
         }
-        (Some("event_callback"), Some("app_uninstalled")) => drop_team(&relay, team).await,
+        (Some("event_callback"), Some("app_uninstalled")) => {
+            drop_team(&relay, team, v["event_time"].as_i64()).await
+        }
         (Some("event_callback"), Some("tokens_revoked"))
             if v.pointer("/event/tokens/bot")
                 .and_then(Value::as_array)
                 .is_some_and(|b| !b.is_empty()) =>
         {
-            drop_team(&relay, team).await
+            drop_team(&relay, team, v["event_time"].as_i64()).await
         }
-        (Some("event_callback"), _) => {
-            let envelope = json!({
-                "type": "events_api",
-                "envelope_id": v["event_id"].as_str().unwrap_or("relay"),
-                "payload": v,
-            });
-            forward(&relay, team, &envelope).await.map(drop)
+        (Some("event_callback"), Some(kind)) if EVENTS.contains(&kind) => {
+            if let Some(id) = v["event_id"].as_str() {
+                queue_once(&relay, team, id, &v).await
+            } else {
+                tracing::warn!("slack event without event_id ignored");
+                Ok(())
+            }
         }
         _ => Ok(()),
     };
@@ -569,13 +603,41 @@ async fn events(State(relay): State<Relay>, headers: HeaderMap, body: Bytes) -> 
     }
 }
 
+/// Queues an event unless its id was queued already (Slack retries an
+/// event it thinks timed out).
+async fn queue_once(relay: &Relay, team: &str, id: &str, v: &Value) -> Result<(), Error> {
+    let new = sqlx::query("INSERT INTO slack_seen (event_id) VALUES ($1) ON CONFLICT DO NOTHING")
+        .bind(id)
+        .execute(&relay.db)
+        .await?
+        .rows_affected()
+        > 0;
+    if !new {
+        return Ok(());
+    }
+    let envelope = json!({"type": "events_api", "envelope_id": id, "payload": v});
+    if let Err(e) = forward(relay, team, &envelope).await {
+        // Not queued: Slack's retry must get through.
+        let _ = sqlx::query("DELETE FROM slack_seen WHERE event_id = $1")
+            .bind(id)
+            .execute(&relay.db)
+            .await;
+        return Err(e);
+    }
+    Ok(())
+}
+
 /// The app was uninstalled or its bot token revoked: the team's route and
-/// token go.
-async fn drop_team(relay: &Relay, team: &str) -> Result<(), Error> {
+/// token go, unless the team was linked again after the event happened (a
+/// late retry must not unlink a fresh install).
+async fn drop_team(relay: &Relay, team: &str, at: Option<i64>) -> Result<(), Error> {
     let gone: Option<String> = sqlx::query_scalar(
-        "DELETE FROM slack_teams WHERE team_id = $1 RETURNING instance_id::text",
+        "DELETE FROM slack_teams WHERE team_id = $1
+           AND ($2::bigint IS NULL OR created_at < to_timestamp($2 + 1))
+         RETURNING instance_id::text",
     )
     .bind(team)
+    .bind(at)
     .fetch_optional(&relay.db)
     .await?;
     if let Some(instance) = gone {
@@ -606,11 +668,10 @@ async fn commands(State(relay): State<Relay>, headers: HeaderMap, body: Bytes) -
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
-    let envelope = json!({
-        "type": "slash_commands",
-        "envelope_id": payload.get("trigger_id").and_then(Value::as_str).unwrap_or("relay"),
-        "payload": payload,
-    });
+    let Some(id) = payload.get("trigger_id").and_then(Value::as_str) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let envelope = json!({"type": "slash_commands", "envelope_id": id, "payload": payload});
     match forward(&relay, &team, &envelope).await {
         Ok(true) => StatusCode::OK.into_response(),
         // Shown to the user who typed the command, only to them.
@@ -742,8 +803,34 @@ async fn file(
         .send()
         .await
         .map_err(|e| Error::Internal(format!("Slack file: {}", e.without_url())))?;
-    let status = StatusCode::from_u16(res.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     let ct = res.headers().get(header::CONTENT_TYPE).cloned();
+    // Slack answers a file it will not give with a redirect or an HTML
+    // sign-in page (e.g. without files:read): never passed on as the file.
+    let html = ct
+        .as_ref()
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim_start().starts_with("text/html"));
+    if !res.status().is_success() || html {
+        tracing::warn!(instance_id = %i.id, status = res.status().as_u16(), "slack file not served");
+        return Ok((
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error": "Slack did not hand out the file"})),
+        )
+            .into_response());
+    }
+    let too_large = || {
+        (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({"error": "file too large"})),
+        )
+            .into_response()
+    };
+    if res
+        .content_length()
+        .is_some_and(|n| usize::try_from(n).map_or(true, |n| n > MAX_FILE))
+    {
+        return Ok(too_large());
+    }
     let mut out = Vec::new();
     while let Some(chunk) = res
         .chunk()
@@ -751,11 +838,11 @@ async fn file(
         .map_err(|e| Error::Internal(format!("Slack file: {}", e.without_url())))?
     {
         if out.len() + chunk.len() > MAX_FILE {
-            return Err(Error::TooMany("file too large"));
+            return Ok(too_large());
         }
         out.extend_from_slice(&chunk);
     }
-    let mut r = (status, out).into_response();
+    let mut r = out.into_response();
     if let Some(ct) = ct {
         r.headers_mut().insert(header::CONTENT_TYPE, ct);
     }

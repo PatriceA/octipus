@@ -91,6 +91,9 @@ fn record(result: Result<(), String>) {
 pub(crate) static TELEGRAM_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// The Slack adapter runs on the relay's shared app (set at start).
 pub(crate) static SLACK_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// The chat adapters have started (or were not to start): a `slack` row with
+/// no adapter to take it is dropped from then on instead of waiting.
+pub(crate) static CHANNELS_STARTED: AtomicBool = AtomicBool::new(false);
 
 /// `(relay token, Bot API base)` for the Telegram adapter when `relay.telegram`
 /// is on and the install is enrolled. The caller checks that no own bot
@@ -348,14 +351,26 @@ async fn dispatch(state: &AppState, row: &Value) -> bool {
     let done = match row["kind"].as_str().unwrap_or_default() {
         "link" => telegram_link(db, &row["body"]).await,
         "unlink" => telegram_unlink(db, &row["body"]).await,
-        "slack" => {
-            crate::routes::channels::slack::relayed_frame(&row["body"]);
-            Ok(())
-        }
+        "slack" => return slack_row(&row["body"]),
         _ => return false,
     };
     done.inspect_err(|err| tracing::warn!(%err, "hosted relay: row not handled"))
         .is_ok()
+}
+
+/// A `slack` row: to the adapter on the relay's app. While the chat adapters
+/// are still starting it waits (the poll starts first); once they have
+/// started without it (`relay.slack` off, an own Slack app, channels off)
+/// it is dropped, so it cannot hold up the queue.
+fn slack_row(body: &Value) -> bool {
+    if crate::routes::channels::slack::relayed_frame(body) {
+        return true;
+    }
+    if !CHANNELS_STARTED.load(Ordering::Acquire) {
+        return false;
+    }
+    tracing::info!("hosted relay: Slack message dropped (Slack through the relay is not running)");
+    true
 }
 
 /// Asks the relay for this install's public webhook base (or retires it) and
@@ -1060,6 +1075,14 @@ async fn status(
             .unwrap_or_else(|| DEFAULT_URL.into()),
     };
     let ingress_url = octipus_db::kv::get(&native.db, KV_INGRESS).await?;
+    // null: Slack does not run on the relay, or the relay did not answer.
+    let slack_linked = tokio::time::timeout(
+        Duration::from_secs(5),
+        crate::routes::channels::slack::relayed_linked(),
+    )
+    .await
+    .ok()
+    .flatten();
     let rt = runtime();
     Ok(Reply::ok(json!({
         "enrolled": e.is_some(),
@@ -1072,6 +1095,7 @@ async fn status(
         "features": features,
         "telegramActive": TELEGRAM_ACTIVE.load(Ordering::Acquire),
         "slackActive": SLACK_ACTIVE.load(Ordering::Acquire),
+        "slackLinked": slack_linked,
         "ingressUrl": ingress_url,
     })))
 }

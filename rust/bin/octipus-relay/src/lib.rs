@@ -311,7 +311,7 @@ async fn listen(relay: Relay) {
 
 /// Deletes queue rows nobody fetched within 24 hours (ingress rows, which
 /// may carry webhook secrets, within an hour), ingress replies nobody took
-/// within an hour and expired link tokens.
+/// within an hour, Slack event ids older than an hour and expired link tokens.
 async fn sweep(db: PgPool) {
     let mut tick = tokio::time::interval(Duration::from_mins(10));
     loop {
@@ -321,6 +321,13 @@ async fn sweep(db: PgPool) {
             .await
         {
             tracing::warn!(error = %e, "link sweep failed");
+        }
+        if let Err(e) =
+            sqlx::query("DELETE FROM slack_seen WHERE seen_at < now() - interval '1 hour'")
+                .execute(&db)
+                .await
+        {
+            tracing::warn!(error = %e, "slack event sweep failed");
         }
         if let Err(e) =
             sqlx::query("DELETE FROM replies WHERE created_at < now() - interval '1 hour'")

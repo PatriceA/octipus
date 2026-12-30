@@ -41,8 +41,10 @@ for people who do not read code.
   through unchanged, and your install still checks their signatures. A
   message is stored only until your install has fetched it, and deleted after
   24 hours if it never does.
-- **Push notifications** carry no answer content: only that something is
-  waiting for you.
+- **Push notifications** sent through the relay carry the chat's title and
+  no answer content; approval pushes carry the chat title, not the tool call
+  that waits. The relay operator and Google see the title in transit; the
+  relay neither logs nor stores it (see [Mobile pushes](#mobile-pushes)).
 - **Slack bot tokens.** The relay keeps the bot token of each linked Slack
   workspace, encrypted at rest, and deletes it when the workspace is unlinked,
   the app is uninstalled or its token revoked in Slack, or the install leaves
@@ -143,11 +145,15 @@ for the install's side.
   `conversations.replies`, `files.getUploadURLExternal`,
   `files.completeUploadExternal`); every other method answers
   `{"ok": false, "error": "unknown_method"}`. Shared files are fetched
-  through `/slack/file`, from `files.slack.com` only. Uploads and slash
+  through `/slack/file`, from `files.slack.com` only, without following
+  redirects; an error, a redirect or an HTML page from Slack (for example
+  when `files:read` is missing) answers `502`, and a file over 20 MiB `413`.
+  Uploads and slash
   command answers go from the install straight to Slack's upload and
   `response_url` addresses, which carry no token.
 - **Isolation.** One workspace links to one install, and one install has
-  one workspace; linking another replaces the first. A call always uses the
+  one workspace; linking another replaces the first and uninstalls the app
+  from it. A call always uses the
   bot token of the caller's own workspace; an install without one gets
   `not_authed`, and a call naming another `team_id` is refused. Events of a
   workspace that is not linked are accepted and dropped, and slash commands
@@ -166,7 +172,28 @@ for the install's side.
 - **Unlinking.** Unlink Slack workspace calls `DELETE /v1/slack/team`: the
   relay deletes the route and the token and uninstalls the app from the
   workspace. Removing the app in Slack (`app_uninstalled`, or
-  `tokens_revoked` for its bot token) deletes them too.
+  `tokens_revoked` for its bot token) deletes them too, unless the
+  workspace was linked again after the event happened.
+- **Which events are queued.** Only the event types the adapter handles:
+  `message`, `reaction_added` and `reaction_removed`, plus slash commands.
+  An event without an `event_id` is ignored.
+- **Delivered once where possible.** The relay remembers the ids of the
+  events it queued for an hour, so Slack's retries of an event it already
+  took are not queued again. The install remembers the last 1000 envelope
+  ids it handled, so a message the relay hands out again (after a crash
+  before the acknowledgement) is skipped; after a restart of Octipus that
+  memory is empty, and such a message can run twice.
+- **When the install is not ready.** Octipus starts its relay poll before
+  its chat adapters. A Slack message that arrives in between waits at the
+  relay, with everything queued after it, until the Slack adapter has
+  started. Once the adapters have started without Slack on the relay
+  (`relay.slack` off, an own Slack app, or chat adapters turned off), Slack
+  messages are dropped with a log line instead of holding up the queue.
+- **Status.** The Relay page shows whether a workspace is linked (the
+  adapter's `auth.test` through the relay answers); the Slack channel
+  counts as connected only then. After linking a different workspace,
+  restart Octipus so the adapter learns the new bot's id (it needs it to
+  notice mentions in channels).
 - **Limits.** At most 900 Slack messages wait for an install
   (`limits.slack_depth`); past that, and while an install is disabled, new
   events are dropped (Slack still gets `200`, so it does not retry). Slack's
@@ -243,7 +270,6 @@ oauth_config:
     - https://relay.octipus.cc/slack/oauth/callback
   scopes:
     bot:
-      - app_mentions:read
       - channels:history
       - channels:read
       - chat:write
@@ -262,7 +288,6 @@ settings:
   event_subscriptions:
     request_url: https://relay.octipus.cc/slack/events
     bot_events:
-      - app_mention
       - app_uninstalled
       - message.channels
       - message.groups

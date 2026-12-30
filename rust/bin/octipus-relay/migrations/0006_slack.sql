@@ -9,3 +9,10 @@ CREATE TABLE slack_teams (
     bot_token bytea NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Event ids already queued, so Slack's retries (X-Slack-Retry-Num) of an
+-- event the relay took are not queued twice; swept after an hour.
+CREATE TABLE slack_seen (
+    event_id text PRIMARY KEY,
+    seen_at timestamptz NOT NULL DEFAULT now()
+);

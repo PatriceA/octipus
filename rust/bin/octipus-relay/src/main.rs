@@ -67,7 +67,12 @@ async fn relay() -> anyhow::Result<Relay> {
     let public = env("RELAY_PUBLIC_URL").unwrap_or_else(|| "https://relay.octipus.cc".into());
     let mut relay = Relay::connect(&url, public).await?;
     relay.behind_cloudflare = env("RELAY_BEHIND_CLOUDFLARE").is_some_and(|v| v.trim() == "1");
-    let relay = match env("TELEGRAM_BOT_TOKEN").or(file("TELEGRAM_BOT_TOKEN_FILE")?) {
+    // The file is read only when the variable is absent.
+    let telegram = match env("TELEGRAM_BOT_TOKEN") {
+        Some(t) => Some(t),
+        None => file("TELEGRAM_BOT_TOKEN_FILE")?,
+    };
+    let relay = match telegram {
         Some(token) => relay.with_telegram(token.trim().to_owned(), "https://api.telegram.org"),
         None => relay,
     };

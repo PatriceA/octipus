@@ -262,11 +262,12 @@ Socket Mode is needed.
 To link the workspace, select **Link Slack workspace** on the Relay page. A
 relay page opens that names this install and your account; continue to
 Slack, pick the workspace and allow the app. The link works once, for 15
-minutes. One workspace links to one install: linking another workspace
-replaces the first, and a workspace already linked to another install must be
-unlinked there first. Each Slack user then links their own account as usual:
-send `link` to the app (or use `/link`) and enter the code under Settings →
-Channels.
+minutes. The Relay page shows the workspace as linked once you return to it.
+One workspace links to one install: linking another workspace replaces the
+first (and removes the app from it; restart Octipus afterwards), and a
+workspace already linked to another install must be unlinked there first.
+Each Slack user then links their own account as usual: send `link` to the app
+(or use `/link`) and enter the code under Settings → Channels.
 
 To disconnect, select **Unlink Slack workspace** on the Relay page. The relay
 deletes the workspace's bot token and removes the app from the workspace.

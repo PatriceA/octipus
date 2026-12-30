@@ -106,6 +106,7 @@ pub(crate) async fn start(state: Arc<AppState>) {
     // Not a chat adapter: its own policy switch, not OCTIPUS_CHANNELS.
     crate::hosted_relay::spawn(&state);
     if !external_enabled(state.env()) {
+        crate::hosted_relay::CHANNELS_STARTED.store(true, std::sync::atomic::Ordering::Release);
         tracing::warn!(
             "OCTIPUS_CHANNELS=off or the policy file: outside chat adapters (Telegram, Slack, Discord, Mattermost, Teams, WhatsApp, email) are not started in this process"
         );
@@ -198,6 +199,7 @@ pub(crate) async fn start(state: Arc<AppState>) {
         started.push("teams");
     }
     tracing::info!(registered = ?started, "Channels initialized");
+    crate::hosted_relay::CHANNELS_STARTED.store(true, std::sync::atomic::Ordering::Release);
     tokio::spawn(delivery::run(db));
 }
 

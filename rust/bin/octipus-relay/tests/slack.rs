@@ -69,6 +69,7 @@ async fn fake_slack() -> (Calls, String) {
                     );
                     let (team, name, token) = match get("code").as_str() {
                         "c1" | "c3" => ("T1", "Acme", "xoxb-T1"),
+                        "c4" => ("T4", "Delta", "xoxb-T4"),
                         "c2" => ("T2", "Beta", "xoxb-T2"),
                         _ => return axum::Json(json!({"ok": false, "error": "invalid_code"})),
                     };
@@ -226,7 +227,7 @@ async fn slack_install_events_api_uninstall_and_unlink() {
     );
     assert!(
         html.contains(&format!(
-            "{slack_base}/oauth/v2/authorize?client_id=CID&amp;scope=app_mentions%3Aread"
+            "{slack_base}/oauth/v2/authorize?client_id=CID&amp;scope=channels%3Ahistory"
         )),
         "{html}"
     );
@@ -291,12 +292,14 @@ async fn slack_install_events_api_uninstall_and_unlink() {
     .await
     .unwrap();
     assert_eq!(challenge.json::<Value>().await.unwrap()["challenge"], "ch4");
-    let message = |team: &str, text: &str| {
-        json!({"type": "event_callback", "team_id": team, "event_id": "Ev1",
+    let message = |team: &str, id: &str, text: &str| {
+        json!({"type": "event_callback", "team_id": team, "event_id": id,
                "event": {"type": "message", "channel": "D1", "channel_type": "im",
                          "user": "U1", "text": text, "ts": "2.0"}})
     };
-    let res = send_event(message("T1", "hello"), now()).await.unwrap();
+    let res = send_event(message("T1", "Ev1", "hello"), now())
+        .await
+        .unwrap();
     assert_eq!(res.status(), 200);
     let rows = slack_rows(&http, &base, home).await;
     assert_eq!(rows.len(), 1, "{rows:?}");
@@ -306,7 +309,7 @@ async fn slack_install_events_api_uninstall_and_unlink() {
     assert!(slack_rows(&http, &base, work).await.is_empty());
 
     // Bad signature, stale timestamp: refused, nothing queued.
-    let body = message("T1", "forged").to_string();
+    let body = message("T1", "Ev5", "forged").to_string();
     let forged = http
         .post(format!("{base}/slack/events"))
         .header("x-slack-request-timestamp", now().to_string())
@@ -316,11 +319,38 @@ async fn slack_install_events_api_uninstall_and_unlink() {
         .await
         .unwrap();
     assert_eq!(forged.status(), 401);
-    let stale = send_event(message("T1", "old"), now() - 600).await.unwrap();
+    let stale = send_event(message("T1", "Ev6", "old"), now() - 600)
+        .await
+        .unwrap();
     assert_eq!(stale.status(), 401);
     // A team that is not linked: accepted (Slack must not retry) and dropped.
-    let unrouted = send_event(message("T9", "lost"), now()).await.unwrap();
+    let unrouted = send_event(message("T9", "Ev7", "lost"), now())
+        .await
+        .unwrap();
     assert_eq!(unrouted.status(), 200);
+    // Slack's retry of an event already queued, an event without id and an
+    // event type the adapter does not handle: not queued.
+    let mut retry = message("T1", "Ev1", "hello").to_string();
+    let mut req = http
+        .post(format!("{base}/slack/events"))
+        .header("x-slack-retry-num", "1");
+    for (k, v) in signed(now(), &retry) {
+        req = req.header(k, v);
+    }
+    assert_eq!(
+        req.body(std::mem::take(&mut retry))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    let mut no_id = message("T1", "x", "no id");
+    no_id.as_object_mut().unwrap().remove("event_id");
+    assert_eq!(send_event(no_id, now()).await.unwrap().status(), 200);
+    let mut mention = message("T1", "Ev8", "<@UBOT> hi");
+    mention["event"]["type"] = json!("app_mention");
+    assert_eq!(send_event(mention, now()).await.unwrap().status(), 200);
     let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM queue WHERE kind = 'slack'")
         .fetch_one(&relay.db)
         .await
@@ -449,8 +479,8 @@ async fn slack_install_events_api_uninstall_and_unlink() {
             .await
             .unwrap()
             .status(),
-        403,
-        "another team's token is refused by Slack"
+        502,
+        "Slack refused another team's token; its answer is not passed on as the file"
     );
     assert_eq!(
         file(home, "https://evil.example/files/a.txt")
@@ -468,6 +498,21 @@ async fn slack_install_events_api_uninstall_and_unlink() {
     );
 
     // ── uninstall in Slack, unlink from the install ──
+    // A late uninstall event from before the team was linked changes nothing.
+    send_event(
+        json!({"type": "event_callback", "team_id": "T1", "event_id": "Ev0",
+               "event_time": now() - 3600, "event": {"type": "app_uninstalled"}}),
+        now(),
+    )
+    .await
+    .unwrap();
+    let v: Value = call(home, "auth.test", json!({}))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(v["ok"], true, "still linked");
     let gone = send_event(
         json!({"type": "event_callback", "team_id": "T1", "event_id": "Ev2",
                "event": {"type": "app_uninstalled"}}),
@@ -510,9 +555,21 @@ async fn slack_install_events_api_uninstall_and_unlink() {
         .unwrap();
     assert_eq!(teams, ["T1"]);
 
+    // Linking another workspace replaces the first and uninstalls the app there.
+    let t4 = link(third).await;
+    assert_eq!(callback("c4", &t4).await.unwrap().status(), 200);
+    let (method, _, body) = last();
+    assert_eq!(method, "apps.uninstall");
+    assert!(body.contains("token=xoxb-T1"), "{body}");
+    let teams: Vec<String> = sqlx::query_scalar("SELECT team_id FROM slack_teams")
+        .fetch_all(&relay.db)
+        .await
+        .unwrap();
+    assert_eq!(teams, ["T4"]);
+
     // tokens_revoked for the bot token drops the team too.
     send_event(
-        json!({"type": "event_callback", "team_id": "T1", "event_id": "Ev3",
+        json!({"type": "event_callback", "team_id": "T4", "event_id": "Ev3",
                "event": {"type": "tokens_revoked", "tokens": {"bot": ["UBOT"]}}}),
         now(),
     )
