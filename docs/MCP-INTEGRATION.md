@@ -82,7 +82,7 @@ With `stderrAsError: true` ("Treat stderr output as an error") any output there
 fails the calls in progress. When that happens, or when a server exits with an
 error, the agent only learns that the server reported one. Administrators find
 its last lines on the MCP page and in the server log, with the logins of the
-server's settings and other known forms of keys masked. A server that Octipus
+server's settings and other known forms of logins masked. A server that Octipus
 stops or restarts itself is not reported.
 
 ### Tool exposure

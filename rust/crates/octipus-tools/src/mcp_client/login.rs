@@ -44,32 +44,161 @@ pub(super) fn variants(server: &Server) -> Vec<String> {
 }
 
 /// `text` without what looks like a login in it, for one the config does not
-/// know: a token, the password of an address, the value of `password=x`,
-/// `token: x` or `Bearer x`.
+/// know: a token, the password of an address, `Bearer x` and the value of a
+/// name that says login, as programs, JSON and Python write it.
 #[must_use]
 pub fn without_secrets(text: &str) -> String {
     let mut found = Found::default();
-    let words: Vec<&str> = text
-        .split(|c: char| c.is_whitespace() || "\"'`,;<>()[]{}".contains(c))
-        .filter(|w| !w.is_empty())
-        .collect();
+    let words: Vec<&str> = text.split(ends_word).filter(|w| !w.is_empty()).collect();
     for (i, word) in words.iter().enumerate() {
-        found.parts(word);
-        found.address(word);
+        if let Some(at) = word.find("://") {
+            // `DSN=postgres://…`
+            let scheme = |c: char| c.is_ascii_alphanumeric() || "+.-".contains(c);
+            found.address(&word[word[..at].trim_end_matches(scheme).len()..]);
+        }
         for part in word.split([':', '=', '/', '@', '&', '?']) {
             if random(part, 16) {
                 found.add(part, false);
             }
         }
-        let next = words.get(i + 1).copied().unwrap_or_default();
-        let (name, value) = word.split_once(['=', ':']).unwrap_or(("", ""));
-        if word.eq_ignore_ascii_case("bearer") || word.eq_ignore_ascii_case("basic") {
+        if is_scheme(word)
+            && let Some(next) = words.get(i + 1).filter(|next| !says_variable(next))
+        {
             found.add(next, true);
-        } else if says_login(name) && !value.starts_with("//") {
-            found.add(if value.is_empty() { next } else { value }, true);
+        }
+    }
+    for (name, value) in assigned(text).into_iter().chain(options(text)) {
+        if says_login(name) && !says_error(name) && !says_variable(value) && !says_place(value) {
+            // A phrase is one value; `Bearer x` and cookies are looked into.
+            let first = value.split(' ').next().unwrap_or_default();
+            if first == value || is_scheme(first) || name.to_lowercase().contains("cookie") {
+                found.named(name, value);
+            } else {
+                found.add(value, true);
+            }
         }
     }
     mask_credentials(text, &credential_variants(&found.0))
+}
+
+fn is_scheme(word: &str) -> bool {
+    word.eq_ignore_ascii_case("bearer") || word.eq_ignore_ascii_case("basic")
+}
+
+fn ends_word(c: char) -> bool {
+    c.is_whitespace() || "\"'`,;<>()[]{}".contains(c)
+}
+
+fn is_quote(c: char) -> bool {
+    "\"'`".contains(c)
+}
+
+fn in_name(c: char) -> bool {
+    c.is_alphanumeric() || "_-.".contains(c)
+}
+
+/// Each `name=value` and `name: value` in `text`, with spaces and quotes around
+/// both or without.
+fn assigned(text: &str) -> Vec<(&str, &str)> {
+    let mut found = Vec::new();
+    for (at, sign) in text.match_indices(['=', ':']) {
+        let after = &text[at + 1..];
+        // `https://`, `module::name`
+        if sign == ":" && (after.starts_with("//") || after.starts_with(':')) {
+            continue;
+        }
+        // `os.environ['name'] = value`
+        let before =
+            text[..at].trim_end_matches(|c: char| is_quote(c) || c == ' ' || c == '\\' || c == ']');
+        let name = &before[before.trim_end_matches(in_name).len()..];
+        if name.is_empty() {
+            continue;
+        }
+        let after = after.trim_start_matches(['=', ':', '>']);
+        let line = after.lines().next().unwrap_or_default().trim();
+        if name.to_lowercase().contains("cookie")
+            && !line.starts_with(is_quote)
+            && line.contains('=')
+        {
+            found.push((name, line));
+        } else if let Some(value) = value(after) {
+            found.push((name, value));
+        }
+    }
+    found
+}
+
+/// Each `--name value` in `text`, also as a list: `'--name', 'value'`.
+fn options(text: &str) -> Vec<(&str, &str)> {
+    let mut found = Vec::new();
+    for (at, _) in text.match_indices('-') {
+        if text[..at].ends_with(|c: char| in_name(c) || c == '/') {
+            continue;
+        }
+        let rest = &text[at..];
+        let (name, after) = rest.split_at(rest.len() - rest.trim_start_matches(in_name).len());
+        let listed = after
+            .trim_start_matches('\\')
+            .strip_prefix(is_quote)
+            .and_then(|r| r.trim_start().strip_prefix(','));
+        let after = listed.unwrap_or(after);
+        if (listed.is_some() || after.starts_with(char::is_whitespace))
+            && let Some(value) = value(after)
+            && !value.starts_with('-')
+        {
+            found.push((name, value));
+        }
+    }
+    found
+}
+
+/// The value `text` starts with: up to the end of its quotes, else one word.
+fn value(text: &str) -> Option<&str> {
+    let opens = |c: char| c.is_whitespace() || "\\[(".contains(c);
+    let rest = text.trim_start_matches(opens);
+    let escaped = text[..text.len() - rest.len()].ends_with('\\');
+    // Python's `b'…'`
+    let rest = rest
+        .strip_prefix(['b', 'u', 'r'])
+        .filter(|r| r.starts_with(is_quote))
+        .unwrap_or(rest);
+    let quoted = rest.strip_prefix(is_quote);
+    if let (Some(inside), Some(quote)) = (quoted, rest.chars().next()) {
+        let end = inside
+            .match_indices(quote)
+            .map(|(at, _)| at)
+            .find(|at| escaped || !inside[..*at].ends_with('\\'));
+        if let Some(end) = end
+            && !inside[..end].contains('\n')
+        {
+            let value = &inside[..end];
+            return Some(if escaped {
+                value.trim_end_matches('\\')
+            } else {
+                value
+            });
+        }
+    }
+    let rest = quoted.unwrap_or(rest);
+    let word = rest.split(ends_word).next().unwrap_or_default();
+    // A name of its own, as in the lines below `auth:`.
+    (!word.is_empty() && !word.ends_with(':')).then(|| word.trim_end_matches('.'))
+}
+
+/// The name of an error is no name of a login: `KeyError: …`.
+fn says_error(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    lower.ends_with("error") || lower.ends_with("exception")
+}
+
+/// Only the name of a variable, such as `OPENAI_API_KEY`: what is missing.
+fn says_variable(value: &str) -> bool {
+    value.contains('_') && value.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')
+}
+
+/// Line and column after the name of a file: `auth.js:12:5`.
+fn says_place(value: &str) -> bool {
+    value.contains(':') && value.bytes().all(|b| b.is_ascii_digit() || b == b':')
 }
 
 #[derive(Default)]
@@ -80,7 +209,7 @@ impl Found {
     /// go everywhere, and protects nothing.
     fn add(&mut self, value: &str, named: bool) {
         let least = if named { MIN_NAMED_PART } else { MIN_PART };
-        let switch = ["true", "false", "null", "none"]
+        let switch = ["true", "false", "null", "none", "undefined"]
             .iter()
             .any(|w| value.eq_ignore_ascii_case(w));
         if value.len() >= least && !switch {
@@ -328,9 +457,85 @@ mod tests {
                 "cannot reach postgres://#@db:5432/crm",
             ),
             ("GET /v1/x?token=abc987 401", "GET /v1/x?token=# 401"),
+            (
+                "DSN=postgres://app:pa55word@db/crm",
+                "DSN=postgres://#@db/crm",
+            ),
+            // JSON and Python
+            (r#"{"password": "hunter2pass"}"#, r##"{"password": "#"}"##),
+            (
+                r#"{"password":"hunter2pass","user":"ann"}"#,
+                r##"{"password":"#","user":"ann"}"##,
+            ),
+            (
+                r#""{\"password\": \"hunter2pass\"}""#,
+                r##""{\"password\": \"#\"}""##,
+            ),
+            (
+                r#"{"pass": "correct horse, 1 \" staple"}"#,
+                r##"{"pass": "#"}"##,
+            ),
+            (
+                r#"{"pin": 4711, "retries": 3}"#,
+                r#"{"pin": #, "retries": 3}"#,
+            ),
+            (r#"{"tokens": ["abcd-efgh"]}"#, r##"{"tokens": ["#"]}"##),
+            ("{'token': 'abcd-efgh'}", "{'token': '#'}"),
+            ("{'token': b'abcd-efgh'}", "{'token': b'#'}"),
+            (
+                "os.environ['API_KEY'] = 'abcd-efgh'",
+                "os.environ['API_KEY'] = '#'",
+            ),
+            (
+                r#"{"Authorization": "Bearer abcd1234"} abcd1234"#,
+                r##"{"Authorization": "#"} #"##,
+            ),
+            (r#"{"Cookie": "sid=c00kie; a=1"}"#, r##"{"Cookie": "#"}"##),
+            // Settings files and command lines
+            ("password = hunter2pass", "password = #"),
+            ("password: hunter2pass.", "password: #."),
+            ("password => hunter2pass", "password => #"),
+            (
+                "auth:\n  user: ann\n  password: hunter2pass",
+                "auth:\n  user: ann\n  password: #",
+            ),
+            ("Cookie: sid=c00kie; a=1\nHost: x", "Cookie: #\nHost: x"),
+            (
+                "run --password hunter2pass --port 80",
+                "run --password # --port 80",
+            ),
+            ("run --password 'hunter2 pass' -v", "run --password '#' -v"),
+            (
+                "['run', '--password', 'hunter2pass', '-v']",
+                "['run', '--password', '#', '-v']",
+            ),
         ] {
             let masked = without_secrets(said).replace("[REDACTED_CREDENTIAL]", "#");
             assert_eq!(masked, left);
+            assert_eq!(
+                without_secrets(&without_secrets(said)),
+                without_secrets(said)
+            );
+        }
+    }
+
+    #[test]
+    fn what_a_server_misses_stays_readable() {
+        for said in [
+            "KeyError: 'OPENAI_API_KEY'",
+            "KeyError: 'openai_api_key'",
+            "Missing key: OPENAI_API_KEY",
+            r#"{"missing_key": "OPENAI_API_KEY"}"#,
+            "TokenError: Expected a string. Expected a number.",
+            "InvalidTokenException: Expected a string",
+            r#"{"password": "", "user": "ann"}"#,
+            r#"{"auth": {"user": "ann"}, "tokens": [], "retries": 3}"#,
+            "usage: server --api-key <key> --token --verbose",
+            "    at login (/app/auth.js:12:5)",
+            "octipus_auth::check failed, tokens >= 4096",
+            "token === undefined",
+        ] {
+            assert_eq!(without_secrets(said), said);
         }
         let plain = "Error: Cannot find module 'left-pad'\n    at main.js:12:5 (port 3005)";
         assert_eq!(without_secrets(plain), plain);
