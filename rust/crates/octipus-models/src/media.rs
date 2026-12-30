@@ -23,6 +23,8 @@ pub const TARGET_IMAGE_BYTES: usize = 300 * 1024;
 /// Where model-ready copies live, relative to a workspace root.
 pub const MEDIA_CACHE_DIR: &str = ".octipus/media/cache";
 const MAX_INPUT_PIXELS: u64 = 100_000_000;
+/// The memory a decoder gets for a small picture too.
+const MIN_WORK_BYTES: u64 = 64 << 20;
 /// `MediaError` for bytes that are no image this install reads.
 pub const NOT_READABLE: &str =
     "Not an image this install can read (PNG, JPEG, GIF, WebP, BMP, TIFF, HEIC or AVIF).";
@@ -79,27 +81,45 @@ fn js_round(v: f64) -> f64 {
     (v + 0.5).floor()
 }
 
-/// Decode the first frame, EXIF rotation applied; also whether it has alpha
-/// and its stored pixel count (sharp's `metadata()` before rotation).
-fn decode(bytes: &[u8]) -> Result<(DynamicImage, bool, u64), MediaError> {
-    let failed = |e: image::ImageError| match e {
+fn failed(e: image::ImageError) -> MediaError {
+    match e {
         image::ImageError::Unsupported(_) => {
             MediaError::Failed("Input buffer contains unsupported image format".into())
         }
         other => MediaError::Failed(other.to_string()),
-    };
+    }
+}
+
+/// The decoder of a picture of an accepted size, held to the memory that size
+/// needs.
+pub(crate) fn decoder(bytes: &[u8]) -> Result<impl ImageDecoder + '_, MediaError> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| MediaError::Failed(e.to_string()))?;
     let mut limits = Limits::default();
-    limits.max_alloc = None;
-    reader.limits(limits);
+    // For what comes before the size is known, such as a packed colour profile:
+    // a larger one is left out.
+    limits.max_alloc = Some(MIN_WORK_BYTES);
+    reader.limits(limits.clone());
     let mut decoder = reader.into_decoder().map_err(failed)?;
     let (w, h) = decoder.dimensions();
     let pixels = u64::from(w) * u64::from(h);
     if pixels > MAX_INPUT_PIXELS {
         return Err(MediaError::Failed("Input image exceeds pixel limit".into()));
     }
+    // What a decoder may need besides the picture itself. The frame of a GIF
+    // names a size of its own: 40 bytes asked for 17 GB.
+    limits.max_alloc = Some((decoder.total_bytes() * 2).max(MIN_WORK_BYTES));
+    decoder.set_limits(limits).map_err(failed)?;
+    Ok(decoder)
+}
+
+/// Decode the first frame, EXIF rotation applied; also whether it has alpha
+/// and its stored pixel count (sharp's `metadata()` before rotation).
+fn decode(bytes: &[u8]) -> Result<(DynamicImage, bool, u64), MediaError> {
+    let mut decoder = decoder(bytes)?;
+    let (w, h) = decoder.dimensions();
+    let pixels = u64::from(w) * u64::from(h);
     let has_alpha = decoder.color_type().has_alpha();
     let orientation = decoder.orientation().ok();
     let mut img = DynamicImage::from_decoder(decoder).map_err(failed)?;
