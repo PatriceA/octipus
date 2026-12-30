@@ -88,6 +88,14 @@ const TYPE_LABELS: Record<string, string> = {
   spend_budget_warning: 'budget warning',
   spend_budget_paused: 'budget reached · agents paused',
   space_change_waiting: 'to approve',
+  space_change_done: 'change done',
+  space_change_failed: 'change failed',
+  space_change_unclear: 'change unclear · to clear up',
+  space_change_cleared_up: 'change cleared up',
+  space_change_stopped: 'change stopped',
+  space_change_rejected: 'change rejected',
+  space_change_returned: 'change returned',
+  space_change_expired: 'change expired',
 };
 
 /** Spend-vs-limit line for a spend budget notification, from its metadata. */

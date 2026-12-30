@@ -259,6 +259,19 @@ test('a notification leads to the change', async ({ authenticatedPage: page }) =
   await expect(page.getByRole('link', { name: /open change/ })).toHaveAttribute('href', new RegExp(`/spaces/${SPACE_ID}/changes\\?change=x1`));
 });
 
+test('every notification about a change says what it is about', async ({ authenticatedPage: page }) => {
+  await open(page, '', change());
+  const labels = {
+    waiting: 'to approve', done: 'change done', failed: 'change failed', unclear: 'change unclear · to clear up', cleared_up: 'change cleared up',
+    stopped: 'change stopped', rejected: 'change rejected', returned: 'change returned', expired: 'change expired',
+  };
+  await page.route('**/api/notifications**', route => json(route, 200, { unread: 9, total: 9, notifications: Object.keys(labels).map((kind, i) => ({
+    id: `n${i}`, type: `space_change_${kind}`, title: `Title ${i}`, body: 'In "Plants".', read: false, createdAt: new Date().toISOString(), metadata: {},
+  })) }));
+  await page.goto('/notifications');
+  for (const label of Object.values(labels)) await expect(page.getByText(label, { exact: true })).toBeVisible();
+});
+
 for (const colorScheme of ['light', 'dark'] as const) {
   test(`it fits a small phone and is accessible in ${colorScheme}`, async ({ authenticatedPage: page }) => {
     await page.emulateMedia({ colorScheme });
