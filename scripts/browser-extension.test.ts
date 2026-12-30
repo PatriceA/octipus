@@ -78,3 +78,107 @@ it('keeps off a tab that shows Octipus, also in a frame', async () => {
   const { extension: ext } = extension(page, [{ frameId: 7, result: ['about:srcdoc', 'null'] }, top]);
   await ext.executeCommandNow('click', { selector: 'a' }, installs[1].sent);
 });
+
+const OCTIPUS = 'http://localhost:3005/chat';
+const LEADS_THERE = 'https://example.com/go';
+
+type Tab = { id: number; url: string; active: boolean; windowId: number };
+
+/** A browser with Octipus in front (1) and another page (2). A page never says
+ *  that it has loaded, so every wait runs to its end, at once. `onCapture` is
+ *  what happens while a picture is taken. */
+async function browser(onCapture: (tabs: Tab[]) => void = () => {}, stored: Record<string, unknown> = {}) {
+  const { extension: ext, context } = extension({ id: 1, url: OCTIPUS });
+  // The start of the script is over.
+  await new Promise((done) => setTimeout(done));
+  let next = 3;
+  const tabs: Tab[] = [
+    { id: 1, url: OCTIPUS, active: true, windowId: 1 },
+    { id: 2, url: 'https://example.com/', active: false, windowId: 1 },
+  ];
+  const find = (id: number) => {
+    const tab = tabs.find((t) => t.id === id);
+    if (!tab) throw new Error(`No tab with id: ${id}`);
+    return tab;
+  };
+  const change = (tab: Tab, { url, active }: { url?: string; active?: boolean }) => {
+    if (url) tab.url = url === LEADS_THERE ? OCTIPUS : url;
+    if (active) for (const t of tabs) t.active = t === tab;
+    return { ...tab };
+  };
+  const cookies = [
+    { name: 'session_token', value: 'own' },
+    { name: '__Host-session_token', value: 'own' },
+    { name: 'theme', value: 'dark' },
+  ];
+  const set: object[] = [];
+  Object.assign(context, {
+    setTimeout: (run: () => void) => queueMicrotask(run),
+    chrome: {
+      storage: { local: { get: async () => stored, set: async () => {} } },
+      windows: { update: async () => {} },
+      cookies: { getAll: async () => cookies, set: async (cookie: object) => set.push(cookie) },
+      scripting: {
+        executeScript: async ({ target }: { target: { tabId: number } }) => {
+          const { url } = find(target.tabId);
+          return [{ frameId: 0, documentId: 'd', result: [url, new URL(url).origin] }];
+        },
+      },
+      tabs: {
+        onUpdated: { addListener: () => {}, removeListener: () => {} },
+        get: async (id: number) => ({ ...find(id) }),
+        query: async () => tabs.filter((t) => t.active).map((t) => ({ ...t })),
+        create: async (to: object) => {
+          tabs.push({ id: next++, url: 'about:blank', active: false, windowId: 1 });
+          return change(tabs[tabs.length - 1], to);
+        },
+        update: async (id: number, to: object) => change(find(id), to),
+        remove: async (id: number) => void tabs.splice(tabs.indexOf(find(id)), 1),
+        captureVisibleTab: async () => {
+          const shown = tabs.find((t) => t.active)?.url;
+          onCapture(tabs);
+          return shown;
+        },
+      },
+    },
+  });
+  const run = (command: string, params: object) => ext.executeCommandNow(command, params, installs[0].sent);
+  return { run, tabs, set };
+}
+
+const front = (tabs: Tab[]) => tabs.filter((t) => t.active).map((t) => t.id);
+
+it('leaves Octipus when a page leads there', async () => {
+  const { run, tabs } = await browser();
+  await expect(run('navigate', { url: LEADS_THERE, tabId: 2 })).rejects.toThrow('This is Octipus itself');
+  expect(tabs.map((t) => t.url)).toEqual([OCTIPUS, 'about:blank']);
+  await expect(run('new_tab', { url: LEADS_THERE })).rejects.toThrow('This is Octipus itself');
+  expect(tabs.map((t) => t.id)).toEqual([1, 2]);
+  await expect(run('new_tab', { url: 'https://example.com/a' })).resolves.toMatchObject({ tabId: 4 });
+});
+
+it('neither reads nor sets the session cookie', async () => {
+  const { run, set } = await browser();
+  const read = (await run('get_cookies', { domain: 'localhost' })) as { cookies: { name: string }[] };
+  expect(read.cookies.map((c) => c.name)).toEqual(['theme']);
+  const cookie = { url: 'https://example.com', name: 'session_token', value: 'x' };
+  await expect(run('set_cookies', cookie)).rejects.toThrow('This is Octipus itself');
+  expect(set).toEqual([]);
+});
+
+it('does not bring Octipus to the front', async () => {
+  const { run, tabs } = await browser();
+  await run('select_tab', { tabId: 2 });
+  expect(front(tabs)).toEqual([2]);
+  await expect(run('select_tab', { tabId: 1 })).rejects.toThrow('This is Octipus itself');
+  expect(front(tabs)).toEqual([2]);
+});
+
+it('hands on no picture when the tab changed while it was taken', async () => {
+  const still = await browser();
+  await expect(still.run('screenshot', { tabId: 2 })).resolves.toMatchObject({ image: 'https://example.com/' });
+  const other = await browser((tabs) => tabs.forEach((t) => (t.active = t.id === 1)));
+  await expect(other.run('screenshot', { tabId: 2 })).rejects.toThrow('Another tab came to the front');
+  const moved = await browser((tabs) => (tabs[1].url = OCTIPUS));
+  await expect(moved.run('screenshot', { tabId: 2 })).rejects.toThrow('This is Octipus itself');
+});
