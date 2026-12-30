@@ -160,6 +160,8 @@ labels reflect blast radius, not contract guarantees.
   pipeline step requires, are loaded in full again into the agents of a
   conversation: the chat, its children, workers, routines and pipeline steps.
   A step whose skill is gone fails with the name of the skill.
+- **Selecting text in a note.** The reading view was drawn anew on every small
+  change of the page, which could undo your selection before you made a to-do of it.
 - **Skill suggestions.** Going from the skills page to its suggestions and back
   no longer shows an empty list or no count until the server has answered.
 - **Pictures of web pages leave your tabs alone.** On an install without Chromium,
