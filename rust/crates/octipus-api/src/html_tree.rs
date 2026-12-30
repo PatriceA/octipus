@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use html5ever::interface::{Attribute, ElementFlags, NodeOrText, QualName, QuirksMode, TreeSink};
 use html5ever::tendril::{StrTendril, TendrilSink};
-use markup5ever_rcdom::{Handle, RcDom};
+use markup5ever_rcdom::{Handle, Node, NodeData, RcDom};
 
 /// Deepest element nesting parsed. html5ever's tree builder scans its stack
 /// of open elements on most start tags, so a page nested N deep costs N² (a
@@ -47,6 +47,29 @@ impl Bounded {
     }
 }
 
+/// Where `node` is in its parent. Searched from the end, where the parser
+/// works: [`RcDom`] searches from the start, so a page with N tables in a row
+/// cost N².
+fn place_of(node: &Handle) -> Option<(Handle, usize)> {
+    let weak = node.parent.take()?;
+    let parent = weak.upgrade();
+    node.parent.set(Some(weak));
+    let parent = parent?;
+    let at = parent
+        .children
+        .borrow()
+        .iter()
+        .rposition(|c| Rc::ptr_eq(c, node))?;
+    Some((parent, at))
+}
+
+fn take_out(node: &Handle) {
+    if let Some((parent, at)) = place_of(node) {
+        parent.children.borrow_mut().remove(at);
+        node.parent.set(None);
+    }
+}
+
 impl TreeSink for Bounded {
     type Handle = Handle;
     type Output = Self;
@@ -84,7 +107,11 @@ impl TreeSink for Bounded {
         child: NodeOrText<Handle>,
     ) {
         self.place(&child, self.depth_of(element).max(self.depth_of(prev) + 1));
-        self.dom.append_based_on_parent_node(element, prev, child);
+        if place_of(element).is_some() {
+            self.append_before_sibling(element, child);
+        } else {
+            self.append(prev, child);
+        }
     }
     fn append_doctype_to_document(
         &self,
@@ -109,13 +136,34 @@ impl TreeSink for Bounded {
     }
     fn append_before_sibling(&self, sibling: &Handle, new_node: NodeOrText<Handle>) {
         self.place(&new_node, self.depth_of(sibling));
-        self.dom.append_before_sibling(sibling, new_node);
+        let child = match new_node {
+            NodeOrText::AppendNode(node) => {
+                take_out(&node);
+                node
+            }
+            NodeOrText::AppendText(text) => {
+                if let Some((parent, at)) = place_of(sibling)
+                    && at > 0
+                    && let NodeData::Text { contents } = &parent.children.borrow()[at - 1].data
+                {
+                    contents.borrow_mut().push_tendril(&text);
+                    return;
+                }
+                Node::new(NodeData::Text {
+                    contents: RefCell::new(text),
+                })
+            }
+        };
+        if let Some((parent, at)) = place_of(sibling) {
+            child.parent.set(Some(Rc::downgrade(&parent)));
+            parent.children.borrow_mut().insert(at, child);
+        }
     }
     fn add_attrs_if_missing(&self, target: &Handle, attrs: Vec<Attribute>) {
         self.dom.add_attrs_if_missing(target, attrs);
     }
     fn remove_from_parent(&self, target: &Handle) {
-        self.dom.remove_from_parent(target);
+        take_out(target);
     }
     fn reparent_children(&self, node: &Handle, new_parent: &Handle) {
         let d = self.depth_of(new_parent) + 1;

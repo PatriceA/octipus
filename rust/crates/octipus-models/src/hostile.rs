@@ -114,6 +114,24 @@ fn pictures() {
     })
     .collect();
     let folder = tempfile::tempdir().unwrap();
+    // A picture of 3x2 pixels with a frame of 65,535x65,535: 17 GB.
+    let mut huge = b"GIF89a\x03\0\x02\0\x80\0\0\0\0\0\0\0\0".to_vec();
+    huge.extend(b"\x2c\0\0\0\0\xff\xff\xff\xff\0\x02\x02\x84\x5f\0\x3b");
+    let refused = media::normalize_image_bytes(&huge, &folder.path().to_string_lossy());
+    let why = format!("{:?}", refused.unwrap_err());
+    assert!(why.contains("emory"), "{why}");
+    // One pixel with a colour profile that unpacks to more than 64 MB.
+    let mut packed = Vec::new();
+    let mut png = image::codecs::png::PngEncoder::new(&mut packed);
+    let profile = vec![0; (64 << 20) + 1];
+    image::ImageEncoder::set_icc_profile(&mut png, profile).unwrap();
+    image::DynamicImage::new_rgb8(1, 1)
+        .write_with_encoder(png)
+        .unwrap();
+    assert!(packed.len() < 1 << 20);
+    let mut opened = media::decoder(&packed).unwrap();
+    let profile = image::ImageDecoder::icc_profile(&mut opened).unwrap();
+    assert!(profile.is_none());
     check(bytes(samples), |b| {
         let _ = media::normalize_image_bytes(&b, &folder.path().to_string_lossy());
     });
