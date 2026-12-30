@@ -3,7 +3,7 @@
 //! Node's migrator sent (`the_node_migrator_here_sends_what_nodes_sent`).
 //! Needs Docker.
 //!
-//! Each test starts its own `pgvector/pgvector:pg18` container (the image
+//! Each test starts its own `pgvector/pgvector:pg18-trixie` container (the image
 //! `contract/scripts/db.ts` dumps from), labelled `octipus-rust-test=1`, and
 //! removes it with its volume when the test ends, failed or not.
 // Helpers outside #[test] functions: a panic is how they fail the test

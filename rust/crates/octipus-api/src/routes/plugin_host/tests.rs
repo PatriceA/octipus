@@ -416,7 +416,7 @@ pub(crate) async fn start_pg_as(tag: &str) -> (Pg, PgPool) {
         "POSTGRES_DB=octipus",
         "-p",
         "127.0.0.1::5432",
-        "pgvector/pgvector:pg18",
+        "pgvector/pgvector:pg18-trixie",
     ]);
     let pg = Pg(name);
     let port = docker(&["port", &pg.0, "5432/tcp"]);

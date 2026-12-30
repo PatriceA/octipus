@@ -1,4 +1,4 @@
-//! Throwaway `pgvector/pgvector:pg18` containers for the octipus-db
+//! Throwaway `pgvector/pgvector:pg18-trixie` containers for the octipus-db
 //! integration tests (the image `contract/scripts/db.ts` dumps from),
 //! labelled `octipus-rust-test=1` and removed with their volume on drop
 //! or, when the test process dies without dropping, by [`Reaper`].
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 mod reaper;
 pub use reaper::Reaper;
 
-pub const IMAGE: &str = "pgvector/pgvector:pg18";
+pub const IMAGE: &str = "pgvector/pgvector:pg18-trixie";
 pub const DB: &str = "octipus";
 pub const PASSWORD: &str = "test-only";
 

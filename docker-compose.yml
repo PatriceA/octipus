@@ -75,7 +75,7 @@ services:
         condition: service_healthy
 
   octipus-db:
-    image: pgvector/pgvector:pg18
+    image: pgvector/pgvector:pg18-trixie
     container_name: octipus-db
     restart: unless-stopped
     environment:

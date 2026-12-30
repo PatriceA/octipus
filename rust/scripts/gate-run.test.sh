@@ -12,7 +12,7 @@
 set -uo pipefail
 
 GATE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/gate-run.sh"
-IMAGE=${IMAGE:-pgvector/pgvector:pg18}
+IMAGE=${IMAGE:-pgvector/pgvector:pg18-trixie}
 # Setup and Docker cleanup share this watchdog. Completion, not host speed,
 # decides the lifecycle assertions; run this script in a managed background.
 WAIT_SECS=${GATE_TEST_TIMEOUT:-600}

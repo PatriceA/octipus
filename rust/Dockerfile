@@ -9,7 +9,7 @@
 # as the context instead.
 
 # ---- Web bundle (Node, build only) ----
-FROM node:24.24.0-bookworm AS web
+FROM node:24.24.0-trixie AS web
 WORKDIR /app
 # web/ imports shared modules from src/ (gateway protocol, companion frames),
 # which resolve their packages from the root node_modules.
@@ -28,7 +28,7 @@ RUN cd web && npm ci --include=dev && npm run build
 # ---- Backend (Rust) ----
 # The base provides rustup and build tools. The workspace toolchain file
 # selects the exact compiler, even before a matching Docker tag is published.
-FROM rust:bookworm AS build
+FROM rust:trixie AS build
 WORKDIR /src
 # Cache the pinned compiler independently of changes to the backend source.
 COPY rust/rust-toolchain.toml rust/
@@ -53,7 +53,7 @@ RUN cd rust && cargo build --profile "$CARGO_PROFILE" --locked --bin octipus --b
 #   docker build -f rust/Dockerfile --target relay -t octipus-relay:local .
 # The default target stays the server image below; BuildKit skips these
 # stages for it.
-FROM rust:bookworm AS relay-build
+FROM rust:trixie AS relay-build
 WORKDIR /src
 COPY rust/rust-toolchain.toml rust/
 RUN cd rust && rustc --version
@@ -65,7 +65,7 @@ RUN cd rust && cargo build --release --locked -p octipus-relay \
     && cp target/release/octipus-relay /usr/local/bin/
 
 # CA certificates included (later phases call vendor APIs); runs as uid 65532.
-FROM gcr.io/distroless/cc-debian12:nonroot AS relay
+FROM gcr.io/distroless/cc-debian13:nonroot AS relay
 COPY --from=relay-build /usr/local/bin/octipus-relay /usr/local/bin/octipus-relay
 ENV RELAY_LISTEN=0.0.0.0:8100
 EXPOSE 8100
@@ -74,18 +74,22 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 ENTRYPOINT ["/usr/local/bin/octipus-relay"]
 
 # ---- Runtime ----
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 WORKDIR /app
 
 # The agent tools' system programs, as in the Node image (Dockerfile), plus
 # postgresql-client-18 for `octipus backup` (pg_dump must match the pg18
-# server, decision D12; bookworm itself only ships 15).
+# server, decision D12; trixie itself only ships 17).
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl \
     && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/keyrings/pgdg.asc \
-    && echo "deb [signed-by=/usr/share/keyrings/pgdg.asc] http://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" \
+    && echo "deb [signed-by=/usr/share/keyrings/pgdg.asc] http://apt.postgresql.org/pub/repos/apt trixie-pgdg main" \
        > /etc/apt/sources.list.d/pgdg.list \
-    && apt-get update && apt-get install -y --no-install-recommends \
+    && apt-get update \
+    # The slim base lags behind Debian's security updates (the image scan
+    # flagged glibc, zstd and passwd fixes it did not have yet).
+    && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends \
     bubblewrap \
     ffmpeg \
     git \
