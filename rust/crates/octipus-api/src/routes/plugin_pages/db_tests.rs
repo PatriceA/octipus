@@ -58,7 +58,7 @@ async fn start() -> Option<(Container, PgPool)> {
         "POSTGRES_DB=octipus",
         "-p",
         "127.0.0.1::5432",
-        "pgvector/pgvector:pg18",
+        "pgvector/pgvector:pg18-trixie",
     ])?;
     let c = Container(name);
     let port = docker(&["port", &c.0, "5432/tcp"])?;

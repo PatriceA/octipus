@@ -1609,7 +1609,7 @@ async fn start() -> (Pg, PgPool) {
         "POSTGRES_DB=octipus",
         "-p",
         "127.0.0.1::5432",
-        "pgvector/pgvector:pg18",
+        "pgvector/pgvector:pg18-trixie",
         // Per-query call counts for N+1 checks.
         "-c",
         "shared_preload_libraries=pg_stat_statements",

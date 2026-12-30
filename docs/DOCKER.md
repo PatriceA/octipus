@@ -186,9 +186,21 @@ services:
 
 Mount into subdirectories of `/data/workspace` so agents can access them via the filesystem tool.
 
+## Moving the database to the Debian 13 image
+
+Earlier versions of this compose file used the tag `pgvector/pgvector:pg18`, built on Debian 12. The tag is now `pgvector/pgvector:pg18-trixie`, built on Debian 13, because the Debian 12 image carried many unfixed security advisories. Both run PostgreSQL 18 on the same volume, so the new image starts on the existing data without a dump and restore.
+
+Debian 13 ships a newer glibc (2.41 instead of 2.36), which can change how text sorts. PostgreSQL notices this and logs "database \"octipus\" has a collation version mismatch". Indexes on text columns that were built under the old sort order must then be rebuilt. Take a backup first (`octipus backup`, or `pg_dump`), start the new image, then run:
+
+```bash
+docker compose exec octipus-db psql -U octipus -d octipus -c 'REINDEX DATABASE CONCURRENTLY octipus;' -c 'ALTER DATABASE octipus REFRESH COLLATION VERSION;'
+```
+
+Run `ALTER DATABASE … REFRESH COLLATION VERSION` the same way for `postgres` and `template1` if the log names them too.
+
 ## Upgrading PostgreSQL 16 to 18
 
-The database image is `pgvector/pgvector:pg18` with its data in the volume `octipus-pgdata18`. Earlier versions of this compose file ran PostgreSQL 16 with the volume `octipus-pgdata` mounted at `/var/lib/postgresql/data`. PostgreSQL does not upgrade a data directory in place, so the data moves over with a dump and restore. The new stack never mounts the old volume: it stays untouched until you remove it yourself, and is your rollback.
+The database image is `pgvector/pgvector:pg18-trixie` with its data in the volume `octipus-pgdata18`. Earlier versions of this compose file ran PostgreSQL 16 with the volume `octipus-pgdata` mounted at `/var/lib/postgresql/data`. PostgreSQL does not upgrade a data directory in place, so the data moves over with a dump and restore. The new stack never mounts the old volume: it stays untouched until you remove it yourself, and is your rollback.
 
 Run the steps in order from the compose directory and stop at the first error (the commands are written for `bash` with `set -euo pipefail`):
 
