@@ -15865,6 +15865,10 @@
                       {
                         "const": "ios",
                         "type": "string"
+                      },
+                      {
+                        "const": "web",
+                        "type": "string"
                       }
                     ]
                   },
@@ -16005,6 +16009,47 @@
           "devices"
         ],
         "x-auth": "session"
+      }
+    },
+    "/api/devices/web-push-key": {
+      "get": {
+        "operationId": "get /api/devices/web-push-key",
+        "responses": {
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "default": {
+            "description": "Response body not declared by the route; the conformance baseline records it."
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "tags": [
+          "devices"
+        ],
+        "x-auth": "session",
+        "x-unvalidated": true
       }
     },
     "/api/devices/{sessionId}": {

@@ -3,6 +3,7 @@
 import { Loader2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { WebPushSwitch } from './web-push-switch';
 
 interface NotificationSetting {
   key: string;
@@ -73,6 +74,8 @@ export function NotificationsTab() {
     <div className="space-y-6">
       <h2 className="text-lg font-extrabold tracking-tighter text-on-surface">Notifications</h2>
       {(loadError || saveError) && <p role="alert" className="text-sm text-error">{loadError || saveError}</p>}
+
+      <WebPushSwitch />
 
       <div className="space-y-4">
         {NOTIFICATION_SETTINGS.map(ns => (

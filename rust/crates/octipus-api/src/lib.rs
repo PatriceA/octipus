@@ -87,6 +87,7 @@ mod skill_tools;
 mod space_bridge;
 mod swarm_ext;
 mod swarm_host;
+mod web_push;
 pub use octipus_models::ssrf;
 pub mod task_queue;
 pub mod task_wakeups;
@@ -1353,6 +1354,10 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("GET", "/api/devices", devices),
             get(routes::devices::list),
+        ),
+        (
+            route("GET", "/api/devices/web-push-key", devices),
+            get(routes::devices::web_push_key),
         ),
         (
             route("PUT", "/api/devices/push-token", devices),

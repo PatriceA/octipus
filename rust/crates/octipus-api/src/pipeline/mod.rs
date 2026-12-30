@@ -502,7 +502,7 @@ pub(crate) fn on_artifact_host(env: &Env, settings: &Settings, req: &Request) ->
     )
 }
 
-fn public_url<'a>(env: &'a Env, settings: &'a Settings) -> &'a str {
+pub(crate) fn public_url<'a>(env: &'a Env, settings: &'a Settings) -> &'a str {
     settings
         .service
         .get("oauth.publicUrl")
