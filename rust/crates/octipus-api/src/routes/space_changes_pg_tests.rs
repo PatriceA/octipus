@@ -1453,6 +1453,7 @@ async fn nobody_decides_in_the_name_of_somebody_else() {
         let path = format!("{change}/{action}");
         let (status, answer) = w.send("adam", "POST", &path, body).await;
         assert_eq!(status, 403, "{action}: {answer}");
+        assert_eq!(answer["code"], "in_person_required", "{action}");
     }
     assert_eq!(w.change(&change).await["state"], "waiting");
     assert!(fake.updates().is_empty());
