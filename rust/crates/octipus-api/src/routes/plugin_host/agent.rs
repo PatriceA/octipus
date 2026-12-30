@@ -571,7 +571,7 @@ async fn work(
             model_name: Some(row.name.clone()),
             funding: Some("own".into()),
             trigger: "user".into(),
-            by_person: false,
+            asked: crate::turn_tools::Asked::Nobody,
             companion_revision: None,
         },
     )

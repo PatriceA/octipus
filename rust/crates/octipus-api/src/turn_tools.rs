@@ -75,7 +75,7 @@ use crate::AppState;
 use crate::install_host::InstallHost;
 
 #[path = "tool_hosts/mod.rs"]
-mod tool_hosts;
+pub(crate) mod tool_hosts;
 use crate::routes::tasks::tool::Tasks;
 
 /// Whose agent runs the calls.
@@ -86,6 +86,19 @@ pub enum AgentRef {
     /// The root agent of this session: registered only after its loop is
     /// built, so read at call time.
     RootOf(String),
+}
+
+/// Whether a person asked for a turn. `trigger` does not tell: it is `user`
+/// for each of these. What a turn starts has the value of the turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    /// A schedule, a hook, a pipeline or an agent of `POST /api/agents`.
+    Nobody,
+    /// A room answers a member's earlier question without being asked. It may
+    /// look things up for them, but nothing is proposed in their name.
+    PickedUp,
+    /// A person, in a conversation here.
+    Person,
 }
 
 /// The turn the tools run in (Node's `AgentContext`).
@@ -102,10 +115,7 @@ pub struct Turn {
     pub funding: Option<String>,
     /// `AgentTrigger` (`user`, `remote`, …).
     pub trigger: String,
-    /// A person asked for this turn in a conversation here. Not a schedule, a
-    /// hook, a pipeline or an agent of `POST /api/agents`, whatever `trigger`
-    /// says, nor what they start.
-    pub by_person: bool,
+    pub asked: Asked,
     /// `metadata.companionAuthorityRevision`: the supervisor settings
     /// revision the turn started under.
     pub companion_revision: Option<i64>,
@@ -1374,11 +1384,16 @@ pub(crate) async fn executor_with_mode(
     }
     let mut tools = build_runtime(state, native, &settings, turn, email).await?;
     tools.unattended |= unattended;
-    if tools.turn.by_person && !tools.unattended {
+    if tools.turn.asked != Asked::Nobody && !tools.unattended {
         // Here, not with the other groups: monitors and direct calls build
         // those too, and this one is only for a conversation of a person.
         let on = settings.modules_enabled.iter().any(|m| m == "protection");
-        let connections = tool_hosts::project_connections::group(state, native.db.clone(), on);
+        let connections = tool_hosts::project_connections::group(
+            state,
+            native.db.clone(),
+            on,
+            tools.turn.asked == Asked::Person,
+        );
         tools.groups.push(connections);
     }
     let tools = Arc::new(tools);
@@ -1656,7 +1671,7 @@ pub(crate) async fn artifact_value(
         model_name: None,
         funding: None,
         trigger: "schedule".into(),
-        by_person: false,
+        asked: crate::turn_tools::Asked::Nobody,
         companion_revision: None,
     };
     let runtime = hosted_runtime(state, turn).await?;
@@ -1821,9 +1836,10 @@ pub(crate) async fn project_connection_specs(
     state: &Arc<AppState>,
     user: &str,
     workspace: Option<&str>,
+    may_propose: bool,
 ) -> Vec<octipus_models::ToolSpec> {
     match state.db() {
-        Ok(db) => tool_hosts::project_connections::specs(db, user, workspace).await,
+        Ok(db) => tool_hosts::project_connections::specs(db, user, workspace, may_propose).await,
         Err(_) => Vec::new(),
     }
 }

@@ -47,7 +47,7 @@ The current execution reference is [Agent Architecture](AGENT-ARCHITECTURE.md).
 |-----|----------------|
 | [WAYS-TO-WORK.md](WAYS-TO-WORK.md) | Chat, pipeline, to-do, goal or schedule: which one to use for what. |
 | [SPACES.md](SPACES.md) | Personal and shared spaces, access, registration, and personal models. |
-| [PROJECT-CONNECTIONS.md](PROJECT-CONNECTIONS.md) | MCP servers that the agents of a shared space read through its Octipus, with a practice server. |
+| [PROJECT-CONNECTIONS.md](PROJECT-CONNECTIONS.md) | MCP servers that the agents of a shared space read from and propose changes to, with a practice server. |
 | [MONITORS.md](MONITORS.md) | Scheduled checks and their delivery behavior. |
 | [WORK-PLANS.md](WORK-PLANS.md) | Visible execution plans, proposals, and feedback in web and terminal clients. |
 | [CHAT-COMMANDS.md](CHAT-COMMANDS.md) | The `/`-commands available in chat (skills, think, persona, compact, …). |

@@ -1174,7 +1174,7 @@ fn turn() -> Turn {
         model_name: Some("chat-model".into()),
         funding: Some("own".into()),
         trigger: "user".into(),
-        by_person: false,
+        asked: octipus_api::turn_tools::Asked::Nobody,
         companion_revision: None,
     }
 }
@@ -3449,6 +3449,131 @@ async fn a_chat_turn_asks_before_an_mcp_tool_that_needs_it() {
         "{results:?}"
     );
     bridge().disconnect("weather").await;
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// Alice's change #7 in [`CHAT`] has ended; nobody has told her yet.
+const ENDED_CHANGE: &str = "INSERT INTO space_changes (workspace_id, number, connection_id, connection_name, endpoint_revision,
+       protection_level, requester_id, session_id, reason, digest, expires_at, state, finished_at)
+     SELECT workspace_id, 7, gen_random_uuid(), 'Plants', 1, 1, user_id, id, 'r', 'd', now(), 'rejected', now() FROM sessions";
+
+async fn is_told(pool: &PgPool) -> bool {
+    sqlx::query_scalar("SELECT told_at IS NOT NULL FROM space_changes")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// Whether the newest message the model got tells of [`ENDED_CHANGE`];
+/// earlier ones keep what they were sent with.
+fn tells(request: &Value) -> bool {
+    let messages = request["messages"].as_array().unwrap();
+    let asked = messages.iter().rev().find(|m| m["role"] == "user").unwrap();
+    let text = asked.to_string();
+    text.contains("Changes you proposed") && text.contains("- #7 in")
+}
+
+/// What became of a proposed change is told with the first turn that has an
+/// answer: one that fails does not use it up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_turn_does_not_use_up_the_news_of_a_change() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let failing = json!({"when": "FAILS-HERE", "status": 400, "content": "no"});
+    let fake = Fake::start(vec![failing; 3]).await;
+    seed(&pool, &fake, root.path()).await;
+    exec(&pool, ENDED_CHANGE).await;
+    let app = router(state(&pool));
+    let last = || fake.chats.lock().unwrap().last().unwrap().clone();
+    let _ = chat(&app, "FAILS-HERE").await;
+    assert!(tells(&last()));
+    assert!(!is_told(&pool).await, "the turn failed");
+    let (status, body) = chat(&app, "and now").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(is_told(&pool).await, "the turn had an answer");
+    let (status, body) = chat(&app, "once more").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!tells(&last()));
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// The last answer of a turn that used up its steps is asked for without
+/// tools. It is an answer all the same: the next turn does not tell again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_turn_at_its_iteration_limit_has_told_the_news_of_a_change() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let list = json!({"id": "c1", "type": "function", "function": {"name": "list_tools", "arguments": "{}"}});
+    let fake = Fake::start(vec![
+        json!({"when": "STEPS", "tool_calls": [list]}),
+        json!({"when": "iteration budget reached", "content": "It was rejected."}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    exec(&pool, ENDED_CHANGE).await;
+    for key in ["agent.maxIterations", "agent.liteMaxIterations"] {
+        setting(&pool, key, "1", "number").await;
+    }
+    let app = router(state(&pool));
+    let (status, body) = chat(&app, "STEPS").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["response"], "It was rejected.");
+    let requests = fake.chats.lock().unwrap().clone();
+    assert!(tells(&requests[0]));
+    assert!(requests.last().unwrap()["tools"].is_null());
+    assert!(is_told(&pool).await);
+    let (status, body) = chat(&app, "once more").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!tells(fake.chats.lock().unwrap().last().unwrap()));
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A `claude` that writes the summary of a long chat and then fails.
+const SUMMARIZING_CLAUDE: &str = r#"#!/usr/bin/env python3
+import json, os, sys
+task = sys.stdin.readline()
+with open(sys.argv[0] + ".asked", "a") as f: f.write(json.dumps(task) + "\n")
+if "ANSWER-ME" in task:
+    print("no answer", file=sys.stderr)
+    sys.exit(1)
+print(json.dumps({"type": "system", "subtype": "init", "session_id": "v", "model": "claude-x", "claude_code_version": "2.1.358"}), flush=True)
+print(json.dumps({"type": "result", "subtype": "success", "result": "SUMMARY", "session_id": "v", "num_turns": 1, "usage": {"input_tokens": 1, "output_tokens": 1}}), flush=True)
+"#;
+
+/// A long chat is summed up before its turn is asked. That is no answer yet.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_summary_does_not_use_up_the_news_of_a_change() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    seed(&pool, &fake, root.path()).await;
+    let claude = steering::rows_with(&pool, bin.path(), "chat-model", SUMMARIZING_CLAUDE).await;
+    exec(&pool, "UPDATE model_config SET context_window = 32000").await;
+    exec(&pool, ENDED_CHANGE).await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO messages (session_id, role, content, created_at)
+             SELECT '{CHAT}', (CASE WHEN i % 2 = 0 THEN 'user' ELSE 'assistant' END)::message_role, i || repeat(' some long words', 400), now() - make_interval(mins => 60 - i)
+               FROM generate_series(0, 39) i"
+        ),
+    )
+    .await;
+    let app = router(state(&pool));
+    let (_, body) = chat(&app, "ANSWER-ME").await;
+    let asked = std::fs::read_to_string(claude.with_extension("asked")).unwrap();
+    let asked: Vec<&str> = asked.lines().collect();
+    assert!(!asked[0].contains("ANSWER-ME"), "a summary first");
+    assert!(asked.last().unwrap().contains("ANSWER-ME"), "{body}");
+    assert!(asked.last().unwrap().contains("Changes you proposed"));
+    assert!(!is_told(&pool).await, "{body}");
     drop(fake);
     pool.close().await;
     drop(pg);

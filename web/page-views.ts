@@ -59,6 +59,7 @@ export const SettingsPage = lazy(() => import('./app/settings/page'));
 export const SetupPage = lazy(() => import('./app/setup/page'));
 export const SkillsPage = lazy(() => import('./app/skills/page'));
 export const SpaceSettingsPage = lazy(() => import('./app/spaces/settings/page'));
+export const SpaceChangesPage = lazy(() => import('./app/spaces/changes/page'));
 export const JoinRemoteSpacePage = lazy(() => import('./app/spaces/join-remote/page'));
 export const RemoteSpacePage = lazy(() => import('./app/spaces/remote/page'));
 export const SkillsProposalsPage = lazy(() => import('./app/skills/proposals/page'));

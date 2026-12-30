@@ -25,6 +25,7 @@ pub mod collab_host;
 pub mod companion_dispatch;
 mod companion_repo;
 mod companion_supervisor;
+mod connection_changes;
 mod context_turns;
 pub mod cron;
 pub mod data_host;
@@ -2533,6 +2534,27 @@ const CUTOVER_ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/api/spaces/{id}/github", "spaces"),
     ("PUT", "/api/spaces/{id}/github", "spaces"),
     ("DELETE", "/api/spaces/{id}/github", "spaces"),
+    ("GET", "/api/spaces/{id}/changes", "spaces"),
+    (
+        "GET",
+        "/api/spaces/{id}/changes/{connectionChangeId}",
+        "spaces",
+    ),
+    (
+        "POST",
+        "/api/spaces/{id}/changes/{connectionChangeId}/decision",
+        "spaces",
+    ),
+    (
+        "POST",
+        "/api/spaces/{id}/changes/{connectionChangeId}/withdraw",
+        "spaces",
+    ),
+    (
+        "POST",
+        "/api/spaces/{id}/changes/{connectionChangeId}/resolve",
+        "spaces",
+    ),
     ("GET", "/api/spaces/{id}/connections", "spaces"),
     ("POST", "/api/spaces/{id}/connections", "spaces"),
     (
@@ -2806,6 +2828,7 @@ const CUTOVER_ROUTES: &[(&str, &str, &str)] = &[
 fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppState>>)> {
     let mut dark_api: Vec<(&'static str, MethodRouter<Arc<AppState>>)> = vec![];
     if state.native.is_some() && state.is_dark("spaces") {
+        use routes::space_changes as ch;
         use routes::space_connections as sc;
         use routes::spaces as s;
         dark_api.extend([
@@ -2852,6 +2875,23 @@ fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppS
             (
                 "/api/spaces/{id}/connections/{connectionId}/tools",
                 get(sc::tools).put(sc::release),
+            ),
+            ("/api/spaces/{id}/changes", get(ch::list)),
+            (
+                "/api/spaces/{id}/changes/{connectionChangeId}",
+                get(ch::get_one),
+            ),
+            (
+                "/api/spaces/{id}/changes/{connectionChangeId}/decision",
+                post(ch::decide),
+            ),
+            (
+                "/api/spaces/{id}/changes/{connectionChangeId}/withdraw",
+                post(ch::withdraw),
+            ),
+            (
+                "/api/spaces/{id}/changes/{connectionChangeId}/resolve",
+                post(ch::resolve),
             ),
             (
                 "/api/spaces/{id}/file-leases",

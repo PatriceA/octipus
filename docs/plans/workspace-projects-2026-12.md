@@ -453,7 +453,7 @@ data or configure a system.
 - Owners, editors and commenters can use released reading tools at the same time.
 - Connections of personal workspaces come later.
 
-**Proposed changes (next).** Working and writing are separate. By default the agent
+**Proposed changes (built, see [PROJECT-CONNECTIONS.md](../PROJECT-CONNECTIONS.md#proposed-changes)).** Working and writing are separate. By default the agent
 of the member who asked does the work on that member's model and prepares the exact
 calls.
 

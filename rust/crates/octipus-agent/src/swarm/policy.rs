@@ -428,6 +428,8 @@ const COMMENTER_TOOLS: &[&str] = &[
     "skill_runtime:read_resource",
     "project_connections:list",
     "project_connections:read",
+    "project_connections:propose",
+    "project_connections:changes",
 ];
 const READ_SUFFIX_TOOL_IDS: &[&str] = &["google-workspace", "microsoft365"];
 const READ_ACTIONS: &[&str] = &["read", "list", "search", "fetch", "inspect", "read_file"];

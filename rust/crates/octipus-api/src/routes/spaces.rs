@@ -1140,6 +1140,15 @@ pub(crate) async fn archive(
                 if let Some(manager) = crate::agent_host::live_manager(sp.state) {
                     let _ = manager.stop_workspace(&id, None, None);
                 }
+                let changes = async {
+                    let mut tx = sp.db.begin().await?;
+                    let why = "This space was archived.";
+                    crate::connection_changes::stop_open(&mut tx, "workspace_id", &id, why).await?;
+                    Out::Ok(tx.commit().await?)
+                };
+                if let Some(warning) = follow_up("Stop proposed changes", changes.await) {
+                    summary["warning"] = json!(warning);
+                }
                 let approvals = sp
                     .state
                     .approvals

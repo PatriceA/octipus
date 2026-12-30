@@ -83,6 +83,7 @@ impl RootAgentFactory for Factory {
             lite: false,
             attachments: Vec::new(),
             composed: None,
+            answered: None,
         })
     }
 }

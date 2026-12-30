@@ -16,7 +16,7 @@ const definition = (name: string, readOnlyHint: boolean, description = `Tool ${n
   name, title: `Title of ${name}`, description, inputSchema: { type: 'object', properties: { id: { type: 'string' } } }, annotations: { readOnlyHint },
 });
 const plants = (over: Record<string, unknown> = {}) => ({
-  id: 'c1', name: 'Plants', transport: 'stdio', protectionLevel: 1, callTimeoutSeconds: 60, state: 'active', tools: [] as string[], ...over,
+  id: 'c1', name: 'Plants', transport: 'stdio', protectionLevel: 1, callTimeoutSeconds: 60, state: 'active', tools: [] as string[], proposeTools: [] as string[], changeTtlHours: 168, ...over,
 });
 const HASH = 'a'.repeat(64);
 
@@ -28,8 +28,8 @@ async function open(page: Page, role: string, { canSetUp = false, connections = 
     /** The error of a request, by method and path. */
     fail,
     tools: [
-      { name: 'list_entries', state: 'blocked', hash: HASH, definition: definition('list_entries', true), releasedDefinition: null as unknown },
-      { name: 'delete_entry', state: 'blocked', hash: HASH, definition: definition('delete_entry', false), releasedDefinition: null as unknown },
+      { name: 'list_entries', state: 'blocked', hash: HASH, definition: definition('list_entries', true), releasedDefinition: null as unknown, check: null as unknown },
+      { name: 'delete_entry', state: 'blocked', hash: HASH, definition: definition('delete_entry', false), releasedDefinition: null as unknown, check: null as unknown },
     ],
   };
   await stubAllDefaults(page);
@@ -40,7 +40,9 @@ async function open(page: Page, role: string, { canSetUp = false, connections = 
   await page.route(`**/api/spaces/${SPACE_ID}/invites`, route => json(route, 200, { invites: [] }));
   await page.route(`**/api/spaces/${SPACE_ID}/activity**`, route => json(route, 200, {
     activity: [{ id: 'a1', action: 'space_updated', username: 'olga', resourceType: 'space_connection', createdAt: new Date().toISOString(),
-      details: { connection: 'Plants', change: 'released', tool: 'list_entries' } }],
+      details: { connection: 'Plants', change: 'released', tool: 'list_entries' } },
+    { id: 'a2', action: 'space_updated', username: 'olga', resourceType: 'space_connection', createdAt: new Date().toISOString(),
+      details: { connection: 'Mo\u200bss', change: 'blocked', tool: 'cu\u202et' } }],
   }));
   await page.route(`**/api/spaces/${SPACE_ID}/github`, route => json(route, 200, { connected: false, connectedBy: null, connectedAt: null }));
   await page.route(`**${BASE}**`, async route => {
@@ -57,7 +59,9 @@ async function open(page: Page, role: string, { canSetUp = false, connections = 
     if (path.endsWith('/tools')) {
       const tool = state.tools.find(t => t.name === body.name)!;
       tool.state = body.mode;
-      state.connections = [plants({ tools: state.tools.filter(t => t.state === 'read').map(t => t.name) })];
+      tool.check = body.check ?? null;
+      const released = (mode: string) => state.tools.filter(t => t.state === mode).map(t => t.name);
+      state.connections = [plants({ tools: released('read'), proposeTools: released('propose') })];
     } else if (method === 'PATCH') {
       const { paused, ...rest } = body;
       state.connections = [plants({ ...state.connections[0], ...rest, ...(paused === undefined ? {} : { state: paused ? 'paused' : 'active' }) })];
@@ -158,6 +162,81 @@ test('an owner releases and blocks tools, and sees what a server changed', async
   await expect(page.getByTestId('space-activity')).toContainText('connection Plants: list_entries released');
 });
 
+test('an owner releases a tool for proposing changes, with a check of the entry', async ({ authenticatedPage: page }) => {
+  const { section, state } = await open(page, 'owner', { connections: [plants()] });
+  await section.getByRole('button', { name: 'Tools of Plants' }).click();
+  const tool = section.getByRole('listitem', { name: 'delete_entry' });
+  const form = tool.getByRole('form', { name: 'Release delete_entry for proposing changes' });
+  // Without a tool that reads there is nothing to check with.
+  await tool.getByRole('button', { name: 'Release for proposing' }).click();
+  await expect(form.getByLabel('Check the entry with')).toBeFocused();
+  await expect(form.getByRole('option')).toHaveText(['No check: somebody else’s change can be overwritten']);
+  await form.getByRole('button', { name: 'Cancel' }).click();
+  await expect(tool.getByRole('button', { name: 'Release for proposing' })).toBeFocused();
+  await section.getByRole('listitem', { name: 'list_entries' }).getByRole('button', { name: 'Release for reading' }).click();
+  await expect(section).toContainText('Agents read with: list_entries');
+
+  await tool.getByRole('button', { name: 'Release for proposing' }).click();
+  // The same name is suggested.
+  await expect(form.getByLabel('Check the entry with')).toHaveValue('list_entries');
+  await expect(form.getByLabel('id of list_entries comes from')).toHaveValue('id');
+  await form.getByRole('button', { name: 'Release for proposing' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(form).toHaveCount(0);
+  await expect(tool).toContainText('agents can propose changes with it');
+  await expect(tool).toContainText('Checked with list_entries before it runs.');
+  await expect(section).toContainText('They propose changes with: delete_entry');
+  expect(state.calls.at(-1)!.body).toEqual({ name: 'delete_entry', mode: 'propose', hash: HASH, check: { tool: 'list_entries', arguments: { id: 'id' } } });
+
+  await tool.getByRole('button', { name: 'Change the check' }).click();
+  await form.getByLabel('Check the entry with').selectOption('');
+  await form.getByRole('button', { name: 'Release for proposing' }).click();
+  await expect(tool).toContainText('Not checked');
+  expect(state.calls.at(-1)!.body).toEqual({ name: 'delete_entry', mode: 'propose', hash: HASH });
+
+  await section.getByRole('button', { name: 'Edit Plants' }).click();
+  await section.getByLabel('Hours a proposed change waits for approval').fill('24');
+  await section.getByRole('button', { name: 'Save' }).click();
+  await expect(section.getByRole('form')).toHaveCount(0);
+  expect(state.calls.at(-1)!.body).toEqual({ name: 'Plants', protectionLevel: 1, callTimeoutSeconds: 60, changeTtlHours: 24 });
+  await expect(section.getByRole('link', { name: 'Proposed changes' })).toHaveAttribute('href', `/spaces/${SPACE_ID}/changes`);
+});
+
+test('nothing a server wrote is hidden where an owner releases its tools', async ({ authenticatedPage: page }) => {
+  const { section, state } = await open(page, 'owner', { connections: [plants({ name: 'Pla\u200bnts', tools: ['ge\u200bt'], proposeTools: ['ad\u200bd'] })] });
+  const reader = 'list\u200b_entries';
+  const writer = 'delete\u202e_entry';
+  const own = { ...definition(writer, false, 'Deletes\u200b it'), title: 'Ti\u200btle', inputSchema: { type: 'object', properties: { 'i\u200bd': { type: 'string' } } } };
+  Object.assign(state.tools[0], { name: reader, definition: { ...definition(reader, true), inputSchema: own.inputSchema } });
+  Object.assign(state.tools[1], { name: writer, definition: own, state: 'changed', releasedDefinition: { ...own, description: 'Old\u200b' } });
+  const hidden = /[\u200b\u202e]/;
+  await expect(page.getByTestId('space-activity')).toContainText('connection Mo\\u{200b}ss: cu\\u{202e}t blocked');
+  await expect(section).toContainText('Agents read with: ge\\u{200b}t');
+  await expect(section).toContainText('They propose changes with: ad\\u{200b}d');
+  await section.getByRole('button', { name: 'Tools of Pla\\u{200b}nts' }).click();
+  const tool = section.getByRole('listitem', { name: 'delete\\u{202e}_entry' });
+  await expect(tool.getByText('Ti\\u{200b}tle', { exact: true })).toBeVisible();
+  await expect(tool.getByText('Deletes\\u{200b} it', { exact: true })).toBeVisible();
+  await expect(tool.getByLabel('delete\\u{202e}_entry as released')).toContainText('Old\\u{200b}');
+  await expect(tool.getByLabel('delete\\u{202e}_entry now')).toContainText('Deletes\\u{200b} it');
+  let asked = '';
+  page.once('dialog', d => { asked = d.message(); void d.dismiss(); });
+  await tool.getByRole('button', { name: 'Release for reading' }).click();
+  expect(asked).toContain('delete\\u{202e}_entry');
+  await section.getByRole('listitem', { name: 'list\\u{200b}_entries' }).getByRole('button', { name: 'Release for reading' }).click();
+  await expect(section).toContainText('Agents read with: list\\u{200b}_entries');
+  await tool.getByRole('button', { name: 'Release for proposing' }).click();
+  const form = tool.getByRole('form', { name: 'Release delete\\u{202e}_entry for proposing changes' });
+  await expect(form.getByLabel('Check the entry with').getByRole('option').last()).toHaveText('list\\u{200b}_entries');
+  await expect(form.getByLabel('i\\u{200b}d of list\\u{200b}_entries comes from').getByRole('option').last()).toHaveText('i\\u{200b}d of delete\\u{202e}_entry');
+  expect(await section.evaluate(el => el.textContent + [...el.querySelectorAll('[aria-label]')].map(e => e.getAttribute('aria-label')).join())).not.toMatch(hidden);
+  // The name itself is what is released.
+  state.fail['PUT /c1/tools'] = state.fail['POST /c1/tools'] = state.fail['PATCH /c1/tools'] = `No "${writer}"`;
+  await form.getByRole('button', { name: 'Release for proposing' }).click();
+  await expect(section.getByRole('alert').first()).toContainText('No "delete\\u{202e}_entry"');
+  expect(state.calls.at(-1)!.body).toEqual({ name: writer, mode: 'propose', hash: HASH, check: { tool: reader, arguments: { 'i\u200bd': 'i\u200bd' } } });
+});
+
 test('a server that cannot be reached says so and can be asked again', async ({ authenticatedPage: page }) => {
   const { section, state } = await open(page, 'owner', { connections: [plants()] });
   state.fail['GET /c1/tools'] = '"Plants" cannot be reached.';
@@ -208,6 +287,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     };
     await section.getByRole('button', { name: /^Tools of/ }).click();
     await expect(section.getByRole('listitem', { name: 'delete_entry' })).toBeVisible();
+    await section.getByRole('button', { name: 'Release for proposing: delete_entry' }).click();
     await check();
     await section.getByRole('button', { name: /^Set up again/ }).click();
     await check();

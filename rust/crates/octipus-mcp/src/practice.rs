@@ -1,7 +1,7 @@
 //! `octipus-mcp practice-server --data <file>`: a small MCP server to try the
 //! connections of a shared project with (docs/PROJECT-CONNECTIONS.md). It
 //! keeps invented entries about plants in one JSON file, so nothing real can
-//! be read or changed.
+//! be read or changed. Every call that arrives is a line of `<file>.log`.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -19,6 +19,9 @@ use crate::tools::{error, pretty, text};
 
 /// What an entry holds next to its `id`.
 const FIELDS: [&str; 4] = ["plant", "place", "last_watered", "note"];
+
+/// Changes an entry and then never answers, to show an unclear change.
+const SLOW: &str = "slow_update";
 
 pub struct Practice {
     file: PathBuf,
@@ -67,6 +70,20 @@ impl Practice {
             .map_err(|e| format!("{}: {e}", self.file.display()))
     }
 
+    /// Notes a call in `<file>.log`, to compare with what Octipus says it sent.
+    fn log(&self, tool: &str, args: &JsonObject) -> Result<(), String> {
+        use std::io::Write as _;
+        let mut path = self.file.clone().into_os_string();
+        path.push(".log");
+        let line = format!("{}\n", json!({ "tool": tool, "arguments": args }));
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .and_then(|mut log| log.write_all(line.as_bytes()))
+            .map_err(|e| format!("{}: {e}", path.display()))
+    }
+
     /// The answer of a tool; `None` for a name that is none.
     fn call(&self, tool: &str, args: &JsonObject) -> Option<Result<Value, String>> {
         let _one = self.changing.lock().unwrap_or_else(PoisonError::into_inner);
@@ -74,7 +91,7 @@ impl Practice {
             "list_entries" => self.entries().map(Value::Array),
             "get_entry" => self.with(args, |entries, at| Ok(entries[at].clone())),
             "create_entry" => self.create(args),
-            "update_entry" => self.with(args, |entries, at| {
+            "update_entry" | SLOW => self.with(args, |entries, at| {
                 let fields = fields(args)?;
                 if let Some(entry) = entries[at].as_object_mut() {
                     entry.extend(fields);
@@ -173,6 +190,12 @@ fn tools() -> Vec<Tool> {
             &["id", plant, place, watered, note],
             &["id"],
         ),
+        tool(
+            SLOW,
+            "Change some fields of a plant, but never answer. Only to try what happens then.",
+            &["id", plant, place, watered, note],
+            &["id"],
+        ),
         tool("delete_entry", "Remove a plant.", &["id"], &["id"]),
     ]
 }
@@ -199,7 +222,13 @@ impl ServerHandler for Practice {
         _context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let args = request.arguments.unwrap_or_default();
-        let result: CallToolResult = match self.call(&request.name, &args) {
+        let answer = match self.log(&request.name, &args) {
+            Ok(()) => self.call(&request.name, &args),
+            Err(message) => Some(Err(message)),
+        };
+        let result: CallToolResult = match answer {
+            // Until the request is cancelled or the server ends.
+            Some(Ok(_)) if request.name == SLOW => std::future::pending().await,
             Some(Ok(value)) => text(pretty(&value)),
             Some(Err(message)) => error(message),
             None => {

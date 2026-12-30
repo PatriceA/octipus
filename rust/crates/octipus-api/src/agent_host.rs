@@ -1484,6 +1484,12 @@ async fn root_setup(
     } else {
         String::new()
     };
+    // For the person who proposed them here, until a turn has told them.
+    let news = if companion.trigger == "user" && !companion.unattended && !email && !group {
+        crate::connection_changes::news(&db, &user, &session_id).await
+    } else {
+        crate::connection_changes::News::default()
+    };
     let extra_context = if let Some(room) = &remote {
         crate::federation::remote_spaces::agent::turn_context(&state, &user, room).await?
     } else {
@@ -1515,7 +1521,7 @@ async fn root_setup(
                 &state, &scope, &row, &files, &message,
             ))
             .await?;
-            memory + &hooks.text + &context
+            memory + &hooks.text + &context + &news.text
         }
     };
     // A steer's files are read as this turn read its own (S4 step 5): only
@@ -1549,7 +1555,11 @@ async fn root_setup(
             room,
         ))
     } else {
-        let by_person = companion.trigger == "user" && !companion.unattended && !email;
+        let asked = if companion.trigger == "user" && !companion.unattended && !email {
+            crate::turn_tools::Asked::Person
+        } else {
+            crate::turn_tools::Asked::Nobody
+        };
         let caller = crate::swarm_host::Caller {
             state: Arc::downgrade(&state),
             db: db.clone(),
@@ -1560,7 +1570,7 @@ async fn root_setup(
             original_request: message,
             monitor: monitor_delivery,
             unattended: monitor_delivery || monitor || companion.unattended,
-            by_person,
+            asked,
         };
         let executor = crate::turn_tools::executor_with_mode(
             &state,
@@ -1575,7 +1585,7 @@ async fn root_setup(
                 model_name: Some(row.name.clone()),
                 funding: Some("own".into()),
                 trigger: companion.trigger.into(),
-                by_person,
+                asked,
                 companion_revision: supervisor
                     .as_ref()
                     .map(|s| companion.internal.authority_revision.unwrap_or(s.revision)),
@@ -1633,7 +1643,12 @@ async fn root_setup(
             folder.root
         ));
     }
+    let (news, told_db) = (Arc::new(news), db.clone());
     Ok(TurnSetup {
+        answered: Some(Arc::new(move || {
+            let (news, db) = (Arc::clone(&news), told_db.clone());
+            Box::pin(async move { news.told(&db).await })
+        })),
         model: RootModel {
             client,
             config: LoopConfig {
@@ -2157,8 +2172,7 @@ pub(crate) struct WorkerSpec {
     pub topic: String,
     pub row: ModelConfigRow,
     pub system_prompt: Option<String>,
-    /// See [`crate::turn_tools::Turn::by_person`].
-    pub by_person: bool,
+    pub asked: crate::turn_tools::Asked,
 }
 
 /// agent-worker.ts closes the tabs an agent opened when it ends.
@@ -2305,6 +2319,7 @@ impl AgentHost {
                                 &state,
                                 &user,
                                 workspace.as_deref(),
+                                true,
                             )
                             .await,
                         );
@@ -2469,7 +2484,7 @@ impl AgentHost {
                 model_name: Some(spec.row.name.clone()),
                 funding: Some("own".into()),
                 trigger: "user".into(),
-                by_person: spec.by_person,
+                asked: spec.asked,
                 companion_revision: None,
             },
         )
@@ -2484,12 +2499,13 @@ impl AgentHost {
             .await,
         );
         specs.extend(crate::turn_tools::plugin_specs(&state, spec.workspace_id.as_deref()).await);
-        if spec.by_person {
+        if spec.asked != crate::turn_tools::Asked::Nobody {
             specs.extend(
                 crate::turn_tools::project_connection_specs(
                     &state,
                     &spec.user_id,
                     spec.workspace_id.as_deref(),
+                    spec.asked == crate::turn_tools::Asked::Person,
                 )
                 .await,
             );

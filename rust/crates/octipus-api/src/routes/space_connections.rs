@@ -1,5 +1,6 @@
 //! The connections of a shared space (`/api/spaces/{id}/connections`): MCP
-//! servers that the agents of its members may read through this install.
+//! servers that the agents of its members may use through this install, to
+//! read or to propose changes ([`super::space_changes`]).
 //!
 //! What a connection runs or reaches is set by an administrator who is an
 //! owner of the space, because it acts with the rights of this machine. It is
@@ -23,9 +24,10 @@ use super::spaces::{
     require_member, string,
 };
 use crate::AppState;
+use crate::connection_changes::{runner, stop_open};
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply};
-use crate::space_bridge::{self, Row, Trouble};
+use crate::space_bridge::{self, Mode, Offered, Release, Row, Trouble};
 
 const MAX_CONNECTIONS: i64 = 20;
 /// Of a tool's definition, as an owner reads it.
@@ -35,13 +37,13 @@ const MAX_DEFINITION_BYTES: usize = 64 * 1024;
 
 /// A change is made by a person who is signed in here: no API token, no
 /// administrator acting as somebody else, no other site.
-fn in_person(sp: &Sp<'_>, p: &Principal, headers: &HeaderMap) -> Out<String> {
+pub(crate) fn in_person(sp: &Sp<'_>, p: &Principal, headers: &HeaderMap) -> Out<String> {
     let user = actor(p)?;
     if !p.is_in_person_write() {
         return Err(Refusal::Reply(Reply::status(
             StatusCode::FORBIDDEN,
             json!({
-                "error": "The connections of a space are changed by an owner who is signed in, in person",
+                "error": "This needs a person who is signed in: no API token, program or administrator acting for somebody",
                 "code": "in_person_required",
             }),
         )));
@@ -115,6 +117,10 @@ fn level(b: &Map<String, Value>) -> Out<Option<i32>> {
 
 fn timeout(b: &Map<String, Value>) -> Out<Option<i32>> {
     number(b, "callTimeoutSeconds", (5, 600))
+}
+
+fn change_ttl(b: &Map<String, Value>) -> Out<Option<i32>> {
+    number(b, "changeTtlHours", (1, 720))
 }
 
 /// A map of strings (`env`, `headers`), at most 50 entries.
@@ -271,26 +277,28 @@ async fn note(
     .await
 }
 
-fn json_of(row: &Row, tools: &[String]) -> Value {
+/// `released`: the names and modes of its tools.
+fn json_of(row: &Row, released: &[Release]) -> Value {
+    let named = |mode: Mode| -> Vec<&str> {
+        let of = released.iter().filter(|r| r.is(mode));
+        of.map(|r| r.name.as_str()).collect()
+    };
     json!({
         "id": row.id,
         "name": row.name,
         "transport": row.transport,
         "protectionLevel": row.protection_level,
         "callTimeoutSeconds": row.call_timeout_seconds,
+        "changeTtlHours": row.change_ttl_hours,
         "state": row.state,
-        "tools": tools,
+        "tools": named(Mode::Read),
+        "proposeTools": named(Mode::Propose),
     })
 }
 
 async fn answer(sp: &Sp<'_>, ws: &str, id: &str) -> Out<Reply> {
     let row = find(sp, ws, id).await?;
-    let tools: Vec<String> = sqlx::query_scalar(
-        "SELECT name FROM space_connection_tools WHERE connection_id = $1::uuid ORDER BY name",
-    )
-    .bind(&row.id)
-    .fetch_all(sp.db)
-    .await?;
+    let tools = space_bridge::releases(sp.db, &row.id).await?;
     Ok(Reply::ok(json_of(&row, &tools)))
 }
 
@@ -310,25 +318,11 @@ pub(crate) async fn list(
             if m.role == "guest" || m.scope.is_some() {
                 return Ok(Reply::ok(json!({ "connections": [], "canSetUp": false })));
             }
-            let released: Vec<(String, String)> = sqlx::query_as(
-                "SELECT connection_id::text, name FROM space_connection_tools
-                  WHERE workspace_id = $1::uuid ORDER BY name",
-            )
-            .bind(&id)
-            .fetch_all(sp.db)
-            .await?;
-            let connections: Vec<Value> = space_bridge::rows(sp.db, &id)
-                .await?
-                .iter()
-                .map(|row| {
-                    let tools: Vec<String> = released
-                        .iter()
-                        .filter(|(c, _)| *c == row.id)
-                        .map(|(_, name)| name.clone())
-                        .collect();
-                    json_of(row, &tools)
-                })
-                .collect();
+            let mut connections = Vec::new();
+            for row in space_bridge::rows(sp.db, &id).await? {
+                let tools = space_bridge::releases(sp.db, &row.id).await?;
+                connections.push(json_of(&row, &tools));
+            }
             Ok(Reply::ok(json!({
                 "connections": connections,
                 "canSetUp": m.role == "owner" && p.is_admin(),
@@ -420,7 +414,8 @@ pub(crate) async fn set_endpoint(
             // First the row: it is locked for a second person who does the same.
             sqlx::query(
                 "UPDATE space_connections SET transport = $2, set_up_by = $3::uuid,
-                   revision = revision + 1, updated_at = now() WHERE id = $1::uuid",
+                   revision = revision + 1, endpoint_revision = endpoint_revision + 1,
+                   updated_at = now() WHERE id = $1::uuid",
             )
             .bind(&row.id)
             .bind(transport)
@@ -428,6 +423,8 @@ pub(crate) async fn set_endpoint(
             .execute(&mut *tx)
             .await?;
             store_endpoint(&mut tx, &user, &id, &row.id, &sealed).await?;
+            let why = format!("The connection \"{}\" was set up again.", row.name);
+            stop_open(&mut tx, "connection_id", &row.id, &why).await?;
             note(
                 &mut tx,
                 &user,
@@ -457,10 +454,17 @@ pub(crate) async fn update(
         async {
             let b = object(
                 &bytes,
-                &["name", "protectionLevel", "callTimeoutSeconds", "paused"],
+                &[
+                    "name",
+                    "protectionLevel",
+                    "callTimeoutSeconds",
+                    "changeTtlHours",
+                    "paused",
+                ],
             )?;
             let (name, level) = (name(&b, false)?, level(&b)?);
             let (timeout, paused) = (timeout(&b)?, boolean(&b, "paused")?);
+            let ttl = change_ttl(&b)?;
             let sp = Sp::new(&state).await?;
             let user = owner(&sp, &p, &headers, &id).await?;
             let row = find(&sp, &id, &connection).await?;
@@ -474,6 +478,7 @@ pub(crate) async fn update(
                      + CASE WHEN coalesce($4, call_timeout_seconds) <> call_timeout_seconds THEN 1 ELSE 0 END,
                    call_timeout_seconds = coalesce($4, call_timeout_seconds),
                    paused_at = CASE WHEN $5 IS NULL THEN paused_at WHEN $5 THEN coalesce(paused_at, now()) END,
+                   change_ttl_hours = coalesce($6, change_ttl_hours),
                    updated_at = now()
                  WHERE id = $1::uuid",
             )
@@ -482,6 +487,7 @@ pub(crate) async fn update(
             .bind(level)
             .bind(timeout)
             .bind(paused)
+            .bind(ttl)
             .execute(&mut *tx)
             .await?;
             let change = match paused {
@@ -494,6 +500,9 @@ pub(crate) async fn update(
             tx.commit().await?;
             if paused == Some(true) {
                 space_bridge::close(&row.id).await;
+            } else {
+                // What was approved while it was paused.
+                runner::kick(&state, &row.id);
             }
             answer(&sp, &id, &row.id).await
         }
@@ -519,6 +528,8 @@ pub(crate) async fn remove(
                 .execute(&mut *tx)
                 .await?;
             forget_endpoint(&mut tx, &id, &row.id).await?;
+            let why = format!("The connection \"{}\" was removed.", row.name);
+            stop_open(&mut tx, "connection_id", &row.id, &why).await?;
             note(&mut tx, &user, &id, (&row.id, &row.name), "removed", None).await?;
             tx.commit().await?;
             space_bridge::close(&row.id).await;
@@ -538,6 +549,57 @@ fn unavailable<T>(p: &Principal, trouble: Trouble) -> Out<T> {
     refuse("connection_unavailable", message)
 }
 
+fn stored(json: &str) -> Value {
+    serde_json::from_str(json).unwrap_or(Value::Null)
+}
+
+fn check_json(release: &Release) -> Option<Value> {
+    let tool = release.check_tool.as_ref()?;
+    let arguments = stored(release.check_arguments.as_ref()?);
+    Some(json!({ "tool": tool, "arguments": arguments }))
+}
+
+/// The entry check of a tool that is released for proposing: a tool that is
+/// released for reading, and for each of its arguments the argument of `tool`
+/// that has the value.
+fn entry_check(
+    b: &Map<String, Value>,
+    released: &[Release],
+    tool: &Offered,
+) -> Out<Option<(String, Value)>> {
+    let check = match b.get("check") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Object(check)) => check,
+        Some(_) => return Err(invalid()),
+    };
+    let name = string(check, "tool", (1, 1000), true)?.unwrap_or_default();
+    let arguments = strings(check, "arguments")?;
+    let Some(reader) = released.iter().find(|r| r.name == name && r.is(Mode::Read)) else {
+        return refuse(
+            "invalid_input",
+            "The tool that checks the entry has to be released for reading first",
+        );
+    };
+    let takes = |definition: &Value, argument: &str| {
+        definition["inputSchema"]["properties"]
+            .get(argument)
+            .is_some()
+    };
+    let reads = stored(&reader.definition);
+    let fits = !arguments.is_empty()
+        && check.keys().all(|k| k == "tool" || k == "arguments")
+        && arguments.iter().all(|(to, from)| {
+            takes(&reads, to) && takes(&tool.definition, from.as_str().unwrap_or_default())
+        });
+    if !fits {
+        return refuse(
+            "invalid_input",
+            "Choose, for the arguments of the check, arguments that the changing tool has",
+        );
+    }
+    Ok(Some((name.to_owned(), Value::Object(arguments))))
+}
+
 /// `GET /api/spaces/{id}/connections/{connectionId}/tools`: what the server
 /// offers now, next to what is released. Connects.
 pub(crate) async fn tools(
@@ -555,37 +617,29 @@ pub(crate) async fn tools(
                 Ok(offered) => offered,
                 Err(trouble) => return unavailable(&p, trouble),
             };
-            let released: Vec<(String, String, String)> = sqlx::query_as(
-                "SELECT name, hash, definition::text FROM space_connection_tools
-                  WHERE connection_id = $1::uuid ORDER BY name",
-            )
-            .bind(&row.id)
-            .fetch_all(sp.db)
-            .await?;
+            let released = space_bridge::releases(sp.db, &row.id).await?;
             let mut tools: Vec<Value> = offered
                 .iter()
                 .map(|tool| {
-                    let release = released.iter().find(|(name, ..)| *name == tool.name);
+                    let release = released.iter().find(|r| r.name == tool.name);
                     let (state, before) = match release {
                         None => ("blocked", Value::Null),
-                        Some((_, hash, _)) if *hash == tool.hash => ("read", Value::Null),
-                        Some((.., before)) => (
-                            "changed",
-                            serde_json::from_str(before).unwrap_or(Value::Null),
-                        ),
+                        Some(r) if r.hash == tool.hash => (r.mode.as_str(), Value::Null),
+                        Some(r) => ("changed", stored(&r.definition)),
                     };
                     json!({
                         "name": tool.name, "state": state, "hash": tool.hash,
                         "definition": tool.definition, "releasedDefinition": before,
+                        "releasedMode": release.map(|r| &r.mode), "check": release.and_then(check_json),
                     })
                 })
                 .collect();
-            for (name, _, definition) in &released {
-                if !offered.iter().any(|tool| tool.name == *name) {
+            for release in &released {
+                if !offered.iter().any(|tool| tool.name == release.name) {
                     tools.push(json!({
-                        "name": name, "state": "gone", "hash": null, "definition": null,
-                        "releasedDefinition":
-                            serde_json::from_str::<Value>(definition).unwrap_or(Value::Null),
+                        "name": release.name, "state": "gone", "hash": null, "definition": null,
+                        "releasedDefinition": stored(&release.definition),
+                        "releasedMode": release.mode, "check": check_json(release),
                     }));
                 }
             }
@@ -596,7 +650,8 @@ pub(crate) async fn tools(
 }
 
 /// `PUT /api/spaces/{id}/connections/{connectionId}/tools`: release a tool for
-/// reading or block it. The release holds for what the owner saw (`hash`).
+/// reading or for proposing changes (with a check of the entry), or block it.
+/// The release holds for what the owner saw (`hash`).
 pub(crate) async fn release(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
@@ -606,15 +661,18 @@ pub(crate) async fn release(
 ) -> Result<Reply, Failure> {
     done(
         async {
-            let b = object(&bytes, &["name", "mode", "hash"])?;
+            let b = object(&bytes, &["name", "mode", "hash", "check"])?;
             let tool = string(&b, "name", (1, 1000), true)?.unwrap_or_default();
-            let read = literal(&b, "mode", &["read", "blocked"], true)? == Some("read");
-            let hash = string(&b, "hash", (64, 64), read)?;
+            let mode = literal(&b, "mode", &["read", "propose", "blocked"], true)?.unwrap_or_default();
+            let hash = string(&b, "hash", (64, 64), mode != "blocked")?;
+            if mode != "propose" && b.contains_key("check") {
+                return Err(invalid());
+            }
             let sp = Sp::new(&state).await?;
             let user = owner(&sp, &p, &headers, &id).await?;
             let row = find(&sp, &id, &connection).await?;
             let named = (row.id.as_str(), row.name.as_str());
-            if !read {
+            if mode == "blocked" {
                 let mut tx = sp.db.begin().await?;
                 let blocked = sqlx::query(
                     "DELETE FROM space_connection_tools WHERE connection_id = $1::uuid AND name = $2",
@@ -649,12 +707,16 @@ pub(crate) async fn release(
                     "The description of this tool is too long or not readable, so it stays blocked",
                 );
             }
+            let released = space_bridge::releases(sp.db, &row.id).await?;
+            let (check, check_arguments) = entry_check(&b, &released, now)?.unzip();
             let mut tx = sp.db.begin().await?;
             sqlx::query(
-                "INSERT INTO space_connection_tools (connection_id, workspace_id, name, hash, definition, released_by)
-                 VALUES ($1::uuid, $2::uuid, $3, $4, $5::jsonb, $6::uuid)
+                "INSERT INTO space_connection_tools (connection_id, workspace_id, name, hash, definition, released_by,
+                   mode, check_tool, check_arguments)
+                 VALUES ($1::uuid, $2::uuid, $3, $4, $5::jsonb, $6::uuid, $7, $8, $9::jsonb)
                  ON CONFLICT (connection_id, name) DO UPDATE SET hash = excluded.hash,
-                   definition = excluded.definition, released_by = excluded.released_by, released_at = now()",
+                   definition = excluded.definition, released_by = excluded.released_by, released_at = now(),
+                   mode = excluded.mode, check_tool = excluded.check_tool, check_arguments = excluded.check_arguments",
             )
             .bind(&row.id)
             .bind(&id)
@@ -662,9 +724,17 @@ pub(crate) async fn release(
             .bind(&now.hash)
             .bind(&definition)
             .bind(&user)
+            .bind(mode)
+            .bind(check)
+            .bind(check_arguments.map(|a| a.to_string()))
             .execute(&mut *tx)
             .await?;
-            note(&mut tx, &user, &id, named, "released", Some(tool)).await?;
+            let what = if mode == "read" {
+                "released"
+            } else {
+                "released for proposing"
+            };
+            note(&mut tx, &user, &id, named, what, Some(tool)).await?;
             tx.commit().await?;
             answer(&sp, &id, &row.id).await
         }

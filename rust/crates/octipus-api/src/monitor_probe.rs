@@ -137,7 +137,7 @@ pub(crate) async fn observe(state: &Arc<AppState>, row: &Monitor) -> Result<Valu
         model_name: None,
         funding: None,
         trigger: "monitor".into(),
-        by_person: false,
+        asked: crate::turn_tools::Asked::Nobody,
         companion_revision: None,
     };
     crate::turn_tools::monitor_value(state, turn, name, args).await
@@ -194,7 +194,7 @@ async fn pipeline_status(
         original_request: String::new(),
         monitor: true,
         unattended: true,
-        by_person: false,
+        asked: crate::turn_tools::Asked::Nobody,
     };
     let status = crate::pipeline_tools::call(&caller, "get_pipeline_status", args).await?;
     serde_json::from_str(&status).map_err(|_| "Invalid pipeline status response".into())

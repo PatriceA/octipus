@@ -2,8 +2,9 @@
 //! each. They have a [`Bridge`] of their own, so nothing that works with the
 //! servers of the install (`mcp_call_tool`, `/api/mcp`, code mode, plugins,
 //! app pages, monitors) can see or reach one. Only the settings routes
-//! ([`crate::routes::space_connections`]) and the agent's tools
-//! ([`crate::tool_hosts::project_connections`]) use this module.
+//! ([`crate::routes::space_connections`]), the agent's tools
+//! ([`crate::tool_hosts::project_connections`]) and the approved changes
+//! ([`crate::connection_changes`]) use this module.
 //!
 //! A connection is opened when it is first needed and only while it is usable
 //! ([`Row::state`]). The row is read again for every use, so a pause, a new
@@ -15,7 +16,8 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
 use octipus_security::vault::{VaultCiphertext, VaultKeyRow};
-use octipus_tools::mcp_client::rpc::is_answer;
+use octipus_tools::ToolError;
+use octipus_tools::mcp_client::rpc::{is_answer, is_refusal};
 use octipus_tools::mcp_client::{Bridge, Connection, Status};
 use octipus_tools::middleware::CREDENTIAL_REFUSAL;
 use serde_json::{Map, Value, json};
@@ -78,7 +80,11 @@ pub(crate) struct Row {
     pub(crate) transport: String,
     pub(crate) protection_level: i16,
     pub(crate) call_timeout_seconds: i32,
+    /// How long a proposed change can wait for an answer.
+    pub(crate) change_ttl_hours: i32,
     revision: i32,
+    /// Rises with every other program, address or login.
+    pub(crate) endpoint_revision: i32,
     /// `active`, `paused`, `archived` (the space) or `orphaned` (whoever set
     /// it up is no longer administrator and owner).
     pub(crate) state: String,
@@ -198,14 +204,21 @@ pub(crate) async fn rows(db: &PgPool, workspace: &str) -> Result<Vec<Row>, sqlx:
     .await
 }
 
-pub(crate) async fn row(db: &PgPool, id: &str) -> Result<Option<Row>, sqlx::Error> {
+pub(crate) async fn row<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    id: &str,
+) -> Result<Option<Row>, sqlx::Error> {
     Ok(select(db, "c.id = $1::uuid", id).await?.pop())
 }
 
-async fn select(db: &PgPool, filter: &str, key: &str) -> Result<Vec<Row>, sqlx::Error> {
+async fn select<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    filter: &str,
+    key: &str,
+) -> Result<Vec<Row>, sqlx::Error> {
     sqlx::query_as(AssertSqlSafe(format!(
         "SELECT c.id::text, c.workspace_id::text, c.name, c.transport, c.protection_level,
-                c.call_timeout_seconds, c.revision, {STATE} AS state
+                c.call_timeout_seconds, c.change_ttl_hours, c.revision, c.endpoint_revision, {STATE} AS state
            FROM space_connections c JOIN workspaces w ON w.id = c.workspace_id
           WHERE {filter}"
     )))
@@ -286,6 +299,8 @@ fn server(row: &Row, endpoint: Map<String, Value>) -> Map<String, Value> {
         ("cwd", json!("/")),
         // Nobody in the space gets to see its login, also not from the server.
         ("maskLogins", json!(true)),
+        // What was approved is what is sent, also 9007199254740993 and 1.0.
+        ("exactNumbers", json!(true)),
         ("maxMessageBytes", json!(MAX_MESSAGE_BYTES)),
     ] {
         server.insert(key.to_owned(), value);
@@ -482,15 +497,137 @@ async fn listed(
         .map_err(|_| Trouble::new("The connection was not ready in time."))?
 }
 
-/// The hash an owner released `tool` with.
-async fn released(db: &PgPool, id: &str, tool: &str) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT hash FROM space_connection_tools WHERE connection_id = $1::uuid AND name = $2",
+/// What an owner released a tool for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// Agents call it.
+    Read,
+    /// Agents propose calls, which run once an owner or editor has approved
+    /// them ([`crate::connection_changes`]).
+    Propose,
+}
+
+/// The release of one tool.
+#[derive(Clone, sqlx::FromRow)]
+pub(crate) struct Release {
+    pub(crate) name: String,
+    /// `read` or `propose`.
+    pub(crate) mode: String,
+    pub(crate) hash: String,
+    /// [`Offered::definition`] as JSON.
+    pub(crate) definition: String,
+    /// For `propose`: the tool that reads the entry a call is about, and its
+    /// arguments, each with the name of the argument that has its value.
+    pub(crate) check_tool: Option<String>,
+    pub(crate) check_arguments: Option<String>,
+}
+
+impl Release {
+    pub(crate) fn is(&self, mode: Mode) -> bool {
+        self.mode
+            == if mode == Mode::Read {
+                "read"
+            } else {
+                "propose"
+            }
+    }
+}
+
+/// What is released of the connection `id`, by name.
+pub(crate) async fn releases<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    id: &str,
+) -> Result<Vec<Release>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT name, mode, hash, definition::text, check_tool, check_arguments::text
+           FROM space_connection_tools WHERE connection_id = $1::uuid ORDER BY name",
     )
     .bind(id)
-    .bind(tool)
-    .fetch_optional(db)
+    .fetch_all(db)
     .await
+}
+
+async fn released(db: &PgPool, id: &str, tool: &str, mode: Mode) -> Result<Release, Trouble> {
+    let found = releases(db, id)
+        .await
+        .map_err(|e| Trouble::internal("read the release", &e))?;
+    found
+        .into_iter()
+        .find(|r| r.name == tool && r.is(mode))
+        .ok_or_else(|| {
+            let what = if mode == Mode::Read { "reading" } else { "proposing changes" };
+            Trouble::new(format!(
+                "The tool \"{tool}\" is not released for {what}. An owner of this space can release it in the space's settings."
+            ))
+        })
+}
+
+/// A connection whose server has just listed its tools.
+struct Ready {
+    db: PgPool,
+    id: String,
+    row: Row,
+    open: Arc<Connection>,
+    tools: Vec<Offered>,
+}
+
+impl Ready {
+    /// Opens the connection `id` for a call of `tool`.
+    async fn new(
+        state: &Arc<AppState>,
+        id: &str,
+        tool: &str,
+        mode: Mode,
+        stop: &CancellationToken,
+    ) -> Result<Self, Trouble> {
+        let failed = |err: &dyn std::fmt::Display| Trouble::internal("read the connection", err);
+        let db = state.db().map_err(|e| failed(&e))?;
+        // Before connecting: a blocked tool starts nothing.
+        released(db, id, tool, mode).await?;
+        let (open, tools) = listed(state, id, stop).await?;
+        // The server can take its time to list: what holds is what is stored now.
+        let row = row(db, id)
+            .await
+            .map_err(|e| failed(&e))?
+            .ok_or_else(Trouble::changed)?;
+        if let Some(why) = row.unusable() {
+            return Err(Trouble::new(why));
+        }
+        if !is_current(&open, &row) {
+            return Err(Trouble::changed());
+        }
+        Ok(Self {
+            db: db.clone(),
+            id: id.to_owned(),
+            row,
+            open,
+            tools,
+        })
+    }
+
+    /// The hash of `tool`, if it is released for `mode` and the server still
+    /// offers it so.
+    async fn allowed(&self, tool: &str, mode: Mode) -> Result<String, Trouble> {
+        let hash = released(&self.db, &self.id, tool, mode).await?.hash;
+        match self.tools.iter().find(|t| t.name == tool) {
+            Some(now) if now.hash == hash => Ok(hash),
+            Some(_) => Err(Trouble::new(format!(
+                "The tool \"{tool}\" was changed by its server after it was released, so it is blocked. An owner of this space has to look at it again in the space's settings."
+            ))),
+            None => Err(Trouble::new(format!(
+                "\"{}\" no longer offers the tool \"{tool}\".",
+                self.row.name
+            ))),
+        }
+    }
+
+    async fn call(&self, tool: &str, arguments: Value) -> Result<Value, ToolError> {
+        BRIDGE.call_tool_on(&self.open, tool, arguments).await
+    }
+
+    fn trouble(&self, err: &ToolError) -> Trouble {
+        Trouble::server(&self.row, &self.open.server(), err.message())
+    }
 }
 
 /// Calls a tool that an owner released for reading, if the server still offers
@@ -504,64 +641,104 @@ pub(crate) async fn read(
 ) -> Result<Value, Trouble> {
     let stop = gate(id).stop();
     let _ends = stop.clone().drop_guard();
-    unless_closed(&stop, read_now(state, id, tool, arguments, fits, &stop)).await
+    unless_closed(&stop, async {
+        let ready = Ready::new(state, id, tool, Mode::Read, &stop).await?;
+        ready.allowed(tool, Mode::Read).await?;
+        fits(&ready.row).await.map_err(Trouble::new)?;
+        ready
+            .call(tool, arguments)
+            .await
+            .map_err(|e| ready.trouble(&e))
+    })
+    .await
 }
 
-async fn read_now(
+/// An approved call.
+pub(crate) struct Order {
+    pub(crate) tool: String,
+    /// The hash it was released with when the call was proposed.
+    pub(crate) hash: String,
+    pub(crate) arguments: Value,
+    /// The tool that reads its entry, its hash then, and its arguments.
+    pub(crate) check: Option<(String, String, Value)>,
+}
+
+/// How an approved call ended.
+pub(crate) enum Sent {
+    /// The server answered; the answer can be an error of the tool.
+    Answer(Value),
+    /// The server refused the request without doing anything.
+    Refused(String),
+    /// Nothing was sent.
+    Held(String),
+    /// It was sent, and nobody knows whether it was done.
+    Lost(String),
+}
+
+/// Sends an approved call once. `same` compares what the check has read, `go`
+/// records that the call is sent: whichever refuses, nothing is sent.
+pub(crate) async fn send(
     state: &Arc<AppState>,
     id: &str,
-    tool: &str,
-    arguments: Value,
-    fits: impl AsyncFnOnce(&Row) -> Result<(), String>,
-    stop: &CancellationToken,
-) -> Result<Value, Trouble> {
-    let failed = |err: &dyn std::fmt::Display| Trouble::internal("read the release", err);
-    let blocked = || {
-        Trouble::new(format!(
-            "The tool \"{tool}\" is not released for reading. An owner of this space can release it in the space's settings."
-        ))
+    order: Order,
+    same: impl FnOnce(&Value) -> Result<(), String>,
+    go: impl AsyncFnOnce() -> Result<(), String>,
+) -> Sent {
+    let Order {
+        tool,
+        hash,
+        arguments,
+        check,
+    } = order;
+    let changed = || {
+        Trouble::new(
+            "A tool of this change was released again with another description after it was proposed.",
+        )
     };
-    let db = state.db().map_err(|e| failed(&e))?;
-    // Before connecting: a blocked tool starts nothing.
-    released(db, id, tool)
-        .await
-        .map_err(|e| failed(&e))?
-        .ok_or_else(blocked)?;
-    let (open, tools) = listed(state, id, stop).await?;
-    // The server can take its time to list: what holds is what is stored now.
-    let row = row(db, id)
-        .await
-        .map_err(|e| failed(&e))?
-        .ok_or_else(Trouble::changed)?;
-    if let Some(why) = row.unusable() {
-        return Err(Trouble::new(why));
-    }
-    if !is_current(&open, &row) {
-        return Err(Trouble::changed());
-    }
-    let hash = released(db, id, tool)
-        .await
-        .map_err(|e| failed(&e))?
-        .ok_or_else(blocked)?;
-    match tools.iter().find(|t| t.name == tool) {
-        Some(now) if now.hash == hash => {}
-        Some(_) => {
-            return Err(Trouble::new(format!(
-                "The tool \"{tool}\" was changed by its server after it was released, so it is blocked. An owner of this space has to look at it again in the space's settings."
-            )));
+    let stop = gate(id).stop();
+    let _ends = stop.clone().drop_guard();
+    let ready = unless_closed(&stop, async {
+        let ready = Ready::new(state, id, &tool, Mode::Propose, &stop).await?;
+        if let Some((check, check_hash, arguments)) = check {
+            if ready.allowed(&check, Mode::Read).await? != check_hash {
+                return Err(changed());
+            }
+            let entry = ready
+                .call(&check, arguments)
+                .await
+                .map_err(|e| ready.trouble(&e))?;
+            same(&entry).map_err(Trouble::new)?;
         }
-        None => {
-            return Err(Trouble::new(format!(
-                "\"{}\" no longer offers the tool \"{tool}\".",
-                row.name
-            )));
+        if ready.allowed(&tool, Mode::Propose).await? != hash {
+            return Err(changed());
+        }
+        Ok(ready)
+    })
+    .await;
+    let ready = match ready {
+        Ok(ready) => ready,
+        Err(trouble) => return Sent::Held(trouble.message),
+    };
+    if let Err(why) = go().await {
+        return Sent::Held(why);
+    }
+    // From here on it counts as sent, also when the connection is closed.
+    let sent = tokio::select! {
+        biased;
+        sent = ready.call(&tool, arguments) => sent,
+        () = stop.cancelled() => return Sent::Lost(Trouble::changed().message),
+    };
+    match sent {
+        Ok(answer) => Sent::Answer(answer),
+        Err(err) => {
+            let message = ready.trouble(&err).message;
+            match err {
+                ToolError::NotExecuted(_) => Sent::Held(message),
+                ToolError::Failed(err) if is_refusal(&err) => Sent::Refused(message),
+                ToolError::Failed(_) => Sent::Lost(message),
+            }
         }
     }
-    fits(&row).await.map_err(Trouble::new)?;
-    BRIDGE
-        .call_tool_on(&open, tool, arguments)
-        .await
-        .map_err(|e| Trouble::server(&row, &open.server(), &e))
 }
 
 #[cfg(test)]
@@ -576,7 +753,9 @@ mod tests {
             transport: "http".into(),
             protection_level: 1,
             call_timeout_seconds: 5,
+            change_ttl_hours: 1,
             revision: 1,
+            endpoint_revision: 1,
             state: "active".into(),
         }
     }
@@ -673,9 +852,13 @@ mod tests {
         assert_eq!(
             users,
             [
+                "filing.rs",
                 "lib.rs", // the end of the process
+                "mod.rs", // connection_changes
                 "project_connections.rs",
+                "runner.rs",
                 "space_bridge.rs", // this test
+                "space_changes.rs",
                 "space_connections.rs",
                 "space_connections_pg_tests.rs",
             ]

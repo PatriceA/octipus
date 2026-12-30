@@ -597,8 +597,8 @@ pub(crate) struct Caller {
     /// nothing in any case: they have no tool for it, and an ASK of theirs is
     /// background work's.
     pub unattended: bool,
-    /// See [`crate::turn_tools::Turn::by_person`]: its children too.
-    pub by_person: bool,
+    /// Of its children too.
+    pub asked: crate::turn_tools::Asked,
 }
 
 impl Caller {
@@ -621,7 +621,7 @@ impl Caller {
             model_name: Some(model.to_owned()),
             funding: Some("own".into()),
             trigger: if self.monitor { "monitor" } else { "user" }.into(),
-            by_person: self.by_person,
+            asked: self.asked,
             companion_revision: None,
         }
     }
@@ -2440,6 +2440,8 @@ async fn record_outcome(db: &PgPool, session_id: &str, role: &str, r: &ChildResu
 mod tests {
     #[tokio::test]
     async fn a_child_is_asked_by_a_person_only_if_its_parent_is() {
+        use crate::turn_tools::Asked;
+
         let mut caller = super::Caller {
             state: std::sync::Weak::new(),
             db: sqlx::PgPool::connect_lazy("postgres://127.0.0.1:9/none").unwrap(),
@@ -2450,14 +2452,15 @@ mod tests {
             original_request: String::new(),
             monitor: false,
             unattended: true,
-            by_person: false,
+            asked: Asked::Nobody,
         };
         let child = |caller: &super::Caller| caller.child_turn("c", "coding", "coding", "m");
         // The trigger alone does not tell.
         assert_eq!(child(&caller).trigger, "user");
-        assert!(!child(&caller).by_person);
-        caller.by_person = true;
-        assert!(child(&caller).by_person);
+        for asked in [Asked::Nobody, Asked::PickedUp, Asked::Person] {
+            caller.asked = asked;
+            assert_eq!(child(&caller).asked, asked);
+        }
     }
 
     #[test]

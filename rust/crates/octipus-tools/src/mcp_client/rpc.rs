@@ -34,6 +34,18 @@ pub fn is_answer(error: &str) -> bool {
     error.starts_with(ANSWERED)
 }
 
+/// Whether `error` says that the server did not even begin the request: it is
+/// not valid JSON-RPC, or its method or parameters are wrong. Any other code,
+/// such as that of a gateway in front of the server, leaves that open.
+#[must_use]
+pub fn is_refusal(error: &str) -> bool {
+    let code = error
+        .strip_prefix(ANSWERED)
+        .and_then(|rest| rest.split_once(':'))
+        .and_then(|(code, _)| code.parse::<i64>().ok());
+    matches!(code, Some(-32700 | -32602..=-32600))
+}
+
 type Pending = HashMap<u64, oneshot::Sender<Result<Value, String>>>;
 
 pub struct Rpc {
@@ -44,6 +56,9 @@ pub struct Rpc {
     logins: Vec<String>,
     /// In everything it sends, else only in its errors.
     mask_all: bool,
+    /// Tool calls go out with exactly the numbers they were given, and their
+    /// results come back so; else both are rounded as JavaScript does it.
+    exact: bool,
     /// Requests and notifications from the server (`emit('request')`).
     inbound: mpsc::UnboundedSender<Value>,
 }
@@ -59,6 +74,7 @@ impl Rpc {
                 timeout_ms: AtomicU64::new(DEFAULT_TIMEOUT_MS),
                 logins: login::variants(server),
                 mask_all: server.get("maskLogins") == Some(&Value::Bool(true)),
+                exact: server.get("exactNumbers") == Some(&Value::Bool(true)),
                 inbound: tx,
             },
             rx,
@@ -106,7 +122,7 @@ impl Rpc {
     /// `parseMessage` + `handleMessage` for one line from the transport.
     pub fn handle(&self, line: &str) {
         let mut message = match serde_json::from_str::<Value>(line) {
-            Ok(m) if m.get("jsonrpc").and_then(Value::as_str) == Some("2.0") => js::normalize(m),
+            Ok(m) if m.get("jsonrpc").and_then(Value::as_str) == Some("2.0") => self.rounded(m),
             Ok(_) => {
                 tracing::error!(
                     bytes = line.len(),
@@ -148,6 +164,20 @@ impl Rpc {
         }
     }
 
+    /// `message` with its numbers as JavaScript has them, but for the result of
+    /// a server whose numbers stay as they are: that is up to [`Self::request`].
+    fn rounded(&self, mut message: Value) -> Value {
+        let result = message
+            .as_object_mut()
+            .filter(|_| self.exact)
+            .and_then(|m| m.remove("result"));
+        let mut message = js::normalize(message);
+        if let Some(result) = result {
+            message["result"] = result;
+        }
+        message
+    }
+
     /// `sendRequest`.
     ///
     /// # Errors
@@ -158,6 +188,7 @@ impl Rpc {
         method: &str,
         params: Option<Value>,
     ) -> Result<Value, String> {
+        let exact = self.exact && method == "tools/call";
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let mut msg = Map::new();
         msg.insert("jsonrpc".into(), "2.0".into());
@@ -169,9 +200,15 @@ impl Rpc {
         let (tx, rx) = oneshot::channel();
         self.pending().insert(id, tx);
         let _pending = PendingRequest { rpc: self, id };
-        transport.send(js::stringify(&Value::Object(msg)))?;
+        let msg = Value::Object(msg);
+        transport.send(if exact {
+            msg.to_string()
+        } else {
+            js::stringify(&msg)
+        })?;
         let wait = Duration::from_millis(self.timeout_ms.load(Ordering::Relaxed));
         match tokio::time::timeout(wait, rx).await {
+            Ok(Ok(Ok(result))) if self.exact && !exact => Ok(js::normalize(result)),
             Ok(Ok(outcome)) => outcome,
             Ok(Err(_)) => Err("MCP connection closed".into()),
             Err(_) => Err(format!("MCP request timeout: {method}")),
@@ -234,5 +271,22 @@ fn js_text(v: &Value) -> String {
         Value::Null => "null".into(),
         Value::Bool(b) => b.to_string(),
         Value::Array(_) | Value::Object(_) => "[object Object]".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_refusal;
+
+    #[test]
+    fn only_a_request_that_was_not_understood_is_refused() {
+        for code in ["-32700", "-32600", "-32601", "-32602"] {
+            assert!(is_refusal(&format!("MCP Error {code}: no")), "{code}");
+        }
+        for code in ["-32603", "-32001", "-32000", "-32599", "1", "undefined"] {
+            assert!(!is_refusal(&format!("MCP Error {code}: no")), "{code}");
+        }
+        assert!(!is_refusal("MCP request timeout: tools/call"));
+        assert!(!is_refusal("-32602: no"));
     }
 }

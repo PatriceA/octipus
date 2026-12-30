@@ -278,7 +278,7 @@ layer (`spaceRepos`) and every surface beside it:
 | Notes | the notes whose slug is, or lies under, a folder (slugs keep `/`: `client/brief` is in `client`; the folder is compared in its slug form, so `Client Docs` matches `client-docs/…`), with their live documents, revisions, links between such notes and edit proposals |
 | Tasks | the tasks raised from one of their rooms (`source_ref.sessionId`), and commenting on them |
 | Knowledge | the chunks of those notes and files |
-| Documents, artifacts, space memory, the space's GitHub token, connections and secrets | nothing: they have no room and no path |
+| Documents, artifacts, space memory, the space's GitHub token, connections, proposed changes and secrets | nothing: they have no room and no path |
 | Private chats, agents, pipelines | none: a guest asks Octipus in their rooms only |
 | The space itself (`GET /api/spaces/<id>`, the space list) | its name and settings; `memberCount` counts the members they see, `createdBy` and `sponsorUserId` are named only when among them, no sponsor models |
 | Activity (`GET /api/spaces/<id>/activity`) | the rows about their rooms only (room created, renamed, mode changes); the actor is named only when they see that member, a room's member list is cut to those members, an impersonating admin is never named; nothing else (members, invites, funding) |
@@ -1304,7 +1304,8 @@ shell in a space can read the space's GitHub token from the tool home.
 ## Connections
 
 The agents of a space can read from outside systems through MCP servers that an
-administrator who is an owner connects to it (Space settings → Connections). Its
+administrator who is an owner connects to it (Space settings → Connections), and
+propose changes there, which owners and editors approve on `/spaces/<id>/changes`. Its
 own page says who may do what, how tools are released, and how to try it:
 [PROJECT-CONNECTIONS.md](PROJECT-CONNECTIONS.md).
 

@@ -15,6 +15,7 @@ import { copyText } from '@/lib/clipboard';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { useRooms } from '@/lib/rooms';
+import { plain } from '@/lib/visible-text';
 import { type Space, type SpaceRole, useWorkspace } from '@/lib/workspace-context';
 import '../space-pages.css';
 
@@ -334,11 +335,11 @@ export default function SpaceSettingsPage() {
           {activity.map((a) => (
             <div key={a.id} className="space-activity-line flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-3 py-2 text-xs">
               <time dateTime={a.createdAt} className="text-on-surface-variant">{new Date(a.createdAt).toLocaleString()}</time>
-              <span className="text-on-surface">{a.username ?? 'someone'}</span>
+              <span className="text-on-surface">{a.username ? plain(a.username) : 'someone'}</span>
               <span className="text-on-surface-variant">{activityLabel(a.action)}</span>
               {typeof a.details?.connection === 'string' && (
                 <span className="text-on-surface-variant">
-                  connection {a.details.connection}: {String(a.details.tool ?? '')} {String(a.details.change)}
+                  connection {plain(a.details.connection)}: {plain(String(a.details.tool ?? ''))} {String(a.details.change)}
                 </span>
               )}
               {typeof a.details?.role === 'string' && <span className="text-primary">{a.details.role}</span>}

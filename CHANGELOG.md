@@ -26,6 +26,16 @@ labels reflect blast radius, not contract guarantees.
 - On the desktop, **Start a chat** opens a general draft directly. **Development options** keeps the project picker available. A **Needs you** count links to Today.
 - Run history now distinguishes queued notifications from sent messages and links to the agent that started. Failed history loads and unconfirmed automation changes show an error.
 
+### Added
+
+- **Proposed changes in connected systems.** An owner can release a tool of a
+  connection for proposing. An agent then prepares the complete calls, an owner or
+  editor sees exactly what will be sent and approves, returns or rejects it, and
+  Octipus makes those calls once, one change at a time, after it has checked that the
+  entry is still the same. A call without an answer is marked as unclear and never
+  repeated by itself. The space's new page Changes shows what waits and the log. See
+  [Proposed changes](docs/PROJECT-CONNECTIONS.md#proposed-changes).
+
 ### Changed
 
 - **Guest links.** **Send** now runs a guest's message on the server, marked to

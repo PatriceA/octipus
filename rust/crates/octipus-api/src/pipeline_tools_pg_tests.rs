@@ -60,7 +60,7 @@ async fn a_pipeline_asks_when_the_turn_that_starts_it_may() {
             original_request: String::new(),
             monitor,
             unattended,
-            by_person: false,
+            asked: crate::turn_tools::Asked::Nobody,
         };
         let is = nobody_answers(&caller, &state).await.unwrap();
         assert_eq!(is, nobody, "{session} {monitor} {unattended}");

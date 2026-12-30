@@ -1313,15 +1313,13 @@ impl Bridge {
         conn: &Arc<Connection>,
         tool: &str,
         args: Value,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, crate::ToolError> {
         let wrapped = serde_json::Map::from_iter([("arguments".to_owned(), args.clone())]);
         if let Some(refusal) = crate::middleware::credential_refusal("mcp", tool, &wrapped) {
-            return Err(refusal);
+            return Err(crate::ToolError::NotExecuted(refusal));
         }
-        self.circuit_closed(&conn.id).map_err(|e| e.to_string())?;
-        self.call_on(conn, tool, args, None, false)
-            .await
-            .map_err(|e| e.to_string())
+        self.circuit_closed(&conn.id)?;
+        self.call_on(conn, tool, args, None, false).await
     }
 
     fn circuit_closed(&self, id: &str) -> Result<(), crate::ToolError> {

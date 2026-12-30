@@ -13,9 +13,12 @@ export function useDestinationGroups() {
   const pages = usePluginPages(!!user && activeWorkspace?.kind !== 'remote');
   const dashboards = usePluginDashboards(!!user && activeWorkspace?.kind !== 'remote');
   const kind = activeWorkspace?.kind;
-  const spaceEntries = activeWorkspace?.kind === 'shared' && access.role === 'owner'
-    ? [...spaceDestinations, { id: 'manage-space', title: 'Manage this space', href: `/spaces/${encodeURIComponent(activeWorkspace.id)}/settings`, aliases: 'invite member shared space budgets archive' }]
-    : spaceDestinations;
+  const space = activeWorkspace?.kind === 'shared' ? `/spaces/${encodeURIComponent(activeWorkspace.id)}` : null;
+  const spaceEntries: Destination[] = [
+    ...spaceDestinations,
+    ...(space && access.role === 'owner' ? [{ id: 'manage-space', title: 'Manage this space', href: `${space}/settings`, aliases: 'invite member shared space budgets archive' }] : []),
+    ...(space && (access.role === 'owner' || access.role === 'editor') ? [{ id: 'space-changes', title: 'Changes to approve', href: `${space}/changes`, aliases: 'proposed changes approve connections' }] : []),
+  ];
 
   function available(entry: Destination) {
     if (entry.admin && !user?.isAdmin) return false;

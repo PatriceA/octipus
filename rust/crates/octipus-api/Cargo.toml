@@ -47,6 +47,7 @@ prometheus.workspace = true
 regex = "1"
 # OpenClaw's configuration file (routes/onboarding_import.rs).
 json5 = "1"
+jsonschema.workspace = true
 unicode-normalization = "0.1.26"
 # `[[wikilink]]`/`#tag` parsing keeps its JavaScript RegExps (backreference, lookahead, \s).
 regress = "0.12.0"

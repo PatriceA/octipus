@@ -529,7 +529,7 @@ async fn companions_own_turn_hands_the_reply_origin_on() {
         model_name: None,
         funding: Some("own".into()),
         trigger: "user".into(),
-        by_person: false,
+        asked: crate::turn_tools::Asked::Nobody,
         companion_revision: None,
     };
     let tool = executor(&world.rig.state, turn).await.unwrap();
