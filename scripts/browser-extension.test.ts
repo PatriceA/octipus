@@ -290,6 +290,9 @@ it('takes the picture of a page in a tab of its own and always closes it', async
   const page = 'https://example.com/page';
   // The chat that asked for it is in front, before and after.
   await expect(good.run('capture_page', { url: page, settle: 1200 })).resolves.toMatchObject({ image: page, url: page });
+  for (const settle of [5001, 2 ** 40, -1, Number.NaN]) {
+    await expect(good.run('capture_page', { url: page, settle })).rejects.toThrow('settle must be');
+  }
   const failing = await browser(() => {
     throw new Error('no picture');
   });

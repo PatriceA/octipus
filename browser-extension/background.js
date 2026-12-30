@@ -471,15 +471,17 @@ async function picture(tab, format) {
 
 /** A picture of a page, taken in a tab of its own. The tab closes here, so also
  *  when the server gave up or went away. The server waits 30 seconds. */
-async function cmdCapturePage({ url, settle }) {
+async function cmdCapturePage({ url, settle = 0 }) {
   if (!url) throw new Error('Missing url parameter');
+  // Later commands wait for this one, so it may not be told to wait for long.
+  if (!(settle >= 0 && settle <= 5000)) throw new Error('settle must be 0 to 5000 milliseconds');
   if (!/^https?:\/\//i.test(url)) throw new Error('Only http and https pages can be captured');
   let [front] = await chrome.tabs.query({ active: true, currentWindow: true });
   const tab = await chrome.tabs.create({ url, active: true });
   const inFront = () => chrome.tabs.query({ active: true, windowId: tab.windowId });
   try {
     await loaded(tab.id, 20000);
-    await pause(tab.id, settle || 0);
+    await pause(tab.id, settle);
     const checked = await getTargetTab({ tabId: tab.id });
     if (checked.unreachable) throw new Error('The page could not be reached');
     // The person may have gone to another tab: that is where they want to be.
