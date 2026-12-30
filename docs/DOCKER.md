@@ -7,7 +7,7 @@ Octipus runs as a multi-container Docker application with two services:
 | Service | Image | Purpose |
 |---------|-------|---------|
 | `octipus-app` | [Rust runtime image](../rust/Dockerfile) | API backend + web frontend |
-| `octipus-db` | pgvector/pgvector:pg18 | PostgreSQL with vector extensions |
+| `octipus-db` | pgvector/pgvector:pg18-trixie | PostgreSQL with vector extensions |
 
 ## Quick Start
 
