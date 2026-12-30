@@ -89,20 +89,35 @@ fn record(result: Result<(), String>) {
 
 /// The Telegram adapter runs against the relay's shared bot (set at start).
 pub(crate) static TELEGRAM_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// The Slack adapter runs on the relay's shared app (set at start).
+pub(crate) static SLACK_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// The chat adapters have started (or were not to start): a `slack` row with
+/// no adapter to take it is dropped from then on instead of waiting.
+pub(crate) static CHANNELS_STARTED: AtomicBool = AtomicBool::new(false);
 
 /// `(relay token, Bot API base)` for the Telegram adapter when `relay.telegram`
 /// is on and the install is enrolled. The caller checks that no own bot
 /// token is set: an own bot wins.
 pub(crate) async fn telegram(state: &AppState) -> Option<(String, String)> {
+    adapter(state, "relay.telegram", "tg").await
+}
+
+/// `(relay token, <relay>/slack)` for the Slack adapter when `relay.slack` is
+/// on and the install is enrolled; as [`telegram`], own tokens win.
+pub(crate) async fn slack(state: &AppState) -> Option<(String, String)> {
+    adapter(state, "relay.slack", "slack").await
+}
+
+async fn adapter(state: &AppState, key: &str, path: &str) -> Option<(String, String)> {
     if policy_off() {
         return None;
     }
     let native = state.native.as_ref()?;
-    if setting(native, "relay.telegram").await != Some(Value::Bool(true)) {
+    if setting(native, key).await != Some(Value::Bool(true)) {
         return None;
     }
     let e = enrollment(native).await.ok().flatten()?;
-    Some((e.token, format!("{}/tg", e.url)))
+    Some((e.token, format!("{}/{path}", e.url)))
 }
 
 fn policy_off() -> bool {
@@ -336,10 +351,26 @@ async fn dispatch(state: &AppState, row: &Value) -> bool {
     let done = match row["kind"].as_str().unwrap_or_default() {
         "link" => telegram_link(db, &row["body"]).await,
         "unlink" => telegram_unlink(db, &row["body"]).await,
+        "slack" => return slack_row(&row["body"]),
         _ => return false,
     };
     done.inspect_err(|err| tracing::warn!(%err, "hosted relay: row not handled"))
         .is_ok()
+}
+
+/// A `slack` row: to the adapter on the relay's app. While the chat adapters
+/// are still starting it waits (the poll starts first); once they have
+/// started without it (`relay.slack` off, an own Slack app, channels off)
+/// it is dropped, so it cannot hold up the queue.
+fn slack_row(body: &Value) -> bool {
+    if crate::routes::channels::slack::relayed_frame(body) {
+        return true;
+    }
+    if !CHANNELS_STARTED.load(Ordering::Acquire) {
+        return false;
+    }
+    tracing::info!("hosted relay: Slack message dropped (Slack through the relay is not running)");
+    true
 }
 
 /// Asks the relay for this install's public webhook base (or retires it) and
@@ -815,6 +846,11 @@ pub(crate) fn mount() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (route("GET", "/api/admin/relay"), get(status)),
         (route("POST", "/api/admin/relay/enroll"), post(enroll)),
         (route("POST", "/api/admin/relay/leave"), post(leave)),
+        (route("POST", "/api/admin/relay/slack"), post(slack_link)),
+        (
+            route("DELETE", "/api/admin/relay/slack"),
+            axum::routing::delete(slack_unlink),
+        ),
         (
             NativeRoute {
                 method: "GET",
@@ -921,6 +957,86 @@ async fn telegram_link_url(
     ))
 }
 
+/// The enrollment while Slack runs on the relay's shared app, else the refusal.
+async fn slack_enrollment(
+    state: &AppState,
+    p: &Principal,
+) -> Result<Result<Enrollment, Reply>, Failure> {
+    if let Some((status, body)) = admin_denied(p) {
+        return Ok(Err(Reply::status(status, body)));
+    }
+    match enrollment(native(state)?).await? {
+        Some(e) if SLACK_ACTIVE.load(Ordering::Acquire) => Ok(Ok(e)),
+        _ => Ok(Err(refused(
+            StatusCode::CONFLICT,
+            "Slack through the relay is not active on this install",
+        ))),
+    }
+}
+
+/// `POST /api/admin/relay/slack`: a one-use link that installs the relay's
+/// Slack app into a workspace and links that workspace to this install.
+async fn slack_link(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+) -> Result<Reply, Failure> {
+    let e = match slack_enrollment(&state, &p).await? {
+        Ok(e) => e,
+        Err(r) => return Ok(r),
+    };
+    let account = p.user.as_ref().map(|u| u.username.clone());
+    let http = client(Duration::from_secs(15)).map_err(Failure::internal)?;
+    let answer = async {
+        let res = http
+            .post(format!("{}/v1/slack/link-token", e.url))
+            .json(&json!({ "account": account }))
+            .bearer_auth(&e.token)
+            .send()
+            .await
+            .ok()?;
+        if !res.status().is_success() {
+            return None;
+        }
+        res.json::<Value>().await.ok()
+    }
+    .await;
+    match answer.as_ref().and_then(|a| a["url"].as_str()) {
+        Some(url) => Ok(Reply::ok(
+            json!({ "url": url, "expiresAt": answer.as_ref().map(|a| a["expires_at"].clone()) }),
+        )),
+        None => Ok(refused(
+            StatusCode::BAD_GATEWAY,
+            "The relay did not hand out a Slack link",
+        )),
+    }
+}
+
+/// `DELETE /api/admin/relay/slack`: unlinks this install's workspace at the
+/// relay, which uninstalls its app there.
+async fn slack_unlink(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+) -> Result<Reply, Failure> {
+    let e = match slack_enrollment(&state, &p).await? {
+        Ok(e) => e,
+        Err(r) => return Ok(r),
+    };
+    let http = client(Duration::from_secs(15)).map_err(Failure::internal)?;
+    let res = http
+        .delete(format!("{}/v1/slack/team", e.url))
+        .bearer_auth(&e.token)
+        .send()
+        .await;
+    match res.map(|r| r.status()) {
+        Ok(s) if s.is_success() => Ok(Reply::ok(json!({ "unlinked": true }))),
+        Ok(StatusCode::NOT_FOUND) => Ok(Reply::ok(json!({ "unlinked": false }))),
+        _ => Ok(refused(
+            StatusCode::BAD_GATEWAY,
+            "The relay did not unlink the Slack workspace",
+        )),
+    }
+}
+
 fn native(state: &AppState) -> Result<&Native, Failure> {
     state
         .native
@@ -947,7 +1063,7 @@ async fn status(
     let native = native(&state)?;
     let e = enrolled(&native.db).await?;
     let mut features = json!({});
-    for f in ["telegram", "push", "ingress"] {
+    for f in ["telegram", "slack", "push", "ingress"] {
         features[f] = setting(native, &format!("relay.{f}"))
             .await
             .unwrap_or(Value::Bool(false));
@@ -959,6 +1075,14 @@ async fn status(
             .unwrap_or_else(|| DEFAULT_URL.into()),
     };
     let ingress_url = octipus_db::kv::get(&native.db, KV_INGRESS).await?;
+    // null: Slack does not run on the relay, or the relay did not answer.
+    let slack_linked = tokio::time::timeout(
+        Duration::from_secs(5),
+        crate::routes::channels::slack::relayed_linked(),
+    )
+    .await
+    .ok()
+    .flatten();
     let rt = runtime();
     Ok(Reply::ok(json!({
         "enrolled": e.is_some(),
@@ -970,6 +1094,8 @@ async fn status(
         "lastError": rt.last_error,
         "features": features,
         "telegramActive": TELEGRAM_ACTIVE.load(Ordering::Acquire),
+        "slackActive": SLACK_ACTIVE.load(Ordering::Acquire),
+        "slackLinked": slack_linked,
         "ingressUrl": ingress_url,
     })))
 }
@@ -1113,6 +1239,9 @@ async fn leave(
     // The shared bot's adapter would keep calling with the forgotten token.
     if TELEGRAM_ACTIVE.swap(false, Ordering::AcqRel) {
         crate::routes::channels::registry::unregister("telegram");
+    }
+    if SLACK_ACTIVE.swap(false, Ordering::AcqRel) {
+        crate::routes::channels::registry::unregister("slack");
     }
     let native = native(&state)?;
     let instance = enrolled(&native.db).await?.map(|e| e["instanceId"].clone());

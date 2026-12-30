@@ -5,9 +5,15 @@
 //! [`super::media`]); a reply's bytes are uploaded into the same thread
 //! (`files.getUploadURLExternal` + `files.completeUploadExternal`).
 //!
+//! Through the hosted relay's shared Slack app (`relay.slack`) the same
+//! adapter runs without Socket Mode: the relay token stands in for the bot
+//! token, Web API calls go to the relay, which adds the workspace's bot
+//! token, and events come as `slack` rows of the relay poll
+//! ([`relayed_frame`]).
+//!
 //! Not ported: `sendPrivate`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
@@ -46,6 +52,69 @@ pub(crate) struct Slack {
     names: Mutex<HashMap<String, String>>,
     /// Channels in listen or proactive mode (their transcript is kept).
     listening: Mutex<HashSet<String>>,
+    /// The relay's file endpoint (`<relay>/slack/file`) when running through
+    /// the hosted relay: shared files are fetched there, not from Slack.
+    relay_files: Option<String>,
+}
+
+/// The adapter on the relay's shared app, which [`relayed_frame`] feeds.
+static RELAYED: Mutex<Option<Weak<Slack>>> = Mutex::new(None);
+
+/// Envelope ids handled lately: a row the relay hands out again (after a
+/// crash before its acknowledgement) is not handled twice.
+// ponytail: the last 1000 ids, in memory; a restart forgets them (the relay
+// still drops Slack's own retries).
+static SEEN: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+const SEEN_MAX: usize = 1000;
+
+fn relayed() -> Option<Arc<Slack>> {
+    RELAYED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .and_then(Weak::upgrade)
+}
+
+/// One `slack` row of the hosted relay poll: a Socket Mode style envelope,
+/// handled as one from the socket. `false` when the adapter is not running
+/// on the relay, so the caller decides whether the row waits.
+pub(crate) fn relayed_frame(frame: &Value) -> bool {
+    let Some(me) = relayed() else {
+        return false;
+    };
+    let Some(id) = frame.get("envelope_id").and_then(Value::as_str) else {
+        tracing::warn!("hosted relay: Slack message without envelope id ignored");
+        return true;
+    };
+    {
+        let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+        if seen.iter().any(|s| s == id) {
+            tracing::info!("hosted relay: Slack message handled already; skipped");
+            return true;
+        }
+        if seen.len() >= SEEN_MAX {
+            seen.pop_front();
+        }
+        seen.push_back(id.to_owned());
+    }
+    let frame = frame.clone();
+    tokio::spawn(async move {
+        // Group channels need the bot's id before the first event.
+        me.load_identity().await;
+        me.envelope(&frame);
+    });
+    true
+}
+
+/// Whether a workspace is linked to this install at the relay (`auth.test`
+/// answers); `None` when the adapter does not run on the relay.
+pub(crate) async fn relayed_linked() -> Option<bool> {
+    let me = relayed()?;
+    let linked = me.api(&me.bot_token, "auth.test", &json!({})).await.is_ok();
+    if linked {
+        me.load_identity().await;
+    }
+    Some(linked)
 }
 
 /// A 1:1 direct message (no `channel_type`, or `im`); everything else is a
@@ -95,7 +164,30 @@ impl Slack {
         base: Option<String>,
         state: Weak<AppState>,
     ) -> Arc<Self> {
-        Arc::new(Self {
+        Arc::new(Self::build(bot_token, app_token, base, None, state))
+    }
+
+    /// The adapter on the hosted relay's shared app: `base` is `<relay>/slack`.
+    pub(crate) fn relayed(relay_token: String, base: &str, state: Weak<AppState>) -> Arc<Self> {
+        let me = Arc::new(Self::build(
+            relay_token,
+            String::new(),
+            Some(format!("{base}/api")),
+            Some(format!("{base}/file")),
+            state,
+        ));
+        *RELAYED.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::downgrade(&me));
+        me
+    }
+
+    fn build(
+        bot_token: String,
+        app_token: String,
+        base: Option<String>,
+        relay_files: Option<String>,
+        state: Weak<AppState>,
+    ) -> Self {
+        Self {
             bot_token,
             app_token,
             base: base.unwrap_or_else(|| "https://slack.com/api".into()),
@@ -109,7 +201,8 @@ impl Slack {
             me: OnceLock::new(),
             names: Mutex::default(),
             listening: Mutex::default(),
-        })
+            relay_files,
+        }
     }
 
     fn me(&self) -> Option<(String, Option<String>)> {
@@ -175,6 +268,11 @@ impl Slack {
             .json()
             .await
             .map_err(|e| e.to_string())?;
+        if self.relay_files.is_some() {
+            // Through the relay, "connected" means a workspace is linked.
+            let unlinked = v.get("error").and_then(Value::as_str) == Some("not_authed");
+            self.connected.store(!unlinked, Ordering::Release);
+        }
         if v.get("ok") == Some(&Value::Bool(true)) {
             Ok(v)
         } else {
@@ -486,6 +584,12 @@ impl Slack {
 
     /// The Socket Mode loop (`app.start()`), reconnecting until [`Channel::stop`].
     pub(crate) async fn run(self: Arc<Self>) {
+        if self.relay_files.is_some() {
+            // Events come through the relay poll; nothing to connect.
+            // `auth.test` tells whether a workspace is linked (`connected`).
+            self.load_identity().await;
+            return;
+        }
         let mut backoff = Duration::from_secs(1);
         while !self.stopped.load(Ordering::Acquire) {
             let url = match self
@@ -556,7 +660,15 @@ impl Channel for Slack {
     }
 
     async fn fetch_media(&self, url: &str) -> Result<Vec<u8>, String> {
-        media::download(url, Some(&self.bot_token)).await
+        match &self.relay_files {
+            // The relay token goes to the relay only, never to Slack.
+            Some(files) => {
+                let at = url::Url::parse_with_params(files, [("url", url)])
+                    .map_err(|e| e.to_string())?;
+                media::download(at.as_str(), Some(&self.bot_token)).await
+            }
+            None => media::download(url, Some(&self.bot_token)).await,
+        }
     }
 
     async fn send(&self, channel_id: &str, msg: &Outbound) -> Result<String, String> {
@@ -827,6 +939,101 @@ mod tests {
         assert_eq!(kept[0].id, "300.0003");
         assert_eq!(kept[0].author_id.as_deref(), Some(rules::BUFFER_BOT_ID));
         assert_eq!(kept[0].text, "the answer");
+    }
+
+    /// Through the relay: a `slack` row is handled as a Socket Mode envelope
+    /// (here `/steer` outside a DM, which answers on `response_url`), Web API
+    /// calls and file downloads go to the relay with the relay token, never
+    /// to Slack.
+    #[tokio::test]
+    async fn relayed_rows_are_handled_and_calls_go_to_the_relay() {
+        use axum::extract::{Path, RawQuery};
+        use axum::routing::{get, post};
+
+        let seen: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+        let (rec, rec2) = (Arc::clone(&seen), Arc::clone(&seen));
+        let auth = |h: &HeaderMap| {
+            h.get("authorization")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let app = axum::Router::new()
+            .route(
+                "/slack/api/{method}",
+                post(move |Path(method): Path<String>, h: HeaderMap| {
+                    let rec = Arc::clone(&rec);
+                    async move {
+                        rec.lock().unwrap().push((method, auth(&h)));
+                        axum::Json(json!({ "ok": true, "user_id": "UB", "bot_id": "BB" }))
+                    }
+                }),
+            )
+            .route(
+                "/slack/file",
+                get(move |h: HeaderMap, RawQuery(q): RawQuery| async move {
+                    assert_eq!(auth(&h), "Bearer rtok");
+                    q.unwrap_or_default()
+                }),
+            )
+            .route(
+                "/hook",
+                post(move |body: String| {
+                    let rec = Arc::clone(&rec2);
+                    async move { rec.lock().unwrap().push(("hook".into(), body)) }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let root = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+        let slack = Slack::relayed("rtok".into(), &format!("{root}/slack"), Weak::new());
+        tokio::spawn(Arc::clone(&slack).run()).await.unwrap();
+        assert!(
+            slack.connected(),
+            "auth.test answered: a workspace is linked"
+        );
+
+        // The same row handed out twice (a replay) is handled once.
+        let frame = json!({ "type": "slash_commands", "envelope_id": "tr1", "payload": {
+            "command": "/steer", "channel_id": "C1", "response_url": format!("{root}/hook"),
+        } });
+        assert!(relayed_frame(&frame));
+        assert!(relayed_frame(&frame));
+        for _ in 0..100 {
+            if seen.lock().unwrap().iter().any(|(k, _)| k == "hook") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        {
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen[0], ("auth.test".into(), "Bearer rtok".into()));
+            assert!(
+                seen[1].0 == "hook" && seen[1].1.contains("/steer works"),
+                "{seen:?}"
+            );
+        }
+        assert_eq!(slack.me(), Some(("UB".into(), Some("BB".into()))));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(
+            seen.lock()
+                .unwrap()
+                .iter()
+                .filter(|(k, _)| k == "hook")
+                .count(),
+            1
+        );
+        assert_eq!(relayed_linked().await, Some(true));
+
+        let got = slack
+            .fetch_media("https://files.slack.com/files-pri/T1-F1/a.png")
+            .await
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(got).unwrap(),
+            "url=https%3A%2F%2Ffiles.slack.com%2Ffiles-pri%2FT1-F1%2Fa.png"
+        );
+        server.abort();
     }
 
     #[test]

@@ -20,6 +20,7 @@ reqwest = { workspace = true, features = ["json"] }
 ring = "0.17"
 serde.workspace = true
 serde_json.workspace = true
+serde_urlencoded.workspace = true
 sha2.workspace = true
 sqlx = { workspace = true, features = ["macros", "migrate"] }
 tokio.workspace = true

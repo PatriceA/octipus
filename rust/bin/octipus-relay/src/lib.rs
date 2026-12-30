@@ -5,6 +5,7 @@
 //! Message bodies are never logged: only instance ids, kinds and counts.
 
 pub mod ingress;
+pub mod slack;
 pub mod telegram;
 
 use std::future::Future;
@@ -32,9 +33,11 @@ pub mod push;
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!();
 
 /// Telegram rows an instance may have waiting; `limits.telegram_depth`
-/// overrides it. Kinds other than telegram and ingress (link, unlink, the
+/// overrides it. Kinds other than telegram, slack and ingress (link, unlink, the
 /// relay's own) are never refused for depth: they are few and must not be lost.
 pub const DEFAULT_TELEGRAM_DEPTH: i64 = 900;
+/// Slack rows an instance may have waiting; `limits.slack_depth` overrides it.
+pub const DEFAULT_SLACK_DEPTH: i64 = 900;
 /// Ingress rows an instance may have waiting; `limits.ingress_depth`
 /// overrides it. Past it, webhook senders get 429.
 pub const DEFAULT_INGRESS_DEPTH: i64 = 500;
@@ -59,6 +62,8 @@ pub struct Relay {
     pub push: Option<Arc<push::Push>>,
     /// The shared Telegram bot, when `TELEGRAM_BOT_TOKEN` is set.
     pub telegram: Option<Arc<telegram::Bot>>,
+    /// The shared Slack app, when its `SLACK_*` settings are set.
+    pub slack: Option<Arc<slack::App>>,
     /// `RELAY_BEHIND_CLOUDFLARE=1`: `CF-Connecting-IP` names the sender.
     pub behind_cloudflare: bool,
     /// Ingress limits and waiting senders.
@@ -89,6 +94,7 @@ impl Relay {
             public_url,
             push: None,
             telegram: None,
+            slack: None,
             behind_cloudflare: false,
             ingress: Arc::default(),
             wake,
@@ -100,6 +106,13 @@ impl Relay {
     #[must_use]
     pub fn with_telegram(mut self, token: String, api_base: &str) -> Self {
         self.telegram = Some(Arc::new(telegram::Bot::new(token, api_base)));
+        self
+    }
+
+    /// Turns on the shared Slack app.
+    #[must_use]
+    pub fn with_slack(mut self, app: slack::App) -> Self {
+        self.slack = Some(Arc::new(app));
         self
     }
 }
@@ -220,6 +233,7 @@ pub(crate) async fn auth(
 /// Every route. Later phases merge theirs here.
 pub fn router(relay: Relay) -> Router {
     let tg = telegram::router(&relay);
+    let slack = slack::router(&relay);
     let ingress = ingress::router(&relay);
     let authed = Router::new()
         .route("/v1/me", get(me).delete(leave))
@@ -233,10 +247,7 @@ pub fn router(relay: Relay) -> Router {
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(relay)
         .merge(ingress);
-    match tg {
-        Some(tg) => app.merge(tg),
-        None => app,
-    }
+    [tg, slack].into_iter().flatten().fold(app, Router::merge)
 }
 
 /// Serves until `shutdown` resolves, with the queue listener and sweeper.
@@ -300,7 +311,7 @@ async fn listen(relay: Relay) {
 
 /// Deletes queue rows nobody fetched within 24 hours (ingress rows, which
 /// may carry webhook secrets, within an hour), ingress replies nobody took
-/// within an hour and expired link tokens.
+/// within an hour, Slack event ids older than an hour and expired link tokens.
 async fn sweep(db: PgPool) {
     let mut tick = tokio::time::interval(Duration::from_mins(10));
     loop {
@@ -310,6 +321,13 @@ async fn sweep(db: PgPool) {
             .await
         {
             tracing::warn!(error = %e, "link sweep failed");
+        }
+        if let Err(e) =
+            sqlx::query("DELETE FROM slack_seen WHERE seen_at < now() - interval '1 hour'")
+                .execute(&db)
+                .await
+        {
+            tracing::warn!(error = %e, "slack event sweep failed");
         }
         if let Err(e) =
             sqlx::query("DELETE FROM replies WHERE created_at < now() - interval '1 hour'")
@@ -379,6 +397,7 @@ pub(crate) async fn insert(
     let capped = match kind {
         "telegram" => Some(("telegram_depth", DEFAULT_TELEGRAM_DEPTH)),
         "ingress" => Some(("ingress_depth", DEFAULT_INGRESS_DEPTH)),
+        "slack" => Some(("slack_depth", DEFAULT_SLACK_DEPTH)),
         _ => None,
     };
     let (limit_key, default) = capped.unwrap_or_default();

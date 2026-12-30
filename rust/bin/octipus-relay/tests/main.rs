@@ -5,6 +5,7 @@
 mod common;
 mod ingress;
 mod push;
+mod slack;
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

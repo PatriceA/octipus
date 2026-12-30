@@ -106,6 +106,7 @@ pub(crate) async fn start(state: Arc<AppState>) {
     // Not a chat adapter: its own policy switch, not OCTIPUS_CHANNELS.
     crate::hosted_relay::spawn(&state);
     if !external_enabled(state.env()) {
+        crate::hosted_relay::CHANNELS_STARTED.store(true, std::sync::atomic::Ordering::Release);
         tracing::warn!(
             "OCTIPUS_CHANNELS=off or the policy file: outside chat adapters (Telegram, Slack, Discord, Mattermost, Teams, WhatsApp, email) are not started in this process"
         );
@@ -177,6 +178,13 @@ pub(crate) async fn start(state: Arc<AppState>) {
         } else {
             tracing::warn!("Slack tokens not configured");
         }
+    } else if let Some((token, base)) = crate::hosted_relay::slack(&state).await {
+        // The relay's shared app: events come through the relay poll.
+        let s = slack::Slack::relayed(token, &base, weak.clone());
+        registry::register(s.clone());
+        tokio::spawn(s.run());
+        crate::hosted_relay::SLACK_ACTIVE.store(true, std::sync::atomic::Ordering::Release);
+        started.push("slack (relay)");
     }
     if start_discord(&state, weak.clone()).await {
         started.push("discord");
@@ -191,6 +199,7 @@ pub(crate) async fn start(state: Arc<AppState>) {
         started.push("teams");
     }
     tracing::info!(registered = ?started, "Channels initialized");
+    crate::hosted_relay::CHANNELS_STARTED.store(true, std::sync::atomic::Ordering::Release);
     tokio::spawn(delivery::run(db));
 }
 
@@ -306,6 +315,7 @@ async fn start_teams(state: &AppState, db: &PgPool, weak: std::sync::Weak<AppSta
 pub(crate) fn stop() {
     crate::hosted_relay::stop();
     crate::hosted_relay::TELEGRAM_ACTIVE.store(false, std::sync::atomic::Ordering::Release);
+    crate::hosted_relay::SLACK_ACTIVE.store(false, std::sync::atomic::Ordering::Release);
     for kind in delivery::EXTERNAL {
         registry::unregister(kind);
     }

@@ -67,22 +67,60 @@ async fn relay() -> anyhow::Result<Relay> {
     let public = env("RELAY_PUBLIC_URL").unwrap_or_else(|| "https://relay.octipus.cc".into());
     let mut relay = Relay::connect(&url, public).await?;
     relay.behind_cloudflare = env("RELAY_BEHIND_CLOUDFLARE").is_some_and(|v| v.trim() == "1");
-    Ok(match telegram_token()? {
-        Some(token) => relay.with_telegram(token, "https://api.telegram.org"),
+    // The file is read only when the variable is absent.
+    let telegram = match env("TELEGRAM_BOT_TOKEN") {
+        Some(t) => Some(t),
+        None => file("TELEGRAM_BOT_TOKEN_FILE")?,
+    };
+    let relay = match telegram {
+        Some(token) => relay.with_telegram(token.trim().to_owned(), "https://api.telegram.org"),
+        None => relay,
+    };
+    Ok(match slack_app()? {
+        Some(app) => relay.with_slack(app),
         None => relay,
     })
 }
 
-/// `TELEGRAM_BOT_TOKEN`, or the file `TELEGRAM_BOT_TOKEN_FILE` names.
-fn telegram_token() -> anyhow::Result<Option<String>> {
-    if let Some(t) = env("TELEGRAM_BOT_TOKEN") {
-        return Ok(Some(t.trim().to_owned()));
-    }
-    let Some(path) = env("TELEGRAM_BOT_TOKEN_FILE") else {
+/// The trimmed content of the file the variable `name` names.
+fn file(name: &str) -> anyhow::Result<Option<String>> {
+    let Some(path) = env(name) else {
         return Ok(None);
     };
-    let t = std::fs::read_to_string(&path).with_context(|| format!("cannot read {path}"))?;
+    let t =
+        std::fs::read_to_string(&path).with_context(|| format!("{name}: cannot read {path}"))?;
     Ok(Some(t.trim().to_owned()).filter(|t| !t.is_empty()))
+}
+
+/// The shared Slack app: all four settings, or none (Slack off).
+fn slack_app() -> anyhow::Result<Option<octipus_relay::slack::App>> {
+    use base64::Engine;
+    let parts = (
+        env("SLACK_CLIENT_ID"),
+        file("SLACK_CLIENT_SECRET_FILE")?,
+        file("SLACK_SIGNING_SECRET_FILE")?,
+        file("SLACK_TOKEN_KEY_FILE")?,
+    );
+    let (Some(id), Some(secret), Some(signing), Some(key)) = parts else {
+        if parts != (None, None, None, None) {
+            bail!(
+                "Slack needs all of SLACK_CLIENT_ID, SLACK_CLIENT_SECRET_FILE, SLACK_SIGNING_SECRET_FILE and SLACK_TOKEN_KEY_FILE"
+            );
+        }
+        return Ok(None);
+    };
+    let key = base64::engine::general_purpose::STANDARD
+        .decode(key)
+        .context("SLACK_TOKEN_KEY_FILE: not base64 (openssl rand -base64 32)")?;
+    octipus_relay::slack::App::new(
+        id.trim().to_owned(),
+        secret,
+        &signing,
+        &key,
+        "https://slack.com",
+        "https://files.slack.com",
+    )
+    .map(Some)
 }
 
 async fn shutdown() {
@@ -137,7 +175,7 @@ async fn main() -> anyhow::Result<()> {
             let listener = tokio::net::TcpListener::bind(&listen)
                 .await
                 .with_context(|| format!("cannot listen on {listen}"))?;
-            tracing::info!(%listen, public_url = %relay.public_url, push = relay.push.is_some(), telegram = relay.telegram.is_some(), "relay listening");
+            tracing::info!(%listen, public_url = %relay.public_url, push = relay.push.is_some(), telegram = relay.telegram.is_some(), slack = relay.slack.is_some(), "relay listening");
             octipus_relay::serve(relay, listener, shutdown()).await?;
         }
         Cmd::Invite { expires } => {
