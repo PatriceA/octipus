@@ -1151,7 +1151,17 @@ async fn run_child(
             Ok(text) => text,
             Err(e) => return refused(e),
         };
-    let system = without_off_modules(&system, &modules, &caps_ref) + &instructions + &memory;
+    let selected = if maintenance {
+        Ok(String::new())
+    } else {
+        crate::selected_skills::block(&state, &caller.user_id, &caller.session_id, &[]).await
+    };
+    let selected = match selected {
+        Ok(text) => text,
+        Err(e) => return refused(e),
+    };
+    let system =
+        without_off_modules(&system, &modules, &caps_ref) + &instructions + &selected + &memory;
     // The child's tools: plan mode and a space's role strip what a planning
     // or read-only turn may not change (`stripMutatingTools`), a space's
     // personal-only tools go, and a depth-2 child holds no more than its

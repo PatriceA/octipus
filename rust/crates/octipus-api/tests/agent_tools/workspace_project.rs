@@ -49,7 +49,7 @@ fn system(request: &Value) -> String {
 }
 
 /// The system text of the first request whose messages contain `marker`.
-fn asked(fake: &Fake, marker: &str) -> String {
+pub(super) fn asked(fake: &Fake, marker: &str) -> String {
     let chats = fake.chats.lock().unwrap();
     let found = chats.iter().find(|c| {
         c["messages"]
@@ -63,7 +63,7 @@ fn asked(fake: &Fake, marker: &str) -> String {
     system(found.unwrap_or_else(|| panic!("no request with {marker}")))
 }
 
-async fn new_chat(app: &Router, body: Value) -> (StatusCode, Value) {
+pub(super) async fn new_chat(app: &Router, body: Value) -> (StatusCode, Value) {
     request(app, "POST", "/api/chat", body).await
 }
 

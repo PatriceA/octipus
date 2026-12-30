@@ -717,7 +717,7 @@ async fn session_owner(
 
 /// `getSkillModes`: user defaults, then the session's choices over them,
 /// keyed by canonical id in first-seen order.
-async fn skill_modes(
+pub(crate) async fn skill_modes(
     state: &AppState,
     snap: &Snapshot,
     owner: &str,

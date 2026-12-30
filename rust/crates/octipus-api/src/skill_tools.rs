@@ -147,6 +147,20 @@ fn fragment(skill: &Value) -> String {
     out
 }
 
+/// The full text of `skill` as an agent gets it, with the way to the files of
+/// a mounted one.
+pub(crate) fn full_text(skill: &Value) -> String {
+    let mut out = fragment(skill);
+    let id = skill["id"].as_str().unwrap_or_default();
+    if is_external(id) {
+        let _ = write!(
+            out,
+            "\n\n## Octipus skill bundle access\nUse read_skill_resource with skill_id={id:?} and a relative path to read supporting files or list directories. Do not read the external skill directory through filesystem tools.\nPackaged scripts need run_skill_script, which this backend does not run yet.\n"
+        );
+    }
+    out
+}
+
 /// The skills actively assigned to `role` (under its own or its lane's name),
 /// canonical and sorted (`fetchActiveSkillIdsForTopic`).
 pub(crate) async fn assigned_ids(
@@ -396,13 +410,7 @@ pub(crate) async fn call(c: &Caller, name: &str, args: Value) -> Result<String, 
                     format!("Unknown skill '{id}'. Call list_skills to see available ids.")
                 })?;
             let sid = skill["id"].as_str().unwrap_or_default().to_owned();
-            let mut out = fragment(&skill);
-            if is_external(&sid) {
-                let _ = write!(
-                    out,
-                    "\n\n## Octipus skill bundle access\nUse read_skill_resource with skill_id={sid:?} and a relative path to read supporting files or list directories. Do not read the external skill directory through filesystem tools.\nPackaged scripts need run_skill_script, which this backend does not run yet.\n"
-                );
-            } else {
+            if !is_external(&sid) {
                 if let Some(native) = state.native.as_ref() {
                     native.skills().record_usage(
                         state.db().map_err(|e| e.to_string())?,
@@ -411,7 +419,7 @@ pub(crate) async fn call(c: &Caller, name: &str, args: Value) -> Result<String, 
                 }
                 record_skill_load(c, &state, &sid).await;
             }
-            Ok(out)
+            Ok(full_text(&skill))
         }
         "update_skill" => {
             let id = text(&args, "skill_id").ok_or("skill_id must be a non-empty string")?;

@@ -19,6 +19,8 @@ mod project_folder;
 mod protection;
 #[path = "agent_tools/questions.rs"]
 mod questions;
+#[path = "agent_tools/skills.rs"]
+mod skills;
 #[path = "agent_tools/steering.rs"]
 mod steering;
 #[path = "agent_tools/unattended.rs"]

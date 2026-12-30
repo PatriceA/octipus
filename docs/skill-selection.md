@@ -6,6 +6,8 @@ The WebUI, TUI and TUI Editor share the same saved skill selection.
 - **Always:** your personal default for every chat. The full skill is loaded into the main agent and subagents, with instructions to apply it when relevant.
 - **This session:** loads the full skill only in this conversation. It survives restarts, compaction and `/clear`.
 
+A conversation that others read, such as a room, a shared space or a group channel, does not load your own selection.
+
 In the WebUI, open **Skills** above the chat timeline to select skills for the current session. Open **Skills** on the Skills management page to edit your defaults. Selecting Automatic in a chat overrides an Always default only for that chat; selecting Always clears that chat's override. Other sessions keep their explicit overrides.
 
 The same commands work in all three chat clients:

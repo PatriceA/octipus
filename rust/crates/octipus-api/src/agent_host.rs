@@ -1473,6 +1473,11 @@ async fn root_setup(
     } else {
         crate::workspace_project::instructions(&db, &session_id).await?
     };
+    let selected_skills = if email || group || remote.is_some() || briefing || companion.maintenance {
+        String::new()
+    } else {
+        crate::selected_skills::block(&state, &user, &session_id, &[]).await?
+    };
     let plugin_sections = plugin_sections(
         &state,
         workspace.as_deref(),
@@ -1675,6 +1680,7 @@ async fn root_setup(
         plugin_sections,
         workspace_instructions,
         workspace_repositories,
+        selected_skills,
         companion_tools: if companion.maintenance {
             Some(MAINTENANCE_TOOLS.iter().map(|t| (*t).to_owned()).collect())
         } else {
@@ -2429,7 +2435,8 @@ impl AgentHost {
     pub(crate) async fn spawn_worker(&self, spec: WorkerSpec) -> Result<Arc<AgentHandle>, String> {
         let state = self.state.upgrade().ok_or("front shut down")?;
         let system = spec.system_prompt.unwrap_or_default()
-            + &crate::workspace_project::instructions(&self.db, &spec.session_id).await?;
+            + &crate::workspace_project::instructions(&self.db, &spec.session_id).await?
+            + &crate::selected_skills::block(&state, &spec.user_id, &spec.session_id, &[]).await?;
         let s = AgentSettings::read(&state).await;
         let client = KeyedProvider::new(
             &state,

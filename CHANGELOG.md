@@ -146,6 +146,10 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **Selected skills.** A skill set to Always or This session, and the skills a
+  pipeline step requires, are loaded in full again into the agents of a
+  conversation: the chat, its children, workers, routines and pipeline steps.
+  A step whose skill is gone fails with the name of the skill.
 - **Pictures of web pages leave your tabs alone.** On an install without Chromium,
   the `visual` tools loaded the page in the tab you had in front. They now open a tab
   of its own and close it afterwards, also when no picture could be taken. You stay
