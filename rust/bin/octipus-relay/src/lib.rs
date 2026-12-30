@@ -4,6 +4,8 @@
 //!
 //! Message bodies are never logged: only instance ids, kinds and counts.
 
+pub mod telegram;
+
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,8 +29,10 @@ pub mod push;
 
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!();
 
-/// Rows an instance may have waiting; `limits.queue_depth` overrides it.
-pub const DEFAULT_QUEUE_DEPTH: i64 = 1000;
+/// Telegram rows an instance may have waiting; `limits.telegram_depth`
+/// overrides it. Other kinds (link, unlink, the relay's own) are never
+/// refused for depth: they are few and must not be lost.
+pub const DEFAULT_TELEGRAM_DEPTH: i64 = 900;
 /// Longest hold of `GET /v1/poll`, below Cloudflare's 100 s.
 pub const MAX_WAIT_SECS: u64 = 25;
 const BATCH: i64 = 100;
@@ -44,6 +48,8 @@ pub struct Relay {
     pub public_url: String,
     /// FCM sender; `None` answers `/v1/push` with 404.
     pub push: Option<Arc<push::Push>>,
+    /// The shared Telegram bot, when `TELEGRAM_BOT_TOKEN` is set.
+    pub telegram: Option<Arc<telegram::Bot>>,
     /// Instance ids from `LISTEN relay_queue`; an empty id wakes every poll.
     wake: broadcast::Sender<String>,
 }
@@ -69,8 +75,17 @@ impl Relay {
             db,
             public_url,
             push: None,
+            telegram: None,
             wake,
         }
+    }
+
+    /// Turns on the shared Telegram bot; `api_base` is
+    /// `https://api.telegram.org` outside tests.
+    #[must_use]
+    pub fn with_telegram(mut self, token: String, api_base: &str) -> Self {
+        self.telegram = Some(Arc::new(telegram::Bot::new(token, api_base)));
+        self
     }
 }
 
@@ -171,7 +186,11 @@ pub async fn instance_for_token(db: &PgPool, token: &str) -> Result<Instance, Er
     }
 }
 
-async fn auth(State(relay): State<Relay>, mut req: Request, next: Next) -> Result<Response, Error> {
+pub(crate) async fn auth(
+    State(relay): State<Relay>,
+    mut req: Request,
+    next: Next,
+) -> Result<Response, Error> {
     let token = req
         .headers()
         .get(header::AUTHORIZATION)
@@ -185,17 +204,22 @@ async fn auth(State(relay): State<Relay>, mut req: Request, next: Next) -> Resul
 
 /// Every route. Later phases merge theirs here.
 pub fn router(relay: Relay) -> Router {
+    let tg = telegram::router(&relay);
     let authed = Router::new()
         .route("/v1/me", get(me).delete(leave))
         .route("/v1/poll", get(poll))
         .route("/v1/push", post(push::send))
         .route_layer(middleware::from_fn_with_state(relay.clone(), auth));
-    Router::new()
+    let app = Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/v1/enroll", post(enroll))
         .merge(authed)
         .layer(DefaultBodyLimit::max(MAX_BODY))
-        .with_state(relay)
+        .with_state(relay);
+    match tg {
+        Some(tg) => app.merge(tg),
+        None => app,
+    }
 }
 
 /// Serves until `shutdown` resolves, with the queue listener and sweeper.
@@ -209,6 +233,9 @@ pub async fn serve(
 ) -> std::io::Result<()> {
     tokio::spawn(listen(relay.clone()));
     tokio::spawn(sweep(relay.db.clone()));
+    if let Some(bot) = relay.telegram.clone() {
+        tokio::spawn(telegram::run(relay.clone(), bot));
+    }
     axum::serve(listener, router(relay))
         .with_graceful_shutdown(shutdown)
         .await
@@ -242,11 +269,17 @@ async fn listen(relay: Relay) {
     }
 }
 
-/// Deletes queue rows nobody fetched within 24 hours.
+/// Deletes queue rows nobody fetched within 24 hours and expired link tokens.
 async fn sweep(db: PgPool) {
     let mut tick = tokio::time::interval(Duration::from_mins(10));
     loop {
         tick.tick().await;
+        if let Err(e) = sqlx::query("DELETE FROM pending_links WHERE expires_at < now()")
+            .execute(&db)
+            .await
+        {
+            tracing::warn!(error = %e, "link sweep failed");
+        }
         match sqlx::query("DELETE FROM queue WHERE created_at < now() - interval '24 hours'")
             .execute(&db)
             .await
@@ -300,11 +333,11 @@ async fn insert(
 ) -> Result<i64, Error> {
     let mut tx = db.begin().await?;
     let state: Option<(bool, i64)> = sqlx::query_as(
-        "SELECT disabled_at IS NOT NULL, COALESCE((limits->>'queue_depth')::bigint, $2)
+        "SELECT disabled_at IS NOT NULL, COALESCE((limits->>'telegram_depth')::bigint, $2)
          FROM instances WHERE id = $1::uuid FOR UPDATE",
     )
     .bind(instance_id)
-    .bind(DEFAULT_QUEUE_DEPTH)
+    .bind(DEFAULT_TELEGRAM_DEPTH)
     .fetch_optional(&mut *tx)
     .await?;
     let max = match state {
@@ -314,13 +347,17 @@ async fn insert(
     };
     // ponytail: count per insert, fine at ≤ 1000 rows per instance on the
     // (instance_id, seq) index; keep a counter column if limits grow large.
-    let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM queue WHERE instance_id = $1::uuid")
+    if kind == "telegram" {
+        let queued: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM queue WHERE instance_id = $1::uuid AND kind = 'telegram'",
+        )
         .bind(instance_id)
         .fetch_one(&mut *tx)
         .await?;
-    if queued >= max {
-        tracing::warn!(instance_id, kind, "queue full");
-        return Err(Error::TooMany("queue full"));
+        if queued >= max {
+            tracing::warn!(instance_id, kind, "queue full");
+            return Err(Error::TooMany("queue full"));
+        }
     }
     let seq: i64 = sqlx::query_scalar(
         "UPDATE instances SET next_seq = next_seq + 1 WHERE id = $1::uuid RETURNING next_seq",
@@ -443,7 +480,7 @@ struct PollQuery {
 }
 
 /// One row: `body` for JSON the relay built, else `body_b64` (standard base64).
-fn row_json((seq, kind, body, is_json): (i64, String, Vec<u8>, bool)) -> Value {
+fn row_json((seq, kind, body, is_json): Row) -> Value {
     match is_json
         .then(|| serde_json::from_slice::<Value>(&body).ok())
         .flatten()
@@ -458,13 +495,36 @@ async fn poll(
     Extension(i): Extension<Instance>,
     Query(q): Query<PollQuery>,
 ) -> Result<Json<Value>, Error> {
+    let after = q.after.unwrap_or(0);
+    let wait = Duration::from_secs(q.timeout.unwrap_or(MAX_WAIT_SECS).min(MAX_WAIT_SECS));
+    let rows = rows_after(&relay, &i.id, after, false, wait).await?;
+    let rows: Vec<Value> = rows.into_iter().map(row_json).collect();
+    Ok(Json(json!({"rows": rows})))
+}
+
+/// A queue row: seq, kind, body, `is_json`.
+pub(crate) type Row = (i64, String, Vec<u8>, bool);
+
+/// Acknowledges up to `after` and returns the rows past it, holding an empty
+/// answer up to `wait`.
+///
+/// Two consumers share an instance's queue: `/v1/poll` (`telegram = false`)
+/// never sees, acknowledges or waits behind `telegram` rows, and the Bot API
+/// emulation's `getUpdates` (`telegram = true`) sees and acknowledges only
+/// those. Both cursors walk the same seq, each skipping the other's rows.
+pub(crate) async fn rows_after(
+    relay: &Relay,
+    id: &str,
+    after: i64,
+    telegram: bool,
+    wait: Duration,
+) -> Result<Vec<Row>, Error> {
     // Subscribed before the first look, so a row queued in between wakes us.
     let mut wake = relay.wake.subscribe();
-    let after = q.after.unwrap_or(0);
     let last: i64 = sqlx::query_scalar(
         "UPDATE instances SET last_poll_at = now() WHERE id = $1::uuid RETURNING next_seq",
     )
-    .bind(&i.id)
+    .bind(id)
     .fetch_one(&relay.db)
     .await?;
     // A cursor from before a restore of the relay's database would delete
@@ -475,32 +535,35 @@ async fn poll(
         ));
     }
     if after > 0 {
-        sqlx::query("DELETE FROM queue WHERE instance_id = $1::uuid AND seq <= $2")
-            .bind(&i.id)
-            .bind(after)
-            .execute(&relay.db)
-            .await?;
+        sqlx::query(
+            "DELETE FROM queue WHERE instance_id = $1::uuid AND seq <= $2 AND (kind = 'telegram') = $3",
+        )
+        .bind(id)
+        .bind(after)
+        .bind(telegram)
+        .execute(&relay.db)
+        .await?;
     }
-    let wait = Duration::from_secs(q.timeout.unwrap_or(MAX_WAIT_SECS).min(MAX_WAIT_SECS));
     let deadline = tokio::time::Instant::now() + wait;
     loop {
-        let rows: Vec<(i64, String, Vec<u8>, bool)> = sqlx::query_as(
-            "SELECT seq, kind, body, is_json FROM queue WHERE instance_id = $1::uuid AND seq > $2
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT seq, kind, body, is_json FROM queue
+             WHERE instance_id = $1::uuid AND seq > $2 AND (kind = 'telegram') = $4
              ORDER BY seq LIMIT $3",
         )
-        .bind(&i.id)
+        .bind(id)
         .bind(after)
         .bind(BATCH)
+        .bind(telegram)
         .fetch_all(&relay.db)
         .await?;
         if !rows.is_empty() || tokio::time::Instant::now() >= deadline {
-            let rows: Vec<Value> = rows.into_iter().map(row_json).collect();
-            return Ok(Json(json!({"rows": rows})));
+            return Ok(rows);
         }
         let _ = tokio::time::timeout_at(deadline, async {
             loop {
                 match wake.recv().await {
-                    Ok(id) if id.is_empty() || id == i.id => return,
+                    Ok(w) if w.is_empty() || w == id => return,
                     Err(RecvError::Lagged(_)) => return,
                     Ok(_) => {}
                     Err(RecvError::Closed) => std::future::pending::<()>().await,

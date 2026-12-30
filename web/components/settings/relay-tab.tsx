@@ -15,12 +15,13 @@ interface RelayStatus {
   lastPollOk: string | null;
   lastError: string | null;
   features: Record<Feature, boolean>;
+  telegramActive: boolean;
 }
 
-const FEATURES: Array<[Feature, string]> = [
-  ['telegram', 'Shared Telegram bot'],
-  ['push', 'Mobile app pushes'],
-  ['ingress', 'Public webhook address'],
+const FEATURES: Array<[Feature, string, string]> = [
+  ['telegram', 'Shared Telegram bot', 'ignored while an own Telegram bot token is set; takes effect after a restart'],
+  ['push', 'Mobile app pushes', ''],
+  ['ingress', 'Public webhook address', 'coming'],
 ];
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
@@ -111,12 +112,15 @@ export function RelayTab() {
       {relay && (
         <fieldset className="space-y-2" disabled={toggle.isPending}>
           <legend className="text-sm font-medium text-on-surface mb-1">Features</legend>
-          {FEATURES.map(([key, label]) => (
+          {FEATURES.map(([key, label, note]) => (
             <label key={key} className="flex items-center gap-2 text-sm text-on-surface">
               <input type="checkbox" role="switch" checked={relay.features[key]} onChange={event => toggle.mutate([key, event.target.checked])} />
-              {label} {key !== 'push' && <span className="text-on-surface-variant">(coming)</span>}
+              {label} {note && <span className="text-on-surface-variant">({note})</span>}
             </label>
           ))}
+          {relay.telegramActive && (
+            <p className="text-sm text-on-surface-variant">Telegram runs on the relay&apos;s bot. Users link their chat under Link account.</p>
+          )}
         </fieldset>
       )}
     </div>

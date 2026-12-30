@@ -6,6 +6,7 @@
 //! the address it enrolled at in `kv_store` (`hosted_relay`), so changing
 //! `relay.url` later only affects the next enrollment.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
@@ -27,6 +28,10 @@ const VAULT_NAME: &str = "relay_token";
 const KV: &str = "hosted_relay";
 /// The last queue id processed, sent as `after` (the relay's acknowledgement).
 const KV_AFTER: &str = "hosted_relay:after";
+/// `<prefix><link token>` → the user who asked for a Telegram link.
+const KV_TG_LINK: &str = "hosted_relay:tg_link:";
+/// The relay's link tokens work 15 minutes.
+const TG_LINK_TTL_SECS: i64 = 15 * 60;
 /// The relay holds a poll up to 25 s.
 const POLL_TIMEOUT: Duration = Duration::from_secs(40);
 const MAX_BACKOFF: Duration = Duration::from_mins(1);
@@ -57,6 +62,24 @@ fn record(result: Result<(), String>) {
         }
         Err(e) => rt.last_error = Some(e),
     }
+}
+
+/// The Telegram adapter runs against the relay's shared bot (set at start).
+pub(crate) static TELEGRAM_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// `(relay token, Bot API base)` for the Telegram adapter when `relay.telegram`
+/// is on and the install is enrolled. The caller checks that no own bot
+/// token is set: an own bot wins.
+pub(crate) async fn telegram(state: &AppState) -> Option<(String, String)> {
+    if policy_off() {
+        return None;
+    }
+    let native = state.native.as_ref()?;
+    if setting(native, "relay.telegram").await != Some(Value::Bool(true)) {
+        return None;
+    }
+    let e = enrollment(native).await.ok().flatten()?;
+    Some((e.token, format!("{}/tg", e.url)))
 }
 
 fn policy_off() -> bool {
@@ -236,13 +259,123 @@ async fn poll_once(http: &reqwest::Client, e: &Enrollment, after: i64) -> Result
 }
 
 /// One queued row, by kind; `false` when nothing handles it yet, which stops
-/// the batch there (the row stays unacknowledged). Handlers dedupe by `seq`:
-/// delivery is at least once. Never log bodies.
-#[allow(clippy::match_single_binding, clippy::unused_async)] // later phases add awaiting arms
-async fn dispatch(_state: &AppState, row: &Value) -> bool {
-    match row["kind"].as_str().unwrap_or_default() {
-        // Later phases: "link" => …, "ingress" => …,
-        _ => false,
+/// the batch there (the row stays unacknowledged). Handlers are idempotent:
+/// delivery is at least once. Never log bodies. `telegram` rows never come
+/// here: the Telegram adapter fetches them with `getUpdates`.
+async fn dispatch(state: &AppState, row: &Value) -> bool {
+    let Ok(db) = state.db() else {
+        return false;
+    };
+    let done = match row["kind"].as_str().unwrap_or_default() {
+        "link" => telegram_link(db, &row["body"]).await,
+        "unlink" => telegram_unlink(db, &row["body"]).await,
+        // Later phases: "ingress" => …,
+        _ => return false,
+    };
+    done.inspect_err(|err| tracing::warn!(%err, "hosted relay: row not handled"))
+        .is_ok()
+}
+
+/// The Telegram user id of a link or unlink row (private chats only).
+fn telegram_user(body: &Value) -> Option<String> {
+    body["user_id"].as_i64().map(|id| id.to_string())
+}
+
+/// A chat opened this install's link: bind the Telegram user to whoever asked
+/// for the link, as redeeming a link code does.
+async fn telegram_link(db: &PgPool, body: &Value) -> Result<(), sqlx::Error> {
+    let key = format!("{KV_TG_LINK}{}", body["token"].as_str().unwrap_or_default());
+    let (Some(user), Some(external)) = (octipus_db::kv::get(db, &key).await?, telegram_user(body))
+    else {
+        tracing::info!("hosted relay: Telegram link with an unknown or expired token");
+        return Ok(());
+    };
+    let handle = body["username"]
+        .as_str()
+        .or_else(|| body["first_name"].as_str());
+    // A user deleted meanwhile links nobody (and must not block the queue).
+    let id: Option<String> = sqlx::query_scalar(
+        "INSERT INTO channel_identities (user_id, channel_type, external_id, external_handle, verified_at)
+         SELECT id, 'telegram', $2, $3, now() FROM users WHERE id = $1::uuid
+         ON CONFLICT DO NOTHING RETURNING id::text",
+    )
+    .bind(&user)
+    .bind(&external)
+    .bind(handle)
+    .fetch_optional(db)
+    .await?;
+    if let Some(id) = &id {
+        let details = json!({ "channelType": "telegram", "externalId": external, "via": "relay" });
+        if let Err(err) = crate::routes::auth_rest::audit(
+            db,
+            &user,
+            "credential_created",
+            ("channel_binding", id),
+            &details,
+        )
+        .await
+        {
+            tracing::warn!(?err, "hosted relay: link not audited");
+        }
+    } else {
+        tracing::info!(
+            "hosted relay: Telegram user already linked (or the user is gone); link ignored"
+        );
+    }
+    octipus_db::kv::delete(db, &key).await
+}
+
+/// `/unlink` in the chat: the Telegram user is no longer bound here.
+async fn telegram_unlink(db: &PgPool, body: &Value) -> Result<(), sqlx::Error> {
+    let Some(external) = telegram_user(body) else {
+        return Ok(());
+    };
+    let gone: Option<(String, String)> = sqlx::query_as(
+        "DELETE FROM channel_identities WHERE channel_type = 'telegram' AND external_id = $1
+         RETURNING id::text, user_id::text",
+    )
+    .bind(&external)
+    .fetch_optional(db)
+    .await?;
+    if let Some((id, user)) = gone {
+        let details = json!({ "channelType": "telegram", "externalId": external, "via": "relay" });
+        if let Err(err) = crate::routes::auth_rest::audit(
+            db,
+            &user,
+            "credential_deleted",
+            ("channel_binding", &id),
+            &details,
+        )
+        .await
+        {
+            tracing::warn!(?err, "hosted relay: unlink not audited");
+        }
+    }
+    Ok(())
+}
+
+/// A user unbound a Telegram chat in Octipus: the relay stops routing it to
+/// this install (best effort; the adapter ignores unbound chats anyway).
+pub(crate) async fn telegram_revoke(state: Arc<AppState>, external: String) {
+    if !TELEGRAM_ACTIVE.load(Ordering::Acquire) {
+        return;
+    }
+    let Some(native) = state.native.as_ref() else {
+        return;
+    };
+    let Ok(Some(e)) = enrollment(native).await else {
+        return;
+    };
+    let Ok(http) = client(Duration::from_secs(15)) else {
+        return;
+    };
+    let res = http
+        .delete(format!("{}/v1/telegram/chats/{external}", e.url))
+        .bearer_auth(&e.token)
+        .send()
+        .await;
+    if !res.is_ok_and(|r| r.status().is_success() || r.status() == StatusCode::NOT_FOUND) {
+        tracing::warn!("hosted relay: Telegram chat not revoked at the relay");
     }
 }
 
@@ -338,7 +471,83 @@ pub(crate) fn mount() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (route("GET", "/api/admin/relay"), get(status)),
         (route("POST", "/api/admin/relay/enroll"), post(enroll)),
         (route("POST", "/api/admin/relay/leave"), post(leave)),
+        (
+            NativeRoute {
+                method: "GET",
+                path: "/api/me/relay/telegram-link",
+                group: Some("channels"),
+            },
+            get(telegram_link_status),
+        ),
+        (
+            NativeRoute {
+                method: "POST",
+                path: "/api/me/relay/telegram-link",
+                group: Some("channels"),
+            },
+            post(telegram_link_url),
+        ),
     ]
+}
+
+/// `GET /api/me/relay/telegram-link`: whether the button applies.
+async fn telegram_link_status() -> Reply {
+    Reply::ok(json!({ "active": TELEGRAM_ACTIVE.load(Ordering::Acquire) }))
+}
+
+/// `POST /api/me/relay/telegram-link`: a one-use `t.me` link that binds the
+/// chat opening it to the signed-in user.
+async fn telegram_link_url(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+) -> Result<Reply, Failure> {
+    let Some((user, account)) = p.user.as_ref().map(|u| (u.id.clone(), u.username.clone())) else {
+        return Ok(refused(StatusCode::UNAUTHORIZED, "Authentication required"));
+    };
+    let native = native(&state)?;
+    let e = match enrollment(native).await? {
+        Some(e) if TELEGRAM_ACTIVE.load(Ordering::Acquire) => e,
+        _ => {
+            return Ok(refused(
+                StatusCode::CONFLICT,
+                "Telegram through the relay is not active on this install",
+            ));
+        }
+    };
+    let http = client(Duration::from_secs(15)).map_err(Failure::internal)?;
+    let answer = async {
+        let res = http
+            .post(format!("{}/v1/telegram/link-token", e.url))
+            .json(&json!({ "account": account }))
+            .bearer_auth(&e.token)
+            .send()
+            .await
+            .ok()?;
+        if !res.status().is_success() {
+            return None;
+        }
+        res.json::<Value>().await.ok()
+    }
+    .await;
+    let Some((token, url)) = answer
+        .as_ref()
+        .and_then(|a| Some((a["token"].as_str()?, a["url"].as_str()?)))
+    else {
+        return Ok(refused(
+            StatusCode::BAD_GATEWAY,
+            "The relay did not hand out a Telegram link",
+        ));
+    };
+    octipus_db::kv::set(
+        &native.db,
+        &format!("{KV_TG_LINK}{token}"),
+        &user,
+        TG_LINK_TTL_SECS,
+    )
+    .await?;
+    Ok(Reply::ok(
+        json!({ "url": url, "expiresAt": answer.as_ref().map(|a| a["expires_at"].clone()) }),
+    ))
 }
 
 fn native(state: &AppState) -> Result<&Native, Failure> {
@@ -388,6 +597,7 @@ async fn status(
         "lastPollOk": rt.last_ok,
         "lastError": rt.last_error,
         "features": features,
+        "telegramActive": TELEGRAM_ACTIVE.load(Ordering::Acquire),
     })))
 }
 
@@ -527,6 +737,10 @@ async fn leave(
         return Ok(Reply::status(status, body));
     }
     stop();
+    // The shared bot's adapter would keep calling with the forgotten token.
+    if TELEGRAM_ACTIVE.swap(false, Ordering::AcqRel) {
+        crate::routes::channels::registry::unregister("telegram");
+    }
     let native = native(&state)?;
     let instance = enrolled(&native.db).await?.map(|e| e["instanceId"].clone());
     let mut notified = false;
@@ -633,3 +847,6 @@ mod tests {
         assert!(broken.is_err());
     }
 }
+
+#[cfg(test)]
+mod pg_tests;

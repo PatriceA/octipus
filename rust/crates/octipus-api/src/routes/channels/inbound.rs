@@ -29,7 +29,7 @@ pub(crate) const HELLO: &str = "Hello! I am your AI assistant. How can I help yo
 /// `Your link code: …` as the adapters send it.
 pub(crate) fn link_reply(code: &str) -> String {
     format!(
-        "Your link code: *{code}*\n\nEnter this code in the web UI at Settings → Channels within 5 minutes."
+        "Your link code: *{code}*\n\nEnter this code in the web UI at Settings → Channels within 15 minutes."
     )
 }
 

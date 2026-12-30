@@ -738,6 +738,12 @@ pub(crate) async fn unbind(
         &json!({ "channelType": kind, "externalId": external, "admin": false }),
     )
     .await?;
+    if kind == "telegram" {
+        tokio::spawn(crate::hosted_relay::telegram_revoke(
+            Arc::clone(&state),
+            external,
+        ));
+    }
     Ok(Reply::ok(json!({ "unbound": true })))
 }
 

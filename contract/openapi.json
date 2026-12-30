@@ -29619,6 +29619,86 @@
         "x-unvalidated": true
       }
     },
+    "/api/me/relay/telegram-link": {
+      "get": {
+        "operationId": "get /api/me/relay/telegram-link",
+        "responses": {
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "default": {
+            "description": "Response body not declared by the route; the conformance baseline records it."
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "tags": [
+          "channels"
+        ],
+        "x-auth": "session",
+        "x-unvalidated": true
+      },
+      "post": {
+        "operationId": "post /api/me/relay/telegram-link",
+        "responses": {
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "default": {
+            "description": "Response body not declared by the route; the conformance baseline records it."
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerToken": []
+          }
+        ],
+        "tags": [
+          "channels"
+        ],
+        "x-auth": "session",
+        "x-unvalidated": true
+      }
+    },
     "/api/me/work": {
       "get": {
         "operationId": "get /api/me/work",

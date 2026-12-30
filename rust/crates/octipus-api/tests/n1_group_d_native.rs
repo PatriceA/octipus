@@ -50,7 +50,7 @@ fn native_mounts_cover_group_d_contract() {
             ))
         })
         .collect::<BTreeSet<_>>();
-    assert_eq!(expected.len(), 22);
+    assert_eq!(expected.len(), 24);
     assert_eq!(actual, expected);
 }
 
