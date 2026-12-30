@@ -141,6 +141,23 @@ test('the project home leads to the skills used in this workspace', async ({ aut
   await expect(names(page)).toHaveCount(4);
 });
 
+test('a chat says when it goes on without a selected skill, and the notification leads to the skills', async ({ authenticatedPage: page }) => {
+  const gateway = await stubGateway(page);
+  const history = page.waitForResponse(/\/api\/sessions\/sess-1\/messages/);
+  await page.goto('/chat?session=sess-1');
+  await (await history).finished();
+  await expect.poll(() => gateway.subscribed()).toBeGreaterThan(0);
+  const message = 'The skill "x" is switched on for this chat but is not available.';
+  gateway.event('rootAgent.status', { messageId: 'm-missing', message, createdAt: '2026-12-30T10:00:00.000Z', role: 'system' }, 'sess-1');
+  await expect(page.getByText(message)).toBeVisible();
+  await page.route('**/api/notifications**', route => json(route, 200, { unread: 1, total: 1, notifications: [{
+    id: 'n1', type: 'skill_unavailable', title: 'The skill "X" is no longer available to you', body: 'You had switched it on under Skills.', read: false,
+    createdAt: new Date().toISOString(), metadata: { skillId: 'x', skillName: 'X' } }] }));
+  await page.goto('/notifications');
+  await expect(page.getByText('skill gone', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: /open skills/ })).toHaveAttribute('href', /^\/skills/);
+});
+
 test('Always can be set for one workspace', async ({ authenticatedPage: page }) => {
   await open(page);
   const entry = (id: string, name: string, more: object = {}) => ({ id, name, description: '', mode: 'automatic', available: true, workspaceId: null,

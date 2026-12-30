@@ -822,7 +822,7 @@ function DeleteSkillDialog({ skill, onClose }: { skill: Skill; onClose: () => vo
 
           <p className="text-sm text-on-surface/80">
             {removeOnly ? <>Remove <strong>{skill.name}</strong> from your Octipus skills? It will no longer be suggested or loaded in new agents, and its saved selections will be removed. Shared source files and other users are unaffected.</>
-              : <>Are you sure you want to delete <strong>{skill.name}</strong>? This action cannot be undone.</>}
+              : <>Are you sure you want to delete <strong>{skill.name}</strong>? It is also removed from the chats and workspaces where it is switched on. This action cannot be undone.</>}
           </p>
 
           <div className="flex justify-end gap-2">

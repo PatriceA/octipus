@@ -255,11 +255,19 @@ async fn deprovision(
         set_user_active(state, db, user, false, None, &format!("scim:{org}")).await?;
     }
     if other || delete {
-        sqlx::query("DELETE FROM org_members WHERE org_id = $1::uuid AND user_id = $2::uuid")
-            .bind(org)
-            .bind(user)
-            .execute(db)
-            .await?;
+        let mut tx = db.begin().await?;
+        let left: Option<String> = sqlx::query_scalar(
+            "DELETE FROM org_members WHERE org_id = $1::uuid AND user_id = $2::uuid
+             RETURNING user_id::text",
+        )
+        .bind(org)
+        .bind(user)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(left) = left {
+            crate::selected_skills::left_org(&mut tx, org, &left).await?;
+        }
+        tx.commit().await?;
     }
     Ok(other)
 }

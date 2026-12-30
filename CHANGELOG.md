@@ -159,7 +159,15 @@ labels reflect blast radius, not contract guarantees.
 - **Selected skills.** A skill set to Always or This session, and the skills a
   pipeline step requires, are loaded in full again into the agents of a
   conversation: the chat, its children, workers, routines and pipeline steps.
-  A step whose skill is gone fails with the name of the skill.
+  Each of these agents gets the whole text of every such skill, which uses more
+  tokens than before: set what you do not need everywhere to Automatic, or to
+  Always in one workspace. A step whose skill is gone fails with the name of the
+  skill.
+- **A selected skill that goes.** When a skill is deleted or no longer shared with
+  you, your choices of it are removed and a notification names it. A selected skill
+  that is missing for a while, such as a mounted one, no longer stops the chat: it
+  goes on without the skill and says so. See
+  [Selecting skills](docs/skill-selection.md#when-a-selected-skill-goes).
 - **Selecting text in a note.** The reading view was drawn anew on every small
   change of the page, which could undo your selection before you made a to-do of it.
 - **Skill suggestions.** Going from the skills page to its suggestions and back

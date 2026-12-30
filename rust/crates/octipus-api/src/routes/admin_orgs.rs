@@ -348,16 +348,20 @@ pub(crate) async fn remove_member(
         return Ok(r);
     }
     let db = state.db()?;
-    let removed =
-        sqlx::query("DELETE FROM org_members WHERE org_id = $1::uuid AND user_id = $2::uuid")
-            .bind(&org)
-            .bind(&user)
-            .execute(db)
-            .await?
-            .rows_affected();
-    if removed == 0 {
+    let mut tx = db.begin().await?;
+    let removed: Option<String> = sqlx::query_scalar(
+        "DELETE FROM org_members WHERE org_id = $1::uuid AND user_id = $2::uuid
+         RETURNING user_id::text",
+    )
+    .bind(&org)
+    .bind(&user)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(left) = removed else {
         return Ok(error(StatusCode::NOT_FOUND, "Membership not found"));
-    }
+    };
+    crate::selected_skills::left_org(&mut tx, &org, &left).await?;
+    tx.commit().await?;
     audit(
         db,
         admin_id(&principal),
@@ -396,15 +400,17 @@ const SKILLS: Shared = Shared {
     cast: "",
 };
 
-/// Set (`Some(org)`) or clear the org of one row; its view when it exists.
+/// Set (`Some(org)`) or clear the org of one row; its view when it exists. Who
+/// no longer has a skill by it loses their choices of it.
 async fn set_org(
     db: &PgPool,
     r: &Shared,
     id: &str,
     org: Option<&str>,
 ) -> Result<Option<String>, Failure> {
-    Ok(sqlx::query_scalar(AssertSqlSafe(format!(
-        "UPDATE {} AS {} SET org_id = $2::uuid WHERE {}.id = $1{} RETURNING {}",
+    let mut tx = db.begin().await?;
+    let row: Option<(String, String)> = sqlx::query_as(AssertSqlSafe(format!(
+        "UPDATE {} AS {} SET org_id = $2::uuid WHERE {}.id = $1{} RETURNING name, {}",
         r.table,
         r.alias,
         r.alias,
@@ -413,8 +419,17 @@ async fn set_org(
     )))
     .bind(id)
     .bind(org)
-    .fetch_optional(db)
-    .await?)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((name, view)) = row else {
+        return Ok(None);
+    };
+    if r.table == SKILLS.table {
+        let skill = [(id.to_owned(), name)];
+        crate::selected_skills::drop_lost(&mut tx, &skill, None, None).await?;
+    }
+    tx.commit().await?;
+    Ok(Some(view))
 }
 
 async fn assign(

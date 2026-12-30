@@ -25,7 +25,13 @@ The same commands work in all three chat clients:
 
 Use the id shown by `/skills`, or an unambiguous skill name. `auto --global` removes the Always default; `auto` in a chat changes only that session. `--workspace` means the workspace of the chat. When a skill of the workspace and one for all workspaces share a name, the name means the workspace's own. TUI clients can select skills before their first message.
 
-Changes apply to newly started turns and agents. Existing running agents keep their current instructions. Mounted SKILL.md files are selectable too. If a selected skill disappears from its source or becomes inaccessible, the next agent fails visibly; choose Automatic to remove the unavailable selection.
+Changes apply to newly started turns and agents. Existing running agents keep their current instructions. Mounted SKILL.md files are selectable too.
+
+### When a selected skill goes
+
+If a skill is deleted, or an organization stops sharing it with you or you leave the organization, every choice you made for it is removed and a notification names the skill. Whoever deletes a skill gets no notification of their own.
+
+A mounted or plugin skill can be missing only for a while, for example while its folder is not mounted, so choices for it stay. Until it is back, chats run without it and each one says so once, as a line in the chat. Set the skill to Automatic if you no longer need it. Only a pipeline step that requires a missing skill fails.
 
 On the Skills page, **Remove from Octipus** removes a mounted or shared skill from your personal catalog and clears its saved selections. The exclusion survives rescans and restarts; source files and other users' catalogs are unaffected. **Delete** permanently deletes your own database skill. Removed skills are excluded from discovery prompts and skill-loading tools for new agents.
 
