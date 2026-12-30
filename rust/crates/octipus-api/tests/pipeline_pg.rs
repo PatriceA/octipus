@@ -9646,6 +9646,86 @@ async fn push_token_refresh_without_name_keeps_stored_name() {
     w.pool.close().await;
 }
 
+// Web Push: a browser subscription registers as platform `web` (only a known
+// push service's https endpoint), the VAPID key is made once into the
+// reserved vault entry, and the switch's DELETE with the percent-encoded
+// subscription JSON (slashes included) removes the row.
+#[tokio::test]
+async fn web_push_subscription_registers_and_deletes_by_encoded_json() {
+    let (_pg, pool) = start().await;
+    let w = World::new(
+        pool,
+        &[("MASTER_KEY", "vault-test-master-key-0123456789abcdef")],
+    );
+    seed(&w).await;
+    w.session("wp-alice", ALICE, 3_600_000, 0).await;
+    let alice = [("authorization", "Bearer wp-alice")];
+    let key = w.call("GET", "/api/devices/web-push-key", &alice).await;
+    assert_eq!(key.0, StatusCode::OK, "{}", key.1);
+    let public = key.1["publicKey"].as_str().unwrap().to_owned();
+    assert_eq!(public.len(), 87, "65-octet P-256 point, base64url");
+    let again = w.call("GET", "/api/devices/web-push-key", &alice).await;
+    assert_eq!(again.1["publicKey"], public.as_str());
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM vault WHERE name = 'web_push_vapid' AND user_id = 'system' AND is_active")
+            .await
+            .as_deref(),
+        Some("1")
+    );
+    let sub = |endpoint: &str| {
+        json!({ "endpoint": endpoint, "expirationTime": null, "keys": {
+            "p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+            "auth": "BTBZMqHH6r4Tts7J_aSIgg" } })
+        .to_string()
+    };
+    let bad = w
+        .call_json(
+            "PUT",
+            "/api/devices/push-token",
+            &alice,
+            &json!({"token": sub("https://10.0.0.1/hook"), "platform": "web"}),
+        )
+        .await;
+    assert_eq!(bad.0, StatusCode::UNPROCESSABLE_ENTITY, "{}", bad.1);
+    let token = sub("https://fcm.googleapis.com/fcm/send/abc:DEF_123");
+    let put = w
+        .call_json(
+            "PUT",
+            "/api/devices/push-token",
+            &alice,
+            &json!({"token": token, "platform": "web", "deviceName": "Firefox"}),
+        )
+        .await;
+    assert_eq!(put.0, StatusCode::OK, "{}", put.1);
+    assert_eq!(put.1["registered"], true);
+    assert_eq!(put.1["pushConfigured"], true);
+    let encoded: String = token
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                char::from(b).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect();
+    let gone = w
+        .call(
+            "DELETE",
+            &format!("/api/devices/push-token/{encoded}"),
+            &alice,
+        )
+        .await;
+    assert_eq!((gone.0, gone.1), (StatusCode::OK, json!({"removed": true})));
+    assert_eq!(
+        w.scalar("SELECT count(*)::text FROM push_tokens")
+            .await
+            .as_deref(),
+        Some("0")
+    );
+    w.pool.close().await;
+}
+
 // Cross-user edges of the native devices group (src/core/push/fcm.ts,
 // src/api/routes/devices.ts): another user's push token is "not removed",
 // re-registering it moves ownership (Node's upsert sets `userId`), and another

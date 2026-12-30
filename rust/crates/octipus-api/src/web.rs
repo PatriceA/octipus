@@ -86,6 +86,21 @@ mod tests {
         }
     }
 
+    /// Web Push: the service worker must come from the root, as JavaScript
+    /// (browsers refuse another type), not as the SPA's `index.html`.
+    #[tokio::test]
+    async fn service_worker_is_served_from_the_root_as_javascript() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("sw.js"), "self.x=1").unwrap();
+        std::fs::write(dir.path().join("index.html"), "<html>").unwrap();
+        let mut req = Request::new(Body::empty());
+        *req.uri_mut() = "/sw.js".parse().unwrap();
+        assert!(eligible(&req));
+        let res = serve(dir.path(), &req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()[header::CONTENT_TYPE], "text/javascript");
+    }
+
     #[test]
     fn only_non_backend_get_and_head_are_eligible() {
         let req = |method: Method, uri: &str| {

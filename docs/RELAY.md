@@ -260,6 +260,24 @@ service-account JSON of the app's Firebase project (a role with only
 Firebase Cloud Messaging rights is enough). Without it, `POST /v1/push`
 answers 404.
 
+### Web push needs no relay
+
+The installed web app (PWA) gets notifications through the browser's own
+Web Push, without the relay and without Firebase. Turn on **Settings →
+Notifications → Notify me on this device** in each browser that should
+notify. The browser must reach the install over HTTPS (or `localhost`); on
+iPhone and iPad, Octipus must first be added to the home screen.
+
+The install posts each push straight to the browser vendor's push service
+(Google, Mozilla, Apple or Microsoft; no other address is accepted). The
+message is encrypted to the browser (RFC 8291), so the push service sees only
+its size and timing, and the full title and text are sent, as with an own
+Firebase setup. The install signs requests with a VAPID key (RFC 8292) that it
+generates on first use and keeps in the system vault as `web_push_vapid`,
+which no agent or route can read. The VAPID contact is `oauth.publicUrl` (or
+`PUBLIC_URL`) when it is an https address. Subscriptions the push service
+reports as gone are deleted.
+
 ## Leave
 
 Select Leave on the Relay page and confirm (or `POST /api/admin/relay/leave`).

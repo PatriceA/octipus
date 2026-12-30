@@ -847,9 +847,14 @@ pub(crate) async fn put_push_token(
 ) -> Result<Reply, Failure> {
     let b = object(&bytes)?;
     let token = string(&b, "token", 16, 4096, true)?.unwrap_or_default();
-    let Some(platform @ ("android" | "ios")) = b.get("platform").and_then(Value::as_str) else {
+    let Some(platform @ ("android" | "ios" | "web")) = b.get("platform").and_then(Value::as_str)
+    else {
         return Err(invalid());
     };
+    // A web token is the browser's subscription JSON; its endpoint is posted to.
+    if platform == "web" && crate::web_push::parse(token).is_none() {
+        return Err(invalid());
+    }
     // Omitted keeps the stored name: Drizzle drops `undefined` from Node's
     // upsert `SET` (`null` is rejected above, so `None` means omitted).
     let device_name = string(&b, "deviceName", 0, 120, false)?;
@@ -877,10 +882,13 @@ pub(crate) async fn put_push_token(
     .await?;
     let cfg = push_config(native).await;
     let error = match &cfg.appwrite {
-        Some(aw) => appwrite_register(aw, prev.as_deref(), &user.id, token, device_name).await,
-        None => None,
+        Some(aw) if platform != "web" => {
+            appwrite_register(aw, prev.as_deref(), &user.id, token, device_name).await
+        }
+        _ => None,
     };
     let configured = match cfg.sender() {
+        _ if platform == "web" => true,
         Sender::Relay => crate::hosted_relay::push_on(native).await,
         _ => true,
     };
@@ -896,6 +904,8 @@ pub(crate) async fn put_push_token(
 /// Best effort like Node: failures are logged, never returned. Returns the
 /// number of accepted sends. Through the hosted relay, `relay_body` replaces
 /// `body` when given: the relay operator and Google see what passes there.
+/// Web (PWA) subscriptions get Web Push directly with the full `body`: it is
+/// encrypted to the browser, so the push service cannot read it.
 pub(crate) async fn send_to_user(
     native: &Native,
     user: &str,
@@ -904,8 +914,8 @@ pub(crate) async fn send_to_user(
     relay_body: Option<&str>,
     data: &Map<String, Value>,
 ) -> usize {
-    let tokens: Vec<String> =
-        match sqlx::query_scalar("SELECT token FROM push_tokens WHERE user_id = $1::uuid")
+    let rows: Vec<(String, String)> =
+        match sqlx::query_as("SELECT token, platform FROM push_tokens WHERE user_id = $1::uuid")
             .bind(user)
             .fetch_all(&native.db)
             .await
@@ -916,16 +926,37 @@ pub(crate) async fn send_to_user(
                 return 0;
             }
         };
-    if tokens.is_empty() {
-        return 0;
+    let (web, mobile): (Vec<_>, Vec<_>) = rows.into_iter().partition(|(_, p)| p == "web");
+    let mut sent = 0;
+    if !web.is_empty() {
+        let web: Vec<String> = web.into_iter().map(|(t, _)| t).collect();
+        let (accepted, dead) = crate::web_push::send(native, &web, title, body, data).await;
+        drop_tokens(native, &dead).await;
+        sent = accepted;
     }
+    let tokens: Vec<String> = mobile.into_iter().map(|(t, _)| t).collect();
+    if tokens.is_empty() {
+        return sent;
+    }
+    sent + send_mobile(native, &tokens, title, body, relay_body, data).await
+}
+
+/// The Appwrite / FCM / relay half of [`send_to_user`].
+async fn send_mobile(
+    native: &Native,
+    tokens: &[String],
+    title: &str,
+    body: &str,
+    relay_body: Option<&str>,
+    data: &Map<String, Value>,
+) -> usize {
     let cfg = push_config(native).await;
     let aw = match cfg.sender() {
         Sender::Appwrite(aw) => aw,
-        Sender::Fcm(sa) => return fcm_send(native, sa, &tokens, title, body, data).await,
+        Sender::Fcm(sa) => return fcm_send(native, sa, tokens, title, body, data).await,
         Sender::Relay if crate::hosted_relay::push_on(native).await => {
             let (accepted, dead) =
-                crate::hosted_relay::push(native, &tokens, title, relay_body.unwrap_or(body), data)
+                crate::hosted_relay::push(native, tokens, title, relay_body.unwrap_or(body), data)
                     .await;
             drop_tokens(native, &dead).await;
             return accepted;
@@ -1028,7 +1059,7 @@ fn unregistered(detail: &str) -> bool {
     })
 }
 
-/// Deletes device tokens FCM reported as gone.
+/// Deletes device tokens FCM or a push service reported as gone.
 async fn drop_tokens(native: &Native, dead: &[String]) {
     if dead.is_empty() {
         return;
@@ -1040,6 +1071,21 @@ async fn drop_tokens(native: &Native, dead: &[String]) {
     if let Err(err) = removed {
         tracing::warn!(%err, "Could not drop unregistered device tokens");
     }
+}
+
+/// `GET /api/devices/web-push-key`: the VAPID public key a browser subscribes
+/// with (`applicationServerKey`), made on first call.
+pub(crate) async fn web_push_key(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+) -> Result<Reply, Failure> {
+    if principal.user.is_none() {
+        return Ok(unauthenticated());
+    }
+    let key = crate::web_push::public_key(native(&state)?)
+        .await
+        .map_err(Failure::internal)?;
+    Ok(Reply::ok(json!({ "publicKey": key })))
 }
 
 /// `DELETE /api/devices/push-token/{token}`: forget the caller's token
@@ -1054,13 +1100,13 @@ pub(crate) async fn delete_push_token(
     };
     let native = native(&state)?;
     let deleted: Vec<String> = sqlx::query_scalar(
-        "DELETE FROM push_tokens WHERE token = $1 AND user_id = $2::uuid RETURNING id::text",
+        "DELETE FROM push_tokens WHERE token = $1 AND user_id = $2::uuid RETURNING platform",
     )
     .bind(&token)
     .bind(&user.id)
     .fetch_all(&native.db)
     .await?;
-    if !deleted.is_empty()
+    if deleted.iter().any(|p| p != "web")
         && let Some(aw) = push_config(native).await.appwrite
     {
         let path = format!("/users/{}/targets/{}", user.id, target_id(&token));
