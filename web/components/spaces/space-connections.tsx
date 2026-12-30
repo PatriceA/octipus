@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pause, Pencil, Play, Plug, Trash2, Wrench } from 'lucide-react';
 import Link from 'next/link';
 import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { api } from '@/lib/api';
+import { api, retryNewScope } from '@/lib/api';
 import { plain } from '@/lib/visible-text';
 import type { SpaceRole } from '@/lib/workspace-context';
 import { SENSITIVITY_EXAMPLES } from '../../../src/shared/attachment-sensitivity';
@@ -335,7 +335,7 @@ function Tools({ spaceId, connection, onChanged }: { spaceId: string; connection
   const q = useQuery({
     queryKey: ['space', spaceId, 'connections', connection.id, 'tools'],
     queryFn: () => api.get<{ tools: Tool[] }>(path),
-    retry: false,
+    retry: retryNewScope,
     // What the server offers now, each time this is opened.
     staleTime: 0,
     gcTime: 0,
@@ -473,7 +473,7 @@ export function SpaceConnections({ spaceId, role, archived }: { spaceId: string;
     queryKey: ['space', spaceId, 'changes', 'count'],
     queryFn: () => api.get<{ changes: unknown[] }>(`/spaces/${spaceId}/changes`),
     enabled: role !== 'guest',
-    retry: false,
+    retry: retryNewScope,
   });
   if (role === 'guest') return null;
   const reload = () => Promise.all([

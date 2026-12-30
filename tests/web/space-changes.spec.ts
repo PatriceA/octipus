@@ -249,6 +249,25 @@ for (const [role, offered] of [['owner', 1], ['editor', 1], ['commenter', 0]] as
   });
 }
 
+test('a list that is read while the page finds its workspace is read again', async ({ authenticatedPage: page }) => {
+  await page.addInitScript(id => localStorage.setItem('octipus.activeWorkspace', id), SPACE_ID);
+  await open(page, '', change());
+  const space = { id: SPACE_ID, name: 'Launch', slug: 'launch', role: 'editor', memberCount: 3, archivedAt: null, createdBy: 'u9', createdAt: '2026-12-28T10:00:00.000Z', funding: 'own' };
+  await page.route('**/api/spaces', async route => {
+    await new Promise(done => setTimeout(done, 700));
+    await json(route, 200, { spaces: [space] });
+  });
+  let reads = 0;
+  await page.route(`**/api/spaces/${SPACE_ID}/changes**`, async route => {
+    if (++reads === 1) await new Promise(done => setTimeout(done, 1_500));
+    await route.fallback();
+  });
+  await page.reload();
+  await expect.poll(() => reads).toBeGreaterThan(1);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.getByRole('list', { name: 'Open changes' })).toBeVisible();
+});
+
 test('a notification leads to the change', async ({ authenticatedPage: page }) => {
   await open(page, '', change());
   await page.route('**/api/notifications**', route => json(route, 200, { unread: 1, total: 1, notifications: [{

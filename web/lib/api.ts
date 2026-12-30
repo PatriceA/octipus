@@ -82,6 +82,13 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * For `retry` of a query that shows other failures at once: read again when the
+ * sign-in or the workspace became known during the read, as while a page loads.
+ */
+export const retryNewScope = (failures: number, error: Error): boolean =>
+  failures < 3 && error instanceof ApiError && error.body.code === 'read_scope_changed';
+
 export interface ReadOptions {
   /** Polling callers can surface the cooldown through their own status/retry UI. */
   retryRateLimit?: boolean;

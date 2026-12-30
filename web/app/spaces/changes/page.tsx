@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/page-header';
-import { api } from '@/lib/api';
+import { api, retryNewScope } from '@/lib/api';
 import { plain, visibleText } from '@/lib/visible-text';
 import type { Space } from '@/lib/workspace-context';
 import '../space-pages.css';
@@ -152,7 +152,7 @@ function List({ spaceId, log }: { spaceId: string; log: boolean }) {
     initialPageParam: null as number | null,
     getNextPageParam: last => (last.more ? last.changes[last.changes.length - 1].number : undefined),
     refetchInterval: 15_000,
-    retry: false,
+    retry: retryNewScope,
   });
   const changes = q.data?.pages.flatMap(p => p.changes) ?? [];
   const stuck = log ? [] : changes.filter(c => c.state === 'unclear');
@@ -287,7 +287,7 @@ function ChangeView({ spaceId, changeId }: { spaceId: string; changeId: string }
   const q = useQuery({
     queryKey: key,
     queryFn: () => api.get<Detail>(path),
-    retry: false,
+    retry: retryNewScope,
     refetchInterval: query => (['approved', 'running'].includes(query.state.data?.state ?? '') ? 2_000 : 15_000),
   });
   const run = useMutation({
@@ -368,7 +368,7 @@ export default function SpaceChangesPage() {
   const spaceQ = useQuery({
     queryKey: ['space', id, 'name'],
     queryFn: () => api.get<Space>(`/spaces/${id}`),
-    retry: false,
+    retry: retryNewScope,
   });
   return (
     <div className="space-studio mx-auto max-w-4xl space-y-5">
