@@ -450,6 +450,7 @@ fn turn_end(outcome: Option<TurnOutcome>, control: bool) -> MessageResult {
         latency_ms: None,
         limit: None,
         not_started: false,
+        unstored: false,
         spoken: false,
         media: vec![],
         apps: vec![],

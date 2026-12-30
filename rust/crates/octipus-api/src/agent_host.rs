@@ -893,11 +893,15 @@ fn finish_root_turn(
             && !result.internal
             && let Some(state) = state.upgrade()
         {
-            tokio::spawn(crate::meta_tools::learn_after_turn(
-                Arc::clone(&state),
-                db.clone(),
-                session_id.to_owned(),
-            ));
+            // A turn that stored nothing brought nothing to learn: the newest
+            // message is the one the last turn learned from.
+            if !result.unstored && !result.not_started {
+                tokio::spawn(crate::meta_tools::learn_after_turn(
+                    Arc::clone(&state),
+                    db.clone(),
+                    session_id.to_owned(),
+                ));
+            }
             // `enqueueTurnLearning`: a successful turn that has run enough
             // tool calls queues a learning check.
             if result.outcome == Some(octipus_agent::root_turn::TurnOutcome::Success) {

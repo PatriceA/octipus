@@ -372,6 +372,9 @@ pub struct MessageResult {
     pub limit: Option<Value>,
     /// The concurrent-agent cap refused the spawn and nothing was stored.
     pub not_started: bool,
+    /// Nothing of the turn was stored, not even what was asked: the chat's
+    /// newest message is an earlier turn's, already learned from.
+    pub unstored: bool,
     pub spoken: bool,
     /// The images and speech the turn made for the person.
     pub media: Vec<TurnMediaItem>,
@@ -401,6 +404,7 @@ impl MessageResult {
             latency_ms: None,
             limit: None,
             not_started: false,
+            unstored: false,
             spoken: false,
             media: Vec::new(),
             apps: Vec::new(),
@@ -1413,7 +1417,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             .instrument(span.clone())
             .await;
         turn_ended(&span, &ran);
-        match ran {
+        let mut result = match ran {
             Ok(r) => {
                 // Still here: the session was cleared or no agent ran.
                 if let Some(rec) = trajectory {
@@ -1432,7 +1436,11 @@ impl<F: RootAgentFactory> AgentService<F> {
                 self.turn_failed(e, &session.id, typed, (saved, monitor_generation), opts)
                     .await
             }
-        }
+        };
+        // `saved` is the turn's user row; a refusal or a command stores its
+        // own, and says so with the stored answer's id.
+        result.unstored = !saved && result.message_id.is_none();
+        result
     }
 
     #[allow(clippy::too_many_lines)] // one port of `runTurn`'s personal path
@@ -2004,6 +2012,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             latency_ms: Some(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)),
             limit: None,
             not_started: false,
+            unstored: false,
             spoken: false,
             media,
             apps,

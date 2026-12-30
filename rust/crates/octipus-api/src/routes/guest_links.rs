@@ -465,7 +465,7 @@ async fn wait_again_unless_stored(
 /// How a sent guest message reads to the model, and is stored: a fixed
 /// opening, never the guest's words (which could be a command), then every
 /// line quoted in the envelope of outside content. The chat shows it without
-/// the envelope (`guestRowShown` in `web/components/chat/guest-links.tsx`).
+/// the envelope (`shownRowContent` in `web/components/chat/guest-links.tsx`).
 fn from_guest(name: &str, content: &str) -> String {
     let name = neutralize_delimiters(&name.replace(['"', '\u{201c}', '\u{201d}'], "'"));
     let quoted: Vec<String> = lines(content)

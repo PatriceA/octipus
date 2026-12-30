@@ -46,7 +46,7 @@ import { launcherSessionsKey, launcherSessionsQuery, useLauncherSessions } from 
 import MonitorPanel from '@/components/chat/monitor-panel';
 import LearningPanel from '@/components/chat/learning-panel';
 import { HandOver } from '@/components/chat/hand-over';
-import { GuestLinksPanel, guestLinksKey, guestRowShown, useGuestLinks } from '@/components/chat/guest-links';
+import { GuestLinksPanel, guestLinksKey, shownRowContent, useGuestLinks } from '@/components/chat/guest-links';
 import DistillNudge from '@/components/chat/distill-nudge';
 import { ScheduleProposal } from '@/components/chat/schedule-proposal';
 import WorkPlanPanel from '@/components/chat/work-plan-panel';
@@ -209,7 +209,7 @@ function welcomeMessage(): ChatMessageData {
 }
 
 function historyMessage(m: HistoryRow): ChatMessageData {
-  const content = m.metadata?.guest ? guestRowShown(m.content) : m.content;
+  const content = shownRowContent(m);
   return {
     id: m.id,
     role: m.role as ChatMessageData['role'],
