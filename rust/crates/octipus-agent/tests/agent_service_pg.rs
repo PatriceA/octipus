@@ -248,6 +248,49 @@ fn offers_schedules(messages: &mut [Value]) {
     more(&mut prompt["tokens"], 21);
 }
 
+/// The lite catalog also advertises `request_secret`. Its schema takes third
+/// place by size, moving `collect_children` into the grouped tools.
+fn offers_vault_drafts(messages: &mut [Value]) {
+    let c = messages
+        .iter_mut()
+        .find_map(|m| m.pointer_mut("/metadata/promptComposition"))
+        .unwrap();
+    let more = |v: &mut Value, n: i64| *v = json!(v.as_i64().unwrap() + n);
+    more(&mut c["registeredToolCount"], 1);
+    more(&mut c["toolCount"], 1);
+    for total in ["tokens", "prefixTokens"] {
+        more(
+            &mut c["totals"][total],
+            super::agent_service::VAULT_DRAFT_TOKENS,
+        );
+    }
+    let sections = c["sections"].as_array_mut().unwrap();
+    let guidance = sections
+        .iter_mut()
+        .find(|s| s["label"] == "Vault guidance")
+        .unwrap();
+    guidance["chars"] = json!(2744);
+    guidance["tokens"] = json!(686);
+    let at = sections
+        .iter()
+        .position(|s| s["label"] == "spawn_child")
+        .unwrap();
+    sections.insert(at, json!({"category":"tools","tier":"tools","label":"request_secret","chars":2565,"tokens":642}));
+    sections.retain(|s| s["label"] != "collect_children");
+    let rest = sections
+        .iter_mut()
+        .find(|s| s["label"] == "5 more tools")
+        .unwrap();
+    rest["label"] = json!("6 more tools");
+    rest["note"] = json!(format!(
+        "collect_children, {}",
+        rest["note"].as_str().unwrap()
+    ));
+    rest["count"] = json!(6);
+    rest["chars"] = json!(2256);
+    rest["tokens"] = json!(564);
+}
+
 #[tokio::test]
 async fn a_chat_send_turn_writes_nodes_rows() {
     let fx: Value = serde_json::from_str(
@@ -369,6 +412,7 @@ async fn a_chat_send_turn_writes_nodes_rows() {
     let mut want = node("messages");
     python_only_skill_scripts(&mut want);
     offers_schedules(&mut want);
+    offers_vault_drafts(&mut want);
     for t in [&mut got, &mut want] {
         for r in t.iter_mut() {
             r["id"] = json!("<uuid>");

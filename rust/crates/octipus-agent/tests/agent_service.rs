@@ -70,7 +70,11 @@ fn node_turns() -> Value {
         let mut adjusted = 0;
         for frame in fx[turn]["in"].as_array_mut().unwrap() {
             if let Some(n) = frame.pointer_mut("/event/payload/contextTokens") {
-                *n = json!(n.as_i64().unwrap() - PYTHON_ONLY_TOKENS + SCHEDULE_OFFER_TOKENS);
+                *n = json!(
+                    n.as_i64().unwrap() - PYTHON_ONLY_TOKENS
+                        + SCHEDULE_OFFER_TOKENS
+                        + VAULT_DRAFT_TOKENS
+                );
                 adjusted += 1;
             }
         }
@@ -81,6 +85,8 @@ fn node_turns() -> Value {
 
 const PYTHON_ONLY_TOKENS: i64 = 6;
 const SCHEDULE_OFFER_TOKENS: i64 = 21;
+// Lite request_secret schema and grouped tools (+641), shorter vault guidance (-11).
+pub(super) const VAULT_DRAFT_TOKENS: i64 = 630;
 
 // ── the scripted provider ──────────────────────────────────────────────
 
@@ -653,7 +659,7 @@ async fn replays_the_node_recorded_chat_send_turn() {
         );
         assert_eq!(
             user["promptComposition"]["totals"]["tokens"],
-            6970 + SCHEDULE_OFFER_TOKENS
+            6970 + SCHEDULE_OFFER_TOKENS + VAULT_DRAFT_TOKENS
         );
         assert!(
             user["promptContext"]
@@ -759,7 +765,7 @@ async fn replays_the_node_recorded_steer_into_a_running_turn() {
             .collect();
         assert_eq!(
             rig.store.rows()[0].2["promptComposition"]["totals"]["tokens"],
-            6931 + SCHEDULE_OFFER_TOKENS,
+            6931 + SCHEDULE_OFFER_TOKENS + VAULT_DRAFT_TOKENS,
             "run {run}"
         );
         assert_eq!(Value::Array(rows), fx["steered"]["rows"], "run {run}");

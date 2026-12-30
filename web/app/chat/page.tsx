@@ -3032,7 +3032,7 @@ export default function ChatPage() {
             for /chat; other pages still use the floating version via
             app-shell. */}
         {activeSessionId && <div ref={reviewRequestRef} role="group" tabIndex={-1} aria-label="Requests for this conversation" className="order-2 shrink-0">
-          <GlobalPermissionBanner inline sessionId={activeSessionId} />
+          {paneVisible && <GlobalPermissionBanner inline sessionId={activeSessionId} />}
         </div>}
 
         {/* Prompt input */}

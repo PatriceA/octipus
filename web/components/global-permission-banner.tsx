@@ -122,6 +122,7 @@ export function GlobalPermissionBanner({ inline = false, sessionId }: { inline?:
           <ApprovalBanner
             key={latestApproval.requestId}
             approval={latestApproval}
+            autoOpen={inline}
             totalCount={totalCount}
             isExpanded={expandedId === latestApproval.requestId}
             onToggleExpand={() => setExpandedId(
@@ -268,6 +269,7 @@ function PermissionBanner({
 }
 
 function ApprovalBanner({
+  autoOpen,
   approval,
   totalCount,
   isExpanded,
@@ -275,6 +277,7 @@ function ApprovalBanner({
   onApprove,
   onDeny,
 }: {
+  autoOpen: boolean;
   approval: ApprovalRequest;
   totalCount: number;
   isExpanded: boolean;
@@ -285,7 +288,7 @@ function ApprovalBanner({
   const [response, setResponse] = useState('');
   if (approval.secret) return (
     <div className="mx-4 mb-4 rounded-xs border border-warning/40 bg-surface-container shadow-lg">
-      <SecretRequestForm requestId={approval.requestId} secret={approval.secret} onDeny={onDeny} />
+      <SecretRequestForm autoOpen={autoOpen} requestId={approval.requestId} secret={approval.secret} workspaceName={approval.workspaceName} onDeny={onDeny} />
     </div>
   );
   const freeQuestion = approval.kind === 'question' && !approval.options?.length;

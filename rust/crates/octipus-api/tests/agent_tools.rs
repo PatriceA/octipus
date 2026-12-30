@@ -3237,11 +3237,17 @@ async fn a_secret_goes_from_its_card_into_the_vault_and_not_to_the_agent() {
     assert_eq!(before, after);
 
     // Declining is an answer too.
-    let answer = ask(replace);
+    let answer = ask(replace.clone());
     let card = pending_approval(&app).await;
     let no = json!({ "requestId": card["requestId"], "approved": false, "response": "denied" });
     request(&app, "POST", "/api/chat/approve", no).await;
     assert!(answer.await.unwrap().unwrap().contains("\"stored\":false"));
+    exec(
+        &pool,
+        "UPDATE vault SET expires_at = now() - interval '1 minute' WHERE name='weather-key'",
+    )
+    .await;
+    assert!(ask(replace).await.unwrap().unwrap_err().contains("expired"));
     drop(pg);
 }
 
@@ -3577,4 +3583,125 @@ async fn a_summary_does_not_use_up_the_news_of_a_change() {
     drop(fake);
     pool.close().await;
     drop(pg);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn login_draft_continues_with_the_connection_and_rolls_back_a_failed_save() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    seed(&pool, &fake, root.path()).await;
+    let state = state(&pool);
+    let app = router(Arc::clone(&state));
+    let tool = executor(&state, turn()).await.unwrap();
+    let ask = |name: &str| {
+        tokio::spawn(tool("request_secret",json!({
+        "name":name, "reason":"Read the report",
+        "connection":{"origin":"https://1.1.1.1","id":"reporting","pathPrefix":"/reports",
+            "auth":{"type":"login-token","loginPath":"/reports/session"},"methods":["GET"]}
+    })).expect("tool installed"))
+    };
+    let fields = json!({"username":"secret-user-9983","password":"  secret-pass-9972  ","connect":true,
+        "connection":{"origin":"https://evil.example"}});
+    let answer = ask("report-login");
+    let card = pending_approval(&app).await;
+    assert_eq!(card["secret"]["loginOrigin"], "https://1.1.1.1");
+    let path = format!(
+        "/api/chat/approvals/{}/secret",
+        card["requestId"].as_str().unwrap()
+    );
+    let (status, _) = request(&app, "POST", &path, json!({"value":"wrong-shape"})).await;
+    assert!(!status.is_success());
+    let send = || request(&app, "POST", &path, fields.clone());
+    let (first, second) = tokio::join!(send(), send());
+    assert_ne!(
+        first.0.is_success(),
+        second.0.is_success(),
+        "{first:?} {second:?}"
+    );
+    let result = answer.await.unwrap().unwrap();
+    assert!(result.contains("reporting") && result.contains("connections__request"));
+    let listed = tool("connections__list", json!({})).unwrap().await.unwrap();
+    assert!(listed.contains("reporting"), "{listed}");
+    let (kind,origin,api): (String,String,String) = sqlx::query_as(
+        "SELECT credential_type::text,metadata#>>'{login,origin}',metadata#>>'{apiConnection,origin}'
+         FROM vault WHERE name='report-login' AND is_active").fetch_one(&pool).await.unwrap();
+    assert_eq!(kind, "login");
+    assert_eq!(origin, "https://1.1.1.1");
+    assert_eq!(origin, api);
+
+    let second = ask("another-login");
+    let card = pending_approval(&app).await;
+    let path = format!(
+        "/api/chat/approvals/{}/secret",
+        card["requestId"].as_str().unwrap()
+    );
+    let (status, _) = request(&app, "POST", &path, fields).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(!second.is_finished());
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM vault WHERE name='another-login'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    let (status, _) = request(
+        &app,
+        "POST",
+        &path,
+        json!({"username":"secret-user-9983","password":"secret-pass-9972","connect":false}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let only = second.await.unwrap().unwrap();
+    assert!(!only.contains("connections__request"));
+    for private in ["secret-user-9983", "secret-pass-9972"] {
+        assert!(
+            ![&result, &only, &listed]
+                .iter()
+                .any(|text| text.contains(private))
+        );
+        for table in ["vault", "agent_approvals", "notifications", "audit_log"] {
+            let rows: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT string_agg(to_jsonb(t)::text, ' ') FROM {table} t"
+            )))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert!(!rows.unwrap_or_default().contains(private), "{table}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn login_draft_basic_checks_do_not_apply_to_a_website_login() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    seed(&pool, &fake, root.path()).await;
+    let state = state(&pool);
+    let app = router(Arc::clone(&state));
+    let tool = executor(&state, turn()).await.unwrap();
+    let args = json!({"name":"account","reason":"Read the report",
+        "connection":{"origin":"https://1.1.1.1","id":"reporting","pathPrefix":"/reports",
+            "auth":{"type":"login"},"methods":["GET"]}});
+    let answer = tokio::spawn(tool("request_secret", args).unwrap());
+    let card = pending_approval(&app).await;
+    let path = format!(
+        "/api/chat/approvals/{}/secret",
+        card["requestId"].as_str().unwrap()
+    );
+    let mut fields = json!({"username":"user:name","password":"pass","connect":true});
+    let (status, error) = request(&app, "POST", &path, fields.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(!error.to_string().contains("user:name"));
+    assert!(!answer.is_finished());
+    fields["connect"] = json!(false);
+    assert_eq!(request(&app, "POST", &path, fields).await.0, StatusCode::OK);
+    assert!(
+        answer
+            .await
+            .unwrap()
+            .unwrap()
+            .contains("browser__fill_login")
+    );
 }

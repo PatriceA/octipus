@@ -727,7 +727,6 @@ fn without_tls(v: &Value) -> Value {
 
 /// `saveVaultApiConnection(user, id, workspaceId, config, { allowPrivateOrigins })`:
 /// owner-only; neither the request nor the answer carries a credential value.
-#[allow(clippy::too_many_lines)] // one Node function, its checks in order
 pub(crate) async fn save(
     native: &crate::pipeline::Native,
     user: &str,
@@ -735,6 +734,21 @@ pub(crate) async fn save(
     workspace: Option<&str>,
     config: Option<&Value>,
     allow_private: bool,
+) -> Result<(), SaveError> {
+    check_profile(native, user, config).await?;
+    let db = &native.db;
+    let mut tx = db.begin().await?;
+    let details = save_in(&mut tx, user, id, workspace, config, allow_private).await?;
+    tx.commit().await?;
+    super::vault::audit(db, user, "credential_updated", id, Some(details))
+        .await
+        .map_err(|e| SaveError::Unavailable(e.to_string()))
+}
+
+pub(crate) async fn check_profile(
+    native: &crate::pipeline::Native,
+    user: &str,
+    config: Option<&Value>,
 ) -> Result<(), SaveError> {
     if octipus_artifacts::repository::assert_no_credential_templates([], config).is_err() {
         return Err(SaveError::Template);
@@ -748,8 +762,20 @@ pub(crate) async fn save(
     {
         return Err(SaveError::Duplicate);
     }
-    let db = &native.db;
-    let mut tx = db.begin().await?;
+    Ok(())
+}
+
+/// Apply validated settings within the caller's vault transaction. Return audit metadata only.
+#[allow(clippy::too_many_lines)]
+pub(crate) async fn save_in(
+    tx: &mut sqlx::PgConnection,
+    user: &str,
+    id: &str,
+    workspace: Option<&str>,
+    config: Option<&Value>,
+    allow_private: bool,
+) -> Result<Value, SaveError> {
+    let conn_id = config.and_then(|c| c.get("id")).and_then(Value::as_str);
     let lock = |key: String| sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))").bind(key);
     lock(format!("vault-api-secret:{user}:{id}"))
         .execute(&mut *tx)
@@ -853,7 +879,6 @@ pub(crate) async fn save(
     if changed.is_none() {
         return Err(SaveError::NotFound);
     }
-    tx.commit().await?;
     let details = match config {
         None => serde_json::json!({ "removed": true }),
         Some(c) => {
@@ -878,9 +903,7 @@ pub(crate) async fn save(
             d
         }
     };
-    super::vault::audit(db, user, "credential_updated", id, Some(details))
-        .await
-        .map_err(|e| SaveError::Unavailable(e.to_string()))
+    Ok(details)
 }
 
 // ── certificate inspection (inspectConnectionCertificate) ───────────────

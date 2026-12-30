@@ -38,26 +38,42 @@ Removing an API connection leaves the secret in the vault.
 
 ### An agent asks for a key
 
-An agent that lacks a key can ask for it with `request_secret`. The web app then
-shows a card with the entry's name and the reason. What you enter goes into your
-vault with a request of its own: it is not part of the chat, the agent's
-context, the notification or the audit log. The agent only learns that the entry
-is there.
+When a session needs a credential, ask it to prepare a vault draft. For
+example, “Read my monthly report. If you need access, prepare a vault draft
+for the reporting service. Only request read access.” Never put a password,
+username or token in the chat.
 
-The request can name the API that the key is for. The card shows its address and
-the allowed methods, and you choose:
+The agent calls `request_secret` with the entry name, reason and public
+settings. **Review vault draft** opens above the conversation. Check the
+address against the service you intended and check whether the allowed
+actions can change or delete data. Decline an unexpected request. The
+agent may have read misleading instructions.
 
-- **Save and allow this API** also stores the connection, as in the steps above
-  and with the same checks. The key is sent to the address on the card, so read
-  it: an agent can be misled by what it has read.
-- **Only save** stores the key without a connection.
-- **Decline** tells the agent that you said no.
+Enter a key or, for a Login, your username and password. Those fields go
+straight to your personal vault. The session receives the outcome and the
+entry or connection name. A saved connection can be used by your authorized
+agents in future sessions. Normal tool and network permissions still apply.
 
-The value can only be entered in the web app. Chat channels and the terminal app
-say that an agent waits for a secret; in a channel you can answer **no**. Never
-send a key in a chat. Entries that exist are not asked for again, except when the
-agent says that the service refused the value; the new one then replaces it. A
-request ends after an hour. Agents of an unattended monitor cannot ask.
+- **Save and allow this API** enables the displayed connection. The agent
+  can continue with `connections__request`. For JSON sign-in, Octipus
+  handles the separate sign-in and refresh calls.
+- **Only save** stores the entry without granting the proposed API access.
+  Replacing a key preserves an existing connection unless you approve a
+  replacement. A Login can be filled by authorized browser tools on its
+  exact site. Use **Save** for drafts without an API.
+- **Review later** clears the fields and leaves a pending request to reopen.
+  **Decline** ends the request without saving. Requests expire after one hour.
+
+Manage entries and remove connections in **Secrets**. A failed connection
+check during saving leaves the draft pending and rolls back the vault write.
+Saving does not test the credentials with the external service.
+
+For developers, specify `loginOrigin` for website sign-in, or supply an
+HTTPS `connection` with `auth.type` set to `login` for HTTP Basic or
+`login-token` with a `loginPath` for JSON sign-in. Never supply private
+field values to the tool. A Login requires a new name. A single secret
+supports explicit replacement. Channel and terminal users enter credentials
+in the web app. Unattended monitors cannot request them.
 
 ### Self-signed or expired HTTPS certificates
 

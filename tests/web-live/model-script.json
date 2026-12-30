@@ -2,6 +2,14 @@
   "models": ["fake-model", "harbour-model"],
   "rules": [
     {
+      "match": { "lastUser": "Connect the harbour login", "tool": "request_secret", "afterTool": false },
+      "reply": { "toolCalls": [{ "name": "request_secret", "arguments": {
+        "name": "harbour-login", "reason": "Read the arrivals report",
+        "connection": { "id": "arrivals", "origin": "https://reports.example.com", "pathPrefix": "/v1", "methods": ["GET"], "auth": { "type": "login" } }
+      } }] }
+    },
+    { "match": { "lastUser": "Connect the harbour login", "afterTool": true, "anyText": "connections__request" }, "reply": { "text": "The arrivals connection is saved." } },
+    {
       "match": { "lastUser": "Fetch the tide table", "tool": "request_secret", "afterTool": false },
       "reply": {
         "toolCalls": [

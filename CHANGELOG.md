@@ -18,6 +18,9 @@ labels reflect blast radius, not contract guarantees.
 
 ### Daily work
 
+- Sessions can prepare a vault draft for a key or a private login. Review
+  the service and permissions, then enter credentials directly in the vault
+  dialog. The session can continue with the approved connection.
 - Searchable Help in the workspace header offers guides for the current page
   and links to the destinations the user can open.
 - Open a practice report from the budget guide in Help. Chat export downloads

@@ -857,6 +857,14 @@ pub(crate) struct LoginOptions<'a> {
     pub(crate) expires: Expiry,
 }
 
+pub(crate) fn login_bundle(origin: &str, username: &str, password: &str, insecure: bool) -> String {
+    json!({
+        "version": 1, "origin": origin, "username": username, "password": password,
+        "allowInsecureHttp": insecure,
+    })
+    .to_string()
+}
+
 /// The Login fields of a write: `name` (new only), `username`, `password`,
 /// `domain`, `allowInsecureHttp`.
 pub(crate) struct LoginInput<'a> {
@@ -1008,11 +1016,7 @@ pub(crate) async fn save_login(
     {
         return Err(LoginError::Invalid);
     }
-    let bundle = json!({
-        "version": 1, "origin": origin, "username": username, "password": password,
-        "allowInsecureHttp": insecure,
-    })
-    .to_string();
+    let bundle = login_bundle(&origin, &username, &password, insecure);
     let ct = sealed(&keys, key_row, &bundle, false)?;
     let mut metadata = old
         .as_ref()

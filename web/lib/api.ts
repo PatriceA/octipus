@@ -181,6 +181,8 @@ class ApiClient {
     }
 
     const apiUrl = getApiUrl();
+    // A redirect must never forward owner-entered vault fields to another server.
+    const vaultDraft = method === 'POST' && /^\/chat\/approvals\/[^/]+\/secret$/.test(path);
     const retryable = !readOptions.once && RETRYABLE_METHODS.has(method);
     let rateRetries = 0;
     const readDeadline = Date.now() + 120_000;
@@ -202,6 +204,7 @@ class ApiClient {
           headers,
           body: body ? JSON.stringify(body) : undefined,
           credentials: 'include',
+          ...(vaultDraft ? { redirect: 'error' as const } : {}),
           ...(keepalive ? { keepalive } : {}),
         });
       } catch (err) {
@@ -246,7 +249,7 @@ class ApiClient {
           if (method === 'GET' && readOptions.retryRateLimit !== false && rateRetries++ < 1 && this.readPauseUntil <= readDeadline) continue;
         }
         // Signing in again and waiting out a limit are not problems to report.
-        if (response.status !== 401 && response.status !== 429) rememberProblem(`${method} ${path.split('?')[0]}: ${response.status} ${error.error || ''}`);
+        if (!vaultDraft && response.status !== 401 && response.status !== 429) rememberProblem(`${method} ${path.split('?')[0]}: ${response.status} ${error.error || ''}`);
         throw new ApiError(error.error || `HTTP ${response.status}`, response.status, retryAfterMs, error);
       }
 

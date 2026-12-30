@@ -542,6 +542,13 @@ pub fn registered_root_tools(lite: bool, modules_on: &[&str]) -> Vec<CatalogTool
         .filter(|t| t.module.as_deref().is_none_or(|m| modules_on.contains(&m)))
         .chain(&v.discovery)
         .chain(&v.meta)
+        // The same private-entry dialog must be available to small chat models.
+        .chain(
+            c.full
+                .meta
+                .iter()
+                .filter(|t| lite && t.name == "request_secret"),
+        )
         .chain(std::iter::once(&v.self_report))
         .cloned()
         .collect()
@@ -1845,13 +1852,12 @@ mod tests {
     fn the_catalog_matches_nodes_root_turn() {
         // runRootAgent's lite lazy path: 142 role tools, list_tools /
         // describe_tool, 8 meta-tools, capabilities. And propose_schedule,
-        // and companion__start_thread, which Node did not have: every count here
-        // is two more than Node's.
-        assert_eq!(registered_root_tools(true, &[]).len(), 155);
+        // companion__start_thread and the private vault draft tool.
+        assert_eq!(registered_root_tools(true, &[]).len(), 156);
         // 26-mcp-tools enables artifacts, people, inbox and channels: Node
         // then counts 186 (19 + 8 + 0 + 6 module tools more).
         let on = ["artifacts", "people", "inbox", "channels"];
-        assert_eq!(registered_root_tools(true, &on).len(), 188);
+        assert_eq!(registered_root_tools(true, &on).len(), 189);
         // Every module's tools: 198 role tools.
         let all = [
             "artifacts",
@@ -1865,7 +1871,7 @@ mod tests {
             "scan-folders",
             "voice",
         ];
-        assert_eq!(registered_root_tools(true, &all).len(), 211);
+        assert_eq!(registered_root_tools(true, &all).len(), 212);
         // Module tools are scriptable: they never change what is advertised.
         assert_eq!(
             advertised_root_tools(&registered_root_tools(true, &all), &[]).len(),
@@ -1876,10 +1882,11 @@ mod tests {
             .map(|t| t.name)
             .collect();
         // Without a skill bundle the two bundle tools stay hidden.
-        assert_eq!(shown.len(), 13, "{shown:?}");
+        assert!(shown.iter().any(|name| name == "request_secret"));
+        assert_eq!(shown.len(), 14, "{shown:?}");
         assert!(!shown.contains(&"read_skill_resource".to_owned()));
         let bundles = advertised_root_tools(&registered_root_tools(true, &[]), &["skill_bundles"]);
-        assert_eq!(bundles.len(), 15);
+        assert_eq!(bundles.len(), 16);
         assert!(
             shown.contains(&"codemode".to_owned()) && !shown.contains(&"remember_this".to_owned())
         );

@@ -903,8 +903,11 @@ export interface SecretRequest {
   reason: string;
   /** The vault has an entry of this name; its value is replaced. */
   replaces: boolean;
+  /** Only public connection settings cross the gateway. */
+  loginOrigin?: string | null;
+  existingOrigin?: string;
   /** The API that the agent wants to call with it (validated by the server). */
-  connection: { id: string; origin: string; pathPrefix: string; methods: string[] } | null;
+  connection: { id: string; origin: string; pathPrefix: string; methods: string[]; auth?: import('./api-connection').ApiConnectionConfig['auth'] } | null;
 }
 
 export interface PendingApproval {

@@ -168,12 +168,12 @@ test('every guide link opens an existing page in a fully enabled personal worksp
   await expect(page.getByLabel('Session list density')).toBeVisible();
   const { help } = await openHelp(page);
   await expect(help.getByText('Set up a missing feature for your installation')).toBeVisible();
-  await expect(help.locator('details')).toHaveCount(13);
+  await expect(help.locator('details')).toHaveCount(14);
   for (const summary of await help.locator('summary').all()) await summary.click();
   const hrefs = await help.getByRole('link').evaluateAll(links => [...new Set(links.map(link => link.getAttribute('href') ?? ''))].sort());
   expect(hrefs).toEqual([
     '/agents/history', '/agents/triggers', '/cases', '/chat', '/contacts', '/documents', '/email', '/hooks', '/knowledge',
-    '/models', '/notifications', '/onboarding?view=examples&task=finance', '/permissions', '/records', '/settings?tab=environments', '/settings?tab=health',
+    '/models', '/notifications', '/onboarding?view=examples&task=finance', '/permissions', '/records', '/secrets', '/settings?tab=environments', '/settings?tab=health',
     '/settings?tab=integrations', '/settings?tab=mailboxes', '/settings?tab=modules', '/settings?tab=security', '/topics',
   ]);
   await help.getByRole('button', { name: 'Close Help' }).click();
