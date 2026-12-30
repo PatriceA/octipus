@@ -124,6 +124,8 @@ connection was paused, Octipus was restarted), nobody knows whether it was done.
 The same holds for an error that does not come from the tool itself, such as one of
 a gateway in front of the server. Only an error that says that the request was not
 understood counts as failed, and an answer of the tool that says so.
+**Failed** does not prove that nothing changed: a tool can do a part and then
+answer with an error. Look in the system itself if it matters.
 Octipus never sends it again by itself. The change is marked as unclear and the
 other changes of that connection wait. An owner or editor looks in the system
 itself and notes on the page whether it was done. The requester gets a notification,
@@ -132,7 +134,8 @@ and their agent learns it too.
 **Times.** A change waits a week for an answer; an owner sets 1 to 720 hours under
 **Edit**. While a connection is paused, approved changes wait until it is on again,
 at most an hour after the approval. No call is sent later than that, also after a
-restart of Octipus. A member can have 20 open changes for a
+restart of Octipus. The hour also runs while an approved change waits behind an
+unclear one, so clear that up soon. A member can have 20 open changes for a
 connection.
 
 What to know:
