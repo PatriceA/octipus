@@ -1298,6 +1298,21 @@ fn array(b: &Map<String, Value>, key: &str) -> Option<String> {
     b.get(key).map(Value::to_string)
 }
 
+/// Whether `ws` is `user`'s own personal workspace, which then stays so until
+/// the end of the transaction: a deletion or a change of owner waits, or was
+/// first and the answer is no.
+async fn held(tx: &mut sqlx::PgConnection, user: &str, ws: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, i32>(
+        "SELECT 1 FROM workspaces WHERE id = $1::uuid AND user_id = $2::uuid AND kind = 'personal'
+          FOR SHARE",
+    )
+    .bind(ws)
+    .bind(user)
+    .fetch_optional(tx)
+    .await
+    .map(|row| row.is_some())
+}
+
 /// `POST /api/skills`: a custom skill of the user, for everything or for one
 /// workspace (`workspaceId`); created in person it is locked against learning
 /// patches (`ownerEditedAt`).
@@ -1313,8 +1328,9 @@ pub(crate) async fn create_skill(
         // Node answers 200 here.
         return Ok(Reply::ok(json!({ "error": "Not authenticated" })));
     };
+    let mut tx = state.db()?.begin().await?;
     if let Some(ws) = ws
-        && !owned(state.db()?, &user.id, ws).await?
+        && !held(&mut tx, &user.id, ws).await?
     {
         return Ok(status(StatusCode::NOT_FOUND, "Workspace not found"));
     }
@@ -1340,8 +1356,9 @@ pub(crate) async fn create_skill(
     .bind(&user.id)
     .bind(principal.is_in_person_write())
     .bind(ws)
-    .fetch_one(state.db()?)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(Reply::ok(rows(&[row])?.remove(0)))
 }
 
@@ -1422,20 +1439,18 @@ pub(crate) async fn update_skill(
                 "Only its owner can choose where a skill applies",
             ));
         }
-        if let Some(ws) = to {
-            if is_system || shared {
-                return Ok(status(
-                    StatusCode::CONFLICT,
-                    "A shared skill applies to every workspace. Set it to Always for one workspace instead.",
-                ));
-            }
-            if !owned(state.db()?, &user.id, ws).await? {
-                return Ok(status(StatusCode::NOT_FOUND, "Workspace not found"));
-            }
+        if to.is_some() && (is_system || shared) {
+            return Ok(status(
+                StatusCode::CONFLICT,
+                "A shared skill applies to every workspace. Set it to Always for one workspace instead.",
+            ));
         }
     }
     let mut tx = state.db()?.begin().await?;
     if let Some(Some(ws)) = moved {
+        if !held(&mut tx, &user.id, ws).await? {
+            return Ok(status(StatusCode::NOT_FOUND, "Workspace not found"));
+        }
         // Choices made where it no longer applies go with the move.
         sqlx::query(
             "DELETE FROM skill_selections c WHERE c.skill_id = $1 AND (c.workspace_id <> $2::uuid
@@ -1550,7 +1565,8 @@ pub(crate) async fn delete_skill(
 }
 
 /// `GET /api/skills/topics?topic&skillId`: every assignment (an empty filter
-/// is none), for a non-admin only those of skills they see.
+/// is none), for a non-admin only those of skills they see. An administrator
+/// sees other people's too, but of their own skills only those reached here.
 pub(crate) async fn topics(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
@@ -1591,9 +1607,21 @@ pub(crate) async fn topics(
     }
     let texts: Vec<String> = query.fetch_all(state.db()?).await?;
     let mut assignments = rows(&texts)?;
-    if !principal.is_admin() {
+    let ws = reach(&principal, raw.as_deref());
+    if principal.is_admin() {
+        let hidden: HashSet<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT s.id FROM skills s WHERE s.user_id = $1::uuid AND NOT ({})",
+            workspace_rule("s.workspace_id", "$2")
+        )))
+        .bind(&user.id)
+        .bind(&ws)
+        .fetch_all(state.db()?)
+        .await?
+        .into_iter()
+        .collect();
+        assignments.retain(|a| a["skillId"].as_str().is_none_or(|id| !hidden.contains(id)));
+    } else {
         // Another user's private skill stays invisible, name included.
-        let ws = reach(&principal, raw.as_deref());
         let visible: HashSet<String> = all_skills(&state, &snap, Some(&user.id), ws.as_deref())
             .await?
             .iter()

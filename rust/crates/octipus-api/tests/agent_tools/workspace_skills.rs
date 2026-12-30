@@ -613,6 +613,15 @@ async fn no_agent_of_another_workspace_reads_of_a_skill() {
         assert!(!prompt.contains("Lantern a"), "{name}: {prompt}");
     }
 
+    // A worker started by itself follows its chat as well.
+    for (chat, ws, mark, _, always) in &cases {
+        let mark = format!("WORKER-{mark}");
+        let body = json!({"sessionId": chat, "model": "chat-model", "message": mark, "systemPrompt": "You work."});
+        ok(&app, ws, "POST", "/api/agents", body).await;
+        let prompt = child_prompt(&fake, &mark).await;
+        assert_eq!(named(&prompt, "TEXT-"), *always, "{mark}: {prompt}");
+    }
+
     // A vendor CLI gets both on its command line; its list is kept for a
     // minute, for each workspace.
     let claude = FakeClaude::new(&pool).await;
@@ -871,6 +880,98 @@ async fn the_skills_of_a_workspace_share_its_fate() {
     .await
     .unwrap();
     assert_eq!(left, [None]);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// An administrator sees the topics of everybody's skills, but of their own
+/// only those of the skills that are there in the workspace.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_administrators_topics_follow_the_workspace() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    seed(&pool, &fake, root.path()).await;
+    places(&pool).await;
+    exec(
+        &pool,
+        &format!(
+            "UPDATE users SET is_admin = true WHERE id = '{ALICE}';
+             UPDATE kv_store SET value = replace(value::text, '\"isAdmin\":false', '\"isAdmin\":true');
+             INSERT INTO skill_topic_assignments (skill_id, topic) SELECT id, 'coding' FROM skills;"
+        ),
+    )
+    .await;
+    let app = router(whole(&pool));
+    for (ws, query, seen) in [
+        (WS_A, "", vec!["a", "9", "7", "sys"]),
+        (WS_B, "?topic=coding", vec!["b", "9", "7", "sys"]),
+        (WS_B, "?skillId=skill-a", vec![]),
+        (WS_B, "?allWorkspaces=true", vec!["a", "b", "9", "7", "sys"]),
+    ] {
+        let (status, body) = get(&app, ws, &format!("/api/skills/topics{query}")).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(named(&body, "skill-"), seen, "{ws} {query}: {body}");
+    }
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A skill made or moved while its workspace is being deleted waits for the
+/// deletion, and then the workspace is not there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_skill_goes_into_a_workspace_that_is_being_deleted() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    seed(&pool, &fake, root.path()).await;
+    places(&pool).await;
+    let app = router(whole(&pool));
+    let mut deletion = pool.begin().await.unwrap();
+    sqlx::query("UPDATE workspaces SET kind = 'deleting' WHERE id = $1::uuid")
+        .bind(WS_B)
+        .execute(&mut *deletion)
+        .await
+        .unwrap();
+    let ask = |method: &'static str, path: &'static str| {
+        let app = app.clone();
+        let body = json!({"name": "Late", "description": "d", "content": "c", "workspaceId": WS_B});
+        tokio::spawn(async move { request(&app, method, path, body).await })
+    };
+    let made = ask("POST", "/api/skills");
+    let moved = ask("PATCH", "/api/skills/skill-9");
+    // Both wait for the row.
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if waiting == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("both requests wait");
+    deletion.commit().await.unwrap();
+    for answer in [made, moved] {
+        let (status, said) = answer.await.unwrap();
+        assert_eq!(status, StatusCode::NOT_FOUND, "{said}");
+        assert_eq!(said["error"], "Workspace not found");
+    }
+    let late: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM skills WHERE name = 'Late' OR (id = 'skill-9' AND workspace_id IS NOT NULL)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(late, 0);
     drop(fake);
     pool.close().await;
     drop(pg);
