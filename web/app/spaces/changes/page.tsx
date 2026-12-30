@@ -205,7 +205,7 @@ function CallView({ call, index, open }: { call: Call; index: number; open: bool
             <p className="text-[12px] text-on-surface-variant">Asked with:</p>
             <Exact text={call.check.arguments ?? '{}'} label={`Arguments of the check of call ${index + 1}`} whole={open} />
             <p className="text-[12px] text-on-surface-variant">Answer:</p>
-            <Exact text={call.check.before ?? ''} label={`Entry before call ${index + 1}`} />
+            <Exact text={call.check.before ?? ''} label={`Entry before call ${index + 1}`} whole={open} />
           </div>
         </details>
       ) : (

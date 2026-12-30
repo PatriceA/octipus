@@ -127,11 +127,13 @@ for (const [name, width, height] of [['desktop', 1280, 900], ['phone', 360, 780]
     await page.setViewportSize({ width, height });
     const body = `Hello${' '.repeat(5_000)}${'all is well '.repeat(2_000)}`;
     await open(page, '?change=x1', change({
-      calls: [call({ arguments: JSON.stringify({ body, deep: { list: ['a'] }, zz_recipient: 'mallory' }, null, 2) })],
+      calls: [call({ arguments: JSON.stringify({ body, deep: { list: ['a'] }, zz_recipient: 'mallory' }, null, 2),
+        check: { tool: 'get', arguments: '{}', before: `Now${' '.repeat(50)}\n${'as it was\n'.repeat(100)}LAST OF THE ENTRY` } })],
       reason: `Harmless${'\n'.repeat(300)}${'really harmless\n'.repeat(100)}LAST LINE`,
     }));
     await expect(page.getByRole('button', { name: 'Approve and run' })).toBeEnabled();
-    for (const [label, last, gap] of [['Arguments of call 1', '"zz_recipient": "mallory"', '⟨5000 spaces⟩'], ['Reason', 'LAST LINE', '⟨299 blank lines⟩']]) {
+    for (const [label, last, gap] of [['Arguments of call 1', '"zz_recipient": "mallory"', '⟨5000 spaces⟩'], ['Reason', 'LAST LINE', '⟨299 blank lines⟩'],
+      ['Entry before call 1', 'LAST OF THE ENTRY', '⟨50 spaces⟩']]) {
       const text = page.getByLabel(label, { exact: true });
       await expect(text).toContainText(last);
       await expect(text).toContainText(gap);
@@ -150,7 +152,7 @@ for (const [name, width, height] of [['desktop', 1280, 900], ['phone', 360, 780]
       expect(box.tall, label).toBeGreaterThan(1_000);
     }
     await expect(page.getByLabel('Arguments of call 1')).toContainText('{\n  "body"');
-    await expect(page.getByText('This text has long gaps.')).toHaveCount(2);
+    await expect(page.getByText('This text has long gaps.')).toHaveCount(3);
   });
 }
 
