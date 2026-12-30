@@ -109,6 +109,13 @@ test('hidden characters and foreign letters cannot disguise what is sent', async
   await expect(page.getByText('Nothing checks whether somebody else has changed this entry')).toBeVisible();
 });
 
+test('a gap cannot be imitated, and blank braille is not an empty place', async ({ authenticatedPage: page }) => {
+  await open(page, '?change=x1', change({ calls: [call({ arguments: '{\n  "text": "a⟨40 spaces⟩b\u2800\u2800c"\n}' })] }));
+  await expect(page.getByLabel('Arguments of call 1')).toHaveText('{\n  "text": "a\\u{27e8}40 spaces⟩b\\u{2800}\\u{2800}c"\n}');
+  await expect(page.getByText('This text has hidden or unusual characters.')).toHaveCount(1);
+  await expect(page.getByText('This text has long gaps.')).toHaveCount(0);
+});
+
 test('names of tools and why a change ended hide nothing either', async ({ authenticatedPage: page }) => {
   await open(page, '?change=x1', change({
     requester: { id: 'cora-id', name: 'co\u200bra' }, connection: { id: 'c1', name: 'Pla\u200bnts' },

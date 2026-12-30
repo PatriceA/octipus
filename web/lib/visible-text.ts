@@ -1,5 +1,8 @@
-/** What takes no visible place or changes how the text around it is shown; a line break and a space are kept. */
-const HIDDEN = /[\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Cs}\p{Default_Ignorable_Code_Point}]|(?!\n)\p{Cc}|(?! )\p{Zs}/gu;
+/**
+ * What takes no visible place or changes how the text around it is shown; a line break and a space are kept.
+ * Blank braille is one more blank. ⟨ is how a gap is written out, so that nobody else can write one.
+ */
+const HIDDEN = /[\u2800⟨\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Cs}\p{Default_Ignorable_Code_Point}]|(?!\n)\p{Cc}|(?! )\p{Zs}/gu;
 /** A word with Latin letters next to Cyrillic or Greek ones, which can look the same. */
 const MIXED = /(?=\p{L}*\p{Script=Latin})(?=\p{L}*[\p{Script=Cyrillic}\p{Script=Greek}])\p{L}+/u;
 /** Four blank lines or more, or 33 spaces or more; up to 64 at the start of a line are an indent. */
