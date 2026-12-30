@@ -248,8 +248,8 @@ fn offers_schedules(messages: &mut [Value]) {
     more(&mut prompt["tokens"], 21);
 }
 
-/// The lite catalog also advertises request_secret. Its schema takes third
-/// place by size, moving collect_children into the grouped tools.
+/// The lite catalog also advertises `request_secret`. Its schema takes third
+/// place by size, moving `collect_children` into the grouped tools.
 fn offers_vault_drafts(messages: &mut [Value]) {
     let c = messages
         .iter_mut()
