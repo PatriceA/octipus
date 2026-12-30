@@ -96,7 +96,7 @@ async fn webhook_forwarded_answered_refused_and_limited() {
             let rows = ingress_rows(&http, &base, &home).await;
             let row = &rows[0]["body"];
             assert_eq!(row["method"], "POST");
-            assert_eq!(row["path"], "/api/webhooks/github");
+            assert_eq!(row["path"], "/api/webhooks/git%2Dhub", "raw path");
             assert_eq!(row["query"], "x=1");
             assert_eq!(row["client_ip"], "127.0.0.1");
             let headers: Vec<(String, String)> =
@@ -124,7 +124,7 @@ async fn webhook_forwarded_answered_refused_and_limited() {
         }
     });
     let res = http
-        .post(format!("{inbound}/api/webhooks/github?x=1"))
+        .post(format!("{inbound}/api/webhooks/git%2Dhub?x=1"))
         .header("x-hub-signature-256", &signature)
         .header("authorization", "Bearer hook")
         .header("cookie", "session=secret")
@@ -134,6 +134,8 @@ async fn webhook_forwarded_answered_refused_and_limited() {
         .unwrap();
     assert_eq!(res.status(), 201);
     assert_eq!(res.headers()["content-type"], "application/json");
+    assert_eq!(res.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(res.headers()["content-security-policy"], "sandbox");
     assert!(res.headers().get("set-cookie").is_none());
     assert_eq!(res.text().await.unwrap(), r#"{"ok":true}"#);
     let seq = instance.await.unwrap();
@@ -147,6 +149,14 @@ async fn webhook_forwarded_answered_refused_and_limited() {
         .await
         .unwrap();
     assert_eq!(foreign.status(), 404);
+    let informational = http
+        .post(format!("{base}/v1/ingress/reply"))
+        .bearer_auth(&home)
+        .json(&json!({"seq": seq, "status": 101}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(informational.status(), 400);
 
     // Not allow-listed, or an unknown slug: 404 and nothing queued.
     let queued = || async {
@@ -159,16 +169,22 @@ async fn webhook_forwarded_answered_refused_and_limited() {
     for url in [
         format!("{inbound}/api/admin/relay"),
         format!("{inbound}/api/webhooks/%2e%2e/admin"),
+        format!("{inbound}/api/webhooks/.%09./.%09./api/admin/x"),
+        format!("{inbound}/api/webhooks/%0a"),
+        format!("{inbound}/api/webhooks/%0D"),
+        format!("{inbound}/api/webhooks/a%2Fb"),
+        format!("{inbound}/api/webhooks/a%5cb"),
+        format!("{inbound}/api/webhooks/.%2E/x"),
         format!("{base}/in/nope/api/webhooks/github"),
     ] {
         assert_eq!(http.post(url).send().await.unwrap().status(), 404);
     }
     assert_eq!(queued().await, before);
 
-    // Over 1 MiB: 413.
+    // Over 256 KiB: 413.
     let big = http
         .post(format!("{inbound}/api/webhooks/github"))
-        .body(vec![b'a'; 1024 * 1024 + 1])
+        .body(vec![b'a'; 256 * 1024 + 1])
         .send()
         .await
         .unwrap();
@@ -210,6 +226,37 @@ async fn webhook_forwarded_answered_refused_and_limited() {
         .await
         .unwrap();
     assert_eq!(full.status(), 429);
+
+    // A poll answer holds at most 4 MiB of bodies (and always one row).
+    let id: String = sqlx::query_scalar("SELECT id::text FROM instances WHERE name = 'home'")
+        .fetch_one(&relay.db)
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        octipus_relay::enqueue(&relay.db, &id, "raw", &vec![0u8; 3 * 1024 * 1024])
+            .await
+            .unwrap();
+    }
+    let polled: Value = http
+        .get(format!("{base}/v1/poll?timeout=0"))
+        .bearer_auth(&home)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let kinds: Vec<&str> = polled["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds.iter().filter(|k| **k == "raw").count(),
+        1,
+        "{kinds:?}"
+    );
 
     // DELETE retires the slug; the next one differs.
     let res = http

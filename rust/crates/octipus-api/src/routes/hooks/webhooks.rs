@@ -1044,6 +1044,20 @@ mod tests {
 
     use super::*;
 
+    /// A relay replay's mark (and the sender address it vouched for) is gone
+    /// before a hook records the request headers.
+    #[test]
+    fn hook_records_never_hold_the_relay_replay_mark() {
+        let mut replayed = HeaderMap::new();
+        crate::hosted_relay::mark_replay_for_test(&mut replayed, "203.0.113.7");
+        replayed.insert("x-hub-signature-256", HeaderValue::from_static("sha256=ab"));
+        crate::hosted_relay::strip_replay(&mut replayed);
+        let record = header_record(&replayed);
+        assert!(!record.contains_key("x-octipus-relay"));
+        assert!(!record.contains_key("x-forwarded-for"));
+        assert!(record.contains_key("x-hub-signature-256"));
+    }
+
     fn sign(body: &[u8], secret: &str) -> String {
         let mut mac =
             Hmac::<Sha256>::new_from_slice(secret.as_bytes()).unwrap_or_else(|e| panic!("{e}"));

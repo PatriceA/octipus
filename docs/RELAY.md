@@ -133,27 +133,45 @@ the address; turning it on again gives a new one, so senders need updating.
 | `api/channels/teams/webhook` | Microsoft Teams (Bot Framework) |
 | `api/voice/webhook/<provider>` | Voice call webhooks |
 
-Anything else answers `404` and is not queued; Octipus checks the same list
-again before it replays a request. The relay forwards the method, path,
-query, body (byte for byte, so signatures still verify) and headers, except
-hop-by-hop headers, `Host`, `Cookie`, `Forwarded`, `X-Forwarded-*`,
-`X-Real-IP` and `CF-*`. `Authorization` is forwarded, because incoming hooks
-take bearer secrets. The sender's address (Cloudflare's `CF-Connecting-IP`)
-travels with the request. Your install still checks every signature (HMAC,
-Meta, Twilio, Bot Framework tokens) itself, so the relay cannot forge a call.
+The path is checked as the sender wrote it, still percent-encoded: only
+plain path characters and escapes of printable characters other than `.`,
+`/` and `\` pass, and no segment may be empty, `.` or `..`. Anything else
+answers `404` before the body is read and is not queued. Octipus checks the
+same rules again, and that the address it is about to call still has that
+exact path, before it replays a request. The relay forwards the method, the
+raw path, the query, the body (byte for byte, so signatures still verify) and
+headers, except hop-by-hop headers, `Host`, `Cookie`, `Forwarded`,
+`X-Forwarded-*`, `X-Real-IP` and `CF-*`. The sender's address travels with
+the request: the TCP peer, or Cloudflare's `CF-Connecting-IP` when the relay
+runs with `RELAY_BEHIND_CLOUDFLARE=1`. Your install still checks every
+signature (HMAC, Meta, Twilio, Bot Framework tokens) itself, so the relay
+cannot forge a call.
+
+`Authorization` is forwarded, because incoming hooks take bearer secrets. Such
+secrets, and any other secret a sender puts in headers or the body, are stored
+at the relay with the request until your install fetches it, and at most one
+hour. Answers from `/in/…` carry `X-Content-Type-Options: nosniff` and
+`Content-Security-Policy: sandbox`, so nothing in them runs on the relay's
+site.
 
 **How it is answered.** Octipus fetches the request from its queue, replays
 it against its own listener (`API_HOST`/`API_PORT`, 8 seconds at most) and
-posts the answer back. The sender gets that answer when it arrives within 10
-seconds, which covers the verification requests of Meta and Teams while the
-install is online. Otherwise the sender gets `202 {"queued": true}` and the
-request is still handled when the install fetches it (within 24 hours).
-Replies drop hop-by-hop headers and `Set-Cookie`.
+posts the answer back. Up to four webhooks are replayed at a time; other
+queue messages keep their order. The sender gets the answer when it arrives
+within 10 seconds, which covers the verification requests of Meta and Teams
+while the install is online. Otherwise, and when 64 senders are already
+waiting at the relay, the sender gets `202 {"queued": true}` and the request
+is still handled if the install fetches it within 15 minutes; older requests,
+and requests that arrive while `relay.ingress` is off, are dropped without a
+replay (the relay deletes them after an hour anyway). Answers drop hop-by-hop
+headers and `Set-Cookie`, and an answer over 1 MiB reaches the sender as
+`502` without a body.
 
 The replay comes from this machine, marked with a secret that changes on
 every start, so Octipus takes the sender's address from it for rate limits
-and logs; for any other request `X-Forwarded-For` is trusted only from
-`security.trustedProxies`, as before.
+and logs, then removes the mark and that `X-Forwarded-For` before any route,
+hook or plugin sees the request. For any other request `X-Forwarded-For` is
+trusted only from `security.trustedProxies`, as before.
 
 **Delivered at least once.** A request can be replayed twice, for example
 after a crash between handling and acknowledging it. Webhook hooks skip
@@ -163,11 +181,15 @@ and webhook UUIDs, `Svix-Id`, `Webhook-Id`, `Idempotency-Key`). WhatsApp,
 Teams, voice and incoming hooks without such a header have no such check; a
 repeat is rare, but it can run twice.
 
-**Limits.** 1 MiB per request body (`413`) and per answer; 60 requests a
-minute per install (`limits.ingress_per_min`) and at most 500 waiting
-requests (`limits.ingress_depth`, separate from the Telegram queue); past
-either the sender gets `429`, and senders retry. The relay never logs bodies
-or headers.
+**Limits.** 256 KiB per request body (`413`) and 1 MiB per answer; 120
+requests a minute per sender address, checked before the address is looked
+up; 60 requests a minute per install (`limits.ingress_per_min`); at most 500
+waiting requests (`limits.ingress_depth`) and 32 MiB of them, separate from
+the Telegram queue. Past a limit the sender gets `429`, and senders retry.
+One poll answer holds at most 4 MiB of messages. The relay never logs bodies
+or headers. If the address is abused (it is the only secret in it), turn
+`relay.ingress` off and on again: the old address stops working and the new
+one differs, so senders need the new one.
 
 **Not covered.** Live voice media streams (`wss`) do not pass through the
 relay, and the media stream address is built from `voice.publicUrl`, so voice

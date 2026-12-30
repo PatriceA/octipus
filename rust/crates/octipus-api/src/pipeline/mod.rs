@@ -722,6 +722,7 @@ async fn before(
         .ok()
         .and_then(|list| client_ip::client_ip(&facts.headers, facts.peer, &list));
     req.extensions_mut().insert(ClientAddr(addr));
+    crate::hosted_relay::strip_replay(req.headers_mut());
     req.extensions_mut().insert(principal.clone());
     Ok(next.run(req).await)
 }

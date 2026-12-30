@@ -42,6 +42,11 @@ const MIN_POLL: Duration = Duration::from_millis(250);
 const KV_INGRESS: &str = "hosted_relay:ingress_url";
 /// A replayed webhook gets this long; the sender waits 10 s at the relay.
 const REPLAY_TIMEOUT: Duration = Duration::from_secs(8);
+/// Webhooks replayed at once.
+const INGRESS_CONCURRENCY: usize = 4;
+/// Older webhooks are dropped: their sender got 202 long ago and may have
+/// retried already.
+const STALE: Duration = Duration::from_mins(15);
 /// The relay refuses larger replies.
 const MAX_REPLY: usize = 1024 * 1024;
 /// The public webhook routes a relay row may replay (`pipeline/guards.rs`),
@@ -209,15 +214,8 @@ async fn run(weak: Weak<AppState>) {
                 let Some(state) = weak.upgrade() else {
                     return;
                 };
-                let (last, mut stuck) = (after, None);
-                for row in &rows {
-                    // At-least-once: a row is acknowledged only once handled.
-                    if !dispatch(&state, &e, &http, row).await {
-                        stuck = Some(row["kind"].as_str().unwrap_or_default().to_owned());
-                        break;
-                    }
-                    after = after.max(row["seq"].as_i64().unwrap_or(after));
-                }
+                let last = after;
+                let stuck = handle(&state, &e, &http, &rows, &mut after).await;
                 if after != last
                     && let Ok(db) = state.db()
                     && let Err(err) = octipus_db::kv::set(db, KV_AFTER, &after.to_string(), 0).await
@@ -247,6 +245,40 @@ async fn run(weak: Weak<AppState>) {
             return;
         }
     }
+}
+
+/// Handles a poll's rows, moving `after` past each one handled; the kind
+/// of the row nothing handles, which stops the batch there. Webhooks run up
+/// to [`INGRESS_CONCURRENCY`] at a time; every other row in order, after the
+/// webhooks queued before it.
+async fn handle(
+    state: &AppState,
+    e: &Enrollment,
+    http: &reqwest::Client,
+    rows: &[Value],
+    after: &mut i64,
+) -> Option<String> {
+    let live = match state.native.as_ref() {
+        Some(native) => setting(native, "relay.ingress").await == Some(Value::Bool(true)),
+        None => false,
+    };
+    let mut webhooks = Vec::new();
+    for row in rows {
+        if row["kind"] == "ingress" {
+            webhooks.push(row);
+            continue;
+        }
+        let done = ingress_batch(state.env(), e, http, &mut webhooks, live).await;
+        *after = (*after).max(done.unwrap_or(*after));
+        // At-least-once: a row is acknowledged only once handled.
+        if !dispatch(state, row).await {
+            return Some(row["kind"].as_str().unwrap_or_default().to_owned());
+        }
+        *after = (*after).max(row["seq"].as_i64().unwrap_or(*after));
+    }
+    let done = ingress_batch(state.env(), e, http, &mut webhooks, live).await;
+    *after = (*after).max(done.unwrap_or(*after));
+    None
 }
 
 /// No redirects: the token must only ever go to the relay's own address.
@@ -297,17 +329,13 @@ async fn poll_once(http: &reqwest::Client, e: &Enrollment, after: i64) -> Result
 /// the batch there (the row stays unacknowledged). Handlers are idempotent:
 /// delivery is at least once. Never log bodies. `telegram` rows never come
 /// here: the Telegram adapter fetches them with `getUpdates`.
-async fn dispatch(state: &AppState, e: &Enrollment, http: &reqwest::Client, row: &Value) -> bool {
+async fn dispatch(state: &AppState, row: &Value) -> bool {
     let Ok(db) = state.db() else {
         return false;
     };
     let done = match row["kind"].as_str().unwrap_or_default() {
         "link" => telegram_link(db, &row["body"]).await,
         "unlink" => telegram_unlink(db, &row["body"]).await,
-        "ingress" => {
-            ingress(state.env(), e, http, row).await;
-            return true;
-        }
         _ => return false,
     };
     done.inspect_err(|err| tracing::warn!(%err, "hosted relay: row not handled"))
@@ -324,13 +352,6 @@ async fn sync_ingress(
 ) -> Result<(), String> {
     let url = format!("{}/v1/ingress", e.url);
     if !on {
-        if octipus_db::kv::get(db, KV_INGRESS)
-            .await
-            .map_err(|err| err.to_string())?
-            .is_none()
-        {
-            return Ok(());
-        }
         let res = http
             .delete(url)
             .bearer_auth(&e.token)
@@ -373,6 +394,23 @@ fn replay_secret() -> &'static str {
     SECRET.get_or_init(|| octipus_security::crypto::generate_token::<32>().unwrap_or_default())
 }
 
+/// Removes the replay mark, and the `X-Forwarded-For` it vouched for, once
+/// the pipeline has taken the client address: no handler, hook record,
+/// plugin or prompt sees the secret.
+pub(crate) fn strip_replay(headers: &mut HeaderMap) {
+    if replayed_sender(headers).is_some() {
+        headers.remove("x-forwarded-for");
+    }
+    headers.remove("x-octipus-relay");
+}
+
+/// Marks `headers` as a replay from `ip`, as [`replay`] does.
+#[cfg(test)]
+pub(crate) fn mark_replay_for_test(headers: &mut HeaderMap, ip: &str) {
+    headers.insert("x-octipus-relay", replay_secret().parse().unwrap());
+    headers.insert("x-forwarded-for", ip.parse().unwrap());
+}
+
 /// The original sender's address of a relay replay, from its
 /// `X-Forwarded-For`; `None` for every other request, so the header cannot
 /// be spoofed past `security.trustedProxies`.
@@ -392,11 +430,41 @@ pub(crate) fn replayed_sender(headers: &HeaderMap) -> Option<String> {
     Some(ip.to_string())
 }
 
+/// The relay's path check again, on the raw (still percent-encoded) path:
+/// only plain path bytes and `%XX` escapes of printable ASCII other than
+/// `.`, `/` and `\` pass, no segment is empty, `.` or `..`, and the path is
+/// under [`INGRESS_PATHS`].
 fn replayable(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    !lower.contains("..")
-        && !lower.contains("%2e")
-        && !lower.contains('\\')
+    let b = path.as_bytes();
+    if b.first() != Some(&b'/') {
+        return false;
+    }
+    let mut i = 1;
+    while i < b.len() {
+        match b[i] {
+            b'%' => {
+                let hex = |c: u8| char::from(c).to_digit(16);
+                let (Some(hi), Some(lo)) = (
+                    b.get(i + 1).and_then(|&c| hex(c)),
+                    b.get(i + 2).and_then(|&c| hex(c)),
+                ) else {
+                    return false;
+                };
+                let c = hi * 16 + lo;
+                if !(0x20..0x7f).contains(&c) || matches!(c, 0x2e | 0x2f | 0x5c) {
+                    return false;
+                }
+                i += 3;
+                continue;
+            }
+            c if c.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@/".contains(&c) => {}
+            _ => return false,
+        }
+        i += 1;
+    }
+    path[1..]
+        .split('/')
+        .all(|s| !s.is_empty() && s != "." && s != "..")
         && INGRESS_PATHS.iter().any(|p| {
             if p.ends_with('/') {
                 path.len() > p.len() && path.starts_with(p)
@@ -406,7 +474,9 @@ fn replayable(path: &str) -> bool {
         })
 }
 
-fn hop_by_hop(name: &str) -> bool {
+/// Headers that do not pass: hop-by-hop and `Set-Cookie` both ways; towards
+/// the listener also the address headers this install sets itself.
+fn dropped(name: &str, reply: bool) -> bool {
     matches!(
         name,
         "connection"
@@ -419,7 +489,37 @@ fn hop_by_hop(name: &str) -> bool {
             | "transfer-encoding"
             | "upgrade"
             | "content-length"
-    )
+            | "set-cookie"
+    ) || (!reply
+        && matches!(
+            name,
+            "host" | "cookie" | "x-forwarded-for" | "x-real-ip" | "forwarded" | "x-octipus-relay"
+        ))
+}
+
+/// Replays the collected `ingress` rows, a few at a time, and returns the
+/// highest seq among them. With `relay.ingress` off they are dropped.
+async fn ingress_batch(
+    env: &octipus_core::config::Env,
+    e: &Enrollment,
+    http: &reqwest::Client,
+    rows: &mut Vec<&Value>,
+    live: bool,
+) -> Option<i64> {
+    use futures_util::StreamExt;
+    let last = rows.iter().filter_map(|r| r["seq"].as_i64()).max();
+    if live {
+        futures_util::stream::iter(rows.drain(..))
+            .for_each_concurrent(INGRESS_CONCURRENCY, |row| ingress(env, e, http, row))
+            .await;
+    } else if !rows.is_empty() {
+        tracing::info!(
+            count = rows.len(),
+            "hosted relay: relay.ingress is off; webhooks dropped"
+        );
+        rows.clear();
+    }
+    last
 }
 
 /// An `ingress` row: replays the webhook against this install's own
@@ -432,6 +532,13 @@ async fn ingress(
     http: &reqwest::Client,
     row: &Value,
 ) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    if now.saturating_sub(row["body"]["queued_at"].as_u64().unwrap_or(0)) > STALE.as_secs() {
+        tracing::info!("hosted relay: webhook older than 15 minutes dropped");
+        return;
+    }
     let (status, headers, body) = replay(env, http, &row["body"]).await;
     let res = http
         .post(format!("{}/v1/ingress/reply", e.url))
@@ -476,15 +583,18 @@ async fn replay(env: &octipus_core::config::Env, http: &reqwest::Client, b: &Val
     if let Some(q) = b["query"].as_str().filter(|q| !q.is_empty()) {
         url = format!("{url}?{q}");
     }
+    // What is sent is what was checked: the parsed URL keeps the path as is.
+    let Ok(url) = reqwest::Url::parse(&url) else {
+        return refuse(400);
+    };
+    if url.path() != path || !replayable(url.path()) {
+        return refuse(404);
+    }
     let mut req = http.request(method, url).timeout(REPLAY_TIMEOUT).body(body);
     for pair in b["headers"].as_array().into_iter().flatten() {
         if let (Some(n), Some(v)) = (pair[0].as_str(), pair[1].as_str()) {
             let n = n.to_ascii_lowercase();
-            let ours = matches!(
-                n.as_str(),
-                "host" | "x-forwarded-for" | "x-real-ip" | "forwarded" | "x-octipus-relay"
-            );
-            if !hop_by_hop(&n) && !ours {
+            if !dropped(&n, false) {
                 req = req.header(n, v);
             }
         }
@@ -501,7 +611,7 @@ async fn replay(env: &octipus_core::config::Env, http: &reqwest::Client, b: &Val
     let headers = res
         .headers()
         .iter()
-        .filter(|(n, _)| !hop_by_hop(n.as_str()) && n.as_str() != "set-cookie")
+        .filter(|(n, _)| !dropped(n.as_str(), true))
         .filter_map(|(n, v)| Some((n.as_str().to_owned(), v.to_str().ok()?.to_owned())))
         .collect();
     match res.bytes().await {
@@ -1090,6 +1200,7 @@ mod tests {
     /// An `ingress` row is replayed against the install's own listener with
     /// the sender's address, and the answer goes to the (fake) relay.
     #[tokio::test]
+    #[allow(clippy::too_many_lines)] // one scenario, in order
     async fn an_ingress_row_is_replayed_and_answered() {
         use axum::http::HeaderMap;
         let local = axum::Router::new().route(
@@ -1146,9 +1257,14 @@ mod tests {
             token: "tok".into(),
         };
         let http = client(Duration::from_secs(10)).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
         let row = |path: &str| {
             json!({"seq": 5, "kind": "ingress", "body": {
                 "method": "POST", "path": path, "query": "a=1", "client_ip": "203.0.113.7",
+                "queued_at": now,
                 "headers": [["x-hub-signature-256", "sha256=ab"], ["x-real-ip", "6.6.6.6"],
                             ["x-octipus-relay", "guess"]],
                 "body_b64": STANDARD.encode(b"{\"n\":1}"),
@@ -1172,14 +1288,45 @@ mod tests {
         // Outside the public webhook routes: refused here too, never replayed.
         ingress(&env, &e, &http, &row("/api/webhooks/../admin/relay")).await;
         assert_eq!(rx.recv().await.unwrap()["status"], 404);
-        ingress(&env, &e, &http, &row("/api/admin/relay")).await;
-        assert_eq!(rx.recv().await.unwrap()["status"], 404);
+        for bad in [
+            "/api/admin/relay",
+            "/api/webhooks/.%09./.%09./api/admin/x",
+            "/api/webhooks/%09",
+            "/api/webhooks/%0a",
+            "/api/webhooks/%0D",
+            "/api/webhooks/a%2Fb",
+            "/api/webhooks/a%5cb",
+            "/api/webhooks/%2E%2e/admin",
+            "/api/webhooks/./x",
+            "/api/webhooks/a\tb",
+        ] {
+            ingress(&env, &e, &http, &row(bad)).await;
+            assert_eq!(rx.recv().await.unwrap()["status"], 404, "{bad}");
+        }
+
+        // Older than 15 minutes, or with relay.ingress off: dropped unanswered.
+        let mut stale = row("/api/webhooks/github");
+        stale["body"]["queued_at"] = json!(now - 16 * 60);
+        ingress(&env, &e, &http, &stale).await;
+        let fresh = row("/api/webhooks/github");
+        let mut off = vec![&fresh];
+        assert_eq!(
+            ingress_batch(&env, &e, &http, &mut off, false).await,
+            Some(5)
+        );
+        assert!(rx.try_recv().is_err());
 
         // Without the per-process mark, X-Forwarded-For is no relay replay.
         let mut spoofed = HeaderMap::new();
         spoofed.insert("x-octipus-relay", "1".parse().unwrap());
         spoofed.insert("x-forwarded-for", "203.0.113.7".parse().unwrap());
         assert_eq!(replayed_sender(&spoofed), None);
+        strip_replay(&mut spoofed);
+        assert!(spoofed.get("x-octipus-relay").is_none());
+        assert!(
+            spoofed.get("x-forwarded-for").is_some(),
+            "kept: it was no replay"
+        );
     }
 
     #[tokio::test]

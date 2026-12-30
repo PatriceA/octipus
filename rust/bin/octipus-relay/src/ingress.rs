@@ -6,13 +6,13 @@
 //! Bodies and headers are never logged.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
-use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use axum::body::{Body, Bytes};
-use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, RawQuery, State};
-use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
+use axum::body::Body;
+use axum::extract::{ConnectInfo, Request, State};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, post};
@@ -21,18 +21,22 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 
 use crate::{Error, Instance, Relay, random_code};
 
 /// Requests per instance and minute; `limits.ingress_per_min` overrides it.
 pub const DEFAULT_PER_MIN: i64 = 60;
-/// Request and reply bodies.
-pub const MAX_BODY: usize = 1024 * 1024;
+/// Requests per sender address and minute, before the slug is looked up.
+pub const PER_PEER_PER_MIN: i64 = 120;
+/// Request bodies.
+pub const MAX_BODY: usize = 256 * 1024;
+/// Reply bodies.
+pub const MAX_REPLY: usize = 1024 * 1024;
 /// How long the sender waits for the instance's answer.
 pub const SYNC_WINDOW: Duration = Duration::from_secs(10);
-// ponytail: the waiting request polls `replies` every 100 ms (≤ 100 cheap
-// lookups per request); NOTIFY on `replies` if ingress traffic grows.
-const REPLY_POLL: Duration = Duration::from_millis(100);
+/// Senders waiting at once; above it they get 202 at once.
+pub const MAX_WAITERS: usize = 64;
 
 /// Path prefixes (after `/in/<slug>/`) of the instance's public webhook
 /// routes (`pipeline/guards.rs`); a prefix without a trailing `/` is exact.
@@ -44,74 +48,153 @@ pub const ALLOWED: &[&str] = &[
     "api/channels/teams/webhook",
 ];
 
-/// Whether `path` (no leading `/`) may be forwarded. Dot segments in any
-/// spelling are refused: the instance's URL parser would resolve them out
-/// of the allowed prefix.
+/// Whether the raw (still percent-encoded) `path`, without its leading `/`,
+/// may be forwarded. Only plain path bytes and `%XX` escapes of printable
+/// ASCII other than `.`, `/` and `\` pass, and no segment is empty, `.` or
+/// `..`: no URL parser can then resolve it out of the allowed prefix.
 #[must_use]
 pub fn allowed(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    if lower.contains("..") || lower.contains("%2e") || lower.contains('\\') {
-        return false;
-    }
-    ALLOWED.iter().any(|p| {
-        if p.ends_with('/') {
-            path.len() > p.len() && path.starts_with(p)
-        } else {
-            path == *p
+    let b = path.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'%' => {
+                let hex = |c: u8| char::from(c).to_digit(16);
+                let (Some(hi), Some(lo)) = (
+                    b.get(i + 1).and_then(|&c| hex(c)),
+                    b.get(i + 2).and_then(|&c| hex(c)),
+                ) else {
+                    return false;
+                };
+                let c = hi * 16 + lo;
+                if !(0x20..0x7f).contains(&c) || matches!(c, 0x2e | 0x2f | 0x5c) {
+                    return false;
+                }
+                i += 3;
+                continue;
+            }
+            c if c.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@/".contains(&c) => {}
+            _ => return false,
         }
-    })
+        i += 1;
+    }
+    path.split('/')
+        .all(|s| !s.is_empty() && s != "." && s != "..")
+        && ALLOWED.iter().any(|p| {
+            if p.ends_with('/') {
+                path.len() > p.len() && path.starts_with(p)
+            } else {
+                path == *p
+            }
+        })
 }
 
-const HOP_BY_HOP: &[&str] = &[
-    "connection",
-    "keep-alive",
-    "proxy-authenticate",
-    "proxy-authorization",
-    "proxy-connection",
-    "te",
-    "trailer",
-    "transfer-encoding",
-    "upgrade",
-    "content-length",
-];
-
-/// Request headers that are not forwarded: hop-by-hop, cookies, and what
-/// names hosts or client addresses (the instance sets its own).
-/// `Authorization` is kept: `/api/hooks/incoming` takes bearer secrets.
+/// Headers that do not pass the relay: hop-by-hop and `Set-Cookie` both
+/// ways; towards the instance also cookies and what names hosts or client
+/// addresses (the instance sets its own). `Authorization` is kept:
+/// `/api/hooks/incoming` takes bearer secrets.
 #[must_use]
-pub fn dropped_request(name: &str) -> bool {
-    HOP_BY_HOP.contains(&name)
-        || matches!(
+pub fn dropped(name: &str, reply: bool) -> bool {
+    matches!(
+        name,
+        "connection"
+            | "keep-alive"
+            | "proxy-authenticate"
+            | "proxy-authorization"
+            | "proxy-connection"
+            | "te"
+            | "trailer"
+            | "transfer-encoding"
+            | "upgrade"
+            | "content-length"
+            | "set-cookie"
+    ) || (!reply
+        && (matches!(
             name,
             "host" | "cookie" | "forwarded" | "x-real-ip" | "cdn-loop" | "x-octipus-relay"
-        )
-        || name.starts_with("x-forwarded-")
-        || name.starts_with("cf-")
+        ) || name.starts_with("x-forwarded-")
+            || name.starts_with("cf-")))
 }
 
-/// Reply headers that do not go back to the sender.
-#[must_use]
-pub fn dropped_reply(name: &str) -> bool {
-    HOP_BY_HOP.contains(&name) || name == "set-cookie"
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Per instance: start of the current minute and requests in it.
+/// Per key: start of the current minute and requests in it.
 // ponytail: in memory, resets on restart like the Telegram limit; Postgres
 // when the relay runs more than one process.
 #[derive(Default)]
-pub(crate) struct Limiter(Mutex<HashMap<String, (Instant, i64)>>);
+struct Limiter(Mutex<HashMap<String, (Instant, i64)>>);
 
 impl Limiter {
-    fn spend(&self, instance: &str, per_min: i64) -> bool {
-        let mut m = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+    fn spend(&self, key: &str, per_min: i64) -> bool {
+        let mut m = lock(&self.0);
         let now = Instant::now();
-        m.retain(|_, (start, _)| now.duration_since(*start) < Duration::from_mins(1));
-        let (_, n) = m.entry(instance.to_owned()).or_insert((now, 0));
+        let (start, n) = m.entry(key.to_owned()).or_insert((now, 0));
+        if now.duration_since(*start) >= Duration::from_mins(1) {
+            (*start, *n) = (now, 0);
+        }
         if *n >= per_min {
             return false;
         }
         *n += 1;
         true
+    }
+
+    fn prune(&self) {
+        let now = Instant::now();
+        lock(&self.0).retain(|_, (start, _)| now.duration_since(*start) < Duration::from_mins(1));
+    }
+}
+
+/// The relay process's ingress state: limits and the waiting senders.
+// ponytail: waiters are woken in process, so `/v1/ingress/reply` must reach
+// the process the sender waits in; NOTIFY on `replies` for more processes.
+#[derive(Default)]
+pub(crate) struct Shared {
+    per_instance: Limiter,
+    per_peer: Limiter,
+    waiters: Mutex<HashMap<i64, Arc<Notify>>>,
+}
+
+impl Shared {
+    pub(crate) fn prune(&self) {
+        self.per_instance.prune();
+        self.per_peer.prune();
+    }
+
+    fn wait(&self, queue_id: i64) -> Option<Waiter<'_>> {
+        let mut w = lock(&self.waiters);
+        if w.len() >= MAX_WAITERS {
+            return None;
+        }
+        let notify = Arc::new(Notify::new());
+        w.insert(queue_id, notify.clone());
+        Some(Waiter {
+            shared: self,
+            queue_id,
+            notify,
+        })
+    }
+
+    fn wake(&self, queue_id: i64) {
+        if let Some(n) = lock(&self.waiters).get(&queue_id) {
+            n.notify_one();
+        }
+    }
+}
+
+/// A sender waiting for its answer; leaves the table when dropped (answered,
+/// timed out or disconnected).
+struct Waiter<'a> {
+    shared: &'a Shared,
+    queue_id: i64,
+    notify: Arc<Notify>,
+}
+
+impl Drop for Waiter<'_> {
+    fn drop(&mut self) {
+        lock(&self.shared.waiters).remove(&self.queue_id);
     }
 }
 
@@ -122,9 +205,24 @@ pub(crate) fn router(relay: &Relay) -> Router {
         .route_layer(middleware::from_fn_with_state(relay.clone(), crate::auth));
     Router::new()
         .route("/in/{slug}/{*path}", any(inbound))
-        .layer(DefaultBodyLimit::max(MAX_BODY))
+        .layer(middleware::map_response(harden))
         .merge(authed)
         .with_state(relay.clone())
+}
+
+/// Whatever an `/in/…` answer carries, a browser must not run it on the
+/// relay's origin.
+async fn harden(mut res: Response) -> Response {
+    let h = res.headers_mut();
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("sandbox"),
+    );
+    res
 }
 
 /// `POST /v1/ingress`: the instance's public base, created on first call.
@@ -163,74 +261,118 @@ async fn remove(
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn pairs(headers: &HeaderMap, drop: fn(&str) -> bool) -> Vec<(String, String)> {
-    headers
-        .iter()
-        .filter(|(n, _)| !drop(n.as_str()))
-        .filter_map(|(n, v)| Some((n.as_str().to_owned(), v.to_str().ok()?.to_owned())))
-        .collect()
+fn accepted() -> Response {
+    (StatusCode::ACCEPTED, Json(json!({ "queued": true }))).into_response()
 }
 
+/// The sender's address: `CF-Connecting-IP` only behind Cloudflare
+/// (`RELAY_BEHIND_CLOUDFLARE=1`), else the TCP peer.
+fn sender(relay: &Relay, headers: &HeaderMap, peer: Option<SocketAddr>) -> Option<IpAddr> {
+    relay
+        .behind_cloudflare
+        .then(|| {
+            headers
+                .get("cf-connecting-ip")?
+                .to_str()
+                .ok()?
+                .trim()
+                .parse()
+                .ok()
+        })
+        .flatten()
+        .or_else(|| peer.map(|a| a.ip()))
+}
+
+/// Everything is checked before the body is read: path, sender limit, slug,
+/// instance limit.
 async fn inbound(
     State(relay): State<Relay>,
-    Path((slug, path)): Path<(String, String)>,
-    method: Method,
-    RawQuery(query): RawQuery,
-    headers: HeaderMap,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
-    body: Bytes,
+    req: Request,
 ) -> Result<Response, Error> {
-    if !allowed(&path) {
+    let raw = req.uri().path().to_owned();
+    let Some((slug, path)) = raw.strip_prefix("/in/").and_then(|r| r.split_once('/')) else {
         return Err(Error::NotFound("not found"));
+    };
+    if !allowed(path) {
+        return Err(Error::NotFound("not found"));
+    }
+    let client = sender(
+        &relay,
+        req.headers(),
+        peer.map(|Extension(ConnectInfo(a))| a),
+    );
+    let peer_key = client.map_or_else(|| "unknown".to_owned(), |ip| ip.to_string());
+    if !relay.ingress.per_peer.spend(&peer_key, PER_PEER_PER_MIN) {
+        return Err(Error::TooMany("too many requests from this address"));
     }
     let target: Option<(String, Option<i64>)> = sqlx::query_as(
         "SELECT i.id::text, (i.limits->>'ingress_per_min')::bigint
          FROM routes r JOIN instances i ON i.id = r.instance_id
          WHERE r.kind = 'ingress' AND r.key = $1 AND i.disabled_at IS NULL",
     )
-    .bind(&slug)
+    .bind(slug)
     .fetch_optional(&relay.db)
     .await?;
     let Some((id, per_min)) = target else {
         return Err(Error::NotFound("not found"));
     };
-    if !relay.ingress.spend(&id, per_min.unwrap_or(DEFAULT_PER_MIN)) {
+    if !relay
+        .ingress
+        .per_instance
+        .spend(&id, per_min.unwrap_or(DEFAULT_PER_MIN))
+    {
         tracing::warn!(instance_id = %id, "ingress limit reached");
         return Err(Error::TooMany("ingress limit per minute reached"));
     }
-    // ponytail: CF-Connecting-IP is trusted as set by Cloudflare in front;
-    // take only the peer once the relay is reachable without Cloudflare.
-    let client_ip = headers
-        .get("cf-connecting-ip")
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned)
-        .or_else(|| peer.map(|Extension(ConnectInfo(a))| a.ip().to_string()));
+    let (parts, body) = req.into_parts();
+    let Ok(body) = axum::body::to_bytes(body, MAX_BODY).await else {
+        return Ok((
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({ "error": "body over 256 KiB" })),
+        )
+            .into_response());
+    };
+    let headers: Vec<(&str, &str)> = parts
+        .headers
+        .iter()
+        .filter(|(n, _)| !dropped(n.as_str(), false))
+        .filter_map(|(n, v)| Some((n.as_str(), v.to_str().ok()?)))
+        .collect();
+    let queued_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
     let row = json!({
-        "method": method.as_str(),
+        "method": parts.method.as_str(),
+        // Raw, as the sender wrote it: signatures over the path still verify.
         "path": format!("/{path}"),
-        "query": query,
-        "headers": pairs(&headers, dropped_request),
+        "query": parts.uri.query(),
+        "headers": headers,
         "body_b64": STANDARD.encode(&body),
-        "client_ip": client_ip,
+        "client_ip": client.map(|ip| ip.to_string()),
+        "queued_at": queued_at,
     });
     let (_, queue_id) =
         crate::insert(&relay.db, &id, "ingress", row.to_string().as_bytes(), true).await?;
-    let deadline = tokio::time::Instant::now() + SYNC_WINDOW;
-    loop {
-        let answer: Option<(i32, Value, Vec<u8>)> = sqlx::query_as(
-            "DELETE FROM replies WHERE queue_id = $1 RETURNING status, headers, body",
-        )
-        .bind(queue_id)
-        .fetch_optional(&relay.db)
-        .await?;
-        if let Some((status, headers, body)) = answer {
-            return Ok(response(status, &headers, body));
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return Ok((StatusCode::ACCEPTED, Json(json!({ "queued": true }))).into_response());
-        }
-        tokio::time::sleep(REPLY_POLL).await;
+    let Some(waiter) = relay.ingress.wait(queue_id) else {
+        return Ok(accepted());
+    };
+    // Checked before and after the wait: a reply stored before the waiter
+    // registered left a permit in the Notify or is found here.
+    if let Some(res) = take_reply(&relay, queue_id).await? {
+        return Ok(res);
     }
+    let _ = tokio::time::timeout(SYNC_WINDOW, waiter.notify.notified()).await;
+    Ok(take_reply(&relay, queue_id).await?.unwrap_or_else(accepted))
+}
+
+async fn take_reply(relay: &Relay, queue_id: i64) -> Result<Option<Response>, Error> {
+    let answer: Option<(i32, Value, Vec<u8>)> =
+        sqlx::query_as("DELETE FROM replies WHERE queue_id = $1 RETURNING status, headers, body")
+            .bind(queue_id)
+            .fetch_optional(&relay.db)
+            .await?;
+    Ok(answer.map(|(status, headers, body)| response(status, &headers, body)))
 }
 
 fn response(status: i32, headers: &Value, body: Vec<u8>) -> Response {
@@ -242,7 +384,7 @@ fn response(status: i32, headers: &Value, body: Vec<u8>) -> Response {
     let pairs: Vec<(String, String)> = serde_json::from_value(headers.clone()).unwrap_or_default();
     for (n, v) in pairs {
         if let (Ok(n), Ok(v)) = (HeaderName::try_from(n), HeaderValue::try_from(v))
-            && !dropped_reply(n.as_str())
+            && !dropped(n.as_str(), true)
         {
             res.headers_mut().append(n, v);
         }
@@ -267,13 +409,13 @@ async fn reply(
     Extension(i): Extension<Instance>,
     Json(b): Json<ReplyBody>,
 ) -> Result<Response, Error> {
-    if !(100..=599).contains(&b.status) {
-        return Err(Error::BadRequest("status: 100 to 599"));
+    if !(200..=599).contains(&b.status) {
+        return Err(Error::BadRequest("status: 200 to 599"));
     }
     let body = STANDARD
         .decode(&b.body_b64)
         .map_err(|_| Error::BadRequest("body_b64 is not base64"))?;
-    if body.len() > MAX_BODY {
+    if body.len() > MAX_REPLY {
         return Ok((
             StatusCode::PAYLOAD_TOO_LARGE,
             Json(json!({ "error": "reply body over 1 MiB" })),
@@ -284,15 +426,15 @@ async fn reply(
         .headers
         .into_iter()
         .map(|(n, v)| (n.to_ascii_lowercase(), v))
-        .filter(|(n, _)| !dropped_reply(n))
+        .filter(|(n, _)| !dropped(n, true))
         .collect();
-    let stored = sqlx::query(
+    let queue_id: Option<i64> = sqlx::query_scalar(
         "INSERT INTO replies (queue_id, instance_id, status, headers, body)
          SELECT id, instance_id, $3, $4, $5 FROM queue
          WHERE instance_id = $1::uuid AND seq = $2 AND kind = 'ingress'
          ON CONFLICT (queue_id) DO UPDATE
            SET status = EXCLUDED.status, headers = EXCLUDED.headers, body = EXCLUDED.body
-         RETURNING 1",
+         RETURNING queue_id",
     )
     .bind(&i.id)
     .bind(b.seq)
@@ -301,9 +443,10 @@ async fn reply(
     .bind(body)
     .fetch_optional(&relay.db)
     .await?;
-    if stored.is_none() {
+    let Some(queue_id) = queue_id else {
         return Err(Error::NotFound("no such ingress request"));
-    }
+    };
+    relay.ingress.wake(queue_id);
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -313,17 +456,42 @@ mod tests {
 
     #[test]
     fn only_public_webhook_paths_pass() {
-        assert!(allowed("api/webhooks/github"));
-        assert!(allowed("api/hooks/incoming/abc"));
-        assert!(allowed("api/voice/webhook/twilio"));
-        assert!(allowed("api/channels/whatsapp/webhook"));
-        assert!(allowed("api/channels/teams/webhook"));
-        assert!(!allowed("api/webhooks/"));
-        assert!(!allowed("api/channels/teams/webhook/x"));
-        assert!(!allowed("api/admin/relay"));
-        assert!(!allowed("api/webhooks/../admin/relay"));
-        assert!(!allowed("api/webhooks/%2E%2E/admin"));
-        assert!(!allowed("api/webhooks/.%2e/admin"));
-        assert!(!allowed("api/webhooks\\..\\admin"));
+        for ok in [
+            "api/webhooks/github",
+            "api/webhooks/a%20b",
+            "api/hooks/incoming/abc",
+            "api/voice/webhook/twilio",
+            "api/channels/whatsapp/webhook",
+            "api/channels/teams/webhook",
+        ] {
+            assert!(allowed(ok), "{ok}");
+        }
+        for bad in [
+            "api/webhooks/",
+            "api/channels/teams/webhook/x",
+            "api/admin/relay",
+            "api/webhooks/../admin/relay",
+            "api/webhooks/%2E%2E/admin",
+            "api/webhooks/.%2e/admin",
+            "api/webhooks/.%09./.%09./api/admin/x",
+            "api/webhooks/%09",
+            "api/webhooks/%0a",
+            "api/webhooks/%0D",
+            "api/webhooks/a%2fb",
+            "api/webhooks/a%5Cb",
+            "api/webhooks/a%00",
+            "api/webhooks/a%zz",
+            "api/webhooks/a%+f",
+            "api/webhooks/a%",
+            "api/webhooks/./x",
+            "api/webhooks//x",
+            "api/webhooks\\..\\admin",
+            "api/webhooks/a\tb",
+            "api/webhooks/é",
+            "api/webhooks/a?b",
+            "api/webhooks/a#b",
+        ] {
+            assert!(!allowed(bad), "{bad}");
+        }
     }
 }

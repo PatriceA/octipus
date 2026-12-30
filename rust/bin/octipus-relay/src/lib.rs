@@ -38,6 +38,10 @@ pub const DEFAULT_TELEGRAM_DEPTH: i64 = 900;
 /// Ingress rows an instance may have waiting; `limits.ingress_depth`
 /// overrides it. Past it, webhook senders get 429.
 pub const DEFAULT_INGRESS_DEPTH: i64 = 500;
+/// Bytes of ingress rows an instance may have waiting.
+pub const MAX_INGRESS_BYTES: i64 = 32 * 1024 * 1024;
+/// Bytes of row bodies in one poll answer (at least one row).
+pub const MAX_POLL_BYTES: i64 = 4 * 1024 * 1024;
 /// Longest hold of `GET /v1/poll`, below Cloudflare's 100 s.
 pub const MAX_WAIT_SECS: u64 = 25;
 const BATCH: i64 = 100;
@@ -55,8 +59,10 @@ pub struct Relay {
     pub push: Option<Arc<push::Push>>,
     /// The shared Telegram bot, when `TELEGRAM_BOT_TOKEN` is set.
     pub telegram: Option<Arc<telegram::Bot>>,
-    /// Per-instance ingress requests per minute.
-    ingress: Arc<ingress::Limiter>,
+    /// `RELAY_BEHIND_CLOUDFLARE=1`: `CF-Connecting-IP` names the sender.
+    pub behind_cloudflare: bool,
+    /// Ingress limits and waiting senders.
+    ingress: Arc<ingress::Shared>,
     /// Instance ids from `LISTEN relay_queue`; an empty id wakes every poll.
     wake: broadcast::Sender<String>,
 }
@@ -83,6 +89,7 @@ impl Relay {
             public_url,
             push: None,
             telegram: None,
+            behind_cloudflare: false,
             ingress: Arc::default(),
             wake,
         }
@@ -243,6 +250,16 @@ pub async fn serve(
 ) -> std::io::Result<()> {
     tokio::spawn(listen(relay.clone()));
     tokio::spawn(sweep(relay.db.clone()));
+    tokio::spawn({
+        let ingress = relay.ingress.clone();
+        async move {
+            let mut tick = tokio::time::interval(Duration::from_mins(1));
+            loop {
+                tick.tick().await;
+                ingress.prune();
+            }
+        }
+    });
     if let Some(bot) = relay.telegram.clone() {
         tokio::spawn(telegram::run(relay.clone(), bot));
     }
@@ -281,8 +298,9 @@ async fn listen(relay: Relay) {
     }
 }
 
-/// Deletes queue rows nobody fetched within 24 hours, ingress replies nobody
-/// took within an hour and expired link tokens.
+/// Deletes queue rows nobody fetched within 24 hours (ingress rows, which
+/// may carry webhook secrets, within an hour), ingress replies nobody took
+/// within an hour and expired link tokens.
 async fn sweep(db: PgPool) {
     let mut tick = tokio::time::interval(Duration::from_mins(10));
     loop {
@@ -300,9 +318,12 @@ async fn sweep(db: PgPool) {
         {
             tracing::warn!(error = %e, "reply sweep failed");
         }
-        match sqlx::query("DELETE FROM queue WHERE created_at < now() - interval '24 hours'")
-            .execute(&db)
-            .await
+        match sqlx::query(
+            "DELETE FROM queue WHERE created_at < now() - interval '24 hours'
+                OR (kind = 'ingress' AND created_at < now() - interval '1 hour')",
+        )
+        .execute(&db)
+        .await
         {
             Ok(r) if r.rows_affected() > 0 => {
                 tracing::info!(rows = r.rows_affected(), "swept expired queue rows");
@@ -379,14 +400,18 @@ pub(crate) async fn insert(
     // ponytail: count per insert, fine at ≤ 1000 rows per instance on the
     // (instance_id, seq) index; keep a counter column if limits grow large.
     if capped.is_some() {
-        let queued: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM queue WHERE instance_id = $1::uuid AND kind = $2",
+        let (queued, bytes): (i64, i64) = sqlx::query_as(
+            "SELECT count(*), COALESCE(sum(octet_length(body)), 0)::bigint
+             FROM queue WHERE instance_id = $1::uuid AND kind = $2",
         )
         .bind(instance_id)
         .bind(kind)
         .fetch_one(&mut *tx)
         .await?;
-        if queued >= max {
+        let too_big = kind == "ingress"
+            && bytes.saturating_add(i64::try_from(body.len()).unwrap_or(i64::MAX))
+                > MAX_INGRESS_BYTES;
+        if queued >= max || too_big {
             tracing::warn!(instance_id, kind, "queue full");
             return Err(Error::TooMany("queue full"));
         }
@@ -579,15 +604,22 @@ pub(crate) async fn rows_after(
     }
     let deadline = tokio::time::Instant::now() + wait;
     loop {
+        // At most BATCH rows and MAX_POLL_BYTES of bodies, at least one row.
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT seq, kind, body, is_json FROM queue
-             WHERE instance_id = $1::uuid AND seq > $2 AND (kind = 'telegram') = $4
-             ORDER BY seq LIMIT $3",
+            "SELECT seq, kind, body, is_json FROM (
+                 SELECT seq, kind, body, is_json,
+                        sum(octet_length(body)) OVER (ORDER BY seq) AS total,
+                        row_number() OVER (ORDER BY seq) AS n
+                 FROM queue
+                 WHERE instance_id = $1::uuid AND seq > $2 AND (kind = 'telegram') = $4
+                 ORDER BY seq LIMIT $3
+             ) q WHERE total <= $5 OR n = 1 ORDER BY seq",
         )
         .bind(id)
         .bind(after)
         .bind(BATCH)
         .bind(telegram)
+        .bind(MAX_POLL_BYTES)
         .fetch_all(&relay.db)
         .await?;
         if !rows.is_empty() || tokio::time::Instant::now() >= deadline {
