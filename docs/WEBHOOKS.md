@@ -88,6 +88,10 @@ Before setting up webhooks, you need:
 
 The Octipus backend must be reachable from the internet. Options:
 
+- **Hosted relay** — no tunnel: enroll in the [hosted relay](RELAY.md#webhooks)
+  and turn on `relay.ingress`; senders use the relay address shown on the
+  Relay settings page and the Webhooks page.
+
 - **Cloudflare Tunnel** (recommended) — add an ingress rule in your tunnel config:
   ```yaml
   # cloudflare/config.yml

@@ -4569,7 +4569,7 @@
       "category": "relay",
       "valueType": "boolean",
       "defaultValue": false,
-      "description": "Receive public webhooks through a relay address instead of an own tunnel (coming).",
+      "description": "Receive public webhooks through a relay address instead of an own tunnel.",
       "isSecret": false,
       "check": {
         "kind": "plain"

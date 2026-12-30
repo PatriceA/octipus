@@ -3062,6 +3062,11 @@
     },
     {
       "method": "GET",
+      "path": "/api/me/relay/ingress",
+      "group": "hooks"
+    },
+    {
+      "method": "GET",
       "path": "/api/remote-spaces",
       "group": "spaces"
     },

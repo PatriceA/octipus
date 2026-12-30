@@ -4,9 +4,11 @@
 //!
 //! Message bodies are never logged: only instance ids, kinds and counts.
 
+pub mod ingress;
 pub mod telegram;
 
 use std::future::Future;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -30,9 +32,12 @@ pub mod push;
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!();
 
 /// Telegram rows an instance may have waiting; `limits.telegram_depth`
-/// overrides it. Other kinds (link, unlink, the relay's own) are never
-/// refused for depth: they are few and must not be lost.
+/// overrides it. Kinds other than telegram and ingress (link, unlink, the
+/// relay's own) are never refused for depth: they are few and must not be lost.
 pub const DEFAULT_TELEGRAM_DEPTH: i64 = 900;
+/// Ingress rows an instance may have waiting; `limits.ingress_depth`
+/// overrides it. Past it, webhook senders get 429.
+pub const DEFAULT_INGRESS_DEPTH: i64 = 500;
 /// Longest hold of `GET /v1/poll`, below Cloudflare's 100 s.
 pub const MAX_WAIT_SECS: u64 = 25;
 const BATCH: i64 = 100;
@@ -50,6 +55,8 @@ pub struct Relay {
     pub push: Option<Arc<push::Push>>,
     /// The shared Telegram bot, when `TELEGRAM_BOT_TOKEN` is set.
     pub telegram: Option<Arc<telegram::Bot>>,
+    /// Per-instance ingress requests per minute.
+    ingress: Arc<ingress::Limiter>,
     /// Instance ids from `LISTEN relay_queue`; an empty id wakes every poll.
     wake: broadcast::Sender<String>,
 }
@@ -76,6 +83,7 @@ impl Relay {
             public_url,
             push: None,
             telegram: None,
+            ingress: Arc::default(),
             wake,
         }
     }
@@ -205,6 +213,7 @@ pub(crate) async fn auth(
 /// Every route. Later phases merge theirs here.
 pub fn router(relay: Relay) -> Router {
     let tg = telegram::router(&relay);
+    let ingress = ingress::router(&relay);
     let authed = Router::new()
         .route("/v1/me", get(me).delete(leave))
         .route("/v1/poll", get(poll))
@@ -215,7 +224,8 @@ pub fn router(relay: Relay) -> Router {
         .route("/v1/enroll", post(enroll))
         .merge(authed)
         .layer(DefaultBodyLimit::max(MAX_BODY))
-        .with_state(relay);
+        .with_state(relay)
+        .merge(ingress);
     match tg {
         Some(tg) => app.merge(tg),
         None => app,
@@ -236,7 +246,9 @@ pub async fn serve(
     if let Some(bot) = relay.telegram.clone() {
         tokio::spawn(telegram::run(relay.clone(), bot));
     }
-    axum::serve(listener, router(relay))
+    // The peer address is the ingress client's address without Cloudflare.
+    let app = router(relay).into_make_service_with_connect_info::<SocketAddr>();
+    axum::serve(listener, app)
         .with_graceful_shutdown(shutdown)
         .await
 }
@@ -269,7 +281,8 @@ async fn listen(relay: Relay) {
     }
 }
 
-/// Deletes queue rows nobody fetched within 24 hours and expired link tokens.
+/// Deletes queue rows nobody fetched within 24 hours, ingress replies nobody
+/// took within an hour and expired link tokens.
 async fn sweep(db: PgPool) {
     let mut tick = tokio::time::interval(Duration::from_mins(10));
     loop {
@@ -279,6 +292,13 @@ async fn sweep(db: PgPool) {
             .await
         {
             tracing::warn!(error = %e, "link sweep failed");
+        }
+        if let Err(e) =
+            sqlx::query("DELETE FROM replies WHERE created_at < now() - interval '1 hour'")
+                .execute(&db)
+                .await
+        {
+            tracing::warn!(error = %e, "reply sweep failed");
         }
         match sqlx::query("DELETE FROM queue WHERE created_at < now() - interval '24 hours'")
             .execute(&db)
@@ -305,7 +325,7 @@ pub async fn enqueue(
     kind: &str,
     body: &[u8],
 ) -> Result<i64, Error> {
-    insert(db, instance_id, kind, body, false).await
+    Ok(insert(db, instance_id, kind, body, false).await?.0)
 }
 
 /// [`enqueue`] of a JSON value the relay built; the poll hands it out as `body`.
@@ -318,26 +338,37 @@ pub async fn enqueue_json(
     kind: &str,
     body: &Value,
 ) -> Result<i64, Error> {
-    insert(db, instance_id, kind, body.to_string().as_bytes(), true).await
+    Ok(
+        insert(db, instance_id, kind, body.to_string().as_bytes(), true)
+            .await?
+            .0,
+    )
 }
 
-/// Returns the row's seq. The instance row stays locked until commit, so the
+/// Returns the row's seq and id. The instance row stays locked until commit, so the
 /// depth check is exact and an instance's rows commit in seq order (a poll's
 /// `after` can never acknowledge a row that commits later).
-async fn insert(
+pub(crate) async fn insert(
     db: &PgPool,
     instance_id: &str,
     kind: &str,
     body: &[u8],
     is_json: bool,
-) -> Result<i64, Error> {
+) -> Result<(i64, i64), Error> {
+    let capped = match kind {
+        "telegram" => Some(("telegram_depth", DEFAULT_TELEGRAM_DEPTH)),
+        "ingress" => Some(("ingress_depth", DEFAULT_INGRESS_DEPTH)),
+        _ => None,
+    };
+    let (limit_key, default) = capped.unwrap_or_default();
     let mut tx = db.begin().await?;
     let state: Option<(bool, i64)> = sqlx::query_as(
-        "SELECT disabled_at IS NOT NULL, COALESCE((limits->>'telegram_depth')::bigint, $2)
+        "SELECT disabled_at IS NOT NULL, COALESCE((limits->>$3)::bigint, $2)
          FROM instances WHERE id = $1::uuid FOR UPDATE",
     )
     .bind(instance_id)
-    .bind(DEFAULT_TELEGRAM_DEPTH)
+    .bind(default)
+    .bind(limit_key)
     .fetch_optional(&mut *tx)
     .await?;
     let max = match state {
@@ -347,11 +378,12 @@ async fn insert(
     };
     // ponytail: count per insert, fine at ≤ 1000 rows per instance on the
     // (instance_id, seq) index; keep a counter column if limits grow large.
-    if kind == "telegram" {
+    if capped.is_some() {
         let queued: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM queue WHERE instance_id = $1::uuid AND kind = 'telegram'",
+            "SELECT count(*) FROM queue WHERE instance_id = $1::uuid AND kind = $2",
         )
         .bind(instance_id)
+        .bind(kind)
         .fetch_one(&mut *tx)
         .await?;
         if queued >= max {
@@ -365,18 +397,19 @@ async fn insert(
     .bind(instance_id)
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query(
-        "INSERT INTO queue (instance_id, seq, kind, body, is_json) VALUES ($1::uuid, $2, $3, $4, $5)",
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO queue (instance_id, seq, kind, body, is_json)
+         VALUES ($1::uuid, $2, $3, $4, $5) RETURNING id",
     )
     .bind(instance_id)
     .bind(seq)
     .bind(kind)
     .bind(body)
     .bind(is_json)
-    .execute(&mut *tx)
+    .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(seq)
+    Ok((seq, id))
 }
 
 /// Removes an instance with its routes, links, queue and replies; `false`

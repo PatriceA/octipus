@@ -20,10 +20,9 @@ relay, and Octipus fetches them with a long-running HTTPS request.
 | Enrollment and the message queue | Settings → Connections → Relay | available |
 | Shared Telegram bot, no BotFather setup | `relay.telegram` | available |
 | Pushes to the official mobile app without your own Firebase project | `relay.push` | available |
-| A public address for webhooks (GitHub, WhatsApp, Teams, …) without a tunnel | `relay.ingress` | coming |
+| A public address for webhooks (GitHub, WhatsApp, Teams, …) without a tunnel | `relay.ingress` | available |
 
-The switches are on the Relay settings page. Turning on one that is marked
-"coming" has no effect yet.
+The switches are on the Relay settings page.
 
 ## What the relay sees
 
@@ -111,6 +110,70 @@ on the bot makes Telegram answer 409, and the relay logs that. The install's
 relay token is part of the `/tg/bot<token>/…` paths, as Telegram's own bot
 token is; the relay does not log request paths, and nothing in front of it
 may log them either (cloudflared does not by default).
+
+## Webhooks
+
+With `relay.ingress` on, an enrolled install gets a public address at the
+relay, `https://relay.octipus.cc/in/<slug>`, where `<slug>` is a random
+128-bit name. Settings → Relay shows it with a copy button, and the Webhooks
+page shows it in front of `/api/webhooks/` when no public address of your own
+(`oauth.publicUrl` or `PUBLIC_URL`) is set. Senders get the address followed
+by the usual path, for example `https://relay.octipus.cc/in/<slug>/api/webhooks/github`.
+Octipus asks the relay for the address within a minute of the switch being
+turned on (it reads the switch once per fetch). Turning the switch off retires
+the address; turning it on again gives a new one, so senders need updating.
+
+**What is forwarded.** Only paths under the install's public webhook routes:
+
+| Path | Used by |
+|---|---|
+| `api/webhooks/<path>` | Webhook hooks (HMAC-signed, GitHub, Gitea, GitLab, …) |
+| `api/hooks/incoming/<id>` | Incoming hooks with a bearer secret |
+| `api/channels/whatsapp/webhook` | WhatsApp Cloud API |
+| `api/channels/teams/webhook` | Microsoft Teams (Bot Framework) |
+| `api/voice/webhook/<provider>` | Voice call webhooks |
+
+Anything else answers `404` and is not queued; Octipus checks the same list
+again before it replays a request. The relay forwards the method, path,
+query, body (byte for byte, so signatures still verify) and headers, except
+hop-by-hop headers, `Host`, `Cookie`, `Forwarded`, `X-Forwarded-*`,
+`X-Real-IP` and `CF-*`. `Authorization` is forwarded, because incoming hooks
+take bearer secrets. The sender's address (Cloudflare's `CF-Connecting-IP`)
+travels with the request. Your install still checks every signature (HMAC,
+Meta, Twilio, Bot Framework tokens) itself, so the relay cannot forge a call.
+
+**How it is answered.** Octipus fetches the request from its queue, replays
+it against its own listener (`API_HOST`/`API_PORT`, 8 seconds at most) and
+posts the answer back. The sender gets that answer when it arrives within 10
+seconds, which covers the verification requests of Meta and Teams while the
+install is online. Otherwise the sender gets `202 {"queued": true}` and the
+request is still handled when the install fetches it (within 24 hours).
+Replies drop hop-by-hop headers and `Set-Cookie`.
+
+The replay comes from this machine, marked with a secret that changes on
+every start, so Octipus takes the sender's address from it for rate limits
+and logs; for any other request `X-Forwarded-For` is trusted only from
+`security.trustedProxies`, as before.
+
+**Delivered at least once.** A request can be replayed twice, for example
+after a crash between handling and acknowledging it. Webhook hooks skip
+deliveries they have already seen by the sender's delivery id
+(`X-GitHub-Delivery`, `X-Gitea-Delivery`, `X-Gogs-Delivery`, GitLab's event
+and webhook UUIDs, `Svix-Id`, `Webhook-Id`, `Idempotency-Key`). WhatsApp,
+Teams, voice and incoming hooks without such a header have no such check; a
+repeat is rare, but it can run twice.
+
+**Limits.** 1 MiB per request body (`413`) and per answer; 60 requests a
+minute per install (`limits.ingress_per_min`) and at most 500 waiting
+requests (`limits.ingress_depth`, separate from the Telegram queue); past
+either the sender gets `429`, and senders retry. The relay never logs bodies
+or headers.
+
+**Not covered.** Live voice media streams (`wss`) do not pass through the
+relay, and the media stream address is built from `voice.publicUrl`, so voice
+calls keep needing a public address of their own. Browser OAuth callbacks
+reach the install on your own network and do not use the relay; OAuth
+behaviour does not change with `relay.ingress`.
 
 ## Enroll
 
