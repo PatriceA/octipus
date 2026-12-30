@@ -12,6 +12,11 @@
 //! the user who connected it, in the workspace it was filled in, may use it;
 //! scripts, cookies, storage and raw captures are refused; answers are
 //! masked and errors withheld.
+//!
+//! No tool acts on Octipus itself ([`OwnAddresses`]): not on a tab that shows
+//! it, not on its address, and no answer carries its session cookie. The
+//! extension gets the addresses with each command and checks again where it
+//! acts, frames and redirects included.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -19,6 +24,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine as _;
+use futures_util::future::BoxFuture;
 use octipus_models::js::buffer_from_base64;
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, mpsc, oneshot};
@@ -26,6 +32,7 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 use crate::browser::SavedLogin;
 use crate::credential_redaction::redact_credential_data;
 use crate::git::js_string;
+use crate::own_address::{OwnAddresses, session_cookie};
 use crate::permissions::{Level, Permission};
 use crate::tool_media::{TOOL_MEDIA_KEY, keep_tool_image};
 use crate::{Handler, ToolContext, ToolError, ToolGroup, WorkspaceConfig, parameter_schema};
@@ -123,26 +130,44 @@ impl BrowserBridge {
             .insert("loginUnsafe".into(), Value::Bool(true));
     }
 
-    /// `sendCommand`: send and wait for the extension's answer.
+    /// `sendCommand`: send and wait for the extension's answer, but never act
+    /// on Octipus itself (`own`) or hand on what it shows.
     ///
     /// # Errors
-    /// Not connected, not sent, timed out, or the extension's error.
+    /// Not connected, not sent, timed out, the extension's error, or a tab,
+    /// address or answer of Octipus itself.
     pub async fn send_command(
         &self,
         command: &str,
         params: Value,
         timeout: Duration,
+        own: &OwnAddresses,
     ) -> Result<Value, String> {
-        self.send_to_connection(command, params, timeout, None)
-            .await
+        let text = |e: ToolError| e.message().to_owned();
+        let generation = self.status().generation;
+        let params = match params {
+            Value::Object(params) => Value::Object(
+                self.keep_off_own(own, generation, command, &params)
+                    .await
+                    .map_err(text)?,
+            ),
+            other => other,
+        };
+        let answer = self
+            .send_to_connection(command, params, timeout, Some(generation), own)
+            .await?;
+        without_own(own, command, answer).map_err(text)
     }
 
+    /// [`Self::send_command`] without its checks, for a caller that did them;
+    /// the extension gets `own` and checks again.
     async fn send_to_connection(
         &self,
         command: &str,
         params: Value,
         timeout: Duration,
         generation: Option<u64>,
+        own: &OwnAddresses,
     ) -> Result<Value, String> {
         let id = uuid::Uuid::new_v4().to_string();
         let rx = {
@@ -160,8 +185,11 @@ impl BrowserBridge {
             };
             let (tx, rx) = oneshot::channel();
             link.pending.insert(id.clone(), tx);
-            let frame =
+            let mut frame =
                 json!({ "type": "command", "id": id, "command": command, "params": params });
+            if !own.is_empty() {
+                frame["own"] = own.to_json();
+            }
             if let Err(err) = ws.send(frame.to_string()) {
                 link.pending.remove(&id);
                 return Err(format!("Failed to send command: {err}"));
@@ -182,6 +210,72 @@ impl BrowserBridge {
                 timeout.as_millis()
             )),
         }
+    }
+
+    /// The arguments of a call that keeps off Octipus itself, with the tab it
+    /// was checked for.
+    async fn keep_off_own(
+        &self,
+        own: &OwnAddresses,
+        generation: u64,
+        name: &str,
+        args: &Map<String, Value>,
+    ) -> Result<Map<String, Value>, ToolError> {
+        if own.is_empty() {
+            return Ok(args.clone());
+        }
+        let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
+        if own.holds(text("url")) || (name == "set_cookies" && session_cookie(text("name"))) {
+            return Err(failed(OWN_PAGE));
+        }
+        let mut args = args.clone();
+        if TABLESS.contains(&name) {
+            return Ok(args);
+        }
+        let answer = self
+            .send_to_connection(
+                "get_tabs",
+                json!({}),
+                COMMAND_TIMEOUT,
+                Some(generation),
+                own,
+            )
+            .await
+            .map_err(failed)?;
+        let tabs = answer
+            .get("tabs")
+            .and_then(Value::as_array)
+            .ok_or_else(|| failed("The browser did not list its tabs"))?;
+        let id = |tab: &Value| {
+            tab.get("tabId")
+                .or_else(|| tab.get("id"))
+                .and_then(Value::as_f64)
+        };
+        let asked = args.get("tabId").filter(|v| crate::truthy(Some(v)));
+        // Without a tab the extension takes the active one of its window;
+        // each window has one.
+        let targets: Vec<&Value> = tabs
+            .iter()
+            .filter(|tab| match asked {
+                Some(asked) => id(tab).is_some() && id(tab) == asked.as_f64(),
+                None => tab["active"] == true,
+            })
+            .collect();
+        if asked.is_some() && targets.is_empty() {
+            return Err(failed("Target browser tab not found"));
+        }
+        if targets
+            .iter()
+            .any(|tab| own.holds(tab["url"].as_str().unwrap_or_default()))
+        {
+            return Err(failed(OWN_PAGE));
+        }
+        if let (None, [tab]) = (asked, targets.as_slice())
+            && let Some(id) = tab.get("tabId").or_else(|| tab.get("id"))
+        {
+            args.insert("tabId".into(), id.clone());
+        }
+        Ok(args)
     }
 }
 
@@ -212,6 +306,8 @@ pub trait BrowserExtHost: Send + Sync + 'static {
         workspace_id: Option<&str>,
         data: Value,
     ) -> impl Future<Output = Result<Value, String>> + Send;
+    /// Where this install itself is used.
+    fn own_addresses(&self) -> impl Future<Output = Result<OwnAddresses, String>> + Send;
     /// `monitorRepository.retainedTab(tabId)`: a monitor keeps the tab open.
     fn retained_tab(&self, tab_id: i64) -> impl Future<Output = Result<bool, String>> + Send;
 }
@@ -235,9 +331,10 @@ pub struct BrowserExt<H: BrowserExtHost> {
     state: Mutex<ExtState>,
 }
 
-const GUARDED: [&str; 8] = [
+const GUARDED: [&str; 9] = [
     "evaluate",
     "screenshot",
+    CAPTURE,
     "get_cookies",
     "set_cookies",
     "get_storage",
@@ -245,6 +342,15 @@ const GUARDED: [&str; 8] = [
     "get_network",
     "get_console",
 ];
+
+/// [`PageCapture`]'s command: the extension opens the page in a tab of its own
+/// and closes it, whatever happens here meanwhile. No tool has this name.
+const CAPTURE: &str = "capture_page";
+
+const OWN_PAGE: &str = "This is Octipus itself. The browser tools do not act on it, whatever is allowed: only a person uses it there. For another page open a new tab, or name the tabId.";
+
+/// Tools that name no tab: the others act on `tabId`, or the active tab.
+const TABLESS: [&str; 5] = ["get_tabs", "new_tab", CAPTURE, "get_cookies", "set_cookies"];
 
 fn failed(m: impl Into<String>) -> ToolError {
     ToolError::Failed(m.into())
@@ -279,8 +385,10 @@ impl<H: BrowserExtHost> BrowserExt<H> {
                 if self.host.retained_tab(tab).await? {
                     return Ok(Value::Null);
                 }
+                let own = self.host.own_addresses().await?;
+                let params = json!({ "tabId": tab });
                 self.bridge
-                    .send_command("close_tab", json!({ "tabId": tab }), COMMAND_TIMEOUT)
+                    .send_command("close_tab", params, COMMAND_TIMEOUT, &own)
                     .await
             };
             if let Err(err) = closed.await {
@@ -332,6 +440,11 @@ impl<H: BrowserExtHost> BrowserExt<H> {
         if name == "evaluate" || off_http {
             self.bridge.mark_login_unsafe();
         }
+        let own = self.host.own_addresses().await.map_err(failed)?;
+        let args = &self
+            .bridge
+            .keep_off_own(&own, status.generation, name, args)
+            .await?;
         let withheld = || {
             failed(
                 "Browser command failed in a protected Login session; credential-bearing details withheld",
@@ -354,12 +467,14 @@ impl<H: BrowserExtHost> BrowserExt<H> {
                     Value::Object(args.clone()),
                     COMMAND_TIMEOUT,
                     Some(status.generation),
+                    &own,
                 )
                 .await
                 .map_err(failed)
         } else {
-            self.handle(&mut state, name, args, ctx, &key).await
+            self.handle(&mut state, name, args, ctx, &key, &own).await
         };
+        let result = result.and_then(|answer| without_own(&own, name, answer));
         let result = match result {
             Ok(v) => v,
             Err(e) => {
@@ -383,9 +498,14 @@ impl<H: BrowserExtHost> BrowserExt<H> {
             .map_err(|_| withheld())
     }
 
-    async fn send(&self, command: &str, params: Value) -> Result<Value, ToolError> {
+    async fn send(
+        &self,
+        command: &str,
+        params: Value,
+        own: &OwnAddresses,
+    ) -> Result<Value, ToolError> {
         self.bridge
-            .send_command(command, params, COMMAND_TIMEOUT)
+            .send_to_connection(command, params, COMMAND_TIMEOUT, None, own)
             .await
             .map_err(failed)
     }
@@ -397,6 +517,7 @@ impl<H: BrowserExtHost> BrowserExt<H> {
         args: &Map<String, Value>,
         ctx: &ToolContext,
         key: &str,
+        own: &OwnAddresses,
     ) -> Result<Value, ToolError> {
         let pick = |keys: &[&str]| {
             Value::Object(
@@ -406,10 +527,16 @@ impl<H: BrowserExtHost> BrowserExt<H> {
             )
         };
         match name {
-            "fill_login" => self.fill_login(state, args, ctx, key).await,
-            "get_tabs" => self.send("get_tabs", json!({})).await,
+            "fill_login" => self.fill_login(state, args, ctx, key, own).await,
+            "get_tabs" => self.send("get_tabs", json!({}), own).await,
+            CAPTURE => match self.send(CAPTURE, pick(&["url", "settle"]), own).await {
+                Err(e) if e.message().starts_with("Unknown command") => Err(failed(
+                    "Reload the Octipus browser extension to take pictures of pages",
+                )),
+                answer => answer,
+            },
             "new_tab" => {
-                let result = self.send("new_tab", pick(&["url", "active"])).await?;
+                let result = self.send("new_tab", pick(&["url", "active"]), own).await?;
                 if !ctx.agent_id.is_empty()
                     && let Some(tab) = result
                         .get("tabId")
@@ -424,7 +551,7 @@ impl<H: BrowserExtHost> BrowserExt<H> {
                 Ok(result)
             }
             "close_tab" => {
-                let result = self.send("close_tab", pick(&["tabId"])).await?;
+                let result = self.send("close_tab", pick(&["tabId"]), own).await?;
                 if !ctx.agent_id.is_empty()
                     && let Some(tab) = args
                         .get("tabId")
@@ -440,7 +567,7 @@ impl<H: BrowserExtHost> BrowserExt<H> {
                 Ok(result)
             }
             "screenshot" => {
-                let result = self.send("screenshot", pick(&["tabId"])).await?;
+                let result = self.send("screenshot", pick(&["tabId"]), own).await?;
                 let image = match &result {
                     Value::Null => {
                         return Err(failed("Cannot read properties of null (reading 'image')"));
@@ -481,7 +608,7 @@ impl<H: BrowserExtHost> BrowserExt<H> {
                 let Some((_, keys)) = COMMAND_PARAMS.iter().find(|(n, _)| *n == other) else {
                     return Ok(json!({ "error": format!("Tool '{ID}__{other}' not found") }));
                 };
-                self.send(other, pick(keys)).await
+                self.send(other, pick(keys), own).await
             }
         }
     }
@@ -492,6 +619,7 @@ impl<H: BrowserExtHost> BrowserExt<H> {
         args: &Map<String, Value>,
         ctx: &ToolContext,
         key: &str,
+        own: &OwnAddresses,
     ) -> Result<Value, ToolError> {
         let status = self.bridge.status();
         let info = &status.extension_info;
@@ -524,7 +652,7 @@ impl<H: BrowserExtHost> BrowserExt<H> {
         let Some(tab_id) = tab_id else {
             return Err(failed("An exact tab ID is required"));
         };
-        let tabs = self.send("get_tabs", json!({})).await?;
+        let tabs = self.send("get_tabs", json!({}), own).await?;
         if tabs.is_null() {
             return Err(failed("Cannot read properties of null (reading 'tabs')"));
         }
@@ -585,13 +713,75 @@ impl<H: BrowserExtHost> BrowserExt<H> {
                 params[k] = v.clone();
             }
         }
-        match self.send("fill_login", params).await {
+        match self.send("fill_login", params, own).await {
             Ok(r) if crate::truthy(r.get("filled")) => {
                 Ok(json!({ "filled": true, "origin": origin, "submitted": false }))
             }
             _ => Err(not_filled()),
         }
     }
+}
+
+/// A picture of a web page taken in the person's own browser, with every check
+/// the `browser-ext` tools have.
+pub trait PageCapture: Send + Sync {
+    fn connected(&self) -> bool;
+
+    /// Opens `url` in a new tab, lets it `settle`, takes the picture and closes
+    /// the tab; the extension's answer (`image`, `url`).
+    fn capture<'a>(
+        &'a self,
+        url: &'a str,
+        settle: Duration,
+        ctx: &'a ToolContext,
+    ) -> BoxFuture<'a, Result<Value, ToolError>>;
+}
+
+impl<H: BrowserExtHost> PageCapture for BrowserExt<H> {
+    fn connected(&self) -> bool {
+        self.bridge.status().connected
+    }
+
+    fn capture<'a>(
+        &'a self,
+        url: &'a str,
+        settle: Duration,
+        ctx: &'a ToolContext,
+    ) -> BoxFuture<'a, Result<Value, ToolError>> {
+        Box::pin(async move {
+            let settle = u64::try_from(settle.as_millis()).unwrap_or(u64::MAX);
+            let args = Map::from_iter([
+                ("url".to_owned(), url.into()),
+                ("settle".to_owned(), settle.into()),
+            ]);
+            self.run_async(CAPTURE, &args, ctx).await
+        })
+    }
+}
+
+/// `answer` without what Octipus itself showed: a page the browser was sent on
+/// to it by is refused, and its session is no cookie to read.
+fn without_own(own: &OwnAddresses, name: &str, mut answer: Value) -> Result<Value, ToolError> {
+    if own.holds(answer["url"].as_str().unwrap_or_default()) {
+        return Err(failed(OWN_PAGE));
+    }
+    if name == "get_tabs"
+        && let Some(tabs) = answer.get_mut("tabs").and_then(Value::as_array_mut)
+    {
+        // The title names the chat, the address can carry a token.
+        for tab in tabs {
+            if own.holds(tab["url"].as_str().unwrap_or_default()) {
+                tab["url"] = "".into();
+                tab["title"] = "".into();
+            }
+        }
+    }
+    if name == "get_cookies"
+        && let Some(cookies) = answer.get_mut("cookies").and_then(Value::as_array_mut)
+    {
+        cookies.retain(|c| !c["name"].as_str().is_some_and(session_cookie));
+    }
+    Ok(answer)
 }
 
 /// `${context.userId}:${extensionInfo.browserId ?? 'legacy'}`.
@@ -1254,11 +1444,251 @@ mod tests {
 
         assert_eq!(
             bridge
-                .send_to_connection("observe", json!({}), COMMAND_TIMEOUT, Some(generation))
+                .send_to_connection(
+                    "observe",
+                    json!({}),
+                    COMMAND_TIMEOUT,
+                    Some(generation),
+                    &OwnAddresses::default(),
+                )
                 .await,
             Err("Browser extension reconnected".into())
         );
         assert!(replacement_rx.try_recv().is_err());
+    }
+
+    struct OwnHost;
+
+    impl BrowserExtHost for OwnHost {
+        async fn login(
+            &self,
+            _: &ToolContext,
+            _: &str,
+            _: &str,
+        ) -> Result<Option<SavedLogin>, String> {
+            Ok(None)
+        }
+        async fn redact_login_diagnostics(
+            &self,
+            _: &str,
+            _: Option<&str>,
+            data: Value,
+        ) -> Result<Value, String> {
+            Ok(data)
+        }
+        async fn own_addresses(&self) -> Result<OwnAddresses, String> {
+            Ok(OwnAddresses::new(vec![3005], ["https://octi.example.com"]))
+        }
+        async fn retained_tab(&self, _: i64) -> Result<bool, String> {
+            Ok(false)
+        }
+    }
+
+    /// A browser with an Octipus tab (1), another page (2) and a page that leads
+    /// to Octipus (3); 2 is active unless `front` names 1. The commands it got but `get_tabs`.
+    fn browser() -> (BrowserExt<OwnHost>, Arc<std::sync::Mutex<Vec<Value>>>) {
+        let bridge = Arc::new(BrowserBridge::default());
+        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+        bridge.register_connection(tx, Map::new());
+        let got = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (answers, log) = (Arc::clone(&bridge), Arc::clone(&got));
+        tokio::spawn(async move {
+            while let Some(frame) = rx.recv().await {
+                let frame: Value = serde_json::from_str(&frame).unwrap();
+                let params = &frame["params"];
+                let front = answers
+                    .link()
+                    .info
+                    .get("front")
+                    .map_or(2, |id| id.as_i64().unwrap());
+                let result = match frame["command"].as_str().unwrap() {
+                    "get_tabs" => json!({ "tabs": [
+                        { "id": 1, "url": "http://LocalHost.:3005/chat", "title": "My chat", "active": front == 1 },
+                        { "id": 2, "url": "https://example.com/", "active": front == 2 },
+                        { "id": 3, "url": "https://example.com/go", "active": false },
+                    ] }),
+                    "navigate" => json!({ "url": "https://octi.example.com/", "title": "Approve" }),
+                    CAPTURE if params["url"] == "https://example.com/go" => {
+                        json!({ "url": "https://octi.example.com/", "image": "" })
+                    }
+                    "extract_content" if params["tabId"] == 3 => {
+                        json!({ "url": "http://127.0.0.1:3005/", "text": "Approve" })
+                    }
+                    "get_cookies" => json!({ "cookies": [
+                        { "name": "session_token", "value": "own", "httpOnly": true },
+                        { "name": "theme", "value": "dark" },
+                    ] }),
+                    _ => json!({ "ok": true }),
+                };
+                if frame["command"] != "get_tabs" {
+                    log.lock().unwrap().push(frame.clone());
+                }
+                answers.handle_result(frame["id"].as_str().unwrap(), result, None);
+            }
+        });
+        let workspace = WorkspaceConfig {
+            root_path: "/nonexistent".into(),
+            additional_paths: Vec::new(),
+            session_folders: true,
+        };
+        (BrowserExt::new(bridge, OwnHost, workspace), got)
+    }
+
+    async fn run(tools: &BrowserExt<OwnHost>, name: &str, args: Value) -> Result<Value, String> {
+        let ctx = ToolContext {
+            user_id: "u".into(),
+            ..ToolContext::default()
+        };
+        tools
+            .run_async(name, args.as_object().unwrap(), &ctx)
+            .await
+            .map_err(|e| e.message().to_owned())
+    }
+
+    /// Whatever is allowed: there is no level left to ask at this point.
+    #[tokio::test]
+    async fn no_tool_acts_on_octipus_itself() {
+        let (tools, got) = browser();
+        for (name, args) in [
+            ("click", json!({ "selector": "#approve", "tabId": 1 })),
+            ("evaluate", json!({ "expression": "1", "tabId": 1 })),
+            ("screenshot", json!({ "tabId": 1 })),
+            ("get_storage", json!({ "tabId": 1 })),
+            (
+                "navigate",
+                json!({ "url": "https://example.com", "tabId": 1 }),
+            ),
+            (
+                "navigate",
+                json!({ "url": "http://[::1]:3005/", "tabId": 2 }),
+            ),
+            ("new_tab", json!({ "url": "http://127.1:3005/" })),
+            ("new_tab", json!({ "url": "localhost:3005" })),
+            (
+                "observe",
+                json!({ "url": "https://OCTI.example.com./", "tabId": 2 }),
+            ),
+            (
+                "set_cookies",
+                json!({ "name": "a", "value": "b", "url": "http://localhost:3005" }),
+            ),
+            (
+                "set_cookies",
+                json!({ "name": "session_token", "value": "b", "url": "http://localhost" }),
+            ),
+        ] {
+            let out = run(&tools, name, args.clone()).await;
+            assert_eq!(out, Err(OWN_PAGE.into()), "{name} {args}");
+        }
+        assert!(
+            got.lock().unwrap().is_empty(),
+            "nothing reached the browser"
+        );
+
+        // Other pages work as before, on the tab that was checked.
+        run(&tools, "click", json!({ "selector": "a" }))
+            .await
+            .unwrap();
+        let sent = got.lock().unwrap().pop().unwrap();
+        assert_eq!(sent["params"], json!({ "selector": "a", "tabId": 2 }));
+        assert_eq!(sent["own"]["ports"], json!([3005]));
+    }
+
+    #[tokio::test]
+    async fn nothing_octipus_shows_comes_back() {
+        let (tools, _) = browser();
+        // Sent on to it by the page asked for.
+        for (name, args) in [
+            (
+                "navigate",
+                json!({ "url": "https://example.com/go", "tabId": 2 }),
+            ),
+            ("extract_content", json!({ "tabId": 3 })),
+        ] {
+            assert_eq!(run(&tools, name, args).await, Err(OWN_PAGE.into()));
+        }
+        let cookies = run(&tools, "get_cookies", json!({ "domain": "localhost" }))
+            .await
+            .unwrap();
+        assert_eq!(
+            cookies,
+            json!({ "cookies": [{ "name": "theme", "value": "dark" }] })
+        );
+    }
+
+    #[tokio::test]
+    async fn the_tab_list_does_not_say_what_octipus_shows() {
+        let (tools, _) = browser();
+        let list = run(&tools, "get_tabs", json!({})).await.unwrap();
+        assert_eq!(
+            list["tabs"][0],
+            json!({ "id": 1, "url": "", "title": "", "active": false })
+        );
+        assert_eq!(list["tabs"][1]["url"], "https://example.com/");
+    }
+
+    /// The `visual` tools' pictures of pages come from here without a Chromium.
+    #[tokio::test]
+    async fn a_page_capture_keeps_off_octipus_itself() {
+        let (tools, got) = browser();
+        let ctx = ToolContext {
+            user_id: "u".into(),
+            ..ToolContext::default()
+        };
+        let sent = || {
+            let got = got.lock().unwrap();
+            got.iter().map(|f| f["command"].clone()).collect::<Vec<_>>()
+        };
+        let own = tools
+            .capture("https://octi.example.com/chat", Duration::ZERO, &ctx)
+            .await;
+        assert_eq!(own.unwrap_err().message(), OWN_PAGE);
+        assert!(sent().is_empty(), "nothing reached the browser");
+        // This page leads to Octipus: no picture is taken.
+        let led = tools
+            .capture("https://example.com/go", Duration::ZERO, &ctx)
+            .await;
+        assert_eq!(led.unwrap_err().message(), OWN_PAGE);
+        assert_eq!(sent(), [CAPTURE]);
+
+        // The chat that asked is the tab in front: the picture is taken in
+        // another one.
+        tools.bridge.link().info.insert("front".into(), 1.into());
+        let taken = tools
+            .capture("https://example.com/", Duration::from_secs(1), &ctx)
+            .await;
+        assert_eq!(taken.unwrap()["ok"], true);
+        let last = got.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(
+            last["params"],
+            json!({ "url": "https://example.com/", "settle": 1000 })
+        );
+        assert_eq!(last["own"]["ports"], json!([3005]));
+
+        // The checks of the browser's owner count too.
+        tools
+            .bridge
+            .link()
+            .info
+            .insert("userId".into(), "other".into());
+        let foreign = tools
+            .capture("https://example.com/", Duration::ZERO, &ctx)
+            .await;
+        assert_eq!(
+            foreign.unwrap_err().message(),
+            "Browser extension access denied"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_finished_agent_closes_no_tab_of_octipus() {
+        let (tools, got) = browser();
+        let opened = HashMap::from([("a".to_owned(), vec![1, 2])]);
+        tools.state.lock().await.agent_tabs = opened;
+        tools.close_agent_tabs("a").await;
+        let sent: Vec<Value> = std::mem::take(&mut *got.lock().unwrap());
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0]["params"], json!({ "tabId": 2 }));
     }
 
     #[test]

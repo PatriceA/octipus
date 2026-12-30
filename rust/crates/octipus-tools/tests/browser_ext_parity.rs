@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use octipus_tools::browser::SavedLogin;
 use octipus_tools::browser_ext::{BrowserBridge, BrowserExtHost};
+use octipus_tools::own_address::OwnAddresses;
 use octipus_tools::{BrowserExt, ToolContext, ToolGroup, WorkspaceConfig};
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
@@ -70,6 +71,11 @@ impl BrowserExtHost for Host {
                 username: l["username"].as_str().unwrap().into(),
                 password: l["password"].as_str().unwrap().into(),
             }))
+    }
+
+    /// None: the recorded calls are the browser's own pages.
+    async fn own_addresses(&self) -> Result<OwnAddresses, String> {
+        Ok(OwnAddresses::default())
     }
 
     async fn redact_login_diagnostics(
@@ -423,8 +429,13 @@ fn bridge_rejects_like_node() {
     let send = |b: &Arc<BrowserBridge>, ms: u64| {
         let b = b.clone();
         rt.spawn(async move {
-            b.send_command("click", json!({}), Duration::from_millis(ms))
-                .await
+            b.send_command(
+                "click",
+                json!({}),
+                Duration::from_millis(ms),
+                &OwnAddresses::default(),
+            )
+            .await
         })
     };
     assert_eq!(

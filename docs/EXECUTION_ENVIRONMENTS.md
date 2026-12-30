@@ -103,7 +103,15 @@ Interactive and background policies are separate:
 - **Automatic** approves available tool operations in this environment across
   turns, including commands first encountered later in a pipeline. It grants
   side effects; it does not require a list of individual command strings.
-- **Read only** blocks background changes.
+- **Read only** blocks background changes. A tool of an MCP server counts as a
+  change whatever its name says, as a name proves nothing; listing the tools is a
+  read. A plugin package's tool counts as a read when an administrator approved it
+  as `read`. This also holds for schedules in your personal workspace: if one
+  needs MCP tools, set its environment's background work to Ask or Automatic, or
+  give the schedule another environment.
+
+A plugin tool with an effect outside Octipus (`external`) needs a person's
+approval of exactly that call; Automatic does not approve it.
 
 Stored explicit **DENY**, shared-space membership/role rules and remote-member
 boundaries remain authoritative. Automatically sending private/credential-tainted
@@ -140,4 +148,4 @@ In restricted mode, optional local worktree isolation is skipped when its intern
 worktree directory is outside the selected environment’s approved folders. The worker, registered
 tools and verification commands then stay together in the approved project.
 
-**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.
+**Last updated 2026-12-29.** Checked against the Rust source and local documentation links. Runtime examples were not executed.

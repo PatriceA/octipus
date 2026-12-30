@@ -167,17 +167,126 @@ async fn concurrent_reconnects_keep_the_first_connection() {
     assert!(Arc::ptr_eq(&first, &current));
 }
 
+/// A server's log lines are no answer: they fail nothing in flight, unless it
+/// is configured to report its errors there.
 #[tokio::test]
-async fn stderr_during_initialize_fails_the_connect() {
+async fn log_lines_on_stderr_fail_nothing() {
+    let noisy = format!("echo starting >&2; sleep 0.2\n{SERVER}").replace(
+        "while IFS= read -r line; do",
+        "while IFS= read -r line; do echo log >&2; sleep 0.1",
+    );
+    let server = |errors: Option<bool>| {
+        let mut server = json!({"id": "noisy", "name": "N", "command": "sh", "args": ["-c", noisy], "isEnabled": true});
+        if let Some(errors) = errors {
+            server["stderrAsError"] = json!(errors);
+        }
+        server.as_object().cloned().unwrap()
+    };
     let bridge = Arc::new(Bridge::default());
-    let server = json!({"id": "noisy", "name": "N", "command": "sh", "args": ["-c", "sleep 0.3; echo boom >&2; sleep 5"], "isEnabled": true});
+    bridge.connect(server(None)).await.map(|_| ()).unwrap();
+    let answer = bridge.call_tool("noisy", "a", json!({})).await.unwrap();
+    assert_eq!(answer["content"][0]["text"], "ok");
+    bridge.disconnect_all().await;
+
+    let bridge = Arc::new(Bridge::default());
+    let refused = bridge.connect(server(Some(true))).await.err().unwrap();
+    assert_eq!(refused, super::REPORTED);
+    assert_eq!(bridge.last_words("noisy").as_deref(), Some("starting"));
+}
+
+/// A server that gives up while connecting is reported; its last words are for
+/// an administrator, until it starts again.
+#[tokio::test]
+async fn a_server_that_gives_up_says_why() {
+    let bridge = Arc::new(Bridge::default());
+    let server = json!({"id": "noisy", "name": "N", "command": "sh", "args": ["-c", "sleep 0.3; echo boom >&2; exit 3"], "isEnabled": true});
     let err = bridge
         .connect(server.as_object().cloned().unwrap())
         .await
         .err()
         .unwrap();
-    assert_eq!(err, "boom\n");
+    assert_eq!(err, super::REPORTED);
+    assert_eq!(bridge.last_words("noisy").as_deref(), Some("boom"));
     assert!(bridge.connection("noisy").is_none());
+}
+
+/// A turn of a shared space may call no server of the install, so none is
+/// named to it, not even by the refusal of one it asks for.
+#[tokio::test]
+async fn a_space_turn_is_told_of_no_server() {
+    let bridge = Arc::new(Bridge::default());
+    let server = json!({"id": "fake", "name": "Fake", "command": "sh", "args": ["-c", SERVER], "isEnabled": true, "exposure": "direct"});
+    bridge
+        .connect(server.as_object().cloned().unwrap())
+        .await
+        .map(|_| ())
+        .unwrap();
+    let policy = Policy::default();
+    let mut seen = Vec::new();
+    for in_space in [false, true] {
+        let context = crate::ToolContext {
+            user_id: "u".into(),
+            agent_id: "a".into(),
+            in_space,
+            ..crate::ToolContext::default()
+        };
+        let mut said = format!("{:?}", bridge.visible_routed_tools(&context).await);
+        for (name, args) in [
+            ("mcp_list_tools", json!({})),
+            ("mcp_list_tools", json!({"server_id": "fake"})),
+            ("mcp_list_resources", json!({})),
+        ] {
+            let answer = bridge
+                .dispatch(name, args.as_object().unwrap(), &context, &policy, false)
+                .await
+                .unwrap();
+            said.push_str(&answer.to_string());
+        }
+        seen.push(said);
+    }
+    bridge.disconnect_all().await;
+    assert!(seen[0].contains("[MCP:Fake] A"), "{}", seen[0]);
+    assert!(seen[0].contains(r#""server_name":"Fake""#), "{}", seen[0]);
+    assert!(!seen[1].contains("Fake"), "{}", seen[1]);
+    // The id it asked for itself, and nothing about whether it exists.
+    assert_eq!(seen[1].matches("fake").count(), 1, "{}", seen[1]);
+    assert!(seen[1].contains("MCP server 'fake' not found or not connected."));
+
+    // Any other call is refused alike, whether what it names exists or not.
+    let context = crate::ToolContext {
+        user_id: "u".into(),
+        agent_id: "a".into(),
+        in_space: true,
+        ..crate::ToolContext::default()
+    };
+    let bridge = Arc::new(Bridge::default());
+    let mut hidden = server.as_object().cloned().unwrap();
+    hidden.insert("toolExposure".into(), json!({"b": "hidden"}));
+    bridge.connect(hidden).await.map(|_| ()).unwrap();
+    let call = |server: &str, tool: &str| json!({"server_id": server, "tool_name": tool});
+    let mut refusals = std::collections::HashSet::new();
+    for (name, args) in [
+        ("mcp__fake__a", json!({})),
+        ("mcp__fake__c", json!({})),
+        ("mcp_call_tool", call("fake", "a")),
+        ("mcp_call_tool", call("fake", "b")),
+        ("mcp_call_tool", call("other", "a")),
+        ("mcp_app_call", call("fake", "a")),
+        (
+            "mcp_read_resource",
+            json!({"server_id": "fake", "uri": "x"}),
+        ),
+        ("mcp_get_prompt", json!({"server_id": "fake", "name": "x"})),
+    ] {
+        let refused = bridge
+            .dispatch(name, args.as_object().unwrap(), &context, &policy, false)
+            .await
+            .unwrap_err();
+        assert!(matches!(refused, crate::ToolError::NotExecuted(_)));
+        refusals.insert(refused.message().to_owned());
+    }
+    bridge.disconnect_all().await;
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
 }
 
 #[derive(Default)]

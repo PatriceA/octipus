@@ -68,11 +68,58 @@ pub enum PluginError {
     /// The plugin's answers broke the MCP stdio protocol.
     #[error("{0}")]
     Protocol(String),
+    /// The plugin answered a request with an error. For a caller it is cut and
+    /// masked ([`PluginError::for_caller`]).
+    #[error("the server refused: {0}")]
+    Refused(String),
+    /// One of the above whose words are only for the log
+    /// ([`PluginError::for_caller`]).
+    #[error("{BROKEN}")]
+    Broken,
 }
+
+/// What a caller is told of a plugin that broke.
+pub const BROKEN: &str = "the plugin's server failed; an administrator finds why in the server log";
+
+/// How much of an error a plugin answers with reaches its caller.
+const MAX_REFUSAL_CHARS: usize = 1_000;
 
 impl PluginError {
     fn engine(e: impl std::fmt::Display) -> Self {
         Self::Engine(e.to_string())
+    }
+
+    /// Whether it holds what the plugin's program wrote when it broke.
+    fn has_last_words(&self) -> bool {
+        matches!(self, Self::Crashed(_) | Self::Protocol(_) | Self::Engine(_))
+    }
+
+    /// Without what looks like a login, for the log and for administrators.
+    fn masked(&self) -> String {
+        octipus_tools::mcp_client::without_secrets(&self.to_string())
+    }
+
+    /// The error as whoever called the plugin `name` may read it: the words a
+    /// program left when it broke go to the log, and an error it answered with
+    /// is cut and has no login.
+    #[must_use]
+    pub fn for_caller(self, name: &str) -> Self {
+        if self.has_last_words() {
+            tracing::error!(plugin = name, said = %self.masked(), "A plugin's server failed");
+            return Self::Broken;
+        }
+        if let Self::Refused(said) = self {
+            // A login across the cut would not be known as one: masked first,
+            // in as much as `without_secrets` keeps.
+            let seen = &said[..said.floor_char_boundary(4 * MAX_REFUSAL_CHARS)];
+            let masked = octipus_tools::mcp_client::without_secrets(seen);
+            let end = masked.char_indices().nth(MAX_REFUSAL_CHARS);
+            let end = end.map_or(masked.len(), |(at, _)| at);
+            let cut = end < masked.len() || seen.len() < said.len();
+            let mark = if cut { " [cut]" } else { "" };
+            return Self::Refused(format!("{}{mark}", &masked[..end]));
+        }
+        self
     }
 
     /// A trap, sorted into fuel, memory or a crash.
@@ -90,5 +137,38 @@ impl PluginError {
                 })
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A login is masked wherever an error is cut.
+    #[test]
+    fn the_cuts_of_an_error_show_no_part_of_a_login() {
+        let told = |said: String| PluginError::Refused(said).for_caller("shop").to_string();
+        for login in [
+            r#"{"password": "correct horse battery staple"}"#,
+            "token sk-horse123battery456staple",
+        ] {
+            for cut in [MAX_REFUSAL_CHARS, 4 * MAX_REFUSAL_CHARS] {
+                for back in 0..=login.len() {
+                    let said = told(format!("{}{login} é", "a ".repeat((cut - back) / 2)));
+                    for part in ["horse", "battery", "staple"] {
+                        assert!(!said.contains(part), "{cut} {back}: {said}");
+                    }
+                    assert!(said.chars().count() < MAX_REFUSAL_CHARS + 40, "{said}");
+                }
+            }
+        }
+        assert_eq!(
+            told("é".repeat(9000)),
+            format!(
+                "the server refused: {} [cut]",
+                "é".repeat(MAX_REFUSAL_CHARS)
+            )
+        );
+        assert_eq!(told("no é".into()), "the server refused: no é");
     }
 }

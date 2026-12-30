@@ -12,6 +12,7 @@ pub mod breaker;
 pub mod config;
 pub mod dispatch;
 mod login;
+pub use login::without_secrets;
 pub mod rpc;
 pub mod transport;
 
@@ -238,6 +239,10 @@ impl Connection {
     }
 }
 
+/// Why a call failed whose server reported an error on its error output. Those
+/// words can hold anything, and calls are answered to members and models.
+const REPORTED: &str = "The MCP server reported an error. An administrator finds its last lines on the MCP page and in the server log.";
+
 #[derive(Default)]
 struct Inner {
     configs: Vec<Value>,
@@ -246,6 +251,9 @@ struct Inner {
     intentional: HashSet<String>,
     attempts: HashMap<String, u32>,
     timers: HashMap<String, JoinHandle<()>>,
+    /// What a server's program last wrote about an error, since its last
+    /// start, for administrators.
+    said: HashMap<String, String>,
 }
 
 impl Inner {
@@ -844,6 +852,7 @@ impl Bridge {
             let mut inner = self.inner();
             inner.intentional.remove(id);
             inner.clear_timer(id);
+            inner.said.remove(id);
         }
         let (etx, erx) = mpsc::unbounded_channel();
         let transport = if server.contains_key("credentialConnection") {
@@ -947,6 +956,28 @@ impl Bridge {
                     conn.set_status(Status::Error, Some(err.clone()));
                     conn.rpc.cleanup(&err);
                 }
+                Event::Reported(said) => {
+                    let transport::Said { text, new } = conn.rpc.said(&said);
+                    {
+                        let mut inner = self.inner();
+                        if inner.intentional.contains(&conn.id) {
+                            tracing::debug!(server_id = conn.id, text = new, "MCP server stopped");
+                            continue;
+                        }
+                        if !text.is_empty() {
+                            inner.said.insert(conn.id.clone(), text);
+                        }
+                    }
+                    if !new.is_empty() {
+                        tracing::error!(
+                            server_id = conn.id,
+                            text = new,
+                            "MCP server reported an error"
+                        );
+                    }
+                    conn.set_status(Status::Error, Some(REPORTED.into()));
+                    conn.rpc.cleanup(REPORTED);
+                }
                 Event::Close => {
                     if conn.status() == Status::Connecting {
                         conn.set_status(
@@ -971,6 +1002,14 @@ impl Bridge {
                 }
             }
         }
+    }
+
+    /// What the server's program wrote about its last error, without its logins
+    /// and what looks like one. For administrators: a call only fails with
+    /// [`REPORTED`].
+    #[must_use]
+    pub fn last_words(&self, id: &str) -> Option<String> {
+        self.inner().said.get(id).cloned()
     }
 
     /// `scheduleReconnect`: exponential backoff, at most 6 attempts.

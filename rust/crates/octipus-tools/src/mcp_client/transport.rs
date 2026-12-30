@@ -2,6 +2,7 @@
 //! the legacy SSE pair. Each reports what Node's handlers receive as an
 //! [`Event`] on one channel.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::future::BoxFuture;
@@ -25,12 +26,23 @@ pub enum Event {
     Message(String),
     /// The connection itself is in doubt: nothing in flight gets an answer.
     Error(String),
+    /// The server's program wrote this on its error output: the calls in
+    /// flight fail, but the words are for an administrator.
+    Reported(Said),
     /// Only the request with this id got no answer.
     Failed {
         id: u64,
         error: String,
     },
     Close,
+}
+
+/// What a program wrote on its error output: the end of it all, and the part
+/// that was not reported before.
+#[derive(Debug, Clone, Default)]
+pub struct Said {
+    pub text: String,
+    pub new: String,
 }
 
 /// The largest message a server may send, unless its config says less
@@ -45,6 +57,63 @@ pub(super) fn max_message(server: &Server) -> usize {
 
 fn too_large(max: usize) -> String {
     format!("The MCP server sent more than {max} bytes in one message")
+}
+
+/// How much of a program's error output is kept: its last lines say why it gave
+/// up.
+const MAX_TAIL_BYTES: usize = 4 * 1024;
+
+/// The end of what a program wrote, from the start of a line.
+#[derive(Default)]
+struct Tail {
+    bytes: Vec<u8>,
+    /// The beginning was dropped.
+    cut: bool,
+    /// How much of `bytes` was reported.
+    told: usize,
+    /// Some of what was dropped was not.
+    missed: bool,
+}
+
+impl Tail {
+    fn push(&mut self, more: &[u8]) {
+        self.bytes.extend_from_slice(more);
+        if let Some(over) = self.bytes.len().checked_sub(MAX_TAIL_BYTES + 1) {
+            // Past the end of a line, else of a word: half a login would not
+            // be known as one.
+            let end = |stop: fn(&u8) -> bool| self.bytes[over..].iter().position(stop);
+            let end = end(|b| *b == b'\n').or_else(|| end(u8::is_ascii_whitespace));
+            let gone = end.map_or(self.bytes.len(), |at| over + at + 1);
+            self.bytes.drain(..gone);
+            self.missed |= gone > self.told;
+            self.told = self.told.saturating_sub(gone);
+            self.cut = true;
+        }
+    }
+
+    /// All of it.
+    fn all(&mut self) -> Said {
+        self.report(self.bytes.len())
+    }
+
+    /// All but a line that is still being written.
+    fn lines(&mut self) -> Said {
+        let end = self.bytes.iter().rposition(|b| *b == b'\n');
+        self.report(end.map_or(0, |at| at + 1))
+    }
+
+    fn report(&mut self, end: usize) -> Said {
+        let part = |cut: bool, from: usize| {
+            let start = if cut { "[cut]\n" } else { "" };
+            format!("{start}{}", String::from_utf8_lossy(&self.bytes[from..end]))
+        };
+        let said = Said {
+            text: part(self.cut, 0),
+            new: part(self.missed, self.told.min(end)),
+        };
+        (self.told, self.missed) = (end, false);
+        said
+    }
 }
 
 /// What an error says of an address: its scheme and host. The rest can hold a
@@ -345,6 +414,8 @@ const GROUP_GRACE: Duration = Duration::from_secs(1);
 pub struct Stdio {
     writer: Mutex<Option<mpsc::UnboundedSender<String>>>,
     pid: Option<u32>,
+    /// `close` was called: what the program does then is no failure.
+    closed: Arc<AtomicBool>,
     exited: watch::Receiver<bool>,
     command: String,
 }
@@ -382,6 +453,23 @@ async fn end_group(pid: Option<u32>) {
     let _ = kill_process_group(group, Signal::KILL);
 }
 
+/// The environment a server is started with.
+fn environment(server: &Server) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    let extra = string_map(server.get("env"));
+    let mut env: Vec<(std::ffi::OsString, std::ffi::OsString)> =
+        if server.get("isolatedEnv").and_then(Value::as_bool) == Some(true) {
+            MINIMAL_ENV
+                .iter()
+                .filter_map(|k| std::env::var_os(k).map(|v| ((*k).into(), v)))
+                .collect()
+        } else {
+            crate::git::child_env()
+        };
+    env.retain(|(k, _)| !extra.iter().any(|(e, _)| k == e.as_str()));
+    env.extend(extra.into_iter().map(|(k, v)| (k.into(), v.into())));
+    env
+}
+
 impl Stdio {
     fn start(server: &Server, events: Events) -> Result<Self, String> {
         if server.get("sandbox").is_some_and(|s| !s.is_null()) {
@@ -389,18 +477,6 @@ impl Stdio {
             return Err("Sandboxed MCP servers are started by plugin packages, not from an MCP server config".into());
         }
         let command = str_of(server, "command").unwrap_or_default().to_owned();
-        let extra = string_map(server.get("env"));
-        let mut env: Vec<(std::ffi::OsString, std::ffi::OsString)> =
-            if server.get("isolatedEnv").and_then(Value::as_bool) == Some(true) {
-                MINIMAL_ENV
-                    .iter()
-                    .filter_map(|k| std::env::var_os(k).map(|v| ((*k).into(), v)))
-                    .collect()
-            } else {
-                crate::git::child_env()
-            };
-        env.retain(|(k, _)| !extra.iter().any(|(e, _)| k == e.as_str()));
-        env.extend(extra.into_iter().map(|(k, v)| (k.into(), v.into())));
         let mut cmd = Command::new(&command);
         let args: Vec<&str> = server
             .get("args")
@@ -409,7 +485,7 @@ impl Stdio {
             .unwrap_or_default();
         cmd.args(args)
             .env_clear()
-            .envs(env)
+            .envs(environment(server))
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -460,34 +536,46 @@ impl Stdio {
                 }
             }
         });
-        let stderr_as_error = server.get("stderrAsError").and_then(Value::as_bool) != Some(false);
-        let err_events = events.clone();
+        // A server logs to stderr as it likes: only one configured so reports
+        // its errors there.
+        let stderr_as_error = server.get("stderrAsError") == Some(&Value::Bool(true));
+        let closed = Arc::new(AtomicBool::new(false));
+        let (err_events, stopping) = (events.clone(), Arc::clone(&closed));
         let err = tokio::spawn(async move {
             let mut buf = vec![0u8; 8192];
+            let mut tail = Tail::default();
             while let Ok(n) = stderr.read(&mut buf).await {
                 if n == 0 {
                     break;
                 }
-                if stderr_as_error {
-                    let text = String::from_utf8_lossy(&buf[..n]).into_owned();
-                    let _ = err_events.send(Event::Error(text));
+                tail.push(&buf[..n]);
+                if stderr_as_error && !stopping.load(Ordering::SeqCst) {
+                    let _ = err_events.send(Event::Reported(tail.lines()));
                 }
             }
+            tail.all()
         });
         let (etx, erx) = watch::channel(false);
+        let ended = Arc::clone(&closed);
         tokio::spawn(async move {
             // `exit` of the program and its children (what closeAndWait waits
             // for), then `close` once the pipes end.
-            let _ = child.wait().await;
+            let failed = child.wait().await.is_ok_and(|status| !status.success());
             end_group(pid).await;
             let _ = etx.send(true);
             let _ = out.await;
-            let _ = err.await;
+            let last = err.await.unwrap_or_default();
+            // A server that gave up said why last. One that was told to stop
+            // did not give up.
+            if failed && !ended.load(Ordering::SeqCst) && !last.text.is_empty() {
+                let _ = events.send(Event::Reported(last));
+            }
             let _ = events.send(Event::Close);
         });
         Ok(Self {
             writer: Mutex::new(Some(wtx)),
             pid,
+            closed,
             exited: erx,
             command,
         })
@@ -518,6 +606,7 @@ impl Stdio {
             .take()
             .is_some()
         {
+            self.closed.store(true, Ordering::SeqCst);
             self.signal(rustix::process::Signal::TERM);
         }
     }
@@ -798,4 +887,54 @@ pub async fn deliver_sse(
     .await?;
     let _ = events.send(Event::Close);
     Ok(())
+}
+
+#[cfg(test)]
+mod tail_tests {
+    use super::*;
+
+    #[test]
+    fn the_end_of_an_error_output_is_kept_in_whole_lines() {
+        // In pieces, as a program writes a traceback.
+        let mut tail = Tail::default();
+        for piece in ["Trace", "back:\n  line 1\n", "ValueError: ", "no key"] {
+            tail.push(piece.as_bytes());
+        }
+        // While it writes, only what is complete: half a login is not known.
+        assert_eq!(tail.lines().text, "Traceback:\n  line 1\n");
+        assert_eq!(tail.all().text, "Traceback:\n  line 1\nValueError: no key");
+
+        let mut tail = Tail::default();
+        for n in 0..2_000 {
+            tail.push(format!("line {n}\n").as_bytes());
+        }
+        let text = tail.all().text;
+        assert!(text.len() <= MAX_TAIL_BYTES + 6, "{}", text.len());
+        assert!(text.starts_with("[cut]\nline "), "{text}");
+        assert!(text.ends_with("\nline 1999\n"), "{text}");
+
+        // One endless line: from the start of a word, else nothing of it.
+        let mut tail = Tail::default();
+        tail.push("x".repeat(5_000).as_bytes());
+        assert_eq!(tail.all().text, "[cut]\n");
+        tail.push(b"y z");
+        assert_eq!(tail.all().text, "[cut]\ny z");
+    }
+
+    #[test]
+    fn a_report_says_what_is_new() {
+        let mut tail = Tail::default();
+        let mut new = |piece: &str| {
+            tail.push(piece.as_bytes());
+            tail.lines().new
+        };
+        assert_eq!(new("one\ntw"), "one\n");
+        assert_eq!(new("o"), "");
+        assert_eq!(new("\nthree\n"), "two\nthree\n");
+        // Also when the beginning is dropped meanwhile.
+        let long = "x".repeat(MAX_TAIL_BYTES - 5) + "\n";
+        assert_eq!(new(&long), long);
+        assert_eq!(new("four\nfi"), "four\n");
+        assert_eq!(tail.all().new, "fi");
+    }
 }

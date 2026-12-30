@@ -6,7 +6,7 @@
 //! context of its own at Node's 1920×1080 viewport, routed through its own
 //! egress proxy under the operator's policy. Without a Chromium (Node: the
 //! Playwright browsers are not installed) the connected browser extension
-//! ([`BrowserBridge`]) captures instead, unless the policy requires
+//! captures instead, through the `browser-ext` tools' checks ([`PageCapture`]), unless the policy requires
 //! enforcement: the extension's own traffic is not judged.
 //!
 //! The model is `resolveMedia('see')`'s row ([`resolve_see`]); the call is
@@ -36,7 +36,7 @@ use serde_json::{Map, Value, json};
 use crate::browser::{
     Browser, BrowserHost, capture, egress_target_of, goto, js, judge_navigation, url_of,
 };
-use crate::browser_ext::BrowserBridge;
+use crate::browser_ext::PageCapture;
 use crate::git::{EgressJudge, egress_denied, js_string};
 use crate::permissions::{Level, Permission};
 use crate::{Handler, ToolContext, ToolError, ToolGroup, parameter_schema, truthy};
@@ -45,8 +45,6 @@ const ID: &str = "visual";
 /// `ScreenshotCapture`'s context viewport.
 const VIEWPORT: (u32, u32) = (1920, 1080);
 const NAV_TIMEOUT_MS: u64 = 30_000;
-/// `sendCommand`'s default timeout.
-const BRIDGE_TIMEOUT: Duration = Duration::from_secs(30);
 /// The extension's screenshot does not wait for the load.
 const EXT_SETTLE: Duration = Duration::from_millis(1200);
 /// Playwright's `networkidle`: no request in flight for 500 ms after the load.
@@ -114,7 +112,7 @@ struct Shot {
 /// The `visual` group.
 pub struct Visual<B: BrowserHost, V> {
     browser: Arc<Browser<B>>,
-    bridge: Arc<BrowserBridge>,
+    extension: Arc<dyn PageCapture>,
     host: V,
     egress: Option<Arc<dyn EgressJudge>>,
     handlers: Vec<Handler>,
@@ -122,7 +120,7 @@ pub struct Visual<B: BrowserHost, V> {
 
 impl<B: BrowserHost, V: VisualHost> Visual<B, V> {
     #[must_use]
-    pub fn new(browser: Arc<Browser<B>>, bridge: Arc<BrowserBridge>, host: V) -> Self {
+    pub fn new(browser: Arc<Browser<B>>, extension: Arc<dyn PageCapture>, host: V) -> Self {
         let browser_type = (
             "browserType",
             "string",
@@ -167,7 +165,7 @@ impl<B: BrowserHost, V: VisualHost> Visual<B, V> {
         ];
         Self {
             browser,
-            bridge,
+            extension,
             host,
             egress: None,
             handlers,
@@ -330,23 +328,14 @@ impl<B: BrowserHost, V: VisualHost> Visual<B, V> {
                 "Visual capture through the Browser Extension cannot be judged by the egress policy, and security.egressPolicy.requireEnforcement is set. Install the Playwright browsers instead.".into(),
             ));
         }
-        if !self.bridge.status().connected {
+        if !self.extension.connected() {
             return Err(ToolError::Failed(
                 "Visual capture unavailable: Playwright browsers not installed (run `npx playwright install`) and the Browser Extension is not connected.".into(),
             ));
         }
         let mut shots = Vec::new();
         for (url, _) in urls {
-            self.bridge
-                .send_command("navigate", json!({ "url": url }), BRIDGE_TIMEOUT)
-                .await
-                .map_err(ToolError::Failed)?;
-            tokio::time::sleep(EXT_SETTLE).await;
-            let res = self
-                .bridge
-                .send_command("screenshot", json!({}), BRIDGE_TIMEOUT)
-                .await
-                .map_err(ToolError::Failed)?;
+            let res = self.extension.capture(url, EXT_SETTLE, ctx).await?;
             let Some(image) = res.get("image").and_then(Value::as_str) else {
                 return Err(ToolError::Failed(
                     "Cannot read properties of undefined (reading 'replace')".into(),

@@ -37,11 +37,12 @@ use octipus_models::image_lane::ModelRow;
 use octipus_models::ssrf::{is_private_ip, system_resolve};
 use octipus_models::vision::{LiteLlmProxy, VisionHost, VisionUsage};
 use octipus_tools::browser::{BrowserHost, SavedLogin};
-use octipus_tools::browser_ext::BrowserBridge;
+use octipus_tools::browser_ext::{BrowserBridge, BrowserExtHost};
 use octipus_tools::git::{Denial, EgressJudge, EgressTarget};
+use octipus_tools::own_address::OwnAddresses;
 use octipus_tools::visual::VisualHost;
 use octipus_tools::{
-    Browser, BrowserConfig, ToolContext, ToolGroup, Visual, WorkspaceConfig, call,
+    Browser, BrowserConfig, BrowserExt, ToolContext, ToolGroup, Visual, WorkspaceConfig, call,
 };
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
@@ -165,6 +166,32 @@ impl BrowserHost for Host {
         _questions: Value,
     ) -> Option<Value> {
         None
+    }
+}
+
+impl BrowserExtHost for Host {
+    async fn login(
+        &self,
+        _ctx: &ToolContext,
+        _name: &str,
+        _origin: &str,
+    ) -> Result<Option<SavedLogin>, String> {
+        Ok(None)
+    }
+    async fn redact_login_diagnostics(
+        &self,
+        _user_id: &str,
+        _workspace_id: Option<&str>,
+        data: Value,
+    ) -> Result<Value, String> {
+        Ok(data)
+    }
+    /// None: the recorded pages are the fixture's.
+    async fn own_addresses(&self) -> Result<OwnAddresses, String> {
+        Ok(OwnAddresses::default())
+    }
+    async fn retained_tab(&self, _tab_id: i64) -> Result<bool, String> {
+        Ok(false)
     }
 }
 
@@ -507,12 +534,18 @@ fn connect(bridge: &Arc<BrowserBridge>, host: &Host, rt: &tokio::runtime::Runtim
         while let Some(frame) = rx.recv().await {
             let f: Value = serde_json::from_str(&frame).unwrap();
             let command = f["command"].as_str().unwrap().to_owned();
-            host.0
-                .lock()
-                .unwrap()
-                .ext
-                .push(json!({ "command": command, "params": f["params"] }));
-            let result = if command == "screenshot" {
+            // Node steered the tab in front, in two commands.
+            let recorded = if command == "capture_page" {
+                assert_eq!(f["params"]["settle"], 1200);
+                vec![
+                    json!({ "command": "navigate", "params": { "url": f["params"]["url"] } }),
+                    json!({ "command": "screenshot", "params": {} }),
+                ]
+            } else {
+                vec![json!({ "command": command, "params": f["params"] })]
+            };
+            host.0.lock().unwrap().ext.extend(recorded);
+            let result = if command == "capture_page" {
                 json!({ "image": format!("data:image/png;base64,{PNG}"), "tabId": 7, "url": "https://ext.example/", "title": "Ext" })
             } else {
                 json!({ "ok": true })
@@ -541,6 +574,11 @@ fn rust(ops: &[Value], dir: &Path) -> Value {
     };
     let host = Host::default();
     let bridge = Arc::new(BrowserBridge::default());
+    let extension = Arc::new(BrowserExt::new(
+        bridge.clone(),
+        host.clone(),
+        config(PathBuf::new()).workspace,
+    ));
     let mut browser: Option<Arc<Browser<Host>>> = None;
     let mut visual: Option<Arc<Visual<Host, Host>>> = None;
     let mut answers = Vec::new();
@@ -549,7 +587,7 @@ fn rust(ops: &[Value], dir: &Path) -> Value {
         match tool {
             "#manifest" => {
                 let b = Arc::new(Browser::new(config(chromium()), host.clone()));
-                let v = Visual::new(b, bridge.clone(), host.clone());
+                let v = Visual::new(b, extension.clone(), host.clone());
                 answers.push(Value::Array(
                     v.handlers()
                         .iter()
@@ -567,7 +605,7 @@ fn rust(ops: &[Value], dir: &Path) -> Value {
                     chromium()
                 };
                 let b = Arc::new(Browser::new(config(path), host.clone()));
-                let mut v = Visual::new(b.clone(), bridge.clone(), host.clone());
+                let mut v = Visual::new(b.clone(), extension.clone(), host.clone());
                 if let Some(policy) = op.get("policy") {
                     v = v.with_egress(Arc::new(TestPolicy(policy.clone())));
                 }

@@ -333,3 +333,72 @@ async fn a_call_stays_on_the_connection_that_was_checked() {
     call().await.unwrap_err();
     bridge.disconnect_all().await;
 }
+
+/// What a program says when it gives up goes to administrators and the log,
+/// without the logins in it; whoever called gets a sentence of our own.
+#[tokio::test]
+async fn last_words_hold_no_login_and_do_not_reach_the_caller() {
+    let log = Log::default();
+    let listening = log.listen();
+    let script = r#"
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/^{"jsonrpc":"2.0","id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"capabilities":{}}}\n' "$id" ;;
+    *'"tools/call"'*)
+      echo "key $CRM_KEY refused" >&2
+      echo "tried sk-live-0123456789abcdef at postgres://crm:pa55word@db/crm" >&2
+      exit 3 ;;
+  esac
+done"#;
+    let server =
+        json!({"id": "crm", "command": "sh", "args": ["-c", script], "env": {"CRM_KEY": LOGIN}});
+    let bridge = bridge_of(&server).await.unwrap();
+    let err = bridge.call_tool("crm", "x", json!({})).await.unwrap_err();
+    let said = bridge.last_words("crm").unwrap();
+    bridge.disconnect_all().await;
+    drop(listening);
+    assert_eq!(err, super::REPORTED);
+    assert!(
+        said.starts_with("key [REDACTED_CREDENTIAL] refused\ntried "),
+        "{said}"
+    );
+    let log = log.text();
+    assert!(log.contains("refused"), "{log}");
+    for secret in [LOGIN, "sk-live", "pa55word"] {
+        assert!(!said.contains(secret) && !log.contains(secret), "{secret}");
+    }
+}
+
+/// A server that logs and is then stopped did not fail.
+#[tokio::test]
+async fn a_server_that_is_stopped_reports_no_error() {
+    let log = Log::default();
+    let listening = log.listen();
+    let script = r#"echo "listening" >&2
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/^{"jsonrpc":"2.0","id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"capabilities":{}}}\n' "$id" ;;
+    *'"shutdown"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id" ;;
+  esac
+done"#;
+    let server = json!({"id": "quiet", "command": "sh", "args": ["-c", script]});
+    let bridge = bridge_of(&server).await.unwrap();
+    // As a reconnect does it: closed, and started again.
+    bridge
+        .connection("quiet")
+        .unwrap()
+        .set_status(Status::Error, None);
+    let config = server.as_object().unwrap().clone();
+    bridge.restart("quiet", config).await.unwrap();
+    bridge.disconnect("quiet").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let said = bridge.last_words("quiet");
+    bridge.disconnect_all().await;
+    drop(listening);
+    assert_eq!(said, None);
+    let log = log.text();
+    assert!(log.contains("MCP server connected"), "{log}");
+    assert!(!log.contains("ERROR"), "{log}");
+}

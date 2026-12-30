@@ -77,6 +77,7 @@ fn call(tool: &str, action: &str, name: &str, args: Value) -> ApprovalCall {
         tool_name: Some(name.into()),
         scoped_args: args.clone(),
         args: Some(args),
+        ..ApprovalCall::default()
     }
 }
 

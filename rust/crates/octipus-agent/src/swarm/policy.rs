@@ -494,12 +494,6 @@ const PERSONAL_SOURCE_TOOL_IDS: &[&str] = &[
     "data",
 ];
 
-static MCP_READ_VERB_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"^(get|list|search|read|fetch|query|find|describe|lookup|view|show|count|retrieve)(_|-|[A-Z]|$)",
-    )
-    .unwrap_or_else(|e| unreachable!("static regex: {e}"))
-});
 static SOURCE_READ_NAME_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"^(get|list|search|read|view|fetch|query|find|lookup|show|count|retrieve)(_|$)|_(list|search|read|view|get|info|history|labels|folders|diff|checks|log|lists|tasks|events)$",
@@ -524,8 +518,9 @@ pub fn is_read_call(call: &SpaceToolCall<'_>) -> bool {
         return CLI_READERS.contains(&cli);
     }
     if call.tool_id == "mcp" {
-        let tool = call.action.rsplit('.').next().unwrap_or(call.action);
-        return tool == "mcp_list_tools" || MCP_READ_VERB_RE.is_match(tool);
+        // What a server's tool does is known only to the server: neither its
+        // name nor its own hints make a call a read.
+        return call.action == "mcp_list_tools";
     }
     let source_read = match call.tool_id {
         "browser-ext" => ["screenshot", "extract"].contains(&call.action),

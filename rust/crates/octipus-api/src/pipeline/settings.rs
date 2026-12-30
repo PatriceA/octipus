@@ -114,6 +114,8 @@ pub(crate) struct Settings {
     pub audit_shadow: bool,
     pub trusted_proxies: Vec<String>,
     pub cors_origins: Vec<String>,
+    /// Whether `cors_origins` were set, not the built-in default.
+    pub cors_origins_set: bool,
     /// JS number; `NaN` when the stored text is not a number.
     pub rate_limit_max: f64,
     pub session_max_age_ms: f64,
@@ -179,6 +181,8 @@ impl Settings {
             audit_shadow: truthy(&get("multiuser.auditShadow")),
             trusted_proxies: strings(&get("security.trustedProxies")),
             cors_origins: strings(&get("api.corsOrigins")),
+            cors_origins_set: stored("api.corsOrigins").is_some()
+                || env.get("CORS_ORIGINS").is_some_and(|v| !v.is_empty()),
             rate_limit_max: num("api.rateLimitMax"),
             session_max_age_ms: num("security.sessionMaxAge"),
             mobile_session_max_age_ms: num("security.mobileSessionMaxAge"),
@@ -206,6 +210,7 @@ impl Settings {
     /// Carry the boot-fixed values of the first snapshot into a reload.
     fn keep_boot(&mut self, boot: &Settings) {
         self.cors_origins.clone_from(&boot.cors_origins);
+        self.cors_origins_set = boot.cors_origins_set;
         self.session_max_age_ms = boot.session_max_age_ms;
         self.mobile_session_max_age_ms = boot.mobile_session_max_age_ms;
         self.permission_rules.clone_from(&boot.permission_rules);

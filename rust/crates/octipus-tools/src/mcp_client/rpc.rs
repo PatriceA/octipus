@@ -13,7 +13,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::config::Server;
 use super::login;
-use super::transport::Transport;
+use super::transport::{Said, Transport};
 use crate::credential_redaction::{mask_credential_data, mask_credentials};
 
 /// `MCP_PROTOCOL_VERSION`.
@@ -76,6 +76,18 @@ impl Rpc {
         match text.char_indices().nth(MAX_ERROR_CHARS) {
             Some((end, _)) => format!("{} [cut]", &text[..end]),
             None => text,
+        }
+    }
+
+    /// What the server's program wrote, as an administrator may read it:
+    /// without the server's logins and without what looks like one.
+    pub fn said(&self, said: &Said) -> Said {
+        let known = |text: &str| mask_credentials(text.trim_end(), &self.logins);
+        let text = known(&said.text);
+        Said {
+            // What a line before says is a login is one in the new lines too.
+            new: login::without_secrets_of(&text, &known(&said.new)),
+            text: login::without_secrets(&text),
         }
     }
 

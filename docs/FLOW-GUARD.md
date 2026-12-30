@@ -14,7 +14,7 @@ carries three flags. Once a flag is set, it stays set for the session.
 
 | Flag | Set after reading | Examples |
 | --- | --- | --- |
-| `suspicious` | text written by people outside the user's control | web search/fetch, browser, email, chat messages, GitHub items, external MCP results, Claude `WebFetch`/`WebSearch`, Codex `web_search` |
+| `suspicious` | text written by people outside the user's control | web search/fetch, browser, email, chat messages, GitHub items, external MCP results and what plugin packages answer, Claude `WebFetch`/`WebSearch`, Codex `web_search` |
 | `private` | the user's own data | mail, calendar, drive, docs, chat, `data` queries |
 | `secret` | credential material | `.env`, `~/.ssh`, `~/.aws`, `.npmrc`, `.git-credentials`, `.kube`, `/proc/*/environ`, private keys; through the filesystem tool, a shell command, or a CLI `Read`/`Bash` |
 
@@ -196,4 +196,4 @@ Limits:
 
 [flow_guard.rs](../rust/crates/octipus-tools/src/flow_guard.rs) defines flow rules for tools that read untrusted or private data and tools that send data out.
 
-**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.
+**Last updated 2026-12-29.** Checked against the Rust source and local documentation links. Runtime examples were not executed.

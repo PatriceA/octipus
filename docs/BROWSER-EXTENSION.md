@@ -206,6 +206,29 @@ The `browser-ext` tool is available to these roles:
 - `evaluate`, `get_cookies`, `set_cookies`, `get_storage`, `set_storage`, and `get_network` marked as dangerous — require explicit permission approval
 - Navigation, tab management, and interaction commands require ASK-level approval
 - Screenshots, content extraction, console capture, and element highlighting default to ALLOW
+- The tools do not act on Octipus itself, whatever is allowed: not on a tab that
+  shows it (also in a frame, or after a redirect), not by opening its address.
+  `get_tabs` lists such a tab without its address and title, and `get_cookies`
+  leaves out the session cookie. The `visual` tools use the same browser and
+  follow the same rule: they open the page in a tab of its own, take the picture
+  and close the tab, which needs version 2.3.0. While a chat with Octipus is the active tab, an agent
+  names another `tabId` or opens a new tab
+- Commands run one after the other. One for a page that does not answer fails
+  after a few seconds, at most 25 while the page still loads or shows a dialog.
+  `close_tab` and `navigate` still work on such a tab: its own address decides
+- The addresses of Octipus are `oauth.publicUrl` or `PUBLIC_URL`,
+  `voice.publicUrl`, `api.corsOrigins` where you set it, and the address the
+  extension connects to. On the ports it listens on, and those
+  `docker-compose.yml` publishes, these hosts count too, and so does every IP
+  address and every name that is only known in a home or company network
+  (`mybox`, `mybox.local`, `mybox.lan`). A public name on one of these ports is
+  another site's unless you configured it: set `PUBLIC_URL` if you open Octipus
+  under such a name
+- The server checks the address of the tab with every version of the extension.
+  Version 2.3.0 (Chrome 106 or newer) checks again in the browser right before it
+  acts. Only this version sees Octipus in a frame of another page, notices that
+  a tab changed its page between the check and the action, and knows the address
+  the extension connects to. Reload the extension after an update
 - v2.0.0 requires the `tabs` and `cookies` browser permissions
 
 ## Troubleshooting
@@ -224,4 +247,4 @@ The `browser-ext` tool is available to these roles:
 - Connection error or authentication failure
 - Click the extension icon to see status details
 
-**Last updated 2026-12-26.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
+**Last updated 2026-12-29.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

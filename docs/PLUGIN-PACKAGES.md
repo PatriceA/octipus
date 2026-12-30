@@ -200,6 +200,28 @@ declared [effect](#tool-effects), the permission rules, approvals, the
 [protection level](PROTECTION-LEVELS.md#plugin-calls-c6d) and the circuit
 breaker all apply. Nothing a contribution does waves a call through.
 
+A call by an agent takes every check of that turn's other tools as well: the
+[flow guard](FLOW-GUARD.md), the execution environment, a read-only turn, and in
+a shared space the membership. A `write` or `external` tool asks the person of
+an attended chat. An `external` tool runs only on an approval of exactly this
+call: no rule, no environment that approves automatically and no approval of a
+whole pipeline or companion goal covers it. An approval given to a pipeline
+stage also covers the same call with the same arguments if the stage repeats it.
+A tool approved as `read` also runs in the background of an environment set to
+[Read only](EXECUTION_ENVIRONMENTS.md).
+
+When a server breaks during a call or does not start, whoever called it, also by
+a slash command, only learns that. What the server wrote last is in the server
+log, and after a failed start in the package's problem that administrators see,
+with known forms of logins masked. An error the tool answers with is passed on,
+cut to 1,000 characters and with the same logins masked.
+
+A [shared space](SPACES.md) has nothing of a package: no tool, slash command,
+prompt section or turn context, and each call is refused. A [model](#model-providers)
+that a package provides is a model like any other there: sub-agents of a space
+use it where an administrator bound it, and each tool it asks for takes the
+checks of the space.
+
 ```json
 {
   "commands": [{ "name": "balance", "tool": "list_accounts", "description": "Show balances", "input": { "account": "$args" } }],
@@ -275,6 +297,7 @@ the tool gets `{ "text": "<args>" }`.
 The call is the user's: their permission rules apply, a `write` tool asks
 them where the client can show an approval (web, TUI, messaging apps) and is
 refused where it cannot (the REST API), and an `external` one always asks.
+In a shared space the command is unknown and `/help` does not list it.
 
 Names are lower-case `a-z0-9-` (at most 32 characters). A package may not
 take a name Octipus or an extension uses (`/help`, `/status`, …), another
@@ -1453,7 +1476,8 @@ million is cut to that. Token costs are zero until you set them on the model.
 A failure is a result with `isError: true`. Its text is a message, or
 `{"error": {"message", "status", "code", "retryAfterSeconds"}}`; with a status,
 Octipus treats it as it treats any provider's (a 429 backs off, a 401 is not
-retried).
+retried). When the server breaks instead, the turn only learns that; what the
+server wrote last is in the server log, with logins masked.
 
 A `wasm` provider has 10 minutes per completion; a `package` one has
 `server.requestTimeoutMs`, or 10 minutes when left out.
@@ -2893,4 +2917,4 @@ capability limits, update review and recovery. Approval is bound to package byte
 changing source does not silently inherit approval. Protected saved data is retained
 while approval is renewed.
 
-**Last updated 2026-12-28.** Model providers added from the source and its tests; the rest was checked on 2026-12-21 without running the examples.
+**Last updated 2026-12-29.** Contributions and model providers checked against the source and its tests; the rest was checked on 2026-12-21 without running the examples.

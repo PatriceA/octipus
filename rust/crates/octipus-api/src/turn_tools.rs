@@ -56,7 +56,7 @@ use octipus_tools::knowledge::{
 };
 use octipus_tools::mcp_client::{
     bridge,
-    dispatch::{META_TOOLS, TurnAuthorization, meta_tools},
+    dispatch::{META_TOOLS, TurnAuthorization, meta_tools, refused_in_space},
 };
 use octipus_tools::messaging::MessagingHost;
 use octipus_tools::middleware::{Caller, DispatchError, dispatch};
@@ -622,12 +622,12 @@ fn browser_ext(
     workspace: &WorkspaceConfig,
     host: &InstallHost,
     db: &PgPool,
-) -> Arc<dyn ToolGroup> {
+) -> Arc<BrowserExt<tool_hosts::browser_ext::ApiBrowserExt>> {
     let mut cached = BROWSER_EXT.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((k, group)) = cached.as_ref()
         && *k == workspace.root_path
     {
-        return Arc::clone(group) as Arc<dyn ToolGroup>;
+        return Arc::clone(group);
     }
     let group = Arc::new(BrowserExt::new(
         Arc::clone(state.tool_bridge()),
@@ -699,8 +699,9 @@ async fn extra_groups(
         Ok(artifacts) => groups.push(Arc::new(artifacts)),
         Err(err) => tracing::warn!(err, "artifact tools unavailable"),
     }
-    groups.push(browser_ext(state, workspace, host, db));
-    let mut visual = Visual::new(browser, Arc::clone(state.tool_bridge()), host.clone());
+    let extension = browser_ext(state, workspace, host, db);
+    let mut visual = Visual::new(browser, Arc::clone(&extension) as _, host.clone());
+    groups.push(extension);
     if let Some(j) = judge(policy, "visual", "fetch", db) {
         visual = visual.with_egress(j);
     }
@@ -1305,6 +1306,7 @@ pub(crate) async fn run_shell_checked(
         tool_name: Some("run".into()),
         args: Some(args.clone()),
         scoped_args: group.profile_args("run", &args, &ctx),
+        ..octipus_tools::middleware::ApprovalCall::default()
     };
     let decision = octipus_tools::middleware::route_approval(
         &t.db,
@@ -1767,10 +1769,34 @@ fn plugin_tool_name(t: &octipus_plugins::registry::PluginTool) -> String {
     name
 }
 
+/// Whether `workspace` is a shared space, whose turns may call no server of the
+/// install and so are not told of any. Unreadable: as if it were.
+pub(crate) async fn shared(state: &AppState, workspace: Option<&str>) -> bool {
+    let Some(workspace) = workspace else {
+        return false;
+    };
+    let Ok(db) = state.db() else {
+        return true;
+    };
+    sqlx::query_scalar::<_, bool>("SELECT kind = 'shared' FROM workspaces WHERE id::text = $1")
+        .bind(workspace)
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(true)
+}
+
 /// The tools of the running plugin packages, for an agent turn (Node lists
 /// them with the bridge's other MCP servers). A runtime that cannot start
-/// lists none.
-pub(crate) async fn plugin_specs(state: &Arc<AppState>) -> Vec<octipus_models::ToolSpec> {
+/// lists none, and a turn of a shared space may call none.
+pub(crate) async fn plugin_specs(
+    state: &Arc<AppState>,
+    workspace: Option<&str>,
+) -> Vec<octipus_models::ToolSpec> {
+    if shared(state, workspace).await {
+        return Vec::new();
+    }
     let Ok(rt) = state.plugins().await else {
         return Vec::new();
     };
@@ -1805,11 +1831,13 @@ pub(crate) async fn project_connection_specs(
 /// The visible MCP descriptors for one turn, with the same server access
 /// check discovery and dispatch use. Credential-bound tools stay deferred.
 pub(crate) async fn mcp_specs(
+    state: &AppState,
     user: String,
     session: String,
     workspace: Option<String>,
 ) -> Vec<octipus_models::ToolSpec> {
     let context = ToolContext {
+        in_space: shared(state, workspace.as_deref()).await,
         user_id: user,
         session_id: session,
         workspace_id: workspace,
@@ -1842,42 +1870,52 @@ pub(crate) async fn mcp_specs(
 }
 
 impl Tools {
-    /// A plugin package's tool called by this turn's agent: the bridge's
-    /// `callTool` for a plugin server, with the host token a tool call of the
+    /// A plugin package's tool called by this turn's agent, judged as every
+    /// other MCP tool of the turn, with the host token a tool call of the
     /// user's own agent gets (`hostCallKind` `agent`: trigger `user`, a session).
-    async fn plugin_call(&self, name: &str, args: &Map<String, Value>) -> Result<Value, String> {
-        let state = self.state.upgrade().ok_or("server is shutting down")?;
-        let rt = state.plugins().await.map_err(|f| f.to_string())?;
+    async fn plugin_call(
+        &self,
+        name: &str,
+        args: &Map<String, Value>,
+        ctx: &ToolContext,
+        authorization: &TurnAuthorization<'_>,
+    ) -> Result<Value, ToolError> {
+        let not_run = |why: String| ToolError::NotExecuted(why);
+        // Before the lookup: the answer would tell which tools exist.
+        if let Some(refused) = refused_in_space(name, ctx) {
+            return Err(refused);
+        }
+        let state = self
+            .state
+            .upgrade()
+            .ok_or_else(|| not_run("server is shutting down".into()))?;
+        let rt = state.plugins().await.map_err(|f| not_run(f.to_string()))?;
         let tool = rt
             .servers
             .tools()
             .into_iter()
             .find(|t| plugin_tool_name(t) == name)
-            .ok_or_else(|| format!("Unknown direct MCP tool: {name}"))?;
+            .ok_or_else(|| not_run(format!("Unknown direct MCP tool: {name}")))?;
         let t = &self.turn;
-        if let Some(refused) = octipus_tools::read_only_turn::refusal(
-            &t.session_id,
-            &t.user_id,
-            "mcp",
-            name,
-            Some(args),
-        ) {
-            return Err(refused);
-        }
         let kind = if t.trigger == "user" && !t.session_id.is_empty() {
             crate::routes::plugin_host::HostCallKind::Agent
         } else {
             crate::routes::plugin_host::HostCallKind::Unattended
         };
-        crate::routes::plugin_pages::call_as(
+        crate::routes::plugin_pages::call_in_turn(
             &state,
             &tool.package,
             &tool.name,
             args,
             &t.user_id,
             t.workspace_id.as_deref(),
-            Some(&t.session_id),
+            &t.session_id,
             kind,
+            |action, declared| async move {
+                authorization
+                    .authorize_declared(ctx, &action, args, Some(declared))
+                    .await
+            },
         )
         .await
     }
@@ -2388,9 +2426,6 @@ impl Tools {
             Value::Object(o) => o,
             _ => Map::new(),
         };
-        if group.is_none() && name.starts_with("mcp__plugin_") {
-            return self.plugin_call(name, &args).await;
-        }
         let t = &self.turn;
         let agent_id = self.agent_id();
         // `executionEnvironmentFor(context)`, resolved for this call: an
@@ -2467,10 +2502,27 @@ impl Tools {
             rules: &self.rules,
             caller: &caller,
         };
-        bridge()
-            .dispatch(name, &args, &ctx, &authorization, false)
-            .await
-            .map_err(|error| error.message().to_owned())
+        let result = if name.starts_with("mcp__plugin_") {
+            self.plugin_call(name, &args, &ctx, &authorization).await
+        } else {
+            bridge()
+                .dispatch(name, &args, &ctx, &authorization, false)
+                .await
+        };
+        // What a server answers is text from outside, as a web page is, also
+        // when it answers with an error.
+        let answered = !matches!(result, Err(ToolError::NotExecuted(_)));
+        if answered && caller.flow.is_some() {
+            octipus_tools::flow_guard::observe(
+                &self.db,
+                &caller.session_id,
+                "mcp",
+                name,
+                Some(&args),
+            )
+            .await;
+        }
+        result.map_err(|error| error.message().to_owned())
     }
 }
 

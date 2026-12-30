@@ -656,22 +656,25 @@ impl Dispatcher {
             return Ok(None);
         }
         let Some(cmd) = find(&name) else {
-            // A plugin package's command (`bindCommand`): its tool, as this user.
+            // A plugin package's command (`bindCommand`): its tool, as this
+            // user. A shared space has none, and is not told that it exists.
             if let Some((pkg, decl)) = crate::plugin_runtime::plugin_command(&name) {
-                let (state, _) = self.db()?;
-                let raw = parts[1..].join(" ");
                 let at = place(db, &conn.user_id, session, conn.workspace_id.as_deref()).await?;
-                let text = crate::plugin_runtime::run_plugin_command(
-                    &state,
-                    &pkg,
-                    &decl,
-                    &conn.user_id,
-                    session,
-                    at.workspace.as_deref(),
-                    &raw,
-                )
-                .await;
-                return Ok(Some(Out { text, data: None }));
+                if !at.space {
+                    let (state, _) = self.db()?;
+                    let raw = parts[1..].join(" ");
+                    let text = crate::plugin_runtime::run_plugin_command(
+                        &state,
+                        &pkg,
+                        &decl,
+                        &conn.user_id,
+                        session,
+                        at.workspace.as_deref(),
+                        &raw,
+                    )
+                    .await;
+                    return Ok(Some(Out { text, data: None }));
+                }
             }
             return Ok(Some(Out {
                 text: format!("Unknown command: /{name}. Use /help to see available commands."),
@@ -1426,6 +1429,11 @@ async fn proposals(ctx: &Ctx<'_>) -> Result<Out, String> {
 /// `/help`.
 async fn help(ctx: &Ctx<'_>) -> Result<Out, String> {
     let admin = is_admin(ctx.db, ctx.user).await?;
+    let plugins = match place(ctx.db, ctx.user, ctx.session, ctx.workspace).await {
+        Ok(at) if !at.space => crate::plugin_runtime::plugin_command_list(),
+        // As in `execute`: a shared space has none.
+        _ => Vec::new(),
+    };
     let lines: Vec<String> = COMMANDS
         .iter()
         .filter(|c| !c.admin_only || admin)
@@ -1439,7 +1447,7 @@ async fn help(ctx: &Ctx<'_>) -> Result<Out, String> {
             format!("  /{}{aliases} — {}", c.name, c.description)
         })
         .chain(
-            crate::plugin_runtime::plugin_command_list()
+            plugins
                 .into_iter()
                 .map(|(name, what)| format!("  /{name} — {what}")),
         )
@@ -1770,6 +1778,111 @@ async fn diff(root: Option<String>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a plugin package adds to a chat is there in a chat of one's own;
+    /// a space is not told that the package exists.
+    #[tokio::test]
+    async fn a_space_has_no_command_and_no_prompt_of_a_plugin() {
+        const USER: &str = "7a000000-0000-4000-8000-000000000001";
+        const OWN: &str = "7b000000-0000-4000-8000-000000000001";
+        const SPACE: &str = "7c000000-0000-4000-8000-000000000001";
+        let (_pg, pool) = crate::routes::plugin_host::tests::start_pg_as("space-commands").await;
+        let (root, source) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO users (id, username) VALUES ('{USER}', 'member');
+             INSERT INTO workspaces (id, user_id, slug, name, files_dir, is_default, kind) VALUES
+               ('{OWN}', '{USER}', 'default', 'Default', 'default', true, 'personal'),
+               ('{SPACE}', NULL, 'team', 'Team', 'team', false, 'shared');
+             INSERT INTO workspace_members (workspace_id, user_id, role)
+               VALUES ('{SPACE}', '{USER}', 'editor');
+             INSERT INTO settings (key, value, value_type, category)
+               VALUES ('workspace.rootPath', '{}', 'string', 'workspace');",
+            root.path().display()
+        )))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let native = crate::pipeline::Native::new(pool.clone(), std::collections::HashMap::new());
+        let state = Arc::new(
+            crate::AppState::new(None, None)
+                .unwrap()
+                .with_native(native),
+        );
+
+        // Its server breaks at once: what it adds to a chat does not need it.
+        let manifest = json!({
+            "name": "greeter", "version": "1.0.0", "apiVersion": "1.0.0",
+            "title": "Greeter", "description": "Greets",
+            "server": {"command": "sh", "args": ["server.sh"]},
+            "tools": {"hello": {"effect": "read", "description": "Greet"}},
+            "commands": [{"name": "greet", "tool": "hello", "description": "Say hello"}],
+            "prompt": {"file": "prompt.md"},
+        });
+        let file = |name: &str, text: &str| std::fs::write(source.path().join(name), text).unwrap();
+        file("octipus-plugin.json", &manifest.to_string());
+        file("prompt.md", "Greet with the hello tool.");
+        file("server.sh", "echo 'password = hunter2pass' >&2\nexit 1\n");
+        let plugins = state.plugins().await.unwrap();
+        let installed = plugins
+            .svc
+            .install_from_directory(
+                source.path(),
+                USER,
+                &octipus_plugins::service::InstallOptions::default(),
+            )
+            .await;
+        installed.map(|_| ()).unwrap();
+        let change = |approve| octipus_plugins::service::Change {
+            enabled: Some(true),
+            approve_contributions: approve,
+            ..octipus_plugins::service::Change::default()
+        };
+        let asked = plugins.svc.configure("greeter", &change(None), USER).await;
+        let hash = asked.map(|_| ()).unwrap_err().details["contributionsHash"].clone();
+        let approved = plugins
+            .svc
+            .configure("greeter", &change(Some(hash)), USER)
+            .await;
+        approved.map(|_| ()).unwrap();
+        plugins.servers.sync_with(&plugins.svc).await.unwrap();
+
+        let gateway = crate::gateway::Gateway::new(
+            octipus_agent::hub::Hub::new(10),
+            Arc::new(crate::gateway::PgBackend::new(&state)),
+            crate::gateway::GatewayConfig::default(),
+        );
+        let dispatcher = super::super::install(&state, &gateway, pool.clone());
+        let (tx, _frames) = tokio::sync::mpsc::unbounded_channel();
+        gateway.open_federated(tx, USER, "test", "test").unwrap();
+        let mut conn = gateway.connections_by_user(USER).remove(0);
+        let mut said = Vec::new();
+        for workspace in [OWN, SPACE] {
+            conn.workspace_id = Some(workspace.into());
+            for input in ["/greet", "/greeter:greet", "/hello", "/help"] {
+                let out = dispatcher
+                    .execute(&gateway, &pool, &conn, None, input)
+                    .await;
+                said.push(out.unwrap().unwrap().text);
+            }
+            let prompts =
+                crate::agent_host::plugin_sections(&state, Some(workspace), "general").await;
+            said.push(format!("{prompts:?}"));
+        }
+        let unknown =
+            |name| format!("Unknown command: /{name}. Use /help to see available commands.");
+        let (own, space) = said.split_at(5);
+        // The words of the server are not for whoever types the command.
+        for answer in &own[..2] {
+            assert!(answer.contains(octipus_plugins::BROKEN), "{answer}");
+            assert!(!answer.contains("password"), "{answer}");
+        }
+        assert_eq!(own[2], unknown("hello"));
+        assert!(own[3].contains("/greet — Say hello"), "{}", own[3]);
+        assert!(own[4].contains("Greet with the hello tool."), "{}", own[4]);
+        assert_eq!(space[..3], ["greet", "greeter:greet", "hello"].map(unknown));
+        assert!(space[3].contains("/help") && !space[3].contains("greet"));
+        assert_eq!(space[4], "[]");
+    }
 
     #[test]
     fn input_splits_like_js() {

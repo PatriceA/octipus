@@ -37,6 +37,7 @@ fn shell(command: &str) -> ApprovalCall {
         tool_name: Some("run".into()),
         args: Some(args),
         scoped_args: scoped,
+        ..ApprovalCall::default()
     }
 }
 
@@ -128,6 +129,16 @@ async fn pipeline_grants_follow_nodes_approval_route() {
     let (r, s, _) = route(&db, &stage, &shell("npm test"), Level::Ask, None).await;
     assert_eq!((r, s.clone()), (Route::Execute, pipeline.clone()));
     let (r, s, _) = route(&db, &stage, &shell("make lint"), Level::Ask, None).await;
+    assert_eq!((r, s), (Route::Execute, pipeline.clone()));
+    // A call that a person confirms each time: the profile does not stand in
+    // for that, the grant for exactly this call does.
+    let each = |command| ApprovalCall {
+        each_call: true,
+        ..shell(command)
+    };
+    let (r, _, _) = route(&db, &stage, &each("npm test"), Level::Ask, None).await;
+    assert_eq!(r, Route::Deny);
+    let (r, s, _) = route(&db, &stage, &each("make lint"), Level::Ask, None).await;
     assert_eq!((r, s), (Route::Execute, pipeline.clone()));
     // A stage grant is not another stage's.
     let (r, _, _) = route(
@@ -716,6 +727,7 @@ fn tool(tool_id: &str, action: &str, name: &str) -> ApprovalCall {
         tool_name: Some(name.into()),
         args: Some(Map::new()),
         scoped_args: Map::new(),
+        ..ApprovalCall::default()
     }
 }
 

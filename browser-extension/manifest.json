@@ -1,7 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Octipus Browser Bridge",
-  "version": "2.2.0",
+  "version": "2.3.0",
+  "minimum_chrome_version": "106",
   "description": "Connects your browser to Octipus platform, enabling AI agents to interact with web pages using your existing sessions and cookies.",
   "permissions": [
     "activeTab",

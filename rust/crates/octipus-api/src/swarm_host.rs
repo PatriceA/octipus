@@ -1142,7 +1142,8 @@ async fn run_child(
         joined.trim().clone_into(&mut system);
     }
     // Enabled plugin packages' sections for this role (static, install-wide).
-    for (_, text) in crate::agent_host::plugin_sections(&state, params.role).await {
+    let workspace = caller.workspace_id.as_deref();
+    for (_, text) in crate::agent_host::plugin_sections(&state, workspace, params.role).await {
         system.push_str(&text);
     }
     let instructions =

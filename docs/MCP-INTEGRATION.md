@@ -77,6 +77,14 @@ MCP_AUTO_START=true
 | **sse** | Remote/containerized MCP servers (legacy SSE transport) | `sseUrl`, `postUrl`, `headers` |
 | **streamable-http** | Modern remote MCP servers | `sseUrl` (the MCP HTTP endpoint), `headers` |
 
+What a stdio server writes to its error output is ignored, as servers log there.
+With `stderrAsError: true` ("Treat stderr output as an error") any output there
+fails the calls in progress. When that happens, or when a server exits with an
+error, the agent only learns that the server reported one. Administrators find
+its last lines on the MCP page and in the server log, with the logins of the
+server's settings and other known forms of logins masked. A server that Octipus
+stops or restarts itself is not reported.
+
 ### Tool exposure
 
 Each server decides how its tools reach the model, after
@@ -534,4 +542,4 @@ curl -X POST -H "Authorization: Bearer $OCTIPUS_API_TOKEN" \
 
 Reset the breaker after you've fixed the underlying issue (restarted the server, fixed auth, etc.). The reset is not a workaround — if failures continue, the breaker will trip again.
 
-**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.
+**Last updated 2026-12-29.** Checked against the Rust source and local documentation links. Runtime examples were not executed.

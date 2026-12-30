@@ -119,6 +119,7 @@ async fn route(
         tool_name: Some(action.into()),
         args: Some(Map::new()),
         scoped_args: Map::new(),
+        ..ApprovalCall::default()
     };
     let r = route_approval(db, c, &call, level, None, source.map(str::to_owned))
         .await
@@ -699,4 +700,48 @@ async fn plugin_dev_host_access_does_not_override_explicit_denial() {
         }
     }
     assert_eq!(tool.calls.load(Ordering::SeqCst), 1);
+}
+
+/// What an administrator approved as reading runs in a "Read only" environment;
+/// what a person confirms each time is approved by no environment.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_approved_read_is_a_read_and_an_environment_confirms_no_call_by_itself() {
+    let (_pg, _url, db) = common::start_pg().await;
+    let mcp = |approved_read, each_call| ApprovalCall {
+        tool_id: "mcp".into(),
+        action: "plugin-bank.get_balance".into(),
+        tool_name: Some("plugin-bank.get_balance".into()),
+        args: Some(Map::new()),
+        approved_read,
+        each_call,
+        ..ApprovalCall::default()
+    };
+    let route = async |call: ApprovalCall, c: Caller, level| {
+        let routed = route_approval(&db, &c, &call, level, None, None).await;
+        routed.unwrap().route
+    };
+    let read_only = || caller(false, S1, env(|e| e.background = "deny".into()));
+    assert_eq!(
+        route(mcp(true, false), read_only(), Level::Allow).await,
+        Route::Execute
+    );
+    assert_eq!(
+        route(mcp(false, false), read_only(), Level::Allow).await,
+        Route::Deny,
+        "its name proves nothing"
+    );
+    let background = || caller(false, "", env(|e| e.background = "automatic".into()));
+    let attended = || caller(true, S1, env(|e| e.approval_automatic = true));
+    assert_eq!(
+        route(mcp(false, false), background(), Level::Ask).await,
+        Route::Execute
+    );
+    assert_eq!(
+        route(mcp(false, true), background(), Level::Ask).await,
+        Route::Blocked
+    );
+    assert_eq!(
+        route(mcp(false, true), attended(), Level::Ask).await,
+        Route::AskHuman
+    );
 }

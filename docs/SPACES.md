@@ -661,7 +661,14 @@ A member's private chat in a space runs the agent in the space.
   administration, skill distillation) and every write through the member's
   personal connections (their mail and calendar, their MCP servers, their
   real browser through `browser-ext`) are not offered and are refused; the prompt says why. Reads through
-  those connections run and mark the session `private` (I6). A coding agent's
+  those connections run and mark the session `private` (I6). The install's MCP
+  servers and plugin packages have no reads here: neither a tool's name nor the
+  server's `readOnlyHint` proves that it only reads, so each of their tools
+  counts as a write and is refused, for every role and whatever a permission
+  rule allows. The refusal is the same sentence whether or not the named server
+  or tool exists. A turn in a space is not told their names either: not in its
+  tools or `capabilities`, and no package adds a prompt section, a slash command
+  or a line of `/help` there. A coding agent's
   configuration under the space's files (`.claude/`, `.codex/`, `.gemini/`,
   `.agents/`, `.vibe/`, `.mcp.json`) is never written, by the file tools or a
   CLI model's native writes: a CLI model run in the space would read it.
@@ -1326,4 +1333,4 @@ own page says who may do what, how tools are released, and how to try it:
 
 See [API.md → Spaces](API.md#spaces).
 
-**Last updated 2026-12-28.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
+**Last updated 2026-12-29.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

@@ -7,7 +7,7 @@
 //! handler), then runs Node's guards in Node's order.
 
 mod bridge;
-pub(crate) use bridge::{call_as, call_unattended};
+pub(crate) use bridge::{call_as, call_in_turn, call_unattended};
 #[cfg(test)]
 mod db_tests;
 mod protection;
@@ -15,6 +15,8 @@ mod protection;
 pub(crate) use protection::approve as test_approve;
 mod setup;
 pub(crate) mod store;
+#[cfg(test)]
+mod turn_tests;
 mod ui;
 mod usage;
 

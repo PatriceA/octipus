@@ -14,6 +14,8 @@ use octipus_models::{
 };
 use serde_json::{Map, Value, json};
 
+use crate::{BROKEN, PluginError};
+
 /// The wall clock of one completion of a `wasm` provider (a `package` one has
 /// its own `server.requestTimeoutMs`).
 pub const TIMEOUT: Duration = Duration::from_mins(10);
@@ -156,11 +158,24 @@ pub fn arguments(provider: &str, model: &str, req: &Request) -> Value {
 }
 
 /// A failure of the call itself (the runtime, not the provider's answer).
+/// The words a program left when it broke are for the log: any turn that uses
+/// the model gets this error, also one of a shared space.
 #[must_use]
-pub fn failed(hint: &str, message: String, code: &str) -> ClassifiedError {
+pub fn failed(hint: &str, error: &PluginError) -> ClassifiedError {
+    let (message, code) = match error {
+        PluginError::Crashed(_)
+        | PluginError::Protocol(_)
+        | PluginError::Engine(_)
+        | PluginError::Refused(_) => {
+            tracing::error!(plugin = hint, said = %error.masked(), "The server of a plugin's model failed");
+            (BROKEN.to_owned(), "")
+        }
+        PluginError::Timeout(_) => (error.to_string(), "ETIMEDOUT"),
+        _ => (error.to_string(), ""),
+    };
     classify(
         &RawError {
-            message,
+            message: format!("{hint}: {message}"),
             code: code.to_owned(),
             status: None,
             retry_after_ms: None,
@@ -315,6 +330,23 @@ mod tests {
 
     fn ok(body: &Value) -> Value {
         json!({ "content": [{ "type": "text", "text": body.to_string() }] })
+    }
+
+    #[test]
+    fn the_last_words_of_a_server_stay_in_the_log() {
+        let said = "no answer: Traceback: key sk-live-0123456789abcdef";
+        for error in [
+            PluginError::Crashed(said.into()),
+            PluginError::Protocol(said.into()),
+        ] {
+            let error = failed("plugin:acme", &error).to_string();
+            assert!(
+                error.contains(BROKEN) && !error.contains("Traceback"),
+                "{error}"
+            );
+        }
+        let slow = failed("plugin:acme", &PluginError::Timeout(TIMEOUT)).to_string();
+        assert!(slow.contains("did not answer within"), "{slow}");
     }
 
     #[test]

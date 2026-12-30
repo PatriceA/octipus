@@ -779,6 +779,7 @@ impl ToolScorerHost {
             tool_name: Some("run".into()),
             args: Some(args),
             scoped_args,
+            ..crate::middleware::ApprovalCall::default()
         };
         route_approval(
             &self.db,
