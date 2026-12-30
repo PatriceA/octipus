@@ -16,12 +16,13 @@ interface RelayStatus {
   lastError: string | null;
   features: Record<Feature, boolean>;
   telegramActive: boolean;
+  ingressUrl: string | null;
 }
 
 const FEATURES: Array<[Feature, string, string]> = [
   ['telegram', 'Shared Telegram bot', 'ignored while an own Telegram bot token is set; takes effect after a restart'],
   ['push', 'Mobile app pushes', ''],
-  ['ingress', 'Public webhook address', 'coming'],
+  ['ingress', 'Public webhook address', 'webhooks reach this install through the relay; applies within a minute'],
 ];
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
@@ -32,6 +33,7 @@ export function RelayTab() {
   const [invite, setInvite] = useState('');
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   const status = useQuery({ queryKey: ['admin-relay'], queryFn: () => api.get<RelayStatus>('/admin/relay'), refetchInterval: 15_000 });
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['admin-relay'] });
   const enroll = useMutation({
@@ -120,6 +122,18 @@ export function RelayTab() {
           ))}
           {relay.telegramActive && (
             <p className="text-sm text-on-surface-variant">Telegram runs on the relay&apos;s bot. Users link their chat under Link account.</p>
+          )}
+          {relay.features.ingress && relay.ingressUrl && (
+            <div className="text-sm text-on-surface space-y-1">
+              <p>Public webhook address: give senders this base followed by the webhook path, e.g. <code>/api/webhooks/github</code>.</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <code className="break-all">{relay.ingressUrl}</code>
+                <button type="button" onClick={() => { void navigator.clipboard.writeText(relay.ingressUrl ?? '').then(() => setCopied(true)); }}
+                  className="px-3 py-1.5 rounded-lg border border-outline-variant hover:bg-surface-container text-sm">
+                  {copied ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+            </div>
           )}
         </fieldset>
       )}

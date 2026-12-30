@@ -89,6 +89,10 @@ pub(crate) fn client_ip(
     list: &[IpNet],
 ) -> Option<String> {
     let peer = normalize(&peer?.to_string());
+    // A webhook the hosted relay forwarded names its original sender.
+    if let Some(sender) = crate::hosted_relay::replayed_sender(headers) {
+        return Some(normalize(&sender));
+    }
     if !trusted(list, &peer) {
         return Some(peer);
     }

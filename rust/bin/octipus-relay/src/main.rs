@@ -65,7 +65,8 @@ fn env(name: &str) -> Option<String> {
 async fn relay() -> anyhow::Result<Relay> {
     let url = env("DATABASE_URL").context("DATABASE_URL is not set")?;
     let public = env("RELAY_PUBLIC_URL").unwrap_or_else(|| "https://relay.octipus.cc".into());
-    let relay = Relay::connect(&url, public).await?;
+    let mut relay = Relay::connect(&url, public).await?;
+    relay.behind_cloudflare = env("RELAY_BEHIND_CLOUDFLARE").is_some_and(|v| v.trim() == "1");
     Ok(match telegram_token()? {
         Some(token) => relay.with_telegram(token, "https://api.telegram.org"),
         None => relay,

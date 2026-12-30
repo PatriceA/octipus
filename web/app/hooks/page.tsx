@@ -551,6 +551,12 @@ interface CreateHookModalProps {
   onCreated: (trigger: string) => void;
 }
 
+/** `/api/webhooks/`, behind the hosted relay's public address when senders must use it (docs/RELAY.md). */
+function WebhookPrefix() {
+  const { data } = useQuery({ queryKey: ['relay-ingress'], queryFn: () => api.get<{ url: string | null }>('/me/relay/ingress'), staleTime: 60_000, retry: false });
+  return <span className="text-sm text-on-surface-variant break-all">{data?.url ?? ''}/api/webhooks/</span>;
+}
+
 function CreateHookModal({ open, onClose, onCreated }: CreateHookModalProps) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -742,7 +748,7 @@ function CreateHookModal({ open, onClose, onCreated }: CreateHookModalProps) {
                   Webhook Path
                 </label>
                 <div className="flex items-center gap-1">
-                  <span className="text-sm text-on-surface-variant">/api/webhooks/</span>
+                  <WebhookPrefix />
                   <input
                     type="text"
                     value={webhookPath}
@@ -1170,7 +1176,7 @@ function EditHookModal({ hook, onClose, onSaved }: EditHookModalProps) {
               <div>
                 <label className="block text-xs font-bold text-on-surface-variant uppercase mb-2">Webhook Path</label>
                 <div className="flex items-center gap-1">
-                  <span className="text-sm text-on-surface-variant">/api/webhooks/</span>
+                  <WebhookPrefix />
                   <input type="text" value={webhookPath} onChange={e => setWebhookPath(e.target.value)} className={'flex-1 ' + inputCls.replace('w-full ', '')} placeholder="github" />
                 </div>
               </div>
