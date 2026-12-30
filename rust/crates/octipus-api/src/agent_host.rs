@@ -419,9 +419,6 @@ pub(crate) struct KeyedProvider {
     media: Option<Arc<crate::chat_media::Scope>>,
     /// A read-only hook turn's mark, ended when the last clone is dropped.
     read_only: Option<Arc<ReadOnlyMark>>,
-    /// What the prompt says about proposed changes, told once the turn has its
-    /// answer.
-    news: Option<Arc<crate::connection_changes::News>>,
 }
 
 /// `beginReadOnlyTurn` for the life of the value (`endReadOnlyTurn` on drop).
@@ -451,7 +448,6 @@ impl KeyedProvider {
             cli: None,
             media: None,
             read_only: None,
-            news: None,
         }
     }
 
@@ -479,11 +475,6 @@ impl KeyedProvider {
     /// Read the images its messages refer to from `scope`'s files.
     fn with_media(mut self, scope: crate::chat_media::Scope) -> Self {
         self.media = Some(Arc::new(scope));
-        self
-    }
-
-    fn with_news(mut self, news: crate::connection_changes::News) -> Self {
-        self.news = Some(Arc::new(news));
         self
     }
 
@@ -572,17 +563,7 @@ impl ChatModel for KeyedProvider {
         // clients' types in it the runs' futures are too large, and too deep
         // for the compiler to prove `Send`.
         let call: crate::gateway::BoxFut<'_, _> = Box::pin(self.dispatch(req));
-        let done = call.await?;
-        // The turn's answer: not a call of tools, nor a summary, which has none.
-        if let Some(news) = &self.news
-            && done.tool_calls.is_empty()
-            && (self.row.provider == "cli" || !req.tools.is_empty())
-            && let Some(state) = self.state.upgrade()
-            && let Ok(db) = state.db()
-        {
-            news.told(db).await;
-        }
-        Ok(done)
+        call.await
     }
 }
 
@@ -1562,9 +1543,8 @@ async fn root_setup(
                 row: row.clone(),
             }) as Arc<dyn octipus_agent::SteerFiles>
         });
-    let client = KeyedProvider::new(&state, row.clone(), Content::of_session(&session_id))
-        .with_media(scope)
-        .with_news(news);
+    let client =
+        KeyedProvider::new(&state, row.clone(), Content::of_session(&session_id)).with_media(scope);
     let executor = if group {
         None
     } else if let Some(room) = remote {
@@ -1663,7 +1643,12 @@ async fn root_setup(
             folder.root
         ));
     }
+    let (news, told_db) = (Arc::new(news), db.clone());
     Ok(TurnSetup {
+        answered: Some(Arc::new(move || {
+            let (news, db) = (Arc::clone(&news), told_db.clone());
+            Box::pin(async move { news.told(&db).await })
+        })),
         model: RootModel {
             client,
             config: LoopConfig {

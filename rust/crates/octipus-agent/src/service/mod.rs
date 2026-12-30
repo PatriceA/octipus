@@ -195,7 +195,13 @@ pub struct RootAgent<M> {
     /// lane as the agent's topic and the prompt fill for `session.stats`.
     /// `None` (a test factory): none of those are written.
     pub composed: Option<ComposedRoot>,
+    /// Awaited once the turn has ended well and its answer is stored.
+    pub answered: Option<Answered>,
 }
+
+/// What a turn's setup leaves to do for when its prompt was answered. A turn
+/// that failed, was stopped or was cleared does not get there.
+pub type Answered = Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>;
 
 /// The files the person attached to a message, as the turn uses them.
 #[derive(Debug, Clone, Default)]
@@ -1913,6 +1919,11 @@ impl<F: RootAgentFactory> AgentService<F> {
                 classification,
             ));
         };
+        if ran.outcome == TurnOutcome::Success
+            && let Some(answered) = &built.answered
+        {
+            answered().await;
+        }
         // The worker's native conversation snapshot, acknowledged up to the
         // answer row (`AgentWorker.run`, `acknowledgeProviderTurn`).
         if let Some(c) = built

@@ -207,6 +207,7 @@ impl RootAgentFactory for ScriptedFactory {
             lite: false,
             attachments: Vec::new(),
             composed: None,
+            answered: None,
         })
     }
 }
@@ -2085,6 +2086,7 @@ async fn a_toolbox_turn_gets_no_additional_mcp_or_plugin_tools() {
             companion_tools: Some(["companion__allowed".to_owned()].into()),
             executor: None,
             steer_files: None,
+            answered: None,
         };
         Box::pin(std::future::ready(Ok(setup)))
     })

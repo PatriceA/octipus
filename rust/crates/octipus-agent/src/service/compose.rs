@@ -1529,6 +1529,8 @@ pub struct TurnSetup<M> {
     /// Reads the files of a steer, for an agent that takes them mid-turn
     /// (S4 step 5); `None`: a message with files runs as its own turn.
     pub steer_files: Option<std::sync::Arc<dyn crate::SteerFiles>>,
+    /// [`super::RootAgent::answered`].
+    pub answered: Option<super::Answered>,
 }
 
 pub use crate::ToolExecutor;
@@ -1656,6 +1658,7 @@ impl<M: Send + 'static> ComposingFactory<M> {
                 companion_tools: None,
                 executor: None,
                 steer_files: None,
+                answered: None,
             });
             Box::pin(std::future::ready(picked))
         })
@@ -1709,6 +1712,7 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
             companion_tools,
             executor,
             steer_files,
+            answered,
         } = (self.select)(plan).await?;
         let persona = default_persona_block().unwrap_or_default();
         let capabilities: Vec<&str> = capabilities.iter().map(String::as_str).collect();
@@ -1824,6 +1828,7 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
             lite: m.lite,
             attachments: attached.stored,
             composed: Some(composed),
+            answered,
         })
     }
 }

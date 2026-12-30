@@ -702,7 +702,7 @@ fn word(state: &str) -> &str {
 // ── the requester's next turn ────────────────────────────────────────────
 
 /// What a turn tells the requester's agent. It counts as told once the turn
-/// has its answer ([`News::told`]); a turn that fails leaves it for the next.
+/// has ended with its answer ([`News::told`]); a turn that fails leaves it for the next.
 #[derive(Default)]
 pub(crate) struct News {
     pub(crate) text: String,

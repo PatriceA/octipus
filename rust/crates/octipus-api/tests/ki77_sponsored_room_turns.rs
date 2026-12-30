@@ -83,7 +83,8 @@ async fn session(pool: &PgPool, token: &str, user: &str) {
 }
 
 /// An OpenAI-compatible provider answering every chat call with the model
-/// it was upstream for; records the requested model ids.
+/// it was upstream for, but those with `FAILS-HERE`; records the requested
+/// model ids.
 async fn provider() -> (String, Arc<Mutex<Vec<String>>>) {
     let seen: Arc<Mutex<Vec<String>>> = Arc::default();
     let rec = Arc::clone(&seen);
@@ -94,7 +95,13 @@ async fn provider() -> (String, Arc<Mutex<Vec<String>>>) {
             async move {
                 let model = body["model"].as_str().unwrap_or_default().to_owned();
                 rec.lock().unwrap().push(model.clone());
-                let content = format!("Answered on {model}");
+                let text = body["messages"].to_string();
+                if text.contains("FAILS-HERE") {
+                    return (StatusCode::BAD_REQUEST, "no").into_response();
+                }
+                let news = text.contains("Changes you proposed") && text.contains("- #7 in");
+                let told = if news { " with news" } else { "" };
+                let content = format!("Answered on {model}{told}");
                 let usage = json!({"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12});
                 if body["stream"] == json!(true) {
                     let chunk = |delta: Value, finish: Value| {
@@ -295,6 +302,43 @@ async fn a_sponsored_room_turn_runs_on_the_sponsors_model() {
         "{upstream:?}"
     );
 
+    // What became of Bob's change is told once, with the first turn of his
+    // that has an answer.
+    let ended = "INSERT INTO space_changes (workspace_id, number, connection_id, connection_name, endpoint_revision,
+           protection_level, requester_id, session_id, reason, digest, expires_at, state, finished_at)
+         VALUES ($1::uuid, 7, gen_random_uuid(), 'Plants', 1, 1, $2::uuid, $3::uuid, 'r', 'd', now(), 'rejected', now())";
+    sqlx::query(ended)
+        .bind(&space_id)
+        .bind(BOB)
+        .bind(&room)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let is_told = async || -> bool {
+        sqlx::query_scalar("SELECT told_at IS NOT NULL FROM space_changes")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    ask("FAILS-HERE").await;
+    assert_eq!(assistant_rows(&pool, &room).await.len(), 1);
+    assert!(!is_told().await, "the turn failed");
+    sqlx::query("DELETE FROM messages WHERE content = 'FAILS-HERE'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        ask("anything new?").await;
+        assert!(is_told().await);
+    }
+    assert_eq!(
+        assistant_rows(&pool, &room).await[1..],
+        [
+            "Answered on alice-upstream with news",
+            "Answered on alice-upstream"
+        ]
+    );
+
     // A deactivated sponsor funds nothing: the turn is refused, unanswered.
     sqlx::query("UPDATE users SET is_active = false WHERE id = $1::uuid")
         .bind(ALICE)
@@ -303,7 +347,7 @@ async fn a_sponsored_room_turn_runs_on_the_sponsors_model() {
         .unwrap();
     let calls = upstream.lock().unwrap().len();
     ask("and now?").await;
-    assert_eq!(assistant_rows(&pool, &room).await.len(), 1);
+    assert_eq!(assistant_rows(&pool, &room).await.len(), 3);
     assert_eq!(upstream.lock().unwrap().len(), calls);
 
     pool.close().await;
