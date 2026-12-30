@@ -120,6 +120,9 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **Pictures of web pages leave your tabs alone.** On an install without Chromium,
+  the `visual` tools loaded the page in the tab you had in front. They now open a tab
+  of its own and close it afterwards, also when no picture could be taken.
 - **MCP servers may log.** A local MCP server that wrote a line to its error output
   failed every call in progress. Such lines are now ignored unless you switch on
   "Treat stderr output as an error" for the server, which was the default. Servers

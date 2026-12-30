@@ -198,13 +198,14 @@ async function executeCommandNow(command, params, own) {
   if (isOwn(params.url) || (command === 'set_cookies' && isSessionCookie(params.name))) throw new Error(OWN_PAGE);
   const protection=await chrome.storage.local.get(['octipusLoginProtected','octipusLoginUnsafe','octipusLoginWorkspaceId']);
   const unsafe=command==='evaluate'||(command==='navigate'&&!/^https?:/i.test(params.url||''));
-  if(protection.octipusLoginProtected&&(unsafe||['screenshot','get_cookies','set_cookies','get_storage','set_storage','get_network','get_console'].includes(command)))throw new Error('Saved Login browser protection refuses scripts and raw captures');
+  if(protection.octipusLoginProtected&&(unsafe||['screenshot','capture_page','get_cookies','set_cookies','get_storage','set_storage','get_network','get_console'].includes(command)))throw new Error('Saved Login browser protection refuses scripts and raw captures');
   if(unsafe)await chrome.storage.local.set({octipusLoginUnsafe:true});
 
   switch (command) {
     // ── Original commands ──
     case 'navigate':       return cmdNavigate(params);
     case 'screenshot':     return cmdScreenshot(params);
+    case 'capture_page':   return cmdCapturePage(params);
     case 'observe':       return cmdObserve(params);
     case 'extract_content': return cmdExtractContent(params);
     case 'click':          return cmdClick(params);
@@ -348,24 +349,26 @@ async function getTargetTab(params) {
 
 // ── Original Commands ──
 
+/** Until the tab's page has loaded, at most `ms`. */
+function loaded(tabId, ms) {
+  return new Promise((resolve) => {
+    const done = () => {
+      chrome.tabs.onUpdated.removeListener(listener);
+      resolve();
+    };
+    const listener = (updatedTabId, changeInfo) => {
+      if (updatedTabId === tabId && changeInfo.status === 'complete') done();
+    };
+    chrome.tabs.onUpdated.addListener(listener);
+    setTimeout(done, ms);
+  });
+}
+
 async function cmdNavigate({ url, tabId }) {
   if (!url) throw new Error('Missing url parameter');
   const tab = await getTargetTab({ tabId });
   const updated = await chrome.tabs.update(tab.id, { url });
-  // Wait for page to load
-  await new Promise((resolve) => {
-    const listener = (updatedTabId, changeInfo) => {
-      if (updatedTabId === tab.id && changeInfo.status === 'complete') {
-        chrome.tabs.onUpdated.removeListener(listener);
-        resolve();
-      }
-    };
-    chrome.tabs.onUpdated.addListener(listener);
-    setTimeout(() => {
-      chrome.tabs.onUpdated.removeListener(listener);
-      resolve();
-    }, 30000);
-  });
+  await loaded(tab.id, 30000);
   const finalTab = await chrome.tabs.get(tab.id);
   if (isOwn(finalTab.url) || isOwn(finalTab.pendingUrl)) {
     // The page asked for sent the browser on to Octipus.
@@ -389,6 +392,22 @@ async function cmdScreenshot({ tabId, format }) {
   if (!shown || shown.id !== tab.id) throw new Error('Another tab came to the front');
   await keepOffOwn(shown);
   return { image: dataUrl, tabId: tab.id, url: tab.url, title: tab.title };
+}
+
+/** A picture of a page, taken in a tab of its own. The tab closes here, so also
+ *  when the server gave up or went away. The server waits 30 seconds. */
+async function cmdCapturePage({ url, settle }) {
+  if (!url) throw new Error('Missing url parameter');
+  const [front] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const tab = await chrome.tabs.create({ url, active: true });
+  try {
+    await loaded(tab.id, 20000);
+    await new Promise(r => setTimeout(r, settle || 0));
+    return await cmdScreenshot({ tabId: tab.id });
+  } finally {
+    await chrome.tabs.remove(tab.id).catch(() => {});
+    if (front) await chrome.tabs.update(front.id, { active: true }).catch(() => {});
+  }
 }
 
 async function cmdExtractContent({ tabId, selector }) {
@@ -478,19 +497,7 @@ async function cmdNewTab({ url, active }) {
   });
   // If URL provided, wait for load
   if (url) {
-    await new Promise((resolve) => {
-      const listener = (updatedTabId, changeInfo) => {
-        if (updatedTabId === tab.id && changeInfo.status === 'complete') {
-          chrome.tabs.onUpdated.removeListener(listener);
-          resolve();
-        }
-      };
-      chrome.tabs.onUpdated.addListener(listener);
-      setTimeout(() => {
-        chrome.tabs.onUpdated.removeListener(listener);
-        resolve();
-      }, 30000);
-    });
+    await loaded(tab.id, 30000);
   }
   const finalTab = await chrome.tabs.get(tab.id);
   if (isOwn(finalTab.url) || isOwn(finalTab.pendingUrl)) {

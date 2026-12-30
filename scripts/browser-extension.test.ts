@@ -182,3 +182,22 @@ it('hands on no picture when the tab changed while it was taken', async () => {
   const moved = await browser((tabs) => (tabs[1].url = OCTIPUS));
   await expect(moved.run('screenshot', { tabId: 2 })).rejects.toThrow('This is Octipus itself');
 });
+
+it('takes the picture of a page in a tab of its own and always closes it', async () => {
+  const good = await browser();
+  const page = 'https://example.com/page';
+  // The chat that asked for it is in front, before and after.
+  await expect(good.run('capture_page', { url: page, settle: 1200 })).resolves.toMatchObject({ image: page, url: page });
+  const failing = await browser(() => {
+    throw new Error('no picture');
+  });
+  await expect(failing.run('capture_page', { url: page })).rejects.toThrow('no picture');
+  const led = await browser();
+  await expect(led.run('capture_page', { url: LEADS_THERE })).rejects.toThrow('This is Octipus itself');
+  for (const { tabs } of [good, failing, led]) {
+    expect(tabs.map((t) => t.url)).toEqual([OCTIPUS, 'https://example.com/']);
+    expect(front(tabs)).toEqual([1]);
+  }
+  const protectedLogin = await browser(undefined, { octipusLoginProtected: true });
+  await expect(protectedLogin.run('capture_page', { url: page })).rejects.toThrow('Saved Login');
+});

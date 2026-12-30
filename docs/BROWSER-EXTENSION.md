@@ -210,7 +210,8 @@ The `browser-ext` tool is available to these roles:
   shows it (also in a frame, or after a redirect), not by opening its address.
   `get_tabs` lists such a tab without its address and title, and `get_cookies`
   leaves out the session cookie. The `visual` tools use the same browser and
-  follow the same rule. While a chat with Octipus is the active tab, an agent
+  follow the same rule: they open the page in a tab of its own, take the picture
+  and close the tab, which needs version 2.3.0. While a chat with Octipus is the active tab, an agent
   names another `tabId` or opens a new tab
 - The addresses of Octipus are `oauth.publicUrl` or `PUBLIC_URL`,
   `voice.publicUrl`, `api.corsOrigins` where you set it, and the address the

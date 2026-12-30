@@ -534,12 +534,18 @@ fn connect(bridge: &Arc<BrowserBridge>, host: &Host, rt: &tokio::runtime::Runtim
         while let Some(frame) = rx.recv().await {
             let f: Value = serde_json::from_str(&frame).unwrap();
             let command = f["command"].as_str().unwrap().to_owned();
-            host.0
-                .lock()
-                .unwrap()
-                .ext
-                .push(json!({ "command": command, "params": f["params"] }));
-            let result = if command == "screenshot" {
+            // Node steered the tab in front, in two commands.
+            let recorded = if command == "capture_page" {
+                assert_eq!(f["params"]["settle"], 1200);
+                vec![
+                    json!({ "command": "navigate", "params": { "url": f["params"]["url"] } }),
+                    json!({ "command": "screenshot", "params": {} }),
+                ]
+            } else {
+                vec![json!({ "command": command, "params": f["params"] })]
+            };
+            host.0.lock().unwrap().ext.extend(recorded);
+            let result = if command == "capture_page" {
                 json!({ "image": format!("data:image/png;base64,{PNG}"), "tabId": 7, "url": "https://ext.example/", "title": "Ext" })
             } else {
                 json!({ "ok": true })

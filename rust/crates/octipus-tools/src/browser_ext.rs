@@ -343,14 +343,14 @@ const GUARDED: [&str; 9] = [
     "get_console",
 ];
 
-/// [`PageCapture`]'s screenshot: the picture itself instead of a saved file.
-/// No tool has this name.
-const CAPTURE: &str = "capture";
+/// [`PageCapture`]'s command: the extension opens the page in a tab of its own
+/// and closes it, whatever happens here meanwhile. No tool has this name.
+const CAPTURE: &str = "capture_page";
 
 const OWN_PAGE: &str = "This is Octipus itself. The browser tools do not act on it, whatever is allowed: only a person uses it there. For another page open a new tab, or name the tabId.";
 
 /// Tools that name no tab: the others act on `tabId`, or the active tab.
-const TABLESS: [&str; 4] = ["get_tabs", "new_tab", "get_cookies", "set_cookies"];
+const TABLESS: [&str; 5] = ["get_tabs", "new_tab", CAPTURE, "get_cookies", "set_cookies"];
 
 fn failed(m: impl Into<String>) -> ToolError {
     ToolError::Failed(m.into())
@@ -529,7 +529,12 @@ impl<H: BrowserExtHost> BrowserExt<H> {
         match name {
             "fill_login" => self.fill_login(state, args, ctx, key, own).await,
             "get_tabs" => self.send("get_tabs", json!({}), own).await,
-            CAPTURE => self.send("screenshot", pick(&["tabId"]), own).await,
+            CAPTURE => match self.send(CAPTURE, pick(&["url", "settle"]), own).await {
+                Err(e) if e.message().starts_with("Unknown command") => Err(failed(
+                    "Reload the Octipus browser extension to take pictures of pages",
+                )),
+                answer => answer,
+            },
             "new_tab" => {
                 let result = self.send("new_tab", pick(&["url", "active"]), own).await?;
                 if !ctx.agent_id.is_empty()
@@ -722,8 +727,8 @@ impl<H: BrowserExtHost> BrowserExt<H> {
 pub trait PageCapture: Send + Sync {
     fn connected(&self) -> bool;
 
-    /// Opens `url`, lets it `settle` and takes the picture; the extension's
-    /// answer (`image`, `url`).
+    /// Opens `url` in a new tab, lets it `settle`, takes the picture and closes
+    /// the tab; the extension's answer (`image`, `url`).
     fn capture<'a>(
         &'a self,
         url: &'a str,
@@ -744,14 +749,12 @@ impl<H: BrowserExtHost> PageCapture for BrowserExt<H> {
         ctx: &'a ToolContext,
     ) -> BoxFuture<'a, Result<Value, ToolError>> {
         Box::pin(async move {
-            let to = Map::from_iter([("url".to_owned(), url.into())]);
-            let opened = self.run_async("navigate", &to, ctx).await?;
-            tokio::time::sleep(settle).await;
-            // The tab that was opened, whichever is in front by now.
-            let tab = opened.get("tabId").filter(|id| id.is_number());
-            let tab = tab.map(|id| ("tabId".to_owned(), id.clone()));
-            self.run_async(CAPTURE, &tab.into_iter().collect(), ctx)
-                .await
+            let settle = u64::try_from(settle.as_millis()).unwrap_or(u64::MAX);
+            let args = Map::from_iter([
+                ("url".to_owned(), url.into()),
+                ("settle".to_owned(), settle.into()),
+            ]);
+            self.run_async(CAPTURE, &args, ctx).await
         })
     }
 }
@@ -1481,8 +1484,8 @@ mod tests {
         }
     }
 
-    /// A browser with an Octipus tab (1), another page (2, active) and a page
-    /// that leads to Octipus (3); the commands it got but `get_tabs`.
+    /// A browser with an Octipus tab (1), another page (2) and a page that leads
+    /// to Octipus (3); 2 is active unless `front` names 1. The commands it got but `get_tabs`.
     fn browser() -> (BrowserExt<OwnHost>, Arc<std::sync::Mutex<Vec<Value>>>) {
         let bridge = Arc::new(BrowserBridge::default());
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();
@@ -1493,13 +1496,21 @@ mod tests {
             while let Some(frame) = rx.recv().await {
                 let frame: Value = serde_json::from_str(&frame).unwrap();
                 let params = &frame["params"];
+                let front = answers
+                    .link()
+                    .info
+                    .get("front")
+                    .map_or(2, |id| id.as_i64().unwrap());
                 let result = match frame["command"].as_str().unwrap() {
                     "get_tabs" => json!({ "tabs": [
-                        { "id": 1, "url": "http://LocalHost.:3005/chat", "title": "My chat", "active": false },
-                        { "id": 2, "url": "https://example.com/", "active": true },
+                        { "id": 1, "url": "http://LocalHost.:3005/chat", "title": "My chat", "active": front == 1 },
+                        { "id": 2, "url": "https://example.com/", "active": front == 2 },
                         { "id": 3, "url": "https://example.com/go", "active": false },
                     ] }),
                     "navigate" => json!({ "url": "https://octi.example.com/", "title": "Approve" }),
+                    CAPTURE if params["url"] == "https://example.com/go" => {
+                        json!({ "url": "https://octi.example.com/", "image": "" })
+                    }
                     "extract_content" if params["tabId"] == 3 => {
                         json!({ "url": "http://127.0.0.1:3005/", "text": "Approve" })
                     }
@@ -1638,7 +1649,21 @@ mod tests {
             .capture("https://example.com/go", Duration::ZERO, &ctx)
             .await;
         assert_eq!(led.unwrap_err().message(), OWN_PAGE);
-        assert_eq!(sent(), ["navigate"]);
+        assert_eq!(sent(), [CAPTURE]);
+
+        // The chat that asked is the tab in front: the picture is taken in
+        // another one.
+        tools.bridge.link().info.insert("front".into(), 1.into());
+        let taken = tools
+            .capture("https://example.com/", Duration::from_secs(1), &ctx)
+            .await;
+        assert_eq!(taken.unwrap()["ok"], true);
+        let last = got.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(
+            last["params"],
+            json!({ "url": "https://example.com/", "settle": 1000 })
+        );
+        assert_eq!(last["own"]["ports"], json!([3005]));
 
         // The checks of the browser's owner count too.
         tools
