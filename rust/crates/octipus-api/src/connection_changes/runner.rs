@@ -100,7 +100,8 @@ pub(crate) async fn drain(state: &Arc<AppState>, connection: &str) {
 }
 
 /// Takes back what a process left that has ended: a call it may have sent
-/// makes the change unclear, else it can start or go on.
+/// makes the change unclear. If all of them are done, so is the change, however
+/// late that is found. Else it can start or go on.
 async fn recover(db: &PgPool, connection: &str) -> Result<(), sqlx::Error> {
     let filter = "connection_id = $1::uuid AND state = 'running' AND lease_until < now()";
     let Some(found) = select(db, filter, (connection, "")).await?.pop() else {
@@ -123,6 +124,8 @@ async fn recover(db: &PgPool, connection: &str) -> Result<(), sqlx::Error> {
     .await?;
     if sent.rows_affected() > 0 {
         settle(&mut tx, &change, "unclear", Some(why)).await?;
+    } else if change.made == change.planned {
+        settle(&mut tx, &change, "done", None).await?;
     } else {
         hand_back(&mut tx, &change).await?;
     }

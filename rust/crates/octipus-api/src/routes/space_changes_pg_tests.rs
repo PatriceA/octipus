@@ -1458,3 +1458,53 @@ async fn nobody_decides_in_the_name_of_somebody_else() {
     assert!(fake.updates().is_empty());
     w.end().await;
 }
+
+/// Octipus ended after the last answer and before the change was noted as
+/// done. It is done, whatever became of the connection or the approval.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_whose_calls_are_all_done_ends_as_done() {
+    let w = World::new().await;
+    let fake = Fake::start().await;
+    w.exec("ALTER TABLE space_changes DISABLE TRIGGER space_changes_guard")
+        .await;
+    for then in ["nothing", "paused", "removed"] {
+        let plants = w.plants(&fake).await;
+        let change = w.propose("cora", &[(1, "wet"), (2, "wet")]).await;
+        w.pause(&plants, true).await;
+        w.approve(&change).await;
+        let id = id_in(&change);
+        for state in ["started", "done"] {
+            w.exec(&format!(
+                "UPDATE space_change_calls SET state = '{state}' WHERE change_id = '{id}'"
+            ))
+            .await;
+        }
+        w.exec(&format!(
+            "UPDATE space_changes SET state = 'running', lease = gen_random_uuid(), lease_until = now() - interval '2 hours',
+               decided_at = now() - interval '3 hours' WHERE id = '{id}'"
+        ))
+        .await;
+        match then {
+            "nothing" => {
+                w.exec("UPDATE space_connections SET paused_at = NULL")
+                    .await;
+            }
+            "removed" => {
+                w.ok("olga", "DELETE", &plants, None).await;
+            }
+            _ => {}
+        }
+        runner::tick(&w.state).await;
+        let done = w.until(&change, "done").await;
+        assert_eq!(done["callsDone"], 2, "{then}");
+        assert_eq!(done["stateReason"], Value::Null, "{then}");
+        let told = w.told("cora").await;
+        let title = format!("Change #{} is done", done["number"]);
+        assert!(told.contains(&title), "{then}: {told:?}");
+        if then != "removed" {
+            w.ok("olga", "DELETE", &plants, None).await;
+        }
+    }
+    assert!(fake.updates().is_empty());
+    w.end().await;
+}
