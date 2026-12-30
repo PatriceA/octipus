@@ -21,3 +21,6 @@ export function visibleText(text: string): { text: string; hidden: boolean; mixe
   });
   return { text: closed, hidden, mixed: MIXED.test(text), gaps };
 }
+
+/** `visibleText` for a name or one line, without what there is to say about it. */
+export const plain = (text: string): string => visibleText(text).text;

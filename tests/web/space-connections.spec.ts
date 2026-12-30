@@ -40,7 +40,9 @@ async function open(page: Page, role: string, { canSetUp = false, connections = 
   await page.route(`**/api/spaces/${SPACE_ID}/invites`, route => json(route, 200, { invites: [] }));
   await page.route(`**/api/spaces/${SPACE_ID}/activity**`, route => json(route, 200, {
     activity: [{ id: 'a1', action: 'space_updated', username: 'olga', resourceType: 'space_connection', createdAt: new Date().toISOString(),
-      details: { connection: 'Plants', change: 'released', tool: 'list_entries' } }],
+      details: { connection: 'Plants', change: 'released', tool: 'list_entries' } },
+    { id: 'a2', action: 'space_updated', username: 'olga', resourceType: 'space_connection', createdAt: new Date().toISOString(),
+      details: { connection: 'Mo\u200bss', change: 'blocked', tool: 'cu\u202et' } }],
   }));
   await page.route(`**/api/spaces/${SPACE_ID}/github`, route => json(route, 200, { connected: false, connectedBy: null, connectedAt: null }));
   await page.route(`**${BASE}**`, async route => {
@@ -198,6 +200,41 @@ test('an owner releases a tool for proposing changes, with a check of the entry'
   await expect(section.getByRole('form')).toHaveCount(0);
   expect(state.calls.at(-1)!.body).toEqual({ name: 'Plants', protectionLevel: 1, callTimeoutSeconds: 60, changeTtlHours: 24 });
   await expect(section.getByRole('link', { name: 'Proposed changes' })).toHaveAttribute('href', `/spaces/${SPACE_ID}/changes`);
+});
+
+test('nothing a server wrote is hidden where an owner releases its tools', async ({ authenticatedPage: page }) => {
+  const { section, state } = await open(page, 'owner', { connections: [plants({ name: 'Pla\u200bnts', tools: ['ge\u200bt'], proposeTools: ['ad\u200bd'] })] });
+  const reader = 'list\u200b_entries';
+  const writer = 'delete\u202e_entry';
+  const own = { ...definition(writer, false, 'Deletes\u200b it'), title: 'Ti\u200btle', inputSchema: { type: 'object', properties: { 'i\u200bd': { type: 'string' } } } };
+  Object.assign(state.tools[0], { name: reader, definition: { ...definition(reader, true), inputSchema: own.inputSchema } });
+  Object.assign(state.tools[1], { name: writer, definition: own, state: 'changed', releasedDefinition: { ...own, description: 'Old\u200b' } });
+  const hidden = /[\u200b\u202e]/;
+  await expect(page.getByTestId('space-activity')).toContainText('connection Mo\\u{200b}ss: cu\\u{202e}t blocked');
+  await expect(section).toContainText('Agents read with: ge\\u{200b}t');
+  await expect(section).toContainText('They propose changes with: ad\\u{200b}d');
+  await section.getByRole('button', { name: 'Tools of Pla\\u{200b}nts' }).click();
+  const tool = section.getByRole('listitem', { name: 'delete\\u{202e}_entry' });
+  await expect(tool.getByText('Ti\\u{200b}tle', { exact: true })).toBeVisible();
+  await expect(tool.getByText('Deletes\\u{200b} it', { exact: true })).toBeVisible();
+  await expect(tool.getByLabel('delete\\u{202e}_entry as released')).toContainText('Old\\u{200b}');
+  await expect(tool.getByLabel('delete\\u{202e}_entry now')).toContainText('Deletes\\u{200b} it');
+  let asked = '';
+  page.once('dialog', d => { asked = d.message(); void d.dismiss(); });
+  await tool.getByRole('button', { name: 'Release for reading' }).click();
+  expect(asked).toContain('delete\\u{202e}_entry');
+  await section.getByRole('listitem', { name: 'list\\u{200b}_entries' }).getByRole('button', { name: 'Release for reading' }).click();
+  await expect(section).toContainText('Agents read with: list\\u{200b}_entries');
+  await tool.getByRole('button', { name: 'Release for proposing' }).click();
+  const form = tool.getByRole('form', { name: 'Release delete\\u{202e}_entry for proposing changes' });
+  await expect(form.getByLabel('Check the entry with').getByRole('option').last()).toHaveText('list\\u{200b}_entries');
+  await expect(form.getByLabel('i\\u{200b}d of list\\u{200b}_entries comes from').getByRole('option').last()).toHaveText('i\\u{200b}d of delete\\u{202e}_entry');
+  expect(await section.evaluate(el => el.textContent + [...el.querySelectorAll('[aria-label]')].map(e => e.getAttribute('aria-label')).join())).not.toMatch(hidden);
+  // The name itself is what is released.
+  state.fail['PUT /c1/tools'] = state.fail['POST /c1/tools'] = state.fail['PATCH /c1/tools'] = `No "${writer}"`;
+  await form.getByRole('button', { name: 'Release for proposing' }).click();
+  await expect(section.getByRole('alert').first()).toContainText('No "delete\\u{202e}_entry"');
+  expect(state.calls.at(-1)!.body).toEqual({ name: writer, mode: 'propose', hash: HASH, check: { tool: reader, arguments: { 'i\u200bd': 'i\u200bd' } } });
 });
 
 test('a server that cannot be reached says so and can be asked again', async ({ authenticatedPage: page }) => {

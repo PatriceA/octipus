@@ -6,7 +6,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
-import { visibleText } from '@/lib/visible-text';
+import { plain, visibleText } from '@/lib/visible-text';
 import type { Space } from '@/lib/workspace-context';
 import '../space-pages.css';
 
@@ -95,8 +95,7 @@ function stateOf({ state, callsDone, callsTotal }: Summary): string {
 }
 
 const when = (iso: string) => new Date(iso).toLocaleString();
-const nameOf = (p: Person | null) => p?.name ?? 'a former member';
-const plain = (text: string) => visibleText(text).text;
+const nameOf = (p: Person | null) => (p?.name ? plain(p.name) : 'a former member');
 
 /**
  * Text of somebody else, exactly as it is: no links, no formatting, nothing hidden.
@@ -123,7 +122,7 @@ function Exact({ text, label, whole = false }: { text: string; label: string; wh
 function Problem({ error, onRetry, busy }: { error: Error; onRetry: () => void; busy: boolean }) {
   return (
     <div className="space-y-2">
-      <p role="alert" className="text-[12px] text-error">! {error.message}</p>
+      <p role="alert" className="text-[12px] text-error">! {plain(error.message)}</p>
       <button type="button" className={buttonClass} disabled={busy} onClick={onRetry}>Try again</button>
     </div>
   );
@@ -133,7 +132,7 @@ function Row({ change }: { change: Summary }) {
   return (
     <li className="px-3 py-2.5 text-[13px]">
       <Link href={`?change=${change.id}`} className="font-semibold text-primary hover:underline">
-        #{change.number} in {change.connection.name}
+        #{change.number} in {plain(change.connection.name)}
       </Link>
       <p className="text-[12px] text-on-surface">{stateOf(change)}{change.resolvedAt && ', cleared up'}</p>
       <p className="break-words text-[12px] text-on-surface-variant">
@@ -165,7 +164,7 @@ function List({ spaceId, log }: { spaceId: string; log: boolean }) {
       </div>
       {stuck.map(c => (
         <p key={c.id} className={warningClass}>
-          Nobody knows whether #{c.number} was done. Until an owner or editor has looked in “{c.connection.name}” and noted it,
+          Nobody knows whether #{c.number} was done. Until an owner or editor has looked in “{plain(c.connection.name)}” and noted it,
           no other change runs there. <Link href={`?change=${c.id}`} className="text-primary underline">Clear up #{c.number}</Link>
         </p>
       ))}
@@ -267,7 +266,7 @@ function Resolve({ change, act, busy }: { change: Detail; act: (path: string, bo
   return (
     <section aria-label="Clear up" className="space-y-2 border-t border-outline-variant/40 pt-3">
       <p className={warningClass}>
-        Look in “{change.connection.name}” whether this was done, then note it here. It is not sent again. Until then no other change
+        Look in “{plain(change.connection.name)}” whether this was done, then note it here. It is not sent again. Until then no other change
         runs in this connection.
       </p>
       <label htmlFor={id} className="block text-[12px] text-on-surface">What you found (optional)</label>
@@ -310,7 +309,7 @@ function ChangeView({ spaceId, changeId }: { spaceId: string; changeId: string }
       {change && (
         <>
           <h2 ref={heading} tabIndex={-1} className="break-words text-[15px] font-semibold text-on-surface focus:outline-none">
-            #{change.number} in {change.connection.name}: <span aria-live="polite">{stateOf(change)}</span>
+            #{change.number} in {plain(change.connection.name)}: <span aria-live="polite">{stateOf(change)}</span>
           </h2>
           <p className="break-words text-[12px] text-on-surface-variant">
             {nameOf(change.requester)}’s agent proposed this, {when(change.createdAt)}
@@ -350,7 +349,7 @@ function ChangeView({ spaceId, changeId }: { spaceId: string; changeId: string }
               {open ? 'Withdraw' : change.callsDone ? 'Stop the other calls' : 'Stop before it starts'}
             </button>
           )}
-          {run.error && <p role="alert" className="text-[12px] text-error">! {run.error.message}</p>}
+          {run.error && <p role="alert" className="text-[12px] text-error">! {plain(run.error.message)}</p>}
         </>
       )}
     </section>

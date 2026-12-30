@@ -111,9 +111,12 @@ test('hidden characters and foreign letters cannot disguise what is sent', async
 
 test('names of tools and why a change ended hide nothing either', async ({ authenticatedPage: page }) => {
   await open(page, '?change=x1', change({
+    requester: { id: 'cora-id', name: 'co\u200bra' }, connection: { id: 'c1', name: 'Pla\u200bnts' },
     state: 'stopped', canDecide: false, stateReason: 'The tool "a\u202eb" was changed',
     calls: [call({ tool: 'up\u200bdate', check: { tool: 'g\u200bet', arguments: '{}', before: 'x' } })],
   }));
+  await expect(page.getByRole('heading', { name: '#7 in Pla\\u{200b}nts: ' })).toBeVisible();
+  await expect(page.getByText('co\\u{200b}ra’s agent').first()).toBeVisible();
   await expect(page.getByRole('heading', { name: '1. up\\u{200b}date' })).toBeVisible();
   await expect(page.getByText('read with g\\u{200b}et')).toBeVisible();
   await expect(page.getByText('The tool "a\\u{202e}b" was changed')).toBeVisible();
