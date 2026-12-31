@@ -1563,17 +1563,20 @@ pub(crate) async fn delete_skill(
     if !user.is_admin && row_owner != Some(owner) {
         return Ok(status(StatusCode::FORBIDDEN, "Not authorized"));
     }
-    let deleted = sqlx::query("DELETE FROM skills WHERE id = $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-    let name = existing["name"].as_str().unwrap_or(id);
-    let gone = [(id.to_owned(), name.to_owned())];
-    crate::selected_skills::drop_lost(&mut tx, &gone, None, Some(owner)).await?;
+    let gone: Option<crate::selected_skills::Had> = sqlx::query_as(
+        "DELETE FROM skills WHERE id = $1
+         RETURNING id, name, user_id::text AS owner, org_id::text AS org",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let deleted = gone.is_some();
+    if let Some(gone) = gone {
+        crate::selected_skills::drop_lost(&mut tx, &[gone], None, Some(owner)).await?;
+    }
     tx.commit().await?;
     Ok(Reply::ok(
-        json!({ "deleted": deleted > 0, "removal": "deleted" }),
+        json!({ "deleted": deleted, "removal": "deleted" }),
     ))
 }
 

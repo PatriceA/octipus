@@ -13,6 +13,14 @@ ALTER TABLE skill_proposals ADD COLUMN workspace_id uuid REFERENCES workspaces(i
 --> statement-breakpoint
 CREATE INDEX skill_proposals_workspace_idx ON skill_proposals (workspace_id) WHERE workspace_id IS NOT NULL;
 --> statement-breakpoint
+-- Choices of skills that were deleted, or that their user lost with an
+-- organization, stayed behind so far. A mounted skill (external:…) has no row
+-- here and can come back.
+DELETE FROM skill_selections c WHERE c.skill_id NOT LIKE 'external:%' AND NOT EXISTS (
+  SELECT 1 FROM skills s WHERE s.id = c.skill_id
+    AND (s.is_system OR s.user_id::text = c.user_id OR s.org_id IN
+         (SELECT m.org_id FROM org_members m WHERE m.user_id::text = c.user_id)));
+--> statement-breakpoint
 -- "Always on" for one workspace: the scope 'workspace:<id>'.
 ALTER TABLE skill_selections ADD COLUMN workspace_id uuid REFERENCES workspaces(id) ON DELETE CASCADE;
 --> statement-breakpoint

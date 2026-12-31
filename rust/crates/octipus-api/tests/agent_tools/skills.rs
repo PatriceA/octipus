@@ -278,11 +278,13 @@ async fn a_vendor_cli_gets_selected_skills_and_a_room_does_not() {
 }
 
 /// Who loses a skill of an organization, by any of the ways, loses the
-/// choices of it and is told once, by name. Who keeps it keeps them.
+/// choices of it and is told once, by name. Who keeps it keeps them. Who lost
+/// it long ago, as Eve, hears nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn who_loses_a_skill_loses_its_choices_and_is_told_once() {
     const BOB: &str = "22222222-2222-4222-8222-222222222222";
     const DAN: &str = "22222222-2222-4222-8222-222222222223";
+    const EVE: &str = "22222222-2222-4222-8222-222222222224";
     const ORG: &str = "33333333-0000-4000-8000-000000000001";
     const OTHER_ORG: &str = "33333333-0000-4000-8000-000000000002";
     let (pg, _url, pool) = common::start_pg().await;
@@ -294,7 +296,7 @@ async fn who_loses_a_skill_loses_its_choices_and_is_told_once() {
         &format!(
             "UPDATE users SET is_admin = true WHERE id = '{ALICE}';
              UPDATE kv_store SET value = replace(value::text, '\"isAdmin\":false', '\"isAdmin\":true');
-             INSERT INTO users (id, username) VALUES ('{BOB}', 'bob'), ('{DAN}', 'dan');
+             INSERT INTO users (id, username) VALUES ('{BOB}', 'bob'), ('{DAN}', 'dan'), ('{EVE}', 'eve');
              INSERT INTO organizations (id, name, slug) VALUES ('{ORG}', 'Org', 'org'), ('{OTHER_ORG}', 'Other', 'other');
              INSERT INTO org_members (org_id, user_id, role) VALUES
                ('{ORG}', '{BOB}', 'member'), ('{ORG}', '{DAN}', 'member'), ('{OTHER_ORG}', '{DAN}', 'member');
@@ -303,7 +305,7 @@ async fn who_loses_a_skill_loses_its_choices_and_is_told_once() {
              INSERT INTO skill_selections (user_id, skill_id, mode)
                SELECT u, s, 'always' FROM unnest(ARRAY['{ALICE}', '{BOB}', '{DAN}']) u, unnest(ARRAY['unshared', 'moved', 'left', 'deleted']) s;
              INSERT INTO skill_selections (user_id, skill_id, scope, mode) VALUES
-               ('{BOB}', 'unshared', '{CHAT}', 'session'), ('{BOB}', 'moved', '{CHAT}', 'automatic');"
+               ('{BOB}', 'unshared', '{CHAT}', 'session'), ('{BOB}', 'moved', '{CHAT}', 'automatic'), ('{EVE}', 'unshared', '', 'always');"
         ),
     )
     .await;

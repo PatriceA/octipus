@@ -409,8 +409,19 @@ async fn set_org(
     org: Option<&str>,
 ) -> Result<Option<String>, Failure> {
     let mut tx = db.begin().await?;
-    let row: Option<(String, String)> = sqlx::query_as(AssertSqlSafe(format!(
-        "UPDATE {} AS {} SET org_id = $2::uuid WHERE {}.id = $1{} RETURNING name, {}",
+    let had: Option<crate::selected_skills::Had> = if r.table == SKILLS.table {
+        sqlx::query_as(
+            "SELECT id, name, user_id::text AS owner, org_id::text AS org FROM skills
+              WHERE id = $1 FOR UPDATE",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+    } else {
+        None
+    };
+    let view: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "UPDATE {} AS {} SET org_id = $2::uuid WHERE {}.id = $1{} RETURNING {}",
         r.table,
         r.alias,
         r.alias,
@@ -421,12 +432,11 @@ async fn set_org(
     .bind(org)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((name, view)) = row else {
+    let Some(view) = view else {
         return Ok(None);
     };
-    if r.table == SKILLS.table {
-        let skill = [(id.to_owned(), name)];
-        crate::selected_skills::drop_lost(&mut tx, &skill, None, None).await?;
+    if let Some(had) = had {
+        crate::selected_skills::drop_lost(&mut tx, &[had], None, None).await?;
     }
     tx.commit().await?;
     Ok(Some(view))

@@ -648,6 +648,63 @@ async fn the_origins_of_existing_notes_and_proposals_are_filled_in() {
     assert_eq!(got, want);
 }
 
+/// Choices of a database skill its user no longer has go without a word;
+/// those of a mounted skill, which has no row, stay.
+#[tokio::test]
+async fn leftover_choices_of_lost_skills_are_removed() {
+    let pg = Pg::start();
+    let migrations = read_migrations(&migrations_dir()).unwrap();
+    let end = migrations
+        .iter()
+        .position(|migration| migration.tag == "0239_workspace_skills")
+        .unwrap();
+    let mut conn = pg.conn().await;
+    migrate(&mut conn, &migrations[..end]).await.unwrap();
+    sqlx::raw_sql(
+        r"INSERT INTO users (id, username) VALUES
+            ('11111111-1111-4111-8111-111111111111', 'member'), ('11111111-1111-4111-8111-111111111112', 'left');
+          INSERT INTO organizations (id, name, slug) VALUES ('11111111-1111-4111-8111-111111111113', 'O', 'o');
+          INSERT INTO org_members (org_id, user_id, role) VALUES
+            ('11111111-1111-4111-8111-111111111113', '11111111-1111-4111-8111-111111111111', 'member');
+          INSERT INTO skills (id, name, description, user_id, org_id, is_system) VALUES
+            ('shared', 'S', 'd', NULL, '11111111-1111-4111-8111-111111111113', false),
+            ('own', 'O', 'd', '11111111-1111-4111-8111-111111111112', NULL, false),
+            ('system', 'Y', 'd', NULL, NULL, true);
+          INSERT INTO skill_selections (user_id, skill_id, mode)
+            SELECT u.id::text, s, 'always' FROM users u,
+              unnest(ARRAY['shared', 'own', 'system', 'deleted', 'external:agents-user:away:SKILL']) s;
+          INSERT INTO skill_selections (user_id, skill_id, scope, mode) VALUES
+            ('11111111-1111-4111-8111-111111111112', 'shared', 'chat', 'session');",
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    migrate(&mut conn, &migrations[..=end]).await.unwrap();
+    let mut kept: Vec<String> = sqlx::query_scalar(
+        "SELECT u.username || ' ' || c.skill_id FROM skill_selections c JOIN users u ON u.id::text = c.user_id",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .unwrap();
+    kept.sort();
+    assert_eq!(
+        kept,
+        [
+            "left external:agents-user:away:SKILL",
+            "left own",
+            "left system",
+            "member external:agents-user:away:SKILL",
+            "member shared",
+            "member system",
+        ]
+    );
+    let told: i64 = sqlx::query_scalar("SELECT count(*) FROM notifications")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(told, 0);
+}
+
 #[tokio::test]
 async fn database_migrated_by_node_applies_only_rust_owned_migrations() {
     let pg = Pg::start();

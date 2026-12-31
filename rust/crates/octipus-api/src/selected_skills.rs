@@ -215,10 +215,20 @@ async fn say_missing(
     Ok(())
 }
 
-/// After a change that takes `skills` (id and name) from people, in its
-/// transaction: the choices of everybody who no longer has one of them go, and
-/// each of them gets one notification per skill that names it. `user` limits it
-/// to one person; `by` has done it to a skill of their own and knows.
+/// A skill of the database as it was before a change: who had it.
+#[derive(sqlx::FromRow)]
+pub(crate) struct Had {
+    pub id: String,
+    pub name: String,
+    pub owner: Option<String>,
+    pub org: Option<String>,
+}
+
+/// After a change that takes `skills` from people, in its transaction: the
+/// choices of everybody who does not have one of them go, and who had it until
+/// now gets one notification per skill that names it. Who lost it earlier hears
+/// nothing: its name now is not theirs to know. `user` limits it to one person,
+/// who had them all; `by` has done it to a skill of their own and knows.
 ///
 /// Only for skills in the database. A mounted one can be back after the next
 /// reload, so its choices stay and [`block`] goes on without it meanwhile.
@@ -227,32 +237,38 @@ async fn say_missing(
 /// A write fails.
 pub(crate) async fn drop_lost(
     tx: &mut PgConnection,
-    skills: &[(String, String)],
+    skills: &[Had],
     user: Option<&str>,
     by: Option<&str>,
 ) -> Result<(), sqlx::Error> {
-    let (ids, names): (Vec<&str>, Vec<&str>) =
-        skills.iter().map(|(id, name)| (&**id, &**name)).unzip();
+    let ids: Vec<&str> = skills.iter().map(|s| &*s.id).collect();
+    let names: Vec<&str> = skills.iter().map(|s| &*s.name).collect();
+    let owners: Vec<Option<&str>> = skills.iter().map(|s| s.owner.as_deref()).collect();
+    let orgs: Vec<Option<&str>> = skills.iter().map(|s| s.org.as_deref()).collect();
     sqlx::query(
         "WITH gone AS (
-           DELETE FROM skill_selections c USING unnest($1::text[], $2::text[]) AS k(id, name)
+           DELETE FROM skill_selections c USING unnest($1::text[], $2::text[], $5::text[], $6::text[]) AS k(id, name, owner, org)
             WHERE c.skill_id = k.id AND ($3::text IS NULL OR c.user_id = $3)
               AND NOT EXISTS (SELECT 1 FROM skills s WHERE s.id = k.id
                     AND (s.is_system OR s.user_id::text = c.user_id OR s.org_id IN
                          (SELECT m.org_id FROM org_members m WHERE m.user_id::text = c.user_id)))
-           RETURNING c.user_id, c.mode, k.id, k.name)
+           RETURNING c.user_id, c.mode, k.id, k.name, k.owner, k.org)
          INSERT INTO notifications (user_id, type, title, body, metadata)
          SELECT DISTINCT u.id, 'skill_unavailable',
                 format('The skill \"%s\" is no longer available to you', gone.name),
                 'You had switched it on under Skills. That choice is removed, and your chats go on without the skill.',
                 jsonb_build_object('skillId', gone.id, 'skillName', gone.name)
            FROM gone JOIN users u ON u.id::text = gone.user_id
-          WHERE gone.mode <> 'automatic' AND gone.user_id IS DISTINCT FROM $4",
+          WHERE gone.mode <> 'automatic' AND gone.user_id IS DISTINCT FROM $4
+            AND ($3 IS NOT NULL OR gone.user_id = gone.owner OR EXISTS
+                 (SELECT 1 FROM org_members m WHERE m.user_id = u.id AND m.org_id::text = gone.org))",
     )
     .bind(&ids)
     .bind(&names)
     .bind(user)
     .bind(by)
+    .bind(&owners)
+    .bind(&orgs)
     .execute(tx)
     .await?;
     Ok(())
@@ -267,10 +283,12 @@ pub(crate) async fn left_org(
     org: &str,
     user: &str,
 ) -> Result<(), sqlx::Error> {
-    let skills: Vec<(String, String)> =
-        sqlx::query_as("SELECT id, name FROM skills WHERE org_id = $1::uuid")
-            .bind(org)
-            .fetch_all(&mut *tx)
-            .await?;
+    let skills: Vec<Had> = sqlx::query_as(
+        "SELECT id, name, user_id::text AS owner, org_id::text AS org FROM skills
+          WHERE org_id = $1::uuid",
+    )
+    .bind(org)
+    .fetch_all(&mut *tx)
+    .await?;
     drop_lost(tx, &skills, Some(user), None).await
 }
