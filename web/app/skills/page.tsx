@@ -855,12 +855,13 @@ function PlaceControl({ skill }: { skill: Skill }) {
   const [draft, setDraft] = useState<string | null>();
   const place = draft === undefined ? skill.workspaceId : draft;
   const changed = place !== skill.workspaceId;
-  const { data: usage } = useQuery({
+  const usage = useQuery({
     queryKey: ['skill-usage', 'all'],
     queryFn: () => api.get<{ skills: { id: string; alwaysEverywhere: boolean; alwaysWorkspaceIds: string[] }[] }>(`/skills/usage?${EVERY}`),
     enabled: changed && place !== null,
   });
-  const choice = usage?.skills.find(entry => entry.id === skill.id);
+  const choice = usage.data?.skills.find(entry => entry.id === skill.id);
+  const loading = changed && place !== null && usage.isPending;
   const lost = workspaces.filter(own => own.id !== place && choice?.alwaysWorkspaceIds.includes(own.id)).map(own => own.name);
   const move = useMutation({
     mutationFn: (workspaceId: string | null) => api.patch(`/skills/${encodeURIComponent(skill.id)}?${EVERY}`, { workspaceId }),
@@ -869,7 +870,7 @@ function PlaceControl({ skill }: { skill: Skill }) {
       setDraft(current => current === workspaceId ? undefined : current);
     },
   });
-  const idle = !changed || move.isPending;
+  const idle = !changed || loading || move.isPending;
   return <div className="text-sm">
     <label htmlFor={`applies-to-${skill.id}`} className="section-label mb-2 block">Applies to</label>
     <div className="flex flex-wrap items-center gap-2">
@@ -886,11 +887,16 @@ function PlaceControl({ skill }: { skill: Skill }) {
         : place === null ? 'After the move, every chat and agent of yours can use it.'
           : <>
             After the move, chats and agents of other workspaces do not see it.
+            {loading && ' Looking for the choices the move removes…'}
             {lost.length > 0 && <strong className="text-warning"> It is set to Always in {lost.join(', ')}. That choice is removed.</strong>}
             {choice?.alwaysEverywhere && <strong className="text-warning"> It is set to Always for every chat. That then counts only in: {where(place).replace(/^Only in /, '')}.</strong>}
             {' '}Choices made for it in chats of other workspaces are removed too.
           </>}
     </p>
+    {changed && place !== null && usage.isError && <p role="alert" className="mt-1 text-xs text-error">
+      Could not load where this skill is set to Always: {usage.error.message}. Moving it removes such choices without naming them.{' '}
+      <button type="button" className="underline cursor-pointer" onClick={() => void usage.refetch()}>Retry</button>
+    </p>}
     {move.isError && <p role="alert" className="mt-1 text-error">{move.error.message}</p>}
   </div>;
 }

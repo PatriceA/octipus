@@ -168,6 +168,37 @@ test('a skill that is Always on everywhere says where that still counts', async 
   await expect(page.getByText('It is set to Always for every chat. That then counts only in: Garden.')).toBeVisible();
 });
 
+test('Move waits for the choices it removes, or says that they could not be loaded', async ({ authenticatedPage: page }) => {
+  const { sent } = await open(page);
+  let answer = () => {};
+  const held = new Promise<void>(resolve => { answer = resolve; });
+  let broken = true;
+  await page.route('**/api/skills/usage?allWorkspaces=true', async route => {
+    await held;
+    return broken ? json(route, 500, { error: 'Not now' })
+      : json(route, 200, { skills: [{ id: 's-write', alwaysEverywhere: false, alwaysWorkspaceIds: ['ws-garden'] }] });
+  });
+  await page.goto('/skills');
+  await page.getByRole('button', { name: /^Write plainly/ }).click();
+  await page.getByLabel('Applies to').selectOption('ws-solar');
+  const move = page.getByRole('button', { name: 'Move', exact: true });
+  await expect(page.getByText('Looking for the choices the move removes…')).toBeVisible();
+  await expect(move).toHaveAttribute('aria-disabled', 'true');
+  await move.focus();
+  await page.keyboard.press('Enter');
+  expect(sent).toEqual([]);
+  answer();
+  const failed = page.getByRole('main').getByRole('alert');
+  await expect(failed).toContainText('Could not load where this skill is set to Always', { timeout: 20_000 });
+  await expect(move).toHaveAttribute('aria-disabled', 'false');
+  broken = false;
+  await failed.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByText('It is set to Always in Garden. That choice is removed.')).toBeVisible();
+  await expect(failed).toHaveCount(0);
+  await move.click();
+  await expect.poll(() => sent).toHaveLength(1);
+});
+
 test('a new skill can be made for one workspace', async ({ authenticatedPage: page }) => {
   const { sent } = await open(page);
   await page.goto('/skills');
