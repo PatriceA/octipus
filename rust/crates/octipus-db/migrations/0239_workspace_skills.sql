@@ -24,3 +24,6 @@ ALTER TABLE skill_selections ADD CONSTRAINT skill_selections_check CHECK (
        ELSE scope NOT LIKE 'workspace:%' AND mode IN ('automatic', 'session') END);
 --> statement-breakpoint
 CREATE INDEX skill_selections_workspace_idx ON skill_selections (workspace_id) WHERE workspace_id IS NOT NULL;
+--> statement-breakpoint
+-- Since when a chosen skill is missing, once its user has been told.
+ALTER TABLE skill_selections ADD COLUMN missing_since timestamptz;

@@ -27,8 +27,9 @@ async fn sent(fake: &Fake, marker: &str) {
 
 /// "Always" reaches every agent of every chat, "this session" those of one,
 /// and "automatic" in a chat switches the default off there. One that is gone
-/// is left out, and the chat says so once.
+/// is left out, and the chat says so once until it has been back.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[allow(clippy::too_many_lines)] // the turns of one conversation
 async fn the_agents_of_a_conversation_get_the_skills_switched_on_for_it() {
     let (pg, _url, pool) = common::start_pg().await;
     let fake = Fake::start(vec![
@@ -105,6 +106,14 @@ async fn the_agents_of_a_conversation_get_the_skills_switched_on_for_it() {
         &format!("DELETE FROM skill_selections WHERE skill_id = 'everywhere' AND scope = '{CHAT}'"),
     )
     .await;
+    let told = async || -> Vec<String> {
+        sqlx::query_scalar(
+            "SELECT content FROM messages WHERE role = 'system' AND metadata->>'missingSkill' = 'here'",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
     for message in ["GONE-RUN", "AGAIN-RUN"] {
         let (status, body) = chat(&app, message).await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -114,18 +123,114 @@ async fn the_agents_of_a_conversation_get_the_skills_switched_on_for_it() {
             "{gone}"
         );
     }
-    let said: Vec<String> = sqlx::query_scalar(
-        "SELECT content FROM messages WHERE role = 'system' AND metadata->>'missingSkill' = 'here'",
-    )
-    .fetch_all(&pool)
-    .await
-    .unwrap();
+    let said = told().await;
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(
         said[0]
             .starts_with("The skill \"here\" is switched on for this chat but is not available."),
         "{said:?}"
     );
+    exec(
+        &pool,
+        &format!("INSERT INTO skills (id, name, description, content, user_id) VALUES ('here', 'Here', 'd', 'TEXT-SESSION', '{ALICE}')"),
+    )
+    .await;
+    chat(&app, "BACK-RUN").await;
+    assert!(asked(&fake, "BACK-RUN").contains("TEXT-SESSION"));
+    exec(&pool, "DELETE FROM skills WHERE id = 'here'").await;
+    chat(&app, "ONCE-MORE-RUN").await;
+    assert_eq!(told().await.len(), 2);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A mounted skill whose folder is gone: its user gets one notification,
+/// whichever chat runs without it, and each chat one line. Both come again
+/// when it is gone the next time, also if no agent ran in between.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_missing_mounted_skill_is_told_once_until_it_has_been_back() {
+    const ID: &str = "external:agents-user:careful:SKILL";
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let _folders = Folders::new(&pool, &fake).await;
+    exec(
+        &pool,
+        &format!(
+            "UPDATE users SET is_admin = true WHERE id = '{ALICE}';
+             UPDATE kv_store SET value = replace(value::text, '\"isAdmin\":false', '\"isAdmin\":true');"
+        ),
+    )
+    .await;
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join(".agents/skills/careful");
+    let mount = || {
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("SKILL.md"),
+            "---\nname: Careful\ndescription: d\n---\nTEXT-MOUNTED\n",
+        )
+        .unwrap();
+    };
+    let start = || {
+        let mut env = env();
+        env.insert("HOME".into(), home.path().to_str().unwrap().into());
+        router(Arc::new(
+            AppState::new(None, None)
+                .unwrap()
+                .with_native(Native::new(pool.clone(), env)),
+        ))
+    };
+    let reload = async |app: &Router| {
+        let (status, said) = request(app, "POST", "/api/skills/reload-mounted", Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{said}");
+    };
+    // The notifications, the lines of the first chat and those of all chats.
+    let told = async || -> (i64, i64, i64) {
+        sqlx::query_as(
+            "SELECT (SELECT count(*) FROM notifications WHERE type = 'skill_unavailable' AND user_id::text = $1 AND metadata->>'skillId' = $2),
+                    count(*) FILTER (WHERE session_id::text = $3), count(*) FROM messages WHERE metadata->>'missingSkill' = $2",
+        )
+        .bind(ALICE)
+        .bind(ID)
+        .bind(CHAT)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    mount();
+    let mut app = start();
+    usage(&app, json!({"skillId": ID, "mode": "always"})).await;
+    chat(&app, "THERE-RUN").await;
+    assert!(asked(&fake, "THERE-RUN").contains("TEXT-MOUNTED"));
+    assert_eq!(told().await, (0, 0, 0));
+
+    std::fs::remove_dir_all(&folder).unwrap();
+    reload(&app).await;
+    for message in ["FIRST-RUN", "SECOND-RUN"] {
+        let (status, body) = chat(&app, message).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(!asked(&fake, message).contains("TEXT-MOUNTED"));
+    }
+    assert_eq!(told().await, (1, 1, 1));
+    let (status, body) = new_chat(&app, json!({"message": "OTHER-RUN"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(told().await, (1, 1, 2));
+
+    // Back and gone again, by a reload and by a restart; nobody used it.
+    for (n, restart) in [(2, false), (3, true)] {
+        mount();
+        if restart {
+            app = start();
+            request(&app, "GET", "/api/skills", Value::Null).await;
+        } else {
+            reload(&app).await;
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+        reload(&app).await;
+        chat(&app, &format!("GONE-RUN-{n}")).await;
+        assert_eq!(told().await, (n, n, n + 1), "restart: {restart}");
+    }
     drop(fake);
     pool.close().await;
     drop(pg);

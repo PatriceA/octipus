@@ -31,7 +31,7 @@ Changes apply to newly started turns and agents. Existing running agents keep th
 
 If a skill is deleted, or an organization stops sharing it with you or you leave the organization, every choice you made for it is removed and a notification names the skill. Whoever deletes a skill gets no notification of their own.
 
-A mounted or plugin skill can be missing only for a while, for example while its folder is not mounted, so choices for it stay. Until it is back, chats run without it and each one says so once, as a line in the chat. Set the skill to Automatic if you no longer need it. Only a pipeline step that requires a missing skill fails.
+A mounted or plugin skill can be missing only for a while, for example while its folder is not mounted, so choices for it stay. Until it is back, your chats, routines and channels run without it. You get one notification, and each chat that runs without it says so once, as a line in the chat. If the skill comes back and goes missing again, you are told again. Set the skill to Automatic if you no longer need it. Only a pipeline step that requires a missing skill fails.
 
 On the Skills page, **Remove from Octipus** removes a mounted or shared skill from your personal catalog and clears its saved selections. The exclusion survives rescans and restarts; source files and other users' catalogs are unaffected. **Delete** permanently deletes your own database skill. Removed skills are excluded from discovery prompts and skill-loading tools for new agents.
 

@@ -3627,6 +3627,7 @@ CREATE TABLE public.skill_selections (
     skill_id text NOT NULL,
     mode text NOT NULL,
     workspace_id uuid,
+    missing_since timestamp with time zone,
     CONSTRAINT skill_selections_check CHECK (
 CASE
     WHEN (workspace_id IS NOT NULL) THEN ((scope = ('workspace:'::text || (workspace_id)::text)) AND (mode = 'always'::text))

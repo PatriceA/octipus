@@ -165,8 +165,9 @@ labels reflect blast radius, not contract guarantees.
   skill.
 - **A selected skill that goes.** When a skill is deleted or no longer shared with
   you, your choices of it are removed and a notification names it. A selected skill
-  that is missing for a while, such as a mounted one, no longer stops the chat: it
-  goes on without the skill and says so. See
+  that is missing for a while, such as a mounted one, no longer stops the chat, routine
+  or channel: it goes on without the skill, the chat says so and you get one
+  notification. See
   [Selecting skills](docs/skill-selection.md#when-a-selected-skill-goes).
 - **Selecting text in a note.** The reading view was drawn anew on every small
   change of the page, which could undo your selection before you made a to-do of it.

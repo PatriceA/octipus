@@ -19,8 +19,8 @@ const REQUIRED: &str = "# Skills this step requires\nThis pipeline step was set 
 /// any skill. What others read (a shared space, a room, a group channel) gets
 /// none of the user's own choices.
 ///
-/// One of the user's own choices that is not there is left out, and the chat
-/// says so ([`say_missing`]): it must not keep them from their agents.
+/// One of the user's own choices that is not there is left out, and the user is
+/// told so ([`say_missing`]): it must not keep them from their agents.
 ///
 /// # Errors
 /// They cannot be read, or one the step requires is not there. A step never
@@ -76,7 +76,10 @@ pub(crate) async fn block(
             "The selected skill \"{id}\" is not available. Change the skills of this step on the Pipelines page."
         ));
     }
-    for id in chosen.iter().filter(|id| !there(id)) {
+    let (here, missing): (Vec<&String>, Vec<&String>) = chosen.iter().partition(|id| there(id));
+    let here: Vec<String> = here.iter().flat_map(|id| snap.source_ids(id)).collect();
+    back(db, &here, Some(user)).await.map_err(|e| unread(&e))?;
+    for id in missing {
         say_missing(state, db, user, session, id)
             .await
             .map_err(|e| unread(&e))?;
@@ -106,9 +109,36 @@ pub(crate) async fn block(
     Ok(out)
 }
 
-/// One line in the chat that it goes on without the chosen skill `id`. Once per
-/// chat and skill, whichever of its agents notices first: the id of the message
-/// is made of both.
+/// The skills `ids` are there, for `user` or for everybody: when one is missing
+/// again, that is said again.
+///
+/// # Errors
+/// The write fails.
+pub(crate) async fn back(
+    db: &PgPool,
+    ids: &[String],
+    user: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE skill_selections SET missing_since = NULL
+          WHERE missing_since IS NOT NULL AND skill_id = ANY($1)
+            AND ($2::text IS NULL OR user_id = $2)",
+    )
+    .bind(ids)
+    .bind(user)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// The chosen skill `id` is missing: one notification for the user, for all
+/// their chats, routines and channels, and one line in each chat that goes on
+/// without it. Both come once until the skill has been [`back`], whichever
+/// agent notices first: the choices of the skill hold since when it is missing,
+/// and the id of the line is made of the chat, the skill and that time.
 async fn say_missing(
     state: &AppState,
     db: &PgPool,
@@ -116,12 +146,49 @@ async fn say_missing(
     session: &str,
     id: &str,
 ) -> Result<(), sqlx::Error> {
+    let mut tx = db.begin().await?;
+    let known: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT missing_since::text FROM skill_selections
+          WHERE user_id = $1 AND skill_id = $2 ORDER BY scope FOR UPDATE",
+    )
+    .bind(user)
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    if known.is_empty() {
+        // The user has just taken the choice back.
+        return Ok(());
+    }
+    let first = known.into_iter().flatten().next();
+    let since: String = sqlx::query_scalar(
+        "WITH mark AS (UPDATE skill_selections SET missing_since = COALESCE($3::timestamptz, now())
+          WHERE user_id = $1 AND skill_id = $2 AND missing_since IS NULL)
+         SELECT COALESCE($3::timestamptz, now())::text",
+    )
+    .bind(user)
+    .bind(id)
+    .bind(&first)
+    .fetch_one(&mut *tx)
+    .await?;
+    if first.is_none() {
+        sqlx::query(
+            "INSERT INTO notifications (user_id, type, title, body, metadata)
+             SELECT u.id, 'skill_unavailable', format('The skill \"%s\" is missing', $2::text),
+                    'It is switched on under Skills but not available, so your chats, routines and channels go on without it. Set it to Automatic if you no longer need it.',
+                    jsonb_build_object('skillId', $2::text)
+               FROM users u WHERE u.id::text = $1",
+        )
+        .bind(user)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    }
     let text = format!(
         "The skill \"{id}\" is switched on for this chat but is not available. The chat goes on without it. Set it to Automatic under Skills if you no longer need it."
     );
     let posted: Option<(String, String)> = sqlx::query_as(
         "INSERT INTO messages (id, session_id, role, content, metadata)
-         SELECT md5(s.id::text || ' missing skill ' || $2)::uuid, s.id, 'system', $3,
+         SELECT md5(s.id::text || ' missing skill ' || $2 || ' ' || extract(epoch FROM $4::timestamptz))::uuid, s.id, 'system', $3,
                 jsonb_build_object('missingSkill', $2::text)
            FROM sessions s WHERE s.id::text = $1
          ON CONFLICT DO NOTHING
@@ -130,8 +197,10 @@ async fn say_missing(
     .bind(session)
     .bind(id)
     .bind(&text)
-    .fetch_optional(db)
+    .bind(&since)
+    .fetch_optional(&mut *tx)
     .await?;
+    tx.commit().await?;
     if let Some((message, at)) = posted
         && let Some(gw) = state.gateway()
     {
