@@ -1141,6 +1141,23 @@ mod tests {
         );
     }
 
+    /// A grant for one call holds for that number, however a whole one is
+    /// written, and not for the next one.
+    #[test]
+    fn a_grant_is_for_the_number_it_was_given_for() {
+        let of = |id: &str| {
+            let args: Map<String, Value> =
+                serde_json::from_str(&format!(r#"{{"id":{id}}}"#)).unwrap();
+            (
+                call_fingerprint("mcp", "execute", "get", &args),
+                crate::recovery::argument_hash(&args),
+            )
+        };
+        let (a, b) = (of("9007199254740992"), of("9007199254740993"));
+        assert!(a.0 != b.0 && a.1 != b.1);
+        assert_eq!(of("1.0"), of("1"));
+    }
+
     /// Pinned from Node's `callFingerprint` (src/security/approved-calls.ts,
     /// run with tsx): grants stored by Node must match Rust calls.
     #[test]

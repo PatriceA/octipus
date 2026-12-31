@@ -507,7 +507,7 @@ async fn what_has_changed_since_stops_it() {
         stopped["stateReason"]
             .as_str()
             .unwrap()
-            .contains("changed by its server"),
+            .contains("no longer the version that was released"),
         "{stopped}"
     );
     w.release_update(&plants).await;

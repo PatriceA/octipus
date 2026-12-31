@@ -337,6 +337,19 @@ fn chunk(c: &Value) -> StreamChunk {
     }
 }
 
+/// The fixtures' whole number beyond 2^53: Node rounded it, here it keeps its
+/// digits (`js::stringify`).
+const GIVEN: &str = "12345678901234567890";
+const ROUNDED: &str = "12345678901234567000";
+
+/// `rust` with that number as Node's saved answers have it. Counts in `kept`.
+fn as_rounded(rust: &Value, kept: &mut usize) -> Value {
+    let text = rust.to_string();
+    assert!(!text.contains(ROUNDED), "a number was rounded: {text}");
+    *kept += usize::from(text.contains(GIVEN));
+    serde_json::from_str(&text.replace(GIVEN, ROUNDED)).unwrap()
+}
+
 async fn rust_result(case: &Value, fx: &Value) -> Value {
     let req = request(&case["options"], fx);
     let name = case["provider"].as_str().unwrap();
@@ -409,6 +422,7 @@ async fn providers_match_node() {
     let answers = fixture_file("node-answers/providers.json");
     let cases = fx["cases"].as_array().unwrap();
     let mut failures = Vec::new();
+    let mut kept = 0;
     for case in cases {
         let name = case["name"].as_str().unwrap();
         let node = answers
@@ -437,6 +451,7 @@ async fn providers_match_node() {
                     }
                 };
                 let rust = json!({ "url": prepared.url, "headers": headers_of(&prepared, case), "body": prepared.body });
+                let rust = as_rounded(&rust, &mut kept);
                 let fixed = case.get("rustDeviation").map(|dev| {
                     assert_eq!(dev["systemMessages"], "merged", "{name}");
                     assert_eq!(dev["thinking"], "returned", "{name}");
@@ -455,7 +470,7 @@ async fn providers_match_node() {
                 }
             }
         } else {
-            let rust = rust_result(case, &fx).await;
+            let rust = as_rounded(&rust_result(case, &fx).await, &mut kept);
             if let Some(dev) = case.get("rustDeviation") {
                 // A Node defect the port fixes (docs/plans/octipus-known-issues.md):
                 // Rust must give the fixed result, and Node must still differ, so
@@ -490,6 +505,7 @@ async fn providers_match_node() {
         cases.len(),
         failures.join("\n")
     );
+    assert!(kept > 0, "no case has a whole number beyond 2^53");
     let deviations = cases
         .iter()
         .filter(|case| case.get("rustDeviation").is_some())

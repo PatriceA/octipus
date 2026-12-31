@@ -109,7 +109,7 @@ use the connection for about a minute. The agent then says so.
    | the entry | was changed since, by anybody |
    | the requester | may no longer use agents in the space |
    | the approver | is no longer an owner or editor |
-   | the tool or its check | was blocked, released again or changed by its server |
+   | the tool or its check | was blocked or released again, or is no longer the version that was released |
    | the connection | was removed, set up again, or set to a lower protection level than the change has |
    | the server | cannot be reached, or several calls in a row failed. The change does not wait for it; ask the agent for a new one once it is back |
 

@@ -299,7 +299,8 @@ fn server(row: &Row, endpoint: Map<String, Value>) -> Map<String, Value> {
         ("cwd", json!("/")),
         // Nobody in the space gets to see its login, also not from the server.
         ("maskLogins", json!(true)),
-        // What was approved is what is sent, also 9007199254740993 and 1.0.
+        // What was approved is what is sent, to the letter: 1.0 stays 1.0, and
+        // the keys keep their order.
         ("exactNumbers", json!(true)),
         ("maxMessageBytes", json!(MAX_MESSAGE_BYTES)),
     ] {
@@ -612,7 +613,7 @@ impl Ready {
         match self.tools.iter().find(|t| t.name == tool) {
             Some(now) if now.hash == hash => Ok(hash),
             Some(_) => Err(Trouble::new(format!(
-                "The tool \"{tool}\" was changed by its server after it was released, so it is blocked. An owner of this space has to look at it again in the space's settings."
+                "The tool \"{tool}\" is no longer the version that was released, so it is blocked. An owner of this space has to look at it again in the space's settings."
             ))),
             None => Err(Trouble::new(format!(
                 "\"{}\" no longer offers the tool \"{tool}\".",

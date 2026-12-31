@@ -21,6 +21,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::Duration;
 
+use octipus_models::js;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::sync::oneshot;
@@ -1154,7 +1155,7 @@ impl PermissionManager {
                     "toolId": r.tool_id,
                     "action": r.action,
                     "toolName": r.context.get("toolName").cloned().unwrap_or_else(|| json!(r.action)),
-                    "args": r.context.get("toolArguments").cloned().unwrap_or_else(|| json!({})),
+                    "args": r.context.get("toolArguments").map_or_else(|| json!({}), js::shown),
                     "createdAt": r.created_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
                 })
             })
@@ -1196,7 +1197,7 @@ pub fn request_to_gateway(r: &PermissionRequestEvent) -> NewEvent {
         "toolId": r.tool_id,
         "action": r.action,
         "toolName": r.tool_name,
-        "args": r.args,
+        "args": js::shown(&r.args),
     });
     if let Some(workspace) = &r.workspace {
         workspace.name_in(&mut payload);
@@ -1265,6 +1266,28 @@ pub fn bridge_permissions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_shows_the_exact_number() {
+        let request = PermissionRequestEvent {
+            request_id: "r".into(),
+            user_id: "u".into(),
+            agent_id: "a".into(),
+            tool_id: "crm".into(),
+            action: "delete".into(),
+            tool_name: "crm__delete".into(),
+            args: json!({"id": 9_007_199_254_740_993_i64, "in": [7]}),
+            session_id: None,
+            workspace: None,
+        };
+        let sent = request_to_gateway(&request);
+        assert_eq!(
+            sent.payload["args"],
+            json!({"id": "9007199254740993", "in": [7]})
+        );
+        // What runs is not touched.
+        assert_eq!(request.args["id"], 9_007_199_254_740_993_i64);
+    }
 
     #[test]
     fn cli_answers_follow_parse_cli_answers() {

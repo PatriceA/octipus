@@ -134,7 +134,11 @@ fn coerce_param(raw: &str) -> Value {
         "true" => Value::Bool(true),
         "false" => Value::Bool(false),
         "null" => Value::Null,
-        _ if NUMBER.is_match(t) => js::number(t.parse().unwrap_or(0.0)),
+        _ if NUMBER.is_match(t) => t
+            .parse::<i64>()
+            .map(Value::from)
+            .or_else(|_| t.parse::<u64>().map(Value::from))
+            .unwrap_or_else(|_| js::normalize(t.parse::<f64>().unwrap_or(0.0).into())),
         _ => serde_json::from_str(t).unwrap_or_else(|_| Value::String(raw.to_owned())),
     }
 }
@@ -182,6 +186,21 @@ mod tests {
     //! `deepseek-template-recovery.test.ts`.
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn number_parameters_keep_their_digits() {
+        for (raw, value) in [
+            ("9007199254740993", json!(9_007_199_254_740_993_i64)),
+            (" 18446744073709551615 ", json!(u64::MAX)),
+            ("007", json!(7)),
+            ("-0", json!(0)),
+            ("1.0", json!(1)),
+            ("-2.5", json!(-2.5)),
+        ] {
+            assert_eq!(coerce_param(raw), value, "{raw}");
+        }
+        assert!(coerce_param("9007199254740993.0").is_f64());
+    }
 
     #[test]
     fn strip_json_thinking_leak_vectors() {

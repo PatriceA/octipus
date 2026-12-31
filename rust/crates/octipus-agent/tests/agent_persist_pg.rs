@@ -1890,12 +1890,28 @@ async fn permission_round_trip_matches_node() {
     );
     // A zombie stop releases through the hook too.
     let r4 = pm
-        .request_approval(ask("ghost", "shell", "execute", json!({}), None))
+        .request_approval(ask(
+            "ghost",
+            "shell",
+            "execute",
+            json!({"id": 9_007_199_254_740_993_i64}),
+            None,
+        ))
         .await
         .unwrap();
     let view = pm.pending_view(U1).await.unwrap();
     assert_eq!(view["requests"][0]["requestId"], json!(r4));
     assert_eq!(view["requests"][0]["toolName"], "execute");
+    assert_eq!(
+        view["requests"][0]["args"],
+        json!({"id": "9007199254740993"}),
+        "the exact number, as text, for a browser"
+    );
+    let stored = pm.pending_requests(U1).await.unwrap();
+    assert_eq!(
+        stored[0].context["toolArguments"]["id"], 9_007_199_254_740_993_i64,
+        "the stored call keeps the number"
+    );
     manager.stop("ghost", false, None);
     for _ in 0..200 {
         if pm.pending_requests(U1).await.unwrap().is_empty() {

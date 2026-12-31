@@ -625,11 +625,11 @@ pub(crate) async fn tools(
                     let (state, before) = match release {
                         None => ("blocked", Value::Null),
                         Some(r) if r.hash == tool.hash => (r.mode.as_str(), Value::Null),
-                        Some(r) => ("changed", stored(&r.definition)),
+                        Some(r) => ("changed", js::shown(&stored(&r.definition))),
                     };
                     json!({
                         "name": tool.name, "state": state, "hash": tool.hash,
-                        "definition": tool.definition, "releasedDefinition": before,
+                        "definition": js::shown(&tool.definition), "releasedDefinition": before,
                         "releasedMode": release.map(|r| &r.mode), "check": release.and_then(check_json),
                     })
                 })
@@ -638,7 +638,7 @@ pub(crate) async fn tools(
                 if !offered.iter().any(|tool| tool.name == release.name) {
                     tools.push(json!({
                         "name": release.name, "state": "gone", "hash": null, "definition": null,
-                        "releasedDefinition": stored(&release.definition),
+                        "releasedDefinition": js::shown(&stored(&release.definition)),
                         "releasedMode": release.mode, "check": check_json(release),
                     }));
                 }

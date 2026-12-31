@@ -286,7 +286,7 @@ fn text(v: &Value) -> Option<String> {
     match v {
         Value::Null => None,
         Value::String(s) => Some(s.clone()),
-        Value::Number(n) => Some(js::number_to_string(n.as_f64().unwrap_or(f64::NAN))),
+        Value::Number(_) => Some(js::stringify(v)),
         other => Some(other.to_string()),
     }
 }

@@ -1285,7 +1285,7 @@ fn js_str(value: Option<&Value>) -> String {
         Some(Value::Null) => "null".into(),
         Some(Value::String(s)) => s.clone(),
         Some(Value::Bool(b)) => b.to_string(),
-        Some(Value::Number(n)) => js::number_to_string(n.as_f64().unwrap_or(f64::NAN)),
+        Some(v @ Value::Number(_)) => js::stringify(v),
         Some(Value::Array(a)) => a
             .iter()
             .map(|v| {
@@ -1690,6 +1690,12 @@ fn yaml_key(k: &yaml_rust2::Yaml) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_large_number_keeps_its_digits() {
+        let v = json!([9_007_199_254_740_993_i64, 1.0]);
+        assert_eq!(js_str(Some(&v)), "9007199254740993,1");
+    }
 
     fn sh(script: &str) -> Vec<String> {
         vec!["-c".into(), script.into()]

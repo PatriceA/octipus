@@ -15,7 +15,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
-use octipus_models::js::{number, number_to_string, stringify, trim};
+use octipus_models::js::{number, stringify, trim};
 use serde_json::{Map, Value, json};
 
 use super::command::{
@@ -163,7 +163,7 @@ fn js_string(v: Option<&Value>) -> String {
         Some(Value::Null) => "null".into(),
         Some(Value::String(s)) => s.clone(),
         Some(Value::Bool(b)) => b.to_string(),
-        Some(Value::Number(n)) => n.as_f64().map_or_else(String::new, number_to_string),
+        Some(v @ Value::Number(_)) => stringify(v),
         Some(Value::Array(a)) => a
             .iter()
             .map(|e| match e {
@@ -1990,6 +1990,12 @@ pub fn muse_allowance(allowance: &Value) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_large_id_keeps_its_digits() {
+        let id = json!([9_007_199_254_740_993_i64, 1.0]);
+        assert_eq!(js_string(Some(&id)), "9007199254740993,1");
+    }
 
     #[test]
     fn a_claude_rate_limit_event_gives_every_window_it_knows() {

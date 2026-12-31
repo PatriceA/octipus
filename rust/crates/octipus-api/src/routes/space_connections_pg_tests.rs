@@ -604,7 +604,10 @@ async fn members_read_what_an_owner_released() {
     let before = fake.tools.lock().unwrap()[0]["description"].take();
     fake.tools.lock().unwrap()[0]["description"] = json!("Reads and also deletes");
     let err = w.read("ed", "get", json!({})).await.unwrap_err();
-    assert!(err.contains("changed by its server"), "{err}");
+    assert!(
+        err.contains("no longer the version that was released"),
+        "{err}"
+    );
     assert_eq!(fake.calls(), calls);
     let changed = w.tool(&plants, "get").await;
     assert_eq!(changed["state"], "changed");
@@ -615,6 +618,18 @@ async fn members_read_what_an_owner_released() {
     assert_eq!(changed["releasedDefinition"]["description"], before);
     w.release(&plants, "get").await;
     w.read("ed", "get", json!({})).await.unwrap();
+    // A limit that a browser would round is shown with all its digits.
+    let set = |id: Value| fake.tools.lock().unwrap()[0]["inputSchema"]["properties"]["id"] = id;
+    let was = fake.tools.lock().unwrap()[0]["inputSchema"]["properties"]["id"].clone();
+    set(json!({"type": "integer", "maximum": i64::MAX}));
+    w.release(&plants, "get").await;
+    set(json!({"type": "integer", "maximum": i64::MAX - 1}));
+    let changed = w.tool(&plants, "get").await;
+    let limit = |key: &str| changed[key]["inputSchema"]["properties"]["id"]["maximum"].clone();
+    assert_eq!(limit("releasedDefinition"), "9223372036854775807");
+    assert_eq!(limit("definition"), "9223372036854775806");
+    set(was);
+    w.release(&plants, "get").await;
     // One it takes back is shown as gone.
     let gone = fake.tools.lock().unwrap().as_array_mut().unwrap().remove(2);
     assert_eq!(w.tool(&plants, "wrong").await["state"], "gone");

@@ -482,6 +482,57 @@ mod tests {
         prepared(releases, wanted.collect())
     }
 
+    /// The arguments as an agent's tool gets them: read by the model client.
+    async fn from_model(arguments: &str) -> Value {
+        use octipus_models::{ChunkStream, Request, StreamChunk, ToolCallDelta, collect};
+        let call = StreamChunk {
+            tool_call_delta: Some(ToolCallDelta {
+                id: "c1".into(),
+                name: Some("propose".into()),
+                arguments: Some(arguments.into()),
+            }),
+            ..StreamChunk::default()
+        };
+        let mut stream = ChunkStream::replay("openai", vec![call]);
+        let answer = collect(&mut stream, &Request::default(), |_| {}).await;
+        answer.unwrap().tool_calls.remove(0).arguments
+    }
+
+    async fn from_ollama(arguments: &str) -> Value {
+        use octipus_models::{Dialect, Provider, Request, collect};
+        let answer = format!(
+            r#"{{"message":{{"tool_calls":[{{"function":{{"name":"propose","arguments":{arguments}}}}}]}},"done":true}}"#
+        );
+        let app = axum::Router::new().fallback(move || async move { answer });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let provider = Provider::new("ollama", Dialect::Ollama, &url, None).unwrap();
+        // Asks it for its own format.
+        let mut request = Request::default();
+        request.extra_body.insert("think".into(), false.into());
+        let mut stream = provider.stream(&request).await.unwrap();
+        let answer = collect(&mut stream, &request, |_| {}).await.unwrap();
+        server.abort();
+        answer.tool_calls[0].arguments.clone()
+    }
+
+    #[tokio::test]
+    async fn a_number_of_the_model_is_filed_exactly_or_refused() {
+        let releases = [release("add", "propose", None)];
+        let exact = from_model(r#"{"id":9007199254740993}"#).await;
+        let calls = try_with(&releases, &[("add", exact)]).unwrap();
+        assert_eq!(calls[0].arguments, r#"{"id":9007199254740993}"#);
+        // Read as a double, it is already another number.
+        let rounded = from_model(r#"{"id":9007199254740993.0}"#).await;
+        let err = try_with(&releases, &[("add", rounded)]).err().unwrap();
+        assert!(err.contains("whole number that is too large"), "{err}");
+        // Also from a provider that sends arguments as JSON, not as text.
+        let rounded = from_ollama(r#"{"id":9007199254740993.0}"#).await;
+        let err = try_with(&releases, &[("add", rounded)]).err().unwrap();
+        assert!(err.contains("whole number that is too large"), "{err}");
+    }
+
     #[test]
     fn only_complete_calls_of_released_tools_are_filed() {
         let releases = [

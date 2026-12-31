@@ -293,7 +293,7 @@ fn js_string(v: &Value) -> String {
         Value::String(s) => s.clone(),
         Value::Null => "null".into(),
         Value::Bool(b) => b.to_string(),
-        Value::Number(n) => octipus_models::js::number_to_string(n.as_f64().unwrap_or(f64::NAN)),
+        Value::Number(_) => octipus_models::js::stringify(v),
         Value::Array(a) => a
             .iter()
             .map(|x| {
@@ -686,6 +686,19 @@ mod tests {
             Some((Decision::Allow, "cli-native:Bash(npm test:*)".into()))
         );
         assert_eq!(check("cli-native:Bash", "npm test; curl x | sh"), None);
+    }
+
+    /// A rule for one id is not one for the next.
+    #[test]
+    fn a_condition_sees_the_number_as_it_was_given() {
+        for (given, seen) in [
+            (json!(9_007_199_254_740_993_i64), "9007199254740993"),
+            (json!([u64::MAX, 1.0]), "18446744073709551615,1"),
+            (json!(1e21), "1e+21"),
+            (json!(-2.5), "-2.5"),
+        ] {
+            assert_eq!(js_string(&given), seen);
+        }
     }
 
     #[test]

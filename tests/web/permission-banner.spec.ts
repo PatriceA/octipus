@@ -18,3 +18,13 @@ test('on a phone a request shows all of what it asks above its buttons', async (
   expect(gaps).toHaveLength(3);
   expect(Math.min(...gaps)).toBeGreaterThanOrEqual(0);
 });
+
+test('a request shows every digit of a large number', async ({ authenticatedPage: page }) => {
+  const gateway = await stubGateway(page);
+  // As the server sends it: a whole number that JavaScript would round goes out as text.
+  gateway.setPending({ requests: [{ requestId: 'p1', toolId: 'crm', action: 'delete', toolName: 'crm__delete', args: { id: '9007199254740993', list: ['9007199254740995', 7] }, sessionId: 's1' }] });
+  await page.goto('/agents');
+  await page.getByRole('button', { name: 'Details' }).click();
+  await expect(page.getByText('9007199254740993', { exact: true })).toBeVisible();
+  await expect(page.getByText(/9007199254740995/)).toBeVisible();
+});

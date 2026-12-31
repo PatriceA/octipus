@@ -492,7 +492,7 @@ impl GeminiStream {
                 tool_call_delta: Some(crate::ToolCallDelta {
                     id,
                     name: call["name"].as_str().map(str::to_owned),
-                    arguments: Some(js::stringify(&args)),
+                    arguments: Some(js::arguments_text(&args)),
                 }),
                 ..StreamChunk::default()
             });
