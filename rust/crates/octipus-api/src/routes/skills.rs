@@ -1301,7 +1301,11 @@ fn array(b: &Map<String, Value>, key: &str) -> Option<String> {
 /// Whether `ws` is `user`'s own personal workspace, which then stays so until
 /// the end of the transaction: a deletion or a change of owner waits, or was
 /// first and the answer is no.
-async fn held(tx: &mut sqlx::PgConnection, user: &str, ws: &str) -> Result<bool, sqlx::Error> {
+pub(crate) async fn held(
+    tx: &mut sqlx::PgConnection,
+    user: &str,
+    ws: &str,
+) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar::<_, i32>(
         "SELECT 1 FROM workspaces WHERE id = $1::uuid AND user_id = $2::uuid AND kind = 'personal'
           FOR SHARE",

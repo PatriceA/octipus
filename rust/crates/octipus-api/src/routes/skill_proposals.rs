@@ -222,14 +222,6 @@ async fn promote(
     let place = opts
         .workspace
         .map_or(learned_in, |chosen| chosen.map(str::to_owned));
-    if let Some(Some(ws)) = opts.workspace
-        && place_of(db, &owner, Some(ws)).await?.is_none()
-    {
-        return Err(ApproveError::Refused(
-            "workspace",
-            "Workspace not found".into(),
-        ));
-    }
     let place = place.as_deref();
     let name = opts.name.map_or(name, str::to_owned);
     let content = opts.system_prompt.map_or(content, str::to_owned);
@@ -238,6 +230,14 @@ async fn promote(
         (opts.name.is_some() || opts.system_prompt.is_some()) && opts.actor == Some(owner.as_str());
     let normalized = normalize_skill_name(&name);
     let mut tx = db.begin().await?;
+    if let Some(ws) = place
+        && !super::skills::held(&mut tx, &owner, ws).await?
+    {
+        return Err(ApproveError::Refused(
+            "workspace",
+            "Workspace not found".into(),
+        ));
+    }
     let duplicate = duplicate_of(&mut tx, &owner, &normalized, place).await?;
     if duplicate.as_ref().is_some_and(|(_, edited)| *edited) {
         return Err(ApproveError::Refused(
@@ -484,8 +484,8 @@ async fn flip(
 }
 
 /// The proposals a skill came from say what it carries, and those that would
-/// change it are about its text, so they are where the skill is: one that applies to everything stays when the workspace it was
-/// learned in is deleted.
+/// change it are about its text, so they are where the skill is: one that
+/// applies to everything stays when the workspace it was learned in is deleted.
 pub(crate) async fn follow_skill(
     tx: &mut sqlx::PgConnection,
     skill: &str,

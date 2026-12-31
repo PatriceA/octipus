@@ -989,38 +989,39 @@ async fn no_skill_goes_into_a_workspace_that_is_being_deleted() {
     seed(&pool, &fake, root.path()).await;
     places(&pool).await;
     let app = router(whole(&pool));
+    let learned = "dddddddd-0000-4000-8000-000000000001";
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO skill_proposals (id, last_exemplar_at, user_id, fingerprint, name, description, draft_prompt_template, kind, status, workspace_id)
+               VALUES ('{learned}', now(), '{ALICE}', 'f', 'Late', 'd', 'x', 'skill', 'pending', '{WS_B}');"
+        ),
+    )
+    .await;
     let mut deletion = pool.begin().await.unwrap();
     sqlx::query("UPDATE workspaces SET kind = 'deleting' WHERE id = $1::uuid")
         .bind(WS_B)
         .execute(&mut *deletion)
         .await
         .unwrap();
-    let ask = |method: &'static str, path: &'static str| {
-        let app = app.clone();
-        let body = json!({"name": "Late", "description": "d", "content": "c", "workspaceId": WS_B});
-        tokio::spawn(async move { request(&app, method, path, body).await })
+    let ask = |method: &'static str, path: &str, body: Value| {
+        let (app, path) = (app.clone(), path.to_owned());
+        tokio::spawn(async move { request(&app, method, &path, body).await })
     };
-    let made = ask("POST", "/api/skills");
-    let moved = ask("PATCH", "/api/skills/skill-9");
-    // Both wait for the row.
-    tokio::time::timeout(Duration::from_secs(30), async {
-        loop {
-            let waiting: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'",
-            )
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            if waiting == 2 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("both requests wait");
+    let late = json!({"name": "Late", "description": "d", "content": "c", "workspaceId": WS_B});
+    let asked = [
+        ask("POST", "/api/skills", late.clone()),
+        ask("PATCH", "/api/skills/skill-9", late),
+        ask(
+            "POST",
+            &format!("/api/skills/proposals/{learned}/approve"),
+            json!({}),
+        ),
+    ];
+    // All wait for the row.
+    waiting(&pool, 3).await;
     deletion.commit().await.unwrap();
-    for answer in [made, moved] {
+    for answer in asked {
         let (status, said) = answer.await.unwrap();
         assert_eq!(status, StatusCode::NOT_FOUND, "{said}");
         assert_eq!(said["error"], "Workspace not found");
