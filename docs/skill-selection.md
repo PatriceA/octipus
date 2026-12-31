@@ -9,7 +9,7 @@ The WebUI, TUI and TUI Editor share the same saved skill selection.
 
 A conversation that others read, such as a room, a shared space or a group channel, does not load your own selection.
 
-In the WebUI, open **Skills** above the chat timeline to select skills for the current session. Open **Skills** on the Skills management page to edit your defaults. Selecting Automatic in a chat overrides an Always default only for that chat; selecting Always clears that chat's override. Other sessions keep their explicit overrides. A chat's own choice comes first, then Always in its workspace, then Always. Always for every chat takes the place of Always for single workspaces, and the other way round.
+In the WebUI, open **Skills** above the chat timeline to select skills for the current session. Open **Skills** on the Skills management page to edit your defaults. Choose from the list next to a skill and press **Save**; until then nothing changes. Selecting Automatic in a chat overrides an Always default only for that chat; selecting Always clears that chat's override. Other sessions keep their explicit overrides. A chat's own choice comes first, then Always in its workspace, then Always. Always for every chat takes the place of Always for single workspaces, and the other way round.
 
 The same commands work in all three chat clients:
 

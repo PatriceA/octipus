@@ -245,6 +245,9 @@ test('Always can be set for one workspace', async ({ authenticatedPage: page }) 
   await expect(page.getByText('Always on in Garden')).toBeVisible();
   await expect(shared).toHaveValue('automatic');
   await shared.selectOption({ label: 'Always in this workspace' });
+  expect(sent).toEqual([]);
+  await page.getByRole('button', { name: 'Save Refactor code' }).click();
+  await expect(page.getByRole('button', { name: 'Saved Refactor code' })).toBeVisible();
   await expect(shared).toHaveValue('workspace');
   expect(sent).toEqual([{ skillId: 's-shared', mode: 'always', workspaceId: 'ws-solar' }]);
   // A skill of one workspace cannot be on in all of them.

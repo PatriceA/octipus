@@ -170,6 +170,8 @@ labels reflect blast radius, not contract guarantees.
   [Selecting skills](docs/skill-selection.md#when-a-selected-skill-goes).
 - **Selecting text in a note.** The reading view was drawn anew on every small
   change of the page, which could undo your selection before you made a to-do of it.
+- **Choosing how a skill is used.** Automatic, Always and This session count once you
+  press **Save**. Passing through the list with the keyboard saved each one before.
 - **Skill suggestions.** Going from the skills page to its suggestions and back
   no longer shows an empty list or no count until the server has answered.
 - **Pictures of web pages leave your tabs alone.** On an install without Chromium,
