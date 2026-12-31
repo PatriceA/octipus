@@ -12,6 +12,10 @@ describe('decodeGatewayEvent', () => {
       .toEqual([{ kind: 'message', role: 'assistant', content: 'Found the cause.', messageId: 'm1', progress: true }]);
     expect(decodeGatewayEvent({ type: 'rootAgent.status', payload: { message: 'Connecting' } })).toEqual([]);
   });
+  test('a line of the server is a system line, not progress of the assistant', () => {
+    expect(decodeGatewayEvent({ type: 'rootAgent.status', payload: { message: 'The skill "x" is missing.', messageId: 'm2', role: 'system' } }))
+      .toEqual([{ kind: 'message', role: 'system', content: 'The skill "x" is missing.', messageId: 'm2' }]);
+  });
   test('permission.request → detail uses path when available', () => {
     const out = decodeGatewayEvent({
       type: 'permission.request',

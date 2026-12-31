@@ -333,7 +333,10 @@ export function decodeGatewayEvent(event: { type: string; payload?: unknown }): 
     case 'rootAgent.status': {
       const message = pickString(payload, 'message');
       const messageId = pickString(payload, 'messageId');
-      if (message && messageId) out.push({ kind: 'message', role: 'assistant', content: message, messageId, progress: true });
+      // `system`: the server's own line, such as a selected skill that is missing.
+      if (message && messageId) out.push(payload.role === 'system'
+        ? { kind: 'message', role: 'system', content: message, messageId }
+        : { kind: 'message', role: 'assistant', content: message, messageId, progress: true });
       return out;
     }
     case 'permission.resolved': {
