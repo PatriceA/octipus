@@ -919,6 +919,66 @@ async fn an_administrators_topics_follow_the_workspace() {
     drop(pg);
 }
 
+/// Until `n` statements wait for a lock.
+async fn waiting(pool: &PgPool, n: i64) {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'",
+            )
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            if waiting == n {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{n} statements wait"));
+}
+
+/// Moving a skill and deleting it at the same moment take the skill and then
+/// its choices, so one waits for the other and both end well.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_skill_can_be_moved_and_deleted_at_the_same_moment() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    seed(&pool, &fake, root.path()).await;
+    places(&pool).await;
+    exec(
+        &pool,
+        &format!("INSERT INTO skill_selections (user_id, skill_id, scope, mode) VALUES ('{ALICE}', 'skill-9', '{CHAT}', 'session')"),
+    )
+    .await;
+    let app = router(whole(&pool));
+    let ask = |method: &'static str, body: Value| {
+        let app = app.clone();
+        tokio::spawn(async move { request(&app, method, "/api/skills/skill-9", body).await })
+    };
+    // Holds the choice, so that the move is in the middle when the deletion comes.
+    let mut hold = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM skill_selections WHERE skill_id = 'skill-9' FOR UPDATE")
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+    let moved = ask("PATCH", json!({"workspaceId": WS_B}));
+    waiting(&pool, 1).await;
+    let deleted = ask("DELETE", Value::Null);
+    waiting(&pool, 2).await;
+    hold.rollback().await.unwrap();
+    for answer in [moved, deleted] {
+        let (status, said) = answer.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{said}");
+    }
+    assert!(choices(&pool).await.is_empty());
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
 /// A skill made or moved while its workspace is being deleted waits for the
 /// deletion, and then the workspace is not there.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

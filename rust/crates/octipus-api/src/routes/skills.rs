@@ -1451,6 +1451,15 @@ pub(crate) async fn update_skill(
         if !held(&mut tx, &user.id, ws).await? {
             return Ok(status(StatusCode::NOT_FOUND, "Workspace not found"));
         }
+        // The skill first, then its choices, as a deletion does it.
+        let there: Option<i32> =
+            sqlx::query_scalar("SELECT 1 FROM skills WHERE id = $1 FOR UPDATE")
+                .bind(&id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if there.is_none() {
+            return Ok(status(StatusCode::NOT_FOUND, "Skill not found"));
+        }
         // Choices made where it no longer applies go with the move.
         sqlx::query(
             "DELETE FROM skill_selections c WHERE c.skill_id = $1 AND (c.workspace_id <> $2::uuid
