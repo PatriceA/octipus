@@ -89,7 +89,7 @@ pub fn build_prompt(system: Option<&str>, prompt: &str) -> String {
         parts.push(format!("[System] {s}"));
     }
     parts.push(prompt.to_owned());
-    parts.join("\n\n")
+    super::worker::not_a_command(parts.join("\n\n"))
 }
 
 /// A completion directory, removed on drop (`freshCompletionDir().remove`).
@@ -768,5 +768,6 @@ done
             "[System] be brief\n\nhi"
         );
         assert_eq!(build_prompt(Some(""), "hi"), "hi");
+        assert_eq!(build_prompt(None, "/model x"), "[User] /model x");
     }
 }

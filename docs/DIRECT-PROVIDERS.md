@@ -237,12 +237,12 @@ keeps a long session's prefix stable:
 - **The root agent's tool groups** are chosen per message but never dropped
   within a conversation (`stickyCoreToolIds`, stored as `context.toolGroups`
   for the clear generation and checkpoint).
-- **The root agent's model** follows the routed lane only when it is a step up
-  in price while the conversation is warm (`warmConversationOf`,
-  the model selection rules); a cheaper lane would save less than
-  re-reading the history costs. `/model` still wins, and so does a rebound
-  lane: once the lane that chose the model no longer resolves to it, the next
-  turn follows the route.
+- **The root agent's model** stays the same for the whole conversation. The
+  first message selects the lane (`conversation_lane`, stored as
+  `context.modelLane`), and later messages keep it, whatever they are about.
+  Only the user changes the model: with `/model`, by binding the lane to
+  another model, or with `/clear`, which starts a new conversation. Agents the
+  chat starts still run on the lanes of their own work.
 
 Claude binds its thinking blocks to the system prompt, tools and messages
 before them ("preserved thinking"); replayed after an edit they are rejected

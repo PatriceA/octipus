@@ -657,6 +657,18 @@ pub async fn discover_codex_mcp_servers_of(
         .collect()
 }
 
+/// A CLI runs a prompt that starts with `/` as a command of its own: a chat
+/// opened with `/model` made Claude Code switch to a model named after the
+/// rest of the chat. Octipus's own commands never get here.
+#[must_use]
+pub fn not_a_command(prompt: String) -> String {
+    if prompt.trim_start().starts_with('/') {
+        format!("[User] {prompt}")
+    } else {
+        prompt
+    }
+}
+
 /// `boundColdHistory`: the checkpoint, then the newest parts that fit
 /// `budget` (UTF-16 units plus two per part), with a note on what was left out.
 #[must_use]
@@ -2627,6 +2639,15 @@ impl CliWorker {
     }
 
     fn build_prompt(&self, resuming: bool, resume_delta: &[String], budget: usize) -> String {
+        not_a_command(self.conversation_prompt(resuming, resume_delta, budget))
+    }
+
+    fn conversation_prompt(
+        &self,
+        resuming: bool,
+        resume_delta: &[String],
+        budget: usize,
+    ) -> String {
         let sh = self.lock();
         let messages = &sh.turn.messages;
         if resuming {
@@ -3884,6 +3905,14 @@ mod tests {
         if rustix::process::getuid().as_raw() != 0 {
             assert_eq!(owned_base(Path::new("/")).err().as_deref(), Some(bad));
         }
+    }
+
+    #[test]
+    fn a_chat_opened_with_a_slash_command_is_text_to_the_cli() {
+        let chat = "/model\n\n[Octipus] No session override set.\n\nimplement the plan";
+        assert_eq!(not_a_command(chat.into()), format!("[User] {chat}"));
+        assert!(not_a_command("\n /model".into()).starts_with("[User]"));
+        assert_eq!(not_a_command("fix a/b".into()), "fix a/b");
     }
 
     #[test]

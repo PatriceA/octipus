@@ -765,6 +765,35 @@ pub fn select_lane(message: &str, classification: &Classification) -> &'static s
     }
 }
 
+/// The lane a conversation's model comes from: its first message's, kept until
+/// `/clear`. Another model per message would re-read the whole conversation
+/// without a prompt cache. A `/model` choice and a lane bound to another model
+/// still apply at once: only the lane is kept, not the model.
+#[must_use]
+pub fn conversation_lane(
+    context: &Value,
+    message: &str,
+    classification: &Classification,
+) -> &'static str {
+    kept_lane(context).unwrap_or_else(|| select_lane(message, classification))
+}
+
+/// The lane stored for the running conversation (`context.modelLane`).
+pub(super) fn kept_lane(context: &Value) -> Option<&'static str> {
+    let stored = context.get(MODEL_LANE)?;
+    let generation = generation_and_checkpoint(context).0;
+    if stored.get("generation").and_then(Value::as_str) != Some(generation.as_str()) {
+        return None;
+    }
+    let lane = stored.get("lane").and_then(Value::as_str)?;
+    ["everyday", "build", "verify", "research"]
+        .into_iter()
+        .find(|l| *l == lane)
+}
+
+/// The session context key of [`conversation_lane`].
+pub(super) const MODEL_LANE: &str = "modelLane";
+
 /// `buildDelegationPolicy`.
 #[must_use]
 pub fn build_delegation_policy(lite: bool) -> String {
@@ -1000,6 +1029,11 @@ pub fn compose_root(input: &ComposeInput<'_>) -> ComposedRoot {
         groups["ids"] = json!(group_ids);
         context_patch.insert("toolGroups".into(), groups);
     }
+    let lane = conversation_lane(input.session_context, input.message, input.classification);
+    let model_lane = json!({"generation": generation, "lane": lane});
+    if input.session_context.get(MODEL_LANE) != Some(&model_lane) {
+        context_patch.insert(MODEL_LANE.into(), model_lane);
+    }
     let mut registered = registered_root_tools(lite, input.modules_on);
     let allowed = |t: &CatalogTool| input.companion_tools.is_none_or(|a| a.contains(&t.name));
     registered.retain(allowed);
@@ -1209,7 +1243,7 @@ pub fn compose_root(input: &ComposeInput<'_>) -> ComposedRoot {
         turn_context: prompt.turn_text(),
         tools,
         registered_tool_count: registered.len(),
-        lane: select_lane(input.message, c),
+        lane,
         model: input.model.to_owned(),
         context_window: input.context_window,
         parts,
@@ -1618,7 +1652,8 @@ fn isolated_prompt(
     composed.turn_context = context;
     composed.registered_tool_count = tools.len();
     composed.tools = tools;
-    composed.context_patch.clear();
+    // The model is kept as in any conversation.
+    composed.context_patch.retain(|k, _| k == MODEL_LANE);
     composed.parts.clear();
 }
 
@@ -1978,6 +2013,25 @@ mod tests {
         c.confidence = 0.2;
         assert_eq!(select_lane("fix src/main.rs", &c), "build");
         assert_eq!(select_lane("hi", &c), "everyday");
+    }
+
+    #[test]
+    fn a_conversation_keeps_its_first_lane_until_cleared() {
+        let mut c = Classification::fixed("task", 0.9);
+        c.topic = Some("coding");
+        let lane = |context: Value| conversation_lane(&context, "implement the plan", &c);
+        assert_eq!(lane(json!({})), "build");
+        let kept = json!({"generation": "", "lane": "everyday"});
+        assert_eq!(lane(json!({"modelLane": kept})), "everyday");
+        // `/clear` starts another generation.
+        assert_eq!(
+            lane(json!({"modelLane": kept, "conversationGeneration": "g2"})),
+            "build"
+        );
+        assert_eq!(
+            lane(json!({"modelLane": {"generation": "", "lane": "gone"}})),
+            "build"
+        );
     }
 
     #[test]

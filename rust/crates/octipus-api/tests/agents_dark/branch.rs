@@ -67,7 +67,10 @@ async fn a_branch_goes_on_from_its_message_and_leaves_the_original_alone() {
     // What guards the content comes with it; what belongs to runs does not.
     assert_eq!(row["protection_level"], 3);
     assert_eq!(row["flow_label"], json!({"private": "mail"}));
-    assert_eq!(row["context"], json!({"projectPath": "/srv/p"}));
+    assert_eq!(
+        row["context"],
+        json!({"projectPath": "/srv/p", "modelLane": {"generation": "", "lane": "everyday"}})
+    );
     // The project was only to be copied: it does not exist here.
     for session in [CHAT, &id] {
         exec(&pool, &format!("UPDATE sessions SET context = context - 'projectPath', protection_level = NULL, flow_label = NULL WHERE id = '{session}'")).await;
@@ -131,6 +134,69 @@ async fn a_branch_goes_on_from_its_message_and_leaves_the_original_alone() {
     for once in ["alpha-question", "charlie-question"] {
         assert_eq!(prompt.matches(once).count(), 1, "{once} in {prompt}");
     }
+}
+
+#[tokio::test]
+async fn a_chat_stays_on_its_first_model_until_the_user_changes_it() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "talk-model", "cloud", true).await;
+    model_row(&pool, &fake, "code-model", "cloud", false).await;
+    let bind = async |model: &str, roles: &str| {
+        exec(
+            &pool,
+            &format!("UPDATE model_config SET topic_roles = '{roles}' WHERE name = '{model}'"),
+        )
+        .await;
+    };
+    bind("talk-model", r#"{"everyday": "primary"}"#).await;
+    bind("code-model", r#"{"build": "primary"}"#).await;
+    let used = |text: &str| {
+        let calls = fake.calls();
+        let call = calls.iter().rev().find(|c| {
+            let messages = c["messages"].as_array().unwrap();
+            messages.last().unwrap().to_string().contains(text)
+        });
+        call.unwrap()["model"].as_str().unwrap().to_owned()
+    };
+    let mut chat = Chat::open(&pool).await;
+    let (_, reply) = chat.say("good morning", json!({})).await;
+    let talk = used("good morning");
+    // A coding message would go to the other model in a new chat.
+    chat.say("fix src/alpha.rs", json!({})).await;
+    assert_eq!(used("src/alpha.rs"), talk);
+
+    // So does a branch.
+    let from = message(&pool, CHAT, &reply).await;
+    let (status, new) = branch(&chat.app, CHAT, &from, "alice").await;
+    assert_eq!(status, StatusCode::OK, "{new}");
+    new["id"].as_str().unwrap().clone_into(&mut chat.session);
+    chat.say("fix src/bravo.rs", json!({})).await;
+    assert_eq!(used("src/bravo.rs"), talk);
+    chat.session = CHAT.to_owned();
+
+    // The user's own changes apply at once.
+    chat.say("/model code-model", json!({})).await;
+    chat.say("fix src/charlie.rs", json!({})).await;
+    let code = used("src/charlie.rs");
+    assert_ne!(code, talk);
+    chat.say("/model clear", json!({})).await;
+    chat.say("fix src/delta.rs", json!({})).await;
+    assert_eq!(used("src/delta.rs"), talk);
+    chat.say("/clear", json!({})).await;
+    chat.say("fix src/echo.rs", json!({})).await;
+    assert_eq!(used("src/echo.rs"), code, "a new conversation");
+    chat.say("good evening", json!({})).await;
+    assert_eq!(used("good evening"), code);
+    bind("code-model", "{}").await;
+    bind(
+        "talk-model",
+        r#"{"everyday": "primary", "build": "primary"}"#,
+    )
+    .await;
+    chat.say("fix src/foxtrot.rs", json!({})).await;
+    assert_eq!(used("src/foxtrot.rs"), talk, "the lane was bound anew");
 }
 
 #[tokio::test]

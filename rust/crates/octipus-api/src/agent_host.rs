@@ -32,7 +32,9 @@ use octipus_agent::hub::{DEFAULT_MAX_SESSIONS, Hub};
 use octipus_agent::permissions::{PermissionManager, bridge_permissions};
 use octipus_agent::persistence::AgentPersistence;
 use octipus_agent::root_turn::{RootTurnRunner, bridge_agent_events};
-use octipus_agent::service::compose::{registered_root_tools, select_lane, worker_global_tools};
+use octipus_agent::service::compose::{
+    conversation_lane, registered_root_tools, worker_global_tools,
+};
 use octipus_agent::service::{
     AgentService, ChatStore, ComposingFactory, PgChatStore, RootModel, SessionTurns, ToolExecutor,
     TrajectorySink, TurnSetup, UsageContext, executed_tools,
@@ -949,12 +951,12 @@ fn finish_root_turn(
 
 /// The root's row (`selectForRootAgent`): the model the request names
 /// (`asked`), else the session's `/model`, else the session's bound Companion
-/// model, else what the workspace sets for the chat's role or the message's
-/// lane, else that lane for the requester, else the install default.
+/// model, else what the workspace sets for the chat's role or the conversation's
+/// lane (`conversation_lane`), else that lane for the requester, else the install default.
 /// The first two are resolved again here with the requester's visibility: a
 /// named model that is gone by now fails the turn, a `/model` choice that is
 /// gone stops applying (Node).
-// ponytail: no warm-model keep and no reasoner/no-tools swap
+// ponytail: no reasoner/no-tools swap
 // (`validateRootModel`): an unsuited `/model` choice runs as chosen.
 #[allow(clippy::too_many_arguments)] // what the choice depends on
 pub(crate) async fn root_row(
@@ -2263,7 +2265,7 @@ impl AgentHost {
                 plan.guard_flags,
             );
             let workspace = plan.session.workspace_id.clone();
-            let lane = select_lane(plan.message, plan.classification);
+            let lane = conversation_lane(&plan.session.context, plan.message, plan.classification);
             let message = plan.message.to_owned();
             let channel = plan.channel.map(str::to_owned);
             let generation = crate::context_turns::typed_generation(plan);

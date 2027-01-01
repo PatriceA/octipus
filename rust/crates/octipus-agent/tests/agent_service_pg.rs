@@ -441,6 +441,14 @@ async fn a_chat_send_turn_writes_nodes_rows() {
     }
     // Columns added after Node's rows were saved.
     assert!(got[0]["snoozed_until"].is_null() && got[0]["settled_at"].is_null());
+    // So was the lane the conversation keeps its model by.
+    assert_eq!(
+        got[0]["context"]
+            .as_object_mut()
+            .unwrap()
+            .remove("modelLane"),
+        Some(json!({"generation": "", "lane": "everyday"}))
+    );
     let added = ["snoozed_until", "settled_at"];
     assert_eq!(
         normalize(&got, &labels, &added),

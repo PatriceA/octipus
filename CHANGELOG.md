@@ -57,6 +57,13 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
+- **A chat keeps its model.** The first message selects the model, and the chat stays
+  on it until you choose another with `/model`, bind the lane to another model or
+  send `/clear`. Until now each message could move the chat to another model, which
+  then read the whole conversation again without its prompt cache. An existing chat
+  keeps the model its next message selects.
+- **Chats that begin with a slash command** work with CLI models. Claude Code read a
+  chat that opened with `/model` as its own command and answered "Model … not found".
 - **SSH without `ssh-add`.** With `security.shellSshAgent` on, shell commands can use
   your standard SSH keys right after a start, restart or update. When your own agent
   is empty or missing, Octipus runs a private one that ends with the backend. It

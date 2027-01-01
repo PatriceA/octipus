@@ -220,6 +220,13 @@ pub async fn branch(
     if let Some(c) = checkpoint {
         context.insert("checkpoint".into(), c);
     }
+    // The branch is a conversation of its own (generation "") on the same model.
+    if let Some(lane) = super::compose::kept_lane(&s.context) {
+        context.insert(
+            super::compose::MODEL_LANE.into(),
+            json!({"generation": "", "lane": lane}),
+        );
+    }
 
     let title: Option<String> =
         sqlx::query_scalar("SELECT title FROM sessions WHERE id = $1::uuid")
