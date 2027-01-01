@@ -36,6 +36,20 @@ export interface ToolInputPreview {
   detail?: string;
 }
 
+/** Source metadata from a web search or from reading one or more pages. */
+export interface WebSourcesPreview {
+  kind: 'snippets' | 'pages';
+  warning?: string;
+  rows: Array<{
+    source: number;
+    title?: string;
+    url?: string;
+    publishedAt?: string;
+    warning?: string;
+    error?: string;
+  }>;
+}
+
 /**
  * Structured, capped preview of a tool call's RESULT. A discriminated union so
  * the UI can pick a renderer (text block, diff, exit code, list, image, file
@@ -43,7 +57,7 @@ export interface ToolInputPreview {
  */
 export type ToolResultPreview =
   /** A short text excerpt (first N chars/lines of the output). */
-  | { kind: 'text'; text: string; truncated?: boolean }
+  | { kind: 'text'; text: string; truncated?: boolean; webSources?: WebSourcesPreview }
   /** A unified-diff patch with line counts, for file edits. */
   | { kind: 'diff'; patch: string; added: number; removed: number }
   /** A process exit code plus the tail of its output. */
