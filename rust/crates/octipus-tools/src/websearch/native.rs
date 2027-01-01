@@ -415,9 +415,11 @@ impl<H: BrowserHost> WebSearch<H> {
         ctx: &ToolContext,
     ) -> Result<Value, String> {
         let page = public_get(url, self, ctx).await?;
+        // Cite the publisher's link, never a signed redirect target.
+        let citation = crate::browser::display_url(url);
         let (title, text, published) = match page.mime.as_str() {
             "application/pdf" => (
-                page.url.clone(),
+                citation.clone(),
                 super::pdf::extract(&page.body).await?,
                 None,
             ),
@@ -433,7 +435,7 @@ impl<H: BrowserHost> WebSearch<H> {
             }
             "text/plain" | "text/markdown" | "application/json" | "application/xml"
             | "text/xml" => (
-                page.url.clone(),
+                citation.clone(),
                 octipus_models::ssrf::body_text(&page.body),
                 None,
             ),
@@ -442,7 +444,7 @@ impl<H: BrowserHost> WebSearch<H> {
         let text = text.trim();
         let full = js::utf16_len(text);
         let clipped = &text[..js::utf16_to_byte(text, limit.min(full)).min(text.len())];
-        let mut result = json!({"url":page.url,"title":title,"text":clipped,"textLength":js::utf16_len(clipped),"truncated":full>limit,"publishedAt":published,"extraction":"http"});
+        let mut result = json!({"url":citation,"title":title,"text":clipped,"textLength":js::utf16_len(clipped),"truncated":full>limit,"publishedAt":published,"extraction":"http"});
         if page.mime == "application/pdf" {
             result["extraction"] = json!("pdf");
             result["pageLimit"] = json!(50);

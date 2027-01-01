@@ -1714,7 +1714,7 @@ pub(crate) async fn url_of(page: &Page) -> Result<String, ToolError> {
 
 /// Keep callback credentials and URL user info out of tool results. The
 /// fragment is removed regardless of its format because it can be opaque.
-fn display_url(raw: &str) -> String {
+pub(crate) fn display_url(raw: &str) -> String {
     let Ok(mut url) = url::Url::parse(raw) else {
         return String::new();
     };

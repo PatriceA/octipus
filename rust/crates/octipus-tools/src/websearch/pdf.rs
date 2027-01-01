@@ -3,6 +3,7 @@ use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+static READERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 const OUTPUT_LIMIT: usize = 1024 * 1024;
 const PAGE_LIMIT: &str = "50";
 
@@ -16,7 +17,20 @@ pub(super) async fn extract(bytes: &[u8]) -> Result<String, String> {
 }
 
 async fn read(bytes: &[u8]) -> Result<String, String> {
-    let mut child = tokio::process::Command::new("pdftotext")
+    let _slot = READERS
+        .acquire()
+        .await
+        .map_err(|_| "PDF reader unavailable")?;
+    // Linux servers can impose a hard address-space ceiling before exec.
+    #[cfg(target_os = "linux")]
+    let mut command = {
+        let mut cmd = tokio::process::Command::new("prlimit");
+        cmd.args(["--as=536870912", "--cpu=12", "--", "pdftotext"]);
+        cmd
+    };
+    #[cfg(not(target_os = "linux"))]
+    let mut command = tokio::process::Command::new("pdftotext");
+    let mut child = command
         .args(["-enc", "UTF-8", "-l", PAGE_LIMIT, "-", "-"])
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
@@ -25,7 +39,9 @@ async fn read(bytes: &[u8]) -> Result<String, String> {
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|_| "PDF reading requires pdftotext on the server (Poppler).")?;
+        .map_err(
+            |_| "PDF reading requires pdftotext (Poppler) and, on Linux, prlimit (util-linux).",
+        )?;
     let mut stdin = child.stdin.take().ok_or("PDF input unavailable")?;
     let stdout = child.stdout.take().ok_or("PDF output unavailable")?;
     let mut text = Vec::new();
@@ -44,7 +60,11 @@ async fn read(bytes: &[u8]) -> Result<String, String> {
     if text.len() > OUTPUT_LIMIT {
         return Err("PDF text exceeds 1 MiB. Read a smaller document.".into());
     }
-    if !child.wait().await.is_ok_and(|s| s.success()) {
+    let status = child.wait().await.map_err(|_| "PDF reader unavailable")?;
+    if status.code() == Some(127) {
+        return Err("PDF reading requires pdftotext on the server (Poppler).".into());
+    }
+    if !status.success() {
         return Err("Could not read the PDF. It may be encrypted or damaged.".into());
     }
     let text = String::from_utf8_lossy(&text).trim().to_owned();

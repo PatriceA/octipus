@@ -324,7 +324,9 @@ impl<H: BrowserHost> WebSearch<H> {
                     Ok(v) => v,
                     Err(err) => json!({"error":err.message()}),
                 };
-                page["requestedUrl"] = url.clone();
+                page["requestedUrl"] = json!(crate::browser::display_url(
+                    url.as_str().unwrap_or_default()
+                ));
                 page["source"] = json!(i + 1);
                 page
             });

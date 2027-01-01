@@ -36,7 +36,10 @@ to the requested length. Check the original before treating an excerpt as a
 complete report. Image-only scans need OCR and encrypted files may be unreadable.
 
 On a direct installation, make sure `pdftotext -v` works under the account that
-runs Octipus. On Debian or Ubuntu, install `poppler-utils` for this feature.
+runs Octipus. On Debian or Ubuntu, install `poppler-utils` and `util-linux` for this feature.
+Two PDF readers can run at a time with a 15-second timeout. Linux uses
+`prlimit` to cap each reader at 512 MiB of address space and 12 CPU seconds.
+Other platforms rely on host memory controls.
 Ordinary search and HTML reading work without Poppler.
 
 ## Choosing where queries go
